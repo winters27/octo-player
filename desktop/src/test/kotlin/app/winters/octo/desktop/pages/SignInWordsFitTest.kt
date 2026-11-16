@@ -34,21 +34,17 @@ class SignInWordsFitTest {
         return layoutInput.text.text.substring(getLineStart(last), getLineEnd(last)).split(' ', ' ').filter { it.isNotBlank() }
     }
 
-    // The page draws in the system's own face. In Windows' Segoe UI the line
-    // keeps to one line on the card; in Linux's wider faces (DejaVu Sans,
-    // Noto Sans) it runs about 10 past the card's 358 and wraps, its last two
-    // words kept together. Red with "sign-in method" in the line: two lines
-    // on the page's card in Segoe UI, "certificate" alone on the second.
+    // The page draws in the system's own face, and the line keeps to one
+    // line on the card's 358 in every one of them: Segoe UI, and Linux's
+    // wider DejaVu Sans and Noto Sans. Red with the five names the line used
+    // to list ("Sign-in page, home address, method, headers, certificate"):
+    // about 368 wide in DejaVu Sans, "headers, certificate" on a second line.
     @Test(timeout = 120_000)
     fun advancedsLineKeepsToOneLineOnThePage() {
         A11yScene(folder.newFolder(), reduceMotion = true, signedOut = true).use { s ->
             s.settle(600).close()
             val line = s.laidOut(SignInWords.ADVANCED_LINE)
-            if (System.getProperty("os.name").startsWith("Windows")) {
-                assertEquals(1, line.lineCount)
-            } else {
-                assertTrue("${line.lineCount} lines, the last ${line.lastLineWords()}", line.lineCount == 1 || (line.lineCount == 2 && line.lastLineWords().size >= 2))
-            }
+            assertEquals("${line.lineCount} lines, the last ${line.lastLineWords()}", 1, line.lineCount)
         }
     }
 

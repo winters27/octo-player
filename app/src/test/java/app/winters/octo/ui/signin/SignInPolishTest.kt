@@ -80,6 +80,19 @@ class SignInPolishTest {
         assertEquals(OctoType.formGroup.fontWeight, style.fontWeight)
     }
 
+    // Advanced's line keeps to one line beside its chevron on a 360 dp phone
+    // at the normal text size. Red with the five names the line used to list
+    // ("Sign-in page, home address, method, headers, certificate"): about 330
+    // wide in its 272, "headers, certificate" on a second line.
+    @Test
+    fun advancedsLineKeepsToOneLineOnANarrowPhone() {
+        open()
+        val node = ui.compose.onNodeWithText(SignInWords.ADVANCED_LINE, useUnmergedTree = true).fetchSemanticsNode()
+        val laid = mutableListOf<TextLayoutResult>()
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(laid)
+        assertEquals(1, laid.single().lineCount)
+    }
+
     // Red when Scan a family QR code is centered under Sign in again.
     @Test
     fun scanAFamilyQrCodeEndsOnTheButtonsRightEdge() {
