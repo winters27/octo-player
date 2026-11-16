@@ -956,6 +956,25 @@ class SignInLayoutTest {
         }
     }
 
+    // Open, Advanced's head sits nearer the groups it opens than the link
+    // above it, so it reads as their head: the room over its title at least
+    // 8 more than the room under its line. Red with the head halfway between
+    // (about as much room over it as under it).
+    @Test(timeout = 120_000)
+    fun advancedsHeadSitsWithItsGroups() {
+        page(height = 1_600).use { s ->
+            s.onUi { s.app.signInForm.advancedOpen = true }
+            s.settle(600).close()
+            val link = s.text("Paste a family link")
+            val title = s.text(SignInWords.ADVANCED)
+            val line = s.text(SignInWords.ADVANCED_LINE)
+            val group = s.text(SignInWords.GROUP_GETTING_THERE)
+            val over = title.positionInRoot.y - (link.positionInRoot.y + link.size.height)
+            val under = group.positionInRoot.y - (line.positionInRoot.y + line.size.height)
+            assertTrue("$over over the head, $under under it", over >= under + 8f)
+        }
+    }
+
     // Advanced's chevron sits on its title: its ink's middle within 1 of the
     // middle of the title's capitals (the A's ink). Red with the chevron
     // centered on the title and its line (about 8 under).

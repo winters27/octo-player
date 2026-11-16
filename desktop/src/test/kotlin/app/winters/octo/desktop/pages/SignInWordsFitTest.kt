@@ -48,6 +48,34 @@ class SignInWordsFitTest {
         }
     }
 
+    // The page's own lines that wrap in Linux's wider faces (the intro at
+    // 130%, Remember password's line at 100% in DejaVu Sans) keep their last
+    // two words together with one no-break space, there and nowhere else.
+    // Red when one is lost ("works." or "itself." alone on a line).
+    @Test
+    fun thePagesWrappingLinesKeepTheirLastTwoWordsTogether() {
+        val glue = Char(0xA0)
+        for (line in listOf(SIGN_IN_INTRO, rememberCaption(true), rememberCaption(false))) {
+            assertEquals(line, 1, line.count { it == glue })
+            assertTrue(line, line.lastIndexOf(' ') < line.indexOf(glue))
+        }
+    }
+
+    // In the face in use, the intro and Remember password's line never end a
+    // line on one word, at 100% and at 130%.
+    @Test(timeout = 120_000)
+    fun theIntroAndRemembersLineNeverEndALineOnOneWord() {
+        for (scale in listOf(1f, 1.3f)) {
+            A11yScene(folder.newFolder(), reduceMotion = true, signedOut = true, textScale = scale).use { s ->
+                s.settle(600).close()
+                for (words in listOf(SIGN_IN_INTRO, rememberCaption(true))) {
+                    val laid = s.laidOut(words)
+                    assertTrue("$scale: ${laid.lineCount} lines, the last ${laid.lastLineWords()}", laid.lineCount == 1 || laid.lastLineWords().size >= 2)
+                }
+            }
+        }
+    }
+
     // The pointer under Sign in, calling the sign-in page group out, wraps on
     // the page's card, its last line two words or more. Red when its last two
     // words are not kept together ("Advanced." alone).

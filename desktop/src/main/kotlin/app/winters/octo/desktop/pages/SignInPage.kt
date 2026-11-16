@@ -351,7 +351,7 @@ fun SignInPage(app: AppState, backdrop: HazeState) {
                             when {
                                 form.invite != null -> "Sign up for your family's Octo server."
                                 form.handOver != null -> "Signing in with the login from your other device."
-                                else -> "Sign in to your music server. Any Subsonic, Navidrome or Octo server works."
+                                else -> SIGN_IN_INTRO
                             },
                             OctoType.bodySmall,
                             OctoColors.TextSecondary,
@@ -374,7 +374,7 @@ fun SignInPage(app: AppState, backdrop: HazeState) {
                         if (form.invite != null || form.handOver != null) {
                             LinkCard(form, ::go, places, address = address, addressNotes = { ConnectionNotes(form) })
                             LinkFooter(form, ::go, onLeave = form::leaveLink, held = app.switching != null)
-                            Advanced(app, form, ::go, places, replacingId = null, url = form.handOver?.base?.toHttpUrlOrNull() ?: form.url, home = form.homeUrl, revealsItself = false, onShown = { advancedShown = it })
+                            Advanced(app, form, ::go, places, replacingId = null, url = form.handOver?.base?.toHttpUrlOrNull() ?: form.url, home = form.homeUrl, revealsItself = false, headRoom = AdvancedHeadRoom, onShown = { advancedShown = it })
                             return@SignInCard
                         }
 
@@ -414,7 +414,7 @@ fun SignInPage(app: AppState, backdrop: HazeState) {
                             if (text == null || !form.takeJoinLink(text, app.switching != null)) form.result = false to "The clipboard holds no family link. Copy the link from your invite or your other device first."
                         }, Modifier.align(Alignment.End).offset(x = Space.L), enabled = !held, icon = OctoIcons.Family)
 
-                        Advanced(app, form, ::signIn, places, replacingId = form.signsInAgainTo, url = form.url, home = form.homeUrl, revealsItself = false, onShown = { advancedShown = it })
+                        Advanced(app, form, ::signIn, places, replacingId = form.signsInAgainTo, url = form.url, home = form.homeUrl, revealsItself = false, headRoom = AdvancedHeadRoom, onShown = { advancedShown = it })
                     }
                     OtherServers(app)
                 }
@@ -424,6 +424,10 @@ fun SignInPage(app: AppState, backdrop: HazeState) {
 }
 
 private val CardShape = RoundedCornerShape(22.dp)
+
+// Extra room over Advanced's head on the card, so the head sits closer to
+// the groups it opens than to the buttons above it and reads as their head.
+private val AdvancedHeadRoom = 12.dp
 
 // The other servers kept here, under the card, to open one of them instead.
 // One whose password is kept opens at once; otherwise the card fills in
@@ -582,9 +586,15 @@ internal const val SIGN_IN_CARD_TAG = "sign-in-card"
 // corner arcs, less the bar's own 3 inset.
 private val CardBarEnds = 19.dp
 
-// The line under Remember password, saying what the switch does as it is set.
+// The line under Octo's name on the page. A no-break space keeps its last
+// two words together, so where it wraps (Linux's wider faces at 130%) a line
+// never ends on one word.
+internal const val SIGN_IN_INTRO = "Sign in to your music server. Any Subsonic, Navidrome or Octo server works."
+
+// The line under Remember password, saying what the switch does as it is
+// set, its last two words kept together as the intro's are.
 internal fun rememberCaption(on: Boolean): String =
-    if (on) "On, Octo keeps it on this computer and signs in by itself." else "Off, Octo asks again each time it opens."
+    if (on) "On, Octo keeps it on this computer and signs in by itself." else "Off, Octo asks again each time it opens."
 
 // The card's film: a dark gray that lets the colors through, as dark as
 // every word on the card needs over the brightest of them (main and
@@ -664,7 +674,8 @@ internal fun ResultLine(form: SignInForm) {
 // ends. Opened from its head, Advanced glides its scroll on until its first
 // group's title and the top of its card show over the soft foot, unless its
 // host does that in a glide of its own (`revealsItself` false: the page,
-// which lifts its card in the same motion).
+// which lifts its card in the same motion). `headRoom` is extra room over
+// the head, outside its hover pill.
 @Composable
 internal fun ColumnScope.Advanced(
     app: AppState,
@@ -675,9 +686,10 @@ internal fun ColumnScope.Advanced(
     url: HttpUrl?,
     home: HttpUrl?,
     revealsItself: Boolean = true,
+    headRoom: Dp = 0.dp,
     onShown: (Boolean) -> Unit = {},
 ) {
-    AdvancedHead(form.advancedOpen) {
+    AdvancedHead(form.advancedOpen, Modifier.padding(top = headRoom)) {
         form.advancedOpen = !form.advancedOpen
         places.openedFromHead = form.advancedOpen
     }

@@ -469,11 +469,11 @@ internal fun FormNote(text: String, kind: NoteKind = NoteKind.Info, modifier: Mo
 // the rows' right edge, its middle on the middle of the title's capitals at
 // every text size.
 @Composable
-internal fun AdvancedHead(open: Boolean, onClick: () -> Unit) {
+internal fun AdvancedHead(open: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val turn by animateFloatAsState(if (open) 90f else 0f, if (LocalReduceMotion.current) snap() else spring(), label = "advanced chevron")
     val caps = capsMiddle(FormType.group)
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .hoverLift(Corner.RowShape)
             .clickable(interactionSource = null, indication = FocusRing(Corner.RowShape), role = Role.Button, onClick = onClick)
