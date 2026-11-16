@@ -33,18 +33,28 @@ class FormPolishSitesTest {
 
     // Red when Advanced's head centers its chevron on its two lines again (it
     // sags under the title), sets it a fixed distance from the title's line
-    // (it rides high at a larger font scale), or ends it past the rows' right
-    // edge.
+    // (it rides high at a larger font scale), ends it past the rows' right
+    // edge, or starts its words 4 in from the cards' edge, 12 short of the
+    // rows' words under it.
     @Test
     fun advancedsChevronSitsOnItsTitleAndTheRowsEdge() {
         val head = between(groups, "fun FormSectionHead(", "\n}\n")
         listOf(
-            ".padding(start = 4.dp, end = RowSides, top = 10.dp, bottom = 10.dp),",
+            ".padding(start = RowSides, end = RowSides, top = 10.dp, bottom = 10.dp),",
             "val cap = rememberCapHeightPx(OctoType.formGroup)",
             "Column(Modifier.weight(1f).alignBy { capMiddle(it[FirstBaseline].toFloat(), cap).roundToInt() }) {",
             "modifier = Modifier.alignBy { it.measuredHeight / 2 }.size(20.dp).rotate(turn))",
         ).forEach { assertTrue(it, head.contains(it)) }
         assertFalse(head, head.contains("verticalAlignment"))
+    }
+
+    // A group's title starts its words where its card's rows start theirs.
+    // Red with the 4 inset again.
+    @Test
+    fun aGroupsTitleStartsOnTheRowsWords() {
+        val title = between(groups, "fun FormGroupTitle(", "\n}\n")
+        assertTrue(title, title.contains("modifier.padding(start = RowSides, bottom = 9.dp)"))
+        assertFalse(title, title.contains("start = 4.dp"))
     }
 
     // Red when a choice row centers its chevron on its lines again, or lifts

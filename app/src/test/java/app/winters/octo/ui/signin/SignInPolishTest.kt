@@ -93,6 +93,23 @@ class SignInPolishTest {
         assertEquals(1, laid.single().lineCount)
     }
 
+    // Advanced's head and its groups' titles start their words where the
+    // cards' field names start theirs, 16 in from the cards' edge (the cards
+    // and Sign in share the page's column). Red with the 4 inset they had:
+    // 12 left of the names under them.
+    @Test
+    fun advancedsHeadAndGroupTitlesStartOnTheFieldNames() {
+        val vm = open()
+        vm.advancedOpen = true
+        ui.compose.waitForIdle()
+        val button = ui.compose.onNode(hasText("Sign in") and hasClickAction()).fetchSemanticsNode()
+        val names = button.positionInRoot.x + with(ui.compose.density) { 16.dp.toPx() }
+        for (words in listOf(SignInWords.ADVANCED, SignInWords.GROUP_GETTING_THERE, SignInWords.GROUP_SIGNING_IN, SignInWords.GROUP_SPECIAL_SETUPS)) {
+            val x = ui.compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+            assertEquals(words, names, x, 0.5f)
+        }
+    }
+
     // Red when Scan a family QR code is centered under Sign in again.
     @Test
     fun scanAFamilyQrCodeEndsOnTheButtonsRightEdge() {

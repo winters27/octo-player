@@ -124,8 +124,9 @@ fun octoIcon(@DrawableRes id: Int): Painter = rememberVectorPainter(LocalIconVec
 
 // A section's head that opens and closes it, such as Advanced: its title,
 // set as a group's title and one size whether open or closed, and a line
-// naming what is inside, with only the chevron turning. The chevron ends
-// where the rows' chevrons end, its middle on the middle of the title's
+// naming what is inside, with only the chevron turning. Its words start
+// where the cards' rows start their words, and the chevron ends where the
+// rows' chevrons end, its middle on the middle of the title's
 // capitals at any font scale. Screen readers hear a heading that expands
 // and collapses.
 @Composable
@@ -151,7 +152,7 @@ fun FormSectionHead(title: String, line: String, open: Boolean, onToggle: () -> 
                     }
                 }
             }
-            .padding(start = 4.dp, end = RowSides, top = 10.dp, bottom = 10.dp),
+            .padding(start = RowSides, end = RowSides, top = 10.dp, bottom = 10.dp),
     ) {
         Column(Modifier.weight(1f).alignBy { capMiddle(it[FirstBaseline].toFloat(), cap).roundToInt() }) {
             Text(title, style = OctoType.formGroup, color = OctoColors.TextPrimary)
@@ -161,14 +162,15 @@ fun FormSectionHead(title: String, line: String, open: Boolean, onToggle: () -> 
     }
 }
 
-// A group's title, 9 above its card. Screen readers hear a heading.
+// A group's title, 9 above its card, its words starting where the card's
+// rows start theirs. Screen readers hear a heading.
 @Composable
 fun FormGroupTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         style = OctoType.formGroup,
         color = OctoColors.TextPrimary,
-        modifier = modifier.padding(start = 4.dp, bottom = 9.dp).semantics { heading() },
+        modifier = modifier.padding(start = RowSides, bottom = 9.dp).semantics { heading() },
     )
 }
 
