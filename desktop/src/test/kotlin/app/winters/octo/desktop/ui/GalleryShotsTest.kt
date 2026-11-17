@@ -73,6 +73,8 @@ import app.winters.octo.design.MenuSeparator
 import app.winters.octo.design.MenuShape
 import app.winters.octo.design.MenuTitle
 import app.winters.octo.design.OctoColors
+import app.winters.octo.design.ControlHeight
+import app.winters.octo.design.IconSize
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoInk
 import app.winters.octo.design.OctoShapes
@@ -112,6 +114,7 @@ class GalleryShotsTest {
         val out = File("build/shots").apply { mkdirs() }
         shoot(out, "gallery-buttons", 560, 470) { Buttons() }
         shoot(out, "gallery-chrome", 560, 560) { Chrome() }
+        shoot(out, "gallery-playback-modes", 432, 234) { PlaybackModes() }
         shoot(out, "gallery-selection", 560, 430) { Selection() }
         shoot(out, "gallery-sliders", 560, 470) { Sliders() }
         shoot(out, "gallery-inputs", 560, 260) { Inputs() }
@@ -243,6 +246,34 @@ private fun Line(content: @Composable RowScope.() -> Unit) {
 
 @Composable
 private fun painter(icon: ImageVector) = crispPainter(icon)
+
+@Composable
+private fun PlaybackModes() {
+    val modes = listOf(
+        Triple("Shuffle off", OctoIcons.Shuffle, false),
+        Triple("Shuffle on", OctoIcons.Shuffle, true),
+        Triple("Repeat off", OctoIcons.Repeat, false),
+        Triple("Repeat all", OctoIcons.Repeat, true),
+        Triple("Repeat one", OctoIcons.RepeatOne, true),
+    )
+    for (filled in listOf(false, true)) {
+        Title(if (filled) "Filled indicators" else "Current glow")
+        Line {
+            for ((label, icon, on) in modes) {
+                Specimen(label) {
+                    IconAction(
+                        icon, label, {},
+                        size = ControlHeight.M,
+                        iconSize = IconSize.Toolbar,
+                        active = on && !filled,
+                        toggled = on,
+                        filledWhenOn = filled,
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun ColumnScope.Buttons() {
