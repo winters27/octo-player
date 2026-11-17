@@ -253,12 +253,21 @@ class A11yTest {
             val nodes = s.nodes()
             val shuffle = nodes.first { it.name() == "Shuffle" }
             assertEquals(ToggleableState.On, shuffle.config.getOrNull(SemanticsProperties.ToggleableState))
-            val queue = nodes.first { it.name() == "Queue" && it.config.getOrNull(SemanticsProperties.ToggleableState) != null }
-            assertEquals(ToggleableState.On, queue.config.getOrNull(SemanticsProperties.ToggleableState))
             val position = nodes.first { it.name() == "Song position" }
             assertNotNull(position.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo))
             assertTrue(position.config.getOrNull(SemanticsProperties.StateDescription).orEmpty().endsWith("of 4:44"))
             assertTrue(nodes.any { it.name() == "Pause" })
+
+            fun panelToggle(name: String): ToggleableState = s.nodes()
+                .filter { it.name() == name }
+                .firstNotNullOf { it.config.getOrNull(SemanticsProperties.ToggleableState) }
+
+            assertEquals(ToggleableState.On, panelToggle("Queue"))
+            assertEquals(ToggleableState.Off, panelToggle("Lyrics"))
+            s.onUi { s.app.toggleSidePanel(SidePanel.Lyrics) }
+            s.render(4)
+            assertEquals(ToggleableState.Off, panelToggle("Queue"))
+            assertEquals(ToggleableState.On, panelToggle("Lyrics"))
         }
     }
 

@@ -52,11 +52,11 @@ import javax.accessibility.AccessibleRole
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-// A round icon button with no glass: a white glyph that lifts faintly under
-// the pointer. `active` marks a mode that is on (shuffle, repeat, an open
-// panel) with the accent, never a border. `toggled`, when given, tells a
-// screen reader it is a switch that is on or off. Resting the pointer on
-// it shows `tooltip` (its description, unless told otherwise). `exact`
+// A round icon button with no glass: a glyph that lifts faintly under the
+// pointer. `active` lights the glyph. `toggled`, when given, exposes the on or
+// off state to a screen reader. `filledWhenOn` gives an on toggle a solid
+// circle behind its glyph. Resting the pointer on it shows `tooltip`
+// (its description, unless told otherwise). `exact`
 // draws the glyph as written, for one at a size outside the icon sizes.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -73,12 +73,14 @@ fun IconAction(
     toggled: Boolean? = null,
     tooltip: String = description,
     exact: Boolean = false,
+    filledWhenOn: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val tip = rememberTooltipState()
     val pressed by interaction.collectIsPressedAsState()
     val motion = motionScale()
     val press by animateFloatAsState(if (pressed) motion.scale(0.9f) else 1f, octoTween(motion, OctoDuration.Press), label = "press")
+    val filled = filledWhenOn && toggled == true
     // However small the glyph, the button is never less than the least a
     // pointer should have to hit.
     Box(
@@ -102,8 +104,17 @@ fun IconAction(
             },
         contentAlignment = Alignment.Center,
     ) {
-        // An active one (shuffle on, a panel open) glows rather than changing colour.
-        GlowIcon(if (exact) exactPainter(icon) else crispPainter(icon), tint = tint, lit = active, modifier = Modifier.size(iconSize))
+        val glyphModifier = if (filled) {
+            Modifier.size(iconSize + 10.dp).background(tint, CircleShape).padding(5.dp)
+        } else {
+            Modifier.size(iconSize)
+        }
+        GlowIcon(
+            if (exact) exactPainter(icon) else crispPainter(icon),
+            tint = if (filled) contentColorFor(tint) else tint,
+            lit = active && !filled,
+            modifier = glyphModifier,
+        )
         TooltipPopup(tip, tooltip)
     }
 }

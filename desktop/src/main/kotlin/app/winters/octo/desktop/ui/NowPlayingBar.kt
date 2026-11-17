@@ -258,7 +258,13 @@ private fun LiveSongZone(app: AppState, song: Song, live: LiveNow) {
 private fun Transport(app: AppState, state: PlayerState) {
     val song = state.current?.song
     Row(Modifier.padding(horizontal = Space.M), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
-        IconAction(OctoIcons.Shuffle, "Shuffle", { app.player.setShuffle(!state.shuffle) }, size = ControlHeight.M, iconSize = IconSize.Toolbar, active = state.shuffle, toggled = state.shuffle)
+        IconAction(
+            OctoIcons.Shuffle, "Shuffle", { app.player.setShuffle(!state.shuffle) },
+            size = ControlHeight.M,
+            iconSize = IconSize.Toolbar,
+            toggled = state.shuffle,
+            filledWhenOn = true,
+        )
         IconAction(OctoIcons.Previous, "Previous", app.player::previous, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = song != null)
         PlayButton(state.playing, enabled = song != null, size = PlayTarget, glyph = IconSize.Lead, waiting = state.buffering) { app.player.togglePlay() }
         IconAction(OctoIcons.Next, "Next", app.player::next, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = song != null)
@@ -273,8 +279,8 @@ private fun Transport(app: AppState, state: PlayerState) {
             { app.player.setRepeat(RepeatMode.entries[(repeat.ordinal + 1) % RepeatMode.entries.size]) },
             size = ControlHeight.M,
             iconSize = IconSize.Toolbar,
-            active = repeat != RepeatMode.Off,
             toggled = repeat != RepeatMode.Off,
+            filledWhenOn = true,
         )
     }
 }
@@ -334,9 +340,21 @@ private fun UtilityZone(app: AppState, state: PlayerState, compact: Boolean = fa
     Row(horizontalArrangement = Arrangement.spacedBy(Space.Xxs), verticalAlignment = Alignment.CenterVertically) {
         if (!compact) {
             // A station has no lyrics.
-            if (state.live == null) IconAction(OctoIcons.Lyrics, "Lyrics", { app.toggleSidePanel(SidePanel.Lyrics) }, size = ControlHeight.M, iconSize = IconSize.Toolbar, active = app.shownPanel == SidePanel.Lyrics, toggled = app.shownPanel == SidePanel.Lyrics)
+            if (state.live == null) IconAction(
+                OctoIcons.Lyrics, "Lyrics", { app.toggleSidePanel(SidePanel.Lyrics) },
+                size = ControlHeight.M,
+                iconSize = IconSize.Toolbar,
+                toggled = app.shownPanel == SidePanel.Lyrics,
+                filledWhenOn = true,
+            )
             // A station alone has no stations to list.
-            if (state.live == null || state.queue.size > 1) IconAction(OctoIcons.Queue, if (state.live != null) "Stations" else "Queue", { app.toggleSidePanel(SidePanel.Queue) }, size = ControlHeight.M, iconSize = IconSize.Toolbar, active = app.shownPanel == SidePanel.Queue, toggled = app.shownPanel == SidePanel.Queue)
+            if (state.live == null || state.queue.size > 1) IconAction(
+                OctoIcons.Queue, if (state.live != null) "Stations" else "Queue", { app.toggleSidePanel(SidePanel.Queue) },
+                size = ControlHeight.M,
+                iconSize = IconSize.Toolbar,
+                toggled = app.shownPanel == SidePanel.Queue,
+                filledWhenOn = true,
+            )
         }
         VolumeButton(app, state.volume)
         MoreButton(app, state, compact)
