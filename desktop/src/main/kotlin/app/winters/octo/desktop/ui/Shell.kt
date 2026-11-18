@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.ui
 
 import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -304,21 +305,66 @@ internal fun Modifier.part(parts: FrameFocus, me: FocusRequester, app: AppState)
 // Draws nothing while `hidden`, keeping what is inside composed and laid out.
 private fun Modifier.drawnUnless(hidden: Boolean): Modifier = drawWithContent { if (!hidden) drawContent() }
 
-// How long the sidebar and Settings' list take to trade places.
+// How long the sidebar and Settings' list take to trade places; how long
+// the face leaving takes to go, and how long the face coming waits before
+// it shows, by when the one leaving is all but gone.
 private const val SettingsSwapMs = 360
+private const val SettingsLeaveMs = 110
+private const val SettingsComeAfterMs = 60
 
-// How far the sidebar's place has gone over to Settings' list: 0 the app's
-// sidebar, 1 the list, between while they trade places. With motion
-// reduced, by Calm motion or the system, they swap at once.
+// How long the page takes to fade in, and how strongly it shows from its
+// first frame, so the page is never empty for a moment.
+private const val SettingsPageInMs = 220
+private const val SettingsPageFrom = 0.35f
+
+// How the sidebar's place trades the app's sidebar for Settings' list and
+// back. The slot's width moves the whole time. The face leaving goes
+// quickly and the face coming shows only once it is all but gone, so the
+// two lists' words never lie over each other; the page fades in with it.
+// Each part moves on from where it is, so turning back halfway never
+// jumps. With motion reduced, by Calm motion or the system, they trade
+// places at once.
+@Stable
+private class SettingsSwap(inSettings: Boolean) {
+    // How far the slot's width has gone over to the list's: 0 the sidebar's, 1 the list's.
+    val width = Animatable(if (inSettings) 1f else 0f)
+
+    // How far each face has gone: 0 shown, 1 gone.
+    val sidebarGone = Animatable(if (inSettings) 1f else 0f)
+    val listGone = Animatable(if (inSettings) 0f else 1f)
+
+    // How strongly the page shows: 1 all there.
+    val page = Animatable(1f)
+
+    // The side the swap last went to.
+    var at = inSettings
+}
+
 @Composable
-private fun settingsSwap(inSettings: Boolean): Float {
-    val target = if (inSettings) 1f else 0f
+private fun rememberSettingsSwap(inSettings: Boolean): SettingsSwap {
     val still = LocalReduceMotion.current
-    val swap = remember { Animatable(target) }
-    LaunchedEffect(target, still) {
-        if (still) swap.snapTo(target) else swap.animateTo(target, tween(SettingsSwapMs, easing = OctoEasing.Spring))
+    val swap = remember { SettingsSwap(inSettings) }
+    LaunchedEffect(inSettings, still) {
+        val leaving = if (inSettings) swap.sidebarGone else swap.listGone
+        val coming = if (inSettings) swap.listGone else swap.sidebarGone
+        val width = if (inSettings) 1f else 0f
+        val changed = swap.at != inSettings
+        swap.at = inSettings
+        if (still) {
+            swap.width.snapTo(width)
+            leaving.snapTo(1f)
+            coming.snapTo(0f)
+            swap.page.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (!changed) return@LaunchedEffect
+        swap.page.snapTo(SettingsPageFrom)
+        launch { swap.width.animateTo(width, tween(SettingsSwapMs, easing = OctoEasing.Spring)) }
+        launch { leaving.animateTo(1f, tween(SettingsLeaveMs, easing = OctoEasing.Spring)) }
+        launch { coming.animateTo(0f, tween(SettingsSwapMs - SettingsComeAfterMs, delayMillis = SettingsComeAfterMs, easing = OctoEasing.Spring)) }
+        launch { swap.page.animateTo(1f, tween(SettingsPageInMs, easing = OctoEasing.Spring)) }
     }
-    return if (still) target else swap.value
+    return swap
 }
 
 // One face of the sidebar's place, slid `shift` across and drawn at
@@ -417,9 +463,22 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
     val inSettings = app.inSettings
     val listFit = settingsFit(window, fit.sidebar, settingsListNeeds(app))
     val shown = if (inSettings) listFit else fit
-    val swap = settingsSwap(inSettings)
-    val slot = lerp(fit.sidebar, listFit.sidebar, swap)
-    val swapping = swap > 0f && swap < 1f
+    val swap = rememberSettingsSwap(inSettings)
+    // With motion reduced each part is read where it ends, from the first
+    // frame on.
+    val still = LocalReduceMotion.current
+    val across = if (still) (if (inSettings) 1f else 0f) else swap.width.value
+    val sidebarGone = if (still) (if (inSettings) 1f else 0f) else swap.sidebarGone.value
+    val listGone = if (still) (if (inSettings) 0f else 1f) else swap.listGone.value
+    // The new page starts faint on the frame it arrives in, before the
+    // swap's first step, so it never shows whole and then fades.
+    val pageIn = when {
+        still -> 1f
+        swap.at != inSettings -> SettingsPageFrom
+        else -> swap.page.value
+    }
+    val slot = lerp(fit.sidebar, listFit.sidebar, across)
+    val swapping = across > 0f && across < 1f
     val shift = with(LocalDensity.current) { SettingsSize.SwapShift.toPx() }
     // The sidebar keeps its place in its list while Settings is open.
     val sidebarList = rememberLazyListState()
@@ -445,11 +504,13 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
                 ) {
                     // Each face is laid out at its own width, so nothing in
                     // it wraps anew while the slot changes width.
-                    if (!inSettings || swap < 1f) {
-                        Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(fit.sidebar).face(-shift * swap, 1f - swap, leaving = inSettings)) {
+                    // The face coming is made at once, while it waits unseen, so
+                    // making it never stalls the swap halfway.
+                    if (!inSettings || sidebarGone < 1f) {
+                        Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(fit.sidebar).face(-shift * sidebarGone, 1f - sidebarGone, leaving = inSettings)) {
                             Sidebar(app, backdrop, Modifier.fillMaxSize(), rail = fit.rail, list = sidebarList, film = false, settingsRow = handOff.settingsRow, soundRow = handOff.soundRow)
                         }
-                        if (!fit.rail && !inSettings && swap == 0f) {
+                        if (!fit.rail && !inSettings && across == 0f) {
                             ResizeHandle(
                                 onDrag = { sidebar = (sidebar + it).coerceIn(FrameSize.SidebarMin, FrameSize.SidebarMax) },
                                 onDone = { app.updateFrame { f -> f.copy(sidebarWidth = sidebar.value) } },
@@ -457,8 +518,8 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
                             )
                         }
                     }
-                    if (inSettings || swap > 0f) {
-                        Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(listFit.sidebar).face(shift * (1f - swap), swap, leaving = !inSettings)) {
+                    if (inSettings || listGone < 1f) {
+                        Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(listFit.sidebar).face(shift * listGone, 1f - listGone, leaving = !inSettings)) {
                             SettingsList(app, handOff.chosen, live = inSettings, modifier = Modifier.fillMaxSize())
                         }
                     }
@@ -484,7 +545,7 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
                             val page = if (swapping) Modifier.wrapContentWidth(Alignment.End, unbounded = true).width(shown.page) else Modifier.fillMaxWidth()
                             // The settings file's banners, over every page while they apply.
                             SettingsBanners(app.settings, page, side = PageSide)
-                            Box(Modifier.weight(1f).then(page)) { PageHost(app) }
+                            Box(Modifier.weight(1f).then(page).graphicsLayer { alpha = pageIn }) { PageHost(app) }
                         }
                         // The notice floats over the page, above the player, so its coming and
                         // going never moves the page.
@@ -530,7 +591,7 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
             val end = shown.panel?.let { it + FrameSize.Hairline } ?: Space.None
             Box(Modifier.fillMaxSize().padding(start = start, end = end)) {
                 val ends = playerWidth(shown.page, window)
-                val width = lerp(playerWidth(fit.page, window), playerWidth(listFit.page, window), swap)
+                val width = lerp(playerWidth(fit.page, window), playerWidth(listFit.page, window), across)
                 PlayerBar(app, backdrop, Modifier.align(Alignment.BottomCenter).padding(bottom = FrameSize.PlayerGap).width(width).height(FrameSize.Player).part(parts, parts.player, app), compact = playerIsCompact(ends))
                 // Songs on their way: a small pill at the page's foot, level
                 // with the player where there is room beside it, else just

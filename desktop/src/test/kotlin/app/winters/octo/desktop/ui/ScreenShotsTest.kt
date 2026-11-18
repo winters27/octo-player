@@ -529,10 +529,33 @@ class ScreenShotsTest {
                 newPlaylist(app)
             }
             shot("new-playlist")
-            SwingUtilities.invokeAndWait {
-                app.popups.close()
-                app.navigator.go(Page.Settings)
+            SwingUtilities.invokeAndWait { app.popups.close() }
+            shot(null)
+            // With OCTO_SWAP_FRAMES=1, the sidebar and Settings' list trading
+            // places, one picture every 16 ms on a steady clock, with how long
+            // each frame took to draw.
+            fun frames(name: String, change: () -> Unit) {
+                var t = 0L
+                repeat(32) { i ->
+                    lateinit var image: org.jetbrains.skia.Image
+                    val took = kotlin.system.measureNanoTime {
+                        SwingUtilities.invokeAndWait {
+                            if (i == 1) change()
+                            image = scene.render(t)
+                        }
+                    }
+                    File(out, "%s-%02d.png".format(name, i)).writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+                    println("$name $i t=${t / 1_000_000} ms drew in ${took / 1_000_000} ms")
+                    t += 16_000_000
+                }
             }
+            if (System.getenv("OCTO_SWAP_FRAMES") == "1") {
+                frames("swap-in") { app.navigator.go(Page.Settings) }
+                shot(null)
+                frames("swap-out") { app.navigator.back() }
+                shot(null)
+            }
+            SwingUtilities.invokeAndWait { app.navigator.go(Page.Settings) }
             // Settings and Sound, at the top, part way down and at the foot,
             // then the same on a wide window.
             shot("settings")
