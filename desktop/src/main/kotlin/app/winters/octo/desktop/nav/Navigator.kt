@@ -121,6 +121,9 @@ class Navigator(start: Page = Page.Home, private val limit: Int = 100) {
 
     val canGoBack: Boolean get() = moves.let { at > 0 }
 
+    // The visit Back goes to, if any.
+    val behind: Visit? get() = moves.let { visits.getOrNull(at - 1) }
+
     val canGoForward: Boolean get() = moves.let { at < visits.lastIndex }
 
     // What the sidebar lights up now.

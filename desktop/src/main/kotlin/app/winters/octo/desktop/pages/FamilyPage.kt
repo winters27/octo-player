@@ -59,6 +59,7 @@ import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.FitOrElse
 import app.winters.octo.design.GlazeSegments
 import app.winters.octo.desktop.ui.ChoiceButton
+import app.winters.octo.desktop.ui.LocalPageShown
 import app.winters.octo.design.Glyph
 import app.winters.octo.design.IconSize
 import app.winters.octo.design.LocalPopups
@@ -113,9 +114,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun FamilyPage(app: AppState, visit: Visit) {
     val model = app.family
-    DisposableEffect(app.connection) {
-        model.watch()
-        onDispose { model.stop() }
+    val shown = LocalPageShown.current
+    DisposableEffect(app.connection, shown) {
+        if (shown) model.watch()
+        onDispose { if (shown) model.stop() }
     }
     val info = model.info
     if (info == null) {

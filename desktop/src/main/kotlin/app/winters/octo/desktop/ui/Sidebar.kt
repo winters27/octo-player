@@ -277,14 +277,25 @@ private fun RailSearch(app: AppState) {
     val box = app.omnibox
     val mine = remember { arrayOf(IntRect.Zero) }
     DisposableEffect(Unit) { onDispose { if (mine[0] != IntRect.Zero && box.trigger == mine[0]) box.trigger = IntRect.Zero } }
+    // Put away unseen while Settings holds the sidebar's place, it takes the
+    // mark back where it last was as it shows again.
+    val seen = remember { arrayOf(IntRect.Zero) }
+    val shown = LocalPageShown.current
+    LaunchedEffect(shown) {
+        if (shown && !app.inSettings && seen[0] != IntRect.Zero && box.trigger != seen[0]) {
+            mine[0] = seen[0]
+            box.trigger = seen[0]
+        }
+    }
     NavRow(
         if (app.mac) "Search (⌘K)" else "Search (Ctrl+K)",
         OctoIcons.Search,
         selected = box.open,
         rail = true,
         modifier = Modifier.onGloballyPositioned {
-            if (app.inSettings) return@onGloballyPositioned
             val at = it.windowRect()
+            seen[0] = at
+            if (app.inSettings) return@onGloballyPositioned
             mine[0] = at
             box.trigger = at
         },

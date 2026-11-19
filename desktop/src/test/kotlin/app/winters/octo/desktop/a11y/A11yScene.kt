@@ -235,10 +235,13 @@ class A11yScene(
         render(2)
     }
 
-    // Every node, depth first, in the unmerged tree.
+    // Every node, depth first, in the unmerged tree. What is made but put
+    // away unplaced (the sidebar and the page under Settings) is left out
+    // with all under it, as it is not on screen.
     fun nodes(merged: Boolean = false): List<SemanticsNode> {
         val all = mutableListOf<SemanticsNode>()
         fun walk(node: SemanticsNode) {
+            if (!node.layoutInfo.isPlaced) return
             all += node
             node.children.forEach(::walk)
         }

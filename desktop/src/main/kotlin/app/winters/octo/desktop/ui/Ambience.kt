@@ -344,6 +344,14 @@ fun WashCover.keyColour(): Color = if (main == 0) OctoKey else keyColour(main)
 // the full player. What moves rests while it is not.
 val LocalWindowShown = compositionLocalOf { true }
 
+// Whether the part of the frame that reads it is the one on screen. The
+// page Settings was opened from, and the sidebar whose place Settings'
+// list takes, stay made, unseen, while Settings shows (and Settings' list
+// while it does not); what is put away lets go of what it holds for the
+// listener (the find shortcut, the search box's mark, a watch on the
+// server) until it shows again.
+val LocalPageShown = compositionLocalOf { true }
+
 // Whether the window is drawn by the processor, without the graphics card
 // (an old or virtual machine). A moving wash costs too much there, so it
 // holds still.

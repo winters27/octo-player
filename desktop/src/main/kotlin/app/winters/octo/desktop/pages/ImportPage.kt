@@ -46,6 +46,7 @@ import app.winters.octo.desktop.imports.ImportDropZone
 import app.winters.octo.desktop.imports.sendImportFile
 import app.winters.octo.ui.imports.ImportModel
 import app.winters.octo.desktop.nav.Visit
+import app.winters.octo.desktop.ui.LocalPageShown
 import app.winters.octo.subsonic.ImportListSummary
 import app.winters.octo.subsonic.ImportOverview
 import app.winters.octo.subsonic.ImportTrack
@@ -73,9 +74,10 @@ import app.winters.octo.ui.imports.title
 @Composable
 fun ImportPage(app: AppState, visit: Visit) {
     val model = app.imports
-    DisposableEffect(app.connection) {
-        model.watch()
-        onDispose { model.stop() }
+    val shown = LocalPageShown.current
+    DisposableEffect(app.connection, shown) {
+        if (shown) model.watch()
+        onDispose { if (shown) model.stop() }
     }
     val overview = model.overview
     val problem = model.problem

@@ -99,6 +99,7 @@ import app.winters.octo.desktop.settings.name
 import app.winters.octo.desktop.system.LocalSystem
 import app.winters.octo.desktop.system.hasDiscord
 import app.winters.octo.desktop.ui.windowRect
+import app.winters.octo.desktop.ui.LocalPageShown
 import kotlinx.coroutines.flow.filterNotNull
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -347,8 +348,11 @@ private fun AccountCard(app: AppState, onOpen: () -> Unit) {
     val home = app.home
     // The covers come from Home's shelves, read here when Home was never
     // opened on this server; the check is asked each time Settings opens.
-    LaunchedEffect(inUse, home) { home?.refresh() }
-    LaunchedEffect(inUse) { app.serverFacts.refresh() }
+    // The list stays made while the sidebar shows, so both are asked as it
+    // comes into view.
+    val shown = LocalPageShown.current
+    LaunchedEffect(inUse, home, shown) { if (shown) home?.refresh() }
+    LaunchedEffect(inUse, shown) { if (shown) app.serverFacts.refresh() }
     val check = app.serverFacts.checks[inUse]?.takeIf { switching == null }
     val trouble = check.troubleWords()
     val status = when {

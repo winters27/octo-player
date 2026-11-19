@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import app.winters.octo.design.LocalFocusVisibility
@@ -82,6 +83,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isBackPressed
 import androidx.compose.ui.input.pointer.isForwardPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -121,6 +123,7 @@ import app.winters.octo.desktop.actionFor
 import app.winters.octo.desktop.library.Cover
 import app.winters.octo.desktop.library.LocalCovers
 import app.winters.octo.desktop.nav.Page
+import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.pages.LiveRadioPage
 import app.winters.octo.desktop.pages.AlbumPage
 import app.winters.octo.desktop.pages.AlbumsPage
@@ -304,6 +307,16 @@ internal fun Modifier.part(parts: FrameFocus, me: FocusRequester, app: AppState)
 
 // Draws nothing while `hidden`, keeping what is inside composed and laid out.
 private fun Modifier.drawnUnless(hidden: Boolean): Modifier = drawWithContent { if (!hidden) drawContent() }
+
+// Made and measured, but not placed, while `away`: ready to show at once,
+// yet not drawn, not in a screen reader's reach, and out of the pointer's
+// and the keyboard's.
+private fun Modifier.putAway(away: Boolean): Modifier = this
+    .then(if (away) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
+    .layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { if (!away) placeable.place(0, 0) }
+    }
 
 // How long the sidebar and Settings' list take to trade places; how long
 // the face leaving takes to go, and how long the face coming waits before
@@ -504,22 +517,27 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
                 ) {
                     // Each face is laid out at its own width, so nothing in
                     // it wraps anew while the slot changes width.
-                    // The face coming is made at once, while it waits unseen, so
-                    // making it never stalls the swap halfway.
-                    if (!inSettings || sidebarGone < 1f) {
-                        Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(fit.sidebar).face(-shift * sidebarGone, 1f - sidebarGone, leaving = inSettings)) {
+                    // Both faces stay made the whole time, the one put away
+                    // unseen, so a swap never has to make either.
+                    val sidebarAway = inSettings && sidebarGone >= 1f
+                    val listAway = !inSettings && listGone >= 1f
+                    val windowShown = LocalWindowShown.current
+                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(fit.sidebar).putAway(sidebarAway).face(-shift * sidebarGone, 1f - sidebarGone, leaving = inSettings)) {
+                        CompositionLocalProvider(LocalWindowShown provides (windowShown && !sidebarAway), LocalPageShown provides !sidebarAway) {
                             Sidebar(app, backdrop, Modifier.fillMaxSize(), rail = fit.rail, list = sidebarList, film = false, settingsRow = handOff.settingsRow, soundRow = handOff.soundRow)
                         }
-                        if (!fit.rail && !inSettings && across == 0f) {
-                            ResizeHandle(
-                                onDrag = { sidebar = (sidebar + it).coerceIn(FrameSize.SidebarMin, FrameSize.SidebarMax) },
-                                onDone = { app.updateFrame { f -> f.copy(sidebarWidth = sidebar.value) } },
-                                modifier = Modifier.align(Alignment.CenterEnd),
-                            )
-                        }
                     }
-                    if (inSettings || listGone < 1f) {
-                        Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(listFit.sidebar).face(shift * listGone, 1f - listGone, leaving = !inSettings)) {
+                    if (!fit.rail && !inSettings && across == 0f) {
+                        ResizeHandle(
+                            onDrag = { sidebar = (sidebar + it).coerceIn(FrameSize.SidebarMin, FrameSize.SidebarMax) },
+                            onDone = { app.updateFrame { f -> f.copy(sidebarWidth = sidebar.value) } },
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                        )
+                    }
+                    // Settings' list stays made while the sidebar shows, unseen,
+                    // so opening Settings never has to make it.
+                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(listFit.sidebar).putAway(listAway).face(shift * listGone, 1f - listGone, leaving = !inSettings)) {
+                        CompositionLocalProvider(LocalWindowShown provides (windowShown && !listAway), LocalPageShown provides !listAway) {
                             SettingsList(app, handOff.chosen, live = inSettings, modifier = Modifier.fillMaxSize())
                         }
                     }
@@ -717,37 +735,64 @@ private fun Notice(
 }
 
 // The page for where the listener is. Each visit is its own composition, so
-// its scroll spot is its own.
+// its scroll spot is its own. Under Settings the page it was opened from
+// stays made, unseen, still and out of the keyboard's and the pointer's
+// reach, so leaving Settings shows it again as it was, at once, instead of
+// making it anew.
 @Composable
 private fun PageHost(app: AppState) {
     val visit = app.navigator.current
-    key(visit.id) {
-        when (val page = visit.page) {
-            Page.Home -> HomePage(app, visit)
-            Page.Search -> SearchPage(app, visit)
-            Page.Songs -> SongsPage(app, visit)
-            Page.Albums -> AlbumsPage(app, visit)
-            Page.Artists -> ArtistsPage(app, visit)
-            Page.Genres -> GenresPage(app, visit)
-            Page.Folders -> FoldersPage(app, visit)
-            Page.Favourites -> FavouritesPage(app, visit)
-            Page.History -> HistoryPage(app, visit)
-            Page.RecentlyAdded -> RecentlyAddedPage(app, visit)
-            Page.LibraryHealth -> LibraryHealthPage(app, visit)
-            Page.Imports -> ImportPage(app, visit)
-            Page.Charts -> ChartsPage(app, visit)
-            Page.Family -> FamilyPage(app, visit)
-            Page.LiveRadio -> LiveRadioPage(app, visit)
-            Page.Settings -> SettingsPage(app, visit)
-            is Page.Album -> AlbumPage(app, visit, page.id)
-            is Page.Artist -> ArtistPage(app, visit, page.id, page.name)
-            is Page.Genre -> GenrePage(app, visit, page.name)
-            is Page.Folder -> FolderPage(app, visit, page.id, page.name)
-            is Page.Playlist -> PlaylistPage(app, visit, page.id)
-            is Page.Shelf -> ShelfPage(app, visit, page.shelf)
-            is Page.LiveList -> LiveListPage(app, visit, page.id, page.editing)
-            is Page.NewLiveList -> NewLiveListPage(app, visit, page)
+    val under = app.navigator.behind?.takeIf { visit.page == Page.Settings && it.page != Page.Settings }
+    val focus = LocalFocusManager.current
+    listOfNotNull(under, visit).forEach { each ->
+        key(each.id) {
+            val hidden = each.id != visit.id
+            var holdsKeyboard by remember { mutableStateOf(false) }
+            // A page that had the keyboard as Settings opened lets go of it,
+            // as it did when it was put away.
+            LaunchedEffect(hidden) { if (hidden && holdsKeyboard) focus.clearFocus(force = true) }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { holdsKeyboard = it.hasFocus }
+                    .putAway(hidden),
+            ) {
+                CompositionLocalProvider(
+                    LocalWindowShown provides (LocalWindowShown.current && !hidden),
+                    LocalPageShown provides !hidden,
+                ) { PageFor(app, each) }
+            }
         }
+    }
+}
+
+@Composable
+private fun PageFor(app: AppState, visit: Visit) {
+    when (val page = visit.page) {
+        Page.Home -> HomePage(app, visit)
+        Page.Search -> SearchPage(app, visit)
+        Page.Songs -> SongsPage(app, visit)
+        Page.Albums -> AlbumsPage(app, visit)
+        Page.Artists -> ArtistsPage(app, visit)
+        Page.Genres -> GenresPage(app, visit)
+        Page.Folders -> FoldersPage(app, visit)
+        Page.Favourites -> FavouritesPage(app, visit)
+        Page.History -> HistoryPage(app, visit)
+        Page.RecentlyAdded -> RecentlyAddedPage(app, visit)
+        Page.LibraryHealth -> LibraryHealthPage(app, visit)
+        Page.Imports -> ImportPage(app, visit)
+        Page.Charts -> ChartsPage(app, visit)
+        Page.Family -> FamilyPage(app, visit)
+        Page.LiveRadio -> LiveRadioPage(app, visit)
+        Page.Settings -> SettingsPage(app, visit)
+        is Page.Album -> AlbumPage(app, visit, page.id)
+        is Page.Artist -> ArtistPage(app, visit, page.id, page.name)
+        is Page.Genre -> GenrePage(app, visit, page.name)
+        is Page.Folder -> FolderPage(app, visit, page.id, page.name)
+        is Page.Playlist -> PlaylistPage(app, visit, page.id)
+        is Page.Shelf -> ShelfPage(app, visit, page.shelf)
+        is Page.LiveList -> LiveListPage(app, visit, page.id, page.editing)
+        is Page.NewLiveList -> NewLiveListPage(app, visit, page)
     }
 }
 

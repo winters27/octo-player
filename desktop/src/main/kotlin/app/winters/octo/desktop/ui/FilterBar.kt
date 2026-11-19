@@ -90,8 +90,9 @@ fun FilterBar(
     oneLine: Boolean = false,
 ) {
     val focus = remember { FocusRequester() }
-    DisposableEffect(focus) {
-        app.pageFilterFocus = focus
+    val shown = LocalPageShown.current
+    DisposableEffect(focus, shown) {
+        if (shown) app.pageFilterFocus = focus
         onDispose { if (app.pageFilterFocus === focus) app.pageFilterFocus = null }
     }
     var anchor by remember { mutableStateOf(IntRect.Zero) }

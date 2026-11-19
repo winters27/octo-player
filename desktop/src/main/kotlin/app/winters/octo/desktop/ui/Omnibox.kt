@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -102,10 +103,26 @@ fun OmniField(app: AppState, modifier: Modifier = Modifier) {
     val lines = rememberOmniLines(app)
     val mine = remember { arrayOf(IntRect.Zero) }
     DisposableEffect(Unit) { onDispose { if (mine[0] != IntRect.Zero && box.field == mine[0]) box.field = IntRect.Zero } }
+    // A field put away unseen (the sidebar's, while Settings holds its
+    // place) lets go of the mark, as it did when it was made anew each time,
+    // and takes it back where it last was as it shows again.
+    val shown by rememberUpdatedState(LocalPageShown.current)
+    val seen = remember { arrayOf(IntRect.Zero) }
+    LaunchedEffect(shown) {
+        if (!shown) {
+            if (mine[0] != IntRect.Zero && box.field == mine[0]) box.field = IntRect.Zero
+            mine[0] = IntRect.Zero
+        } else if (mine[0] == IntRect.Zero && seen[0] != IntRect.Zero) {
+            mine[0] = seen[0]
+            box.field = seen[0]
+        }
+    }
     Box(
         modifier
             .onGloballyPositioned {
                 val at = it.windowRect()
+                seen[0] = at
+                if (!shown) return@onGloballyPositioned
                 mine[0] = at
                 box.field = at
             }

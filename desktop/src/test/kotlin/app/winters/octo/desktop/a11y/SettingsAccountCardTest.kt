@@ -114,7 +114,9 @@ class SettingsAccountCardTest {
 
     private fun tiles(): List<String> {
         val all = mutableListOf<String>()
+        // What is put away unplaced is not on screen.
         fun walk(node: SemanticsNode) {
+            if (!node.layoutInfo.isPlaced) return
             node.config.getOrNull(SemanticsProperties.TestTag)?.takeIf { it.startsWith("account-cover:") }?.let { all += it.removePrefix("account-cover:") }
             node.children.forEach(::walk)
         }
@@ -175,6 +177,7 @@ class SettingsAccountCardTest {
     private fun cardWords(): String? {
         var found: String? = null
         fun walk(node: SemanticsNode) {
+            if (!node.layoutInfo.isPlaced) return
             node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.takeIf { it.startsWith("winters, ") }?.let { found = it }
             node.children.forEach(::walk)
         }

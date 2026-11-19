@@ -555,6 +555,55 @@ class ScreenShotsTest {
                 frames("swap-out") { app.navigator.back() }
                 shot(null)
             }
+            // With OCTO_SWAP_WINDOW=1, the same swap in a real window on the
+            // screen, drawn by the graphics card, four times each way: the
+            // longest gap between frames after each change, and how many
+            // frames ran late.
+            if (System.getenv("OCTO_SWAP_WINDOW") == "1") {
+                val gaps = java.util.concurrent.ConcurrentLinkedQueue<Pair<Long, Long>>()
+                lateinit var window: androidx.compose.ui.awt.ComposeWindow
+                SwingUtilities.invokeAndWait {
+                    window = androidx.compose.ui.awt.ComposeWindow().apply {
+                        setSize(1440, 900)
+                        setContent {
+                            androidx.compose.runtime.LaunchedEffect(Unit) {
+                                var last = 0L
+                                while (true) {
+                                    androidx.compose.runtime.withFrameNanos {
+                                        val now = System.nanoTime()
+                                        if (last != 0L) gaps += now to now - last
+                                        last = now
+                                    }
+                                }
+                            }
+                            CompositionLocalProvider(LocalTyping provides TypingState()) { Shell(app, null) {} }
+                        }
+                        isVisible = true
+                    }
+                }
+                Thread.sleep(4_000)
+                val changes = mutableListOf<Pair<String, Long>>()
+                repeat(4) { round ->
+                    SwingUtilities.invokeAndWait {
+                        changes += "in ${round + 1}" to System.nanoTime()
+                        app.navigator.go(Page.Settings)
+                    }
+                    Thread.sleep(1_500)
+                    SwingUtilities.invokeAndWait {
+                        changes += "out ${round + 1}" to System.nanoTime()
+                        app.navigator.back()
+                    }
+                    Thread.sleep(1_500)
+                }
+                SwingUtilities.invokeAndWait { window.dispose() }
+                val steady = gaps.filter { (end, _) -> end < changes.first().second }.map { it.second }.sorted()
+                println("window steady: median gap ${steady[steady.size / 2] / 100_000 / 10.0} ms over ${steady.size} frames")
+                changes.forEach { (name, at) ->
+                    val after = gaps.filter { (end, _) -> end > at && end < at + 600_000_000 }
+                    val longest = after.maxOfOrNull { it.second } ?: 0
+                    println("window $name: longest gap ${longest / 100_000 / 10.0} ms, frames over 25 ms: ${after.count { it.second > 25_000_000 }}")
+                }
+            }
             SwingUtilities.invokeAndWait { app.navigator.go(Page.Settings) }
             // Settings and Sound, at the top, part way down and at the foot,
             // then the same on a wide window.
