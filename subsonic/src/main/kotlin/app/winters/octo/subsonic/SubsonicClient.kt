@@ -202,6 +202,17 @@ class SubsonicClient(
     suspend fun libraryActions(): LibraryActions =
         get("getLibraryActions", key = "libraryActions", serializer = LibraryActions.serializer(), default = LibraryActions())
 
+    // The same, or null when the answer holds no library actions at all: a
+    // missing answer is a failed read, never "no actions". Throws
+    // SubsonicException as every call does.
+    suspend fun libraryActionsOrNull(): LibraryActions? =
+        getOptional("getLibraryActions", emptyMap(), "libraryActions", LibraryActions.serializer())
+
+    // Joins one song onto another's album by tags alone, and asks the server
+    // to say whether the song then shows with the album (`merges=1`).
+    suspend fun joinAlbum(id: String, like: String): LibraryActionResult =
+        libraryAction(id, LIBRARY_ACTION_JOIN_ALBUM, mapOf("like" to like, LIBRARY_JOIN_MERGES to "1"))
+
     // Asks the server to act on one library song's file: LIBRARY_ACTION_REMOVE
     // moves it out of the library into the server's trash, and
     // LIBRARY_ACTION_UPGRADE queues a look for its FLAC and answers at once.

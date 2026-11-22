@@ -18,3 +18,7 @@ ios/Resources/StoreAssets/** -text
 
 # Certificates made with openssl: every checkout writes them with LF, as they were made.
 fixtures/certificate-pins/*.pem text eol=lf
+
+# The words every surface renders: one file, its bytes pinned by the hash beside it.
+shared/core/src/commonTest/resources/library-health-words.json text eol=lf
+*.sha256 text eol=lf

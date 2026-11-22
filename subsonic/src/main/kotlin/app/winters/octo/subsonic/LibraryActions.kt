@@ -40,6 +40,18 @@ const val LIBRARY_ACTION_UNDO = "undo"
 // Put a removed song back from the server's trash.
 const val LIBRARY_ACTION_RESTORE = "restore"
 
+// The marker a join sends so the server joins by tags alone and answers
+// whether the song then shows with its album. Without it the server treats
+// the join as an older app's.
+const val LIBRARY_JOIN_MERGES = "merges"
+
+// The reason a split album's note gives when its songs sit in different
+// libraries of the server.
+const val SPLIT_NOTE_CROSS_LIBRARY = "crossLibrary"
+
+// The caller value of a sign-in that names no user (an API key).
+const val CALLER_UNNAMED = "unnamed"
+
 // The tag names the server reads and writes, as it spells them.
 object SongTag {
     const val TITLE = "title"
@@ -77,6 +89,25 @@ data class LibraryActions(
     // removing and every fix need it; older servers leave it out and did
     // not ask, so it counts as yes.
     val admin: Boolean = true,
+    // False when the server could not tell whether this user is an admin
+    // (its answer then also says admin false); older servers leave it out
+    // and always knew.
+    val adminKnown: Boolean = true,
+    // "named" for a sign-in with a username, "unnamed" for an API key with
+    // none; a value this app does not know reads as named.
+    val caller: String = "named",
+    // Whether Better quality can be used: "off", "noSource" (on, but no
+    // source ready) or "on". Older servers leave it out.
+    val upgrade: String? = null,
+    // The names of the download sources the server allows for it, like
+    // "Soulseek or Lidarr"; empty when it allows none or does not say.
+    val upgradeSources: String = "",
+    // How the server's library groups an album's songs, as the server says
+    // it; left out when it cannot say.
+    val albumRule: String? = null,
+    // Albums the server's last Library health check found split across
+    // libraries, which no join can merge.
+    val splitNotes: List<SplitNote> = emptyList(),
 ) {
     // Whether files can really be changed now: on, allowed, an admin and
     // not a rehearsal.
@@ -103,6 +134,81 @@ data class LibraryActions(
     // Whether a FLAC can really be looked for now. A rehearsal would only
     // fill the server's queue with songs it never swaps, so not then either.
     val canUpgrade: Boolean get() = enabled && allowed && !dryRun && LIBRARY_ACTION_UPGRADE in actions
+
+    // Whether the sign-in names a user. An API key with none cannot be on
+    // the server's allowed list.
+    val named: Boolean get() = caller != CALLER_UNNAMED
+
+    // Better quality as the server says it; a server that leaves it out (or
+    // says a word this app does not know) is read from the actions it lists.
+    val upgradeState: UpgradeStatus
+        get() = UpgradeStatus.of(upgrade) ?: if (LIBRARY_ACTION_UPGRADE in actions) UpgradeStatus.On else UpgradeStatus.Off
+
+    // How the server's library groups an album's songs, when it says; a word
+    // this app does not know reads as unknown.
+    val albumRuleKind: AlbumRule? get() = albumRule?.let { AlbumRule.of(it) }
+}
+
+// Whether Better quality can be used on the server.
+enum class UpgradeStatus(val wire: String) {
+    Off("off"),
+    NoSource("noSource"),
+    On("on"),
+    ;
+
+    companion object {
+        fun of(text: String?): UpgradeStatus? = entries.firstOrNull { it.wire == text?.trim() }
+    }
+}
+
+// How the server's library groups songs into an album.
+enum class AlbumRule(val wire: String) {
+    Tags("tags"),
+    Folder("folder"),
+    FolderOnly("folderOnly"),
+    Unknown("unknown"),
+    ;
+
+    companion object {
+        fun of(text: String?): AlbumRule = entries.firstOrNull { it.wire == text?.trim() } ?: Unknown
+    }
+}
+
+// Whether a joined song now shows with its album on the server's library.
+enum class Merge(val wire: String) {
+    Yes("yes"),
+    No("no"),
+    Unknown("unknown"),
+    ;
+
+    companion object {
+        // Any word but yes and no is an unknown.
+        fun of(text: String?): Merge = entries.firstOrNull { it.wire == text?.trim()?.lowercase() } ?: Unknown
+    }
+}
+
+// Why a joined song still shows apart from its album.
+enum class MergeReason(val wire: String) {
+    Folder("folder"),
+    FolderOnly("folderOnly"),
+    ReleaseIds("releaseIds"),
+    Libraries("libraries"),
+    ;
+
+    companion object {
+        // Null for a reason this app does not know.
+        fun of(text: String?): MergeReason? = entries.firstOrNull { it.wire.equals(text?.trim(), ignoreCase = true) }
+    }
+}
+
+// An album the server's last Library health check found split across
+// libraries: the songs' ids, and why it cannot be joined.
+@Serializable
+data class SplitNote(
+    val songs: List<String> = emptyList(),
+    val reason: String = "",
+) {
+    val crossLibrary: Boolean get() = reason == SPLIT_NOTE_CROSS_LIBRARY
 }
 
 // How one action went, as the server tells it.
@@ -149,8 +255,22 @@ data class LibraryActionResult(
     // For a fix: the song's tags before and after, by SongTag name.
     val before: Map<String, String?>? = null,
     val after: Map<String, String?>? = null,
+    // From a joinAlbum answer: the join wrote nothing because the song's
+    // album tags matched already. Other answers leave it out or say false.
+    val unchanged: Boolean = false,
+    // From a joinAlbum answer: whether the song now shows with its album on
+    // the server's library, "yes", "no" or "unknown"; left out by older servers.
+    val merges: String? = null,
+    // Why a "no": "folder", "folderOnly", "releaseIds" or "libraries".
+    val mergeReason: String? = null,
 ) {
     val outcome: LibraryActionState get() = LibraryActionState.of(state)
+
+    // What the server said about the song and its album; null when it did not.
+    val merge: Merge? get() = merges?.let { Merge.of(it) }
+
+    // Why it still shows apart; null when none is said or the word is unknown.
+    val mergeWhy: MergeReason? get() = MergeReason.of(mergeReason)
 }
 
 // What a lookup found for one song: its tags now and the ones a download

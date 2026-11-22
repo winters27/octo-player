@@ -8,7 +8,10 @@ import app.winters.octo.subsonic.LIBRARY_ACTION_RESTORE
 import app.winters.octo.subsonic.LIBRARY_ACTION_RETAG
 import app.winters.octo.subsonic.LIBRARY_ACTION_UNDO
 import app.winters.octo.subsonic.LibraryActionResult
+import app.winters.octo.subsonic.LIBRARY_JOIN_MERGES
 import app.winters.octo.subsonic.LibraryActionState
+import app.winters.octo.subsonic.Merge
+import app.winters.octo.subsonic.MergeReason
 import app.winters.octo.subsonic.SongLookup
 import app.winters.octo.subsonic.SongTag
 import java.util.Locale
@@ -265,7 +268,7 @@ sealed interface FixStep {
     val with: Map<String, String>
         get() = when (this) {
             is Retag -> tags
-            is JoinAlbum -> mapOf("like" to like)
+            is JoinAlbum -> mapOf("like" to like, LIBRARY_JOIN_MERGES to "1")
             is Remove -> if (copy) mapOf("copy" to "true") else emptyMap()
             else -> emptyMap()
         }
@@ -304,6 +307,9 @@ data class FixOutcome(
     val stopped: Boolean = false,
     // The server's own words for steps done, when it gave any.
     val said: Map<FixStep, String> = emptyMap(),
+    // What each join step's answer said about the song and its album, for
+    // the done and the unchanged ones.
+    val joins: Map<FixStep, JoinSaid> = emptyMap(),
 ) {
     val removed: Set<String> get() = done.filterIsInstance<FixStep.Remove>().mapTo(HashSet()) { it.id }
 
@@ -311,21 +317,28 @@ data class FixOutcome(
     val undo: List<FixStep> get() = done.asReversed().mapNotNull { it.undo }
 
     // The same run, counted.
-    fun tally(): FixTally = FixTally(
-        removed = done.count { it is FixStep.Remove },
-        retagged = done.count { it is FixStep.Retag },
-        joined = done.count { it is FixStep.JoinAlbum },
-        covered = done.count { it is FixStep.AddCover },
-        restored = done.count { it is FixStep.Restore },
-        undone = done.count { it is FixStep.Undo },
-        unchanged = unchanged.size,
-        failed = failed.size,
-        firstFailed = failed.firstOrNull(),
-        first = done.firstOrNull() ?: failed.firstOrNull()?.first,
-        firstSaid = done.firstOrNull()?.let { said[it] },
-        rehearsed = rehearsed,
-        stopped = stopped,
-    )
+    fun tally(): FixTally {
+        val counted = FixTally(
+            removed = done.count { it is FixStep.Remove },
+            retagged = done.count { it is FixStep.Retag },
+            joined = done.count { it is FixStep.JoinAlbum },
+            covered = done.count { it is FixStep.AddCover },
+            restored = done.count { it is FixStep.Restore },
+            undone = done.count { it is FixStep.Undo },
+            unchanged = unchanged.size,
+            failed = failed.size,
+            firstFailed = failed.firstOrNull(),
+            first = done.firstOrNull() ?: failed.firstOrNull()?.first,
+            firstSaid = done.firstOrNull()?.let { said[it] },
+            rehearsed = rehearsed,
+            stopped = stopped,
+        )
+        val answered = done.map { it to true } + unchanged.map { it to false }
+        return answered.fold(counted) { now, (step, wasDone) ->
+            val saidOf = joins[step]
+            if (step is FixStep.JoinAlbum && saidOf != null) now.withJoin(step, saidOf, wasDone) else now
+        }
+    }
 
     // One line for the window: what was done, and what was not.
     fun summary(): String = tally().summary()
@@ -349,6 +362,11 @@ data class FixTally(
     val firstSaid: String? = null,
     val rehearsed: Boolean = false,
     val stopped: Boolean = false,
+    // Done joins whose answer did not say the song shows with its album: what
+    // they did is give it the album's tags, not move it.
+    val joinsGiven: Int = 0,
+    // Where each joined album stands, by its lead's id, as the answers said.
+    val leads: Map<String, LeadStanding> = emptyMap(),
 ) {
     // How many steps were done.
     val done: Int get() = removed + retagged + joined + covered + restored + undone
@@ -364,12 +382,23 @@ data class FixTally(
                 is FixStep.Restore -> copy(restored = restored + 1)
                 is FixStep.Undo -> copy(undone = undone + 1)
             }
-            if (first == null) counted.copy(first = step, firstSaid = answer.said) else counted
+            val join = answer.join
+            val said = if (step is FixStep.JoinAlbum && join != null) counted.withJoin(step, join, done = true) else counted
+            if (first == null) said.copy(first = step, firstSaid = answer.said) else said
         }
-        StepAnswer.Unchanged -> copy(unchanged = unchanged + 1)
+        is StepAnswer.Unchanged -> {
+            val join = answer.join
+            val said = if (step is FixStep.JoinAlbum && join != null) withJoin(step, join, done = false) else this
+            said.copy(unchanged = unchanged + 1)
+        }
         StepAnswer.Rehearsed -> copy(rehearsed = true)
         is StepAnswer.Failed -> copy(failed = failed + 1, firstFailed = firstFailed ?: (step to answer.words), first = first ?: step)
     }
+
+    // The lines about albums that still show apart, which `summary` ends with,
+    // for a window that shows them apart from the rest (the desktop's notice
+    // keeps them in its details).
+    fun afterWords(): String = afterLines(leads.values)
 
     // One line for the window: what was done, and what was not.
     fun summary(): String {
@@ -384,12 +413,13 @@ data class FixTally(
         val parts = ArrayList<String>()
         if (removed > 0) parts += "removed ${countText(removed, "song", "songs")}"
         if (retagged > 0) parts += "changed the tags of ${countText(retagged, "song", "songs")}"
-        if (joined > 0) parts += "moved ${countText(joined, "song", "songs")} onto their album"
+        if (joined > 0) parts += (if (joinsGiven == 0) JoinHead.Moved else JoinHead.Gave).words(joined)
         if (covered > 0) parts += "added ${countText(covered, "cover", "covers")}"
         if (restored > 0) parts += "put back ${countText(restored, "song", "songs")}"
         if (undone > 0) parts += "undid the changes to ${countText(undone, "song", "songs")}"
+        val apart = leads.values.any { it !is LeadStanding.Together }
         val head = if (parts.isEmpty()) {
-            if (unchanged > 0) "Nothing needed changing." else "Nothing was done."
+            if (unchanged > 0) (if (apart) JoinHead.Matched.words() else "Nothing needed changing.") else "Nothing was done."
         } else {
             parts.joinToString(", ").replaceFirstChar { it.titlecase(Locale.ROOT) } + "."
         }
@@ -397,17 +427,56 @@ data class FixTally(
         val miss = firstFailed?.let { (step, words) ->
             if (failed == 1) " ${step.title}: $words" else " ${countText(failed, "song", "songs")} could not be done, like ${step.title}: $words"
         }.orEmpty()
-        return "$head$stop$miss"
+        val after = afterLines(leads.values).let { if (it.isEmpty()) "" else " $it" }
+        return "$head$stop$miss$after"
     }
+}
+
+// What a join step's answer said about the song and its album: whether they
+// now show as one on the server, and why not. A null merge: the server did
+// not say (an older server).
+data class JoinSaid(val merge: Merge?, val reason: MergeReason?)
+
+// Where one joined album stands, by what its songs' answers said.
+sealed interface LeadStanding {
+    data object Together : LeadStanding
+
+    // Still shows apart, for a reason the server named.
+    data class Apart(val reason: MergeReason) : LeadStanding
+
+    // The server could not say, or said a reason this app does not know.
+    data object Unsure : LeadStanding
+}
+
+private fun LeadStanding?.then(next: LeadStanding): LeadStanding = when {
+    this is LeadStanding.Apart -> this
+    next is LeadStanding.Apart -> next
+    this is LeadStanding.Unsure || next is LeadStanding.Unsure -> LeadStanding.Unsure
+    else -> LeadStanding.Together
+}
+
+// The tally with one more join answered. `done`: the join wrote something.
+// An answer that says nothing about the album (an older server) changes
+// nothing, so those runs read as they always did.
+internal fun FixTally.withJoin(step: FixStep.JoinAlbum, said: JoinSaid, done: Boolean): FixTally {
+    val merge = said.merge ?: return this
+    val standing = when (merge) {
+        Merge.Yes -> LeadStanding.Together
+        Merge.No -> said.reason?.let { LeadStanding.Apart(it) } ?: LeadStanding.Unsure
+        Merge.Unknown -> LeadStanding.Unsure
+    }
+    val given = if (done && merge != Merge.Yes) joinsGiven + 1 else joinsGiven
+    return copy(joinsGiven = given, leads = leads + (step.like to leads[step.like].then(standing)))
 }
 
 // How one step went.
 sealed interface StepAnswer {
-    // Done, with the server's own words for it when it gave any.
-    data class Done(val said: String?) : StepAnswer
+    // Done, with the server's own words for it when it gave any, and what a
+    // join said about the album.
+    data class Done(val said: String?, val join: JoinSaid? = null) : StepAnswer
 
     // Nothing needed changing.
-    data object Unchanged : StepAnswer
+    data class Unchanged(val join: JoinSaid? = null) : StepAnswer
 
     // The server only rehearsed it.
     data object Rehearsed : StepAnswer
@@ -422,12 +491,15 @@ sealed interface StepAnswer {
 suspend fun sendStep(step: FixStep, send: suspend (FixStep) -> LibraryActionResult, failure: (Throwable) -> String): StepAnswer =
     try {
         val answer = send(step)
+        val join = answer.joinSaid(step)
         when (answer.outcome) {
-            LibraryActionState.Applied -> StepAnswer.Done(answer.detail?.takeIf(String::isNotBlank))
+            LibraryActionState.Applied -> StepAnswer.Done(answer.detail?.takeIf(String::isNotBlank), join)
             LibraryActionState.Rehearsed -> StepAnswer.Rehearsed
-            // Skipped with nothing to change is not a failure: the song
-            // already says it, or the cover is there.
-            LibraryActionState.Skipped -> if (answer.detail.isNothingToDo()) StepAnswer.Unchanged else StepAnswer.Failed(answer.words())
+            // Skipped with nothing to change is not a failure: the server
+            // says so (`unchanged`), or, from a server that does not, the
+            // song already says it or the cover is there.
+            LibraryActionState.Skipped ->
+                if (answer.unchanged || answer.detail.isNothingToDo()) StepAnswer.Unchanged(join) else StepAnswer.Failed(answer.words())
             else -> StepAnswer.Failed(answer.words())
         }
     } catch (e: Throwable) {
@@ -449,6 +521,7 @@ suspend fun runFix(
     val unchanged = ArrayList<FixStep>()
     val failed = ArrayList<Pair<FixStep, String>>()
     val said = HashMap<FixStep, String>()
+    val joins = HashMap<FixStep, JoinSaid>()
     var rehearsed = false
     var stopped = false
     progress(0, steps.size)
@@ -461,21 +534,29 @@ suspend fun runFix(
             is StepAnswer.Done -> {
                 done += step
                 answer.said?.let { said[step] = it }
+                answer.join?.let { joins[step] = it }
             }
             StepAnswer.Rehearsed -> rehearsed = true
-            StepAnswer.Unchanged -> unchanged += step
+            is StepAnswer.Unchanged -> {
+                unchanged += step
+                answer.join?.let { joins[step] = it }
+            }
             is StepAnswer.Failed -> failed += step to answer.words
         }
         progress(index + 1, steps.size)
     }
-    return FixOutcome(done, unchanged, failed, rehearsed, stopped, said)
+    return FixOutcome(done, unchanged, failed, rehearsed, stopped, said, joins)
 }
+
+// What a join answer said about the song and its album, for a join step.
+private fun LibraryActionResult.joinSaid(step: FixStep): JoinSaid? =
+    if (step is FixStep.JoinAlbum && merge != null) JoinSaid(merge, mergeWhy) else null
 
 private fun LibraryActionResult.words(): String = detail?.takeIf(String::isNotBlank) ?: "the server said $state"
 
 private val NothingToDo = listOf("nothing to change", "already", "picture of its own", "has a picture")
 
-private fun String?.isNothingToDo(): Boolean {
+internal fun String?.isNothingToDo(): Boolean {
     val text = this?.lowercase(Locale.ROOT) ?: return false
     return NothingToDo.any { it in text }
 }

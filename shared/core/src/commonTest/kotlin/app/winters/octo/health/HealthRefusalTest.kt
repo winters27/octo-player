@@ -1,0 +1,236 @@
+package app.winters.octo.health
+
+import app.winters.octo.subsonic.ActionsRead
+import app.winters.octo.subsonic.AlbumRule
+import app.winters.octo.subsonic.LibraryActions
+import app.winters.octo.subsonic.SplitNote
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+// Who can fix a check, in PLAN 3.5's order, and the words for it.
+class HealthRefusalTest {
+    private val everything = listOf("remove", "restore", "retag", "undo", "joinAlbum", "lookup", "cover", "upgrade")
+
+    private fun actions(
+        names: List<String> = everything,
+        enabled: Boolean = true,
+        allowed: Boolean = true,
+        dryRun: Boolean = false,
+        admin: Boolean = true,
+        adminKnown: Boolean = true,
+        caller: String = "named",
+        upgrade: String? = null,
+        sources: String = "",
+    ) = ActionsRead.Read(
+        LibraryActions(
+            enabled = enabled, allowed = allowed, dryRun = dryRun, actions = names, admin = admin, adminKnown = adminKnown,
+            caller = caller, upgrade = upgrade, upgradeSources = sources,
+        ),
+    )
+
+    private fun refusals(read: ActionsRead) = HealthCheck.entries.associateWith { refusalFor(it, read) }
+
+    @Test
+    fun aServerThatIsNotOctoSaysNothingAboutFixing() {
+        assertTrue(refusals(ActionsRead.NotOcto).values.all { it == null })
+    }
+
+    // The read not answered or failed: unknown for every check.
+    @Test
+    fun aReadNotAnsweredOrFailedIsUnknownForEveryCheck() {
+        for (read in listOf(ActionsRead.NotRead, ActionsRead.Failed)) assertTrue(refusals(read).values.all { it == Refusal.Unknown })
+    }
+
+    @Test
+    fun aSignInWithNoUsernameIsToldToSignInWhateverTheCheck() {
+        val unnamed = refusals(actions(caller = "unnamed"))
+        assertTrue(unnamed.toString(), unnamed.values.all { it == Refusal.NoUsername })
+        assertEquals("Sign in with your username to fix these here.", Refusal.NoUsername.words(HealthCheck.NoYear))
+    }
+
+    // A listener is told only the owner can, except for No length, which a
+    // listener may ask for when it is on.
+    @Test
+    fun aListenerIsToldOnlyTheOwnerCanFixExceptForNoLength() {
+        val listener = refusals(actions(admin = false, upgrade = "on"))
+        for ((check, refusal) in listener) {
+            if (check == HealthCheck.NoLength) assertNull(refusal) else assertEquals(check.name, Refusal.OwnerOnly, refusal)
+        }
+    }
+
+    @Test
+    fun anAdminTheServerCouldNotPlaceIsToldUnknownNotOwnerOnly() {
+        val unplaced = refusals(actions(admin = false, adminKnown = false, upgrade = "on"))
+        for ((check, refusal) in unplaced) {
+            if (check == HealthCheck.NoLength) assertNull(refusal) else assertEquals(check.name, Refusal.Unknown, refusal)
+        }
+    }
+
+    @Test
+    fun aFreshServerNamesEveryThingInTheAdminsWay() {
+        val fresh = actions(names = emptyList(), enabled = false, allowed = false, dryRun = true)
+        val refusal = refusalFor(HealthCheck.Duplicates, fresh)
+        assertEquals(Refusal.AdminBlockers(off = true, actionOff = true, notAllowed = true, rehearsal = true), refusal)
+        assertEquals(
+            "To fix these copies here, open Library actions on Octo's dashboard and turn library actions and the Delete action on, " +
+                "add yourself to the allowed list and turn rehearsal off.",
+            refusal!!.words(HealthCheck.Duplicates),
+        )
+    }
+
+    @Test
+    fun oneBlockerReadsWithNoCommaAndTwoWithAnAnd() {
+        val deleteOff = refusalFor(HealthCheck.Duplicates, actions(names = everything - "remove"))
+        assertEquals(
+            "To fix these copies here, open Library actions on Octo's dashboard and turn on the Delete action.",
+            deleteOff!!.words(HealthCheck.Duplicates),
+        )
+        val two = refusalFor(HealthCheck.Duplicates, actions(names = everything - "remove", allowed = false))
+        assertEquals(
+            "To fix these copies here, open Library actions on Octo's dashboard and turn on the Delete action and add yourself to the allowed list.",
+            two!!.words(HealthCheck.Duplicates),
+        )
+        val betterOff = refusalFor(HealthCheck.NoLength, actions(enabled = false, upgrade = "off"))
+        assertEquals(
+            "To find better copies of these songs here, open Library actions on Octo's dashboard and turn library actions and the Better quality action on.",
+            betterOff!!.words(HealthCheck.NoLength),
+        )
+    }
+
+    @Test
+    fun anAdminWithNoSourceIsToldWhichSourcesAreNeeded() {
+        val named = refusalFor(HealthCheck.NoLength, actions(upgrade = "noSource", sources = "Soulseek or Lidarr"))
+        assertEquals(Refusal.NoSource("Soulseek or Lidarr"), named)
+        assertEquals("Finding a higher quality copy needs Soulseek or Lidarr set up on this server.", named!!.words(HealthCheck.NoLength))
+        assertEquals(
+            "Finding a higher quality copy needs a download source set up on this server.",
+            refusalFor(HealthCheck.NoLength, actions(upgrade = "noSource"))!!.words(HealthCheck.NoLength),
+        )
+    }
+
+    @Test
+    fun anActionNoSettingCanFixIsSaidPlainly() {
+        assertEquals(Refusal.CannotCovers, refusalFor(HealthCheck.NoCover, actions(names = everything - "cover")))
+        assertEquals(Refusal.CannotTags, refusalFor(HealthCheck.NoYear, actions(names = everything - "retag")))
+        assertEquals(Refusal.CannotTags, refusalFor(HealthCheck.SplitAlbums, actions(names = everything - "joinAlbum")))
+        assertEquals(Refusal.CannotTags, refusalFor(HealthCheck.NoTrackNumber, actions(names = everything - "lookup")))
+        // Positive twin: everything there, nothing refused.
+        assertTrue(refusals(actions(upgrade = "on")).values.all { it == null })
+    }
+
+    @Test
+    fun aListenerAskingForBetterCopiesIsToldWhatStopsThem() {
+        fun listener(check: HealthCheck = HealthCheck.NoLength, enabled: Boolean = true, allowed: Boolean = true, dryRun: Boolean = false, upgrade: String? = "on", sources: String = "") =
+            refusalFor(check, actions(admin = false, enabled = enabled, allowed = allowed, dryRun = dryRun, upgrade = upgrade, sources = sources))
+        assertEquals(Refusal.OffListener, listener(enabled = false))
+        assertEquals(Refusal.NotListedListener, listener(allowed = false))
+        assertEquals(Refusal.RehearsalListener, listener(dryRun = true))
+        assertEquals(Refusal.ActionOffListener, listener(upgrade = "off"))
+        assertEquals(Refusal.NoSourceListener("Soulseek"), listener(upgrade = "noSource", sources = "Soulseek"))
+        assertEquals("Your server's owner has not set up Soulseek here.", listener(upgrade = "noSource", sources = "Soulseek")!!.words(HealthCheck.NoLength))
+        assertNull(listener())
+    }
+
+    @Test
+    fun aPageThatMixesSongsNamesWhichSongsTheRefusalIsAbout() {
+        assertEquals(
+            "Songs on your Octo server: only your server's owner can fix these copies, from Library health in the Octo app or on Octo's dashboard.",
+            Refusal.OwnerOnly.sentence(HealthCheck.Duplicates, mixed = true),
+        )
+        assertEquals(
+            "Only your server's owner can fix these copies, from Library health in the Octo app or on Octo's dashboard.",
+            Refusal.OwnerOnly.sentence(HealthCheck.Duplicates),
+        )
+    }
+
+    @Test
+    fun theHandLineFollowsHowTheServerGroupsAlbums() {
+        val tags = "By hand: Give every song of the album the same album title, album artist, year and MusicBrainz release id with a tag editor, then let the server rescan."
+        val folder = "By hand: Put the album's songs in one folder, or give them one MusicBrainz release id with a tag editor, then let the server rescan."
+        val only = "By hand: Put the album's songs in one folder, then let the server rescan."
+        assertEquals(tags, HealthCheck.SplitAlbums.handLine(AlbumRule.Tags))
+        assertEquals(folder, HealthCheck.SplitAlbums.handLine(AlbumRule.Folder))
+        assertEquals(folder, HealthCheck.SplitAlbums.handLine(AlbumRule.Unknown))
+        assertEquals(only, HealthCheck.SplitAlbums.handLine(AlbumRule.FolderOnly))
+        // A server that has not said how it groups albums: today's advice.
+        assertEquals("By hand: ${HealthCheck.SplitAlbums.advice()}", HealthCheck.SplitAlbums.handLine(null))
+        // Other checks keep today's advice, whatever the rule.
+        assertEquals("By hand: ${HealthCheck.Duplicates.advice()}", HealthCheck.Duplicates.handLine(AlbumRule.Tags))
+    }
+
+    @Test
+    fun aPageSaysWhatTheFixesDoOrWhyNotAndTheHandLineApart() {
+        val check = HealthCheck.NoYear
+        val offered = checkWords(check, null, null, fixable = true)
+        assertEquals("${check.meaning()} ${check.fixMeaning()}", offered.primary)
+        assertNull(offered.hand)
+        // A local-only page, or a server that is not Octo: today's advice, no hand line.
+        val plain = checkWords(check, null, null, fixable = false)
+        assertEquals("${check.meaning()} ${check.advice()}", plain.primary)
+        assertNull(plain.hand)
+        val refused = checkWords(check, Refusal.OwnerOnly, null, fixable = false)
+        assertEquals("${check.meaning()} ${Refusal.OwnerOnly.sentence(check)}", refused.primary)
+        assertEquals("By hand: ${check.advice()}", refused.hand)
+        assertEquals(HealthCheck.SplitAlbums.handLine(AlbumRule.Folder), checkWords(HealthCheck.SplitAlbums, Refusal.OwnerOnly, AlbumRule.Folder, false).hand)
+        // No refusal and nothing offered: the advice follows the server's rule too.
+        val split = HealthCheck.SplitAlbums
+        assertEquals("${split.meaning()} ${split.handAdvice(AlbumRule.FolderOnly)}", checkWords(split, null, AlbumRule.FolderOnly, false).primary)
+    }
+
+    @Test
+    fun aSplitAlbumWhoseOnlyDifferenceIsSomethingElseSaysItsPartsAreInDifferentFolders() {
+        val album = SplitAlbum(
+            "Mezzanine", "Massive Attack", listOf(AlbumPart("a", listOf(1)), AlbumPart("b", listOf(2))),
+            listOf(AlbumDifferenceValues(AlbumDifference.Other, emptyList())),
+        )
+        assertEquals(SPLIT_BY_FOLDER, album.summary(AlbumRule.Folder))
+        // A server that groups only by folder: the line is true there too.
+        assertEquals(SPLIT_BY_FOLDER, album.summary(AlbumRule.FolderOnly))
+        // Red when the folder line shows for a rule that groups by tags, or one not said.
+        assertEquals(AlbumDifferenceValues(AlbumDifference.Other, emptyList()).words(), album.summary(AlbumRule.Tags))
+        assertEquals(album.summary(), album.summary(AlbumRule.Unknown))
+        assertEquals(album.summary(), album.summary(null))
+        // Another difference as well: the folder line does not hide it.
+        val more = album.copy(differences = listOf(AlbumDifferenceValues(AlbumDifference.Year, listOf("1998", "1999")), AlbumDifferenceValues(AlbumDifference.Other, emptyList())))
+        assertEquals(more.summary(), more.summary(AlbumRule.Folder))
+    }
+
+    @Test
+    fun theJoinSheetsRuleLineIsOnlyForAlbumsGroupedByFolder() {
+        assertTrue(joinRuleLine(AlbumRule.Folder)!!.startsWith("Your library server groups albums by folder."))
+        assertTrue(joinRuleLine(AlbumRule.FolderOnly)!!.startsWith("Your library server groups albums only by folder."))
+        assertNull(joinRuleLine(AlbumRule.Tags))
+        assertNull(joinRuleLine(AlbumRule.Unknown))
+        assertNull(joinRuleLine(null))
+    }
+
+    // splitNotes
+
+    private fun note(vararg songs: String, reason: String = "crossLibrary") = SplitNote(songs.toList(), reason)
+
+    @Test
+    fun aRowTakesTheNoteItsServerIdsOverlap() {
+        val index = CrossLibraryIndex(listOf(note("a", "b"), note("x", "y")))
+        assertTrue(index.covers(listOf("b", "q")))
+        assertTrue(index.covers(listOf("x")))
+        assertFalse(index.covers(listOf("q", "r")))
+        assertFalse(index.covers(emptyList()))
+    }
+
+    // Red when a row overlapping two notes takes the first.
+    @Test
+    fun aRowOverlappingTwoNotesTakesNone() {
+        val index = CrossLibraryIndex(listOf(note("a", "b"), note("x", "y")))
+        assertFalse(index.covers(listOf("a", "x")))
+    }
+
+    @Test
+    fun aNoteWithAReasonTheAppDoesNotKnowIsLeftOut_AndNoNotesIsNone() {
+        assertFalse(CrossLibraryIndex(listOf(note("a", reason = "someDay"))).covers(listOf("a")))
+        assertFalse(CrossLibraryIndex.None.covers(listOf("a")))
+        assertEquals(CrossLibraryIndex(listOf(note("a"))), CrossLibraryIndex(listOf(note("a"))))
+    }
+}

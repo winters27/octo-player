@@ -1,5 +1,7 @@
 package app.winters.octo.health
 
+import app.winters.octo.subsonic.AlbumRule
+import app.winters.octo.subsonic.MergeReason
 import java.util.Locale
 
 // The words both apps use for library health, so a finding reads the same
@@ -95,7 +97,15 @@ fun <T> SplitAlbum<T>.heading(): String {
 
 // Why the parts are one album, when their album artists differ, then
 // what they disagree on.
-fun <T> SplitAlbum<T>.summary(): String = (reasons.map { it.words() } + differences.map { it.words() }).joinToString(" ")
+// With the server's rule (`rule`), an album whose only differences are
+// "something else in the tags" reads that its parts are in different
+// folders, when the server groups albums by folder (or only by folder).
+fun <T> SplitAlbum<T>.summary(rule: AlbumRule? = null): String {
+    val folders = rule == AlbumRule.Folder || rule == AlbumRule.FolderOnly
+    val byFolder = folders && differences.isNotEmpty() && differences.all { it.kind == AlbumDifference.Other }
+    val why = if (byFolder) listOf(SPLIT_BY_FOLDER) else differences.map { it.words() }
+    return (reasons.map { it.words() } + why).joinToString(" ")
+}
 
 // Why parts by different album artists were taken for one album.
 fun SplitReason.words(): String = when (basis) {
@@ -168,3 +178,165 @@ fun healthOverview(checked: Int, kinds: Int): String {
 
 // What the page says when there is nothing to fix.
 const val HEALTH_ALL_CLEAR = "No second copies, no split albums and no missing tags. There is nothing to fix."
+
+// Who can fix a check, and what to do by hand. The sentences are the words
+// table's (docs/library-health-words.json, which every surface renders).
+
+const val MIXED_PREFIX = "Songs on your Octo server: "
+
+const val SPLIT_BY_FOLDER = "The songs' tags agree, but your library server groups albums by folder, and these parts are in different folders."
+
+const val CROSS_LIBRARY_LINE = "Not joined: these songs are in different libraries on your server."
+
+const val UNSURE_AFTER =
+    "If an album still shows apart after the server's next scan, put its songs in one folder, or give them one MusicBrainz release id with a tag editor."
+
+// What a check's fix is called inside a sentence: "fix these copies".
+fun HealthCheck.fixVerb(): String = when (this) {
+    HealthCheck.Duplicates -> "fix these copies"
+    HealthCheck.SplitAlbums -> "join these albums"
+    HealthCheck.NoTrackNumber -> "look these songs up"
+    HealthCheck.NoAlbumArtist, HealthCheck.NoYear, HealthCheck.NoGenre -> "fill these tags in"
+    HealthCheck.NoCover -> "find these covers"
+    HealthCheck.NoLength -> "find better copies of these songs"
+}
+
+// The sentence for why a check cannot be fixed here, with `{verb}` filled.
+fun Refusal.words(check: HealthCheck): String = when (this) {
+    Refusal.OwnerOnly -> "Only your server's owner can ${check.fixVerb()}, from Library health in the Octo app or on Octo's dashboard."
+    Refusal.Unknown -> "Your server's owner can ${check.fixVerb()} from Library health on Octo's dashboard."
+    Refusal.NoUsername -> "Sign in with your username to fix these here."
+    Refusal.OffListener ->
+        "Library actions are off on this server, so nothing can be fixed from here. " +
+            "Your server's owner can turn them on under Library actions on Octo's dashboard."
+    is Refusal.AdminBlockers -> blockerWords(check)
+    Refusal.CannotCovers -> "This server cannot look covers up."
+    Refusal.CannotTags -> "This server cannot change these tags."
+    Refusal.CannotRemove -> "This server cannot remove songs."
+    is Refusal.NoSource -> "Finding a higher quality copy needs ${sourcesText(sources)} set up on this server."
+    is Refusal.NoSourceListener -> "Your server's owner has not set up ${sourcesText(sources)} here."
+    Refusal.NotListedListener -> "Your server's owner can add you to the library actions allowed list to find better copies of these songs here."
+    Refusal.RehearsalListener -> "Library actions are in rehearsal mode on this server, so your server's owner has paused fixes for now."
+    Refusal.ActionOffListener -> "Your server's owner has not turned on Better quality here."
+}
+
+// The download sources a NoSource sentence names; none reads "a download source".
+private fun sourcesText(sources: String): String = sources.trim().ifEmpty { "a download source" }
+
+// The action besides Library actions that a check's fix needs turned on, as
+// the words table names it ("delete", "betterQuality"); null when it needs none.
+fun HealthCheck.blockerAction(): String? = when (this) {
+    HealthCheck.Duplicates -> "delete"
+    HealthCheck.NoLength -> "betterQuality"
+    else -> null
+}
+
+// "To fix these copies here, open Library actions on Octo's dashboard and
+// turn library actions and the Delete action on, add yourself to the allowed
+// list and turn rehearsal off." Every blocker in one sentence: the check's
+// own action joins "turn library actions on" when both are off; two items
+// read "a and b", three "a, b and c".
+private fun Refusal.AdminBlockers.blockerWords(check: HealthCheck): String {
+    val action = when (check.blockerAction()) {
+        "delete" -> "the Delete action"
+        "betterQuality" -> "the Better quality action"
+        else -> null
+    }
+    val items = ArrayList<String>()
+    when {
+        off && actionOff && action != null -> items += "turn library actions and $action on"
+        off -> items += "turn library actions on"
+        actionOff && action != null -> items += "turn on $action"
+    }
+    if (notAllowed) items += "add yourself to the allowed list"
+    if (rehearsal) items += "turn rehearsal off"
+    if (items.isEmpty()) return Refusal.Unknown.words(check)
+    val list = if (items.size == 1) items[0] else items.dropLast(1).joinToString(", ") + " and " + items.last()
+    return "To ${check.fixVerb()} here, open Library actions on Octo's dashboard and $list."
+}
+
+// The refusal as a page says it: on a page that mixes songs of the Octo
+// server with songs from elsewhere, it names which songs it is about.
+fun Refusal.sentence(check: HealthCheck, mixed: Boolean = false): String {
+    val own = words(check)
+    return if (mixed) MIXED_PREFIX + own.replaceFirstChar { it.lowercase() } else own
+}
+
+// What to do by hand for a check: today's advice, and for split albums the
+// advice that fits how the server groups albums (today's advice when the
+// server has not said).
+fun HealthCheck.handAdvice(rule: AlbumRule?): String = when {
+    this != HealthCheck.SplitAlbums || rule == null -> advice()
+    rule == AlbumRule.Tags ->
+        "Give every song of the album the same album title, album artist, year and MusicBrainz release id with a tag editor, then let the server rescan."
+    rule == AlbumRule.FolderOnly -> "Put the album's songs in one folder, then let the server rescan."
+    else -> "Put the album's songs in one folder, or give them one MusicBrainz release id with a tag editor, then let the server rescan."
+}
+
+fun HealthCheck.handLine(rule: AlbumRule?): String = "By hand: ${handAdvice(rule)}"
+
+// What a check's page says: the meaning, then either what the server's fixes
+// do, what to do by hand, or why it cannot be fixed here with the hand line
+// apart (`hand`, set only with a refusal).
+data class CheckWords(val primary: String, val hand: String?)
+
+fun checkWords(check: HealthCheck, refusal: Refusal?, rule: AlbumRule?, fixable: Boolean, mixed: Boolean = false): CheckWords =
+    if (refusal == null) {
+        CheckWords("${check.meaning()} ${if (fixable) check.fixMeaning() else check.handAdvice(rule)}", null)
+    } else {
+        CheckWords("${check.meaning()} ${refusal.sentence(check, mixed)}", check.handLine(rule))
+    }
+
+// After a join: how many albums still show apart, and why, one line for each
+// reason that applies, then the line for albums the server could not say
+// about.
+fun afterLine(reason: MergeReason, albums: Int): String {
+    val shows = if (albums == 1) "1 album still shows" else String.format(Locale.ROOT, "%,d albums still show", albums)
+    return when (reason) {
+        MergeReason.Folder ->
+            "$shows apart: your library server groups albums by folder. " +
+                "Put each album's songs in one folder, or give them one MusicBrainz release id with a tag editor, then let the server rescan."
+        MergeReason.FolderOnly ->
+            "$shows apart: your library server groups albums only by folder. Put each album's songs in one folder, then let the server rescan."
+        MergeReason.ReleaseIds ->
+            "$shows apart: their songs carry different MusicBrainz release ids. " +
+                "Give every song of each album the same release id with a tag editor, then let the server rescan."
+        MergeReason.Libraries ->
+            "$shows apart: their songs are in different libraries on your server, so they cannot become one album there."
+    }
+}
+
+fun afterLines(standings: Collection<LeadStanding>): String {
+    val apart = standings.filterIsInstance<LeadStanding.Apart>().groupingBy { it.reason }.eachCount()
+    val lines = ArrayList<String>()
+    for (reason in MergeReason.entries) apart[reason]?.let { lines += afterLine(reason, it) }
+    if (standings.any { it is LeadStanding.Unsure }) lines += UNSURE_AFTER
+    return lines.joinToString(" ")
+}
+
+// The head of a join's line in a run's summary.
+enum class JoinHead {
+    Moved,
+    Gave,
+    Matched,
+    ;
+
+    fun words(songs: Int = 0): String = when (this) {
+        Moved -> "moved ${countText(songs, "song", "songs")} onto their album"
+        Gave -> "gave ${countText(songs, "song", "songs")} their album's tags"
+        Matched -> "The album tags already matched."
+    }
+}
+
+// The line on the Join sheet about how the server groups albums: songs in
+// other folders keep showing apart. None when the server groups by tags or
+// has not said.
+fun joinRuleLine(rule: AlbumRule?): String? = when (rule) {
+    AlbumRule.Folder ->
+        "Your library server groups albums by folder. Songs in other folders keep showing apart after this join; " +
+            "to join them, put the album's songs in one folder or give them one MusicBrainz release id with a tag editor."
+    AlbumRule.FolderOnly ->
+        "Your library server groups albums only by folder. Songs in other folders keep showing apart after this join; " +
+            "put the album's songs in one folder."
+    else -> null
+}

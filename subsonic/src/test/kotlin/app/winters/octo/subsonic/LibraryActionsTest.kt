@@ -279,4 +279,111 @@ class LibraryActionsTest {
         assertEquals("Angel", trash.songs.single().title)
         assertEquals("2026-11-04T00:00:00Z", trash.songs.single().goneAt)
     }
+
+    // R1a: who can fix it
+
+    // Red when an old server's answer, with none of the new fields, reads as
+    // anything but "named, admin known, Better quality from its actions".
+    @Test
+    fun anOlderServerLeavesTheNewFieldsOutAndTheyReadAsWhatItAlwaysMeant() = runTest {
+        answer(ok(""""libraryActions":{"enabled":true,"allowed":true,"dryRun":false,"actions":["remove","upgrade"],"keepDays":30,"admin":true}"""))
+        val old = client().libraryActions()
+        assertTrue(old.adminKnown)
+        assertTrue(old.named)
+        assertEquals("named", old.caller)
+        assertEquals(null, old.upgrade)
+        assertEquals(UpgradeStatus.On, old.upgradeState)
+        assertEquals("", old.upgradeSources)
+        assertEquals(null, old.albumRule)
+        assertEquals(null, old.albumRuleKind)
+        assertEquals(emptyList<SplitNote>(), old.splitNotes)
+        answer(ok(""""libraryActions":{"enabled":true,"allowed":true,"dryRun":false,"actions":["remove"],"keepDays":30}"""))
+        assertEquals(UpgradeStatus.Off, client().libraryActions().upgradeState)
+    }
+
+    @Test
+    fun theNewFieldsReadAsTheServerSaysThem() = runTest {
+        answer(
+            ok(
+                """"libraryActions":{"enabled":true,"allowed":true,"dryRun":false,"actions":["remove"],"keepDays":30,"admin":false,"adminKnown":false,""" +
+                    """"caller":"unnamed","upgrade":"noSource","upgradeSources":"Soulseek or Lidarr","albumRule":"folderOnly",""" +
+                    """"splitNotes":[{"songs":["a","b"],"reason":"crossLibrary"}]}""",
+            ),
+        )
+        val actions = client().libraryActions()
+        assertFalse(actions.adminKnown)
+        assertFalse(actions.admin)
+        assertFalse(actions.named)
+        assertEquals(UpgradeStatus.NoSource, actions.upgradeState)
+        assertEquals("Soulseek or Lidarr", actions.upgradeSources)
+        assertEquals(AlbumRule.FolderOnly, actions.albumRuleKind)
+        assertEquals(listOf(SplitNote(listOf("a", "b"), "crossLibrary")), actions.splitNotes)
+        assertTrue(actions.splitNotes.single().crossLibrary)
+        // A user who may not be an admin can do none of the admin's fixes.
+        assertFalse(actions.canRemove)
+    }
+
+    // Red when a word this app does not know throws or reads as a known one.
+    @Test
+    fun aWordTheAppDoesNotKnowReadsAsUnknownNeverThrows() = runTest {
+        answer(
+            ok(
+                """"libraryActions":{"enabled":true,"allowed":true,"dryRun":false,"actions":["upgrade"],"keepDays":30,"caller":"stranger",""" +
+                    """"upgrade":"later","albumRule":"cleverly","splitNotes":[{"songs":["a"],"reason":"someDay"}]}""",
+            ),
+        )
+        val actions = client().libraryActions()
+        assertTrue(actions.named)
+        assertEquals(UpgradeStatus.On, actions.upgradeState)
+        assertEquals(AlbumRule.Unknown, actions.albumRuleKind)
+        assertFalse(actions.splitNotes.single().crossLibrary)
+    }
+
+    @Test
+    fun aJoinAskedForSendsTheMergesMarkerAndReadsWhatTheServerSaidOfTheAlbum() = runTest {
+        answer(
+            ok(
+                """"libraryAction":{"id":"abc","action":"joinAlbum","state":"skipped","detail":"Nothing to change: its album tags match the album's.",""" +
+                    """"unchanged":true,"merges":"no","mergeReason":"folder"}""",
+            ),
+        )
+        val result = client().joinAlbum("abc", "lead")
+        val request = server.takeRequest()
+        assertEquals("joinAlbum", request.url.queryParameter("action"))
+        assertEquals("lead", request.url.queryParameter("like"))
+        assertEquals("1", request.url.queryParameter(LIBRARY_JOIN_MERGES))
+        assertTrue(result.unchanged)
+        assertEquals(Merge.No, result.merge)
+        assertEquals(MergeReason.Folder, result.mergeWhy)
+    }
+
+    // Red when an old server's join answer, with no new field, reads as one
+    // that said something about the album.
+    @Test
+    fun anOlderServersJoinAnswerSaysNothingAboutTheAlbum() = runTest {
+        answer(ok(""""libraryAction":{"id":"abc","action":"joinAlbum","state":"applied","detail":"Moved onto Mezzanine."}"""))
+        val result = client().libraryAction("abc", LIBRARY_ACTION_JOIN_ALBUM, mapOf("like" to "lead"))
+        assertFalse(result.unchanged)
+        assertEquals(null, result.merge)
+        assertEquals(null, result.mergeWhy)
+        assertEquals(LibraryActionState.Applied, result.outcome)
+    }
+
+    @Test
+    fun anUnknownMergesWordReadsAsUnknownAndAnUnknownReasonAsNone() = runTest {
+        answer(ok(""""libraryAction":{"id":"abc","action":"joinAlbum","state":"applied","merges":"maybe","mergeReason":"weather"}"""))
+        val result = client().libraryAction("abc", LIBRARY_ACTION_JOIN_ALBUM, mapOf("like" to "lead"))
+        assertEquals(Merge.Unknown, result.merge)
+        assertEquals(null, result.mergeWhy)
+    }
+
+    @Test
+    fun everyKnownMergeAndReasonWordReadsBack() {
+        assertEquals(listOf(Merge.Yes, Merge.No, Merge.Unknown), listOf("yes", "no", "unknown").map { Merge.of(it) })
+        assertEquals(
+            listOf(MergeReason.Folder, MergeReason.FolderOnly, MergeReason.ReleaseIds, MergeReason.Libraries),
+            listOf("folder", "folderOnly", "releaseIds", "libraries").map { MergeReason.of(it) },
+        )
+        assertEquals(listOf(AlbumRule.Tags, AlbumRule.Folder, AlbumRule.FolderOnly, AlbumRule.Unknown), listOf("tags", "folder", "folderOnly", "unknown").map { AlbumRule.of(it) })
+    }
 }
