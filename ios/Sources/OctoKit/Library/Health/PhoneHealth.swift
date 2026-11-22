@@ -125,8 +125,9 @@ public struct PhoneHealth: @unchecked Sendable {
 
     public init(report: HealthReport<LibraryTrack>) { self.report = report }
 
-    /// A check's list: headings and songs.
-    public func lines(_ check: HealthCheck) -> [HealthLine] {
+    /// A check's list: headings and songs. A split album with a song on the signed-in server
+    /// (`serverIds`) says what the server's `rule` makes of it.
+    public func lines(_ check: HealthCheck, rule: AlbumRule? = nil, serverIds: [String: String] = [:]) -> [HealthLine] {
         switch check {
         case .duplicates:
             return report.duplicates.enumerated().flatMap { index, group -> [HealthLine] in
@@ -138,7 +139,9 @@ public struct PhoneHealth: @unchecked Sendable {
             }
         case .splitAlbums:
             return report.splitAlbums.flatMap { album -> [HealthLine] in
-                [.heading(title: album.heading, detail: album.summary)] + album.parts.flatMap { $0.songs.map { .song($0, note: nil) } }
+                let onServer = album.parts.contains { part in part.songs.contains { serverIds[$0.id] != nil } }
+                return [.heading(title: album.heading, detail: album.summary(rule: onServer ? rule : nil))]
+                    + album.parts.flatMap { $0.songs.map { .song($0, note: nil) } }
             }
         default:
             return report.songs(check).map { .song($0, note: nil) }

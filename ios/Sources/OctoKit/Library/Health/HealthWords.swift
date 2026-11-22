@@ -138,7 +138,16 @@ extension SplitAlbum {
     }
 
     /// Why the parts are one album, when their album artists differ, then what they disagree on.
-    public var summary: String { (reasons.map(\.words) + differences.map(\.words)).joined(separator: " ") }
+    public var summary: String { summary(rule: nil) }
+
+    /// The same, where the server's rule is known: when it groups albums by folder and every
+    /// difference is something the checks cannot name, the parts are apart because of their folders.
+    public func summary(rule: AlbumRule?) -> String {
+        let byFolder = rule == .folder || rule == .folderOnly
+        let onlyOther = !differences.isEmpty && differences.allSatisfy { $0.kind == .other }
+        let lines = byFolder && onlyOther ? [splitFolderLine] : differences.map(\.words)
+        return (reasons.map(\.words) + lines).joined(separator: " ")
+    }
 }
 
 extension SplitReason {
@@ -207,3 +216,208 @@ extension HealthReport {
 
 /// What the page says when there is nothing to fix.
 public let healthAllClear = "No second copies, no split albums and no missing tags. There is nothing to fix."
+
+// MARK: Who can fix, by hand, and what a join leaves apart
+
+/// The split row's line when only the folders keep its parts apart.
+public let splitFolderLine = "The songs' tags agree, but your library server groups albums by folder, and these parts are in different folders."
+
+/// What a join of songs in different libraries says, on a row in place of Join and as the server's detail.
+public let crossLibraryJoinLine = "Not joined: these songs are in different libraries on your server."
+
+/// What an older server answers to a join it would not have merged, which 1.13.0 apps show.
+public let oldJoinLine = "Not joined; join it on Octo's dashboard."
+
+/// The run's head when every join step changed nothing and some albums still show apart.
+public let albumTagsMatchedLine = "The album tags already matched."
+
+extension HealthCheck {
+    /// What a person does to the check's findings, for the sentences that say who can.
+    public var verb: String {
+        switch self {
+        case .duplicates: "fix these copies"
+        case .splitAlbums: "join these albums"
+        case .noTrackNumber: "look these songs up"
+        case .noAlbumArtist, .noYear, .noGenre: "fill these tags in"
+        case .noCover: "find these covers"
+        case .noLength: "find better copies of these songs"
+        }
+    }
+
+    /// What to do by hand. For split albums it follows how the server groups albums; without a
+    /// rule it is the check's own advice.
+    public func handAdvice(rule: AlbumRule?) -> String {
+        guard self == .splitAlbums, let rule else { return advice }
+        switch rule {
+        case .tags:
+            return "Give every song of the album the same album title, album artist, year and MusicBrainz release id with a tag editor, then let the server rescan."
+        case .folder, .unknown:
+            return "Put the album's songs in one folder, or give them one MusicBrainz release id with a tag editor, then let the server rescan."
+        case .folderOnly:
+            return "Put the album's songs in one folder, then let the server rescan."
+        }
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+private func listed(_ items: [String]) -> String {
+    switch items.count {
+    case 0, 1: items.first ?? ""
+    case 2: "\(items[0]) and \(items[1])"
+    default: items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
+    }
+}
+
+/// The download sources in words, trimmed; a blank list reads "a download source".
+private func sourcesText(_ sources: String) -> String {
+    let trimmed = sources.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? "a download source" : trimmed
+}
+
+/// The sentence that says who can fix a check's findings on the signed-in server. On a page that
+/// also holds songs from elsewhere it says whose songs it speaks of.
+public func whoCanFix(_ check: HealthCheck, _ refusal: HealthRefusal, mixed: Bool = false) -> String {
+    let verb = check.verb
+    let sentence: String
+    switch refusal {
+    case .ownerOnly:
+        sentence = "Only your server's owner can \(verb), from Library health in the Octo app or on Octo's dashboard."
+    case .unknown:
+        sentence = "Your server's owner can \(verb) from Library health on Octo's dashboard."
+    case .noUsername:
+        sentence = "Sign in with your username to fix these here."
+    case .offListener:
+        sentence = "Library actions are off on this server, so nothing can be fixed from here. "
+            + "Your server's owner can turn them on under Library actions on Octo's dashboard."
+    case .adminBlockers(let blockers):
+        sentence = "To \(verb) here, open Library actions on Octo's dashboard and \(listed(blockers.items))."
+    case .cannotCovers:
+        sentence = "This server cannot look covers up."
+    case .cannotTags:
+        sentence = "This server cannot change these tags."
+    case .cannotRemove:
+        sentence = "This server cannot remove songs."
+    case .noSource(let sources):
+        sentence = "Finding a higher quality copy needs \(sourcesText(sources)) set up on this server."
+    case .noSourceListener(let sources):
+        sentence = "Your server's owner has not set up \(sourcesText(sources)) here."
+    case .notListedListener:
+        sentence = "Your server's owner can add you to the library actions allowed list to find better copies of these songs here."
+    case .rehearsalListener:
+        sentence = "Library actions are in rehearsal mode on this server, so your server's owner has paused fixes for now."
+    case .actionOffListener:
+        sentence = "Your server's owner has not turned on Better quality here."
+    }
+    guard mixed, let first = sentence.first else { return sentence }
+    return "Songs on your Octo server: " + first.lowercased() + String(sentence.dropFirst())
+}
+
+/// What to do by hand, under the sentence that says who can fix it.
+public func handLine(_ check: HealthCheck, rule: AlbumRule?) -> String {
+    "By hand: " + check.handAdvice(rule: rule)
+}
+
+/// The words of a check's page: what it means and, under a refusal, who can fix it, with the
+/// by-hand line apart.
+public struct CheckWords: Equatable, Sendable {
+    public var primary: String
+    public var hand: String?
+
+    public init(primary: String, hand: String? = nil) {
+        self.primary = primary
+        self.hand = hand
+    }
+}
+
+/// The words of a check's page. Under a refusal: what it means and who can fix it, then the
+/// by-hand line (with no rule read, the check's own advice). Otherwise today's paragraph: what it means,
+/// then what the fix does when it can be done, or what to do by hand.
+public func checkWords(check: HealthCheck, refusal: HealthRefusal?, rule: AlbumRule?, fixable: Bool, mixed: Bool) -> CheckWords {
+    if let refusal {
+        return CheckWords(primary: "\(check.meaning) \(whoCanFix(check, refusal, mixed: mixed))",
+                          hand: handLine(check, rule: rule))
+    }
+    return CheckWords(primary: "\(check.meaning) \(fixable ? check.fixMeaning : check.handAdvice(rule: rule))")
+}
+
+/// What the Join sheet says about the server's rule, when songs in other folders will keep showing apart.
+public func joinSheetRuleLine(_ rule: AlbumRule?) -> String? {
+    switch rule {
+    case .some(.folder):
+        "Your library server groups albums by folder. Songs in other folders keep showing apart after this join; "
+            + "to join them, put the album's songs in one folder or give them one MusicBrainz release id with a tag editor."
+    case .some(.folderOnly):
+        "Your library server groups albums only by folder. Songs in other folders keep showing apart after this join; "
+            + "put the album's songs in one folder."
+    default:
+        nil
+    }
+}
+
+/// The head's join part: "moved 3 songs onto their album" when every join landed with its album
+/// or the server did not say, "gave 3 songs their album's tags" when some still show apart.
+public func joinHead(_ count: Int, merged: Bool) -> String {
+    merged ? "moved \(countText(count, "song", "songs")) onto their album" : "gave \(countText(count, "song", "songs")) their album's tags"
+}
+
+/// One join step's answer about whether the song now shows with its album.
+public struct JoinAnswer: Hashable, Sendable {
+    public var step: FixStep
+    public var merges: JoinMerges
+    public var reason: MergeReason?
+
+    public init(step: FixStep, merges: JoinMerges, reason: MergeReason? = nil) {
+        self.step = step
+        self.merges = merges
+        self.reason = reason
+    }
+
+    /// The song the album is joined onto, which tells one album from another.
+    public var lead: String {
+        if case .joinAlbum(_, _, let like) = step { like } else { step.id }
+    }
+}
+
+private func stillShows(_ albums: Int, _ rest: String) -> String {
+    "\(albums == 1 ? "1 album still shows" : "\(albums) albums still show") apart: \(rest)"
+}
+
+/// What a run's joins left apart, one sentence per reason with how many albums, then one for
+/// albums the server could not predict. Empty when every album joined.
+public func afterLines(_ answers: [JoinAnswer]) -> String {
+    var leads: [String] = []
+    for answer in answers where !leads.contains(answer.lead) { leads.append(answer.lead) }
+    var apart: [MergeReason: Int] = [:]
+    var unknown = false
+    for lead in leads {
+        let mine = answers.filter { $0.lead == lead }
+        if let no = mine.first(where: { $0.merges == .no }) {
+            switch no.reason {
+            case .some(.folder), .some(.folderOnly), .some(.releaseIds), .some(.libraries): apart[no.reason ?? .other, default: 0] += 1
+            default: unknown = true
+            }
+        } else if mine.contains(where: { $0.merges == .unknown }) {
+            unknown = true
+        }
+    }
+    var lines: [String] = []
+    if let n = apart[.folder] {
+        lines.append(stillShows(n, "your library server groups albums by folder. "
+            + "Put each album's songs in one folder, or give them one MusicBrainz release id with a tag editor, then let the server rescan."))
+    }
+    if let n = apart[.folderOnly] {
+        lines.append(stillShows(n, "your library server groups albums only by folder. Put each album's songs in one folder, then let the server rescan."))
+    }
+    if let n = apart[.releaseIds] {
+        lines.append(stillShows(n, "their songs carry different MusicBrainz release ids. "
+            + "Give every song of each album the same release id with a tag editor, then let the server rescan."))
+    }
+    if let n = apart[.libraries] {
+        lines.append(stillShows(n, "their songs are in different libraries on your server, so they cannot become one album there."))
+    }
+    if unknown {
+        lines.append("If an album still shows apart after the server's next scan, put its songs in one folder, "
+            + "or give them one MusicBrainz release id with a tag editor.")
+    }
+    return lines.joined(separator: " ")
+}

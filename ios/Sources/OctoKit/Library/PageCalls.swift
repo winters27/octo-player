@@ -38,8 +38,23 @@ public struct FileActions: Decodable, Sendable, Equatable {
     public var keepDays: Int
     public var upgradeSource: String?
     public var admin: Bool
+    /// False when the server could not tell whether the signed-in user is an admin; absent reads true.
+    public var adminKnown: Bool
+    /// Whether the call carried a username; an API key alone has none. Absent reads named.
+    public var caller: CallerKind
+    /// Where Better quality stands; nil for a server that does not say.
+    public var upgrade: UpgradeState?
+    /// The download sources Better quality may use, as words ("Soulseek or Lidarr"); empty when none is allowed.
+    public var upgradeSources: String
+    /// How the server groups albums, for the albums the rule applies to; nil when the server did not say.
+    public var albumRule: AlbumRule?
+    /// What the last finished Library health report knew about split albums.
+    public var splitNotes: [SplitNote]
 
-    enum CodingKeys: String, CodingKey { case enabled, allowed, dryRun, actions, keepDays, upgradeSource, admin }
+    enum CodingKeys: String, CodingKey {
+        case enabled, allowed, dryRun, actions, keepDays, upgradeSource, admin
+        case adminKnown, caller, upgrade, upgradeSources, albumRule, splitNotes
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -50,10 +65,18 @@ public struct FileActions: Decodable, Sendable, Equatable {
         keepDays = c.int(.keepDays) ?? 0
         upgradeSource = c.string(.upgradeSource)
         admin = c.bool(.admin) ?? true
+        adminKnown = c.bool(.adminKnown) ?? true
+        caller = c.string(.caller) == "unnamed" ? .unnamed : .named
+        upgrade = c.string(.upgrade).flatMap { UpgradeState(rawValue: $0) }
+        upgradeSources = c.string(.upgradeSources) ?? ""
+        albumRule = c.string(.albumRule).map { AlbumRule(rawValue: $0) ?? .unknown }
+        splitNotes = (try? c.decodeIfPresent([SplitNote].self, forKey: .splitNotes)) ?? []
     }
 
     public init(enabled: Bool = false, allowed: Bool = false, dryRun: Bool = true, actions: [String] = [], keepDays: Int = 0,
-                upgradeSource: String? = nil, admin: Bool = true) {
+                upgradeSource: String? = nil, admin: Bool = true, adminKnown: Bool = true, caller: CallerKind = .named,
+                upgrade: UpgradeState? = nil, upgradeSources: String = "", albumRule: AlbumRule? = nil,
+                splitNotes: [SplitNote] = []) {
         self.enabled = enabled
         self.allowed = allowed
         self.dryRun = dryRun
@@ -61,6 +84,12 @@ public struct FileActions: Decodable, Sendable, Equatable {
         self.keepDays = keepDays
         self.upgradeSource = upgradeSource
         self.admin = admin
+        self.adminKnown = adminKnown
+        self.caller = caller
+        self.upgrade = upgrade
+        self.upgradeSources = upgradeSources
+        self.albumRule = albumRule
+        self.splitNotes = splitNotes
     }
 
     private var real: Bool { enabled && allowed && admin && !dryRun }
@@ -79,14 +108,24 @@ public struct FileActionResult: Decodable, Sendable {
     public var action: String
     public var state: String
     public var detail: String?
+    /// A join that wrote nothing because the album tags already matched; nil when the server does not say.
+    public var unchanged: Bool?
+    /// Whether the joined song now shows with its album; nil when the server does not say.
+    public var merges: JoinMerges?
+    /// Why it still shows apart, when it does.
+    public var mergeReason: MergeReason?
 
-    enum CodingKeys: String, CodingKey { case id, action, state, detail }
+    enum CodingKeys: String, CodingKey { case id, action, state, detail, unchanged, merges, mergeReason }
 
-    public init(id: String, action: String, state: String, detail: String? = nil) {
+    public init(id: String, action: String, state: String, detail: String? = nil, unchanged: Bool? = nil, merges: JoinMerges? = nil,
+                mergeReason: MergeReason? = nil) {
         self.id = id
         self.action = action
         self.state = state
         self.detail = detail
+        self.unchanged = unchanged
+        self.merges = merges
+        self.mergeReason = mergeReason
     }
 
     public init(from decoder: Decoder) throws {
@@ -95,7 +134,22 @@ public struct FileActionResult: Decodable, Sendable {
         action = c.string(.action) ?? ""
         state = c.string(.state) ?? ""
         detail = c.string(.detail)
+        unchanged = c.bool(.unchanged)
+        merges = c.string(.merges).map { JoinMerges(rawValue: $0) ?? .unknown }
+        mergeReason = c.string(.mergeReason).map { MergeReason(rawValue: $0) ?? .other }
     }
+}
+
+/// Whether a joined song now shows with its album, as the server predicts it from how it groups albums.
+public enum JoinMerges: String, Sendable, Hashable {
+    case yes, no, unknown
+}
+
+/// Why a joined song still shows apart from its album.
+public enum MergeReason: String, Sendable, Hashable {
+    case folder, folderOnly, releaseIds, libraries
+    /// A reason this app does not know.
+    case other
 }
 
 /// The extension an Octo server lists when it can act on the library's files.

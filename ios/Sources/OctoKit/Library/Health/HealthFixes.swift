@@ -438,7 +438,7 @@ public enum FixStep: Hashable, Sendable {
     public var with: [(String, String)] {
         switch self {
         case .retag(_, _, let tags): tagsInOrder(tags)
-        case .joinAlbum(_, _, let like): [("like", like)]
+        case .joinAlbum(_, _, let like): [("like", like), ("merges", "1")]
         case .remove(_, _, let copy): copy ? [("copy", "true")] : []
         default: []
         }
@@ -517,15 +517,25 @@ public struct FixOutcome: Sendable {
     public var stopped = false
     /// The server's own words for steps done, when it gave any.
     public var said: [FixStep: String] = [:]
+    /// How each join step answered about whether the song now shows with its album, for the
+    /// ones whose answer said.
+    public var joinAnswers: [JoinAnswer] = []
 
     public init(done: [FixStep] = [], unchanged: [FixStep] = [], failed: [(FixStep, String)] = [], rehearsed: Bool = false,
-                stopped: Bool = false, said: [FixStep: String] = [:]) {
+                stopped: Bool = false, said: [FixStep: String] = [:], joinAnswers: [JoinAnswer] = []) {
         self.done = done
         self.unchanged = unchanged
         self.failed = failed
         self.rehearsed = rehearsed
         self.stopped = stopped
         self.said = said
+        self.joinAnswers = joinAnswers
+    }
+
+    /// Remembers how a join answered, when the answer said whether the song now shows with its album.
+    mutating func noteJoin(_ step: FixStep, _ answer: FileActionResult) {
+        guard case .joinAlbum = step, let merges = answer.merges else { return }
+        joinAnswers.append(JoinAnswer(step: step, merges: merges, reason: answer.mergeReason))
     }
 
     public var removed: Set<String> {
@@ -548,29 +558,35 @@ public struct FixOutcome: Sendable {
         let removes = count { if case .remove = $0 { true } else { false } }
         let retags = count { if case .retag = $0 { true } else { false } }
         let joins = count { if case .joinAlbum = $0 { true } else { false } }
+        let doneSteps = Set(done)
+        let joinsMerged = !joinAnswers.contains { doneSteps.contains($0.step) && $0.merges != .yes }
         let covers = count { if case .addCover = $0 { true } else { false } }
         let restores = count { if case .restore = $0 { true } else { false } }
         let undos = count { if case .undo = $0 { true } else { false } }
         if removes > 0 { parts.append("removed \(countText(removes, "song", "songs"))") }
         if retags > 0 { parts.append("changed the tags of \(countText(retags, "song", "songs"))") }
-        if joins > 0 { parts.append("moved \(countText(joins, "song", "songs")) onto their album") }
+        if joins > 0 { parts.append(joinHead(joins, merged: joinsMerged)) }
         if covers > 0 { parts.append("added \(countText(covers, "cover", "covers"))") }
         if restores > 0 { parts.append("put back \(countText(restores, "song", "songs"))") }
         if undos > 0 { parts.append("undid the changes to \(countText(undos, "song", "songs"))") }
         let head: String
         if parts.isEmpty {
-            head = unchanged.isEmpty ? "Nothing was done." : "Nothing needed changing."
+            let matched = unchanged.contains { if case .joinAlbum = $0 { true } else { false } }
+                && joinAnswers.contains { $0.merges == .no }
+            head = unchanged.isEmpty ? "Nothing was done." : (matched ? albumTagsMatchedLine : "Nothing needed changing.")
         } else {
             let joined = parts.joined(separator: ", ")
             head = joined.prefix(1).uppercased() + joined.dropFirst() + "."
         }
+        let apart = afterLines(joinAnswers)
+        let after = apart.isEmpty ? "" : " \(apart)"
         let stop = stopped ? " Stopped before the end." : ""
         let miss: String = switch failed.count {
         case 0: ""
         case 1: " \(failed[0].0.title): \(failed[0].1)"
         default: " \(countText(failed.count, "song", "songs")) could not be done, like \(failed[0].0.title): \(failed[0].1)"
         }
-        return "\(head)\(stop)\(miss)"
+        return "\(head)\(after)\(stop)\(miss)"
     }
 }
 
@@ -596,13 +612,23 @@ public func runFix(_ steps: [FixStep], isolation: isolated (any Actor)? = #isola
             let words = answer.detail.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "the server said \(answer.state)"
             switch FileActionState(answer.state) {
             case .applied:
+                outcome.noteJoin(step, answer)
                 outcome.done.append(step)
                 if let detail = answer.detail, !detail.trimmingCharacters(in: .whitespaces).isEmpty { outcome.said[step] = detail }
             case .rehearsed:
                 outcome.rehearsed = true
             case .skipped:
+                outcome.noteJoin(step, answer)
                 let detail = answer.detail?.lowercased() ?? ""
-                if nothingToDo.contains(where: detail.contains) { outcome.unchanged.append(step) } else { outcome.failed.append((step, words)) }
+                // The server's own flag when it sends one; otherwise the words 1.13.0 looked for.
+                let nothing = answer.unchanged ?? nothingToDo.contains(where: detail.contains)
+                if nothing {
+                    outcome.unchanged.append(step)
+                } else if answer.merges == .no && answer.mergeReason == .libraries {
+                    // Said once, by the run's after-line, not again as a failure.
+                } else {
+                    outcome.failed.append((step, words))
+                }
             default:
                 outcome.failed.append((step, words))
             }

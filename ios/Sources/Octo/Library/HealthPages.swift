@@ -114,17 +114,19 @@ struct HealthCheckPage: View {
 
     @ViewBuilder
     private func content(_ check: HealthCheck, _ health: PhoneHealth) -> some View {
-        let lines = health.lines(check)
+        let lines = health.lines(check, rule: model.albumRule, serverIds: model.serverIds)
         let songs = health.songs(check)
         let groups = groupIndexes(lines)
         let fixAll = fixAllButton(check, health)
-        // What it means and what to do, as one paragraph.
-        HealthWords("\(check.meaning) \(fixAll.count > 0 ? check.fixMeaning : check.advice)")
+        let crossed: Set<Int> = check == .splitAlbums ? model.crossLibrary(health) : []
+        checkParagraphs(check, health, fixable: fixAll.count > 0)
         if lines.isEmpty { HealthWords("Nothing to fix here any more.", muted: true) }
         ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
             switch line {
             case .heading(let title, let detail):
-                HeadingLine(title: title, detail: detail) { headingButton(check, health, groups[index], title) }
+                HeadingLine(title: title, detail: detail, note: crossed.contains(groups[index]) ? crossLibraryJoinLine : nil) {
+                    headingButton(check, health, groups[index], title, crossed: crossed)
+                }
             case .song(let track, let note):
                 TrackRow(track: track, subtitle: note, swipe: .none, trailing: songButton(check, health, groups[index], index, lines, track)) {
                     model.play(songs, from: track)
@@ -142,9 +144,25 @@ struct HealthCheckPage: View {
         }
     }
 
+    /// What the check means, then who can fix it with the by-hand line quieter beneath. While the
+    /// server's answer may still come, only what it means, so the words do not change twice.
     @ViewBuilder
-    private func headingButton(_ check: HealthCheck, _ health: PhoneHealth, _ group: Int, _ title: String) -> some View {
-        let offers = model.offers
+    private func checkParagraphs(_ check: HealthCheck, _ health: PhoneHealth, fixable: Bool) -> some View {
+        let rows = health.serverRows(check, serverIds: model.serverIds)
+        if rows.hasServer && model.settledRead == nil {
+            HealthWords(check.meaning)
+        } else {
+            let words = checkWords(check: check, refusal: model.refusal(check, health), rule: rows.hasServer ? model.albumRule : nil,
+                                   fixable: fixable, mixed: rows.mixed)
+            HealthWords(words.primary)
+            if let hand = words.hand { HealthWords(hand, muted: true) }
+        }
+    }
+
+    @ViewBuilder
+    private func headingButton(_ check: HealthCheck, _ health: PhoneHealth, _ group: Int, _ title: String,
+                               crossed: Set<Int>) -> some View {
+        let offers = model.offers(for: check, health)
         switch check {
         case .duplicates:
             if offers.fixDuplicates, health.duplicatePlan(group, source: model.source) != nil {
@@ -153,7 +171,7 @@ struct HealthCheckPage: View {
                 }
             }
         case .splitAlbums:
-            if offers.join, let plan = health.joinPlan(group, serverIds: model.serverIds) {
+            if offers.join, !crossed.contains(group), let plan = health.joinPlan(group, serverIds: model.serverIds) {
                 HealthRowButton("Join", label: "Join this album") { model.open(.join(title: title, words: plan.0.words, steps: plan.1)) }
             }
         default:
@@ -163,7 +181,7 @@ struct HealthCheckPage: View {
 
     private func songButton(_ check: HealthCheck, _ health: PhoneHealth, _ group: Int, _ index: Int, _ lines: [HealthLine],
                             _ track: LibraryTrack) -> AnyView? {
-        let offers = model.offers
+        let offers = model.offers(for: check, health)
         if check == .duplicates && offers.fixDuplicates {
             guard let plan = health.duplicatePlan(group, source: model.source), let copy = health.copyIn(group, trackId: track.id),
                   copy.id != plan.keep.id else { return nil }
@@ -189,7 +207,7 @@ struct HealthCheckPage: View {
     /// What the button for every finding would do, and how many it takes: 0 hides it. Songs with
     /// no length go to Find higher quality, and songs with no track number are looked up first.
     private func fixAllButton(_ check: HealthCheck, _ health: PhoneHealth) -> (count: Int, open: () -> Void) {
-        let offers = model.offers
+        let offers = model.offers(for: check, health)
         switch check {
         case .noLength:
             let asks = offers.upgrade ? model.upgradable(health.report.noLength) : []
@@ -198,7 +216,8 @@ struct HealthCheckPage: View {
             let batch = offers.lookUp ? lookupBatch(health.report.songs(check), serverIds: model.serverIds) : []
             return (batch.count, { model.lookUp(batch) })
         default:
-            let preview = health.fixAllPreview(check, offers: offers, source: model.source, serverIds: model.serverIds)
+            let preview = health.fixAllPreview(check, offers: offers, source: model.source, serverIds: model.serverIds,
+                                               crossLibrary: check == .splitAlbums ? model.crossLibrary(health) : [])
             return (preview.count, { model.open(.fixAll(check, preview)) })
         }
     }
@@ -335,6 +354,8 @@ private struct FindingRow: View {
 private struct HeadingLine<Action: View>: View {
     let title: String
     let detail: String
+    /// A line that takes the place of the action's button, like why an album cannot be joined.
+    var note: String?
     @ViewBuilder var action: Action
 
     var body: some View {
@@ -342,6 +363,7 @@ private struct HeadingLine<Action: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.octoLabel).foregroundStyle(OctoColor.textPrimary).accessibilityAddTraits(.isHeader)
                 Text(detail).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+                if let note { Text(note).font(.octoCaption).foregroundStyle(OctoColor.textSecondary) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             action

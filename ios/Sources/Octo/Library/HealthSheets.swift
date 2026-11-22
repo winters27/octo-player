@@ -41,6 +41,7 @@ private struct HealthSheetView: View {
                 SheetButtons(check.fixAllLabel(preview.count), onConfirm: { model.run(preview.steps) }, onCancel: model.close)
             } content: {
                 SheetWords(check.fixMeaning)
+                if check == .splitAlbums, let rule = joinSheetRuleLine(model.albumRule) { SheetWords(rule, muted: true) }
                 PreviewLines(lines: preview.lines)
             }
         case .join(let title, let words, let steps):
@@ -48,6 +49,7 @@ private struct HealthSheetView: View {
                 SheetButtons("Join", onConfirm: { model.run(steps) }, onCancel: model.close)
             } content: {
                 SheetWords(words)
+                if let rule = joinSheetRuleLine(model.albumRule) { SheetWords(rule, muted: true) }
             }
         case .upgrade(let songs):
             SheetPage(title: HealthCheck.noLength.title) {

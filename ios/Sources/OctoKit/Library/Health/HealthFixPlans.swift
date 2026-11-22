@@ -126,6 +126,18 @@ public func healthOffers(_ actions: FileActions?) -> HealthOffers {
         covers: actions.canAddCover, upgrade: actions.canUpgrade, restore: actions.canRestore, remove: actions.canRemove)
 }
 
+/// What a check offers: nothing when its findings on the server cannot be fixed from here, so no
+/// button shows for someone who may not use it.
+public func healthOffers(_ actions: FileActions?, refusal: HealthRefusal?) -> HealthOffers {
+    refusal == nil ? healthOffers(actions) : HealthOffers()
+}
+
+/// Whether a server lists Octo's own extension, which every Octo server does: it is the one
+/// whose permissions are read.
+public func listsOctoAcquisitions(_ extensions: some Sequence<String>) -> Bool {
+    extensions.contains { $0 == octoAcquisitions || $0.hasPrefix("\(octoAcquisitions):") }
+}
+
 extension PhoneHealth {
     /// The plan for the set of copies at `index`, keeping `keep` (the best copy unless a person
     /// picked another). Nil for a set that is not on the signed-in server's disk.
@@ -165,8 +177,22 @@ extension PhoneHealth {
     }
 
     /// Every split album the server can join, one after another.
-    public func joinAll(serverIds: [String: String]) -> [FixStep] {
-        report.splitAlbums.indices.flatMap { joinPlan($0, serverIds: serverIds)?.1 ?? [] }
+    public func joinAll(serverIds: [String: String], leaving: Set<Int> = []) -> [FixStep] {
+        report.splitAlbums.indices.filter { !leaving.contains($0) }.flatMap { joinPlan($0, serverIds: serverIds)?.1 ?? [] }
+    }
+
+    /// The split albums, by place in the report, the server keeps in different libraries. An album
+    /// matches a note when its songs' ids on the server overlap the note's songs; one overlapping
+    /// two notes matches none.
+    public func crossLibraryAlbums(serverIds: [String: String], notes: [SplitNote]) -> Set<Int> {
+        let crossed = notes.filter { $0.reason == .crossLibrary }.map { Set($0.songs) }
+        guard !crossed.isEmpty else { return [] }
+        var out = Set<Int>()
+        for (index, album) in report.splitAlbums.enumerated() {
+            let mine = Set(album.parts.flatMap { $0.songs }.compactMap { serverIds[$0.id] })
+            if crossed.filter({ !$0.isDisjoint(with: mine) }).count == 1 { out.insert(index) }
+        }
+        return out
     }
 
     /// A check's missing tag filled where the rest of the album agrees, one step per song the
@@ -186,7 +212,8 @@ extension PhoneHealth {
     /// What a check's button for everything would do, shown before it runs: one line per set,
     /// album or song, and the steps it takes. Songs with no copy on the server, and anything it
     /// cannot do, are left out.
-    public func fixAllPreview(_ check: HealthCheck, offers: HealthOffers, source: String?, serverIds: [String: String]) -> FixPreview {
+    public func fixAllPreview(_ check: HealthCheck, offers: HealthOffers, source: String?, serverIds: [String: String],
+                              crossLibrary: Set<Int> = []) -> FixPreview {
         guard offers.fixesAll(check) else { return FixPreview() }
         switch check {
         case .duplicates:
@@ -202,7 +229,7 @@ extension PhoneHealth {
             }
             return FixPreview(count: plans.count, lines: lines, steps: plans.flatMap(\.1))
         case .splitAlbums:
-            let joins = report.splitAlbums.indices.compactMap { index in
+            let joins = report.splitAlbums.indices.filter { !crossLibrary.contains($0) }.compactMap { index in
                 joinPlan(index, serverIds: serverIds).map { (report.splitAlbums[index], $0) }
             }
             return FixPreview(count: joins.count, lines: joins.map { ($0.0.heading, $0.1.0.words) }, steps: joins.flatMap(\.1.1))

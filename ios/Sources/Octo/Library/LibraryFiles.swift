@@ -12,6 +12,9 @@ final class LibraryFiles {
     /// What the server lets this user do to its files; nil for a server that offers none, or none
     /// signed in.
     private(set) var actions: FileActions?
+    /// What reading the server's permissions came to, for the words Library health says about who
+    /// can fix: not an Octo server, not answered yet, failed, or read.
+    private(set) var read: ActionsRead = .notRead
     /// The library's source for that server, while it offers anything.
     private(set) var source: String?
     /// How far the run under way has got; nil while none is.
@@ -40,6 +43,7 @@ final class LibraryFiles {
 
     private func serverChanged() {
         actions = nil
+        read = .notRead
         source = nil
         lastUndo = []
         serverChanges += 1
@@ -49,12 +53,23 @@ final class LibraryFiles {
     /// Reads again what the server lets this user do, as when a page about it opens: an admin may
     /// have changed it since sign-in.
     func refresh() async {
-        guard let client = session.client, let extensions = session.profile?.extensions,
-              listsLibraryActions(extensions) else { return }
+        guard let client = session.client, let extensions = session.profile?.extensions else { return }
+        guard listsOctoAcquisitions(extensions) else {
+            read = .notOcto
+            return
+        }
         let asked = session.activeId
-        guard let read = try? await client.fileActions(), session.activeId == asked else { return }
-        actions = read
-        source = library.serverInUse
+        do {
+            let got = try await client.fileActions()
+            guard session.activeId == asked else { return }
+            actions = got
+            read = .read(got)
+            source = library.serverInUse
+        } catch {
+            guard session.activeId == asked, !isCancellation(error) else { return }
+            // An answer already read stays: it is older, not wrong.
+            if actions == nil { read = .failed }
+        }
     }
 
     /// The server's id for each of `trackIds` it has a copy of.
@@ -127,10 +142,10 @@ final class LibraryFiles {
     func say(_ line: String, _ outcome: FixOutcome, on: String?) {
         let back = outcome.undo
         guard let on, canRunAll(actions, back) else {
-            router?.show(line)
+            router?.show(line, long: true)
             return
         }
-        router?.undoable(line) { [weak self] in
+        router?.undoable(line, long: true) { [weak self] in
             guard let self else { return }
             guard self.server() == on else {
                 self.router?.show(fixOtherServer)
@@ -138,7 +153,7 @@ final class LibraryFiles {
             }
             Task {
                 let put = await self.undo(back, on: on)
-                if self.server() == on { self.router?.show(put.summary()) }
+                if self.server() == on { self.router?.show(put.summary(), long: true) }
             }
         }
     }

@@ -1,0 +1,289 @@
+import Foundation
+import Testing
+@testable import OctoKit
+
+/// What the server's new fields decode to, how a join run reads its answers, and which split
+/// albums are left out of Fix all.
+@Suite struct HealthJoinOutcomeTests {
+    // MARK: Decoding
+
+    private func decodeActions(_ body: String) throws -> FileActions {
+        let json = #"{"subsonic-response":{"status":"ok","libraryActions":\#(body)}}"#
+        return try SubsonicClient.decode(Data(json.utf8), key: "libraryActions")
+    }
+
+    private func decodeAnswer(_ body: String) throws -> FileActionResult {
+        let json = #"{"subsonic-response":{"status":"ok","libraryAction":\#(body)}}"#
+        return try SubsonicClient.decode(Data(json.utf8), key: "libraryAction")
+    }
+
+    // Fails without the change: the fields do not exist. The twin below reads an older server.
+    @Test func aNewServersPermissionsDecodeEveryNewField() throws {
+        let read = try decodeActions("""
+        {"enabled":true,"allowed":true,"dryRun":false,"actions":["remove","upgrade","joinAlbum"],"keepDays":30,
+        "upgradeSource":"Soulseek","admin":false,"adminKnown":false,"caller":"unnamed","upgrade":"noSource",
+        "upgradeSources":"Soulseek or Lidarr","albumRule":"folderOnly",
+        "splitNotes":[{"songs":["a","b"],"reason":"crossLibrary"},{"songs":["c"],"reason":"somethingNew"}]}
+        """)
+        #expect(!read.admin)
+        #expect(!read.adminKnown)
+        #expect(read.caller == .unnamed)
+        #expect(read.upgrade == .noSource)
+        #expect(read.upgradeSources == "Soulseek or Lidarr")
+        #expect(read.albumRule == .folderOnly)
+        #expect(read.splitNotes == [SplitNote(songs: ["a", "b"], reason: .crossLibrary), SplitNote(songs: ["c"], reason: .other)])
+    }
+
+    @Test func anOlderServersPermissionsReadWithTheAbsentValues() throws {
+        let read = try decodeActions(#"{"enabled":true,"allowed":true,"dryRun":false,"actions":["remove"],"keepDays":30}"#)
+        #expect(read.admin)
+        #expect(read.adminKnown)
+        #expect(read.caller == .named)
+        #expect(read.upgrade == nil)
+        #expect(read.upgradeSources == "")
+        #expect(read.albumRule == nil)
+        #expect(read.splitNotes.isEmpty)
+        #expect(read.canRemove)
+    }
+
+    @Test func wordsThisAppDoesNotKnowReadAsUnknownNeverAsAnError() throws {
+        let read = try decodeActions(#"{"enabled":true,"allowed":true,"dryRun":false,"actions":[],"caller":"robot","upgrade":"maybe","albumRule":"weird"}"#)
+        #expect(read.caller == .named)
+        #expect(read.upgrade == nil)
+        #expect(read.albumRule == .unknown)
+        let answer = try decodeAnswer(#"{"id":"x","action":"joinAlbum","state":"applied","merges":"perhaps","mergeReason":"cosmic"}"#)
+        #expect(answer.merges == .unknown)
+        #expect(answer.mergeReason == .other)
+    }
+
+    @Test func aJoinAnswerDecodesItsFlagAndPredictionAndAnOlderOneHasNone() throws {
+        let new = try decodeAnswer(#"{"id":"x","action":"joinAlbum","state":"skipped","detail":"d","unchanged":true,"merges":"no","mergeReason":"releaseIds"}"#)
+        #expect(new.unchanged == true)
+        #expect(new.merges == JoinMerges.no)
+        #expect(new.mergeReason == .releaseIds)
+        let old = try decodeAnswer(#"{"id":"x","action":"joinAlbum","state":"applied"}"#)
+        #expect(old.unchanged == nil)
+        #expect(old.merges == nil)
+        #expect(old.mergeReason == nil)
+    }
+
+    @Test func aRealFixNeedsAnAdminAndTheJoinStepSaysItMergesByTags() {
+        let list = ["joinAlbum", "remove"]
+        #expect(FileActions(enabled: true, allowed: true, dryRun: false, actions: list, admin: true).canJoinAlbums)
+        #expect(!FileActions(enabled: true, allowed: true, dryRun: false, actions: list, admin: false).canJoinAlbums)
+        let step = FixStep.joinAlbum(id: "t", title: "T", like: "lead")
+        #expect(step.with.map { "\($0.0)=\($0.1)" } == ["like=lead", "merges=1"])
+        #expect(FixStep.remove(id: "t", title: "T").with.isEmpty)
+    }
+
+    // MARK: Running joins
+
+    private func join(_ id: String, like: String) -> FixStep { .joinAlbum(id: id, title: "Song \(id)", like: like) }
+
+    private func answer(_ state: String, _ detail: String? = nil, unchanged: Bool? = nil, merges: JoinMerges? = nil,
+                        reason: MergeReason? = nil) -> (FixStep) -> FileActionResult {
+        { FileActionResult(id: $0.id, action: $0.action, state: state, detail: detail, unchanged: unchanged, merges: merges, mergeReason: reason) }
+    }
+
+    private let folderLine = "1 album still shows apart: your library server groups albums by folder. "
+        + "Put each album's songs in one folder, or give them one MusicBrainz release id with a tag editor, then let the server rescan."
+
+    @Test @MainActor func joinsThatMergeSayMovedAndNothingIsLeftApart() async {
+        let steps = [join("a", like: "L"), join("b", like: "L")]
+        let outcome = await runFix(steps, send: answer("applied", "Moved onto Album.", merges: .yes))
+        #expect(outcome.summary() == "Moved 2 songs onto their album.")
+        // Twin: an older server says nothing about merging and reads as today.
+        let older = await runFix(steps, send: answer("applied"))
+        #expect(older.summary() == "Moved 2 songs onto their album.")
+    }
+
+    @Test @MainActor func joinsThatStillShowApartSayGaveTheTagsAndWhyEachAlbum() async {
+        let steps = [join("a", like: "L"), join("b", like: "L")]
+        let outcome = await runFix(steps, send: answer("applied", merges: .no, reason: .folder))
+        #expect(outcome.summary() == "Gave 2 songs their album's tags. \(folderLine)")
+        #expect(outcome.joinAnswers.count == 2)
+        // One song that merged among them is enough to say gave, since the album still shows apart.
+        let mixed = await runFix(steps, send: { step in
+            step.id == "a" ? answer("applied", merges: .yes)(step) : answer("applied", merges: .no, reason: .folder)(step)
+        })
+        #expect(mixed.summary() == "Gave 2 songs their album's tags. \(folderLine)")
+    }
+
+    @Test @MainActor func albumsAreCountedByTheirLeadAndEachReasonHasItsOwnLine() async {
+        let steps = [join("a", like: "L1"), join("b", like: "L1"), join("c", like: "L2"), join("d", like: "L3"), join("e", like: "L4")]
+        let outcome = await runFix(steps, send: { step in
+            switch step.id {
+            case "c": answer("applied", merges: .no, reason: .releaseIds)(step)
+            case "d": answer("applied", merges: .no, reason: .folderOnly)(step)
+            case "e": answer("applied", merges: .unknown)(step)
+            default: answer("applied", merges: .no, reason: .folder)(step)
+            }
+        })
+        #expect(outcome.summary() == "Gave 5 songs their album's tags. \(folderLine) "
+            + "1 album still shows apart: your library server groups albums only by folder. Put each album's songs in one folder, then let the server rescan. "
+            + "1 album still shows apart: their songs carry different MusicBrainz release ids. "
+            + "Give every song of each album the same release id with a tag editor, then let the server rescan. "
+            + "If an album still shows apart after the server's next scan, put its songs in one folder, or give them one MusicBrainz release id with a tag editor.")
+        let three = await runFix([join("a", like: "L1"), join("b", like: "L2"), join("c", like: "L3")], send: answer("applied", merges: .no, reason: .folder))
+        #expect(three.summary().contains("3 albums still show apart: your library server groups albums by folder."))
+    }
+
+    @Test @MainActor func aJoinThatChangedNothingIsUnchangedByItsFlagWhateverItsWords() async {
+        let step = join("a", like: "L")
+        // Fails without the change: these words carry none of 1.13.0's markers, so it was a failure.
+        let flagged = await runFix([step], send: answer("skipped", "Same tags as the album.", unchanged: true, merges: .yes))
+        #expect(flagged.unchanged == [step])
+        #expect(flagged.failed.isEmpty)
+        #expect(flagged.summary() == "Nothing needed changing.")
+        // The flag wins over the words, too.
+        let denied = await runFix([step], send: answer("skipped", "Already in another folder.", unchanged: false))
+        #expect(denied.unchanged.isEmpty)
+        #expect(denied.failed.count == 1)
+        // Twin: no flag, today's markers still work.
+        let marker = await runFix([step], send: answer("skipped", "Nothing to change: it is fine."))
+        #expect(marker.unchanged == [step])
+    }
+
+    @Test @MainActor func unchangedJoinsThatStillShowApartSayTheTagsMatchedAndWhy() async {
+        let outcome = await runFix([join("a", like: "L")], send: answer("skipped", "Same.", unchanged: true, merges: .no, reason: .folder))
+        #expect(outcome.summary() == "The album tags already matched. \(folderLine)")
+    }
+
+    @Test @MainActor func aCrossLibraryJoinIsSaidOnceByTheAfterLineNotAsAFailure() async {
+        let outcome = await runFix([join("a", like: "L")], send: answer("skipped", crossLibraryJoinLine, merges: .no, reason: .libraries))
+        #expect(outcome.failed.isEmpty)
+        #expect(outcome.summary() == "Nothing was done. 1 album still shows apart: "
+            + "their songs are in different libraries on your server, so they cannot become one album there.")
+    }
+
+    @Test @MainActor func aJoinThePredictionCannotTellLeavesTheUnknownSentenceAfterTheHead() async {
+        let outcome = await runFix([join("a", like: "L")], send: answer("applied", merges: .unknown))
+        #expect(outcome.summary() == "Gave 1 song their album's tags. "
+            + "If an album still shows apart after the server's next scan, put its songs in one folder, or give them one MusicBrainz release id with a tag editor.")
+    }
+
+    @Test @MainActor func joinsAreCountedOnTheJoinStepsAlone() async {
+        let steps: [FixStep] = [.retag(id: "r", title: "R", tags: ["year": "1999"]), join("a", like: "L"), join("b", like: "L")]
+        let outcome = await runFix(steps, send: answer("applied", merges: .yes))
+        #expect(outcome.summary() == "Changed the tags of 1 song, moved 2 songs onto their album.")
+    }
+
+    // MARK: Version skew and T61
+
+    /// The run line as 1.13.0 composed it for steps that all failed (copied from its
+    /// `FixOutcome.summary`: the head, then one line for one failure or a count and the first).
+    private func oldSummary(_ failed: [(FixStep, String)]) -> String {
+        let miss: String = switch failed.count {
+        case 0: ""
+        case 1: " \(failed[0].0.title): \(failed[0].1)"
+        default: " \(countText(failed.count, "song", "songs")) could not be done, like \(failed[0].0.title): \(failed[0].1)"
+        }
+        return "Nothing was done.\(miss)"
+    }
+
+    @Test @MainActor func theOldServersLineIsAFailureWhoseWordsShowExactlyAsIn113() async {
+        let one = [join("a", like: "L")]
+        let outcome = await runFix(one, send: answer("skipped", oldJoinLine))
+        #expect(outcome.unchanged.isEmpty)
+        #expect(outcome.failed.map(\.1) == [oldJoinLine])
+        #expect(outcome.summary() == oldSummary(outcome.failed))
+        #expect(outcome.summary() == "Nothing was done. Song a: Not joined; join it on Octo's dashboard.")
+        let many = [join("a", like: "L"), join("b", like: "L"), join("c", like: "L")]
+        let all = await runFix(many, send: answer("skipped", oldJoinLine))
+        #expect(all.summary() == oldSummary(all.failed))
+        #expect(all.summary() == "Nothing was done. 3 songs could not be done, like Song a: Not joined; join it on Octo's dashboard.")
+        // T61 (screenshot step P1): the longest shape, a 40-character title, is
+        // "Nothing was done. 3 songs could not be done, like <40 characters>: Not joined; join it on Octo's dashboard."
+        #expect(!["nothing to change", "already", "picture of its own", "has a picture"].contains { oldJoinLine.lowercased().contains($0) })
+    }
+
+    // MARK: Cross-library albums
+
+    /// Two split albums, Alpha (a1 a2 | a3) and Beta (b1 b2 | b3), each song on the server as "s" + its id.
+    private func twoSplits() -> (PhoneHealth, [String: String], alpha: Int, beta: Int) {
+        let tracks = [
+            HealthRows.track("a1", "One", album: "Alpha", albumId: "ax"), HealthRows.track("a2", "Two", album: "Alpha", albumId: "ax"),
+            HealthRows.track("a3", "Three", album: "Alpha", albumId: "ay"),
+            HealthRows.track("b1", "Four", album: "Beta", albumId: "bx"), HealthRows.track("b2", "Five", album: "Beta", albumId: "bx"),
+            HealthRows.track("b3", "Six", album: "Beta", albumId: "by"),
+        ]
+        let health = phoneHealth(tracks, albums: [], copies: [])
+        let ids = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, "s\($0.id)") })
+        return (health, ids, health.report.splitAlbums.firstIndex { $0.title == "Alpha" } ?? -1,
+                health.report.splitAlbums.firstIndex { $0.title == "Beta" } ?? -1)
+    }
+
+    @Test func aSplitAlbumMatchesANoteWhenItsServerIdsOverlapTheNotesSongs() {
+        let (health, ids, alpha, beta) = twoSplits()
+        #expect(alpha >= 0 && beta >= 0 && alpha != beta)
+        let note = SplitNote(songs: ["sa1", "sa3"], reason: .crossLibrary)
+        #expect(health.crossLibraryAlbums(serverIds: ids, notes: [note]) == [alpha])
+        // One shared song is enough.
+        #expect(health.crossLibraryAlbums(serverIds: ids, notes: [SplitNote(songs: ["sb2", "elsewhere"], reason: .crossLibrary)]) == [beta])
+        // Twin: no overlap, no notes, a reason this app does not know.
+        #expect(health.crossLibraryAlbums(serverIds: ids, notes: [SplitNote(songs: ["zzz"], reason: .crossLibrary)]).isEmpty)
+        #expect(health.crossLibraryAlbums(serverIds: ids, notes: []).isEmpty)
+        #expect(health.crossLibraryAlbums(serverIds: ids, notes: [SplitNote(songs: ["sa1"], reason: .other)]).isEmpty)
+    }
+
+    @Test func anAlbumOverlappingTwoNotesTakesNoneAndASongTheServerLacksCountsForNothing() {
+        let (health, ids, alpha, beta) = twoSplits()
+        let both = [SplitNote(songs: ["sa1"], reason: .crossLibrary), SplitNote(songs: ["sa3"], reason: .crossLibrary)]
+        #expect(health.crossLibraryAlbums(serverIds: ids, notes: both).isEmpty)
+        // Beta still matches its own note beside Alpha's two.
+        let withBeta = both + [SplitNote(songs: ["sb1"], reason: .crossLibrary)]
+        #expect(health.crossLibraryAlbums(serverIds: ids, notes: withBeta) == [beta])
+        // Alpha's song the server has no copy of cannot match.
+        var lacking = ids
+        lacking["a1"] = nil
+        lacking["a2"] = nil
+        lacking["a3"] = nil
+        #expect(health.crossLibraryAlbums(serverIds: lacking, notes: [SplitNote(songs: ["sa1"], reason: .crossLibrary)]).isEmpty)
+        #expect(alpha != beta)
+    }
+
+    @Test func fixAllLeavesCrossLibraryAlbumsOutOfItsStepsAndItsCount() {
+        let (health, ids, alpha, _) = twoSplits()
+        let all = FileActions(enabled: true, allowed: true, dryRun: false, actions: ["joinAlbum"], admin: true)
+        let offers = healthOffers(all)
+        let source = HealthRows.server
+        let full = health.fixAllPreview(.splitAlbums, offers: offers, source: source, serverIds: ids)
+        #expect(full.count == 2)
+        let left = health.fixAllPreview(.splitAlbums, offers: offers, source: source, serverIds: ids, crossLibrary: [alpha])
+        #expect(left.count == 1)
+        #expect(left.steps.count == 1)
+        #expect(health.joinAll(serverIds: ids).count == 2)
+        #expect(health.joinAll(serverIds: ids, leaving: [alpha]).count == 1)
+    }
+
+    // MARK: The split row
+
+    private func other(_ extra: [AlbumDifferenceValues] = []) -> SplitAlbum<LibraryTrack> {
+        let track = HealthRows.track("a1", "One", album: "Alpha", albumId: "ax")
+        return SplitAlbum(title: "Alpha", artist: "Artist", parts: [AlbumPart(albumId: "ax", songs: [track])],
+                          differences: [AlbumDifferenceValues(kind: .other, values: [])] + extra)
+    }
+
+    @Test func aFolderRulePutsTheFolderLineWhereOtherWasTheOnlyDifference() {
+        let album = other()
+        let usual = album.summary
+        #expect(usual == "Something else in the tags differs, often a release date or an album id on only some songs.")
+        #expect(album.summary(rule: .folder) == splitFolderLine)
+        #expect(album.summary(rule: .folderOnly) == splitFolderLine)
+        // Twins: another rule, no rule, or another difference beside Other.
+        #expect(album.summary(rule: .tags) == usual)
+        #expect(album.summary(rule: .unknown) == usual)
+        #expect(album.summary(rule: nil) == usual)
+        let two = other([AlbumDifferenceValues(kind: .year, values: ["1998", "1999"])])
+        #expect(two.summary(rule: .folder) == two.summary)
+    }
+
+    @Test func theRowsFolderLineShowsOnlyForAnAlbumWithASongOnTheServer() {
+        let health = PhoneHealth(report: HealthReport(checked: 1, splitAlbums: [other()]))
+        func detail(_ ids: [String: String]) -> String? {
+            if case .some(.heading(_, let detail)) = health.lines(.splitAlbums, rule: .folder, serverIds: ids).first { detail } else { nil }
+        }
+        #expect(detail(["a1": "sa1"]) == splitFolderLine)
+        #expect(detail([:]) == other().summary)
+    }
+}

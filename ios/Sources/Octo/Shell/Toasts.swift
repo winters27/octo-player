@@ -67,12 +67,18 @@ private struct ToastPill: View {
     let dismiss: () -> Void
 
     var body: some View {
+        if toast.long { pill(RoundedRectangle(cornerRadius: 24, style: .continuous)) } else { pill(Capsule()) }
+    }
+
+    /// The words and the action in the glass of `shape`: a capsule for a line or two, a rounded
+    /// rectangle for a run's outcome, whose words may take more lines than a capsule's ends hold.
+    private func pill<S: InsettableShape>(_ shape: S) -> some View {
         HStack(spacing: 10) {
             if let icon = toast.icon { IconView(icon, size: 18, color: OctoColor.textPrimary) }
             Text(toast.text)
                 .font(.octo(14, .medium, .subheadline))
                 .foregroundStyle(OctoColor.textPrimary)
-                .lineLimit(2)
+                .lineLimit(toast.long ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 12)
             if let action = toast.action {
@@ -93,8 +99,8 @@ private struct ToastPill: View {
         .padding(.leading, toast.icon != nil ? 16 : 20)
         .padding(.trailing, toast.action != nil ? 0 : 20)
         .frame(minHeight: 48)
-        .floatingGlass(Capsule())
-        .contentShape(Capsule())
+        .floatingGlass(shape)
+        .contentShape(shape)
         .onTapGesture { if toast.action == nil { dismiss() } }
         .accessibilityElement(children: .combine)
     }

@@ -121,26 +121,28 @@ final class Router {
         var perform: (@MainActor () -> Void)?
         /// A small white icon before the words.
         var icon: OctoIcon?
+        /// A run's outcome: its words wrap over as many lines as they need and stay longer.
+        var long = false
 
         /// A done line carries the check.
         var done: Bool { icon == .check }
 
         /// How long it stays once it has come in: longer when it offers an action.
-        var seconds: Double { action == nil ? 3.5 : 6 }
+        var seconds: Double { (action == nil ? 3.5 : 6) + (long ? 4 : 0) }
 
         static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
     }
 
     /// Shows `text`, replacing any message showing. `done` puts a check before the words;
     /// `action` offers a button that runs `perform` and puts the message away.
-    func show(_ text: String, done: Bool = false, action: String? = nil, icon: OctoIcon? = nil,
+    func show(_ text: String, done: Bool = false, action: String? = nil, icon: OctoIcon? = nil, long: Bool = false,
               perform: (@MainActor () -> Void)? = nil) {
-        toast = Toast(text: text, action: action, perform: perform, icon: icon ?? (done ? .check : nil))
+        toast = Toast(text: text, action: action, perform: perform, icon: icon ?? (done ? .check : nil), long: long)
     }
 
     /// An undo for something already done.
-    func undoable(_ text: String, undo: @escaping @MainActor () -> Void) {
-        show(text, action: "Undo", perform: undo)
+    func undoable(_ text: String, long: Bool = false, undo: @escaping @MainActor () -> Void) {
+        show(text, action: "Undo", long: long, perform: undo)
     }
 
     /// Something the listener asked for has now happened, with a check.

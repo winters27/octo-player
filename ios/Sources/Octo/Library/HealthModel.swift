@@ -63,10 +63,18 @@ final class HealthModel {
     private(set) var sheetRevision = 0
     private(set) var lookups = Lookups()
 
+    /// The wait for the server's answer about what the listener may do is over, so a check with
+    /// songs on the server says what it can without it.
+    private(set) var waited = false
+
     @ObservationIgnored private(set) var files: LibraryFiles?
     @ObservationIgnored private var actions: LibraryActions?
     @ObservationIgnored private var looking: Task<Void, Never>?
+    @ObservationIgnored private var waiting: Task<Void, Never>?
     @ObservationIgnored private var gone = false
+    /// How long a check with songs on the server waits for the server's answer. Settable so a
+    /// test can shorten it.
+    @ObservationIgnored var actionsWait: Duration = .seconds(5)
 
     func attach(_ actions: LibraryActions) {
         guard self.actions == nil else { return }
@@ -74,10 +82,45 @@ final class HealthModel {
         files = actions.state.files
         // An admin may have changed what the server allows since sign-in.
         Task { await actions.state.files.refresh() }
+        startWaiting()
+    }
+
+    /// Starts the wait for the server's answer again, as for a page that has just opened.
+    private func startWaiting() {
+        waiting?.cancel()
+        waited = false
+        waiting = Task { [weak self] in
+            guard let wait = self?.actionsWait else { return }
+            try? await Task.sleep(for: wait)
+            if !Task.isCancelled { self?.waited = true }
+        }
     }
 
     var offers: HealthOffers { healthOffers(files?.actions) }
     var source: String? { files?.source }
+
+    /// The read as the check pages go by it: nil while its answer may still come.
+    var settledRead: ActionsRead? { settleRead(files?.read ?? .notRead, waited: waited) }
+
+    /// How the server groups albums, once it said.
+    var albumRule: AlbumRule? { files?.actions?.albumRule }
+
+    /// Why a check's findings on the server cannot be fixed from here; nil when they can, when the
+    /// check has no song there, when the server is not Octo, and while the answer may still come.
+    func refusal(_ check: HealthCheck, _ health: PhoneHealth) -> HealthRefusal? {
+        guard health.serverRows(check, serverIds: serverIds).hasServer, let read = settledRead else { return nil }
+        return healthRefusal(check, read: read)
+    }
+
+    /// What a check's page offers: nothing under a refusal.
+    func offers(for check: HealthCheck, _ health: PhoneHealth) -> HealthOffers {
+        healthOffers(files?.actions, refusal: refusal(check, health))
+    }
+
+    /// The split albums, by place in the report, the server keeps in different libraries.
+    func crossLibrary(_ health: PhoneHealth) -> Set<Int> {
+        health.crossLibraryAlbums(serverIds: serverIds, notes: files?.actions?.splitNotes ?? [])
+    }
 
     /// Checks the library again, away from the main thread.
     func check(_ library: Library) async {
@@ -99,6 +142,7 @@ final class HealthModel {
     /// run already sent says how it went.
     func serverChanged() {
         looking?.cancel()
+        startWaiting()
         lookups = Lookups(round: lookups.round + 1)
         if let sheet, !sheet.isRunningOrDone { self.sheet = nil }
         if let health { serverIds = serverSongIds(health.copies, sourceId: files?.source) }
