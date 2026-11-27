@@ -237,6 +237,7 @@ import Testing
         "run.all-unchanged-apart-folder", "run.all-unchanged-no-reason", "run.cross-library-skip-only", "run.cross-library-and-failure",
         "run.two-reasons-one-album", "run.folder-and-applied-unknown", "run.unknown-only-from-written", "run.stopped-with-after-lines",
         "run.old-server-no-merges", "run.future-reason", "run.future-reason-unchanged", "run.skipped-other-reason",
+        "run.failed-already-beside-unchanged",
     ]
 
     // Fails when the app's rule for a run's head or after-lines drifts from the server's. A

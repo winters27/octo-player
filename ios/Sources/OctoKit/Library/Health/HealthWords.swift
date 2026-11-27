@@ -382,7 +382,7 @@ public struct JoinAnswer: Hashable, Sendable {
 }
 
 private func stillShows(_ albums: Int, _ rest: String) -> String {
-    "\(albums == 1 ? "1 album still shows" : "\(albums) albums still show") apart: \(rest)"
+    "\(albums == 1 ? "1 album still shows" : "\(grouped(albums)) albums still show") apart: \(rest)"
 }
 
 /// What a run's joins left apart, one sentence per reason with how many albums answered it (an
