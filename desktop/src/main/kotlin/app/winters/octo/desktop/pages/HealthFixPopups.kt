@@ -25,6 +25,7 @@ import app.winters.octo.design.MenuSeparator
 import app.winters.octo.design.MenuTitle
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.design.OctoType
 import app.winters.octo.design.PopupPadding
 import app.winters.octo.design.Space
 import app.winters.octo.design.Txt
@@ -83,9 +84,29 @@ private fun ColumnScope.Buttons(go: String, enabled: Boolean = true, close: () -
     }
 }
 
+// A line of words, wrapped whole: no count of lines cuts any of it.
 @Composable
-private fun Line(text: String, muted: Boolean = false, lines: Int = 3) =
-    Txt(text, DesktopType.body, if (muted) OctoColors.TextSecondary else OctoColors.TextPrimary, maxLines = lines)
+internal fun Line(text: String, muted: Boolean = false) =
+    Txt(text, DesktopType.body, if (muted) OctoColors.TextSecondary else OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
+
+// The title of a question, a step louder than the headings of the albums
+// and songs under it, and never cut. `detail`: a quiet line on the title's
+// own baseline, what the question is about.
+@Composable
+internal fun SheetTitle(text: String, detail: String? = null) {
+    if (detail == null) {
+        Txt(text, DesktopType.section, OctoColors.TextPrimary, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), maxLines = Int.MAX_VALUE)
+    } else {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Txt(text, DesktopType.section, OctoColors.TextPrimary, Modifier.alignByBaseline(), maxLines = Int.MAX_VALUE)
+            Txt(detail, OctoType.caption, OctoColors.TextMuted, Modifier.weight(1f, fill = false).alignByBaseline(), maxLines = Int.MAX_VALUE)
+        }
+    }
+}
+
+// An album's or a song's heading in a question: its own line, wrapped whole.
+@Composable
+private fun Heading(text: String) = Txt(text, DesktopType.emphasis, maxLines = Int.MAX_VALUE)
 
 @Composable
 private fun More(shown: Int, total: Int) {
@@ -107,12 +128,12 @@ fun askToFixDuplicates(app: AppState, groups: List<DuplicateGroup<Song>>) {
     val fixes = groups.map { duplicateFix(it, SubsonicHealth).let { fix -> if (canFill) fix else fix.copy(fills = emptyList()) } }
     val removing = fixes.sumOf { it.remove.size }
     app.popups.showCentred(WideForm) { close ->
-        MenuTitle("Fix ${countText(fixes.size, "song", "songs")} you have twice")
+        SheetTitle("Fix ${countText(fixes.size, "song", "songs")} you have twice")
         PopupPadding {
-            Line(HealthCheck.Duplicates.fixMeaning(), muted = true, lines = 4)
+            Line(HealthCheck.Duplicates.fixMeaning(), muted = true)
             fixes.take(PREVIEW_LINES).forEachIndexed { i, fix ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Txt(groups[i].heading(SubsonicHealth), DesktopType.emphasis, maxLines = 2)
+                    Heading(groups[i].heading(SubsonicHealth))
                     Line(fix.line(), muted = true)
                     fix.note?.let { Line(it, muted = true) }
                 }
@@ -135,9 +156,9 @@ fun askToFixCopies(app: AppState, group: DuplicateGroup<Song>, keep: Song = grou
         val fills = remember { mutableStateListOf<TagChange>().apply { if (canFill) addAll(fix.fills) } }
         // For each tag the copies disagree on, the value picked (the kept copy's at first).
         val chosen = remember { mutableStateOf(fix.differs.associate { it.tag to it.values.getValue(keep.id) }) }
-        MenuTitle("Fix these copies")
+        SheetTitle("Fix these copies")
         PopupPadding {
-            Txt(group.heading(SubsonicHealth), DesktopType.emphasis, maxLines = 3)
+            Heading(group.heading(SubsonicHealth))
             Line(fix.why)
             val where = if (fix.remove.size == 1) "where it can be put back" else "where they can be put back"
             Line("Moves ${fix.remove.joinToString(", ") { copyName(it, SubsonicHealth) }} to the trash, $where.", muted = true)
@@ -185,13 +206,14 @@ fun askToJoinAlbums(app: AppState, albums: List<SplitAlbum<Song>>) {
     val moving = joins.sumOf { it.moving.size }
     val rule = joinRuleLine(app.health.actions?.albumRuleKind)
     app.popups.showCentred(WideForm) { close ->
-        MenuTitle(if (joins.size == 1) "Join this album" else "Join ${countText(joins.size, "album", "albums")}")
+        SheetTitle(if (joins.size == 1) "Join this album" else "Join ${countText(joins.size, "album", "albums")}")
         PopupPadding {
-            Line(HealthCheck.SplitAlbums.fixMeaning(), muted = true, lines = 4)
-            rule?.let { Line(it, muted = true, lines = Int.MAX_VALUE) }
+            Line(HealthCheck.SplitAlbums.fixMeaning(), muted = true)
+            // How the server groups albums is a note under the words, not another paragraph of them.
+            rule?.let { FormNote(it, NoteKind.Info, Modifier.padding(top = Space.Xs), inset = 0.dp) }
             joins.take(PREVIEW_LINES).forEach { join ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Txt(join.album.heading(), DesktopType.emphasis, maxLines = 3)
+                    Heading(join.album.heading())
                     Line(join.words, muted = true)
                 }
             }
@@ -206,10 +228,10 @@ fun askToJoinAlbums(app: AppState, albums: List<SplitAlbum<Song>>) {
 // Tags filled in from the rest of each song's album.
 fun askToFill(app: AppState, check: HealthCheck, fills: List<Pair<Song, TagChange>>) {
     app.popups.showCentred(WideForm) { close ->
-        MenuTitle("Fill in ${countText(fills.size, "song", "songs")}")
+        SheetTitle("Fill in ${countText(fills.size, "song", "songs")}")
         PopupPadding {
-            Line(check.fixMeaning(), muted = true, lines = 4)
-            fills.take(PREVIEW_LINES).forEach { (song, change) -> Line("${song.title}: ${change.words()}", lines = 2) }
+            Line(check.fixMeaning(), muted = true)
+            fills.take(PREVIEW_LINES).forEach { (song, change) -> Line("${song.title}: ${change.words()}") }
             More(PREVIEW_LINES, fills.size)
             Buttons("Fill in ${countText(fills.size, "song", "songs")}", close = close) {
                 app.runFix("Filling in tags", fills.map { (song, change) -> FixStep.Retag(song.id, song.title, mapOf(change.tag to change.value)) }, check)
@@ -221,9 +243,9 @@ fun askToFill(app: AppState, check: HealthCheck, fills: List<Pair<Song, TagChang
 // Covers looked for and put inside songs that have none.
 fun askToAddCovers(app: AppState, songs: List<Song>) {
     app.popups.showCentred(WideForm) { close ->
-        MenuTitle("Find ${countText(songs.size, "cover", "covers")}")
+        SheetTitle("Find ${countText(songs.size, "cover", "covers")}")
         PopupPadding {
-            Line(HealthCheck.NoCover.fixMeaning(), muted = true, lines = 4)
+            Line(HealthCheck.NoCover.fixMeaning(), muted = true)
             Buttons("Find ${countText(songs.size, "cover", "covers")}", close = close) {
                 app.runFix("Finding covers", songs.map { FixStep.AddCover(it.id, it.title) }, HealthCheck.NoCover)
             }
@@ -258,9 +280,9 @@ fun lookUpSongs(app: AppState, songs: List<Song>, settle: HealthCheck?) {
         }
         // One song is named on the title's line.
         if (songs.size == 1) {
-            MenuTitle(LOOK_UP_TAGS, "${songs[0].title}, ${songs[0].artist.orEmpty()}".trimEnd(',', ' '))
+            SheetTitle(LOOK_UP_TAGS, "${songs[0].title}, ${songs[0].artist.orEmpty()}".trimEnd(',', ' '))
         } else {
-            MenuTitle("Look up ${countText(songs.size, "song", "songs")}")
+            SheetTitle("Look up ${countText(songs.size, "song", "songs")}")
         }
         if (!done) {
             PopupPadding {
@@ -287,7 +309,7 @@ fun lookUpSongs(app: AppState, songs: List<Song>, settle: HealthCheck?) {
                 last = song.id
                 MenuSeparator()
                 MenuTitle(song.title)
-                PopupPadding { Txt(lookup.origin(), DesktopType.meta, OctoColors.TextMuted, maxLines = 2) }
+                PopupPadding { Txt(lookup.origin(), DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE) }
             }
             val key = song.id to change
             MenuRow(change.words(), { if (key in picked) picked.remove(key) else picked.add(key) }, checked = key in picked)
@@ -313,7 +335,7 @@ fun showTrash(app: AppState) {
         val trash = app.health.trash
         val shown = trash?.songs?.isNotEmpty() == true && problem == null
         // What to do here is said on the title's line once there are songs.
-        if (shown) MenuTitle(RECENTLY_REMOVED, "Pick a song to put it back where it was.") else MenuTitle(RECENTLY_REMOVED)
+        if (shown) SheetTitle(RECENTLY_REMOVED, "Pick a song to put it back where it was.") else SheetTitle(RECENTLY_REMOVED)
         when {
             problem != null -> PopupPadding { Line(problem!!, muted = true) }
             trash == null -> PopupPadding { Line("Reading the server's trash.", muted = true) }

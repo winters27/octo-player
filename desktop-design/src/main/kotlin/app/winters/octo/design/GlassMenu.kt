@@ -205,7 +205,7 @@ private fun ScrimBlur(): HazeBlurStyle {
 }
 
 // How tall a menu may grow before it scrolls.
-val PopupMaxHeight = 560.dp
+val PopupMaxHeight = 640.dp
 
 // Shows floating glass pop-ups over the whole window: menus at the pointer,
 // small forms, song details. One shows at a time, and a new one replaces
@@ -480,7 +480,7 @@ private fun PopupCard(host: PopupHost, request: PopupRequest, backdrop: HazeStat
                         }
                         .focusGroup()
                         .heightIn(max = request.maxHeight)
-                        .then(if (request.scrollsItself) Modifier else Modifier.scrollbar(scroll).verticalScroll(scroll))
+                        .then(if (request.scrollsItself) Modifier else Modifier.scrollbar(scroll).scrollFades(scroll).verticalScroll(scroll))
                         .padding(vertical = 6.dp),
                 ) {
                     CompositionLocalProvider(LocalPopupRequest provides request) { request.content(this) { host.close(request) } }

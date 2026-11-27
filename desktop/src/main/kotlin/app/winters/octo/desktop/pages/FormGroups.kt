@@ -431,9 +431,11 @@ internal enum class NoteKind { Info, Lock, OpenLock, Error }
 // A note under a group's card, on its content edge: a glyph and words in the
 // secondary words, or, for an error, both in the error words. The glyph sits
 // on the middle of the first line's capitals at every text size. With
-// `onClick` it is a button (the pointer to the sign-in page group).
+// `onClick` it is a button (the pointer to the sign-in page group). `inset`
+// is how far it sits in from each side: the rows' inset under a group, none
+// in a pop-up whose own padding is the edge.
 @Composable
-internal fun FormNote(text: String, kind: NoteKind = NoteKind.Info, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+internal fun FormNote(text: String, kind: NoteKind = NoteKind.Info, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, inset: Dp = RowInset) {
     val ink = if (kind == NoteKind.Error) OctoColors.ErrorWords else OctoColors.TextSecondary
     val glyph = when (kind) {
         NoteKind.Info -> OctoIcons.Info
@@ -455,7 +457,7 @@ internal fun FormNote(text: String, kind: NoteKind = NoteKind.Info, modifier: Mo
     }
     val caps = capsMiddle(FormType.note)
     Row(
-        modifier.fillMaxWidth().then(press).padding(horizontal = RowInset),
+        modifier.fillMaxWidth().then(press).padding(horizontal = inset),
         horizontalArrangement = Arrangement.spacedBy(Space.M),
     ) {
         Glyph(glyph, Modifier.alignBy { it.measuredHeight / 2 + caps }, size = IconSize.Table, tint = tint)

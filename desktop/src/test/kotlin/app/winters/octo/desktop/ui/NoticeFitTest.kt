@@ -210,6 +210,36 @@ class NoticeFitTest {
         assertEquals(text, laid.layoutInput.text.text)
     }
 
+    // Red when Undo, Details and the cross are centered on the whole block of words again: over
+    // words that wrap to several lines they sit beside the first line, not lines below it.
+    @Test
+    fun theControlsSitBesideTheFirstLineOfWordsThatWrap() {
+        val text = "Gave 4 songs their album's tags and 3 others could not be done, like A Song Title Of Forty Characters Long!!: " + oldLine +
+            " Put each album's songs in one folder, then let the server rescan."
+        val scene = ImageComposeScene(900, 300, Density(1f)) {
+            ProvideWindowLook(reduceMotion = true) {
+                Box(Modifier.width(FrameSize.PageMin).padding(horizontal = PageSide)) {
+                    Notice(text, "More about it.", NoticeAction(text, "Undo") {}, remember { HazeState() }, onHover = {}, onClose = {})
+                }
+            }
+        }
+        try {
+            scene.render(0L).close()
+            scene.render(16_000_000L).close()
+            val words = scene.semanticsOwners.firstNotNullOf { find(it.unmergedRootSemanticsNode, text) }
+            val laid = mutableListOf<TextLayoutResult>()
+            words.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(laid)
+            assertTrue("${laid.single().lineCount} lines", laid.single().lineCount >= 3)
+            val firstLineBottom = words.boundsInRoot.top + words.boundsInRoot.height / laid.single().lineCount
+            for (control in listOf("Undo", "Details")) {
+                val node = scene.semanticsOwners.firstNotNullOf { find(it.unmergedRootSemanticsNode, control) }
+                assertTrue("$control is centered at ${node.boundsInRoot.center.y}, the first line ends at $firstLineBottom", node.boundsInRoot.center.y <= firstLineBottom)
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
     private companion object {
         const val SEGOE_UI = "Segoe UI"
         const val DEJAVU_SANS = "DejaVu Sans"

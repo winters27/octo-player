@@ -15,6 +15,8 @@ import app.winters.octo.design.OctoEasing
 import app.winters.octo.design.SettingsSize
 import app.winters.octo.desktop.nav.SettingsKey
 import app.winters.octo.desktop.pages.SettingsList
+import app.winters.octo.desktop.pages.capsMiddle
+import androidx.compose.ui.layout.FirstBaseline
 import app.winters.octo.desktop.pages.settingsListNeeds
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.ui.draw.drawWithContent
@@ -723,11 +725,20 @@ internal fun Notice(
     ) {
         // A screen reader that follows live regions reads a new notice out.
         Column(Modifier.padding(start = Space.L, end = Space.S, top = Space.S, bottom = Space.S).semantics { liveRegion = LiveRegionMode.Polite }) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
-                Txt(text, OctoType.bodySmall, OctoColors.TextPrimary, Modifier.weight(1f, fill = false), maxLines = Int.MAX_VALUE)
-                if (action != null) AccentAction(action.label, action.run)
-                if (detail != null) TextAction(if (open) "Hide details" else "Details", { open = !open })
-                IconAction(OctoIcons.Close, "Dismiss this notice", onClose, size = ControlHeight.S, iconSize = IconSize.Inline, tint = OctoColors.TextSecondary)
+            // The controls sit on the middle of the first line's capitals, so over words that
+            // wrap they stay beside the first line instead of floating down the block.
+            val caps = capsMiddle(OctoType.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+                Txt(text, OctoType.bodySmall, OctoColors.TextPrimary, Modifier.weight(1f, fill = false).alignBy(FirstBaseline), maxLines = Int.MAX_VALUE)
+                Row(
+                    Modifier.alignBy { it.measuredHeight / 2 + caps },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.M),
+                ) {
+                    if (action != null) AccentAction(action.label, action.run)
+                    if (detail != null) TextAction(if (open) "Hide details" else "Details", { open = !open })
+                    IconAction(OctoIcons.Close, "Dismiss this notice", onClose, size = ControlHeight.S, iconSize = IconSize.Inline, tint = OctoColors.TextSecondary)
+                }
             }
             if (open && detail != null) Txt(detail, OctoType.caption, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
         }
