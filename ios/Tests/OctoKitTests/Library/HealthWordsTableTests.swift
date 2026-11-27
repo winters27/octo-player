@@ -271,7 +271,7 @@ import Testing
         switch row.fn {
         case "who":
             // A null refusal is the check's own advice, which the page says when nothing stops a fix.
-            try input.only(["check", "refusal", "mixed", "blockers", "sources", "rule"])
+            try input.only(["check", "refusal", "mixed", "blockers", "sources", "rule", "banner"])
             let check = try checkOf(input)
             guard input.has("refusal") else { throw input.problem("refusal is missing") }
             let mixed = try input.bool("mixed") ?? false
@@ -289,6 +289,8 @@ import Testing
             let refusal = try refusalOf(name, input, check)
             var groups = ["who.\(name)", "who.\(name).\(check.rawValue)"]
             if mixed { groups.append("who.mixed") }
+            let banner = try input.bool("banner") ?? false
+            if banner { groups.append("who.banner.\(check.rawValue)") }
             if let sources = try input.string("sources") {
                 groups.append("who.\(name).sources.\(sources.trimmingCharacters(in: .whitespaces).isEmpty ? "blank" : "named")")
             }
@@ -300,7 +302,8 @@ import Testing
                 case nil: break
                 }
             }
-            return Rendered(texts: [whoCanFix(check, refusal, mixed: mixed)], groups: groups)
+            guard let said = whoLine(check, refusal, mixed: mixed, banner: banner) else { throw input.problem("the banner says it all, so the row has no words") }
+            return Rendered(texts: [said], groups: groups)
         case "hand":
             try input.only(["check", "rule"])
             let check = try checkOf(input)
@@ -328,7 +331,7 @@ import Testing
                 JoinAnswer(step: .joinAlbum(id: "t\(index)", title: "T", like: "lead\(index)"), merges: merges, reason: reason)
             }
             let group = kind == "unknown" ? "after.unknown" : "after.\(kind).\(n == 1 ? "1" : "many")"
-            return Rendered(texts: [afterLines(answers)], groups: [group])
+            return Rendered(texts: [afterLines(answers).joined(separator: " ")], groups: [group])
         case "split":
             // Both folder rules give the one sentence.
             try input.only([])
@@ -397,6 +400,7 @@ import Testing
         var needed: Set<String> = [
             "who.mixed", "who.AdminBlockers.items1", "who.AdminBlockers.items2", "who.AdminBlockers.items3",
             "who.AdminBlockers.delete", "who.AdminBlockers.betterQuality",
+            "who.banner.Duplicates", "who.banner.NoLength",
             "split", "sheet.folder", "sheet.folderOnly", "sheet.tags", "sheet.unknown",
             "head.moved.1", "head.moved.many", "head.gave.1", "head.gave.many", "head.matched",
             "old", "join.libraries", "after.unknown",

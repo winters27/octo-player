@@ -191,6 +191,20 @@ class FixTallyJoinTest {
             "1 album still shows apart: their songs are in different libraries on your server, so they cannot become one album there.",
             afterLine(MergeReason.Libraries, 1),
         )
-        assertEquals("", afterLines(emptyMap(), unsure = false))
+        assertEquals(emptyList<String>(), afterLines(emptyMap(), unsure = false))
+    }
+
+    // Red when the after-lines go back to one string, so a window cannot set each reason
+    // apart, or the summary stops being the lines joined with a space.
+    @Test
+    fun eachReasonAnAlbumStillShowsApartIsItsOwnLineAndTheSummaryJoinsThem() {
+        val lines = afterLines(mapOf(MergeReason.Folder to 1, MergeReason.Libraries to 2), unsure = true)
+        assertEquals(listOf(afterLine(MergeReason.Folder, 1), afterLine(MergeReason.Libraries, 2), UNSURE_AFTER), lines)
+        val tally = FixTally(joined = 1, apart = mapOf(MergeReason.Folder to setOf("a"), MergeReason.Libraries to setOf("b", "c")), unsure = true)
+        assertEquals(listOf("Moved 1 song onto their album.") + lines, tally.summaryLines())
+        assertEquals(tally.summaryLines().joinToString(" "), tally.summary())
+        assertEquals(lines.joinToString(" "), tally.afterWords())
+        // A run with nothing apart is its one line.
+        assertEquals(listOf("Moved 1 song onto their album."), FixTally(joined = 1).summaryLines())
     }
 }

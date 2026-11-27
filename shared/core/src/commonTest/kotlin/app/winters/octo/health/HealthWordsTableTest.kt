@@ -96,7 +96,7 @@ class HealthWordsTableTest {
             "who" -> {
                 // The page's words: the check's meaning, then this sentence.
                 val check = checkOf(input)
-                val words = checkWords(check, refusal(check, input), rule(input), fixable = false, mixed = input.flag("mixed"))
+                val words = checkWords(check, refusal(check, input), rule(input), fixable = false, mixed = input.flag("mixed"), banner = input.flag("banner"))
                 val meaning = "${check.meaning()} "
                 require(words.primary.startsWith(meaning)) { "the page's words do not start with the check's meaning: ${words.primary}" }
                 words.primary.removePrefix(meaning)
@@ -203,6 +203,8 @@ class HealthWordsTableTest {
         assertTrue("AdminBlockers rows by things to do: $sizes", sizes.containsAll(setOf(1, 2, 3)))
         assertEquals(setOf(null, "delete", "betterQuality"), blockers.map { it.text("action") }.toSet())
         assertTrue(who.any { it.flag("mixed") })
+        // The banner rows: each check that has an action of its own.
+        assertEquals(setOf("Duplicates", "NoLength"), who.filter { it.flag("banner") }.map { it.text("check") }.toSet())
         for (name in listOf("NoSource", "NoSourceListener")) {
             val blank = who.filter { it.text("refusal") == name }.map { it.text("sources").orEmpty().isBlank() }.toSet()
             assertEquals(name, setOf(true, false), blank)

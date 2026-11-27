@@ -65,7 +65,10 @@ data class FixUndo(val owner: String, val count: Int, val actions: Set<String>)
 // How a run went, counted, and what puts it back while that is kept.
 // `gone`: a put-back whose change was no longer kept, so nothing was sent.
 data class FixDone(val tally: FixTally = FixTally(), val undo: FixUndo? = null, val gone: Boolean = false) {
-    fun summary(): String = if (gone) FIX_GONE else tally.summary()
+    fun summary(): String = summaryLines().joinToString(" ")
+
+    // The summary in the lines a window can set apart.
+    fun summaryLines(): List<String> = if (gone) listOf(FIX_GONE) else tally.summaryLines()
 }
 
 // Whether every step that puts a run back can be taken now.

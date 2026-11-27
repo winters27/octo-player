@@ -72,7 +72,8 @@ extension HealthCheck {
         case .splitAlbums: "Join \(countText(count, "album", "albums"))"
         case .noCover: "Find \(countText(count, "cover", "covers"))"
         case .noLength: "Find higher quality for \(countText(count, "song", "songs"))"
-        case .noYear, .noGenre, .noAlbumArtist: "Fill in \(countText(count, "song", "songs")) from their albums"
+        case .noYear, .noGenre, .noAlbumArtist:
+            count == 1 ? "Fill in 1 song from its album" : "Fill in \(countText(count, "song", "songs")) from their albums"
         case .noTrackNumber: "Look up \(countText(count, "song", "songs"))"
         }
     }
@@ -275,10 +276,25 @@ private func sourcesText(_ sources: String) -> String {
 }
 
 /// The sentence that says who can fix a check's findings on the signed-in server. On a page that
-/// also holds songs from elsewhere it says whose songs it speaks of.
+/// also holds songs from elsewhere it says whose songs it speaks of. `banner`: the dashboard's
+/// banner already names what an admin turns on page-wide, so only the check's own action is said,
+/// and nothing (nil) when there is none; the apps never show a banner.
 public func whoCanFix(_ check: HealthCheck, _ refusal: HealthRefusal, mixed: Bool = false) -> String {
+    whoLine(check, refusal, mixed: mixed, banner: false) ?? ""
+}
+
+/// The who line, or nil when the banner says it all.
+public func whoLine(_ check: HealthCheck, _ refusal: HealthRefusal, mixed: Bool, banner: Bool) -> String? {
     let verb = check.verb
     let sentence: String
+    if banner, case .adminBlockers(let blockers) = refusal {
+        switch blockers.action {
+        case .some(.delete): sentence = "To \(verb) here, also turn on the Delete action under Library actions."
+        case .some(.betterQuality): sentence = "To \(verb) here, also turn on the Better quality action under Library actions."
+        case nil: return nil
+        }
+        return mixedLine(sentence, mixed)
+    }
     switch refusal {
     case .ownerOnly:
         sentence = "Only your server's owner can \(verb), from Library health in the Octo app or on Octo's dashboard."
@@ -308,6 +324,10 @@ public func whoCanFix(_ check: HealthCheck, _ refusal: HealthRefusal, mixed: Boo
     case .actionOffListener:
         sentence = "Your server's owner has not turned on Better quality here."
     }
+    return mixedLine(sentence, mixed)
+}
+
+private func mixedLine(_ sentence: String, _ mixed: Bool) -> String {
     guard mixed, let first = sentence.first else { return sentence }
     return "Songs on your Octo server: " + first.lowercased() + String(sentence.dropFirst())
 }
@@ -332,10 +352,11 @@ public struct CheckWords: Equatable, Sendable {
 /// The words of a check's page. Under a refusal: what it means and who can fix it, then the
 /// by-hand line (with no rule read, the check's own advice). Otherwise today's paragraph: what it means,
 /// then what the fix does when it can be done, or what to do by hand.
-public func checkWords(check: HealthCheck, refusal: HealthRefusal?, rule: AlbumRule?, fixable: Bool, mixed: Bool) -> CheckWords {
+public func checkWords(check: HealthCheck, refusal: HealthRefusal?, rule: AlbumRule?, fixable: Bool, mixed: Bool,
+                       banner: Bool = false) -> CheckWords {
     if let refusal {
-        return CheckWords(primary: "\(check.meaning) \(whoCanFix(check, refusal, mixed: mixed))",
-                          hand: handLine(check, rule: rule))
+        let said = whoLine(check, refusal, mixed: mixed, banner: banner).map { " \($0)" } ?? ""
+        return CheckWords(primary: "\(check.meaning)\(said)", hand: handLine(check, rule: rule))
     }
     return CheckWords(primary: "\(check.meaning) \(fixable ? check.fixMeaning : check.handAdvice(rule: rule))")
 }
@@ -388,8 +409,9 @@ private func stillShows(_ albums: Int, _ rest: String) -> String {
 /// What a run's joins left apart, one sentence per reason with how many albums answered it (an
 /// album whose songs gave two reasons counts under both), then one for albums the server could
 /// not predict: a join that wrote and could not tell, or a reason this app does not know. A "no"
-/// with no reason adds nothing. Empty when every album joined.
-public func afterLines(_ answers: [JoinAnswer]) -> String {
+/// with no reason adds nothing. Empty when every album joined. Each is its own line; a run's
+/// summary joins them with a space.
+public func afterLines(_ answers: [JoinAnswer]) -> [String] {
     var apart: [MergeReason: Set<String>] = [:]
     var unknown = false
     for answer in answers {
@@ -425,5 +447,5 @@ public func afterLines(_ answers: [JoinAnswer]) -> String {
         lines.append("If an album still shows apart after the server's next scan, put its songs in one folder, "
             + "or give them one MusicBrainz release id with a tag editor.")
     }
-    return lines.joined(separator: " ")
+    return lines
 }

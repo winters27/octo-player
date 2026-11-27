@@ -409,18 +409,22 @@ data class FixTally(
     // The lines about albums that still show apart, which `summary` ends with,
     // for a window that shows them apart from the rest (the desktop's notice
     // keeps them in its details).
-    fun afterWords(): String = afterLines(apart.mapValues { it.value.size }, unsure)
+    fun afterWords(): String = afterLines(apart.mapValues { it.value.size }, unsure).joinToString(" ")
 
     // One line for the window: what was done, and what was not.
-    fun summary(): String {
+    fun summary(): String = summaryLines().joinToString(" ")
+
+    // The summary in the lines a window can set apart: what was done and
+    // what was not, then one line for each reason an album still shows apart.
+    fun summaryLines(): List<String> {
         // Putting back one replaced file: the server says best what it did,
         // or why there is nothing to put back.
         val only = first.takeIf { done + failed == 1 }
         if (!rehearsed && only is FixStep.Restore && only.replaced) {
-            firstSaid?.let { return it }
-            if (failed == 1) firstFailed?.let { return it.second }
+            firstSaid?.let { return listOf(it) }
+            if (failed == 1) firstFailed?.let { return listOf(it.second) }
         }
-        if (rehearsed) return "The server only rehearsed this, because its library actions are in dry run. Nothing changed."
+        if (rehearsed) return listOf("The server only rehearsed this, because its library actions are in dry run. Nothing changed.")
         val parts = ArrayList<String>()
         if (removed > 0) parts += "removed ${countText(removed, "song", "songs")}"
         if (retagged > 0) parts += "changed the tags of ${countText(retagged, "song", "songs")}"
@@ -437,8 +441,7 @@ data class FixTally(
         val miss = firstFailed?.let { (step, words) ->
             if (failed == 1) " ${step.title}: $words" else " ${countText(failed, "song", "songs")} could not be done, like ${step.title}: $words"
         }.orEmpty()
-        val after = afterWords().let { if (it.isEmpty()) "" else " $it" }
-        return "$head$stop$miss$after"
+        return listOf("$head$stop$miss") + afterLines(apart.mapValues { it.value.size }, unsure)
     }
 }
 

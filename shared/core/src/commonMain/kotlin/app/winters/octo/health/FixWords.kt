@@ -68,7 +68,8 @@ fun HealthCheck.fixAllLabel(count: Int): String = when (this) {
     HealthCheck.SplitAlbums -> "Join ${countText(count, "album", "albums")}"
     HealthCheck.NoCover -> "Find ${countText(count, "cover", "covers")}"
     HealthCheck.NoLength -> "Find higher quality for ${countText(count, "song", "songs")}"
-    HealthCheck.NoYear, HealthCheck.NoGenre, HealthCheck.NoAlbumArtist -> "Fill in ${countText(count, "song", "songs")} from their albums"
+    HealthCheck.NoYear, HealthCheck.NoGenre, HealthCheck.NoAlbumArtist ->
+        if (count == 1) "Fill in 1 song from its album" else "Fill in ${countText(count, "song", "songs")} from their albums"
     HealthCheck.NoTrackNumber -> "Look up ${countText(count, "song", "songs")}"
 }
 

@@ -257,9 +257,22 @@ private fun Refusal.AdminBlockers.blockerWords(check: HealthCheck): String {
 
 // The refusal as a page says it: on a page that mixes songs of the Octo
 // server with songs from elsewhere, it names which songs it is about.
-fun Refusal.sentence(check: HealthCheck, mixed: Boolean = false): String {
-    val own = words(check)
+// `banner`: the dashboard's banner already names what an admin turns on
+// page-wide, so only the check's own action is said, and nothing (null) when
+// there is none; the apps never show a banner.
+fun Refusal.sentence(check: HealthCheck, mixed: Boolean = false, banner: Boolean = false): String? {
+    val own = if (banner && this is Refusal.AdminBlockers) bannerWords(check) ?: return null else words(check)
     return if (mixed) MIXED_PREFIX + own.replaceFirstChar { it.lowercase() } else own
+}
+
+// What an admin-blockers sentence says under the dashboard's banner: the check's own action, which the banner lacks.
+private fun Refusal.AdminBlockers.bannerWords(check: HealthCheck): String? {
+    val action = when (check.blockerAction()) {
+        "delete" -> "the Delete action"
+        "betterQuality" -> "the Better quality action"
+        else -> null
+    }
+    return if (actionOff && action != null) "To ${check.fixVerb()} here, also turn on $action under Library actions." else null
 }
 
 // What to do by hand for a check: today's advice, and for split albums the
@@ -280,11 +293,12 @@ fun HealthCheck.handLine(rule: AlbumRule?): String = "By hand: ${handAdvice(rule
 // apart (`hand`, set only with a refusal).
 data class CheckWords(val primary: String, val hand: String?)
 
-fun checkWords(check: HealthCheck, refusal: Refusal?, rule: AlbumRule?, fixable: Boolean, mixed: Boolean = false): CheckWords =
+fun checkWords(check: HealthCheck, refusal: Refusal?, rule: AlbumRule?, fixable: Boolean, mixed: Boolean = false, banner: Boolean = false): CheckWords =
     if (refusal == null) {
         CheckWords("${check.meaning()} ${if (fixable) check.fixMeaning() else check.handAdvice(rule)}", null)
     } else {
-        CheckWords("${check.meaning()} ${refusal.sentence(check, mixed)}", check.handLine(rule))
+        val said = refusal.sentence(check, mixed, banner)?.let { " $it" }.orEmpty()
+        CheckWords("${check.meaning()}$said", check.handLine(rule))
     }
 
 // After a join: how many albums still show apart, and why, one line for each
@@ -307,12 +321,13 @@ fun afterLine(reason: MergeReason, albums: Int): String {
 }
 
 // The lines for `albums`, how many albums still show apart for each reason,
-// then the general line when `unsure`.
-fun afterLines(albums: Map<MergeReason, Int>, unsure: Boolean): String {
+// then the general line when `unsure`, each as its own line; a run's
+// summary joins them with a space.
+fun afterLines(albums: Map<MergeReason, Int>, unsure: Boolean): List<String> {
     val lines = ArrayList<String>()
     for (reason in MergeReason.entries) albums[reason]?.takeIf { it > 0 }?.let { lines += afterLine(reason, it) }
     if (unsure) lines += UNSURE_AFTER
-    return lines.joinToString(" ")
+    return lines
 }
 
 // The head of a join's line in a run's summary.

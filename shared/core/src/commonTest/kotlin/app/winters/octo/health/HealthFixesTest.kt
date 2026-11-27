@@ -270,4 +270,11 @@ class HealthFixesTest {
         for (line in listOf(body, deletedLine(2, null)) + HealthCheck.entries.flatMap { listOf(it.fixAllLabel(2), it.fixMeaning()) })
             assertFalse(line, line.contains('—') || line.contains('–') || line.contains(" - "))
     }
+
+    // Red when one song to fill in reads "from their albums" again.
+    @Test
+    fun oneSongToFillInComesFromItsAlbum() {
+        assertEquals("Fill in 1 song from its album", HealthCheck.NoYear.fixAllLabel(1))
+        assertEquals("Fill in 2 songs from their albums", HealthCheck.NoYear.fixAllLabel(2))
+    }
 }

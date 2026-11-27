@@ -128,6 +128,30 @@ import Testing
         #expect(three.summary().contains("3 albums still show apart: your library server groups albums by folder."))
     }
 
+    /// Fails without the change: the after-lines come back as one string, so a sheet cannot set
+    /// each reason apart. The summary is those lines joined with a space.
+    @Test @MainActor func eachReasonAnAlbumStillShowsApartIsItsOwnLineAndTheSummaryJoinsThem() async {
+        let steps = [join("a", like: "L1"), join("b", like: "L2"), join("c", like: "L3")]
+        let outcome = await runFix(steps, send: { step in
+            switch step.id {
+            case "b": answer("applied", merges: .no, reason: .releaseIds)(step)
+            case "c": answer("applied", merges: .unknown)(step)
+            default: answer("applied", merges: .no, reason: .folder)(step)
+            }
+        })
+        let lines = outcome.summaryLines()
+        #expect(lines.count == 4)
+        #expect(lines[0] == "Gave 3 songs their album's tags.")
+        #expect(lines[1] == folderLine)
+        #expect(lines[2].hasPrefix("1 album still shows apart: their songs do not all have the same MusicBrainz release id."))
+        #expect(lines[3].hasPrefix("If an album still shows apart after the server's next scan"))
+        #expect(lines.joined(separator: " ") == outcome.summary())
+        #expect(Array(lines.dropFirst()) == afterLines(outcome.joinAnswers))
+        // A run with nothing apart is its one line.
+        let clean = await runFix([join("a", like: "L")], send: answer("applied", merges: .yes))
+        #expect(clean.summaryLines() == ["Moved 1 song onto their album."])
+    }
+
     @Test @MainActor func aJoinThatChangedNothingIsUnchangedByItsFlagWhateverItsWords() async {
         let step = join("a", like: "L")
         // Fails without the change: these words carry none of 1.13.0's markers, so it was a failure.

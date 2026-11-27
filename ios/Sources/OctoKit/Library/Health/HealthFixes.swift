@@ -547,13 +547,17 @@ public struct FixOutcome: Sendable {
     public var undo: [FixStep] { done.reversed().compactMap(\.undoStep) }
 
     /// One line for the window: what was done, and what was not.
-    public func summary() -> String {
+    public func summary() -> String { summaryLines().joined(separator: " ") }
+
+    /// The summary in the lines a window can set apart: what was done and what was not, then one
+    /// line for each reason an album still shows apart.
+    public func summaryLines() -> [String] {
         let all = done + failed.map(\.0)
         if !rehearsed, all.count == 1, case .restore(_, _, true) = all[0] {
-            if let words = said[all[0]] { return words }
-            if failed.count == 1 { return failed[0].1 }
+            if let words = said[all[0]] { return [words] }
+            if failed.count == 1 { return [failed[0].1] }
         }
-        if rehearsed { return "The server only rehearsed this, because its library actions are in dry run. Nothing changed." }
+        if rehearsed { return ["The server only rehearsed this, because its library actions are in dry run. Nothing changed."] }
         var parts: [String] = []
         func count(_ test: (FixStep) -> Bool) -> Int { done.filter(test).count }
         let removes = count { if case .remove = $0 { true } else { false } }
@@ -579,15 +583,13 @@ public struct FixOutcome: Sendable {
             let joined = parts.joined(separator: ", ")
             head = joined.prefix(1).uppercased() + joined.dropFirst() + "."
         }
-        let apart = afterLines(joinAnswers)
-        let after = apart.isEmpty ? "" : " \(apart)"
         let stop = stopped ? " Stopped before the end." : ""
         let miss: String = switch failed.count {
         case 0: ""
         case 1: " \(failed[0].0.title): \(failed[0].1)"
         default: " \(countText(failed.count, "song", "songs")) could not be done, like \(failed[0].0.title): \(failed[0].1)"
         }
-        return "\(head)\(stop)\(miss)\(after)"
+        return ["\(head)\(stop)\(miss)"] + afterLines(joinAnswers)
     }
 }
 
