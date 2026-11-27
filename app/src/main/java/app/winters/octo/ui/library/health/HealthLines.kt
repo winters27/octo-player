@@ -12,12 +12,15 @@ import app.winters.octo.catalog.readLong
 import app.winters.octo.data.serverSongIds
 import app.winters.octo.health.AlbumPart
 import app.winters.octo.health.BestReason
+import app.winters.octo.health.CROSS_LIBRARY_LINE
+import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.DuplicateBasis
 import app.winters.octo.health.DuplicateGroup
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.SplitAlbum
 import app.winters.octo.health.heading
 import app.winters.octo.health.summary
+import app.winters.octo.subsonic.AlbumRule
 import app.winters.octo.ui.paging.Keyed
 import app.winters.octo.ui.paging.ListLoader
 import app.winters.octo.ui.paging.RowKey
@@ -45,6 +48,13 @@ internal const val SPLIT_JOINABLE_SQL =
         "AND EXISTS (SELECT 1 FROM health_split_song ss CROSS JOIN source_track c ON c.mergedId = ss.trackId " +
         "WHERE ss.owner = ?1 AND ss.gen = ?2 AND ss.setId = ?3 AND ss.part > 0 AND +c.sourceId = ?4)"
 
+// The server's own ids of a split album's songs, every copy of each the
+// server has: arguments owner, gen, set and the server's source. Looked up by
+// the song, as SPLIT_JOINABLE_SQL does.
+internal const val SPLIT_SERVER_IDS_SQL =
+    "SELECT c.nativeId FROM source_track c WHERE c.mergedId IN " +
+        "(SELECT trackId FROM health_split_song WHERE owner = ?1 AND gen = ?2 AND setId = ?3) AND +c.sourceId = ?4"
+
 // Where a song's lines in Split albums are: each album of the report
 // holding it, by the song, with the song's place in it. Arguments owner,
 // gen and the song.
@@ -61,7 +71,16 @@ sealed interface HealthRow {
 
     // A split album: its words, where it is in which report, and whether
     // the server in use has a song to lead its join and one to move.
-    data class Split(val title: String, val detail: String, val gen: Long, val setId: Long, val joinable: Boolean) : HealthRow
+    // `crossLibrary`: the server found its songs in different libraries, so
+    // no join can merge them; its words are in `detail` and it has no Join.
+    data class Split(
+        val title: String,
+        val detail: String,
+        val gen: Long,
+        val setId: Long,
+        val joinable: Boolean,
+        val crossLibrary: Boolean = false,
+    ) : HealthRow
 
     // A song: the note under it, its id on the server in use when the page
     // offers to look it up there, and for a song of a set of copies, that
@@ -89,6 +108,10 @@ class HealthLines internal constructor(
     val check: HealthCheck,
     private val source: String?,
     sortedMost: Int = NO_LENGTH_SORTED_MOST,
+    // How the server groups albums, for a split album's words; and the albums
+    // it found split across libraries.
+    private val rule: AlbumRule? = null,
+    private val cross: CrossLibraryIndex = CrossLibraryIndex.None,
 ) : ListLoader<HealthRow> {
     // A check of songs alone, read as a fill reads it, never copied.
     private val songs = HealthLoader(build, db, check, PAGE_OWNER, sortedMost)
@@ -341,8 +364,11 @@ class HealthLines internal constructor(
     private fun splitHeading(gen: Long, set: SplitSet): HealthRow.Split {
         val parts = db.readLong("SELECT MAX(part) FROM health_split_song WHERE owner = ? AND gen = ? AND setId = ?", OWNER, gen, set.setId).toInt() + 1
         val album = SplitAlbum(set.title, set.artist, List(parts) { AlbumPart("", emptyList<TrackEntity>()) }, decodeDifferences(set.differences), decodeReasons(set.reasons))
-        val joinable = source != null && db.readLong(SPLIT_JOINABLE_SQL, OWNER, gen, set.setId, source) == 1L
-        return HealthRow.Split(album.heading(), album.summary(), gen, set.setId, joinable)
+        val crossLibrary = source != null && cross.notes.isNotEmpty() &&
+            cross.covers(db.read(SPLIT_SERVER_IDS_SQL, OWNER, gen, set.setId, source) { it.getString(0) })
+        val joinable = !crossLibrary && source != null && db.readLong(SPLIT_JOINABLE_SQL, OWNER, gen, set.setId, source) == 1L
+        val words = if (crossLibrary) "${album.summary(rule)} $CROSS_LIBRARY_LINE" else album.summary(rule)
+        return HealthRow.Split(album.heading(), words, gen, set.setId, joinable, crossLibrary)
     }
 
     // A split album's songs after `key` (from its first for null), part by

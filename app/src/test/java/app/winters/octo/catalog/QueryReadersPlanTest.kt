@@ -2,6 +2,7 @@ package app.winters.octo.catalog
 
 import app.winters.octo.data.FixRuns
 import app.winters.octo.data.stepsOf
+import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.FixStep
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.findDuplicates
@@ -35,6 +36,7 @@ import app.winters.octo.query.LibraryQuery
 import app.winters.octo.query.QuerySort
 import app.winters.octo.sort.SongSort
 import app.winters.octo.subsonic.LibraryActionResult
+import app.winters.octo.subsonic.SplitNote
 import app.winters.octo.testing.CurrentSqlite
 import app.winters.octo.testing.OldSqlite
 import app.winters.octo.testing.SongCopyRule
@@ -164,7 +166,12 @@ class QueryReadersPlanTest {
         } finally {
             dbs.forEach { it.close() }
         }
-        val notRun = written.filter { (_, site) -> ran.none { site.pattern.containsMatchIn(it) } }
+        // A statement written to run inside another's parentheses (a
+        // subquery handed to a template) ran when a statement held it there.
+        val notRun = written.filter { (_, site) ->
+            val inside = Regex("""\(\s*""" + site.pattern.pattern.removePrefix("^"))
+            ran.none { site.pattern.containsMatchIn(it) || inside.containsMatchIn(it) }
+        }
         assertTrue("never ran:\n" + notRun.joinToString("\n") { (path, site) -> "$path: ${site.text}" }, notRun.isEmpty())
         val problems = mutableListOf<String>()
         for (sql in ran) {
@@ -209,6 +216,8 @@ class QueryReadersPlanTest {
             readAll(loader)
             loader.copy()
             readAll(loader)
+            // Which of its songs the server has.
+            loader.serverRows("device")
             loader.clear()
             // Its page, with a server's ids and with none.
             for (source in listOf("device", null)) {
@@ -231,6 +240,9 @@ class QueryReadersPlanTest {
         }
         // No length's lines from the length index, and by the library's order.
         readAll(HealthLoader(rig.build, db, HealthCheck.NoLength, WorkOwners.marked("queue:99"), sortedMost = 0))
+        // Split albums the server found across libraries: each set's server ids.
+        val crossed = CrossLibraryIndex(listOf(SplitNote(listOf("none"), "crossLibrary")))
+        readAll(rig.build.lines(HealthCheck.SplitAlbums, "device", cross = crossed)) { (it as? HealthRow.Song)?.track?.id }
         val split = rig.page(HealthCheck.SplitAlbums, "device").firstNotNullOf { it.row as? HealthRow.Split }
         splitAlbumOf(db, split.gen, split.setId)
         rig.built()

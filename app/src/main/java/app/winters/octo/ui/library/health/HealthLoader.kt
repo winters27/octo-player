@@ -96,6 +96,25 @@ class HealthLoader internal constructor(
         }
     }
 
+    // Which of the check's songs in the report published now the server
+    // `server` has a copy of: whether any, and whether some it has none of
+    // (so the page also lists songs from other places).
+    suspend fun serverRows(server: String): ServerRows = io {
+        val (owner, gen) = source() ?: return@io ServerRows.None
+        val (songs, args) = when (check) {
+            HealthCheck.NoLength -> "SELECT id AS t FROM track WHERE durationMs < 1000" to emptyList<Any?>()
+            HealthCheck.Duplicates -> (
+                "SELECT m.trackId AS t FROM health_group g CROSS JOIN health_member m ON m.owner = g.owner AND m.gen = g.gen AND m.root = g.root " +
+                    "WHERE g.owner = ? AND g.gen = ? AND g.songs >= 2 ${known(owner)}"
+                ) to listOf<Any?>(owner, gen)
+            HealthCheck.SplitAlbums -> "SELECT trackId AS t FROM health_split_song WHERE owner = ? AND gen = ?" to listOf<Any?>(owner, gen)
+            else -> "SELECT trackId AS t FROM health_song WHERE owner = ? AND gen = ? AND (mask & ?) != 0" to listOf<Any?>(owner, gen, check.tag!!.bit())
+        }
+        val any = db.readLong(serverRowsSql(songs, true), *args.toTypedArray(), server) == 1L
+        val other = db.readLong(serverRowsSql(songs, false), *args.toTypedArray(), server) == 1L
+        ServerRows(any, other)
+    }
+
     // Clears the fill's copy.
     suspend fun clear() = withContext(Dispatchers.IO) {
         for (table in listOf("health_song", "health_group", "health_member", "health_split", "health_split_song")) {
@@ -293,3 +312,24 @@ class HealthLoader internal constructor(
 // A copy of a health check made for one reader: the swap count the report
 // was built at, and how many songs it holds.
 data class HealthCopy(val swapCount: Long, val count: Int)
+
+// Which of a check's songs a server has a copy of: whether it has any, and
+// whether the check also lists a song it has none of.
+data class ServerRows(val any: Boolean, val other: Boolean) {
+    companion object {
+        val None = ServerRows(false, false)
+    }
+}
+
+// Whether the songs `songs` (a statement whose one column is `t`, a library
+// song's id) include one the server (the one argument) has a copy of
+// (`present`), or one it has none of. Each song's copy is looked for by the
+// song, and `+` keeps the planner off the indexes that start with the source.
+internal fun serverRowsSql(songs: String, present: Boolean): String =
+    if (present) {
+        "SELECT EXISTS (SELECT 1 FROM ($songs) s WHERE EXISTS " +
+            "(SELECT 1 FROM source_track c WHERE c.mergedId = s.t AND +c.sourceId = ?))"
+    } else {
+        "SELECT EXISTS (SELECT 1 FROM ($songs) s WHERE NOT EXISTS " +
+            "(SELECT 1 FROM source_track c WHERE c.mergedId = s.t AND +c.sourceId = ?))"
+    }

@@ -27,7 +27,9 @@ import app.winters.octo.health.AlbumDifference
 import app.winters.octo.health.AlbumDifferenceValues
 import app.winters.octo.health.BestReason
 import app.winters.octo.health.DuplicateBasis
+import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.HealthCheck
+import app.winters.octo.subsonic.AlbumRule
 import app.winters.octo.health.HealthTag
 import app.winters.octo.health.PartFacts
 import app.winters.octo.health.SAME_LENGTH_SECONDS
@@ -192,7 +194,8 @@ class HealthBuild internal constructor(
 
     // A check's page in the published report, its headings and songs, with
     // what the server in use (`source`) can fix.
-    fun lines(check: HealthCheck, source: String?): HealthLines = HealthLines(this, db, check, source)
+    fun lines(check: HealthCheck, source: String?, rule: AlbumRule? = null, cross: CrossLibraryIndex = CrossLibraryIndex.None): HealthLines =
+        HealthLines(this, db, check, source, rule = rule, cross = cross)
 
     // The report published now, pinned until `release`; null with none.
     internal fun pin(): Long? = owners.pinPublished(WorkOwners.REPORT)

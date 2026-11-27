@@ -11,6 +11,7 @@ import app.winters.octo.data.StepSource
 import app.winters.octo.data.Upgrades
 import app.winters.octo.data.onServer
 import app.winters.octo.data.serverSongIds
+import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.FixStep
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.HealthTag
@@ -49,7 +50,15 @@ internal class FixItem(val line: Pair<String, String?>, val set: FixSet)
 // What a check's Fix all would do over one report, for one server (its
 // source) and whether it writes tags: how many sets, albums or songs it
 // fixes (its preview's lines) and how many steps it sends.
-data class FixAllCount(val gen: Long, val source: String?, val edit: Boolean, val count: Int, val total: Int)
+data class FixAllCount(
+    val gen: Long,
+    val source: String?,
+    val edit: Boolean,
+    val count: Int,
+    val total: Int,
+    // The albums left out as cross-library, which the count was made with.
+    val cross: CrossLibraryIndex = CrossLibraryIndex.None,
+)
 
 // A check's fixes in one report, in report order, a page at a time: the
 // sets of copies on the server in use (`source`), each keeping its best
@@ -66,6 +75,9 @@ internal class FixWalk(
     private val source: String?,
     private val edit: Boolean,
     private val page: Int = FIX_ALL_RECHECK_PAGE,
+    // Split albums the server holds in different libraries, which no join can
+    // merge: left out of the joins.
+    private val cross: CrossLibraryIndex = CrossLibraryIndex.None,
 ) {
     private var ended = false
     private var groupAfter: GroupKey? = null
@@ -127,8 +139,11 @@ internal class FixWalk(
         if (source == null) return emptyList()
         val (albums, copies) = splitAlbumsOf(db, gen, sets.map { it.second })
         val ids = serverSongIds(copies, source)
+        val serverIdsOf = copies.filter { it.sourceId == source }.groupBy({ it.mergedId }, { it.nativeId })
         return albums.mapNotNull { album ->
             if (album == null) return@mapNotNull null
+            val songIds = album.parts.flatMap { part -> part.songs.map { it.id } }
+            if (cross.covers(songIds.flatMap { serverIdsOf[it].orEmpty() })) return@mapNotNull null
             val (join, steps) = joinPlanOf(album, TrackHealth(), ids) ?: return@mapNotNull null
             FixItem(album.heading() to join.words, FixSet(album = album, steps = steps))
         }
@@ -252,10 +267,10 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
 
     // What a check's Fix all would do over the report published now, for
     // its button; null before the first report.
-    suspend fun count(check: HealthCheck, source: String?, edit: Boolean): FixAllCount? = withContext(Dispatchers.IO) {
+    suspend fun count(check: HealthCheck, source: String?, edit: Boolean, cross: CrossLibraryIndex = CrossLibraryIndex.None): FixAllCount? = withContext(Dispatchers.IO) {
         val gen = build.pin() ?: return@withContext null
         try {
-            counted(check, gen, source, edit)
+            counted(check, gen, source, edit, cross)
         } finally {
             withContext(NonCancellable) { build.release(gen) }
         }
@@ -264,14 +279,20 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
     // A check's Fix all over the report published now, pinned until it is
     // sent or put aside: its counts (`counted` when they are that
     // report's) and its first page of lines. Null before the first report.
-    suspend fun open(check: HealthCheck, source: String?, edit: Boolean, counted: FixAllCount? = null): FixAllPlan? = withContext(Dispatchers.IO) {
+    suspend fun open(
+        check: HealthCheck,
+        source: String?,
+        edit: Boolean,
+        counted: FixAllCount? = null,
+        cross: CrossLibraryIndex = CrossLibraryIndex.None,
+    ): FixAllPlan? = withContext(Dispatchers.IO) {
         val gen = build.pin() ?: return@withContext null
         try {
-            val counts = counted?.takeIf { it.gen == gen && it.source == source && it.edit == edit } ?: counted(check, gen, source, edit)
+            val counts = counted?.takeIf { it.gen == gen && it.source == source && it.edit == edit && it.cross == cross } ?: counted(check, gen, source, edit, cross)
             val lines = ArrayList<Pair<String, String?>>()
-            val walk = FixWalk(db, build, check, gen, source, edit)
+            val walk = FixWalk(db, build, check, gen, source, edit, cross = cross)
             while (lines.size < PREVIEW_LINES) lines += (walk.next() ?: break).map { it.line }
-            FixAllPlan(check, counts.count, counts.total, lines.take(PREVIEW_LINES), { FixWalk(db, build, check, gen, source, edit) }) {
+            FixAllPlan(check, counts.count, counts.total, lines.take(PREVIEW_LINES), { FixWalk(db, build, check, gen, source, edit, cross = cross) }) {
                 scope.launch { build.release(gen) }
             }
         } catch (e: Throwable) {
@@ -280,8 +301,8 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
         }
     }
 
-    private suspend fun counted(check: HealthCheck, gen: Long, source: String?, edit: Boolean): FixAllCount {
-        val walk = FixWalk(db, build, check, gen, source, edit)
+    private suspend fun counted(check: HealthCheck, gen: Long, source: String?, edit: Boolean, cross: CrossLibraryIndex): FixAllCount {
+        val walk = FixWalk(db, build, check, gen, source, edit, cross = cross)
         var count = 0
         var total = 0
         while (true) {
@@ -289,7 +310,7 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
             count += items.size
             total += items.sumOf { it.set.steps.size }
         }
-        return FixAllCount(gen, source, edit, count, total)
+        return FixAllCount(gen, source, edit, count, total, cross)
     }
 
     // The songs with no length a FLAC could replace, read a page at a time

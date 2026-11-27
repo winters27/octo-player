@@ -13,8 +13,11 @@ import app.winters.octo.health.SplitAlbum
 import app.winters.octo.health.TagChange
 import app.winters.octo.health.albumJoin
 import app.winters.octo.health.duplicateFix
+import app.winters.octo.health.refusalFor
 import app.winters.octo.health.steps
+import app.winters.octo.subsonic.ActionsRead
 import app.winters.octo.subsonic.LibraryActions
+import app.winters.octo.subsonic.actionsOrNull
 
 // Library health's fixes on the phone, planned from what the checks found.
 // The checks run on the library as the phone shows it, which joins copies
@@ -71,6 +74,24 @@ fun healthOffers(actions: LibraryActions?): HealthOffers {
         upgrade = actions.canUpgrade,
         restore = actions.canRestore,
         remove = actions.canRemove,
+    )
+}
+
+// What is offered by what the read says: a check a refusal stops loses its
+// fix, so the page's buttons and its words agree, and a sign-in that names no
+// user is offered nothing at all.
+fun healthOffers(read: ActionsRead): HealthOffers {
+    val actions = read.actionsOrNull ?: return HealthOffers()
+    if (!actions.named) return HealthOffers()
+    val base = healthOffers(actions)
+    fun open(check: HealthCheck) = refusalFor(check, read) == null
+    return base.copy(
+        fixDuplicates = base.fixDuplicates && open(HealthCheck.Duplicates),
+        edit = base.edit && open(HealthCheck.NoYear),
+        join = base.join && open(HealthCheck.SplitAlbums),
+        lookUp = base.lookUp && open(HealthCheck.NoTrackNumber),
+        covers = base.covers && open(HealthCheck.NoCover),
+        upgrade = base.upgrade && open(HealthCheck.NoLength),
     )
 }
 

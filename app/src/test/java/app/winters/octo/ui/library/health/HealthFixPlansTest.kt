@@ -3,13 +3,19 @@ package app.winters.octo.ui.library.health
 import app.winters.octo.catalog.SourceTrackEntity
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.read
+import app.winters.octo.health.CROSS_LIBRARY_LINE
+import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.FixStep
 import app.winters.octo.health.HealthCheck
+import app.winters.octo.health.SPLIT_BY_FOLDER
 import app.winters.octo.health.SplitBasis
 import app.winters.octo.health.TagChange
 import app.winters.octo.health.words
 import app.winters.octo.listening.timed
+import app.winters.octo.subsonic.ActionsRead
+import app.winters.octo.subsonic.AlbumRule
 import app.winters.octo.subsonic.LibraryActions
+import app.winters.octo.subsonic.SplitNote
 import app.winters.octo.testing.openTestCatalog
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -269,5 +275,87 @@ class HealthFixPlansTest {
             FixStep.Retag("n1", "One", mapOf("track" to "3", "year" to "1998")),
             retagStep("n1", "One", listOf(TagChange("track", null, "3"), TagChange("year", "1997", "1998"))),
         )
+    }
+
+    // R1a: who can fix it, the split row's words, cross-library albums
+
+    @Test
+    fun theOffersFollowWhatTheRefusalsAllow() {
+        val every = actions(*all.toTypedArray())
+        assertEquals(healthOffers(every), healthOffers(ActionsRead.Read(every)))
+        // Not read, failed, not Octo: nothing to offer.
+        for (read in listOf(ActionsRead.NotRead, ActionsRead.Failed, ActionsRead.NotOcto)) assertEquals(HealthOffers(), healthOffers(read))
+        // A sign-in with no username is offered nothing, even with everything on.
+        assertEquals(HealthOffers(), healthOffers(ActionsRead.Read(every.copy(caller = "unnamed"))))
+        // A listener keeps Better quality only, as before.
+        assertEquals(HealthOffers(upgrade = true), healthOffers(ActionsRead.Read(every.copy(admin = false))))
+        // An admin the server could not place: the same as a listener.
+        assertEquals(HealthOffers(upgrade = true), healthOffers(ActionsRead.Read(every.copy(admin = false, adminKnown = false))))
+    }
+
+    private suspend fun HealthRig.split(rule: AlbumRule?, cross: CrossLibraryIndex = CrossLibraryIndex.None): HealthRow.Split =
+        build.lines(HealthCheck.SplitAlbums, server, rule, cross).after(null, 1).first().row as HealthRow.Split
+
+    private fun splitTracks() = listOf(
+        track("a", "One", album = "It Was Fun", albumId = "x"),
+        track("b", "Two", album = "It Was Fun", albumId = "x"),
+        track("c", "Three", album = "It Was Fun", albumId = "y"),
+    )
+
+    // Red when the folder line is missing under the folder rule, or shows without it.
+    @Test
+    fun aSplitAlbumsRowSaysItsPartsAreInDifferentFoldersUnderTheFolderRule() = timed(120) {
+        val tracks = splitTracks()
+        val rig = rig(tracks, onServer(tracks))
+        val plain = rig.split(null)
+        val byFolder = rig.split(AlbumRule.Folder)
+        assertEquals(SPLIT_BY_FOLDER, byFolder.detail)
+        assertTrue(plain.detail, plain.detail.startsWith("Something else in the tags differs"))
+        assertEquals(rig.split(AlbumRule.Tags).detail, plain.detail)
+        assertFalse(byFolder.crossLibrary)
+        assertTrue(byFolder.joinable)
+    }
+
+    // Red when a cross-library album keeps its Join, or its words are missing.
+    @Test
+    fun anAlbumTheServerHoldsInTwoLibrariesHasItsWordsAndNoJoin() = timed(120) {
+        val tracks = splitTracks()
+        val rig = rig(tracks, onServer(tracks))
+        val cross = CrossLibraryIndex(listOf(SplitNote(listOf("nb"), "crossLibrary")))
+        val row = rig.split(AlbumRule.Folder, cross)
+        assertTrue(row.crossLibrary)
+        assertFalse(row.joinable)
+        assertTrue(row.detail, row.detail.endsWith(CROSS_LIBRARY_LINE))
+        // Positive twin: a note about other songs leaves the album joinable.
+        val other = rig.split(AlbumRule.Folder, CrossLibraryIndex(listOf(SplitNote(listOf("zzz"), "crossLibrary"))))
+        assertFalse(other.crossLibrary)
+        assertTrue(other.joinable)
+        // A row overlapping two notes takes none.
+        val two = rig.split(AlbumRule.Folder, CrossLibraryIndex(listOf(SplitNote(listOf("na"), "crossLibrary"), SplitNote(listOf("nc"), "crossLibrary"))))
+        assertFalse(two.crossLibrary)
+    }
+
+    @Test
+    fun fixAllLeavesACrossLibraryAlbumOut() = timed(120) {
+        val tracks = splitTracks()
+        val rig = rig(tracks, onServer(tracks))
+        val cross = CrossLibraryIndex(listOf(SplitNote(listOf("nc"), "crossLibrary")))
+        assertEquals(1, rig.plans.count(HealthCheck.SplitAlbums, server, edit = true)!!.count)
+        val counted = rig.plans.count(HealthCheck.SplitAlbums, server, edit = true, cross = cross)!!
+        assertEquals(0, counted.count)
+        assertEquals(cross, counted.cross)
+        val plan = rig.plans.open(HealthCheck.SplitAlbums, server, edit = true, counted = counted, cross = cross)!!
+        assertEquals(0, plan.count)
+        assertEquals(emptyList<FixStep>(), rig.steps(plan))
+    }
+
+    @Test
+    fun aCheckKnowsWhichOfItsSongsTheServerHas() = timed(120) {
+        val tracks = listOf(track("a", "One", year = null), track("b", "Two", year = null))
+        val some = rig(tracks, onServer(tracks, setOf("a")))
+        assertEquals(ServerRows(any = true, other = true), some.build.loader(HealthCheck.NoYear, "words").serverRows(server))
+        assertEquals(ServerRows(any = false, other = true), some.build.loader(HealthCheck.NoYear, "words").serverRows("server:other"))
+        val all = rig(tracks, onServer(tracks))
+        assertEquals(ServerRows(any = true, other = false), all.build.loader(HealthCheck.NoYear, "words").serverRows(server))
     }
 }

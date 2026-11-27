@@ -47,6 +47,7 @@ import app.winters.octo.data.LibraryFiles
 import app.winters.octo.data.StepSource
 import app.winters.octo.data.Upgrades
 import app.winters.octo.data.canPutBack
+import app.winters.octo.data.settledWithin
 import app.winters.octo.data.stepsOf
 import app.winters.octo.data.userMessage
 import app.winters.octo.design.AccentButton
@@ -64,20 +65,25 @@ import app.winters.octo.health.LOOK_UP_TAGS
 import app.winters.octo.health.RECENTLY_REMOVED
 import app.winters.octo.health.TagChange
 import app.winters.octo.health.UNDO_LAST_CHANGE
-import app.winters.octo.health.advice
+import app.winters.octo.health.CrossLibraryIndex
+import app.winters.octo.health.Refusal
 import app.winters.octo.health.changes
+import app.winters.octo.health.checkWords
 import app.winters.octo.health.countLabel
 import app.winters.octo.health.fixAllLabel
-import app.winters.octo.health.fixMeaning
 import app.winters.octo.health.healthOverview
 import app.winters.octo.health.heading
-import app.winters.octo.health.meaning
+import app.winters.octo.health.joinRuleLine
+import app.winters.octo.health.refusalFor
 import app.winters.octo.health.title
 import app.winters.octo.playback.ListSpec
 import app.winters.octo.playback.ListStart
 import app.winters.octo.playback.PlaybackConnection
+import app.winters.octo.subsonic.ActionsRead
+import app.winters.octo.subsonic.AlbumRule
 import app.winters.octo.subsonic.LibraryActions
 import app.winters.octo.subsonic.SongLookup
+import app.winters.octo.subsonic.actionsOrNull
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.ui.common.PageHeader
 import app.winters.octo.ui.common.SongRow
@@ -119,8 +125,9 @@ sealed interface HealthSheet {
     // page of them.
     data class FixAll(val check: HealthCheck, val preview: FixPreview) : HealthSheet
 
-    // One split album joined.
-    data class Join(val title: String, val words: String, val steps: List<FixStep>) : HealthSheet
+    // One split album joined. `rule`: the line about how the server groups
+    // albums, when songs in other folders keep showing apart.
+    data class Join(val title: String, val words: String, val steps: List<FixStep>, val rule: String? = null) : HealthSheet
 
     // Songs with no length, asked of Find higher quality: how many, and
     // the first of them.
@@ -174,8 +181,32 @@ fun HealthShown.report(): HealthShown.Shown? = when (this) {
     HealthShown.Loading -> null
 }
 
-// Which check's page reads which server's ids.
-data class HealthAsk(val check: HealthCheck, val source: String?)
+// Which check's page reads which server's ids, and for Split albums how the
+// server groups albums and which albums it found split across libraries, so
+// the rows are made again when those change.
+data class HealthAsk(
+    val check: HealthCheck,
+    val source: String?,
+    val rule: AlbumRule? = null,
+    val cross: CrossLibraryIndex = CrossLibraryIndex.None,
+)
+
+internal fun asked(check: HealthCheck, source: String?, actions: LibraryActions?): HealthAsk =
+    if (check == HealthCheck.SplitAlbums) {
+        HealthAsk(check, source, actions?.albumRuleKind, CrossLibraryIndex(actions?.splitNotes.orEmpty()))
+    } else {
+        HealthAsk(check, source)
+    }
+
+// What a check's Fix all is asked of, to be worked out again when any changes.
+internal data class FixAllAsk(val gen: Long?, val source: String?, val offers: HealthOffers, val cross: CrossLibraryIndex)
+
+// What a check's page says about who can fix it: why not (null when the fix
+// is offered or nothing is said), how the server groups albums, and whether
+// the page also lists songs from other places than the Octo server.
+data class PageWords(val refusal: Refusal?, val rule: AlbumRule?, val mixed: Boolean)
+
+private const val WORDS_OWNER = "words"
 
 // What a check's button for everything does now: how many it takes (0
 // hides it), and what a tap opens.
@@ -229,7 +260,7 @@ class HealthViewModel @Inject constructor(
 
     // What the server lets this user do to its files.
     val actions: StateFlow<LibraryActions?> = files.actions
-    val offers: StateFlow<HealthOffers> = files.actions.map(::healthOffers)
+    val offers: StateFlow<HealthOffers> = files.actionsRead.map { healthOffers(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HealthOffers())
 
     // The server's source in the library, for which sets of copies are its.
@@ -277,26 +308,52 @@ class HealthViewModel @Inject constructor(
     fun lines(check: HealthCheck): ListHandle<HealthAsk, HealthRow> = handles.getOrPut(check) {
         ListHandle(
             viewModelScope,
-            HealthAsk(check, files.source.value),
-            { ask -> build.lines(ask.check, ask.source) },
+            asked(check, files.source.value, files.actions.value),
+            { ask -> build.lines(ask.check, ask.source, ask.rule, ask.cross) },
             reads,
             { _, loader -> db.tableChanges(loader.tables) },
-        ).also { handle -> viewModelScope.launch { files.source.drop(1).collect { handle.ask(HealthAsk(check, it)) } } }
+        ).also { handle ->
+            // The list asks again only when the question differs, so the
+            // first answer, the one it started with, changes nothing.
+            viewModelScope.launch { combine(files.source, files.actions) { source, actions -> asked(check, source, actions) }.collect { handle.ask(it) } }
+        }
     }
 
     // What a check's button for everything would do over the report
     // shown, for the server in use; null while it is worked out.
     fun fixAll(check: HealthCheck): StateFlow<FixAllOffer?> = fixAlls.getOrPut(check) {
-        combine(shown, files.source, offers) { shown, source, offers -> Triple(shown.report()?.gen ?: if (shown is HealthShown.Problem) -1L else null, source, offers) }
+        combine(shown, files.source, offers, files.actions) { shown, source, offers, actions ->
+            val cross = if (check == HealthCheck.SplitAlbums) CrossLibraryIndex(actions?.splitNotes.orEmpty()) else CrossLibraryIndex.None
+            FixAllAsk(shown.report()?.gen ?: if (shown is HealthShown.Problem) -1L else null, source, offers, cross)
+        }
             .distinctUntilChanged()
-            .mapLatest { (gen, source, offers) ->
+            .mapLatest { (gen, source, offers, cross) ->
                 when {
                     gen == null -> null
                     gen < 0 || !offers.fixesAll(check) -> FixAllOffer.None
                     check == HealthCheck.NoLength -> FixAllOffer.Upgrade(plans.upgradable(upgrades))
                     check == HealthCheck.NoTrackNumber -> FixAllOffer.LookUp(plans.lookUpBatch(check, source))
-                    else -> plans.count(check, source, offers.edit)?.let(FixAllOffer::Plan) ?: FixAllOffer.None
+                    else -> plans.count(check, source, offers.edit, cross)?.let(FixAllOffer::Plan) ?: FixAllOffer.None
                 }
+            }
+            .flowOn(Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }
+
+    // What a check's page says about who can fix it, once that is known. A
+    // page with no song on the Octo server, and a server that is not Octo,
+    // are known at once; one with songs there waits for the read of what the
+    // user may do, up to the files' limit, and says it could not tell after.
+    private val pageWords = HashMap<HealthCheck, StateFlow<PageWords?>>()
+
+    fun words(check: HealthCheck): StateFlow<PageWords?> = pageWords.getOrPut(check) {
+        combine(shown.map { it.report()?.gen }.distinctUntilChanged(), files.source, files.actionsRead) { gen, source, read -> Triple(gen, source, read) }
+            .distinctUntilChanged()
+            .mapLatest { (gen, source, read) ->
+                if (gen == null) return@mapLatest null
+                val rows = if (source == null || read == ActionsRead.NotOcto) ServerRows.None else build.loader(check, WORDS_OWNER).serverRows(source)
+                val settled = if (rows.any) files.actionsRead.settledWithin(files.actionsWaitMs) else read
+                PageWords(if (rows.any) refusalFor(check, settled) else null, settled.actionsOrNull?.albumRuleKind, rows.any && rows.other)
             }
             .flowOn(Dispatchers.IO)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -319,7 +376,7 @@ class HealthViewModel @Inject constructor(
             is FixAllOffer.Upgrade -> show(HealthSheet.Upgrade(offer.asks))
             is FixAllOffer.LookUp -> lookUp(offer.batch)
             is FixAllOffer.Plan -> viewModelScope.launch {
-                val plan = plans.open(check, files.source.value, offers.value.edit, offer.counted) ?: return@launch
+                val plan = plans.open(check, files.source.value, offers.value.edit, offer.counted, offer.counted.cross) ?: return@launch
                 if (cleared) plan.putAside() else show(HealthSheet.FixAll(check, FixPreview(plan.count, plan.lines, plan)))
             }
         }
@@ -340,7 +397,11 @@ class HealthViewModel @Inject constructor(
     fun joinAlbum(line: HealthRow.Split) {
         viewModelScope.launch {
             val album = withContext(Dispatchers.IO) { splitAlbumOf(db, line.gen, line.setId) }
-            if (album == null) recheck.missing() else recheck.joinSheet(line.title, album, files::serverIds)?.let(::show)
+            if (album == null) {
+                recheck.missing()
+            } else {
+                recheck.joinSheet(line.title, album, files::serverIds)?.let { show(it.copy(rule = joinRuleLine(actions.value?.albumRuleKind))) }
+            }
         }
     }
 
@@ -528,6 +589,8 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
     val offers by vm.offers.collectAsStateWithLifecycle()
     val source by vm.source.collectAsStateWithLifecycle()
     val offer by remember(check) { vm.fixAll(check) }.collectAsStateWithLifecycle()
+    val pageWords by remember(check) { vm.words(check) }.collectAsStateWithLifecycle()
+    val aboutWho = pageWords
     val handle = remember(check) { vm.lines(check) }
     val meta by handle.shown.collectAsStateWithLifecycle()
     val state = rememberLazyListState()
@@ -542,12 +605,14 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
     )
     val problem = (shown as? HealthShown.Problem)?.words
     when {
-        shown.report() == null && problem == null || fixAll == null -> Loading()
+        shown.report() == null && problem == null || fixAll == null || aboutWho == null -> Loading()
         else -> LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = ListPadding) {
             item(key = "words") {
+                val about = checkWords(check, aboutWho.refusal, aboutWho.rule, fixable = fixAll.count > 0, mixed = aboutWho.mixed)
                 Column {
                     if (problem != null) Words(problem)
-                    Words(checkWords(check.meaning(), if (fixAll.count > 0) check.fixMeaning() else check.advice()))
+                    Words(about.primary)
+                    about.hand?.let { Words(it, muted = true) }
                 }
             }
             if (meta?.count == 0) item(key = "empty") { Words("Nothing to fix here any more.", muted = true) }
@@ -646,9 +711,6 @@ private fun FindingRow(title: String, count: String, chevron: Boolean = true, on
 internal fun Words(text: String, muted: Boolean = false) {
     WordsLine(text, muted)
 }
-
-// What a check means and what to do about it, as one paragraph.
-internal fun checkWords(meaning: String, then: String): String = "$meaning $then"
 
 // A quiet line at the foot of a page, for what is worth knowing but not
 // first: how many songs were checked, or how long the trash keeps a song.

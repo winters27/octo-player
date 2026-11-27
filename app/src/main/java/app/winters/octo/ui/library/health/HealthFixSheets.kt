@@ -55,6 +55,7 @@ import app.winters.octo.health.countText
 import app.winters.octo.health.duplicateFix
 import app.winters.octo.health.fixAllLabel
 import app.winters.octo.health.fixMeaning
+import app.winters.octo.health.joinRuleLine
 import app.winters.octo.health.origin
 import app.winters.octo.health.tagName
 import app.winters.octo.health.title
@@ -95,7 +96,10 @@ fun HealthSheetHost(vm: HealthViewModel) {
             is HealthSheet.Join -> SheetPage(
                 title = sheet.title,
                 buttons = { SheetButtons("Join", onConfirm = { vm.run(sheet.steps) }, onCancel = vm::close) },
-            ) { SheetWords(sheet.words) }
+            ) {
+                SheetWords(sheet.words)
+                sheet.rule?.let { SheetWords(it, muted = true) }
+            }
             is HealthSheet.Upgrade -> SheetPage(
                 title = HealthCheck.NoLength.title(),
                 buttons = { SheetButtons(HealthCheck.NoLength.fixAllLabel(sheet.asks.count), onConfirm = { vm.upgrade(sheet.asks) }, onCancel = vm::close) },
@@ -181,11 +185,13 @@ private fun copyLine(copy: SourceTrackEntity): String {
 @Composable
 private fun FixAllSheet(sheet: HealthSheet.FixAll, vm: HealthViewModel) {
     val preview = sheet.preview
+    val actions by vm.actions.collectAsStateWithLifecycle()
     SheetPage(
         title = sheet.check.title(),
         buttons = { SheetButtons(sheet.check.fixAllLabel(preview.count), onConfirm = { vm.runFixAll(preview) }, onCancel = vm::close) },
     ) {
         SheetWords(sheet.check.fixMeaning())
+        if (sheet.check == HealthCheck.SplitAlbums) joinRuleLine(actions?.albumRuleKind)?.let { SheetWords(it, muted = true) }
         PreviewLines(preview.lines, preview.count)
     }
 }

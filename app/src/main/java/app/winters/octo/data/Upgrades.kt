@@ -17,7 +17,6 @@ import app.winters.octo.server.ServerSync
 import app.winters.octo.sort.formatOf
 import app.winters.octo.subsonic.LIBRARY_ACTION_UPGRADE
 import app.winters.octo.subsonic.LibraryActionResult
-import app.winters.octo.subsonic.LibraryActions
 import app.winters.octo.subsonic.OCTO_LIBRARY_ACTIONS
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.subsonic.Upgrade
@@ -207,6 +206,7 @@ class Upgrades @Inject constructor(
     private val feedback: Feedback,
     private val serverDownloads: ServerDownloads,
     private val db: CatalogDatabase,
+    private val files: LibraryFiles,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var running = false
@@ -214,13 +214,12 @@ class Upgrades @Inject constructor(
     // Copies run one after another, so none started for an upgrade is lost.
     private val reloading = Mutex()
 
-    private val _actions = MutableStateFlow<LibraryActions?>(null)
-
-    // Whether the server can really look for a FLAC now.
-    val canUpgrade: StateFlow<Boolean> = _actions.map { it?.canUpgrade == true }.stateIn(scope, SharingStarted.Eagerly, false)
+    // Whether the server can really look for a FLAC now, from the one read
+    // of what this user may do (LibraryFiles), which every Octo server gets.
+    val canUpgrade: StateFlow<Boolean> = files.actions.map { it?.canUpgrade == true }.stateIn(scope, SharingStarted.Eagerly, false)
 
     // Where the server looks for a better copy, when it says.
-    val source: StateFlow<String?> = _actions.map { it?.upgradeSource }.stateIn(scope, SharingStarted.Eagerly, null)
+    val source: StateFlow<String?> = files.actions.map { it?.upgradeSource }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val watch = UpgradeWatch(
         object : UpgradeHost {
@@ -263,14 +262,8 @@ class Upgrades @Inject constructor(
             // A new sign-in, or the same one with its extensions read again.
             sessions.state.distinctUntilChangedBy { (it as? SessionState.SignedIn)?.session }.collect { state ->
                 watch.forget()
-                _actions.value = null
                 val session = (state as? SessionState.SignedIn)?.session ?: return@collect
                 if ("$OCTO_LIBRARY_ACTIONS:2" !in session.extensions) return@collect
-                _actions.value = try {
-                    session.client.libraryActions()
-                } catch (e: SubsonicException) {
-                    null
-                }
                 watch.adopt()
             }
         }

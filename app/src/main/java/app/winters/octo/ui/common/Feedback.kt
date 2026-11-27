@@ -66,6 +66,10 @@ private const val SHOW_WITH_ACTION_MS = 6_000L
 // How long a message's place keeps taking taps after it has gone.
 internal const val LATE_TAP_GUARD_MS = 600L
 
+// A run's outcome can run to many words, so it stays up a little longer for
+// each character past what one line of the usual notice holds.
+internal fun readingExtra(message: FeedbackMessage): Long = if (message.wraps) (message.text.length - 90).coerceAtLeast(0) * 35L else 0L
+
 // One short line about what just happened, and what can be done about it,
 // such as "Removed from the queue" with Undo, with an optional small icon
 // before the words. Each one is its own object, so the same text shown
@@ -75,6 +79,8 @@ class FeedbackMessage(
     val action: String? = null,
     val onAction: (() -> Unit)? = null,
     @DrawableRes val icon: Int? = null,
+    // A run's outcome: longer than two lines, shown whole instead of cut.
+    val wraps: Boolean = false,
 )
 
 // The app's one place for short messages. Only for what the listener did
@@ -85,8 +91,8 @@ class Feedback @Inject constructor() {
     private val _message = MutableStateFlow<FeedbackMessage?>(null)
     val message: StateFlow<FeedbackMessage?> = _message
 
-    fun show(text: String, action: String? = null, onAction: (() -> Unit)? = null, @DrawableRes icon: Int? = null) {
-        _message.value = FeedbackMessage(text, action, onAction, icon)
+    fun show(text: String, action: String? = null, onAction: (() -> Unit)? = null, @DrawableRes icon: Int? = null, wraps: Boolean = false) {
+        _message.value = FeedbackMessage(text, action, onAction, icon, wraps)
     }
 
     // An undo for something already done.
@@ -127,7 +133,7 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
             guarding = false
             last = next
             shown.animateTo(1f, if (calm) tween(120) else spring(dampingRatio = 0.85f, stiffness = 500f))
-            delay(if (next.action != null) SHOW_WITH_ACTION_MS else SHOW_MS)
+            delay((if (next.action != null) SHOW_WITH_ACTION_MS else SHOW_MS) + readingExtra(next))
             feedback.dismiss(next)
         } else if (last != null) {
             shown.animateTo(0f, tween(if (calm) 120 else 160, easing = FastOutLinearInEasing))
@@ -185,8 +191,8 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
                     current.text,
                     style = OctoType.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color = OctoColors.TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = if (current.wraps) Int.MAX_VALUE else 2,
+                    overflow = if (current.wraps) TextOverflow.Clip else TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false).padding(vertical = 12.dp),
                 )
                 val action = current.action

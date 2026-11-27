@@ -14,10 +14,12 @@ import app.winters.octo.subsonic.LIBRARY_ACTION_RESTORE
 import app.winters.octo.subsonic.LIBRARY_ACTION_RETAG
 import app.winters.octo.subsonic.LIBRARY_ACTION_UNDO
 import app.winters.octo.subsonic.LibraryActions
+import app.winters.octo.subsonic.ActionsRead
 import app.winters.octo.subsonic.LibraryTrash
 import app.winters.octo.subsonic.OCTO_LIBRARY_ACTIONS
 import app.winters.octo.subsonic.SongLookup
-import app.winters.octo.subsonic.SubsonicException
+import app.winters.octo.subsonic.actionsOrNull
+import app.winters.octo.subsonic.readActions
 import app.winters.octo.ui.common.Feedback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,16 +27,19 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,6 +47,15 @@ import javax.inject.Singleton
 // there from the first version, so any version counts.
 fun listsLibraryActions(extensions: Set<String>): Boolean =
     extensions.any { it == OCTO_LIBRARY_ACTIONS || it.startsWith("$OCTO_LIBRARY_ACTIONS:") }
+
+// How long a Library health page waits for the read of what the user may do
+// before it says it could not tell.
+const val ACTIONS_WAIT_MS = 5_000L
+
+// The read once it has answered (not an Octo server, failed, or read), or as
+// it stands when `waitMs` has passed without an answer.
+suspend fun StateFlow<ActionsRead>.settledWithin(waitMs: Long): ActionsRead =
+    withTimeoutOrNull(waitMs) { first { it !is ActionsRead.NotRead } } ?: value
 
 // Each library song's copy on the server `sourceId`, by library song: the
 // copy with the lowest id there when the server has two.
@@ -97,7 +111,7 @@ fun LibraryActions?.canRunAll(steps: List<FixStep>): Boolean = this != null && s
 // stands for, and keeps that run's undo for as long as this very line
 // shows: once another line replaces it or it is put away, it goes.
 internal fun Feedback.offerUndo(line: String, undo: () -> Unit, owner: String, runs: FixRuns, scope: CoroutineScope) {
-    undoable(line, undo)
+    show(line, "Undo", undo, wraps = true)
     scope.launch {
         message.first { it?.onAction !== undo }
         runs.release(owner)
@@ -130,11 +144,19 @@ class LibraryFiles @Inject constructor(
     // Copies run one after another, so none started for a change is lost.
     private val reloading = Mutex()
 
-    private val _actions = MutableStateFlow<LibraryActions?>(null)
+    private val _read = MutableStateFlow<ActionsRead>(ActionsRead.NotOcto)
 
-    // What the server lets this user do to its files; null for a server
-    // that offers none, or none signed in.
-    val actions: StateFlow<LibraryActions?> = _actions
+    // What is known of what the server lets this user do: not an Octo
+    // server (or none signed in), not yet answered, failed, or read.
+    val actionsRead: StateFlow<ActionsRead> = _read
+
+    // What the server lets this user do to its files; null for a server that
+    // is not Octo, or while its read has not answered or has failed.
+    val actions: StateFlow<LibraryActions?> = _read.map { it.actionsOrNull }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    // How long a page waits for the read at most; a test sets it short.
+    @Volatile
+    var actionsWaitMs: Long = ACTIONS_WAIT_MS
 
     private val _source = MutableStateFlow<String?>(null)
 
@@ -157,11 +179,13 @@ class LibraryFiles @Inject constructor(
         running = true
         scope.launch {
             sessions.state.distinctUntilChangedBy { (it as? SessionState.SignedIn)?.session }.collect { state ->
-                _actions.value = null
+                _read.value = ActionsRead.NotOcto
                 _source.value = null
                 runs.forget()
                 val session = (state as? SessionState.SignedIn)?.session ?: return@collect
-                if (!listsLibraryActions(session.extensions)) return@collect
+                if (!session.runsOcto) return@collect
+                _read.value = ActionsRead.NotRead
+                _source.value = session.sourceId
                 read(session)
             }
         }
@@ -171,17 +195,14 @@ class LibraryFiles @Inject constructor(
     // it opens: an admin may have changed it since sign-in.
     suspend fun refresh() {
         val session = session() ?: return
-        if (listsLibraryActions(session.extensions)) read(session)
+        if (session.runsOcto) read(session)
     }
 
     private suspend fun read(session: Session) {
-        val actions = try {
-            session.client.libraryActions()
-        } catch (e: SubsonicException) {
-            return
-        }
-        _actions.value = actions
-        _source.value = session.sourceId
+        val next = session.client.readActions(_read.value)
+        // Another server signed in meanwhile: what this one said is not shown.
+        if (this.session()?.key != session.key) return
+        _read.value = next
     }
 
     // The server's id for each of `trackIds` it has a copy of.
@@ -192,7 +213,7 @@ class LibraryFiles @Inject constructor(
 
     // The library songs among `trackIds` that can be deleted from disk now.
     suspend fun deletable(trackIds: List<String>): List<String> {
-        if (_actions.value?.canRemove != true) return emptyList()
+        if (actions.value?.canRemove != true) return emptyList()
         val ids = serverIds(trackIds)
         return trackIds.filter { it in ids }
     }
@@ -315,7 +336,7 @@ class LibraryFiles @Inject constructor(
     // shows, and goes once another line replaces it or it is put away.
     fun say(line: String, done: FixDone, on: String? = server()) {
         val back = done.undo
-        if (on != null && back != null && _actions.value.canPutBack(back)) {
+        if (on != null && back != null && actions.value.canPutBack(back)) {
             val undo: () -> Unit = {
                 val held = runs.claim(back)
                 scope.launch {
@@ -331,7 +352,7 @@ class LibraryFiles @Inject constructor(
             }
             feedback.offerUndo(line, undo, back.owner, runs, scope)
         } else {
-            feedback.show(line)
+            feedback.show(line, wraps = true)
             back?.let { scope.launch { runs.release(it.owner) } }
         }
     }

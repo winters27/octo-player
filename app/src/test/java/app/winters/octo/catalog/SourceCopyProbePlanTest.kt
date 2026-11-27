@@ -4,6 +4,8 @@ import app.winters.octo.testing.CurrentSqlite
 import app.winters.octo.testing.OldSqlite
 import app.winters.octo.testing.SongCopyRule
 import app.winters.octo.ui.library.health.SPLIT_JOINABLE_SQL
+import app.winters.octo.ui.library.health.SPLIT_SERVER_IDS_SQL
+import app.winters.octo.ui.library.health.serverRowsSql
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,6 +27,9 @@ class SourceCopyProbePlanTest {
         "a write-back page's copies" to COPIES_ON_SQL,
         "a kept playlist's songs only on the phone" to PHONE_ONLY_COUNT_SQL,
         "a split album's join" to SPLIT_JOINABLE_SQL,
+        "a split album's server ids" to SPLIT_SERVER_IDS_SQL,
+        "a check's songs the server has" to serverRowsSql("SELECT trackId AS t FROM health_song WHERE owner = ? AND gen = ? AND (mask & ?) != 0", true),
+        "a check's songs the server has none of" to serverRowsSql("SELECT trackId AS t FROM health_split_song WHERE owner = ? AND gen = ?", false),
     )
 
     // The plan's lines on both versions, every argument null.
@@ -83,8 +88,10 @@ class SourceCopyProbePlanTest {
     private fun plannable(sql: String): String? {
         val text = sql.trim()
         if (!Regex("""^(SELECT|INSERT|UPDATE|DELETE|WITH|REPLACE)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
-        // A list's marks may come with their parentheses (ui/paging's).
-        return text.replace("\${}", "?").replace("%s", "?, ?, ?")
+        // A list's marks may come with their parentheses (ui/paging's). A
+        // template that is a whole subquery (its own parentheses round it)
+        // stands for one row of a song's id.
+        return text.replace("(\${})", "(SELECT ? AS t)").replace("\${}", "?").replace("%s", "?, ?, ?")
             .replace(Regex("""\bIN \?, \?, \?"""), "IN (?, ?, ?)")
             .replace(Regex("""IN \(:\w+\)"""), "IN (?, ?, ?)").replace(Regex(""":\w+"""), "?")
     }
