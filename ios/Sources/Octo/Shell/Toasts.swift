@@ -19,7 +19,7 @@ struct ToastHost: View {
             ZStack(alignment: .bottom) {
                 Color.clear
                 if let toast = shown {
-                    ToastPill(toast: toast) { router.dismiss(toast) }
+                    ToastPill(toast: toast, screenHeight: box.size.height) { router.dismiss(toast) }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { spot?.frame = $0 }
                         .onDisappear {
                             if let frame = spot?.frame { spot?.lateTap.start(at: frame) }
@@ -64,7 +64,10 @@ struct ToastHost: View {
 /// One message: an optional icon, the words, and an optional action as a small accent button.
 private struct ToastPill: View {
     let toast: Router.Toast
+    /// The screen's height, which a long notice's words keep under half of.
+    let screenHeight: CGFloat
     let dismiss: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         if toast.long { pill(RoundedRectangle(cornerRadius: 24, style: .continuous)) } else { pill(Capsule()) }
@@ -72,37 +75,76 @@ private struct ToastPill: View {
 
     /// The words and the action in the glass of `shape`: a capsule for a line or two, a rounded
     /// rectangle for a run's outcome, whose words may take more lines than a capsule's ends hold.
+    /// At the largest text the action goes under the words, at their end, so they keep the width.
+    @ViewBuilder
     private func pill<S: InsettableShape>(_ shape: S) -> some View {
-        HStack(spacing: 10) {
-            if let icon = toast.icon { IconView(icon, size: 18, color: OctoColor.textPrimary) }
-            Text(toast.text)
-                .font(.octo(14, .medium, .subheadline))
-                .foregroundStyle(OctoColor.textPrimary)
-                .lineLimit(toast.long ? nil : 2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 12)
-            if let action = toast.action {
-                Button {
-                    toast.perform?()
-                    dismiss()
-                } label: {
-                    Text(action)
-                        .font(.octo(14, .semibold, .subheadline))
-                        .foregroundStyle(OctoColor.onAccent)
-                        .lineLimit(1)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 34)
+        let stacked = longNoticeStacksAction(long: toast.long, accessibilitySize: textSize.isAccessibilitySize)
+        Group {
+            if stacked {
+                VStack(alignment: .trailing, spacing: 0) {
+                    words
+                    actionButton
                 }
-                .buttonStyle(ToastActionPress())
+            } else {
+                HStack(spacing: 10) {
+                    if let icon = toast.icon { IconView(icon, size: 18, color: OctoColor.textPrimary) }
+                    words
+                    actionButton
+                }
             }
         }
         .padding(.leading, toast.icon != nil ? 16 : 20)
-        .padding(.trailing, toast.action != nil ? 0 : 20)
+        // The action's capsule brings 7 pt of its own: under the words it ends where they do.
+        .padding(.trailing, toast.action == nil ? 20 : (stacked ? 13 : 0))
         .frame(minHeight: 48)
         .floatingGlass(shape)
         .contentShape(shape)
         .onTapGesture { if toast.action == nil { dismiss() } }
         .accessibilityElement(children: .combine)
+    }
+
+    private var text: some View {
+        Text(toast.text)
+            .font(.octo(14, .medium, .subheadline))
+            .foregroundStyle(OctoColor.textPrimary)
+            .lineLimit(toast.long ? nil : 2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 12)
+    }
+
+    /// The words: a long notice's scroll inside the glass, their cut edges fading, once they are
+    /// taller than the glass may be.
+    @ViewBuilder
+    private var words: some View {
+        if toast.long {
+            ViewThatFits(in: .vertical) {
+                text.frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView { text.frame(maxWidth: .infinity, alignment: .leading) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollEdgeEffectStyle(.soft, for: .all)
+            }
+            .frame(maxHeight: longNoticeWordsHeight(screen: Double(screenHeight)))
+        } else {
+            text
+        }
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        if let action = toast.action {
+            Button {
+                toast.perform?()
+                dismiss()
+            } label: {
+                Text(action)
+                    .font(.octo(14, .semibold, .subheadline))
+                    .foregroundStyle(OctoColor.onAccent)
+                    .lineLimit(1)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 34)
+            }
+            .buttonStyle(ToastActionPress())
+        }
     }
 }
 

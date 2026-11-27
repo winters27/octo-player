@@ -149,14 +149,18 @@ struct HealthCheckPage: View {
     @ViewBuilder
     private func checkParagraphs(_ check: HealthCheck, _ health: PhoneHealth, fixable: Bool) -> some View {
         let rows = health.serverRows(check, serverIds: model.serverIds)
-        if rows.hasServer && model.settledRead == nil {
-            HealthWords(check.meaning)
-        } else {
-            let words = checkWords(check: check, refusal: model.refusal(check, health), rule: rows.hasServer ? model.albumRule : nil,
-                                   fixable: fixable, mixed: rows.mixed)
-            HealthWords(words.primary)
-            if let hand = words.hand { HealthWords(hand, muted: true) }
+        // The by-hand line sits a little further from the rows under it than from its own sentence.
+        VStack(spacing: 0) {
+            if rows.hasServer && model.settledRead == nil {
+                HealthWords(check.meaning)
+            } else {
+                let words = checkWords(check: check, refusal: model.refusal(check, health), rule: rows.hasServer ? model.albumRule : nil,
+                                       fixable: fixable, mixed: rows.mixed)
+                HealthWords(words.primary)
+                if let hand = words.hand { HealthWords(hand, muted: true) }
+            }
         }
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder
@@ -359,7 +363,8 @@ private struct HeadingLine<Action: View>: View {
     @ViewBuilder var action: Action
 
     var body: some View {
-        HStack(spacing: 0) {
+        // The button sits on the title's line, however long the words under it run.
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.octoLabel).foregroundStyle(OctoColor.textPrimary).accessibilityAddTraits(.isHeader)
                 Text(detail).font(.octoCaption).foregroundStyle(OctoColor.textMuted)

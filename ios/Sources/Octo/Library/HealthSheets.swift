@@ -8,11 +8,26 @@ import SwiftUI
 private let previewLines = 100
 
 extension View {
-    /// The health page's sheet, half the screen tall to begin with; a swipe down closes it.
+    /// The health page's sheet, half the screen tall to begin with (the full height at the
+    /// accessibility text sizes); a swipe down closes it.
     func healthSheet(_ model: HealthModel) -> some View {
-        sheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.close() } })) {
+        modifier(HealthSheetPresenter(model: model))
+    }
+}
+
+private struct HealthSheetPresenter: ViewModifier {
+    let model: HealthModel
+    @Environment(\.dynamicTypeSize) private var textSize
+    /// The height the listener chose, until the sheet closes; none opens at the size's own.
+    @State private var chosen: PresentationDetent?
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { chosen = nil; model.close() } })) {
             HealthSheetView(model: model)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.medium, .large], selection: Binding(
+                    get: { chosen ?? (healthSheetOpensLarge(accessibilitySize: textSize.isAccessibilitySize) ? .large : .medium) },
+                    set: { chosen = $0 }
+                ))
         }
     }
 }
@@ -71,7 +86,10 @@ private struct HealthSheetView: View {
                     AccentButton("Close", action: model.close)
                 }
             } content: {
-                SheetWords(outcome.summary(), live: true)
+                // What was done, then each reason an album still shows apart, each on its own.
+                ForEach(Array(outcome.summaryLines().enumerated()), id: \.offset) { _, line in
+                    SheetWords(line, live: true)
+                }
             }
         }
     }
@@ -219,8 +237,8 @@ private struct RunningSheet: View {
 
 // MARK: Pieces
 
-/// A sheet page: its title in the bar, then what it shows, which scrolls, then its buttons, which
-/// stay in view at the bottom.
+/// A sheet page: its title as the first row, whole and on the same edge as the words under it,
+/// then what it shows, which scrolls, then its buttons, which stay in view at the bottom.
 private struct SheetPage<Buttons: View, Content: View>: View {
     let title: String
     @ViewBuilder var buttons: Buttons
@@ -229,14 +247,21 @@ private struct SheetPage<Buttons: View, Content: View>: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) { content }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 12)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(OctoColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 20)
+                        .accessibilityAddTraits(.isHeader)
+                    content
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
             }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaBar(edge: .bottom, spacing: 0) {
                 HStack(spacing: 10) { buttons }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, 20)
@@ -293,7 +318,7 @@ private struct SheetWords: View {
     var body: some View {
         Text(text)
             .font(.subheadline)
-            .foregroundStyle(muted ? .secondary : .primary)
+            .foregroundStyle(muted ? AnyShapeStyle(OctoColor.textMuted) : AnyShapeStyle(.primary))
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 6)
             .accessibilityAddTraits(live ? .updatesFrequently : [])
@@ -307,7 +332,7 @@ private struct SheetLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            Text(title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
         .padding(.vertical, 4)
@@ -318,8 +343,12 @@ private struct PreviewLines: View {
     let lines: [(String, String?)]
 
     var body: some View {
-        ForEach(Array(lines.prefix(previewLines).enumerated()), id: \.offset) { _, line in SheetLine(title: line.0, detail: line.1) }
-        if lines.count > previewLines { SheetWords("And \(countText(lines.count - previewLines, "more", "more")).", muted: true) }
+        // The list is the next topic after the words above it, so it sits further from them.
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(lines.prefix(previewLines).enumerated()), id: \.offset) { _, line in SheetLine(title: line.0, detail: line.1) }
+            if lines.count > previewLines { SheetWords("And \(countText(lines.count - previewLines, "more", "more")).", muted: true) }
+        }
+        .padding(.top, 14)
     }
 }
 
