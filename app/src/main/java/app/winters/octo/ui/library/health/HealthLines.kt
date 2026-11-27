@@ -12,7 +12,6 @@ import app.winters.octo.catalog.readLong
 import app.winters.octo.data.serverSongIds
 import app.winters.octo.health.AlbumPart
 import app.winters.octo.health.BestReason
-import app.winters.octo.health.CROSS_LIBRARY_LINE
 import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.DuplicateBasis
 import app.winters.octo.health.DuplicateGroup
@@ -367,7 +366,8 @@ class HealthLines internal constructor(
         val crossLibrary = source != null && cross.notes.isNotEmpty() &&
             cross.covers(db.read(SPLIT_SERVER_IDS_SQL, OWNER, gen, set.setId, source) { it.getString(0) })
         val joinable = !crossLibrary && source != null && db.readLong(SPLIT_JOINABLE_SQL, OWNER, gen, set.setId, source) == 1L
-        val words = if (crossLibrary) "${album.summary(rule)} $CROSS_LIBRARY_LINE" else album.summary(rule)
+        // The library note is not in the words: the page draws it on a line of its own.
+        val words = album.summary(rule)
         return HealthRow.Split(album.heading(), words, gen, set.setId, joinable, crossLibrary)
     }
 

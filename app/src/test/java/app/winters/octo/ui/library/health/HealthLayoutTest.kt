@@ -1,0 +1,99 @@
+package app.winters.octo.ui.library.health
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.winters.octo.health.CROSS_LIBRARY_LINE
+import app.winters.octo.health.CheckWords
+import app.winters.octo.health.HealthCheck
+import app.winters.octo.health.Refusal
+import app.winters.octo.health.checkWords
+import app.winters.octo.health.meaning
+import app.winters.octo.testing.PageLocals
+import app.winters.octo.testing.RobolectricComposeRule
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+
+// How the Library health pages and sheets lay out on a 360 dp phone: a
+// heading's button on its title's line, a sheet's buttons at large text, and
+// what a check's page says while the server's answer is on its way.
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
+class HealthLayoutTest {
+    @get:Rule
+    val ui = RobolectricComposeRule()
+
+    private val longDetail = "Something else in the tags differs, and the album's parts are in different folders, so the server shows them as more than one album. " +
+        "Put the album's songs in one folder, then let the server rescan."
+
+    // Red when the button is centered on the whole block again: with a long
+    // line under the title it would sit lines below the title.
+    @Test
+    fun aHeadingsButtonSitsOnTheTitlesLineHoweverLongTheWordsUnderIt() = buttonSitsOnTitle(longDetail)
+
+    @Test
+    fun aHeadingsButtonSitsOnTheTitlesLineOverOneShortLine() = buttonSitsOnTitle("Short.")
+
+    private fun buttonSitsOnTitle(detail: String) {
+        ui.compose.setContent {
+            PageLocals { HeadingLine("Blue by Beta", detail) { RowButton("Join", "Join this album") {} } }
+        }
+        val title = ui.compose.onNodeWithText("Blue by Beta").fetchSemanticsNode().boundsInRoot
+        val button = ui.compose.onNodeWithText("Join").fetchSemanticsNode().boundsInRoot
+        assertTrue("${button.center.y} against ${title.center.y} with a ${detail.length}-character line", abs(button.center.y - title.center.y) <= 1.5f)
+    }
+
+    // Red when the library note runs on inside the muted words again: it is a line of its own.
+    @Test
+    fun aCrossLibraryNoteIsALineOfItsOwnUnderTheWords() {
+        ui.compose.setContent { PageLocals { HeadingLine("Blue by Beta", "Folder words.", CROSS_LIBRARY_LINE) {} } }
+        val words = ui.compose.onNodeWithText("Folder words.").fetchSemanticsNode().boundsInRoot
+        val note = ui.compose.onNodeWithText(CROSS_LIBRARY_LINE).fetchSemanticsNode().boundsInRoot
+        assertTrue("the note starts at ${note.top}, the words end at ${words.bottom}", note.top >= words.bottom)
+        assertEquals(words.left, note.left, 0.5f)
+    }
+
+    // Red when the sheet's buttons go back to one row: at twice the text size
+    // the second is squeezed to what the first leaves, so it is no longer a
+    // button that says its word.
+    @Test
+    fun aSheetsButtonsWrapUnderOneAnotherAtLargeText() {
+        ui.compose.setContent {
+            PageLocals {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    Box(Modifier.width(360.dp)) {
+                        SheetPage(title = "Join these", buttons = { SheetButtons("Join 12 albums", onConfirm = {}, onCancel = {}) }) {}
+                    }
+                }
+            }
+        }
+        val join = ui.compose.onNodeWithText("Join 12 albums", useUnmergedTree = false).fetchSemanticsNode().boundsInRoot
+        val cancel = ui.compose.onNodeWithText("Cancel").fetchSemanticsNode().boundsInRoot
+        assertTrue("Cancel is at ${cancel.top}, Join ends at ${join.bottom}", cancel.top >= join.bottom)
+        assertTrue("Cancel is ${cancel.width} wide", cancel.width > 90f)
+    }
+
+    // Red when the page draws a spinner for what only needs the server's
+    // answer: the check's meaning shows at once, alone, then the rest.
+    @Test
+    fun aPageWaitingOnTheServerSaysOnlyWhatTheCheckMeans() {
+        val check = HealthCheck.SplitAlbums
+        assertEquals(CheckWords(check.meaning(), null), pageParagraphs(check, null, fixable = true))
+        val answered = pageParagraphs(check, PageWords(Refusal.Unknown, null, mixed = false), fixable = false)
+        assertTrue(answered.primary, answered.primary.startsWith(check.meaning()) && answered.primary.length > check.meaning().length)
+        assertEquals(checkWords(check, Refusal.Unknown, null, fixable = false), answered)
+    }
+}

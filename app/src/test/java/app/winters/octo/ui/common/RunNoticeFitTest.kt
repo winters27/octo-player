@@ -1,7 +1,11 @@
 package app.winters.octo.ui.common
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import app.winters.octo.health.CROSS_LIBRARY_LINE
@@ -134,6 +138,41 @@ class RunNoticeFitTest {
         val laid = laidOut(text, wraps = false, undo = false)
         assertEquals(2, laid.lineCount)
         assertTrue(laid.hasVisualOverflow)
+    }
+
+    // Red when a wrapped notice goes back to a pill (an oval at that height), or a
+    // one-line notice loses its pill.
+    @Test
+    fun aWrappedNoticeIsARoundedRectangleAndAnotherIsAPill() {
+        assertEquals(RoundedCornerShape(24.dp), noticeShape(wraps = true))
+        assertEquals(CircleShape, noticeShape(wraps = false))
+    }
+
+    // Red when the glass may grow past half of its host again, or a notice too long for it
+    // stops scrolling: the words are the same either way, the glass keeps to half the screen.
+    @Test
+    fun aVeryLongOutcomeKeepsToHalfTheScreenAndScrolls() {
+        assertEquals(320.dp, noticeMaxHeight(640.dp))
+        val text = (1..60).joinToString(" ") { "Song $it could not be done, it already has another album's tags." }
+        val feedback = Feedback()
+        ui.compose.mainClock.autoAdvance = false
+        ui.compose.setContent { PageLocals(feedback) { FeedbackHost(feedback) } }
+        feedback.show(text, action = "Undo", onAction = {}, wraps = true)
+        ui.compose.mainClock.advanceTimeBy(500)
+        val node = ui.compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        val density = ui.compose.density.density
+        val height = node.boundsInRoot.height / density
+        assertTrue("the words' box is $height dp tall", height <= 320f)
+        val range = node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
+        assertTrue("the words scroll", range != null && range.maxValue() > 0f)
+    }
+
+    // Red when a fade shows at the edge itself or never reaches full strength.
+    @Test
+    fun aScrollEdgesFadeEasesInOverItsLength() {
+        assertEquals(0f, fadeShare(0f, 12f), 0f)
+        assertEquals(0.5f, fadeShare(6f, 12f), 0f)
+        assertEquals(1f, fadeShare(40f, 12f), 0f)
     }
 
     private companion object {

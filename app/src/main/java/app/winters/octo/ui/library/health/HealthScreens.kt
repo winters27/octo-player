@@ -65,6 +65,8 @@ import app.winters.octo.health.LOOK_UP_TAGS
 import app.winters.octo.health.RECENTLY_REMOVED
 import app.winters.octo.health.TagChange
 import app.winters.octo.health.UNDO_LAST_CHANGE
+import app.winters.octo.health.CROSS_LIBRARY_LINE
+import app.winters.octo.health.CheckWords
 import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.Refusal
 import app.winters.octo.health.changes
@@ -74,6 +76,7 @@ import app.winters.octo.health.fixAllLabel
 import app.winters.octo.health.healthOverview
 import app.winters.octo.health.heading
 import app.winters.octo.health.joinRuleLine
+import app.winters.octo.health.meaning
 import app.winters.octo.health.refusalFor
 import app.winters.octo.health.title
 import app.winters.octo.playback.ListSpec
@@ -605,11 +608,12 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
     )
     val problem = (shown as? HealthShown.Problem)?.words
     when {
-        shown.report() == null && problem == null || fixAll == null || aboutWho == null -> Loading()
+        shown.report() == null && problem == null || fixAll == null -> Loading()
         else -> LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = ListPadding) {
             item(key = "words") {
-                val about = checkWords(check, aboutWho.refusal, aboutWho.rule, fixable = fixAll.count > 0, mixed = aboutWho.mixed)
-                Column {
+                val about = pageParagraphs(check, aboutWho, fixable = fixAll.count > 0)
+                // The by-hand line sits a little further from the rows under it than from its own sentence.
+                Column(Modifier.padding(bottom = 8.dp)) {
                     if (problem != null) Words(problem)
                     Words(about.primary)
                     about.hand?.let { Words(it, muted = true) }
@@ -621,6 +625,12 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
     }
 }
 
+// What a check's page says first. While the server's answer is still on its
+// way (`who` is null), only what the check means, so the words do not change
+// twice when it comes.
+internal fun pageParagraphs(check: HealthCheck, who: PageWords?, fixable: Boolean): CheckWords =
+    if (who == null) CheckWords(check.meaning(), null) else checkWords(check, who.refusal, who.rule, fixable = fixable, mixed = who.mixed)
+
 // One line of a check's page: a set's or an album's heading with its fix,
 // or a song with its own button where the server can do something to it.
 @Composable
@@ -630,7 +640,7 @@ private fun LineRow(check: HealthCheck, line: HealthRow?, offers: HealthOffers, 
         is HealthRow.Copies -> HeadingLine(line.title, line.detail) {
             if (offers.fixDuplicates && source != null && line.group.best.sourceId == source) RowButton("Fix", "Fix this song") { vm.fixGroup(line.title, line.group) }
         }
-        is HealthRow.Split -> HeadingLine(line.title, line.detail) {
+        is HealthRow.Split -> HeadingLine(line.title, line.detail, CROSS_LIBRARY_LINE.takeIf { line.crossLibrary }) {
             if (offers.join && line.joinable) RowButton("Join", "Join this album") { vm.joinAlbum(line) }
         }
         is HealthRow.Song -> {
@@ -661,15 +671,18 @@ private fun LineRow(check: HealthCheck, line: HealthRow?, offers: HealthOffers, 
     }
 }
 
-// A heading over a set of copies or a split album, with its own fix.
+// A heading over a set of copies or a split album, with its own fix, which
+// sits on the title's line however long the words under it run. `note`: a
+// line of its own under the words, a step brighter than them.
 @Composable
-private fun HeadingLine(title: String, detail: String, action: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+internal fun HeadingLine(title: String, detail: String, note: String? = null, action: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = OctoType.label, color = OctoColors.TextPrimary)
             Text(detail, style = OctoType.caption, color = OctoColors.TextMuted)
+            note?.let { Text(it, style = OctoType.caption, color = OctoColors.TextSecondary) }
         }
-        action()
+        Box(Modifier.alignByBaseline()) { action() }
     }
 }
 

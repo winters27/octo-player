@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -20,7 +21,10 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +37,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -45,6 +50,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.design.FloatingGlaze
@@ -114,6 +120,15 @@ private val AboveBar = 10.dp
 // How far the action's capsule sits in from the pill's top, bottom and end.
 private val ActionInset = 7.dp
 
+// The glass of a notice: a pill, or for a run's long outcome (which wraps)
+// a rounded rectangle, since a pill that tall would draw as an oval with
+// its first and last lines outside the curve.
+internal fun noticeShape(wraps: Boolean): Shape = if (wraps) RoundedCornerShape(24.dp) else CircleShape
+
+// The tallest a notice's glass may be: half of the space it sits in, so a
+// long outcome scrolls instead of running past the screen.
+internal fun noticeMaxHeight(host: Dp): Dp = host / 2
+
 // Shows the current message as a small glass pill just above the bottom
 // bar, in the same glass as the bar. It grows in from a little smaller and
 // fades, all on the drawing layer, so nothing behind it is laid out again
@@ -145,10 +160,12 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
     }
     val current = last ?: return
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + BarBottomGap + BarHeight + AboveBar
-    Box(modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = bottom), contentAlignment = Alignment.BottomCenter) {
+    BoxWithConstraints(modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = bottom), contentAlignment = Alignment.BottomCenter) {
+        val reading = rememberScrollState()
         FloatingGlaze(
             LocalHaze.current,
-            Modifier
+            shape = noticeShape(current.wraps),
+            modifier = Modifier
                 .graphicsLayer {
                     val v = shown.value
                     alpha = v.coerceIn(0f, 1f)
@@ -161,7 +178,7 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
                     }
                 }
                 .widthIn(max = 520.dp)
-                .heightIn(min = 48.dp)
+                .heightIn(min = 48.dp, max = noticeMaxHeight(maxHeight))
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 // Gone from sight but still in place: every tap on it is taken and does nothing, and
                 // a screen reader no longer finds it.
@@ -187,13 +204,18 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
                 current.icon?.let { icon ->
                     Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(18.dp))
                 }
+                // A run's long outcome scrolls inside the glass, its edges fading, when it is
+                // taller than the glass may be; its Undo sits at the foot of the words.
                 Text(
                     current.text,
                     style = OctoType.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color = OctoColors.TextPrimary,
                     maxLines = if (current.wraps) Int.MAX_VALUE else 2,
                     overflow = if (current.wraps) TextOverflow.Clip else TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).padding(vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .then(if (current.wraps) Modifier.softScrollEdges(reading, 12.dp).verticalScroll(reading) else Modifier)
+                        .padding(vertical = 12.dp),
                 )
                 val action = current.action
                 if (action != null) {
@@ -206,6 +228,7 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
                     val pressed by press.collectIsPressedAsState()
                     Box(
                         Modifier
+                            .then(if (current.wraps) Modifier.align(Alignment.Bottom) else Modifier)
                             .clip(CircleShape)
                             .clickable(interactionSource = press, indication = null, role = Role.Button) {
                                 current.onAction?.invoke()

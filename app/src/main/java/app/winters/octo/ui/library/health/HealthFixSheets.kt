@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.catalog.SourceTrackEntity
@@ -63,11 +66,15 @@ import app.winters.octo.health.words
 import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.rememberLast
 import app.winters.octo.ui.common.rememberOpenedBeside
+import app.winters.octo.ui.common.softScrollEdges
 
 // The pop-up over a Library health page that shows a fix before it runs,
 // how far it has got, and how it went, with its Undo.
 
 private val SheetWidth = 328.dp
+
+// The space above a sheet's list of albums or songs, past the words before it.
+internal val ListGap = 14.dp
 
 @Composable
 fun HealthSheetHost(vm: HealthViewModel) {
@@ -121,7 +128,7 @@ fun HealthSheetHost(vm: HealthViewModel) {
                             AccentButton("Close", onClick = vm::close)
                         }
                     },
-                ) { SheetWords(sheet.outcome.summary(), live = true) }
+                ) { sheet.outcome.summaryLines().forEach { SheetWords(it, live = true) } }
             }
         }
     }
@@ -200,6 +207,8 @@ private fun FixAllSheet(sheet: HealthSheet.FixAll, vm: HealthViewModel) {
 @Composable
 private fun PreviewLines(lines: List<Pair<String, String?>>, count: Int) {
     val shown = lines.take(PREVIEW_LINES)
+    // The list is the next topic after the words above it, so it sits further from them.
+    Spacer(Modifier.height(ListGap))
     shown.forEach { (title, detail) -> SheetLine(title, detail) }
     if (count > shown.size) SheetWords("And ${countText(count - shown.size, "more", "more")}.", muted = true)
 }
@@ -276,16 +285,22 @@ private fun RunningSheet(vm: HealthViewModel) {
 // A sheet: its heading, then what it shows, which scrolls, then its
 // buttons, which stay in view.
 @Composable
-private fun SheetPage(title: String, buttons: @Composable () -> Unit, body: @Composable ColumnScope.() -> Unit) {
+internal fun SheetPage(title: String, buttons: @Composable () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.width(SheetWidth).padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 18.dp)) {
         Text(title, style = OctoType.body, color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 4.dp), content = body)
-        Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons() }
+        val reading = rememberScrollState()
+        Column(Modifier.weight(1f, fill = false).softScrollEdges(reading).verticalScroll(reading).padding(top = 4.dp), content = body)
+        // The buttons wrap under one another where large text leaves no room side by side.
+        FlowRow(
+            Modifier.padding(top = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) { buttons() }
     }
 }
 
 @Composable
-private fun SheetButtons(confirm: String, onConfirm: () -> Unit, onCancel: () -> Unit, cancel: String = "Cancel") {
+internal fun SheetButtons(confirm: String, onConfirm: () -> Unit, onCancel: () -> Unit, cancel: String = "Cancel") {
     AccentButton(confirm, onClick = onConfirm)
     GlazeButton(cancel, onClick = onCancel)
 }
@@ -309,7 +324,7 @@ private fun SheetWords(text: String, muted: Boolean = false, live: Boolean = fal
 @Composable
 private fun SheetLine(title: String, detail: String?) {
     Column(Modifier.padding(vertical = 4.dp)) {
-        Text(title, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
+        Text(title, style = OctoType.bodySmall.copy(fontWeight = FontWeight.Medium), color = OctoColors.TextPrimary)
         detail?.let { Text(it, style = OctoType.caption, color = OctoColors.TextMuted) }
     }
 }
