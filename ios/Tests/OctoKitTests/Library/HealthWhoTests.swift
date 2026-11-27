@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import OctoKit
 
-/// Who can fix what Library health found, and the words that say so (PLAN 3.4 and 3.5).
+/// Who can fix what Library health found, in the refusal order, and the words that say so.
 @Suite struct HealthWhoTests {
     /// An Octo server's answer: everything on by default, with the actions a full admin has.
     private func actions(enabled: Bool = true, allowed: Bool = true, dryRun: Bool = false, remove: Bool = true,

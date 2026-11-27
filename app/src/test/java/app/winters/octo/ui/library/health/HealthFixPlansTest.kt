@@ -277,7 +277,7 @@ class HealthFixPlansTest {
         )
     }
 
-    // R1a: who can fix it, the split row's words, cross-library albums
+    // Who can fix it, the split row's words, cross-library albums
 
     @Test
     fun theOffersFollowWhatTheRefusalsAllow() {

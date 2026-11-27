@@ -25,9 +25,10 @@ import java.util.Locale
 // The run notice on a 360 dp phone. Two things: the 1.13.0 apps' own
 // composition of a run that ends with the server's old-app line "Join it on
 // Octo's dashboard." fits the two lines their notice has after a usual title,
-// and its longest shape still says in those two lines that songs could not be
-// done (T61); and this app's notice, for a run's outcome, shows its
-// after-lines whole.
+// and in its longer shapes those two lines still say that songs could not be
+// done, each shape's shown words pinned as measured in Robolectric's bundled
+// Roboto at the default text size; and this app's notice, for a run's
+// outcome, shows its after-lines whole.
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
@@ -37,15 +38,29 @@ class RunNoticeFitTest {
 
     private val oldLine = "Join it on Octo's dashboard."
 
+    private val fortyCharacters = "A Song Title Of Forty Characters Long!!!"
+
     // FixTally.summary() as 1.13.0 composed it (android-v1.13.0,
     // shared/core health/HealthFixes.kt), for a run of joins: `joined` moved,
-    // `failed` refused with the old line, the first of them `title`.
-    private fun summary1130(joined: Int, failed: Int, title: String): String {
+    // `failed` refused with the old line, the first of them `title`, and
+    // " Stopped before the end." after the head when the run `stopped`.
+    private fun summary1130(joined: Int, failed: Int, title: String, stopped: Boolean = false): String {
         val parts = ArrayList<String>()
         if (joined > 0) parts += "moved ${countText(joined, "song", "songs")} onto their album"
         val head = if (parts.isEmpty()) "Nothing was done." else parts.joinToString(", ").replaceFirstChar { it.titlecase(Locale.ROOT) } + "."
+        val stop = if (stopped) " Stopped before the end." else ""
         val miss = if (failed == 1) " $title: $oldLine" else " ${countText(failed, "song", "songs")} could not be done, like $title: $oldLine"
-        return "$head$miss"
+        return "$head$stop$miss"
+    }
+
+    // The words the 1.13.0 notice shows of `text`: this notice laid out as
+    // that one was (two lines, cut with an ellipsis), up to the last shown
+    // character, with the ellipsis when the second line is cut.
+    private fun shownInOldNotice(text: String, undo: Boolean): String {
+        val laid = laidOut(text, wraps = false, undo = undo)
+        val last = laid.lineCount - 1
+        val shown = text.substring(0, laid.getLineEnd(last, visibleEnd = true))
+        return if (laid.isLineEllipsized(last)) "$shown…" else shown
     }
 
     // The notice's text as laid out, shown the way `wraps` says; with an Undo
@@ -62,26 +77,44 @@ class RunNoticeFitTest {
         return laid.single()
     }
 
-    // T61, the usual shape: a run that only met the old line, no Undo, a song
+    // The usual shape: a run that only met the old line, no Undo, a song
     // title of ordinary length.
     @Test
     fun theOldLineAfterARunThatChangedNothingFitsTwoLines() {
         val text = summary1130(joined = 0, failed = 1, title = "The Less I Know the Better")
-        val laid = laidOut(text, wraps = true, undo = false)
-        assertTrue("${laid.lineCount} lines: $text", laid.lineCount <= 2)
+        // Shown whole: in two lines, nothing cut.
+        assertEquals(text, shownInOldNotice(text, undo = false))
     }
 
-    // T61, the longest the 1.13.0 composition makes: songs moved and others
+    // The longest the 1.13.0 composition makes: songs moved and others
     // refused, a 40-character title, and an Undo beside the text. No line
     // fits that in two lines on a phone; the two the old notice shows still
     // say what moved and that others could not be done.
     @Test
     fun theLongestOldComposedSummaryWithAnUndoSaysWhatFailedInTwoLines() {
-        val text = summary1130(joined = 12, failed = 12, title = "A Song Title Of Forty Characters Long!!!")
-        assertEquals(40, "A Song Title Of Forty Characters Long!!!".length)
-        val laid = laidOut(text, wraps = true, undo = true)
-        val shown = text.substring(0, laid.getLineEnd(minOf(1, laid.lineCount - 1)))
+        val text = summary1130(joined = 12, failed = 12, title = fortyCharacters)
+        assertEquals(40, fortyCharacters.length)
+        val shown = shownInOldNotice(text, undo = true)
         assertTrue("shown: $shown", "Moved 12 songs" in shown && "could not be done" in shown)
+        assertEquals(SHOWN_LONGEST, shown)
+    }
+
+    // A run that stopped before the end, as 1.13.0 says it: the stop comes
+    // before the failures, so the two lines hold less of them.
+    @Test
+    fun aStoppedRunsOldSummaryShowsWhatItCanInTwoLines() {
+        val text = summary1130(joined = 12, failed = 12, title = fortyCharacters, stopped = true)
+        assertTrue(text, " Stopped before the end. " in text)
+        assertEquals(SHOWN_STOPPED, shownInOldNotice(text, undo = true))
+    }
+
+    // Counts of a thousand and more take their comma, and the longer numbers
+    // push the failures further along.
+    @Test
+    fun aRunOfAThousandSongsShowsWhatItCanInTwoLines() {
+        val text = summary1130(joined = 1_234, failed = 1_000, title = fortyCharacters)
+        assertTrue(text, text.startsWith("Moved 1,234 songs onto their album. 1,000 songs could not be done"))
+        assertEquals(SHOWN_THOUSANDS, shownInOldNotice(text, undo = true))
     }
 
     // Red when the run's outcome is cut at two lines again.
@@ -101,5 +134,12 @@ class RunNoticeFitTest {
         val laid = laidOut(text, wraps = false, undo = false)
         assertEquals(2, laid.lineCount)
         assertTrue(laid.hasVisualOverflow)
+    }
+
+    private companion object {
+        // What the 1.13.0 notice shows of each longer shape at 360 dp, as measured.
+        const val SHOWN_LONGEST = "Moved 12 songs onto their album. 12 songs could not be done, like …"
+        const val SHOWN_STOPPED = "Moved 12 songs onto their album. Stopped before the end. 12 son…"
+        const val SHOWN_THOUSANDS = "Moved 1,234 songs onto their album. 1,000 songs could not be…"
     }
 }

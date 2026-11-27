@@ -168,7 +168,7 @@ import Testing
         #expect(outcome.summary() == "Changed the tags of 1 song, moved 2 songs onto their album.")
     }
 
-    // MARK: Version skew and T61
+    // MARK: Version skew and the old app's two-line notice
 
     /// The run line as 1.13.0 composed it for steps that all failed (copied from its
     /// `FixOutcome.summary`: the head, then one line for one failure or a count and the first).
@@ -192,8 +192,8 @@ import Testing
         let all = await runFix(many, send: answer("skipped", oldJoinLine))
         #expect(all.summary() == oldSummary(all.failed))
         #expect(all.summary() == "Nothing was done. 3 songs could not be done, like Song a: Join it on Octo's dashboard.")
-        // T61 (screenshot step P1): the longest shape, a 40-character title, is
-        // "Nothing was done. 3 songs could not be done, like <40 characters>: Join it on Octo's dashboard."
+        // The longest shape, with a 40-character title, is "Nothing was done. 3 songs could
+        // not be done, like <40 characters>: Join it on Octo's dashboard."
         #expect(!["nothing to change", "already", "picture of its own", "has a picture"].contains { oldJoinLine.lowercased().contains($0) })
     }
 
