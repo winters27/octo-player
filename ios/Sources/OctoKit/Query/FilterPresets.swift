@@ -63,9 +63,11 @@ public func genresIn<F: SongFields>(_ songs: [F.Item], fields: F) -> [String] {
             if seen.insert(foldText(name)).inserted { names.append(name.trimmingCharacters(in: .whitespacesAndNewlines)) }
         }
     }
-    return names.enumerated().map { (key: naturalSortKey($0.element), place: $0.offset, name: $0.element) }
-        .sorted { $0.key != $1.key ? $0.key < $1.key : $0.place < $1.place }
-        .map(\.name)
+    // Typed in steps: as one chain, Swift on macOS gives up type-checking it.
+    let keyed: [(key: String, place: Int, name: String)] = names.enumerated().map { item in
+        (key: naturalSortKey(item.element), place: item.offset, name: item.element)
+    }
+    return keyed.sorted { $0.key != $1.key ? $0.key < $1.key : $0.place < $1.place }.map(\.name)
 }
 
 /// The decades a list's songs come from, oldest first, as the year each starts: 1990 for the
