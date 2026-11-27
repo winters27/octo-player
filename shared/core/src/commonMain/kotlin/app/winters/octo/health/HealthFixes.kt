@@ -308,8 +308,12 @@ data class FixOutcome(
     // The server's own words for steps done, when it gave any.
     val said: Map<FixStep, String> = emptyMap(),
     // What each join step's answer said about the song and its album, for
-    // the done and the unchanged ones.
+    // the done, the unchanged and the apart ones.
     val joins: Map<FixStep, JoinSaid> = emptyMap(),
+    // Joins the server would not do because their album cannot become one
+    // there (its songs are in different libraries): said by the run's
+    // after-line, not as failures.
+    val apart: List<FixStep> = emptyList(),
 ) {
     val removed: Set<String> get() = done.filterIsInstance<FixStep.Remove>().mapTo(HashSet()) { it.id }
 
@@ -333,10 +337,10 @@ data class FixOutcome(
             rehearsed = rehearsed,
             stopped = stopped,
         )
-        val answered = done.map { it to true } + unchanged.map { it to false }
-        return answered.fold(counted) { now, (step, wasDone) ->
+        val answered = done.map { it to JoinWent.Wrote } + unchanged.map { it to JoinWent.Unchanged } + apart.map { it to JoinWent.Apart }
+        return answered.fold(counted) { now, (step, went) ->
             val saidOf = joins[step]
-            if (step is FixStep.JoinAlbum && saidOf != null) now.withJoin(step, saidOf, wasDone) else now
+            if (step is FixStep.JoinAlbum && saidOf != null) now.withJoin(step, saidOf, went) else now
         }
     }
 
@@ -365,8 +369,14 @@ data class FixTally(
     // Done joins whose answer did not say the song shows with its album: what
     // they did is give it the album's tags, not move it.
     val joinsGiven: Int = 0,
-    // Where each joined album stands, by its lead's id, as the answers said.
-    val leads: Map<String, LeadStanding> = emptyMap(),
+    // For each reason a joined album still shows apart, the albums (by their
+    // lead's id) whose answers named it.
+    val apart: Map<MergeReason, Set<String>> = emptyMap(),
+    // Some answer could not say whether its album now shows as one: a join
+    // that wrote and could not tell, or a reason this app does not know.
+    val unsure: Boolean = false,
+    // An unchanged join answered that its album still shows apart.
+    val matched: Boolean = false,
 ) {
     // How many steps were done.
     val done: Int get() = removed + retagged + joined + covered + restored + undone
@@ -383,14 +393,15 @@ data class FixTally(
                 is FixStep.Undo -> copy(undone = undone + 1)
             }
             val join = answer.join
-            val said = if (step is FixStep.JoinAlbum && join != null) counted.withJoin(step, join, done = true) else counted
+            val said = if (step is FixStep.JoinAlbum && join != null) counted.withJoin(step, join, JoinWent.Wrote) else counted
             if (first == null) said.copy(first = step, firstSaid = answer.said) else said
         }
         is StepAnswer.Unchanged -> {
             val join = answer.join
-            val said = if (step is FixStep.JoinAlbum && join != null) withJoin(step, join, done = false) else this
+            val said = if (step is FixStep.JoinAlbum && join != null) withJoin(step, join, JoinWent.Unchanged) else this
             said.copy(unchanged = unchanged + 1)
         }
+        is StepAnswer.Apart -> if (step is FixStep.JoinAlbum) withJoin(step, answer.join, JoinWent.Apart) else this
         StepAnswer.Rehearsed -> copy(rehearsed = true)
         is StepAnswer.Failed -> copy(failed = failed + 1, firstFailed = firstFailed ?: (step to answer.words), first = first ?: step)
     }
@@ -398,7 +409,7 @@ data class FixTally(
     // The lines about albums that still show apart, which `summary` ends with,
     // for a window that shows them apart from the rest (the desktop's notice
     // keeps them in its details).
-    fun afterWords(): String = afterLines(leads.values)
+    fun afterWords(): String = afterLines(apart.mapValues { it.value.size }, unsure)
 
     // One line for the window: what was done, and what was not.
     fun summary(): String {
@@ -417,9 +428,8 @@ data class FixTally(
         if (covered > 0) parts += "added ${countText(covered, "cover", "covers")}"
         if (restored > 0) parts += "put back ${countText(restored, "song", "songs")}"
         if (undone > 0) parts += "undid the changes to ${countText(undone, "song", "songs")}"
-        val apart = leads.values.any { it !is LeadStanding.Together }
         val head = if (parts.isEmpty()) {
-            if (unchanged > 0) (if (apart) JoinHead.Matched.words() else "Nothing needed changing.") else "Nothing was done."
+            if (unchanged > 0) (if (matched) JoinHead.Matched.words() else "Nothing needed changing.") else "Nothing was done."
         } else {
             parts.joinToString(", ").replaceFirstChar { it.titlecase(Locale.ROOT) } + "."
         }
@@ -427,46 +437,50 @@ data class FixTally(
         val miss = firstFailed?.let { (step, words) ->
             if (failed == 1) " ${step.title}: $words" else " ${countText(failed, "song", "songs")} could not be done, like ${step.title}: $words"
         }.orEmpty()
-        val after = afterLines(leads.values).let { if (it.isEmpty()) "" else " $it" }
+        val after = afterWords().let { if (it.isEmpty()) "" else " $it" }
         return "$head$stop$miss$after"
     }
 }
 
 // What a join step's answer said about the song and its album: whether they
 // now show as one on the server, and why not. A null merge: the server did
-// not say (an older server).
-data class JoinSaid(val merge: Merge?, val reason: MergeReason?)
+// not say (an older server). `unknownReason`: the server gave a reason word
+// this app does not know, so `reason` is null though a reason was given.
+data class JoinSaid(val merge: Merge?, val reason: MergeReason?, val unknownReason: Boolean = false)
 
-// Where one joined album stands, by what its songs' answers said.
-sealed interface LeadStanding {
-    data object Together : LeadStanding
+// How a join step went, for what its answer says about the album.
+enum class JoinWent {
+    // It wrote the album's tags.
+    Wrote,
 
-    // Still shows apart, for a reason the server named.
-    data class Apart(val reason: MergeReason) : LeadStanding
+    // Nothing needed changing.
+    Unchanged,
 
-    // The server could not say, or said a reason this app does not know.
-    data object Unsure : LeadStanding
+    // The server would not do it: its album cannot become one there.
+    Apart,
 }
 
-private fun LeadStanding?.then(next: LeadStanding): LeadStanding = when {
-    this is LeadStanding.Apart -> this
-    next is LeadStanding.Apart -> next
-    this is LeadStanding.Unsure || next is LeadStanding.Unsure -> LeadStanding.Unsure
-    else -> LeadStanding.Together
-}
-
-// The tally with one more join answered. `done`: the join wrote something.
-// An answer that says nothing about the album (an older server) changes
-// nothing, so those runs read as they always did.
-internal fun FixTally.withJoin(step: FixStep.JoinAlbum, said: JoinSaid, done: Boolean): FixTally {
+// The tally with one more join answered. An answer that says nothing about
+// the album (an older server) changes nothing, so those runs read as they
+// always did. Each reason counts every album that answered it; a "no" with
+// no reason adds no line; a join that could not tell adds the general line
+// only when it wrote, and a reason this app does not know adds it however
+// the join went.
+internal fun FixTally.withJoin(step: FixStep.JoinAlbum, said: JoinSaid, went: JoinWent): FixTally {
     val merge = said.merge ?: return this
-    val standing = when (merge) {
-        Merge.Yes -> LeadStanding.Together
-        Merge.No -> said.reason?.let { LeadStanding.Apart(it) } ?: LeadStanding.Unsure
-        Merge.Unknown -> LeadStanding.Unsure
+    val wrote = went == JoinWent.Wrote
+    val reason = said.reason.takeIf { merge == Merge.No }
+    val unsureNow = when (merge) {
+        Merge.Yes -> false
+        Merge.Unknown -> wrote
+        Merge.No -> reason == null && said.unknownReason
     }
-    val given = if (done && merge != Merge.Yes) joinsGiven + 1 else joinsGiven
-    return copy(joinsGiven = given, leads = leads + (step.like to leads[step.like].then(standing)))
+    return copy(
+        joinsGiven = if (wrote && merge != Merge.Yes) joinsGiven + 1 else joinsGiven,
+        apart = if (reason == null) apart else apart + (reason to (apart[reason].orEmpty() + step.like)),
+        unsure = unsure || unsureNow,
+        matched = matched || (went == JoinWent.Unchanged && merge == Merge.No),
+    )
 }
 
 // How one step went.
@@ -477,6 +491,10 @@ sealed interface StepAnswer {
 
     // Nothing needed changing.
     data class Unchanged(val join: JoinSaid? = null) : StepAnswer
+
+    // A join the server would not do because its album cannot become one
+    // there (its songs are in different libraries); not a failure.
+    data class Apart(val join: JoinSaid) : StepAnswer
 
     // The server only rehearsed it.
     data object Rehearsed : StepAnswer
@@ -497,9 +515,14 @@ suspend fun sendStep(step: FixStep, send: suspend (FixStep) -> LibraryActionResu
             LibraryActionState.Rehearsed -> StepAnswer.Rehearsed
             // Skipped with nothing to change is not a failure: the server
             // says so (`unchanged`), or, from a server that does not, the
-            // song already says it or the cover is there.
-            LibraryActionState.Skipped ->
-                if (answer.unchanged || answer.detail.isNothingToDo()) StepAnswer.Unchanged(join) else StepAnswer.Failed(answer.words())
+            // song already says it or the cover is there. Nor is a join
+            // whose album's songs are in different libraries: the run's
+            // after-line says that.
+            LibraryActionState.Skipped -> when {
+                answer.unchanged || answer.detail.isNothingToDo() -> StepAnswer.Unchanged(join)
+                join != null && join.merge == Merge.No && join.reason == MergeReason.Libraries -> StepAnswer.Apart(join)
+                else -> StepAnswer.Failed(answer.words())
+            }
             else -> StepAnswer.Failed(answer.words())
         }
     } catch (e: Throwable) {
@@ -522,6 +545,7 @@ suspend fun runFix(
     val failed = ArrayList<Pair<FixStep, String>>()
     val said = HashMap<FixStep, String>()
     val joins = HashMap<FixStep, JoinSaid>()
+    val apart = ArrayList<FixStep>()
     var rehearsed = false
     var stopped = false
     progress(0, steps.size)
@@ -541,16 +565,20 @@ suspend fun runFix(
                 unchanged += step
                 answer.join?.let { joins[step] = it }
             }
+            is StepAnswer.Apart -> {
+                apart += step
+                joins[step] = answer.join
+            }
             is StepAnswer.Failed -> failed += step to answer.words
         }
         progress(index + 1, steps.size)
     }
-    return FixOutcome(done, unchanged, failed, rehearsed, stopped, said, joins)
+    return FixOutcome(done, unchanged, failed, rehearsed, stopped, said, joins, apart)
 }
 
 // What a join answer said about the song and its album, for a join step.
 private fun LibraryActionResult.joinSaid(step: FixStep): JoinSaid? =
-    if (step is FixStep.JoinAlbum && merge != null) JoinSaid(merge, mergeWhy) else null
+    if (step is FixStep.JoinAlbum && merge != null) JoinSaid(merge, mergeWhy, unknownReason = !mergeReason.isNullOrBlank() && mergeWhy == null) else null
 
 private fun LibraryActionResult.words(): String = detail?.takeIf(String::isNotBlank) ?: "the server said $state"
 

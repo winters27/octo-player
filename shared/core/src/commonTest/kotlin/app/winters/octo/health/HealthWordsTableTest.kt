@@ -120,13 +120,59 @@ class HealthWordsTableTest {
     @Test
     fun everyRowTheAppsComputeReadsAsTheFileSaysIt() {
         val wrong = ArrayList<String>()
-        val computed = rows.filter { it.text("fn") !in serverOnly }
+        val computed = rows.filter { it.text("fn") !in serverOnly && it.text("fn") != "run" }
         for (row in computed) {
             val got = runCatching { render(row) }.getOrElse { "(could not render: ${it.message})" }
             if (got != row.text("text")) wrong += "${row.text("id")}: wanted '${row.text("text")}', got '$got'"
         }
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
         assertTrue("rows the apps compute: ${computed.size}", computed.size >= 150)
+    }
+
+    // The run cases every surface renders the same way.
+    private val runCases = setOf(
+        "run.all-unchanged-apart-folder", "run.all-unchanged-no-reason", "run.cross-library-skip-only", "run.cross-library-and-failure",
+        "run.two-reasons-one-album", "run.folder-and-applied-unknown", "run.unknown-only-from-written", "run.stopped-with-after-lines",
+        "run.old-server-no-merges", "run.future-reason", "run.future-reason-unchanged",
+    )
+
+    // A run row's whole summary, said twice: the phone's way, folding each
+    // step's answer into a tally (a stopped run is marked on the tally), and
+    // the desktop's, running the steps (a stopped run gets one more step,
+    // which its stop refuses). Both must say the same.
+    private suspend fun renderRun(row: JsonObject): String {
+        val input = inputs(row)
+        val answers = input.getValue("answers").jsonArray.map { json.decodeFromJsonElement(LibraryActionResult.serializer(), it) }
+        val titles = input.getValue("answers").jsonArray.map { it.jsonObject }
+        val steps = titles.map { FixStep.JoinAlbum(it.text("id")!!, it.text("title")!!, it.text("like")!!) }
+        val byId = answers.associateBy { it.id }
+        val send: suspend (FixStep) -> LibraryActionResult = { byId.getValue(it.id) }
+        val stopped = input.need("stopped")
+        var tally = FixTally()
+        for (step in steps) tally = tally.plus(step, sendStep(step, send) { it.message.orEmpty() })
+        if (stopped) tally = tally.copy(stopped = true)
+        var sent = 0
+        val run = runFix(
+            if (stopped) steps + FixStep.JoinAlbum("after", "After", "l9") else steps,
+            { sent++; send(it) },
+            stop = { stopped && sent == steps.size },
+        )
+        assertEquals("${row.text("id")}: the phone's tally and the desktop's run say the same", tally.summary(), run.summary())
+        assertEquals(row.text("id"), stopped, run.stopped)
+        return run.summary()
+    }
+
+    // Red when any surface's rule for a run's head or after-lines drifts from the server's.
+    @Test
+    fun everyRunCaseReadsAsTheFileSaysIt() = runTest {
+        val wrong = ArrayList<String>()
+        val runs = rows.filter { it.text("fn") == "run" }
+        for (row in runs) {
+            val got = runCatching { renderRun(row) }.getOrElse { "(could not render: ${it.message})" }
+            if (got != row.text("text")) wrong += "${row.text("id")}: wanted '${row.text("text")}', got '$got'"
+        }
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+        assertEquals(runCases, runs.map { it.text("id") }.toSet())
     }
 
     // Red when the file drops a group the apps compute, so a sentence cannot go unchecked.

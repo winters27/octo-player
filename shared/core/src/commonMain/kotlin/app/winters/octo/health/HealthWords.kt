@@ -299,18 +299,19 @@ fun afterLine(reason: MergeReason, albums: Int): String {
         MergeReason.FolderOnly ->
             "$shows apart: your library server groups albums only by folder. Put each album's songs in one folder, then let the server rescan."
         MergeReason.ReleaseIds ->
-            "$shows apart: their songs carry different MusicBrainz release ids. " +
+            "$shows apart: their songs do not all have the same MusicBrainz release id. " +
                 "Give every song of each album the same release id with a tag editor, then let the server rescan."
         MergeReason.Libraries ->
             "$shows apart: their songs are in different libraries on your server, so they cannot become one album there."
     }
 }
 
-fun afterLines(standings: Collection<LeadStanding>): String {
-    val apart = standings.filterIsInstance<LeadStanding.Apart>().groupingBy { it.reason }.eachCount()
+// The lines for `albums`, how many albums still show apart for each reason,
+// then the general line when `unsure`.
+fun afterLines(albums: Map<MergeReason, Int>, unsure: Boolean): String {
     val lines = ArrayList<String>()
-    for (reason in MergeReason.entries) apart[reason]?.let { lines += afterLine(reason, it) }
-    if (standings.any { it is LeadStanding.Unsure }) lines += UNSURE_AFTER
+    for (reason in MergeReason.entries) albums[reason]?.takeIf { it > 0 }?.let { lines += afterLine(reason, it) }
+    if (unsure) lines += UNSURE_AFTER
     return lines.joinToString(" ")
 }
 

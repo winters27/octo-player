@@ -86,13 +86,32 @@ class FixTallyJoinTest {
         assertEquals("Gave 2 songs their album's tags. " + afterLine(MergeReason.ReleaseIds, 1), said)
     }
 
+    // A join that could not tell, or a reason this app does not know, gets the
+    // general line; a "no" with no reason at all gets none, as on the server.
     @Test
     fun anAnswerTheServerCouldNotGiveAReasonForGetsTheGeneralLine() = runTest {
         val unknown = "Gave 1 song their album's tags. $UNSURE_AFTER"
         assertEquals(unknown, summaryOf(listOf(join("a", "l"))) { applied(it, "unknown") })
         assertEquals(unknown, summaryOf(listOf(join("a", "l"))) { applied(it, "maybe") })
         assertEquals(unknown, summaryOf(listOf(join("a", "l"))) { applied(it, "no", "weather") })
-        assertEquals(unknown, summaryOf(listOf(join("a", "l"))) { applied(it, "no") })
+        assertEquals("Gave 1 song their album's tags.", summaryOf(listOf(join("a", "l"))) { applied(it, "no") })
+    }
+
+    // Red when a join that wrote nothing and could not tell adds the general
+    // line: only a join that wrote can leave its album in doubt.
+    @Test
+    fun anUnchangedJoinThatCouldNotTellAddsNoLine() = runTest {
+        val steps = listOf(join("a", "l1"), join("b", "l2"))
+        val said = summaryOf(steps) { if (it.id == "a") applied(it, "yes") else skipped(it, "Same.", unchanged = true, merges = "unknown") }
+        assertEquals("Moved 1 song onto their album.", said)
+        assertEquals("Nothing needed changing.", summaryOf(listOf(join("b", "l2"))) { skipped(it, "Same.", unchanged = true, merges = "unknown") })
+    }
+
+    // Red when an album whose songs answered two reasons is counted under one of them.
+    @Test
+    fun anAlbumWhoseSongsAnswerTwoReasonsIsCountedUnderBoth() = runTest {
+        val said = summaryOf(listOf(join("a", "l"), join("b", "l"))) { if (it.id == "a") applied(it, "no", "folder") else applied(it, "no", "releaseIds") }
+        assertEquals("Gave 2 songs their album's tags. " + afterLine(MergeReason.Folder, 1) + " " + afterLine(MergeReason.ReleaseIds, 1), said)
     }
 
     // Red on today's tally: "Nothing needed changing" hides that the album still shows apart.
@@ -129,11 +148,13 @@ class FixTallyJoinTest {
         )
     }
 
-    // Cross-library albums are left out beforehand; one that is sent anyway says its own words, once.
+    // Cross-library albums are left out beforehand; one that is sent anyway is
+    // apart, not failed: the after-line says it once, and it is not counted
+    // among what could not be done. Red when it reads as a failure.
     @Test
-    fun aCrossLibraryAnswerIsAFailureWithItsWordsAndNoAfterLine() = runTest {
+    fun aCrossLibraryAnswerIsApartAndSaidOnceByTheAfterLine() = runTest {
         assertEquals(
-            "Nothing was done. Song a: $CROSS_LIBRARY_LINE",
+            "Nothing was done. " + afterLine(MergeReason.Libraries, 1),
             summaryOf(listOf(join("a", "l"))) { skipped(it, CROSS_LIBRARY_LINE, merges = "no", reason = "libraries") },
         )
     }
@@ -160,6 +181,6 @@ class FixTallyJoinTest {
             "1 album still shows apart: their songs are in different libraries on your server, so they cannot become one album there.",
             afterLine(MergeReason.Libraries, 1),
         )
-        assertEquals("", afterLines(listOf(LeadStanding.Together)))
+        assertEquals("", afterLines(emptyMap(), unsure = false))
     }
 }
