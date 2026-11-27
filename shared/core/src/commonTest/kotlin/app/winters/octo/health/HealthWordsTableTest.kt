@@ -133,7 +133,7 @@ class HealthWordsTableTest {
     private val runCases = setOf(
         "run.all-unchanged-apart-folder", "run.all-unchanged-no-reason", "run.cross-library-skip-only", "run.cross-library-and-failure",
         "run.two-reasons-one-album", "run.folder-and-applied-unknown", "run.unknown-only-from-written", "run.stopped-with-after-lines",
-        "run.old-server-no-merges", "run.future-reason", "run.future-reason-unchanged",
+        "run.old-server-no-merges", "run.future-reason", "run.future-reason-unchanged", "run.skipped-other-reason",
     )
 
     // A run row's whole summary, said twice: the phone's way, folding each
