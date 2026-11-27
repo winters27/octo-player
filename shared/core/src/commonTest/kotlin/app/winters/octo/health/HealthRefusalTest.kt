@@ -10,7 +10,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// Who can fix a check, in PLAN 3.5's order, and the words for it.
+// Who can fix a check (no username first, then unknown or owner only, then an
+// admin's blockers, then a listener's), and the words for it.
 class HealthRefusalTest {
     private val everything = listOf("remove", "restore", "retag", "undo", "joinAlbum", "lookup", "cover", "upgrade")
 
@@ -132,6 +133,18 @@ class HealthRefusalTest {
         assertEquals(Refusal.NoSourceListener("Soulseek"), listener(upgrade = "noSource", sources = "Soulseek"))
         assertEquals("Your server's owner has not set up Soulseek here.", listener(upgrade = "noSource", sources = "Soulseek")!!.words(HealthCheck.NoLength))
         assertNull(listener())
+    }
+
+    // An older server that leaves out whether Better quality is on and does
+    // not list the action: songs with no length are Unknown for an admin and a
+    // listener, never "turn Better quality on"; the other checks are offered.
+    @Test
+    fun anOlderServerThatDoesNotSayWhetherBetterQualityIsOnIsUnknownForSongsWithNoLength() {
+        val silent = everything - "upgrade"
+        assertEquals(Refusal.Unknown, refusalFor(HealthCheck.NoLength, actions(names = silent)))
+        assertEquals(Refusal.Unknown, refusalFor(HealthCheck.NoLength, actions(names = silent, admin = false)))
+        assertNull(refusalFor(HealthCheck.Duplicates, actions(names = silent)))
+        assertNull(refusalFor(HealthCheck.SplitAlbums, actions(names = silent)))
     }
 
     @Test

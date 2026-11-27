@@ -280,7 +280,7 @@ class LibraryActionsTest {
         assertEquals("2026-11-04T00:00:00Z", trash.songs.single().goneAt)
     }
 
-    // R1a: who can fix it
+    // Who can fix it: who the caller is and what Better quality and the album rule read as
 
     // Red when an old server's answer, with none of the new fields, reads as
     // anything but "named, admin known, Better quality from its actions".
@@ -298,7 +298,7 @@ class LibraryActionsTest {
         assertEquals(null, old.albumRuleKind)
         assertEquals(emptyList<SplitNote>(), old.splitNotes)
         answer(ok(""""libraryActions":{"enabled":true,"allowed":true,"dryRun":false,"actions":["remove"],"keepDays":30}"""))
-        assertEquals(UpgradeStatus.Off, client().libraryActions().upgradeState)
+        assertEquals(null, client().libraryActions().upgradeState)
     }
 
     @Test

@@ -140,9 +140,10 @@ data class LibraryActions(
     val named: Boolean get() = caller != CALLER_UNNAMED
 
     // Better quality as the server says it; a server that leaves it out (or
-    // says a word this app does not know) is read from the actions it lists.
-    val upgradeState: UpgradeStatus
-        get() = UpgradeStatus.of(upgrade) ?: if (LIBRARY_ACTION_UPGRADE in actions) UpgradeStatus.On else UpgradeStatus.Off
+    // says a word this app does not know) is read from the actions it lists:
+    // On when it lists the action, null (not said) when it does not.
+    val upgradeState: UpgradeStatus?
+        get() = UpgradeStatus.of(upgrade) ?: if (LIBRARY_ACTION_UPGRADE in actions) UpgradeStatus.On else null
 
     // How the server's library groups an album's songs, when it says; a word
     // this app does not know reads as unknown.

@@ -41,10 +41,13 @@ sealed interface Refusal {
     data object ActionOffListener : Refusal
 }
 
-// Why `check` cannot be fixed here, in PLAN 3.5's order, or null when its fix
-// is offered (or the server is not Octo, which says nothing about fixing). A
-// read not answered, or failed, is Unknown: the caller waits for the read up
-// to its own limit before asking.
+// Why `check` cannot be fixed here, or null when its fix is offered (or the
+// server is not Octo, which says nothing about fixing). The order: no
+// username, then unknown or owner only, then an admin's blockers and what the
+// server's actions lack, then a listener's. A read not answered, or failed,
+// is Unknown: the caller waits for the read up to its own limit before
+// asking. For songs with no length, a server that does not say whether
+// Better quality is on is Unknown too.
 fun refusalFor(check: HealthCheck, read: ActionsRead): Refusal? {
     val actions = when (read) {
         ActionsRead.NotOcto -> return null
@@ -74,7 +77,8 @@ fun refusalFor(check: HealthCheck, read: ActionsRead): Refusal? {
                 if (LIBRARY_ACTION_RETAG in have && LIBRARY_ACTION_UNDO in have) null else Refusal.CannotTags
             HealthCheck.NoTrackNumber ->
                 if (LIBRARY_ACTION_LOOKUP in have && LIBRARY_ACTION_RETAG in have && LIBRARY_ACTION_UNDO in have) null else Refusal.CannotTags
-            HealthCheck.Duplicates, HealthCheck.NoLength -> null
+            HealthCheck.Duplicates -> null
+            HealthCheck.NoLength -> if (actions.upgradeState == null) Refusal.Unknown else null
         }
     }
     return when {
@@ -83,6 +87,7 @@ fun refusalFor(check: HealthCheck, read: ActionsRead): Refusal? {
         actions.dryRun -> Refusal.RehearsalListener
         actions.upgradeState == UpgradeStatus.Off -> Refusal.ActionOffListener
         actions.upgradeState == UpgradeStatus.NoSource -> Refusal.NoSourceListener(actions.upgradeSources)
+        actions.upgradeState == null -> Refusal.Unknown
         else -> null
     }
 }
