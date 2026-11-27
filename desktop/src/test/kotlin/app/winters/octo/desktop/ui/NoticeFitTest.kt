@@ -38,8 +38,9 @@ import java.util.Locale
 // things: the 1.13.0 apps' own composition of a run that ends with the
 // server's old-app line "Join it on Octo's dashboard." still fits the two
 // lines their notice had, and what that notice shows of each shape is pinned
-// for each system face measured (Segoe UI, Windows' face), with only the
-// first line checked in any other; and a run's words and details now show
+// for each system face measured (Segoe UI on Windows, DejaVu Sans on a Linux
+// machine with only DejaVu installed), with only the first line checked in
+// any other; and a run's words and details now show
 // whole instead of cut.
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class NoticeFitTest {
@@ -131,16 +132,17 @@ class NoticeFitTest {
     @Test
     fun theOldLineAfterARunThatChangedNothingFitsTwoLines() {
         val text = summary1130(joined = 0, failed = 1, title = "The Less I Know the Better")
-        assertShown(laidOut(text, undo = false), mapOf(SEGOE_UI to text))
+        assertShown(laidOut(text, undo = false), mapOf(SEGOE_UI to text, DEJAVU_SANS to text))
     }
 
     // The longest the 1.13.0 composition makes: songs moved and others
     // refused, a 40-character title, and an Undo beside the text.
     @Test
-    fun theLongestOldComposedSummaryWithAnUndoFitsTwoLines() {
+    fun theLongestOldComposedSummaryWithAnUndoShowsWhatItCanInTwoLines() {
         assertEquals(40, fortyCharacters.length)
         val text = summary1130(joined = 12, failed = 12, title = fortyCharacters)
-        assertShown(laidOut(text, undo = true), mapOf(SEGOE_UI to text))
+        val dejaVu = "Moved 12 songs onto their album. 12 songs could not be done, like $fortyCharacters: Join it on Octo's das…"
+        assertShown(laidOut(text, undo = true), mapOf(SEGOE_UI to text, DEJAVU_SANS to dejaVu))
     }
 
     // A run that stopped before the end, as 1.13.0 says it: the stop comes
@@ -150,7 +152,8 @@ class NoticeFitTest {
         val text = summary1130(joined = 12, failed = 12, title = fortyCharacters, stopped = true)
         assertTrue(text, " Stopped before the end. " in text)
         val segoe = "Moved 12 songs onto their album. Stopped before the end. 12 songs could not be done, like $fortyCharacters: Join it on Octo's d…"
-        assertShown(laidOut(text, undo = true), mapOf(SEGOE_UI to segoe))
+        val dejaVu = "Moved 12 songs onto their album. Stopped before the end. 12 songs could not be done, like A Song Title Of Forty Characters Lo…"
+        assertShown(laidOut(text, undo = true), mapOf(SEGOE_UI to segoe, DEJAVU_SANS to dejaVu))
     }
 
     // Counts of a thousand and more take their comma, and the longer numbers
@@ -159,7 +162,8 @@ class NoticeFitTest {
     fun aRunOfAThousandSongsShowsWhatItCanInTwoLines() {
         val text = summary1130(joined = 1_234, failed = 1_000, title = fortyCharacters)
         assertTrue(text, text.startsWith("Moved 1,234 songs onto their album. 1,000 songs could not be done"))
-        assertShown(laidOut(text, undo = true), mapOf(SEGOE_UI to text))
+        val dejaVu = "Moved 1,234 songs onto their album. 1,000 songs could not be done, like $fortyCharacters: Join it on Oct…"
+        assertShown(laidOut(text, undo = true), mapOf(SEGOE_UI to text, DEJAVU_SANS to dejaVu))
     }
 
     // Red when the notice is cut at two lines again.
@@ -175,5 +179,6 @@ class NoticeFitTest {
 
     private companion object {
         const val SEGOE_UI = "Segoe UI"
+        const val DEJAVU_SANS = "DejaVu Sans"
     }
 }
