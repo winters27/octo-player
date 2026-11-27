@@ -27,7 +27,7 @@ class FlacShotsTest {
                 // An Octo server that lists library actions at version 2.
                 server.answer(
                     "getOpenSubsonicExtensions",
-                    """"openSubsonicExtensions":[{"name":"songLyrics","versions":[1]},{"name":"octoLibraryActions","versions":[1,2]}]""",
+                    """"openSubsonicExtensions":[{"name":"songLyrics","versions":[1]},{"name":"octoAcquisitions","versions":[1]},{"name":"octoLibraryActions","versions":[1,2]}]""",
                     type = "octo",
                 )
                 server.answer("getLibraryActions", """"libraryActions":{"enabled":true,"allowed":true,"dryRun":false,"actions":["remove","upgrade"],"keepDays":30,"parallel":3,"upgradeSource":"Soulseek"}""", type = "octo")

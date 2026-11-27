@@ -746,7 +746,7 @@ class AppState(
             if (connection.isOcto) {
                 UpgradeModel(
                     connection.client, scope, reload = { store.load() }, notify = { notice = it },
-                    asked = ::upgradeAsked, done = ::upgradeDone,
+                    asked = ::upgradeAsked, done = ::upgradeDone, health = health,
                 )
             } else {
                 null

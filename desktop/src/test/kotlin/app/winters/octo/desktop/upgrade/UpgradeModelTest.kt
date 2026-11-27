@@ -38,8 +38,13 @@ class UpgradeModelTest {
     private fun model(recheckMs: Long = 60_000, reloadGapMs: Long = 30_000) =
         UpgradeModel(server.client(), scope, reload = { reloads.incrementAndGet() }, notify = { notices += it }, pollMs = 30, recheckMs = recheckMs, reloadGapMs = reloadGapMs)
 
+    // An Octo server: it lists octoAcquisitions, and library actions at these versions.
     private fun versions(vararg versions: Int) =
-        server.answer("getOpenSubsonicExtensions", """"openSubsonicExtensions":[{"name":"octoLibraryActions","versions":[${versions.joinToString(",")}]}]""", type = "octo")
+        server.answer(
+            "getOpenSubsonicExtensions",
+            """"openSubsonicExtensions":[{"name":"octoAcquisitions","versions":[1]},{"name":"octoLibraryActions","versions":[${versions.joinToString(",")}]}]""",
+            type = "octo",
+        )
 
     private fun gate(actions: String = """["remove","upgrade"]""", dryRun: Boolean = false, source: String = "\"Soulseek\"") =
         server.answer(
@@ -110,28 +115,43 @@ class UpgradeModelTest {
         assertNull(model.source)
     }
 
+    // Red when a server that is not Octo is asked for its actions.
     @Test
-    fun anOlderServerNeverGetsAskedForItsActions() = runBlocking {
-        versions(1)
-        gate(actions = """["remove"]""")
+    fun aServerThatIsNotOctoIsNeverAskedForItsActions() = runBlocking {
+        server.answer("getOpenSubsonicExtensions", """"openSubsonicExtensions":[{"name":"songLyrics","versions":[1]}]""", type = "octo")
+        gate()
         val model = model()
         model.start()
         until("the extensions were read") { calls("getOpenSubsonicExtensions") > 0 }
         delay(100)
         assertFalse(model.canUpgrade)
+        assertNull(model.actions)
         assertEquals(0, calls("getLibraryActions"))
+    }
+
+    // Red when the read still waits for library actions at version 2: an
+    // Octo server of an older version is read, and cannot look for FLACs.
+    @Test
+    fun anOctoServerOfAnOlderVersionIsReadAndCannotLookForFlacs() = runBlocking {
+        versions(1)
+        gate(actions = """["remove"]""")
+        val model = model()
+        model.start()
+        until("the actions were read") { model.actions != null }
+        assertFalse(model.canUpgrade)
+        assertEquals(1, calls("getLibraryActions"))
     }
 
     @Test
     fun aServerUpdatedWhileOpenGainsTheActionAtTheNextCheck() = runBlocking {
-        versions(1)
-        gate()
+        versions(1, 2)
+        gate(actions = """["remove"]""")
         upgrades()
         val model = model(recheckMs = 50)
         model.start()
-        until("the first check") { calls("getOpenSubsonicExtensions") > 0 }
+        until("the first read") { model.actions != null }
         assertFalse(model.canUpgrade)
-        versions(1, 2)
+        gate()
         until("the action is known") { model.canUpgrade }
     }
 

@@ -20,6 +20,12 @@ import kotlinx.coroutines.launch
 // How long after a change the library is read again, in milliseconds.
 internal val CatchUpReads = listOf(15_000L, 45_000L)
 
+// A run's words for the notice: the lines about albums that still show apart
+// (`after`) move into the notice's details, so the notice says what the run
+// did and the details say what is left to do by hand.
+internal fun noticeWords(full: String, after: String): Pair<String, String?> =
+    if (after.isNotEmpty() && full.endsWith(" $after")) full.removeSuffix(" $after") to after else full to null
+
 // Runs fix steps through the server they were planned on (`on`, or the
 // signed-in one); `line` words the notice from how it went. Undo runs the
 // steps that put it all back, on that same server, and only while it is
@@ -33,9 +39,9 @@ fun AppState.runFix(
 ) {
     val client = on ?: connection?.client
     val refused = health.run(label, steps, settle, client) { outcome ->
-        val words = line(outcome)
+        val (words, detail) = noticeWords(line(outcome), outcome.tally().afterWords())
         notice = words
-        noticeDetail = null
+        noticeDetail = detail
         val undo = outcome.undo
         noticeAction = if (undo.isEmpty() || client == null) null else NoticeAction(words, "Undo") {
             noticeAction = null

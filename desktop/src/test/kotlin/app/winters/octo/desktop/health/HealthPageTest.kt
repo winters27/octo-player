@@ -2,8 +2,16 @@ package app.winters.octo.desktop.health
 
 import app.winters.octo.desktop.FakeServer
 import app.winters.octo.desktop.library.SongColumn
+import app.winters.octo.health.CROSS_LIBRARY_LINE
+import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.FIX_OTHER_SERVER
 import app.winters.octo.health.FixOutcome
+import app.winters.octo.health.Refusal
+import app.winters.octo.health.SPLIT_BY_FOLDER
+import app.winters.octo.health.refusalFor
+import app.winters.octo.subsonic.ActionsRead
+import app.winters.octo.subsonic.AlbumRule
+import app.winters.octo.subsonic.SplitNote
 import app.winters.octo.health.FixStep
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.duplicateFix
@@ -15,6 +23,7 @@ import app.winters.octo.subsonic.SubsonicClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -165,7 +174,7 @@ class HealthPageTest {
 
     @Test
     fun aRehearsingServer_OrAUserWhoIsNotAnAdmin_OffersNoDelete() = runTest {
-        extensions("octoLibraryActions")
+        extensions("octoAcquisitions", "octoLibraryActions")
         server.answer("getLibraryActions", allowed.replace("\"dryRun\":false", "\"dryRun\":true"), type = "octo")
         val client = client()
         val model = HealthModel({ client }, this, Dispatchers.Unconfined)
@@ -191,7 +200,7 @@ class HealthPageTest {
 
     @Test
     fun fixingCopiesFillsTheKeptOneFirst_ThenRemovesTheOther_ByIdAndNeverByARating() = runTest {
-        extensions("octoLibraryActions")
+        extensions("octoAcquisitions", "octoLibraryActions")
         server.answer("getLibraryActions", allowed.replace("[\"remove\"]", "[\"remove\",\"retag\",\"undo\",\"restore\"]"), type = "octo")
         server.answerBy("libraryAction") { request ->
             val id = request.url.queryParameter("id")
@@ -228,7 +237,7 @@ class HealthPageTest {
 
     @Test
     fun aRehearsalChangesNothingAndSaysSo() = runTest {
-        extensions("octoLibraryActions")
+        extensions("octoAcquisitions", "octoLibraryActions")
         server.answer("getLibraryActions", allowed, type = "octo")
         server.answer("libraryAction", """"libraryAction":{"id":"mp3","action":"remove","state":"rehearsed","detail":"Dry run"}""", type = "octo")
         val client = client()
@@ -250,7 +259,7 @@ class HealthPageTest {
 
     @Test
     fun aSongGivenItsYearLeavesNoYear_ButNotTheOtherChecks() = runTest {
-        extensions("octoLibraryActions")
+        extensions("octoAcquisitions", "octoLibraryActions")
         server.answer("getLibraryActions", allowed.replace("[\"remove\"]", "[\"retag\",\"undo\"]"), type = "octo")
         server.answer("libraryAction", """"libraryAction":{"id":"b2","action":"retag","state":"applied","detail":"Changed the year."}""", type = "octo")
         val client = client()
@@ -273,7 +282,7 @@ class HealthPageTest {
 
     @Test
     fun theTrashIsReadAndAPutBackSongLeavesIt() = runTest {
-        extensions("octoLibraryActions")
+        extensions("octoAcquisitions", "octoLibraryActions")
         server.answer("getLibraryActions", allowed.replace("[\"remove\"]", "[\"remove\",\"restore\"]"), type = "octo")
         server.answer("getLibraryTrash", """"libraryTrash":{"keepDays":30,"songs":[{"id":"gone","title":"Gone","artist":"Artist","album":"Album","goneAt":"2026-11-04T00:00:00Z"}]}""", type = "octo")
         server.answer("libraryAction", """"libraryAction":{"id":"gone","action":"restore","state":"applied","detail":"Put back in your library."}""", type = "octo")
@@ -300,7 +309,7 @@ class HealthPageTest {
 
     @Test
     fun aRunEndingAfterAnotherServerTookItsPlaceShowsNothing_AndItsUndoIsNotSent() = runTest {
-        extensions("octoLibraryActions")
+        extensions("octoAcquisitions", "octoLibraryActions")
         server.answer("getLibraryActions", allowed, type = "octo")
         val answer = CountDownLatch(1)
         server.answerBy("libraryAction") { request ->
@@ -337,7 +346,7 @@ class HealthPageTest {
 
     @Test
     fun aSecondFixWhileOneRunsSaysWhy() = runTest {
-        extensions("octoLibraryActions")
+        extensions("octoAcquisitions", "octoLibraryActions")
         server.answer("getLibraryActions", allowed, type = "octo")
         val answer = CountDownLatch(1)
         server.answerBy("libraryAction") { request ->
@@ -359,5 +368,175 @@ class HealthPageTest {
         advanceUntilIdle()
         awaitRun(model) { outcome }
         assertEquals(listOf("mp3"), server.calls.filter { it.url.encodedPath.endsWith("libraryAction") }.map { it.url.queryParameter("id") })
+    }
+
+    // R1a: the one read, who can fix it, joins that still show apart
+
+    private suspend fun awaitRead(model: HealthModel) {
+        repeat(300) { if (model.actionsRead == ActionsRead.NotRead) withContext(Dispatchers.IO) { Thread.sleep(10) } }
+    }
+
+    // Red when a server that is not Octo is asked for its actions, or its read waits.
+    @Test
+    fun aServerThatIsNotOctoIsNotOctoAtOnceAndNeverAsked() = runTest {
+        extensions("formPost")
+        val client = client()
+        val model = HealthModel({ client }, this, Dispatchers.Unconfined)
+        model.askServer()
+        advanceUntilIdle()
+        awaitRead(model)
+        assertEquals(ActionsRead.NotOcto, model.actionsRead)
+        assertEquals(ActionsRead.NotOcto, model.readSettled)
+        assertNull(model.actions)
+        assertTrue(server.calls.none { it.url.encodedPath.endsWith("getLibraryActions") })
+    }
+
+    // Red when an answer with no actions in it reads as "actions off".
+    @Test
+    fun anOctoServerWhoseAnswerHoldsNoActionsIsAFailedRead() = runTest {
+        extensions("octoAcquisitions")
+        server.answer("getLibraryActions", """"other":1""", type = "octo")
+        val client = client()
+        val model = HealthModel({ client }, this, Dispatchers.Unconfined)
+        model.askServer()
+        advanceUntilIdle()
+        awaitRead(model)
+        assertEquals(ActionsRead.Failed, model.actionsRead)
+        assertEquals(Refusal.Unknown, refusalFor(HealthCheck.Duplicates, model.actionsRead))
+    }
+
+    // Positive twin: an Octo server with library actions off is read as that, and the owner is told what to switch on.
+    @Test
+    fun anOctoServerWithLibraryActionsOffIsReadNotFailed() = runTest {
+        extensions("octoAcquisitions")
+        server.answer("getLibraryActions", allowed.replace("\"enabled\":true", "\"enabled\":false"), type = "octo")
+        val client = client()
+        val model = HealthModel({ client }, this, Dispatchers.Unconfined)
+        model.askServer()
+        advanceUntilIdle()
+        awaitRead(model)
+        assertEquals(false, model.actions?.enabled)
+        assertFalse(model.canDelete)
+        assertEquals(Refusal.AdminBlockers(off = true, actionOff = false, notAllowed = false, rehearsal = false), refusalFor(HealthCheck.Duplicates, model.actionsRead))
+    }
+
+    // Red when a failed refresh turns a good read into a refusal.
+    @Test
+    fun aFailedRefreshKeepsWhatWasRead() = runTest {
+        extensions("octoAcquisitions")
+        server.answer("getLibraryActions", allowed, type = "octo")
+        val client = client()
+        val model = HealthModel({ client }, this, Dispatchers.Unconfined)
+        model.askServer()
+        advanceUntilIdle()
+        awaitRead(model)
+        val first = model.actionsRead
+        assertTrue(first is ActionsRead.Read)
+        server.answer("getLibraryActions", """"other":1""", type = "octo")
+        model.readNow()
+        assertEquals(first, model.actionsRead)
+    }
+
+    // Red when the page waits for ever, or says the answer is in when it is not.
+    @Test
+    fun aReadThatDoesNotAnswerInTimeIsSettledAsNotRead() = runTest {
+        val release = CountDownLatch(1)
+        server.answerBy("getOpenSubsonicExtensions") {
+            release.await(5, TimeUnit.SECONDS)
+            server.ok(""""openSubsonicExtensions":[{"name":"octoAcquisitions","versions":[1]}]""", type = "octo")
+        }
+        server.answer("getLibraryActions", allowed, type = "octo")
+        val client = client()
+        val model = HealthModel({ client }, this, Dispatchers.Unconfined, actionsWaitMs = 50)
+        model.askServer()
+        assertNull(model.readSettled)
+        advanceTimeBy(60)
+        assertEquals(ActionsRead.NotRead, model.readSettled)
+        release.countDown()
+        advanceUntilIdle()
+        awaitRead(model)
+        assertTrue(model.readSettled is ActionsRead.Read)
+    }
+
+    @Test
+    fun aSignInWithNoUsernameOffersNothingAndIsToldToSignIn() = runTest {
+        extensions("octoAcquisitions")
+        server.answer("getLibraryActions", allowed.replace("\"keepDays\":30", "\"keepDays\":30,\"caller\":\"unnamed\""), type = "octo")
+        val client = client()
+        val model = HealthModel({ client }, this, Dispatchers.Unconfined)
+        model.askServer()
+        advanceUntilIdle()
+        awaitRead(model)
+        assertNull(model.actions)
+        assertFalse(model.canDelete)
+        assertEquals(Refusal.NoUsername, refusalFor(HealthCheck.Duplicates, model.actionsRead))
+    }
+
+    private val splitAnswer = """"libraryAction":{"id":"b2","action":"joinAlbum","state":"applied","detail":"Done.","merges":"%s"%s}"""
+
+    private suspend fun kotlinx.coroutines.test.TestScope.joined(merges: String, reason: String): HealthModel {
+        extensions("octoAcquisitions", "octoLibraryActions")
+        server.answer("getLibraryActions", allowed.replace("[\"remove\"]", "[\"joinAlbum\",\"retag\",\"undo\"]"), type = "octo")
+        server.answer("libraryAction", splitAnswer.format(merges, if (reason.isEmpty()) "" else ",\"mergeReason\":\"$reason\""), type = "octo")
+        val client = client()
+        val model = HealthModel({ client }, this, Dispatchers.Unconfined)
+        model.check(library)
+        model.askServer()
+        advanceUntilIdle()
+        awaitRead(model)
+        assertEquals(1, model.report!!.count(HealthCheck.SplitAlbums))
+        var outcome: FixOutcome? = null
+        model.run("Joining albums", listOf(FixStep.JoinAlbum("b2", "Two", "a1")), HealthCheck.SplitAlbums) { outcome = it }
+        advanceUntilIdle()
+        awaitRun(model) { outcome }
+        return model
+    }
+
+    // Red when a join the server says still shows apart leaves its check.
+    @Test
+    fun aJoinThatStillShowsApartIsNotSettledOutOfItsCheckButCanBeUndone() = runTest {
+        val model = joined("no", "folder")
+        assertEquals(1, model.report!!.count(HealthCheck.SplitAlbums))
+        assertTrue("b2" in model.changed)
+    }
+
+    // Positive twin: a join the server says merged leaves the check.
+    @Test
+    fun aJoinThatMergedIsSettledOutOfItsCheck() = runTest {
+        val model = joined("yes", "")
+        assertEquals(0, model.report!!.count(HealthCheck.SplitAlbums))
+        assertTrue("b2" in model.changed)
+    }
+
+    // The rows
+
+    private val sameYear = listOf(
+        song("s1", "One", album = "Same", albumId = "p", track = 1),
+        song("s2", "Two", album = "Same", albumId = "q", track = 2),
+    )
+
+    // Red when the folder line shows without the folder rule, or not with it.
+    @Test
+    fun aSplitAlbumUnderTheFolderRuleSaysItsPartsAreInDifferentFolders() {
+        val report = checkLibrary(sameYear, SubsonicHealth)
+        assertEquals(SPLIT_BY_FOLDER, healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder).details[0])
+        assertTrue(healthRows(report, HealthCheck.SplitAlbums).details[0]!!.startsWith("Something else in the tags differs"))
+        assertTrue(healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Tags).details[0]!!.startsWith("Something else in the tags differs"))
+    }
+
+    @Test
+    fun anAlbumTheServerHoldsInTwoLibrariesSaysSo() {
+        val report = checkLibrary(sameYear, SubsonicHealth)
+        val cross = CrossLibraryIndex(listOf(SplitNote(listOf("s2"), "crossLibrary")))
+        val album = report.splitAlbums.single()
+        assertTrue(album.isCrossLibrary(cross))
+        assertTrue(healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, cross).details[0]!!.endsWith(CROSS_LIBRARY_LINE))
+        // Positive twin: another album's note leaves it as it was.
+        val other = CrossLibraryIndex(listOf(SplitNote(listOf("zzz"), "crossLibrary")))
+        assertFalse(album.isCrossLibrary(other))
+        assertEquals(SPLIT_BY_FOLDER, healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, other).details[0])
+        // A row overlapping two notes takes none.
+        val two = CrossLibraryIndex(listOf(SplitNote(listOf("s1"), "crossLibrary"), SplitNote(listOf("s2"), "crossLibrary")))
+        assertFalse(album.isCrossLibrary(two))
     }
 }

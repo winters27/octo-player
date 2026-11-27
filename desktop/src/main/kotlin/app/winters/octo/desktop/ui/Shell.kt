@@ -700,7 +700,7 @@ private fun TitleBar(app: AppState, frame: Frame?, onClose: () -> Unit) {
 // pointer is on it, a passing notice stays.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun Notice(
+internal fun Notice(
     text: String,
     detail: String?,
     action: NoticeAction?,
@@ -724,12 +724,12 @@ private fun Notice(
         // A screen reader that follows live regions reads a new notice out.
         Column(Modifier.padding(start = Space.L, end = Space.S, top = Space.S, bottom = Space.S).semantics { liveRegion = LiveRegionMode.Polite }) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
-                Txt(text, OctoType.bodySmall, OctoColors.TextPrimary, Modifier.weight(1f, fill = false), maxLines = 2)
+                Txt(text, OctoType.bodySmall, OctoColors.TextPrimary, Modifier.weight(1f, fill = false), maxLines = Int.MAX_VALUE)
                 if (action != null) AccentAction(action.label, action.run)
                 if (detail != null) TextAction(if (open) "Hide details" else "Details", { open = !open })
                 IconAction(OctoIcons.Close, "Dismiss this notice", onClose, size = ControlHeight.S, iconSize = IconSize.Inline, tint = OctoColors.TextSecondary)
             }
-            if (open && detail != null) Txt(detail, OctoType.caption, OctoColors.TextMuted, maxLines = 4)
+            if (open && detail != null) Txt(detail, OctoType.caption, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
         }
     }
 }

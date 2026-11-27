@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.winters.octo.desktop.server.userMessage
+import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.FIX_OTHER_SERVER
 import app.winters.octo.health.FixOutcome
 import app.winters.octo.health.FixStep
@@ -16,12 +17,15 @@ import app.winters.octo.health.SubsonicHealth
 import app.winters.octo.health.checkLibrary
 import app.winters.octo.health.runFix
 import app.winters.octo.health.settledFor
+import app.winters.octo.subsonic.ActionsRead
 import app.winters.octo.subsonic.Album
 import app.winters.octo.subsonic.LibraryActions
 import app.winters.octo.subsonic.LibraryActionResult
 import app.winters.octo.subsonic.LibraryTrash
-import app.winters.octo.subsonic.OCTO_LIBRARY_ACTIONS
+import app.winters.octo.subsonic.Merge
 import app.winters.octo.subsonic.Song
+import app.winters.octo.subsonic.actionsOrNull
+import app.winters.octo.subsonic.readActionsOnOcto
 import app.winters.octo.subsonic.SongLookup
 import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
@@ -30,6 +34,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -44,6 +49,8 @@ class HealthModel(
     private val client: () -> SubsonicClient?,
     private val scope: CoroutineScope,
     private val work: CoroutineDispatcher = Dispatchers.Default,
+    // How long the page waits for the read of what this user may do, at most.
+    private val actionsWaitMs: Long = ACTIONS_WAIT_MS,
 ) {
     private var full by mutableStateOf<HealthReport<Song>?>(null)
     private var checkedSongs: List<Song>? = null
@@ -58,10 +65,26 @@ class HealthModel(
     // The check picked on the page; null shows the first one with findings.
     var picked by mutableStateOf<HealthCheck?>(null)
 
-    // Null until the server has said, and on a server without the
-    // extension.
-    var actions by mutableStateOf<LibraryActions?>(null)
+    // What is known of what the server lets this user do to its files: not an
+    // Octo server, not yet answered, failed, or read. The one read of the
+    // desktop: the upgrades model asks through this too.
+    var actionsRead by mutableStateOf<ActionsRead>(ActionsRead.NotRead)
         private set
+
+    // Whether the wait for the read has run out.
+    private var readWaited by mutableStateOf(false)
+
+    // The read as a page may say it: null while the wait for it goes on.
+    val readSettled: ActionsRead? get() = actionsRead.takeIf { it !is ActionsRead.NotRead || readWaited }
+
+    // What this user may do to the server's files; null until the server has
+    // said, on a server that is not Octo, and for a sign-in that names no
+    // user (which can fix nothing).
+    val actions: LibraryActions? get() = actionsRead.actionsOrNull?.takeIf { it.named }
+
+    // The albums the server found split across libraries, which no join can merge.
+    private val crossNow = derivedStateOf { CrossLibraryIndex(actions?.splitNotes.orEmpty()) }
+    val cross: CrossLibraryIndex get() = crossNow.value
 
     // The fix running now, or null.
     var running by mutableStateOf<FixProgress?>(null)
@@ -116,22 +139,27 @@ class HealthModel(
     // after another took its place is not shown.
     fun isCurrent(client: SubsonicClient): Boolean = client === client()
 
-    // Asks the server what this user may do to its files.
+    // Asks the server what this user may do to its files, and keeps the
+    // answer. The page waits for it, at most `actionsWaitMs`, before it says
+    // it could not tell.
     fun askServer() {
         val client = client() ?: return
-        scope.launch {
-            val now = try {
-                when (client.supportsIfKnown(OCTO_LIBRARY_ACTIONS)) {
-                    true -> client.libraryActions()
-                    false -> null
-                    // Out of reach: kept as it was.
-                    null -> actions
-                }
-            } catch (e: SubsonicException) {
-                actions
+        scope.launch { readNow() }
+        if (actionsRead is ActionsRead.NotRead && !readWaited) {
+            scope.launch {
+                delay(actionsWaitMs)
+                if (isCurrent(client) && actionsRead is ActionsRead.NotRead) readWaited = true
             }
-            if (isCurrent(client)) actions = now
         }
+    }
+
+    // The same, done when it returns: any server is read, a server that is
+    // not Octo answers NotOcto, and one that cannot be reached or answers
+    // wrongly keeps what an earlier read said.
+    suspend fun readNow() {
+        val client = client() ?: return
+        val now = client.readActionsOnOcto(actionsRead)
+        if (isCurrent(client)) actionsRead = now
     }
 
     // Runs fix steps one after another, `label` saying what for while it
@@ -171,9 +199,13 @@ class HealthModel(
                 trash = trash?.let { it.copy(songs = it.songs.filterNot { song -> song.id in restored }) }
             }
             val edited = outcome.done.filter { it is FixStep.Retag || it is FixStep.JoinAlbum || it is FixStep.AddCover }.mapTo(HashSet()) { it.id }
+            // A join the server says still shows its song apart is not
+            // settled out of its check: the album is still split.
+            val settles = outcome.done.filter { it is FixStep.Retag || it is FixStep.AddCover || (it is FixStep.JoinAlbum && outcome.merged(it)) }
+                .mapTo(HashSet()) { it.id }
             val undone = outcome.done.filterIsInstance<FixStep.Undo>().mapTo(HashSet()) { it.id }
             changed = changed + edited - undone
-            if (settle != null && edited.isNotEmpty()) settled = settled + (settle to (settled[settle].orEmpty() + edited))
+            if (settle != null && settles.isNotEmpty()) settled = settled + (settle to (settled[settle].orEmpty() + settles))
             running = null
             stopRun = null
             done(outcome)
@@ -224,7 +256,8 @@ class HealthModel(
         removed = emptySet()
         settled = emptyMap()
         picked = null
-        actions = null
+        actionsRead = ActionsRead.NotRead
+        readWaited = false
         running = null
         stopRun = null
         changed = emptySet()
@@ -233,6 +266,16 @@ class HealthModel(
 
     private suspend fun send(client: SubsonicClient, step: FixStep): LibraryActionResult =
         if (step.with.isEmpty()) client.libraryAction(step.id, step.action) else client.libraryAction(step.id, step.action, step.with)
+}
+
+// How long the page waits for the read of what the user may do, at most.
+const val ACTIONS_WAIT_MS = 5_000L
+
+// Whether a done join left its song shown with its album: the server said
+// so, or (an older server) did not say.
+private fun FixOutcome.merged(step: FixStep): Boolean {
+    val merge = joins[step]?.merge
+    return merge == null || merge == Merge.Yes
 }
 
 // How far a fix has got: `done` of `total` songs.

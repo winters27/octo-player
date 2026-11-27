@@ -57,16 +57,18 @@ import app.winters.octo.health.LOOK_UP_TAGS
 import app.winters.octo.health.RECENTLY_REMOVED
 import app.winters.octo.health.SubsonicHealth
 import app.winters.octo.health.UNDO_LAST_CHANGE
-import app.winters.octo.health.advice
+import app.winters.octo.health.checkWords
 import app.winters.octo.health.countLabel
 import app.winters.octo.health.countText
 import app.winters.octo.health.fillsFromAlbum
 import app.winters.octo.health.fixAllLabel
-import app.winters.octo.health.fixMeaning
-import app.winters.octo.health.meaning
 import app.winters.octo.health.overview
+import app.winters.octo.health.refusalFor
 import app.winters.octo.health.title
+import app.winters.octo.desktop.health.isCrossLibrary
+import app.winters.octo.subsonic.ActionsRead
 import app.winters.octo.subsonic.Song
+import app.winters.octo.subsonic.actionsOrNull
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 
@@ -90,7 +92,9 @@ fun LibraryHealthPage(app: AppState, visit: Visit) {
             LoadingLine("Checking your library")
         }
         val check = health.shown
-        val rows = remember(report, check) { healthRows(report, check) }
+        val rule = health.actions?.albumRuleKind
+        val cross = health.cross
+        val rows = remember(report, check, rule, cross) { healthRows(report, check, rule, cross) }
         SongTable(
             app,
             rows.songs,
@@ -183,10 +187,14 @@ internal fun fixesFor(app: AppState, health: HealthModel, report: HealthReport<S
             if (actions.canRemove) check.fixAllLabel(report.duplicates.size) to { askToFixDuplicates(app, report.duplicates) } else null,
             null,
         )
-        HealthCheck.SplitAlbums -> CheckFixes(
-            if (actions.canJoinAlbums) check.fixAllLabel(report.splitAlbums.size) to { askToJoinAlbums(app, report.splitAlbums) } else null,
-            null,
-        )
+        HealthCheck.SplitAlbums -> {
+            // An album the server holds in two libraries cannot be joined.
+            val joinable = report.splitAlbums.filterNot { it.isCrossLibrary(health.cross) }
+            CheckFixes(
+                if (actions.canJoinAlbums && joinable.isNotEmpty()) check.fixAllLabel(joinable.size) to { askToJoinAlbums(app, joinable) } else null,
+                null,
+            )
+        }
         HealthCheck.NoCover -> CheckFixes(if (actions.canAddCover) check.fixAllLabel(songs.size) to { askToAddCovers(app, songs) } else null, null)
         HealthCheck.NoLength -> {
             val upgrades = app.upgrades
@@ -207,12 +215,18 @@ internal fun fixesFor(app: AppState, health: HealthModel, report: HealthReport<S
 private fun About(app: AppState, health: HealthModel, report: HealthReport<Song>, check: HealthCheck, all: List<Song>) {
     val fixes = remember(report, check, health.actions, health.running == null, all) { fixesFor(app, health, report, check, all) }
     val fixable = fixes.all != null || fixes.lookUp != null
-    val words = listOfNotNull(
-        check.meaning(),
-        if (fixable) check.fixMeaning() else check.advice(),
-        if (fixable) "Right-click a song for the fixes for that song alone." else null,
-    ).joinToString(" ")
-    Txt(words, DesktopType.body, OctoColors.TextSecondary, Modifier.widthIn(max = PageSize.Reading).padding(bottom = Space.Xl), maxLines = 6)
+    // A connection that is not Octo is known at once; for one that is, the
+    // words wait for the read of what the user may do, at most its limit,
+    // and say they could not tell after it. Every song here is the signed-in
+    // server's, so the page never mixes.
+    val read = if (app.connection?.isOcto == true) health.readSettled else ActionsRead.NotOcto
+    if (read == null) return
+    val about = checkWords(check, refusalFor(check, read), read.actionsOrNull?.albumRuleKind, fixable)
+    val tip = if (fixable) "Right-click a song for the fixes for that song alone." else null
+    Column(Modifier.widthIn(max = PageSize.Reading).padding(bottom = Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
+        Txt(listOfNotNull(about.primary, tip).joinToString(" "), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
+        about.hand?.let { Txt(it, DesktopType.body, OctoColors.TextMuted, maxLines = Int.MAX_VALUE) }
+    }
 }
 
 // The page's own rows in a song's menu: the fixes for this song, and copy
@@ -224,7 +238,7 @@ private fun songRows(app: AppState, health: HealthModel, report: HealthReport<So
     val group = report.duplicates.firstOrNull { set -> set.copies.any { it.id == song.id } }
     val split = report.splitAlbums.firstOrNull { album -> album.parts.any { part -> part.songs.any { it.id == song.id } } }
     val copies = idle && actions?.canRemove == true && group != null && check == HealthCheck.Duplicates
-    val join = idle && actions?.canJoinAlbums == true && split != null && check == HealthCheck.SplitAlbums
+    val join = idle && actions?.canJoinAlbums == true && split != null && !split.isCrossLibrary(health.cross) && check == HealthCheck.SplitAlbums
     val lookUp = idle && actions?.canLookUp == true && actions.canEdit
     val cover = idle && actions?.canAddCover == true && check == HealthCheck.NoCover
     val undo = idle && actions?.canEdit == true && song.id in health.changed

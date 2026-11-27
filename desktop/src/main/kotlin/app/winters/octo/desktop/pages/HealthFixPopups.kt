@@ -29,6 +29,7 @@ import app.winters.octo.design.PopupPadding
 import app.winters.octo.design.Space
 import app.winters.octo.design.Txt
 import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.health.isCrossLibrary
 import app.winters.octo.desktop.runFix
 import app.winters.octo.health.AlbumJoin
 import app.winters.octo.health.DuplicateFix
@@ -47,6 +48,7 @@ import app.winters.octo.health.countText
 import app.winters.octo.health.duplicateFix
 import app.winters.octo.health.fixMeaning
 import app.winters.octo.health.goneText
+import app.winters.octo.health.joinRuleLine
 import app.winters.octo.health.replacedSpoken
 import app.winters.octo.health.replacedText
 import app.winters.octo.health.restoreStep
@@ -177,12 +179,16 @@ fun askToFixCopies(app: AppState, group: DuplicateGroup<Song>, keep: Song = grou
 // Albums split apart, joined: each one's smaller parts take the album tags
 // of its largest part.
 fun askToJoinAlbums(app: AppState, albums: List<SplitAlbum<Song>>) {
-    val joins: List<AlbumJoin<Song>> = albums.map(::albumJoin)
+    // An album the server holds in two libraries cannot be joined: left out.
+    val joins: List<AlbumJoin<Song>> = albums.filterNot { it.isCrossLibrary(app.health.cross) }.map(::albumJoin)
+    if (joins.isEmpty()) return
     val moving = joins.sumOf { it.moving.size }
+    val rule = joinRuleLine(app.health.actions?.albumRuleKind)
     app.popups.showCentred(WideForm) { close ->
         MenuTitle(if (joins.size == 1) "Join this album" else "Join ${countText(joins.size, "album", "albums")}")
         PopupPadding {
             Line(HealthCheck.SplitAlbums.fixMeaning(), muted = true, lines = 4)
+            rule?.let { Line(it, muted = true, lines = Int.MAX_VALUE) }
             joins.take(PREVIEW_LINES).forEach { join ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Txt(join.album.heading(), DesktopType.emphasis, maxLines = 3)

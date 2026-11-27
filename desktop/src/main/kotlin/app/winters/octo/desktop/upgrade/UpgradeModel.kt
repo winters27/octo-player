@@ -4,10 +4,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.winters.octo.desktop.health.HealthModel
 import app.winters.octo.desktop.server.userMessage
 import app.winters.octo.subsonic.LIBRARY_ACTION_UPGRADE
 import app.winters.octo.subsonic.LibraryActions
-import app.winters.octo.subsonic.OCTO_LIBRARY_ACTIONS
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
@@ -48,6 +48,10 @@ class UpgradeModel(
     private val done: ((String) -> Unit)? = null,
     private val pollMs: Long = UPGRADE_POLL_MS,
     private val recheckMs: Long = UPGRADE_RECHECK_MS,
+    // The one read of what this user may do, kept by the Library health
+    // model; the app passes its own, and this model asks through it at each
+    // recheck.
+    private val health: HealthModel = HealthModel({ client }, parent),
     reloadGapMs: Long = UPGRADE_RELOAD_GAP_MS,
     clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -55,11 +59,13 @@ class UpgradeModel(
     private val follower = UpgradeFollower(reloadGapMs, clock)
     private var watch: Job? = null
 
-    // What the server lets this user do, asked live: the extension list
-    // saved at sign-in would miss a server updated since. Null until it has
-    // said, and on a server without version 2.
-    var actions by mutableStateOf<LibraryActions?>(null)
-        private set
+    private var closed = false
+
+    // What the server lets this user do: the one read the Library health
+    // model keeps, asked live at each recheck (the extension list saved at
+    // sign-in would miss a server updated since). Null until it has said, on
+    // a server that is not Octo, and once this model is closed.
+    val actions: LibraryActions? get() = if (closed) null else health.actions
 
     // Each song being looked for, by id, as the server last said.
     var pending by mutableStateOf<Map<String, Upgrade>>(emptyMap())
@@ -87,16 +93,8 @@ class UpgradeModel(
     }
 
     private suspend fun check() {
-        actions = try {
-            when (client.supportsIfKnown(OCTO_LIBRARY_ACTIONS, 2)) {
-                true -> client.libraryActions()
-                false -> null
-                null -> actions
-            }
-        } catch (e: SubsonicException) {
-            // Kept as it was: a moment without the server changes nothing.
-            actions
-        }
+        // A moment without the server keeps what the last read said.
+        health.readNow()
     }
 
     private suspend fun adopt() {
@@ -169,6 +167,6 @@ class UpgradeModel(
         scope.cancel()
         follower.forget()
         pending = emptyMap()
-        actions = null
+        closed = true
     }
 }

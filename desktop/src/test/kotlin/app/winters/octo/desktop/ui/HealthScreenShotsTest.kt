@@ -156,7 +156,11 @@ class HealthScreenShotsTest {
         steps: (AppState, shot: (String?, Long) -> Unit, click: (Float, Float, Boolean) -> Unit) -> Unit,
     ) {
         FakeServer().use { server ->
-            val extensions = if (removable) """{"name":"octoLibraryActions","versions":[1,2,3]}""" else """{"name":"songLyrics","versions":[1]}"""
+            val extensions = if (removable) {
+                """{"name":"octoAcquisitions","versions":[1]},{"name":"octoLibraryActions","versions":[1,2,3]}"""
+            } else {
+                """{"name":"songLyrics","versions":[1]}"""
+            }
             server.answer("ping", type = "octo")
             server.answer("getOpenSubsonicExtensions", """"openSubsonicExtensions":[$extensions]""", type = "octo")
             server.answer(
