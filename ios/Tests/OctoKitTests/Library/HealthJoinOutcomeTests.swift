@@ -121,7 +121,7 @@ import Testing
         })
         #expect(outcome.summary() == "Gave 5 songs their album's tags. \(folderLine) "
             + "1 album still shows apart: your library server groups albums only by folder. Put each album's songs in one folder, then let the server rescan. "
-            + "1 album still shows apart: their songs carry different MusicBrainz release ids. "
+            + "1 album still shows apart: their songs do not all have the same MusicBrainz release id. "
             + "Give every song of each album the same release id with a tag editor, then let the server rescan. "
             + "If an album still shows apart after the server's next scan, put its songs in one folder, or give them one MusicBrainz release id with a tag editor.")
         let three = await runFix([join("a", like: "L1"), join("b", like: "L2"), join("c", like: "L3")], send: answer("applied", merges: .no, reason: .folder))

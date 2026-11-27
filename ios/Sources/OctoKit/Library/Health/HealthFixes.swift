@@ -532,10 +532,11 @@ public struct FixOutcome: Sendable {
         self.joinAnswers = joinAnswers
     }
 
-    /// Remembers how a join answered, when the answer said whether the song now shows with its album.
-    mutating func noteJoin(_ step: FixStep, _ answer: FileActionResult) {
+    /// Remembers how a join answered, when the answer said whether the song now shows with its
+    /// album; `wrote` when the join wrote the album's tags.
+    mutating func noteJoin(_ step: FixStep, _ answer: FileActionResult, wrote: Bool) {
         guard case .joinAlbum = step, let merges = answer.merges else { return }
-        joinAnswers.append(JoinAnswer(step: step, merges: merges, reason: answer.mergeReason))
+        joinAnswers.append(JoinAnswer(step: step, merges: merges, reason: answer.mergeReason, wrote: wrote))
     }
 
     public var removed: Set<String> {
@@ -571,8 +572,8 @@ public struct FixOutcome: Sendable {
         if undos > 0 { parts.append("undid the changes to \(countText(undos, "song", "songs"))") }
         let head: String
         if parts.isEmpty {
-            let matched = unchanged.contains { if case .joinAlbum = $0 { true } else { false } }
-                && joinAnswers.contains { $0.merges == .no }
+            // An unchanged join that answered its album still shows apart.
+            let matched = joinAnswers.contains { $0.merges == .no && unchanged.contains($0.step) }
             head = unchanged.isEmpty ? "Nothing was done." : (matched ? albumTagsMatchedLine : "Nothing needed changing.")
         } else {
             let joined = parts.joined(separator: ", ")
@@ -586,7 +587,7 @@ public struct FixOutcome: Sendable {
         case 1: " \(failed[0].0.title): \(failed[0].1)"
         default: " \(countText(failed.count, "song", "songs")) could not be done, like \(failed[0].0.title): \(failed[0].1)"
         }
-        return "\(head)\(after)\(stop)\(miss)"
+        return "\(head)\(stop)\(miss)\(after)"
     }
 }
 
@@ -612,13 +613,13 @@ public func runFix(_ steps: [FixStep], isolation: isolated (any Actor)? = #isola
             let words = answer.detail.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "the server said \(answer.state)"
             switch FileActionState(answer.state) {
             case .applied:
-                outcome.noteJoin(step, answer)
+                outcome.noteJoin(step, answer, wrote: true)
                 outcome.done.append(step)
                 if let detail = answer.detail, !detail.trimmingCharacters(in: .whitespaces).isEmpty { outcome.said[step] = detail }
             case .rehearsed:
                 outcome.rehearsed = true
             case .skipped:
-                outcome.noteJoin(step, answer)
+                outcome.noteJoin(step, answer, wrote: false)
                 let detail = answer.detail?.lowercased() ?? ""
                 // The server's own flag when it sends one; otherwise the words 1.13.0 looked for.
                 let nothing = answer.unchanged ?? nothingToDo.contains(where: detail.contains)

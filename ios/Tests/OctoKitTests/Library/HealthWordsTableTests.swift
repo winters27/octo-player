@@ -11,6 +11,7 @@ import Testing
         case bool(Bool)
         case number(Double)
         case string(String)
+        case array([Value])
         case object([String: Value])
 
         init(from decoder: Decoder) throws {
@@ -23,8 +24,22 @@ import Testing
                 self = .number(number)
             } else if let string = try? c.decode(String.self) {
                 self = .string(string)
+            } else if let array = try? c.decode([Value].self) {
+                self = .array(array)
             } else {
                 self = .object(try c.decode([String: Value].self))
+            }
+        }
+
+        /// The value as JSONSerialization writes it, so it can be decoded again as the wire type.
+        var plain: Any {
+            switch self {
+            case .null: NSNull()
+            case .bool(let value): value
+            case .number(let value): value
+            case .string(let value): value
+            case .array(let values): values.map(\.plain)
+            case .object(let values): values.mapValues(\.plain)
             }
         }
     }
@@ -83,6 +98,14 @@ import Testing
             case nil, .some(.null): return nil
             case .some(.number(let value)) where value == value.rounded(): return Int(value)
             default: throw problem("\(key) is not a whole number")
+            }
+        }
+
+        func array(_ key: String) throws -> [Value]? {
+            switch values[key] {
+            case nil, .some(.null): return nil
+            case .some(.array(let items)): return items
+            default: throw problem("\(key) is not an array")
             }
         }
 
@@ -178,6 +201,65 @@ import Testing
         case "ActionOffListener": return .actionOffListener
         default: throw input.problem("refusal \(name) is not one this app knows")
         }
+    }
+
+    /// A run row: whether it stopped, its join steps in order, and each step's answer, decoded as
+    /// the app decodes the server's.
+    private struct Run {
+        let stopped: Bool
+        let steps: [FixStep]
+        let answers: [String: FileActionResult]
+    }
+
+    private static func runOf(_ input: Inputs) throws -> Run {
+        try input.only(["stopped", "answers"])
+        let stopped = try input.required(input.bool("stopped"), "stopped")
+        let items = try input.required(input.array("answers"), "answers")
+        guard !items.isEmpty else { throw input.problem("answers is empty") }
+        var steps: [FixStep] = []
+        var answers: [String: FileActionResult] = [:]
+        for (index, item) in items.enumerated() {
+            guard case .object(let values) = item else { throw input.problem("answers[\(index)] is not an object") }
+            let answer = Inputs(id: "\(input.id) answers[\(index)]", values: values)
+            try answer.only(["id", "action", "title", "like", "state", "detail", "unchanged", "merges", "mergeReason"])
+            let id = try answer.required(answer.string("id"), "id")
+            guard try answer.string("action") == "joinAlbum" else { throw answer.problem("action is not joinAlbum") }
+            steps.append(.joinAlbum(id: id, title: try answer.required(answer.string("title"), "title"),
+                                    like: try answer.required(answer.string("like"), "like")))
+            let data = try JSONSerialization.data(withJSONObject: item.plain)
+            answers[id] = try JSONDecoder().decode(FileActionResult.self, from: data)
+        }
+        return Run(stopped: stopped, steps: steps, answers: answers)
+    }
+
+    /// The run cases every surface renders the same way.
+    private static let runCases: Set<String> = [
+        "run.all-unchanged-apart-folder", "run.all-unchanged-no-reason", "run.cross-library-skip-only", "run.cross-library-and-failure",
+        "run.two-reasons-one-album", "run.folder-and-applied-unknown", "run.unknown-only-from-written", "run.stopped-with-after-lines",
+        "run.old-server-no-merges", "run.future-reason", "run.future-reason-unchanged",
+    ]
+
+    // Fails when the app's rule for a run's head or after-lines drifts from the server's. A
+    // stopped case runs one more step after its answers, which the run's stop refuses.
+    @Test @MainActor func everyRunCaseReadsAsTheTableSaysIt() async throws {
+        var wrong: [String] = []
+        var seen = Set<String>()
+        for row in try Self.rows() where row.fn == "run" {
+            seen.insert(row.id)
+            let run = try Self.runOf(Inputs(id: row.id, values: row.input))
+            let extra = FixStep.joinAlbum(id: "after", title: "After", like: "l9")
+            var sent = 0
+            let outcome = await runFix(run.stopped ? run.steps + [extra] : run.steps, send: { step in
+                sent += 1
+                guard let answer = run.answers[step.id] else { throw TableProblem(description: "\(row.id): no answer for \(step.id)") }
+                return answer
+            }, stop: { run.stopped && sent == run.steps.count })
+            if outcome.stopped != run.stopped { wrong.append("\(row.id): stopped is \(outcome.stopped)") }
+            let text = outcome.summary()
+            if text != row.text { wrong.append("\(row.id): table says \(row.text.debugDescription), app says \(text.debugDescription)") }
+        }
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+        #expect(seen == Self.runCases)
     }
 
     /// The join reasons whose albums still show apart, as `after` rows name them.
@@ -278,6 +360,10 @@ import Testing
             if let reason, MergeReason(rawValue: reason) == nil { throw input.problem("reason \(reason) is not one this app knows") }
             guard merges == "no" && reason == "libraries" else { return Rendered() }
             return Rendered(texts: [crossLibraryJoinLine], groups: ["join.libraries"])
+        case "run":
+            // A whole run's summary, which needs the run itself: rendered by the run test below.
+            _ = try runOf(input)
+            return Rendered()
         default:
             throw input.problem("no renderer for fn \(row.fn)")
         }

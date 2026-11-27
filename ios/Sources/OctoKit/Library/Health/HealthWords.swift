@@ -365,11 +365,14 @@ public struct JoinAnswer: Hashable, Sendable {
     public var step: FixStep
     public var merges: JoinMerges
     public var reason: MergeReason?
+    /// Whether the join wrote the album's tags; false for one that changed nothing or was not done.
+    public var wrote: Bool
 
-    public init(step: FixStep, merges: JoinMerges, reason: MergeReason? = nil) {
+    public init(step: FixStep, merges: JoinMerges, reason: MergeReason? = nil, wrote: Bool = true) {
         self.step = step
         self.merges = merges
         self.reason = reason
+        self.wrote = wrote
     }
 
     /// The song the album is joined onto, which tells one album from another.
@@ -382,37 +385,40 @@ private func stillShows(_ albums: Int, _ rest: String) -> String {
     "\(albums == 1 ? "1 album still shows" : "\(albums) albums still show") apart: \(rest)"
 }
 
-/// What a run's joins left apart, one sentence per reason with how many albums, then one for
-/// albums the server could not predict. Empty when every album joined.
+/// What a run's joins left apart, one sentence per reason with how many albums answered it (an
+/// album whose songs gave two reasons counts under both), then one for albums the server could
+/// not predict: a join that wrote and could not tell, or a reason this app does not know. A "no"
+/// with no reason adds nothing. Empty when every album joined.
 public func afterLines(_ answers: [JoinAnswer]) -> String {
-    var leads: [String] = []
-    for answer in answers where !leads.contains(answer.lead) { leads.append(answer.lead) }
-    var apart: [MergeReason: Int] = [:]
+    var apart: [MergeReason: Set<String>] = [:]
     var unknown = false
-    for lead in leads {
-        let mine = answers.filter { $0.lead == lead }
-        if let no = mine.first(where: { $0.merges == .no }) {
-            switch no.reason {
-            case .some(.folder), .some(.folderOnly), .some(.releaseIds), .some(.libraries): apart[no.reason ?? .other, default: 0] += 1
-            default: unknown = true
+    for answer in answers {
+        switch answer.merges {
+        case .yes:
+            break
+        case .unknown:
+            if answer.wrote { unknown = true }
+        case .no:
+            switch answer.reason {
+            case .some(.other): unknown = true
+            case .some(let reason): apart[reason, default: []].insert(answer.lead)
+            case nil: break
             }
-        } else if mine.contains(where: { $0.merges == .unknown }) {
-            unknown = true
         }
     }
     var lines: [String] = []
-    if let n = apart[.folder] {
+    if let n = apart[.folder]?.count {
         lines.append(stillShows(n, "your library server groups albums by folder. "
             + "Put each album's songs in one folder, or give them one MusicBrainz release id with a tag editor, then let the server rescan."))
     }
-    if let n = apart[.folderOnly] {
+    if let n = apart[.folderOnly]?.count {
         lines.append(stillShows(n, "your library server groups albums only by folder. Put each album's songs in one folder, then let the server rescan."))
     }
-    if let n = apart[.releaseIds] {
-        lines.append(stillShows(n, "their songs carry different MusicBrainz release ids. "
+    if let n = apart[.releaseIds]?.count {
+        lines.append(stillShows(n, "their songs do not all have the same MusicBrainz release id. "
             + "Give every song of each album the same release id with a tag editor, then let the server rescan."))
     }
-    if let n = apart[.libraries] {
+    if let n = apart[.libraries]?.count {
         lines.append(stillShows(n, "their songs are in different libraries on your server, so they cannot become one album there."))
     }
     if unknown {
