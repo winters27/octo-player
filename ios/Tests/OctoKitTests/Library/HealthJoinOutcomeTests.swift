@@ -187,13 +187,13 @@ import Testing
         #expect(outcome.unchanged.isEmpty)
         #expect(outcome.failed.map(\.1) == [oldJoinLine])
         #expect(outcome.summary() == oldSummary(outcome.failed))
-        #expect(outcome.summary() == "Nothing was done. Song a: Not joined; join it on Octo's dashboard.")
+        #expect(outcome.summary() == "Nothing was done. Song a: Join it on Octo's dashboard.")
         let many = [join("a", like: "L"), join("b", like: "L"), join("c", like: "L")]
         let all = await runFix(many, send: answer("skipped", oldJoinLine))
         #expect(all.summary() == oldSummary(all.failed))
-        #expect(all.summary() == "Nothing was done. 3 songs could not be done, like Song a: Not joined; join it on Octo's dashboard.")
+        #expect(all.summary() == "Nothing was done. 3 songs could not be done, like Song a: Join it on Octo's dashboard.")
         // T61 (screenshot step P1): the longest shape, a 40-character title, is
-        // "Nothing was done. 3 songs could not be done, like <40 characters>: Not joined; join it on Octo's dashboard."
+        // "Nothing was done. 3 songs could not be done, like <40 characters>: Join it on Octo's dashboard."
         #expect(!["nothing to change", "already", "picture of its own", "has a picture"].contains { oldJoinLine.lowercased().contains($0) })
     }
 

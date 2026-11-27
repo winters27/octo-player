@@ -226,7 +226,7 @@ public let splitFolderLine = "The songs' tags agree, but your library server gro
 public let crossLibraryJoinLine = "Not joined: these songs are in different libraries on your server."
 
 /// What an older server answers to a join it would not have merged, which 1.13.0 apps show.
-public let oldJoinLine = "Not joined; join it on Octo's dashboard."
+public let oldJoinLine = "Join it on Octo's dashboard."
 
 /// The run's head when every join step changed nothing and some albums still show apart.
 public let albumTagsMatchedLine = "The album tags already matched."

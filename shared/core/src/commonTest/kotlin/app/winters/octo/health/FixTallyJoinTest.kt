@@ -124,8 +124,8 @@ class FixTallyJoinTest {
     @Test
     fun theOldAppLineIsAFailureWithItsWordsAndNoAfterLine() = runTest {
         assertEquals(
-            "Nothing was done. Song a: Not joined; join it on Octo's dashboard.",
-            summaryOf(listOf(join("a", "l"))) { skipped(it, "Not joined; join it on Octo's dashboard.") },
+            "Nothing was done. Song a: Join it on Octo's dashboard.",
+            summaryOf(listOf(join("a", "l"))) { skipped(it, "Join it on Octo's dashboard.") },
         )
     }
 

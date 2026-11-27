@@ -30,12 +30,12 @@ import java.util.Locale
 
 // The notice at its widest (`CardMax`, 640 dp) with an Undo beside its words.
 // Two things: the 1.13.0 apps' own composition of a run that ends with the
-// older server's line "Not joined; join it on Octo's dashboard." still fits
-// the two lines their notice had (T61), and a run's words and details now
-// show whole instead of cut.
+// server's old-app line "Join it on Octo's dashboard." still fits the two
+// lines their notice had (T61), and a run's words and details now show whole
+// instead of cut.
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class NoticeFitTest {
-    private val oldLine = "Not joined; join it on Octo's dashboard."
+    private val oldLine = "Join it on Octo's dashboard."
 
     // FixTally.summary() as 1.13.0 composed it (android-v1.13.0,
     // shared/core health/HealthFixes.kt), for a run of joins: `joined` moved,
@@ -86,7 +86,7 @@ class NoticeFitTest {
     // refused, a 40-character title, and an Undo beside the text.
     @Test
     fun theLongestOldComposedSummaryWithAnUndoFitsTwoLines() {
-        val title = "A Song Title Of Forty Characters Long!!"
+        val title = "A Song Title Of Forty Characters Long!!!"
         assertEquals(40, title.length)
         val text = summary1130(joined = 12, failed = 12, title = title)
         val laid = laidOut(text, undo = true)
