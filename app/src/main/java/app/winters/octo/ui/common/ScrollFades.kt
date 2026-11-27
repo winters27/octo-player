@@ -13,6 +13,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+// What a fade's mask draws where the block shows: only its alpha counts.
+private val Shown = Color.Black
+
 // How much of an edge's fade shows when `distance` of the content lies past
 // that edge: none at the edge itself, all of it once a whole fade's length is
 // hidden, easing in over the first stretch so it never pops.
@@ -30,7 +33,7 @@ fun Modifier.softScrollEdges(scroll: ScrollState, fade: Dp = 16.dp): Modifier = 
         val above = fadeShare(scroll.value.toFloat(), length)
         if (above > 0f) {
             drawRect(
-                Brush.verticalGradient(0f to Color.Black.copy(alpha = 1f - above), 1f to Color.Black, startY = 0f, endY = length),
+                Brush.verticalGradient(0f to Shown.copy(alpha = 1f - above), 1f to Shown, startY = 0f, endY = length),
                 size = Size(size.width, length),
                 blendMode = BlendMode.DstIn,
             )
@@ -38,7 +41,7 @@ fun Modifier.softScrollEdges(scroll: ScrollState, fade: Dp = 16.dp): Modifier = 
         val below = fadeShare((scroll.maxValue - scroll.value).toFloat(), length)
         if (below > 0f) {
             drawRect(
-                Brush.verticalGradient(0f to Color.Black, 1f to Color.Black.copy(alpha = 1f - below), startY = size.height - length, endY = size.height),
+                Brush.verticalGradient(0f to Shown, 1f to Shown.copy(alpha = 1f - below), startY = size.height - length, endY = size.height),
                 topLeft = Offset(0f, size.height - length),
                 size = Size(size.width, length),
                 blendMode = BlendMode.DstIn,

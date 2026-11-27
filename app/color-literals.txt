@@ -43,6 +43,7 @@ app/src/main/java/app/winters/octo/ui/common/NotInLibrary.kt | Color.Black | ove
 app/src/main/java/app/winters/octo/ui/common/NotInLibrary.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/ui/common/PageHeader.kt | Color.Black | mask
 app/src/main/java/app/winters/octo/ui/common/PageHeader.kt | Color.Black | mask
+app/src/main/java/app/winters/octo/ui/common/ScrollFades.kt | Color.Black | mask
 app/src/main/java/app/winters/octo/ui/common/StationCover.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/ui/family/FamilyQrViews.kt | Color.Black | scanner
 app/src/main/java/app/winters/octo/ui/family/FamilyQrViews.kt | Color.White | scanner
