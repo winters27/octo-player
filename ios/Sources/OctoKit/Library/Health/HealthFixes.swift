@@ -619,15 +619,17 @@ public func runFix(_ steps: [FixStep], isolation: isolated (any Actor)? = #isola
             case .rehearsed:
                 outcome.rehearsed = true
             case .skipped:
-                outcome.noteJoin(step, answer, wrote: false)
                 let detail = answer.detail?.lowercased() ?? ""
                 // The server's own flag when it sends one; otherwise the words 1.13.0 looked for.
                 let nothing = answer.unchanged ?? nothingToDo.contains(where: detail.contains)
                 if nothing {
+                    outcome.noteJoin(step, answer, wrote: false)
                     outcome.unchanged.append(step)
                 } else if answer.merges == .no && answer.mergeReason == .libraries {
                     // Said once, by the run's after-line, not again as a failure.
+                    outcome.noteJoin(step, answer, wrote: false)
                 } else {
+                    // A failure says its own words; what it answered about the album adds no after-line.
                     outcome.failed.append((step, words))
                 }
             default:
