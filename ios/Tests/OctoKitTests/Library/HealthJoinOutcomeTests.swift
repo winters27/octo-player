@@ -156,6 +156,18 @@ import Testing
             + "their songs are in different libraries on your server, so they cannot become one album there.")
     }
 
+    // Fails with the head read from any join's "no": a cross-library skip beside an unchanged join
+    // that merged is not an album whose tags already matched.
+    @Test @MainActor func aCrossLibrarySkipBesideAnUnchangedJoinNeededNothing() async {
+        let steps = [join("a", like: "L"), join("b", like: "M")]
+        let outcome = await runFix(steps, send: { step in
+            step.id == "a" ? answer("skipped", crossLibraryJoinLine, merges: .no, reason: .libraries)(step)
+                : answer("skipped", "Same.", unchanged: true, merges: .yes)(step)
+        })
+        #expect(outcome.summary() == "Nothing needed changing. 1 album still shows apart: "
+            + "their songs are in different libraries on your server, so they cannot become one album there.")
+    }
+
     @Test @MainActor func aJoinThePredictionCannotTellLeavesTheUnknownSentenceAfterTheHead() async {
         let outcome = await runFix([join("a", like: "L")], send: answer("applied", merges: .unknown))
         #expect(outcome.summary() == "Gave 1 song their album's tags. "

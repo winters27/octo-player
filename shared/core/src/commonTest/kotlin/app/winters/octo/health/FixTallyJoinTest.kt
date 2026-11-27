@@ -107,6 +107,16 @@ class FixTallyJoinTest {
         assertEquals("Nothing needed changing.", summaryOf(listOf(join("b", "l2"))) { skipped(it, "Same.", unchanged = true, merges = "unknown") })
     }
 
+    // Red when the head reads from any join's "no": a cross-library skip beside
+    // an unchanged join that merged is not an album whose tags already matched.
+    @Test
+    fun aCrossLibrarySkipBesideAnUnchangedJoinNeededNothing() = runTest {
+        val said = summaryOf(listOf(join("a", "l1"), join("b", "l2"))) {
+            if (it.id == "a") skipped(it, CROSS_LIBRARY_LINE, merges = "no", reason = "libraries") else skipped(it, "Same.", unchanged = true, merges = "yes")
+        }
+        assertEquals("Nothing needed changing. " + afterLine(MergeReason.Libraries, 1), said)
+    }
+
     // Red when an album whose songs answered two reasons is counted under one of them.
     @Test
     fun anAlbumWhoseSongsAnswerTwoReasonsIsCountedUnderBoth() = runTest {
