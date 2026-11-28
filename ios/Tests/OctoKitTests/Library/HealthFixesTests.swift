@@ -263,10 +263,11 @@ import Testing
             working: { said.append(puttingBackWords) },
             undo: { FixOutcome() },
             show: { said.append($0.summary()) },
-            syncAfter: { _ in copyStarted = true; _ = never }
+            syncAfter: { _ in copyStarted = true; said.append("copy"); _ = never }
         )
         #expect(said.first == "Putting back…")
-        #expect(said.count == 2)
+        #expect(said.count == 3)
+        #expect(said.last == "copy")
         #expect(copyStarted)
     }
 }
