@@ -70,6 +70,8 @@
 #                     bytes keep climbing after the first minutes. Needs
 #                     -Minutes of at least 40; exits 3 on a failure.
 #   -SelfTest         checks the script's reading of jcmd's answers and its gates
+#   -Only <group>     with -SelfTest, runs only that group of the checks in
+#                     soak-desktop-selftest.ps1
 #
 # Writes samples.csv (a row a sample), summary.txt (ending with a GATE line
 # when -Gate is given), the soak plan's events, and gc.log (the JVM's
@@ -111,7 +113,8 @@ param(
     [switch]$Keep,
     [switch]$Calibrate,
     [ValidateSet("", "full", "still", "tray", "minimized", "radio", "mini")][string]$Gate = "",
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [string]$Only = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -336,6 +339,34 @@ function Test-Gate([string]$Mode, $Samples) {
     if ($Mode -eq "mini") { Test-PlateauGate $Samples } else { Test-SlopeGate $Mode $Samples }
 }
 
+# ---- Cycles ----
+
+# The window's cycles from minute 2 on, by name with each one's period in
+# seconds (0 leaves it out). The cycles share one next time and one away
+# state.
+function New-CycleState([hashtable]$Periods, [double]$Start = 120) {
+    $cycles = [ordered]@{}
+    foreach ($name in "tray", "resize", "minimize") {
+        $period = [double]$Periods[$name]
+        if ($period -gt 0) { $cycles[$name] = [pscustomobject]@{ Name = $name; Step = $(if ($name -eq "resize") { $period } else { $period / 2 }) } }
+    }
+    [pscustomobject]@{ Cycles = $cycles; Next = $Start; Away = $false }
+}
+
+# The cycles due at second $Now, each with whether it was away before this
+# step.
+function Step-Cycles($State, [double]$Now) {
+    $due = @()
+    foreach ($cycle in $State.Cycles.Values) {
+        if ($Now -ge $State.Next) {
+            $due += [pscustomobject]@{ Name = $cycle.Name; Away = $State.Away }
+            $State.Away = -not $State.Away
+            $State.Next += $cycle.Step
+        }
+    }
+    $due
+}
+
 # ---- Self-test ----
 
 if ($SelfTest) {
@@ -378,6 +409,11 @@ if ($SelfTest) {
     $own = Get-Process -Id $PID
     $named = @($own.Threads | ForEach-Object { [OctoSoak.Win]::ThreadName($_.Id) } | Where-Object { $_ -ne $null })
     Check "reading thread names ($($named.Count) of $($own.Threads.Count) here)" ($named.Count -ge 0)
+    # The harness's own checks, in a file of their own; -Only <group> runs
+    # one group of them.
+    function Test-Group([string]$Name) { -not $Only -or $Only -eq $Name }
+    $checks = Join-Path $PSScriptRoot "soak-desktop-selftest.ps1"
+    if (Test-Path $checks) { . $checks }
     if (-not (Test-Path (Join-Path $Jdk "bin\jcmd.exe"))) { Check "jcmd at $Jdk" $false }
     if ($failed) { throw "$failed self-test checks failed" }
     Write-Host "All self-test checks passed."
@@ -465,10 +501,9 @@ try {
     $shown = $clock.Elapsed.TotalSeconds
     $minimizedLate = $false
     $trayed = $false
-    $away = $false
     $cycles = 0
     $gateFailed = $false
-    $nextCycle = 120
+    $cycleState = New-CycleState @{ tray = $CycleTray; resize = $CycleResize; minimize = $CycleMinimize } 120
     $shotsDue = @($Shots -split ',' | Where-Object { $_.Trim() } | ForEach-Object { [int]$_ } | Sort-Object)
     $csv = Join-Path $out "samples.csv"
     $samples = @()
@@ -495,29 +530,20 @@ try {
             [void]$process.CloseMainWindow()
             $trayed = $true
         }
-        # Half of each cycle away (in the tray, or minimized), half shown.
-        if ($CycleTray -gt 0 -and $clock.Elapsed.TotalSeconds -ge $nextCycle) {
+        # Half of each cycle away (in the tray, minimized or smaller), half
+        # shown.
+        foreach ($step in @(Step-Cycles $cycleState $clock.Elapsed.TotalSeconds)) {
             $process.Refresh()
-            if ($away) { [void](Start-Octo "") } else { [void]$process.CloseMainWindow() }
-            $away = -not $away
+            switch ($step.Name) {
+                "tray" { if ($step.Away) { [void](Start-Octo "") } else { [void]$process.CloseMainWindow() } }
+                "resize" {
+                    $w = if ($step.Away) { $Width } else { [int]($Width * 0.7) }
+                    $h = if ($step.Away) { $Height } else { [int]($Height * 0.7) }
+                    [void][OctoSoak.Win]::SetWindowPos($process.MainWindowHandle, [IntPtr]::Zero, 60, 60, $w, $h, 0x0014)
+                }
+                "minimize" { [void][OctoSoak.Win]::ShowWindow($process.MainWindowHandle, $(if ($step.Away) { 9 } else { 6 })) }
+            }
             $cycles++
-            $nextCycle += $CycleTray / 2
-        }
-        if ($CycleResize -gt 0 -and $clock.Elapsed.TotalSeconds -ge $nextCycle) {
-            $process.Refresh()
-            $w = if ($away) { $Width } else { [int]($Width * 0.7) }
-            $h = if ($away) { $Height } else { [int]($Height * 0.7) }
-            [void][OctoSoak.Win]::SetWindowPos($process.MainWindowHandle, [IntPtr]::Zero, 60, 60, $w, $h, 0x0014)
-            $away = -not $away
-            $cycles++
-            $nextCycle += $CycleResize
-        }
-        if ($CycleMinimize -gt 0 -and $clock.Elapsed.TotalSeconds -ge $nextCycle) {
-            $process.Refresh()
-            [void][OctoSoak.Win]::ShowWindow($process.MainWindowHandle, $(if ($away) { 9 } else { 6 }))
-            $away = -not $away
-            $cycles++
-            $nextCycle += $CycleMinimize / 2
         }
         while ($shotsDue.Count -gt 0 -and $clock.Elapsed.TotalSeconds - $shown -ge $shotsDue[0]) {
             $process.Refresh()
