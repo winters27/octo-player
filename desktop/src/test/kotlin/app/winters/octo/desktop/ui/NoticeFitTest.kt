@@ -266,7 +266,7 @@ class NoticeFitTest {
             fun toggle(label: String) = all { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true }.first()
             fun notice() = all { it.config.getOrNull(SemanticsProperties.LiveRegion) != null }.first()
             val closedGap = notice().boundsInRoot.right - dismiss().boundsInRoot.right
-            val closedWidth = toggle("Details").boundsInRoot.width
+            val closedWidth = toggle("Details").parent!!.boundsInRoot.width
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, toggle("Details").boundsInRoot.center)
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, toggle("Details").boundsInRoot.center)
             settle()
@@ -274,7 +274,7 @@ class NoticeFitTest {
             assertEquals("the details open", 1, shown.size)
             val openGap = notice().boundsInRoot.right - dismiss().boundsInRoot.right
             assertEquals("the cross keeps its distance from the right edge", closedGap, openGap, 1f)
-            assertEquals("the Details button keeps its width", closedWidth, toggle("Hide details").boundsInRoot.width, 1f)
+            assertEquals("the Details button keeps its width", closedWidth, toggle("Hide details").parent!!.boundsInRoot.width, 1f)
         } finally {
             scene.close()
         }
