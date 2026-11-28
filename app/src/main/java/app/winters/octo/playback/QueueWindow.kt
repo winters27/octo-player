@@ -19,12 +19,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
@@ -121,8 +127,14 @@ interface QueueMirror {
     // the player is on the next song, or null when the player can do it.
     fun edge(forward: Boolean): ListenableFuture<*>?
 
-    // An item still in the queue, by its entry id.
-    fun holds(key: String): Boolean
+    // An item still in the queue, by its entry id: in the window, in a list
+    // still being written, or in Room. Asked on the main thread; it may read
+    // Room, so it suspends.
+    suspend fun holds(key: String): Boolean
+
+    // Moves when the queue may have changed past the window: the generation
+    // in use changed, a list joined, or Room's queue rows were written.
+    val edits: Flow<Unit>
 
     // Whether the player's last move was the window stepping on because a
     // song ended at its edge, once: such a move is a song ending, not a skip.
@@ -1130,11 +1142,38 @@ class QueueWindow(
         if (now.repeatMode != innerRepeat()) now.repeatMode = innerRepeat()
     }
 
-    override fun holds(key: String): Boolean = queueId != 0L && (indexOf(entryOfKey(key) ?: return false) != null || queueRows.contains(entryOfKey(key)))
+    // An entry is queued while the window holds it; while a list of the
+    // queue is still being written, since its edits wait for the join and a
+    // row missing from Room proves nothing until then; or while its row is
+    // in Room above Remove played's floors. The generation and the window
+    // are read again once Room answers: a play may have replaced the queue,
+    // or the window taken the entry in, meanwhile.
+    override suspend fun holds(key: String): Boolean {
+        val entry = entryOfKey(key) ?: return false
+        val generation = queueId
+        if (generation == 0L) return false
+        if (indexOf(entry) != null) return true
+        if (places.isNotEmpty()) return true
+        val row = store.inTurn { dao.entry(generation, entry) }
+        if (queueId != generation) return false
+        if (indexOf(entry) != null) return true
+        val floors = floors
+        return row != null && row.qk >= floors.q && row.sk >= floors.s
+    }
 
-    // Entries the queue holds past the window, as last seen, for the sleep
-    // timer's "after this song": an entry a trim took out is still queued.
-    private val queueRows = HashSet<Long>()
+    // A new generation in use, a list joining, and every write to the
+    // queue's rows, lists and accounts, a burst told once. The generation
+    // and the building lists skip the value they start with; Room's first
+    // value comes once its observer is in place: it is the first ask, so no
+    // write made before watching started goes unasked. The asks of `holds`
+    // are reads and never move it.
+    override val edits: Flow<Unit> = merge(
+        store.inUse.drop(1).map { },
+        store.building.drop(1).map { },
+        store.db.invalidationTracker.createFlow("queue_entry", "queue_account", "queue_list", emitInitialState = true)
+            .map { }
+            .flowOn(Dispatchers.IO),
+    ).conflate()
 
     // ---- Room following the player ----
 
@@ -1362,7 +1401,6 @@ class QueueWindow(
     private fun dropFar(now: EditableQueue): Boolean {
         val far = upcoming(now).drop(sizes.ahead)
         if (far.isEmpty()) return false
-        far.forEach { i -> entryOfKey(now.getMediaItemAt(i).entryId)?.let(queueRows::add) }
         now.removeRuns(removalRuns(far))
         version++
         _atLogicalEnd.value = false
@@ -1467,7 +1505,6 @@ class QueueWindow(
         }
         val played = playedBefore(now)
         if (played.size <= sizes.trimAt) return
-        played.drop(sizes.behind).forEach { i -> entryOfKey(now.getMediaItemAt(i).entryId)?.let(queueRows::add) }
         now.removeRuns(removalRuns(played.drop(sizes.behind)))
         version++
         atLogicalStart = false

@@ -162,7 +162,7 @@ class OctoPlayer(
 
     override val currentKey: String? get() = currentMediaItem?.entryId
 
-    override fun hasEntry(key: String): Boolean = (0 until mediaItemCount).any { getMediaItemAt(it).entryId == key }
+    override suspend fun hasEntry(key: String): Boolean = (0 until mediaItemCount).any { getMediaItemAt(it).entryId == key }
 
     // The app's own queue upkeep waits while a blend is under way or being
     // set up, then runs once in one go.

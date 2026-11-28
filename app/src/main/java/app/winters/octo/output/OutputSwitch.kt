@@ -19,6 +19,8 @@ import app.winters.octo.playback.toIds
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 // The one player the media session holds: the phone's own player, or the
 // one standing in while music plays on another device. Swapping between
@@ -83,8 +85,12 @@ class OutputSwitch(private val local: OctoPlayer, private val mirror: () -> Queu
 
     // An entry is still queued unless an edit took it out or the queue was
     // replaced; a window that moved past it still holds it.
-    override fun hasEntry(key: String): Boolean =
+    override suspend fun hasEntry(key: String): Boolean =
         mirror()?.holds(key) ?: (0 until mediaItemCount).any { getMediaItemAt(it).entryId == key }
+
+    // The queue's edits past the player's items, from the window over Room;
+    // with no window, one first value and nothing more.
+    override val queueEdits: Flow<Unit> get() = mirror()?.edits ?: flowOf(Unit)
 
     override fun addNext(items: List<MediaItem>) {
         val placed = stamp(items, set = false)

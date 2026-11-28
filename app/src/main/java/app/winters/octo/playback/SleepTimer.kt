@@ -7,9 +7,15 @@ import androidx.media3.common.Timeline
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,8 +32,14 @@ interface SleepTarget {
     // Whether a crossfade is under way, so a song change is the song ending.
     val isBlending: Boolean get() = false
 
-    // Whether a queue entry is still in the queue.
-    fun hasEntry(key: String): Boolean = true
+    // Whether a queue entry is still in the queue. It may read the queue's
+    // store, so it suspends; the timer asks on its own scope.
+    suspend fun hasEntry(key: String): Boolean = true
+
+    // Moves once as the timer starts watching, then whenever the queue may
+    // have changed where the player does not show it: an entry taken out
+    // past the player's items changes no timeline.
+    val queueEdits: Flow<Unit> get() = flowOf(Unit)
     fun pause()
     fun addListener(listener: Player.Listener)
     fun removeListener(listener: Player.Listener)
@@ -57,6 +69,11 @@ class SleepTimer internal constructor(
     private var ticker: Job? = null
     private var endsAt = 0L
 
+    // While a timer waits for one song: the asking, and the player's
+    // timeline changes it hears, the latest kept.
+    private var watch: Job? = null
+    private val timelineTicks = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
     // A timer waiting on songs follows them: it counts songs as they end,
     // is done once the player pauses at the end of the last one, and goes
     // when the song it waits for leaves the queue.
@@ -76,14 +93,14 @@ class SleepTimer internal constructor(
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            val now = _state.value
-            if (now is SleepState.AfterSong && target?.hasEntry(now.key) == false) cancel()
+            timelineTicks.tryEmit(Unit)
         }
     }
 
     fun attach(player: SleepTarget) {
         target = player
         player.addListener(listener)
+        rewatch()
         apply(player)
     }
 
@@ -157,7 +174,26 @@ class SleepTimer internal constructor(
 
     private fun set(state: SleepState) {
         _state.value = state
+        rewatch()
         target?.let(::apply)
+    }
+
+    // While the timer waits for one song, that song is asked about on the
+    // queue's first value (the player's queue edits start with one), on
+    // every timeline change and on every queue edit, a burst asked once,
+    // and the timer goes when the queue no longer holds it. Any other state,
+    // or no player, ends the asking. The state is read again after the
+    // answer, which may come after the timer changed.
+    private fun rewatch() {
+        watch?.cancel()
+        watch = null
+        val after = _state.value as? SleepState.AfterSong ?: return
+        val on = target ?: return
+        watch = scope.launch {
+            merge(timelineTicks, on.queueEdits).conflate().collect {
+                if (_state.value == after && !on.hasEntry(after.key) && _state.value == after) this@SleepTimer.cancel()
+            }
+        }
     }
 
     private fun apply(player: SleepTarget) {

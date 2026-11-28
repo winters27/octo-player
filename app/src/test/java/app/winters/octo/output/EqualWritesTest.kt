@@ -9,6 +9,8 @@ import app.winters.octo.playback.PcmSong
 import app.winters.octo.playback.PlayerRig
 import app.winters.octo.playback.QueueMirror
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -51,7 +53,8 @@ class EqualWritesTest {
         override val atLogicalEnd: Boolean = false
         override val atLogicalStart: Boolean = false
         override fun edge(forward: Boolean): ListenableFuture<*>? = null
-        override fun holds(key: String): Boolean = true
+        override suspend fun holds(key: String): Boolean = true
+        override val edits: Flow<Unit> = flowOf(Unit)
         override fun takeAutoStep(): Boolean = false
     }
 
