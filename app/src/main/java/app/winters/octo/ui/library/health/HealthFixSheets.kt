@@ -40,8 +40,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.catalog.SourceTrackEntity
 import app.winters.octo.data.canPutBack
@@ -50,7 +52,9 @@ import app.winters.octo.design.GlassPopup
 import app.winters.octo.design.GlazeButton
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.design.OctoInk
 import app.winters.octo.design.OctoType
+import app.winters.octo.design.SheetFill
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.LOOK_UP_TAGS
 import app.winters.octo.health.copyName
@@ -67,6 +71,7 @@ import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.MoreBelow
 import app.winters.octo.ui.common.rememberLast
 import app.winters.octo.ui.common.rememberOpenedBeside
+import app.winters.octo.ui.common.noticeFade
 import app.winters.octo.ui.common.softScrollEdges
 
 // The pop-up over a Library health page that shows a fix before it runs,
@@ -299,10 +304,15 @@ internal fun SheetPage(title: String, buttons: @Composable () -> Unit, body: @Co
     Column(Modifier.width(SheetWidth).padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 18.dp)) {
         Text(title, style = OctoType.body, color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
         val reading = rememberScrollState()
+        // The words' edge fade is a line and a half of them, as in a long notice.
+        val density = LocalDensity.current
+        val words = OctoType.bodySmall
+        val fade = noticeFade(with(density) { (if (words.lineHeight.isSpecified) words.lineHeight else words.fontSize * 1.4f).toDp() })
         // Where the words run past the sheet, a "More below" pill says so at their foot.
         Box(Modifier.weight(1f, fill = false)) {
-            Column(Modifier.softScrollEdges(reading).verticalScroll(reading).padding(top = 4.dp), content = body)
-            MoreBelow(reading, Modifier.align(Alignment.BottomCenter))
+            Column(Modifier.softScrollEdges(reading, fade).verticalScroll(reading).padding(top = 4.dp), content = body)
+            // The sheet's own color fades in behind the pill, so it never sits on words mid line.
+            MoreBelow(reading, Modifier.align(Alignment.BottomCenter), veil = SheetFill, veilHeight = 56.dp, border = OctoInk.Quaternary, bottom = 6.dp)
         }
         // The buttons wrap under one another where large text leaves no room side by side.
         FlowRow(

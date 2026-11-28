@@ -117,6 +117,27 @@ class HealthLayoutTest {
         ui.compose.onNodeWithText("More below").assertExists()
     }
 
+    // Red when the pill sits on the words with no sheet-colored veil behind it again: it then
+    // rests 4 dp, not 6 dp, above the foot of the words, where the veil's fade ends.
+    @Test
+    fun theMoreBelowPillRestsSixAboveTheFootOfTheWordsLikeTheOtherSheets() {
+        ui.compose.setContent {
+            PageLocals {
+                Box(Modifier.width(360.dp).height(300.dp)) {
+                    SheetPage(title = "Join these", buttons = { SheetButtons("Join", onConfirm = {}, onCancel = {}) }) {
+                        repeat(40) { Text("A line of the sheet's words, number $it.") }
+                    }
+                }
+            }
+        }
+        val pill = ui.compose.onNodeWithText("More below", useUnmergedTree = false).fetchSemanticsNode().boundsInRoot
+        val join = ui.compose.onNodeWithText("Join", useUnmergedTree = false).fetchSemanticsNode().boundsInRoot
+        // The buttons start 16 dp under the words' foot (1 px a dp at mdpi), and the pill's own row
+        // keeps 6 dp under it.
+        val gap = join.top - 16f - pill.bottom
+        assertEquals("the pill is $gap above the foot of the words", 6f, gap, 1.5f)
+    }
+
     @Test
     fun aSheetWhoseWordsFitSaysNothingIsBelow() {
         ui.compose.setContent {
