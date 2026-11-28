@@ -314,9 +314,16 @@ import Testing
             let rule = try ruleOf(input)
             let cross = try input.bool("crossLibrary") ?? false
             let count = try input.int("n") ?? 2
-            var group = cross ? "hand.crossLibrary" : (rule.map { "hand.\(check.rawValue).\($0.rawValue)" } ?? "hand.\(check.rawValue)")
-            if count == 1 { group = "hand.one.\(check.rawValue)" }
+            var group = cross ? (count == 1 ? "hand.crossLibrary.one" : "hand.crossLibrary") : (rule.map { "hand.\(check.rawValue).\($0.rawValue)" } ?? "hand.\(check.rawValue)")
+            if count == 1 && !cross { group = "hand.one.\(check.rawValue)" }
             return Rendered(texts: [handLine(check, rule: rule, crossLibrary: cross, count: count)], groups: [group])
+        case "meaning":
+            try input.only(["check", "crossLibrary", "n"])
+            let check = try checkOf(input)
+            let cross = try input.bool("crossLibrary") ?? false
+            let count = try input.int("n") ?? 2
+            return Rendered(texts: [check.meaningFor(count: count, crossLibrary: cross)],
+                            groups: ["meaning.\(check.rawValue)\(cross ? ".crossLibrary" : "")\(count == 1 ? ".one" : "")"])
         case "after":
             // `n` distinct albums, each one join answering why it still shows apart.
             try input.only(["kind", "n"])
@@ -407,7 +414,8 @@ import Testing
         var needed: Set<String> = [
             "who.mixed", "who.AdminBlockers.items1", "who.AdminBlockers.items2", "who.AdminBlockers.items3",
             "who.AdminBlockers.delete", "who.AdminBlockers.betterQuality",
-            "who.banner.Duplicates", "who.banner.NoLength", "hand.crossLibrary",
+            "who.banner.Duplicates", "who.banner.NoLength", "hand.crossLibrary", "hand.crossLibrary.one",
+            "meaning.SplitAlbums.crossLibrary", "meaning.SplitAlbums.crossLibrary.one",
             "split", "sheet.folder", "sheet.folderOnly", "sheet.tags", "sheet.unknown",
             "head.moved.1", "head.moved.many", "head.gave.1", "head.gave.many", "head.matched",
             "old", "join.libraries", "after.unknown",

@@ -50,7 +50,12 @@ extension HealthCheck {
 
     /// `meaning` for `count` findings: one album or song is "this", not "these". Copies and album
     /// artists keep their one sentence.
-    public func meaningFor(count: Int) -> String {
+    public func meaningFor(count: Int, crossLibrary: Bool = false) -> String {
+        if self == .splitAlbums && crossLibrary {
+            return count == 1
+                ? "This album shows up as more than one album, because its songs are in different libraries on your server."
+                : "Each of these albums shows up as more than one album, because its songs are in different libraries on your server."
+        }
         guard count == 1 else { return meaning }
         return switch self {
         case .splitAlbums: "This album shows up as more than one album, because its songs' tags do not agree."
@@ -296,7 +301,7 @@ extension HealthCheck {
     /// libraries, which no folder or release id can help.
     /// `count`: how many findings the check has; one song is "it", not "one".
     public func handAdvice(rule: AlbumRule?, crossLibrary: Bool = false, count: Int = 2) -> String {
-        if self == .splitAlbums && crossLibrary { return "Move the album's songs into one library on your server, then let it rescan." }
+        if self == .splitAlbums && crossLibrary { return "Move \(count == 1 ? "the" : "each") album's songs into one library on your server, then let it rescan." }
         if self == .noLength && count == 1 { return "Play it to check. If it will not play, replace the file." }
         guard self == .splitAlbums, let rule else { return advice }
         switch rule {
@@ -407,9 +412,9 @@ public func checkWords(check: HealthCheck, refusal: HealthRefusal?, rule: AlbumR
                        banner: Bool = false, count: Int = 2, crossLibrary: Bool = false) -> CheckWords {
     if let refusal {
         let said = whoLine(check, refusal, mixed: mixed, banner: banner, count: count).map { " \($0)" } ?? ""
-        return CheckWords(primary: "\(check.meaningFor(count: count))\(said)", hand: handLine(check, rule: rule, crossLibrary: crossLibrary, count: count))
+        return CheckWords(primary: "\(check.meaningFor(count: count, crossLibrary: crossLibrary))\(said)", hand: handLine(check, rule: rule, crossLibrary: crossLibrary, count: count))
     }
-    return CheckWords(primary: "\(check.meaningFor(count: count)) \(fixable ? check.fixMeaning : check.handAdvice(rule: rule, crossLibrary: crossLibrary, count: count))")
+    return CheckWords(primary: "\(check.meaningFor(count: count, crossLibrary: crossLibrary)) \(fixable ? check.fixMeaning : check.handAdvice(rule: rule, crossLibrary: crossLibrary, count: count))")
 }
 
 /// What the Join sheet says about the server's rule, when songs in other folders will keep showing apart.

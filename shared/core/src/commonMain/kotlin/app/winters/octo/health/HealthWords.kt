@@ -52,7 +52,10 @@ fun HealthCheck.meaning(): String = when (this) {
 
 // `meaning` for `count` findings: one album or song is "this", not "these".
 // Copies and album artists keep their one sentence.
-fun HealthCheck.meaning(count: Int): String = if (count != 1) meaning() else when (this) {
+fun HealthCheck.meaning(count: Int, crossLibrary: Boolean = false): String = if (this == HealthCheck.SplitAlbums && crossLibrary) {
+    if (count == 1) "This album shows up as more than one album, because its songs are in different libraries on your server."
+    else "Each of these albums shows up as more than one album, because its songs are in different libraries on your server."
+} else if (count != 1) meaning() else when (this) {
     HealthCheck.SplitAlbums -> "This album shows up as more than one album, because its songs' tags do not agree."
     HealthCheck.NoLength -> "The server could not tell how long this song is, which usually means the file is damaged or cut short."
     HealthCheck.NoTrackNumber -> "This song is on an album but has no track number, so its album plays out of order."
@@ -312,7 +315,7 @@ private fun Refusal.AdminBlockers.bannerWords(check: HealthCheck, count: Int): S
 // folder or release id can help, so the advice is to move the songs into one library.
 // `count`: how many findings the check has; one song is "it", not "one".
 fun HealthCheck.handAdvice(rule: AlbumRule?, crossLibrary: Boolean = false, count: Int = 2): String = when {
-    this == HealthCheck.SplitAlbums && crossLibrary -> "Move the album's songs into one library on your server, then let it rescan."
+    this == HealthCheck.SplitAlbums && crossLibrary -> "Move ${if (count == 1) "the" else "each"} album's songs into one library on your server, then let it rescan."
     this == HealthCheck.NoLength && count == 1 -> "Play it to check. If it will not play, replace the file."
     this != HealthCheck.SplitAlbums || rule == null -> advice()
     rule == AlbumRule.Tags ->
@@ -342,11 +345,11 @@ fun checkWords(
     crossLibrary: Boolean = false,
 ): CheckWords =
     if (refusal == null) {
-        CheckWords("${check.meaning(count)} ${if (fixable) check.fixMeaning() else check.handAdvice(rule, crossLibrary, count)}", null)
+        CheckWords("${check.meaning(count, crossLibrary)} ${if (fixable) check.fixMeaning() else check.handAdvice(rule, crossLibrary, count)}", null)
     } else {
         val who = refusal.sentence(check, mixed, banner, count)
         val said = who?.let { " $it" }.orEmpty()
-        CheckWords("${check.meaning(count)}$said", check.handLine(rule, crossLibrary, count), who)
+        CheckWords("${check.meaning(count, crossLibrary)}$said", check.handLine(rule, crossLibrary, count), who)
     }
 
 // After a join: how many albums still show apart, and why, one line for each

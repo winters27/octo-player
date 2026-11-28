@@ -257,7 +257,7 @@ import Testing
         #expect(health.allCrossLibrary(serverIds: ids, notes: both))
         #expect(!health.allCrossLibrary(serverIds: ids, notes: [both[0]]))
         #expect(!health.allCrossLibrary(serverIds: ids, notes: []))
-        let move = "By hand: Move the album's songs into one library on your server, then let it rescan."
+        let move = "By hand: Move each album's songs into one library on your server, then let it rescan."
         #expect(checkWords(check: .splitAlbums, refusal: .ownerOnly, rule: .folder, fixable: false, mixed: false, crossLibrary: true).hand == move)
         #expect(checkWords(check: .splitAlbums, refusal: .ownerOnly, rule: .folder, fixable: false, mixed: false).hand == handLine(.splitAlbums, rule: .folder))
         let one = checkWords(check: .noLength, refusal: .ownerOnly, rule: nil, fixable: false, mixed: false, count: 1)
