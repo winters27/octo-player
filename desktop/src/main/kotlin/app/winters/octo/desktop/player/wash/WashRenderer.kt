@@ -23,6 +23,7 @@ import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.Paint
+import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
@@ -47,7 +48,9 @@ import kotlin.random.Random
 // is setting a few numbers. A frame's shader and filters hold the numbers
 // it was drawn with, so they are made for it and closed once it is drawn
 // (what was drawn keeps its own hold on them); the paint and the covers'
-// shaders are made once.
+// shaders are made once. A still frame drawn twice the same is kept (see
+// KeptWash) and drawn from what was kept until anything it depends on
+// changes, up to KeptAreaCeiling pixels; larger areas draw live.
 class WashRenderer(
     // Where each frame's speck of noise comes from.
     private val seeds: () -> Float = { Random.nextFloat() * 64f },
@@ -78,6 +81,14 @@ class WashRenderer(
 
     // The still frame kept now, if any.
     internal val keptFrame: KeptWash? get() = kept
+
+    // The last still draw's inputs: a second still draw with the same keeps
+    // the frame.
+    private var lastStill: StillKey? = null
+
+    // Inputs whose kept frame could not be made: drawn live, without trying
+    // again, until they change.
+    private var failedKey: StillKey? = null
 
     // The phone's platform blur radius turned into the spread Skia takes
     // (Android's blur treats a radius r as a spread of 0.57735 r + 0.5).
@@ -114,12 +125,58 @@ class WashRenderer(
     // Draws one frame over a width x height area. `zoom` scales the final
     // magnification, for the way in; `alpha` fades it in. `still` says
     // nothing moves and no cover is fading; `software` that the window
-    // draws without its graphics card.
+    // draws without its graphics card. A still frame drawn a second time
+    // with the same inputs is kept and drawn from then on from what was
+    // kept; any change of input lets the kept frame go and draws live.
     fun draw(canvas: Canvas, width: Float, height: Float, motion: WashMotion, fade: Float, zoom: Float, alpha: Float, still: Boolean = false, software: Boolean = false): Boolean {
         if (newCover == null || width <= 0f || height <= 0f) return false
+        val key = StillKey.of(oldCover, newCover, width, height, motion, fade, zoom, software)
+        kept?.let { frame ->
+            if (!frame.key.sameAs(key)) {
+                kept = null
+                closer(frame)
+            }
+        }
+        failedKey?.let { if (!it.sameAs(key)) failedKey = null }
+        val again = lastStill?.sameAs(key) == true
+        lastStill = if (still) key else null
+        if (keep && still && again && failedKey == null && keptArea(width, height)) {
+            val frame = kept ?: makeKept(key, width, height, motion, fade, zoom)
+            if (frame != null) {
+                frame.draw(canvas, width, height, paint, alpha)
+                WashCounters.drewKept()
+                return true
+            }
+        }
         drawLive(canvas, width, height, motion, fade, zoom, alpha, seeds())
         if (still) WashCounters.drewLive()
         return true
+    }
+
+    // Records the live frame once, at full strength with one speck of noise,
+    // and keeps it. Null when it could not be made: those inputs then draw
+    // live until they change.
+    private fun makeKept(key: StillKey, width: Float, height: Float, motion: WashMotion, fade: Float, zoom: Float): KeptWash? {
+        val made = try {
+            val recorder = PictureRecorder()
+            val picture = try {
+                drawLive(recorder.beginRecording(Rect.makeWH(width, height)), width, height, motion, fade, zoom, 1f, seeds())
+                recorder.finishRecordingAsPicture()
+            } finally {
+                recorder.close()
+            }
+            KeptWash.of(key, picture, width, height)
+        } catch (e: Exception) {
+            null
+        }
+        if (made == null) {
+            failedKey = key
+            return null
+        }
+        kept = made
+        keptMade++
+        WashCounters.madeKept()
+        return made
     }
 
     // One frame worked out as it is drawn, `seed` placing its speck of noise.
@@ -153,7 +210,13 @@ class WashRenderer(
         try {
             paint.imageFilter = washed
             paint.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
+            // The chain is worked out over the clip it is drawn in, so it is
+            // clipped to the area: the same pixels in any window or target,
+            // and the same as the kept frame, which is recorded over the area.
+            canvas.save()
+            canvas.clipRect(Rect.makeWH(width, height))
             canvas.saveLayer(Rect.makeWH(width, height), paint)
+            canvas.restore()
             canvas.restore()
         } finally {
             paint.imageFilter = null

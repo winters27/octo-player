@@ -105,6 +105,7 @@ import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.WindowSpot
 import app.winters.octo.desktop.ui.ImmersiveBackdrop
+import app.winters.octo.desktop.ui.LocalSoftwareDrawing
 import app.winters.octo.desktop.ui.PlayButton
 import app.winters.octo.desktop.ui.PlayScale
 import app.winters.octo.desktop.ui.PlayTarget
@@ -132,6 +133,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.withContext
+import org.jetbrains.skiko.GraphicsApi
 import java.awt.Dimension
 import java.awt.event.HierarchyEvent
 import java.awt.event.HierarchyListener
@@ -291,6 +293,15 @@ fun MiniPlayerWindow(
         WarmCrispIcons()
         val frame = remember { Frame(window, windowState) }
         density = LocalDensity.current.density
+        // Whether this window fell back to drawing without the graphics card.
+        var software by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            fun check() {
+                software = window.renderApi == GraphicsApi.SOFTWARE_FAST || window.renderApi == GraphicsApi.SOFTWARE_COMPAT
+            }
+            check()
+            window.onRenderApiChanged(::check)
+        }
         LaunchedEffect(Unit) {
             window.minimumSize = Dimension(MINI_MIN_WIDTH.toInt(), MINI_MIN_HEIGHT.toInt())
             window.maximumSize = Dimension(MINI_MAX_WIDTH.toInt(), MINI_MAX_HEIGHT.toInt())
@@ -318,7 +329,7 @@ fun MiniPlayerWindow(
         }
         OverArtWindow(app) {
             ProvideWindowLook(reduceMotion = reduceMotion, focus = keyboard) {
-                CompositionLocalProvider(LocalCovers provides app.connection?.client) {
+                CompositionLocalProvider(LocalCovers provides app.connection?.client, LocalSoftwareDrawing provides software) {
                     Box(Modifier.fillMaxSize()) {
                         MiniPlayerView(
                             app,
