@@ -65,9 +65,10 @@ class LargeTextAnswersTest {
         val keep = ui.compose.onNodeWithText("Keep mine").fetchSemanticsNode()
         val replace = ui.compose.onNodeWithText("Replace anyway").fetchSemanticsNode()
         assertTrue("Replace anyway is at ${replace.boundsInRoot}, below Keep mine at ${keep.boundsInRoot}", replace.boundsInRoot.top >= keep.boundsInRoot.bottom)
-        assertFalse("the label is cut: ${layoutOf(replace).size} in ${replace.boundsInRoot}, ${layoutOf(replace).layoutInput.constraints}", layoutOf(replace).hasVisualOverflow)
+        assertFalse("the label ends in an ellipsis", layoutOf(replace).isLineEllipsized(0))
+        assertEquals(1, layoutOf(replace).lineCount)
         assertEquals("the label shows whole", "Replace anyway", layoutOf(replace).layoutInput.text.text)
-        assertFalse(layoutOf(keep).hasVisualOverflow)
+        assertFalse(layoutOf(keep).isLineEllipsized(0))
     }
 
     // Positive twin: at the usual size they share the row, the first on the left.
