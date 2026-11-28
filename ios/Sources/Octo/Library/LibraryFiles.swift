@@ -17,6 +17,8 @@ final class LibraryFiles {
     private(set) var read: ActionsRead = .notRead
     /// The library's source for that server, while it offers anything.
     private(set) var source: String?
+    /// The library's source for the server in use now, known before the read of what it lets this user do answers.
+    var activeSource: String? { library.serverInUse }
     /// How far the run under way has got; nil while none is.
     private(set) var progress: (done: Int, total: Int)?
     /// What puts the last run back, until another run replaces it.

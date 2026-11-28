@@ -135,7 +135,7 @@ final class HealthModel {
         let found = copies
         let shown = await Task.detached(priority: .userInitiated) { phoneHealth(tracks, albums: albums, copies: found) }.value
         health = shown
-        serverIds = serverSongIds(shown.copies, sourceId: files?.source)
+        serverIds = serverSongIds(shown.copies, sourceId: files?.activeSource)
     }
 
     /// Another server in use: a plan or a look-up holds the last one's song ids, so it closes; a
@@ -145,7 +145,7 @@ final class HealthModel {
         startWaiting()
         lookups = Lookups(round: lookups.round + 1)
         if let sheet, !sheet.isRunningOrDone { self.sheet = nil }
-        if let health { serverIds = serverSongIds(health.copies, sourceId: files?.source) }
+        if let health { serverIds = serverSongIds(health.copies, sourceId: files?.activeSource) }
     }
 
     func open(_ next: HealthSheet) {

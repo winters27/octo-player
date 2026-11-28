@@ -200,4 +200,16 @@ import Testing
         #expect(!canRunAll(actions(["remove"]), [.restore(id: "a", title: "A")]))
         #expect(!canRunAll(nil, [.remove(id: "a", title: "A")]))
     }
+
+    /// Fails without the change: the waiting page never showed on a signed-in Octo server, since the
+    /// rows were told from an answer that had not come, so the by-hand advice came first.
+    @Test func aPendingReadWithServerRowsShowsThePendingPageAndOthersDoNot() {
+        #expect(checkPageStage(hasServer: true, read: .notRead, waited: false) == .pending)
+        // Answered, failed, or waited for as long as it may: the settled page.
+        #expect(checkPageStage(hasServer: true, read: .notOcto, waited: false) == .settled)
+        #expect(checkPageStage(hasServer: true, read: .failed, waited: false) == .settled)
+        #expect(checkPageStage(hasServer: true, read: .notRead, waited: true) == .settled)
+        // A library of this phone's own songs never waits for a server.
+        #expect(checkPageStage(hasServer: false, read: .notRead, waited: false) == .settled)
+    }
 }

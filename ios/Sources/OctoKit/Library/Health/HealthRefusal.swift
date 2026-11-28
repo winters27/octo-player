@@ -210,3 +210,18 @@ private func listenerRefusal(_ actions: FileActions) -> HealthRefusal? {
     case nil: return .unknown
     }
 }
+
+/// Which words a check's page says first.
+public enum CheckPageStage: Sendable, Equatable {
+    /// Only what the check means: the server's answer may still come, so the words do not change twice.
+    case pending
+    /// The page as the read left it: who can fix, the by-hand line, or that the read failed.
+    case settled
+}
+
+/// The stage of a check's page: pending only while songs of the signed-in server are on it and
+/// the read of what the user may do has not answered, nor been waited for as long as it may.
+/// `hasServer` comes from the server in use, which is known before that answer.
+public func checkPageStage(hasServer: Bool, read: ActionsRead, waited: Bool) -> CheckPageStage {
+    hasServer && settleRead(read, waited: waited) == nil ? .pending : .settled
+}
