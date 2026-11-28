@@ -556,8 +556,9 @@ class HealthPageTest {
         assertTrue(album.isCrossLibrary(cross))
         assertTrue(healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, cross).details[0]!!.endsWith(CROSS_LIBRARY_LINE))
         // Red when the folder reason comes back: an album kept apart by libraries is apart for that alone.
-        val plain = healthRows(report, HealthCheck.SplitAlbums).details[0]!!
-        assertEquals("$plain $CROSS_LIBRARY_LINE", healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, cross).details[0])
+        // And the false claim stays out: this album's tags agree, so only the note is left.
+        assertEquals(CROSS_LIBRARY_LINE, healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, cross).details[0])
+        assertFalse(healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, cross).details[0]!!.contains("Something else in the tags differs"))
         assertFalse(healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, cross).details[0]!!.contains(SPLIT_BY_FOLDER))
         // Positive twin: another album's note leaves it as it was.
         val other = CrossLibraryIndex(listOf(SplitNote(listOf("zzz"), "crossLibrary")))

@@ -119,6 +119,12 @@ fun <T> SplitAlbum<T>.summary(rule: AlbumRule? = null): String {
     return (reasons.map { it.words() } + why).joinToString(" ")
 }
 
+// The words for a split album kept apart by libraries: the reasons and the
+// differences that can be named, and nothing for "something else", which only
+// guesses there is a difference. An album whose tags agree has no words.
+fun <T> SplitAlbum<T>.crossLibrarySummary(): String =
+    (reasons.map { it.words() } + differences.filter { it.kind != AlbumDifference.Other }.map { it.words() }).joinToString(" ")
+
 // Why parts by different album artists were taken for one album.
 fun SplitReason.words(): String = when (basis) {
     SplitBasis.SharedArtist ->

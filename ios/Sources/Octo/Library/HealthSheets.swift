@@ -87,9 +87,14 @@ private struct HealthSheetView: View {
                 }
             } content: {
                 // What was done, then each reason an album still shows apart, each on its own.
-                ForEach(Array(outcome.summaryLines().enumerated()), id: \.offset) { _, line in
-                    SheetWords(line, live: true)
+                // Read once, as a whole, and not once per paragraph.
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(outcome.summaryLines().enumerated()), id: \.offset) { _, line in
+                        SheetWords(line)
+                    }
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.updatesFrequently)
             }
         }
     }

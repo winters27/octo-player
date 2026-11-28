@@ -7,6 +7,7 @@ import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.HealthReport
 import app.winters.octo.health.SplitAlbum
 import app.winters.octo.health.SubsonicHealth
+import app.winters.octo.health.crossLibrarySummary
 import app.winters.octo.health.heading
 import app.winters.octo.health.summary
 import app.winters.octo.subsonic.AlbumRule
@@ -61,8 +62,10 @@ fun healthRows(
         val numbers = ArrayList<String>()
         report.splitAlbums.forEach { album ->
             titles[songs.size] = album.heading()
-            // An album kept apart by libraries is apart for that alone: no folder reason in its words.
-            details[songs.size] = if (album.isCrossLibrary(cross)) "${album.summary()} $CROSS_LIBRARY_LINE" else album.summary(rule)
+            // An album kept apart by libraries is apart for that alone: no folder reason in its
+            // words, and none at all when its tags agree, only the note.
+            details[songs.size] =
+                if (album.isCrossLibrary(cross)) listOf(album.crossLibrarySummary(), CROSS_LIBRARY_LINE).filter(String::isNotEmpty).joinToString(" ") else album.summary(rule)
             album.parts.forEach { part ->
                 part.songs.forEach { song ->
                     songs += song

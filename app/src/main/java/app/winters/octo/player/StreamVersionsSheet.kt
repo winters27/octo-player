@@ -64,6 +64,7 @@ import app.winters.octo.subsonic.STREAM_VERSION_AUTO
 import app.winters.octo.subsonic.StreamVersion
 import app.winters.octo.subsonic.StreamVersionPlaying
 import app.winters.octo.ui.common.FormDivider
+import app.winters.octo.ui.common.MoreBelow
 import app.winters.octo.ui.common.FormError
 import app.winters.octo.ui.common.FormGroupCard
 import app.winters.octo.ui.common.FormNote
@@ -77,7 +78,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val RowShape = RoundedCornerShape(14.dp)
-private val PillShape = RoundedCornerShape(50)
 
 // How tall the soft edges of the list are.
 private val ListFade = 28.dp
@@ -333,28 +333,6 @@ private fun Modifier.softEdges(scroll: ScrollState): Modifier = this
             )
         }
     }
-
-// A "More below" pill at the list's foot while more of it is below; a tap
-// scrolls to its end. Gone once the end shows.
-@Composable
-private fun MoreBelow(scroll: ScrollState, modifier: Modifier) {
-    val scope = rememberCoroutineScope()
-    val motion = motionScale()
-    AnimatedVisibility(scroll.canScrollForward, modifier, enter = fadeIn(octoTween(motion, OctoDuration.Card)), exit = fadeOut(octoTween(motion, OctoDuration.Card))) {
-        Row(
-            Modifier
-                .padding(bottom = 4.dp)
-                .background(OctoColors.AccentSelected, PillShape)
-                .clickable(role = Role.Button, onClickLabel = StreamVersionWords.MORE_BELOW) { scope.launch { scroll.animateScrollTo(scroll.maxValue) } }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(StreamVersionWords.MORE_BELOW, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
-            Icon(painterResource(OctoIcons.Collapse), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(14.dp))
-        }
-    }
-}
 
 // A group's name, set as the form groups' titles are, with more room above
 // it than between two rows.

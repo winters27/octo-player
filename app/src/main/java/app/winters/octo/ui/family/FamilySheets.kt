@@ -10,6 +10,7 @@ import app.winters.octo.design.GlassInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.server.passwordDraftProblem
 import app.winters.octo.connection.SignInWords
+import app.winters.octo.ui.common.MoreBelow
 import app.winters.octo.ui.common.rememberStillDrawn
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.StateFlow
@@ -567,39 +568,19 @@ private fun ColumnScope.ScrollArea(target: BringIntoViewRequester, content: @Com
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
-        MoreBelow(scroll, target, Modifier.align(Alignment.BottomCenter))
-    }
-}
-
-@Composable
-private fun MoreBelow(scroll: ScrollState, target: BringIntoViewRequester, modifier: Modifier) {
-    val scope = rememberCoroutineScope()
-    val motion = motionScale()
-    AnimatedVisibility(scroll.canScrollForward, modifier, enter = fadeIn(octoTween(motion, OctoDuration.Card)), exit = fadeOut(octoTween(motion, OctoDuration.Card))) {
-        Box(
-            Modifier.fillMaxWidth().height(56.dp).background(Brush.verticalGradient(listOf(Color.Transparent, SheetFill))),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Row(
-                Modifier
-                    .padding(bottom = 6.dp)
-                    .background(OctoColors.AccentSelected, PillShape)
-                    .border(1.dp, Edge, PillShape)
-                    .clickable(role = Role.Button, onClickLabel = MORE_BELOW) {
-                        scope.launch {
-                            target.bringIntoView()
-                            if (scroll.canScrollForward) scroll.animateScrollTo(scroll.maxValue)
-                        }
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .testTag(SHEET_MORE_TAG),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(MORE_BELOW, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
-                Icon(painterResource(OctoIcons.Collapse), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(14.dp))
-            }
-        }
+        MoreBelow(
+            scroll,
+            Modifier.align(Alignment.BottomCenter),
+            veil = SheetFill,
+            veilHeight = 56.dp,
+            border = Edge,
+            bottom = 6.dp,
+            pill = Modifier.testTag(SHEET_MORE_TAG),
+            onTap = {
+                target.bringIntoView()
+                if (scroll.canScrollForward) scroll.animateScrollTo(scroll.maxValue)
+            },
+        )
     }
 }
 

@@ -280,8 +280,13 @@ import Testing
         }
         #expect(details([])[alpha] == folder)
         let crossed = details([alpha])
-        #expect(crossed[alpha] != folder)
-        #expect(!crossed[alpha].contains(folder))
+        #expect(crossed[alpha].isEmpty)
+        #expect(!crossed[alpha].contains("Something else in the tags differs"))
+        let named = SplitAlbum<LibraryTrack>(title: "A", artist: "B", parts: [], differences: [
+            AlbumDifferenceValues(kind: .other, values: []), AlbumDifferenceValues(kind: .year, values: ["1998", "1999"]),
+        ])
+        #expect(named.crossLibrarySummary == AlbumDifferenceValues(kind: .year, values: ["1998", "1999"]).words)
+        #expect(named.crossLibrarySummary != named.summary)
         #expect(crossed[beta] == folder)
     }
 

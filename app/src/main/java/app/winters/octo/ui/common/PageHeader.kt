@@ -24,14 +24,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import app.winters.octo.design.GlazedIconButton
@@ -120,6 +119,35 @@ fun PageHeader(
     }
 }
 
+// The title's style for `room` pixels: `base` when it fits, else sized in pixels through the
+// density and measured again (`widthOf`), a little smaller each time until it fits. Large
+// font scales map sp to pixels unevenly, so a size scaled in sp does not shrink the drawn
+// title by the same share.
+internal fun fittedTitle(base: TextStyle, room: Int, density: Density, widthOf: (TextStyle) -> Int): TextStyle {
+    val full = widthOf(base)
+    if (full <= room) return base
+    // A hair under the exact fit, so rounding never pushes the last letter past the edge.
+    var scale = titleScale(full, room) * 0.99f
+    var style = scaledTitle(base, scale, density)
+    var steps = 0
+    while (widthOf(style) > room && steps < TitleFitSteps) {
+        scale *= 0.98f
+        style = scaledTitle(base, scale, density)
+        steps++
+    }
+    return style
+}
+
+private const val TitleFitSteps = 10
+
+// `base` at `scale` of its size in pixels, back in sp through the same density.
+private fun scaledTitle(base: TextStyle, scale: Float, density: Density): TextStyle = with(density) {
+    base.copy(
+        fontSize = (base.fontSize.toPx() * scale).toDp().toSp(),
+        lineHeight = if (base.lineHeight.isSpecified) (base.lineHeight.toPx() * scale).toDp().toSp() else base.lineHeight,
+    )
+}
+
 // The room between the title and its count.
 private val CountGap = 10.dp
 
@@ -132,18 +160,8 @@ private fun TitleLine(title: String, onBack: (() -> Unit)?, count: String?, shor
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val room = constraints.maxWidth - if (onBack != null) with(density) { (HeaderButtonSize + Gap).roundToPx() } else 0
-        val style = remember(title, room, measurer) {
-            val full = measurer.measure(title, HeaderTitle, maxLines = 1, softWrap = false).size.width
-            // A hair under the exact fit, so rounding never pushes the last letter past the edge.
-            val scale = titleScale(full, room).let { if (it < 1f) it * 0.99f else it }
-            if (scale >= 1f) {
-                HeaderTitle
-            } else {
-                HeaderTitle.copy(
-                    fontSize = HeaderTitle.fontSize * scale,
-                    lineHeight = if (HeaderTitle.lineHeight.isSpecified) HeaderTitle.lineHeight * scale else HeaderTitle.lineHeight,
-                )
-            }
+        val style = remember(title, room, measurer, density) {
+            fittedTitle(HeaderTitle, room, density) { candidate -> measurer.measure(title, candidate, maxLines = 1, softWrap = false).size.width }
         }
         TitleLineLayout(title, style, onBack, count, shortCount, trailing)
     }
@@ -209,7 +227,7 @@ fun HeaderButton(
     Box(modifier, contentAlignment = Alignment.Center) {
         GlazedIconButton(
             backdrop = LocalHaze.current,
-            icon = ImageVector.vectorResource(icon),
+            icon = LocalIconVectors.current(icon),
             contentDescription = description,
             onClick = { if (enabled && !loading) onClick() },
             modifier = Modifier.alpha(if (enabled && !loading) 1f else OctoInk.DisabledAlpha),

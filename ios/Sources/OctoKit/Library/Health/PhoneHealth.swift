@@ -143,7 +143,8 @@ public struct PhoneHealth: @unchecked Sendable {
         case .splitAlbums:
             return report.splitAlbums.enumerated().flatMap { index, album -> [HealthLine] in
                 let onServer = album.parts.contains { part in part.songs.contains { serverIds[$0.id] != nil } }
-                return [.heading(title: album.heading, detail: album.summary(rule: onServer && !crossLibrary.contains(index) ? rule : nil))]
+                let detail = crossLibrary.contains(index) ? album.crossLibrarySummary : album.summary(rule: onServer ? rule : nil)
+                return [.heading(title: album.heading, detail: detail)]
                     + album.parts.flatMap { $0.songs.map { .song($0, note: nil) } }
             }
         default:

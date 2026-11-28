@@ -64,6 +64,7 @@ import app.winters.octo.health.tagName
 import app.winters.octo.health.title
 import app.winters.octo.health.words
 import app.winters.octo.ui.common.LocalHaze
+import app.winters.octo.ui.common.MoreBelow
 import app.winters.octo.ui.common.rememberLast
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.common.softScrollEdges
@@ -128,9 +129,18 @@ fun HealthSheetHost(vm: HealthViewModel) {
                             AccentButton("Close", onClick = vm::close)
                         }
                     },
-                ) { sheet.outcome.summaryLines().forEach { SheetWords(it, live = true) } }
+                ) { DoneWords(sheet.outcome.summaryLines()) }
             }
         }
+    }
+}
+
+// How a run went, each line a paragraph of its own, announced once and politely as a whole
+// rather than once per paragraph.
+@Composable
+internal fun DoneWords(lines: List<String>) {
+    Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        lines.forEach { SheetWords(it) }
     }
 }
 
@@ -289,7 +299,11 @@ internal fun SheetPage(title: String, buttons: @Composable () -> Unit, body: @Co
     Column(Modifier.width(SheetWidth).padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 18.dp)) {
         Text(title, style = OctoType.body, color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
         val reading = rememberScrollState()
-        Column(Modifier.weight(1f, fill = false).softScrollEdges(reading).verticalScroll(reading).padding(top = 4.dp), content = body)
+        // Where the words run past the sheet, a "More below" pill says so at their foot.
+        Box(Modifier.weight(1f, fill = false)) {
+            Column(Modifier.softScrollEdges(reading).verticalScroll(reading).padding(top = 4.dp), content = body)
+            MoreBelow(reading, Modifier.align(Alignment.BottomCenter))
+        }
         // The buttons wrap under one another where large text leaves no room side by side.
         FlowRow(
             Modifier.padding(top = 16.dp),

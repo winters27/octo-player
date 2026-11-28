@@ -369,7 +369,8 @@ private struct HeadingLine<Action: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.octoLabel).foregroundStyle(OctoColor.textPrimary).accessibilityAddTraits(.isHeader)
-                Text(detail).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+                // An album whose tags agree has no words, so no empty line and no gap under its title.
+                if !detail.isEmpty { Text(detail).font(.octoCaption).foregroundStyle(OctoColor.textMuted) }
                 if let note { Text(note).font(.octoCaption).foregroundStyle(OctoColor.textSecondary) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -232,6 +232,21 @@ class HealthRefusalTest {
         assertTrue(checkWords(HealthCheck.NoGenre, null, null, true).primary.startsWith(HealthCheck.NoGenre.meaning()))
     }
 
+    // Red when an album kept apart by libraries guesses "something else" again, or loses the
+    // differences that can be named.
+    @Test
+    fun anAlbumKeptApartByLibrariesNamesOnlyRealDifferences() {
+        fun album(vararg differences: AlbumDifferenceValues) =
+            SplitAlbum("Mezzanine", "Massive Attack", listOf(AlbumPart("a", listOf(1)), AlbumPart("b", listOf(2))), differences.toList())
+        val other = AlbumDifferenceValues(AlbumDifference.Other, emptyList())
+        val year = AlbumDifferenceValues(AlbumDifference.Year, listOf("1998", "1999"))
+        assertEquals("", album(other).crossLibrarySummary())
+        assertEquals("", album().crossLibrarySummary())
+        assertEquals(year.words(), album(other, year).crossLibrarySummary())
+        assertEquals(album(year).summary(), album(year).crossLibrarySummary())
+        assertTrue(album(other).summary().startsWith("Something else in the tags differs"))
+    }
+
     @Test
     fun aSplitAlbumWhoseOnlyDifferenceIsSomethingElseSaysItsPartsAreInDifferentFolders() {
         val album = SplitAlbum(

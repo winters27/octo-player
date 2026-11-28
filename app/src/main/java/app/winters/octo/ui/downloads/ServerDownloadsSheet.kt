@@ -101,6 +101,7 @@ import app.winters.octo.subsonic.FindSourceState
 import app.winters.octo.subsonic.FoundCandidate
 import app.winters.octo.subsonic.FoundSongs
 import app.winters.octo.ui.common.Artwork
+import app.winters.octo.ui.common.MoreBelow
 import app.winters.octo.ui.common.QuietButton
 import app.winters.octo.ui.family.MORE_BELOW
 import kotlinx.coroutines.launch
@@ -176,7 +177,7 @@ private fun ReplaceAnywaySheet(model: ServerDownloads, fallbackTitle: String?) {
                         }
                         Text(asked.words, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
                     }
-                    MoreBelow(scroll, Modifier.align(Alignment.BottomCenter))
+                    MoreBelow(scroll, Modifier.align(Alignment.BottomCenter), veil = SheetFill, border = Thread)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GlazeButton(KEEP_MINE, { model.keepMine(asked) }, size = ButtonSize.Medium, modifier = Modifier.weight(1f))
@@ -186,36 +187,6 @@ private fun ReplaceAnywaySheet(model: ServerDownloads, fallbackTitle: String?) {
         }
     }
 }
-
-// A soft fade at the bottom of words that scroll, with a "More below"
-// button that scrolls to their end; gone once the end shows.
-@Composable
-private fun MoreBelow(scroll: ScrollState, modifier: Modifier) {
-    val scope = rememberCoroutineScope()
-    val motion = motionScale()
-    AnimatedVisibility(scroll.canScrollForward, modifier, enter = fadeIn(octoTween(motion, OctoDuration.Card)), exit = fadeOut(octoTween(motion, OctoDuration.Card))) {
-        Box(
-            Modifier.fillMaxWidth().height(48.dp).background(Brush.verticalGradient(listOf(Color.Transparent, SheetFill))),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Row(
-                Modifier
-                    .padding(bottom = 4.dp)
-                    .background(OctoColors.AccentSelected, PillShape)
-                    .border(1.dp, Thread, PillShape)
-                    .clickable(role = Role.Button, onClickLabel = MORE_BELOW) { scope.launch { scroll.animateScrollTo(scroll.maxValue) } }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(MORE_BELOW, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
-                Icon(painterResource(OctoIcons.Collapse), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(14.dp))
-            }
-        }
-    }
-}
-
-private val PillShape = RoundedCornerShape(50)
 
 // ---------------------------------------------------------------------------
 // The list

@@ -12,6 +12,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -51,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.design.FloatingGlaze
@@ -125,6 +129,14 @@ private val ActionInset = 7.dp
 // its first and last lines outside the curve.
 internal fun noticeShape(wraps: Boolean): Shape = if (wraps) RoundedCornerShape(24.dp) else CircleShape
 
+// Whether a run's long notice puts its action under its words: at large text, where beside
+// them it would leave the words a word or two to a line.
+internal fun noticeStacksAction(wraps: Boolean, fontScale: Float): Boolean = wraps && fontScale >= 1.5f
+
+// How tall the soft edge of a scrolling notice is: a line and a half of its words, so the cut
+// reads as a cut at any text size, and never less than 16 dp.
+internal fun noticeFade(line: Dp): Dp = maxOf(16.dp, line * 1.5f)
+
 // The tallest a notice's glass may be: half of the space it sits in, so a
 // long outcome scrolls instead of running past the screen.
 internal fun noticeMaxHeight(host: Dp): Dp = host / 2
@@ -191,44 +203,36 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
                     },
                 ),
         ) {
-            Row(
-                Modifier
-                    .align(Alignment.Center)
-                    .padding(
-                        start = if (current.icon != null) 16.dp else 20.dp,
-                        end = if (current.action != null) 0.dp else 20.dp,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                current.icon?.let { icon ->
-                    Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(18.dp))
-                }
-                // A run's long outcome scrolls inside the glass, its edges fading, when it is
-                // taller than the glass may be; its Undo sits at the foot of the words.
+            val density = LocalDensity.current
+            val words = OctoType.bodySmall.copy(fontWeight = FontWeight.Medium)
+            val stacked = noticeStacksAction(current.wraps, density.fontScale)
+            val fade = noticeFade(with(density) { (if (words.lineHeight.isSpecified) words.lineHeight else words.fontSize * 1.4f).toDp() })
+            // A run's long outcome scrolls inside the glass, its edges fading, when it is
+            // taller than the glass may be.
+            val text: @Composable (Modifier) -> Unit = { place ->
                 Text(
                     current.text,
-                    style = OctoType.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    style = words,
                     color = OctoColors.TextPrimary,
                     maxLines = if (current.wraps) Int.MAX_VALUE else 2,
                     overflow = if (current.wraps) TextOverflow.Clip else TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .then(if (current.wraps) Modifier.softScrollEdges(reading, 12.dp).verticalScroll(reading) else Modifier)
+                    modifier = place
+                        .then(if (current.wraps) Modifier.softScrollEdges(reading, fade).verticalScroll(reading) else Modifier)
                         .padding(vertical = 12.dp),
                 )
-                val action = current.action
+            }
+            val action = current.action
+            // The action as a button: a capsule of the accent with the
+            // page's dark ink, which every accent keeps at AA, sitting
+            // in from the pill's end as far as from its top and bottom.
+            // The capsule and the space around it, up to the pill's
+            // round end, take the tap.
+            val button: @Composable (Modifier) -> Unit = { place ->
                 if (action != null) {
-                    // The action as a button: a capsule of the accent with the
-                    // page's dark ink, which every accent keeps at AA, sitting
-                    // in from the pill's end as far as from its top and bottom.
-                    // The capsule and the space around it, up to the pill's
-                    // round end, take the tap.
                     val press = remember { MutableInteractionSource() }
                     val pressed by press.collectIsPressedAsState()
                     Box(
-                        Modifier
-                            .then(if (current.wraps) Modifier.align(Alignment.Bottom) else Modifier)
+                        place
                             .clip(CircleShape)
                             .clickable(interactionSource = press, indication = null, role = Role.Button) {
                                 current.onAction?.invoke()
@@ -251,6 +255,37 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
                             )
                         }
                     }
+                }
+            }
+            if (stacked) {
+                // At large text the action goes under the words, at their end, so the words keep the
+                // glass's width.
+                Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(start = if (current.icon != null) 16.dp else 20.dp, end = if (action != null) 13.dp else 20.dp),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    text(Modifier.fillMaxWidth().weight(1f, fill = false))
+                    button(Modifier)
+                }
+            } else {
+                Row(
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(
+                            start = if (current.icon != null) 16.dp else 20.dp,
+                            end = if (action != null) 0.dp else 20.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    current.icon?.let { icon ->
+                        Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(18.dp))
+                    }
+                    text(Modifier.weight(1f, fill = false))
+                    // Beside the words, a long outcome's action sits at their foot.
+                    button(if (current.wraps) Modifier.align(Alignment.Bottom) else Modifier)
                 }
             }
         }

@@ -1,10 +1,15 @@
 package app.winters.octo.ui.library.health
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -56,6 +61,16 @@ class HealthLayoutTest {
         assertTrue("${button.center.y} against ${title.center.y} with a ${detail.length}-character line", abs(button.center.y - title.center.y) <= 1.5f)
     }
 
+    // Red when an album with no words still leaves a gap of an empty line between its title and
+    // the library note.
+    @Test
+    fun anAlbumWithNoWordsHasNoGapBetweenItsTitleAndTheNote() {
+        ui.compose.setContent { PageLocals { HeadingLine("Blue by Beta", "", CROSS_LIBRARY_LINE) {} } }
+        val title = ui.compose.onNodeWithText("Blue by Beta").fetchSemanticsNode().boundsInRoot
+        val note = ui.compose.onNodeWithText(CROSS_LIBRARY_LINE).fetchSemanticsNode().boundsInRoot
+        assertTrue("the note starts ${note.top - title.bottom} below the title", note.top - title.bottom <= 3f)
+    }
+
     // Red when the library note runs on inside the muted words again: it is a line of its own.
     @Test
     fun aCrossLibraryNoteIsALineOfItsOwnUnderTheWords() {
@@ -84,6 +99,43 @@ class HealthLayoutTest {
         val cancel = ui.compose.onNodeWithText("Cancel").fetchSemanticsNode().boundsInRoot
         assertTrue("Cancel is at ${cancel.top}, Join ends at ${join.bottom}", cancel.top >= join.bottom)
         assertTrue("Cancel is ${cancel.width} wide", cancel.width > 90f)
+    }
+
+    // Red when a sheet whose words run past it stops saying there is more below, or says it
+    // with nothing more to show.
+    @Test
+    fun aSheetWhoseWordsRunPastItSaysThereIsMoreBelow() {
+        ui.compose.setContent {
+            PageLocals {
+                Box(Modifier.width(360.dp).height(300.dp)) {
+                    SheetPage(title = "Join these", buttons = { SheetButtons("Join", onConfirm = {}, onCancel = {}) }) {
+                        repeat(40) { Text("A line of the sheet's words, number $it.") }
+                    }
+                }
+            }
+        }
+        ui.compose.onNodeWithText("More below").assertExists()
+    }
+
+    @Test
+    fun aSheetWhoseWordsFitSaysNothingIsBelow() {
+        ui.compose.setContent {
+            PageLocals {
+                Box(Modifier.width(360.dp).height(600.dp)) {
+                    SheetPage(title = "Join these", buttons = { SheetButtons("Join", onConfirm = {}, onCancel = {}) }) { Text("One short line.") }
+                }
+            }
+        }
+        ui.compose.onNodeWithText("More below").assertDoesNotExist()
+    }
+
+    // Red when each paragraph of a run's outcome is its own live region: a screen reader would
+    // announce them one by one instead of the outcome once.
+    @Test
+    fun aRunsOutcomeIsOneLiveRegion() {
+        ui.compose.setContent { PageLocals { DoneWords(listOf("Gave 3 songs their album's tags.", "1 album still shows apart.", "Another line.")) } }
+        ui.compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertCountEquals(1)
+        ui.compose.onNodeWithText("1 album still shows apart.").assertExists()
     }
 
     // Red when the page draws a spinner for what only needs the server's

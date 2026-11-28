@@ -5,6 +5,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
@@ -165,6 +168,54 @@ class RunNoticeFitTest {
         assertTrue("the words' box is $height dp tall", height <= 320f)
         val range = node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
         assertTrue("the words scroll", range != null && range.maxValue() > 0f)
+    }
+
+    // Red when the action keeps its own column at large text, or leaves the words' side at normal
+    // sizes: at twice the size Undo goes under the words, and at the usual size it stays beside.
+    @Test
+    fun aLongNoticesActionGoesUnderItsWordsAtLargeTextAndBesideThemOtherwise() {
+        assertTrue(noticeStacksAction(wraps = true, fontScale = 2f))
+        assertTrue(noticeStacksAction(wraps = true, fontScale = 1.5f))
+        assertFalse(noticeStacksAction(wraps = true, fontScale = 1.3f))
+        assertFalse(noticeStacksAction(wraps = false, fontScale = 2f))
+    }
+
+    private val longRun = (1..30).joinToString(" ") { "Song $it could not be done, it already has another album's tags." }
+
+    // The words' box and Undo's, in a long outcome's notice at `scale` of the text size.
+    private fun wordsAndUndo(scale: Float): Pair<androidx.compose.ui.geometry.Rect, androidx.compose.ui.geometry.Rect> {
+        val feedback = Feedback()
+        ui.compose.mainClock.autoAdvance = false
+        ui.compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = scale)) {
+                PageLocals(feedback) { FeedbackHost(feedback) }
+            }
+        }
+        feedback.show(longRun, action = "Undo", onAction = {}, wraps = true)
+        ui.compose.mainClock.advanceTimeBy(500)
+        val words = ui.compose.onNodeWithText(longRun, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val undo = ui.compose.onNodeWithText("Undo", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        return words to undo
+    }
+
+    @Test
+    fun atTwiceTheTextSizeUndoIsUnderTheWords() {
+        val (words, undo) = wordsAndUndo(2f)
+        assertTrue("Undo starts at ${undo.top}, the words end at ${words.bottom}", undo.top >= words.bottom - 1f)
+    }
+
+    @Test
+    fun atTheUsualTextSizeUndoIsBesideTheWords() {
+        val (words, undo) = wordsAndUndo(1f)
+        assertTrue("Undo starts at ${undo.left}, the words end at ${words.right}", undo.left >= words.right - 1f)
+    }
+
+    // Red when the fade is shorter than a line again, so a cut reads as an end.
+    @Test
+    fun aScrollingNoticesFadeIsAtLeastALineAndAHalf() {
+        assertEquals(49.5f, noticeFade(33.dp).value, 0.01f)
+        assertEquals(16f, noticeFade(5.dp).value, 0f)
+        assertEquals(16f, noticeFade(10.dp).value, 0f)
     }
 
     // Red when a fade shows at the edge itself or never reaches full strength.

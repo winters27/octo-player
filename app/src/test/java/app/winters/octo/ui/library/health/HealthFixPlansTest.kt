@@ -327,7 +327,9 @@ class HealthFixPlansTest {
         assertFalse(row.joinable)
         // The library note is drawn on a line of its own, never run on inside the folder words.
         // Red when the folder reason comes back: the album is apart for its libraries alone.
-        assertEquals(rig.split(null).detail, row.detail)
+        // Red when the false claim comes back: this album's tags agree, so it has no words.
+        assertEquals("", row.detail)
+        assertFalse(row.detail, row.detail.contains("Something else in the tags differs"))
         assertFalse(row.detail, row.detail.contains(SPLIT_BY_FOLDER))
         assertFalse(row.detail, row.detail.contains(CROSS_LIBRARY_LINE))
         // Positive twin: a note about other songs leaves the album joinable.

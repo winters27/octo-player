@@ -17,6 +17,7 @@ import app.winters.octo.health.DuplicateBasis
 import app.winters.octo.health.DuplicateGroup
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.SplitAlbum
+import app.winters.octo.health.crossLibrarySummary
 import app.winters.octo.health.heading
 import app.winters.octo.health.summary
 import app.winters.octo.subsonic.AlbumRule
@@ -379,8 +380,9 @@ class HealthLines internal constructor(
             cross.covers(db.read(SPLIT_SERVER_IDS_SQL, OWNER, gen, set.setId, source) { it.getString(0) })
         val joinable = !crossLibrary && source != null && db.readLong(SPLIT_JOINABLE_SQL, OWNER, gen, set.setId, source) == 1L
         // The library note is not in the words: the page draws it on a line of its own. An album
-        // kept apart by libraries is apart for that alone, so its words leave the folder reason out.
-        val words = album.summary(rule.takeUnless { crossLibrary })
+        // kept apart by libraries is apart for that alone, so its words leave the folder reason
+        // out, and say nothing at all when its tags agree.
+        val words = if (crossLibrary) album.crossLibrarySummary() else album.summary(rule)
         return HealthRow.Split(album.heading(), words, gen, set.setId, joinable, crossLibrary)
     }
 

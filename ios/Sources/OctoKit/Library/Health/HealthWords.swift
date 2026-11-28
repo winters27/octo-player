@@ -164,6 +164,13 @@ extension SplitAlbum {
         let lines = byFolder && onlyOther ? [splitFolderLine] : differences.map(\.words)
         return (reasons.map(\.words) + lines).joined(separator: " ")
     }
+
+    /// The words for a split album kept apart by libraries: the reasons and the differences that
+    /// can be named, and nothing for "something else", which only guesses there is a difference.
+    /// An album whose tags agree has no words.
+    public var crossLibrarySummary: String {
+        (reasons.map(\.words) + differences.filter { $0.kind != .other }.map(\.words)).joined(separator: " ")
+    }
 }
 
 extension SplitReason {

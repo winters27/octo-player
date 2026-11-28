@@ -688,7 +688,8 @@ internal fun HeadingLine(title: String, detail: String, note: String? = null, ac
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = OctoType.label, color = OctoColors.TextPrimary)
-            Text(detail, style = OctoType.caption, color = OctoColors.TextMuted)
+            // An album whose tags agree has no words, so no empty line and no gap under its title.
+            if (detail.isNotEmpty()) Text(detail, style = OctoType.caption, color = OctoColors.TextMuted)
             note?.let { Text(it, style = OctoType.caption, color = OctoColors.TextSecondary) }
         }
         Box(Modifier.alignByBaseline()) { action() }
