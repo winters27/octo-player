@@ -290,11 +290,9 @@ internal object OctoArt {
     private const val OCTO_ART_PX = 512
     @Volatile private var made: WashCover? = null
 
-    fun cover(tuning: WashTuning): WashCover {
+    fun cover(tuning: WashTuning, icon: () -> Image? = { OctopusArt.icon(OCTO_ART_PX, shape = null) }): WashCover {
         made?.takeIf { it.key == keyFor(tuning) }?.let { return it }
-        val image = runCatching {
-            OctopusArt.icon(OCTO_ART_PX, shape = null)
-        }.getOrNull()
+        val image = runCatching { icon() }.getOrNull()
         return WashCovers.prepared(keyFor(tuning), image, tuning).also { made = it }
     }
 

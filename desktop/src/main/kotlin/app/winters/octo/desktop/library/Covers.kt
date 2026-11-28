@@ -448,15 +448,16 @@ class SmoothCoverDecoder(private val source: ImageSource, private val options: O
     }
 }
 
-// `image` at `width` by `height`, closing it.
-private fun shrink(image: Image, width: Int, height: Int): Bitmap {
+// `image` at `width` by `height`, closing it. `step` draws each size from
+// the one before.
+internal fun shrink(image: Image, width: Int, height: Int, step: (Image, Int, Int, SamplingMode) -> Bitmap = ::draw): Bitmap {
     var current = image
     while (current.width >= width * 2 && current.height >= height * 2) {
-        val half = draw(current, (current.width + 1) / 2, (current.height + 1) / 2, FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE))
+        val half = step(current, (current.width + 1) / 2, (current.height + 1) / 2, FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE))
         current.close()
         current = Image.makeFromBitmap(half)
     }
-    val done = draw(current, width, height, CubicResampler(1f / 3, 1f / 3))
+    val done = step(current, width, height, CubicResampler(1f / 3, 1f / 3))
     current.close()
     done.setImmutable()
     return done

@@ -40,6 +40,13 @@ class PlayQueue(private val random: Random = Random.Default) {
 
     val songs: List<QueueEntry> get() = entries.toList()
 
+    // Every entry key held now or that an undo could bring back.
+    val heldKeys: Set<Long>
+        get() = HashSet<Long>().apply {
+            entries.forEach { add(it.key) }
+            undos.forEach { undo -> undo.before.entries.forEach { add(it.key) } }
+        }
+
     val size: Int get() = entries.size
 
     // Queue positions in the order they play.

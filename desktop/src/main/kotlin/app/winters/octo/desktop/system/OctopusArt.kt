@@ -57,6 +57,9 @@ object OctopusArt {
     private const val GlowAlpha = 0.45f
     private const val GlowRadius = 0.50f
 
+    // A plain raster surface of the size asked for.
+    private val Raster: (Int, Int) -> Surface = { width, height -> Surface.makeRasterN32Premul(width, height) }
+
     // Read once; drawn from one thread at a time.
     private val dom: SVGDOM by lazy {
         val bytes = OctopusArt::class.java.getResourceAsStream("/octo-octopus.svg")!!.use { it.readBytes() }
@@ -95,12 +98,13 @@ object OctopusArt {
     // sharp cubic filter, which keeps a small icon's thin arms crisp, and
     // the rounded outline is cut at the icon's own size. At small sizes the
     // outline's edges sit on whole pixels, so it stays crisp at 100% scaling.
-    fun icon(size: Int, shape: IconShape? = FlatShape): Image {
-        val surface = Surface.makeRasterN32Premul(size, size)
+    // Each surface it draws on comes from `surfaces`.
+    fun icon(size: Int, shape: IconShape? = FlatShape, surfaces: (Int, Int) -> Surface = Raster): Image {
+        val surface = surfaces(size, size)
         val canvas = surface.canvas
         canvas.clear(Color.TRANSPARENT)
         if (shape == null) {
-            art(size).use { canvas.drawImage(it, 0f, 0f) }
+            art(size, surfaces).use { canvas.drawImage(it, 0f, 0f) }
         } else {
             val margin = size * shape.margin
             val start = if (size <= SnapBelow) floor(margin + 0.5f) else margin
@@ -108,7 +112,7 @@ object OctopusArt {
             val radius = size * shape.radius
             canvas.save()
             canvas.clipRRect(RRect.makeXYWH(start, start, side, side, radius), true)
-            art(ceil(side).toInt()).use { canvas.drawImageRect(it, Rect.makeWH(it.width.toFloat(), it.height.toFloat()), Rect.makeXYWH(start, start, side, side), SamplingMode.LINEAR, null, true) }
+            art(ceil(side).toInt(), surfaces).use { canvas.drawImageRect(it, Rect.makeWH(it.width.toFloat(), it.height.toFloat()), Rect.makeXYWH(start, start, side, side), SamplingMode.LINEAR, null, true) }
             canvas.restore()
         }
         return surface.makeImageSnapshot()
@@ -117,18 +121,18 @@ object OctopusArt {
     // The square art `side` pixels across, drawn at a power of two times
     // that (at least four times, and at least ArtDrawnAt pixels) and halved
     // step by step, as the icon was always made from its large square.
-    private fun art(side: Int): Image {
+    private fun art(side: Int, surfaces: (Int, Int) -> Surface): Image {
         var steps = 2
         while (side shl steps < ArtDrawnAt && steps < MaxHalvings) steps++
         val drawn = side shl steps
-        var image = Surface.makeRasterN32Premul(drawn, drawn).run {
+        var image = surfaces(drawn, drawn).run {
             canvas.clear(Color.TRANSPARENT)
             drawSquare(canvas, drawn.toFloat())
             makeImageSnapshot()
         }
         repeat(steps) {
             val half = image.width / 2
-            val next = Surface.makeRasterN32Premul(half, half).run {
+            val next = surfaces(half, half).run {
                 canvas.drawImageRect(image, Rect.makeWH(image.width.toFloat(), image.height.toFloat()), Rect.makeWH(half.toFloat(), half.toFloat()), SamplingMode.CATMULL_ROM, null, true)
                 makeImageSnapshot()
             }

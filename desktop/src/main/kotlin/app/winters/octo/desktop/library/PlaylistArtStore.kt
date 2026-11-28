@@ -60,7 +60,11 @@ data class CoverOrder(
 // Designed playlist covers: their colours, from the lists' first covers,
 // and the pictures, drawn at the size shown. Both are kept in memory and,
 // once `folder` is set, on disk, so a list's cover is drawn once.
-class PlaylistArtStore(private val http: OkHttpClient) {
+class PlaylistArtStore(
+    private val http: OkHttpClient,
+    // The most the pictures kept in memory may take, in bytes.
+    private val memoryBytes: Long = MemoryBytes,
+) {
     // Where covers are kept between runs; none in tests.
     @Volatile var folder: File? = null
 
@@ -69,7 +73,7 @@ class PlaylistArtStore(private val http: OkHttpClient) {
         var bytes = 0L
 
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>): Boolean {
-            if (bytes <= MemoryBytes) return false
+            if (bytes <= memoryBytes) return false
             bytes -= eldest.value.width.toLong() * eldest.value.height * 4
             return true
         }
@@ -85,6 +89,9 @@ class PlaylistArtStore(private val http: OkHttpClient) {
     fun knownPalette(key: String): CoverPalette? = synchronized(palettes) { palettes[key] }
 
     fun known(key: String): ImageBitmap? = synchronized(pictures) { pictures[key] }
+
+    // The bytes the pictures kept in memory take now.
+    internal val keptBytes: Long get() = synchronized(pictures) { pictures.bytes }
 
     // The list's colours: kept, or worked out from its covers. With no
     // covers to be had (none, or the server did not answer) the list's own,
@@ -134,7 +141,7 @@ class PlaylistArtStore(private val http: OkHttpClient) {
         backgrounds.getOrPut(background.file) { decodePixels(CoverBackgrounds.bytes(background.file)) }
     }
 
-    private fun keep(key: String, image: ImageBitmap): ImageBitmap = synchronized(pictures) {
+    internal fun keep(key: String, image: ImageBitmap): ImageBitmap = synchronized(pictures) {
         if (pictures.put(key, image) == null) pictures.bytes += image.width.toLong() * image.height * 4
         image
     }

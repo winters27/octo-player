@@ -591,6 +591,11 @@ class EnginePlayer(
         engine.close()
     }
 
+    // The restart counts and reopen marks held now, by entry key.
+    internal fun heldRestarts(): Map<Long, Int> = synchronized(lock) { HashMap(restarts) }
+
+    internal fun heldReopened(): Set<Long> = synchronized(lock) { HashSet(reopened) }
+
     // ---- Keeping the engine's queue in step ----
 
     // The engine's queue from scratch: every entry in play order, starting
