@@ -54,6 +54,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -724,23 +726,33 @@ internal fun Notice(
         shape = RoundedCornerShape(Corner.Panel * 2),
     ) {
         // A screen reader that follows live regions reads a new notice out.
-        Column(Modifier.padding(start = Space.L, end = Space.S, top = Space.S, bottom = Space.S).semantics { liveRegion = LiveRegionMode.Polite }) {
+        Column(
+            Modifier
+                .padding(start = Space.L, end = Space.S, top = Space.S, bottom = Space.S)
+                .width(IntrinsicSize.Max)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
             // The controls sit on the middle of the first line's capitals, so over words that
-            // wrap they stay beside the first line instead of floating down the block.
+            // wrap they stay beside the first line instead of floating down the block. The row
+            // is as wide as the notice, with the details open or not, so they stay at its end.
             val caps = capsMiddle(OctoType.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.M)) {
-                Txt(text, OctoType.bodySmall, OctoColors.TextPrimary, Modifier.weight(1f, fill = false).alignBy(FirstBaseline), maxLines = Int.MAX_VALUE)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+                Txt(text, OctoType.bodySmall, OctoColors.TextPrimary, Modifier.weight(1f).alignBy(FirstBaseline), maxLines = Int.MAX_VALUE)
                 Row(
                     Modifier.alignBy { it.measuredHeight / 2 + caps },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Space.M),
                 ) {
                     if (action != null) AccentAction(action.label, action.run)
-                    if (detail != null) TextAction(if (open) "Hide details" else "Details", { open = !open })
+                    // The button keeps the width of its wider label, so the controls never shift.
+                    if (detail != null) Box {
+                        TextAction("Hide details", {}, Modifier.alpha(0f).focusProperties { canFocus = false }.clearAndSetSemantics { })
+                        TextAction(if (open) "Hide details" else "Details", { open = !open }, Modifier.matchParentSize())
+                    }
                     IconAction(OctoIcons.Close, "Dismiss this notice", onClose, size = ControlHeight.S, iconSize = IconSize.Inline, tint = OctoColors.TextSecondary)
                 }
             }
-            if (open && detail != null) Txt(detail, OctoType.caption, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+            if (open && detail != null) Txt(detail, OctoType.caption, OctoColors.TextMuted, Modifier.padding(top = Space.S), maxLines = Int.MAX_VALUE)
         }
     }
 }

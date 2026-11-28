@@ -204,6 +204,8 @@ class FixTallyJoinTest {
         assertEquals(listOf("Moved 1 song onto their album.") + lines, tally.summaryLines())
         assertEquals(tally.summaryLines().joinToString(" "), tally.summary())
         assertEquals(lines.joinToString(" "), tally.afterWords())
+        // Red when the details lose the one-line-per-reason list the notice sets on lines of their own.
+        assertEquals(lines, tally.afterList())
         // A run with nothing apart is its one line.
         assertEquals(listOf("Moved 1 song onto their album."), FixTally(joined = 1).summaryLines())
     }

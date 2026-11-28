@@ -41,7 +41,7 @@ fun AppState.runFix(
     val refused = health.run(label, steps, settle, client) { outcome ->
         val (words, detail) = noticeWords(line(outcome), outcome.tally().afterWords())
         notice = words
-        noticeDetail = detail
+        noticeDetail = detail?.let { outcome.tally().afterList().joinToString("\n") }
         val undo = outcome.undo
         noticeAction = if (undo.isEmpty() || client == null) null else NoticeAction(words, "Undo") {
             noticeAction = null

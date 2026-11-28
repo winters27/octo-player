@@ -243,8 +243,10 @@ private fun About(app: AppState, health: HealthModel, report: HealthReport<Song>
     val about = aboutWords(check, refusalFor(check, read), read.actionsOrNull?.albumRuleKind, fixable, report, health.cross)
     val tip = if (fixable) "Right-click a song for the fixes for that song alone." else null
     Column(Modifier.widthIn(max = PageSize.Reading).padding(bottom = Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
-        Txt(listOfNotNull(about.primary, tip).joinToString(" "), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
-        about.hand?.let { Txt(it, DesktopType.body, OctoColors.TextMuted, maxLines = Int.MAX_VALUE) }
+        val meaning = about.who?.let { about.primary.removeSuffix(" $it") } ?: about.primary
+        Txt(listOfNotNull(meaning, tip).joinToString(" "), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
+        about.who?.let { FormNote(it, NoteKind.Lock, inset = 0.dp) }
+        about.hand?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, Modifier.padding(top = Space.Xs), maxLines = Int.MAX_VALUE) }
     }
 }
 

@@ -325,8 +325,9 @@ fun HealthCheck.handLine(rule: AlbumRule?, crossLibrary: Boolean = false, count:
 
 // What a check's page says: the meaning, then either what the server's fixes
 // do, what to do by hand, or why it cannot be fixed here with the hand line
-// apart (`hand`, set only with a refusal).
-data class CheckWords(val primary: String, val hand: String?)
+// apart (`hand`, set only with a refusal). `who` is the refusal's own sentence, already the
+// end of `primary`, for a window that sets it apart from the meaning.
+data class CheckWords(val primary: String, val hand: String?, val who: String? = null)
 
 // `count`: how many findings the check has, so one reads "this song";
 // `crossLibrary`: every split album is kept apart by libraries.
@@ -343,8 +344,9 @@ fun checkWords(
     if (refusal == null) {
         CheckWords("${check.meaning(count)} ${if (fixable) check.fixMeaning() else check.handAdvice(rule, crossLibrary, count)}", null)
     } else {
-        val said = refusal.sentence(check, mixed, banner, count)?.let { " $it" }.orEmpty()
-        CheckWords("${check.meaning(count)}$said", check.handLine(rule, crossLibrary, count))
+        val who = refusal.sentence(check, mixed, banner, count)
+        val said = who?.let { " $it" }.orEmpty()
+        CheckWords("${check.meaning(count)}$said", check.handLine(rule, crossLibrary, count), who)
     }
 
 // After a join: how many albums still show apart, and why, one line for each

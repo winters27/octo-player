@@ -240,6 +240,46 @@ class NoticeFitTest {
         }
     }
 
+    // Red when opening Details widens the notice but leaves the controls where they were: the cross keeps
+    // its distance from the notice's right edge, and the Details button keeps its width, closed or open.
+    @Test
+    fun theControlsStayAtTheEndWhenDetailsOpen() {
+        val text = "Gave 4 songs their album's tags."
+        val detail = "These songs could not be done, so they are left as they were. " + oldLine
+        val scene = ImageComposeScene(900, 300, Density(1f)) {
+            ProvideWindowLook(reduceMotion = true) {
+                Box(Modifier.width(FrameSize.CardMax).padding(horizontal = PageSide)) {
+                    Notice(text, detail, null, remember { HazeState() }, onHover = {}, onClose = {})
+                }
+            }
+        }
+        fun all(match: (SemanticsNode) -> Boolean): List<SemanticsNode> {
+            val found = mutableListOf<SemanticsNode>()
+            fun walk(n: SemanticsNode) { if (match(n)) found += n; n.children.forEach(::walk) }
+            scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+            return found
+        }
+        fun settle() { scene.render(0L).close(); scene.render(16_000_000L).close(); scene.render(400_000_000L).close() }
+        try {
+            settle()
+            fun dismiss() = all { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Dismiss this notice") == true }.first()
+            fun toggle(label: String) = all { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true }.first()
+            fun notice() = all { it.config.getOrNull(SemanticsProperties.LiveRegion) != null }.first()
+            val closedGap = notice().boundsInRoot.right - dismiss().boundsInRoot.right
+            val closedWidth = toggle("Details").boundsInRoot.width
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, toggle("Details").boundsInRoot.center)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, toggle("Details").boundsInRoot.center)
+            settle()
+            val shown = all { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == detail } == true }
+            assertEquals("the details open", 1, shown.size)
+            val openGap = notice().boundsInRoot.right - dismiss().boundsInRoot.right
+            assertEquals("the cross keeps its distance from the right edge", closedGap, openGap, 1f)
+            assertEquals("the Details button keeps its width", closedWidth, toggle("Hide details").boundsInRoot.width, 1f)
+        } finally {
+            scene.close()
+        }
+    }
+
     private companion object {
         const val SEGOE_UI = "Segoe UI"
         const val DEJAVU_SANS = "DejaVu Sans"

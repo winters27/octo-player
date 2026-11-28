@@ -480,7 +480,7 @@ private fun PopupCard(host: PopupHost, request: PopupRequest, backdrop: HazeStat
                         }
                         .focusGroup()
                         .heightIn(max = request.maxHeight)
-                        .then(if (request.scrollsItself) Modifier else Modifier.scrollbar(scroll).scrollFades(scroll).verticalScroll(scroll))
+                        .then(if (request.scrollsItself) Modifier else Modifier.scrollbar(scroll).scrollFades(scroll, height = 24.dp, eased = true).verticalScroll(scroll))
                         .padding(vertical = 6.dp),
                 ) {
                     CompositionLocalProvider(LocalPopupRequest provides request) { request.content(this) { host.close(request) } }

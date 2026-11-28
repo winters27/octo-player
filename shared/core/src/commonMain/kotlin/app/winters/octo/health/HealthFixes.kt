@@ -409,7 +409,10 @@ data class FixTally(
     // The lines about albums that still show apart, which `summary` ends with,
     // for a window that shows them apart from the rest (the desktop's notice
     // keeps them in its details).
-    fun afterWords(): String = afterLines(apart.mapValues { it.value.size }, unsure).joinToString(" ")
+    fun afterWords(): String = afterList().joinToString(" ")
+
+    // The same lines, one for each reason, for a window that sets them on lines of their own.
+    fun afterList(): List<String> = afterLines(apart.mapValues { it.value.size }, unsure)
 
     // One line for the window: what was done, and what was not.
     fun summary(): String = summaryLines().joinToString(" ")

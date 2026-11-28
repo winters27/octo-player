@@ -548,6 +548,19 @@ class HealthPageTest {
         assertEquals(check.handLine(AlbumRule.Folder), mixed.hand)
     }
 
+    // Red when the refusal is again only buried in the meaning's paragraph: it comes apart as its
+    // own sentence, the end of the primary words, so the page can set it in a note of its own.
+    @Test
+    fun theAboutWordsKeepTheRefusalApartFromTheMeaning() {
+        val report = checkLibrary(sameYear, SubsonicHealth)
+        val check = HealthCheck.SplitAlbums
+        val refused = aboutWords(check, Refusal.OwnerOnly, AlbumRule.Folder, false, report, CrossLibraryIndex.None)
+        val who = refused.who!!
+        assertTrue(refused.primary, refused.primary.endsWith(" $who"))
+        assertEquals(check.meaning(1), refused.primary.removeSuffix(" $who"))
+        assertEquals(null, aboutWords(check, null, AlbumRule.Folder, true, report, CrossLibraryIndex.None).who)
+    }
+
     @Test
     fun anAlbumTheServerHoldsInTwoLibrariesSaysSo() {
         val report = checkLibrary(sameYear, SubsonicHealth)

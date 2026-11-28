@@ -24,6 +24,15 @@ class HealthNoticeTest {
         assertEquals(afterLine(MergeReason.Folder, 1), detail)
     }
 
+    // Red when the details run every reason together on one line again, not one reason to a line.
+    @Test
+    fun theDetailsSetEachReasonOnALineOfItsOwn() = runBlocking {
+        val results = mapOf("a" to "folder", "b" to "libraries")
+        val outcome = runFix(listOf(join("a"), join("b")), { LibraryActionResult(it.id, it.action, "applied", "Done.", merges = "no", mergeReason = results.getValue(it.id)) })
+        val lines = outcome.tally().afterList()
+        assertEquals(listOf(afterLine(MergeReason.Folder, 1), afterLine(MergeReason.Libraries, 1)), lines)
+    }
+
     // Positive twin: a run with nothing apart is its whole summary and no details.
     @Test
     fun aRunWithNothingApartKeepsItsWholeSummary() = runBlocking {

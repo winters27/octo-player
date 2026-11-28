@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.winters.octo.design.AccentButton
+import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.DesktopType
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.MenuRow
@@ -77,10 +80,10 @@ internal const val PREVIEW_LINES = 120
 private fun ColumnScope.Buttons(go: String, enabled: Boolean = true, close: () -> Unit, run: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = Space.S), horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End)) {
         GlazeCapsule(null, "Cancel", close)
-        GlazeCapsule(OctoIcons.Check, go, {
+        AccentButton(go, {
             close()
             run()
-        }, lit = true, enabled = enabled)
+        }, Modifier.widthIn(min = SheetMainButton), enabled = enabled, size = ButtonSize.Medium)
     }
 }
 
@@ -210,7 +213,7 @@ fun askToJoinAlbums(app: AppState, albums: List<SplitAlbum<Song>>) {
         PopupPadding {
             Line(HealthCheck.SplitAlbums.fixMeaning(), muted = true)
             // How the server groups albums is a note under the words, not another paragraph of them.
-            rule?.let { FormNote(it, NoteKind.Info, Modifier.padding(top = Space.Xs), inset = 0.dp) }
+            rule?.let { FormNote(it, NoteKind.Info, Modifier.padding(top = Space.Xs, bottom = Space.S), inset = 0.dp) }
             joins.take(PREVIEW_LINES).forEach { join ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Heading(join.album.heading())
