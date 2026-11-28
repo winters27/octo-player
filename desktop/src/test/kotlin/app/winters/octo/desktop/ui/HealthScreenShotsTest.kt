@@ -29,6 +29,10 @@ import app.winters.octo.desktop.pages.askToJoinAlbums
 import app.winters.octo.desktop.pages.lookUpSong
 import app.winters.octo.desktop.pages.showTrash
 import app.winters.octo.health.HealthCheck
+import app.winters.octo.health.LOOK_UP_TAGS
+import app.winters.octo.health.countText
+import app.winters.octo.health.deleteTitle
+import app.winters.octo.health.fixMeaning
 import app.winters.octo.health.HealthTag
 import app.winters.octo.health.SubsonicHealth
 import app.winters.octo.health.fillsFromAlbum
@@ -120,7 +124,7 @@ class HealthScreenShotsTest {
     fun drawLibraryHealth() {
         assumeTrue(System.getenv("OCTO_SHOTS") == "1")
         val out = File("build/shots").apply { mkdirs() }
-        draw(out, sickLibrary(), removable = true) { app, shot, until, rightClick ->
+        draw(out, sickLibrary(), removable = true) { app, shot, until, rightClick, opens ->
             fun report() = app.health.report!!
             fun popup(open: () -> Unit) = SwingUtilities.invokeAndWait {
                 app.popups.close()
@@ -128,33 +132,27 @@ class HealthScreenShotsTest {
             }
             until("Holocene", 2)
             shot("health-duplicates", 2_500)
-            popup { askToFixDuplicates(app, report().duplicates) }
-            until("Move 3 copies to the trash", 1)
+            opens("Move ${countText(3, "copy", "copies")} to the trash") { askToFixDuplicates(app, report().duplicates) }
             shot("health-fix-all", 1_000)
             // The three copies of one song, keeping a plain FLAC instead of the master.
-            popup { report().duplicates.first { it.copies.size == 3 }.let { askToFixCopies(app, it, it.copies.last()) } }
-            until("Fix these copies", 1)
+            opens("Fix these copies") { report().duplicates.first { it.copies.size == 3 }.let { askToFixCopies(app, it, it.copies.last()) } }
             shot("health-fix-copies", 1_000)
             popup { app.health.picked = HealthCheck.SplitAlbums }
             until("It Was Fun While It Lasted", 1)
             shot("health-split", 1_000)
-            popup { askToJoinAlbums(app, report().splitAlbums) }
-            until("Gives the songs of the other parts", 1)
+            opens(HealthCheck.SplitAlbums.fixMeaning()) { askToJoinAlbums(app, report().splitAlbums) }
             shot("health-join", 1_000)
             popup { app.health.picked = HealthCheck.NoGenre }
             until("Teardrop", 1)
             shot("health-no-genre", 1_000)
-            popup { askToFill(app, HealthCheck.NoYear, fillsFromAlbum(report().songs(HealthCheck.NoYear), app.library!!.index!!.songs, HealthTag.Year, SubsonicHealth)) }
-            until("Fills in the tag where the rest", 1)
+            opens(HealthCheck.NoYear.fixMeaning()) { askToFill(app, HealthCheck.NoYear, fillsFromAlbum(report().songs(HealthCheck.NoYear), app.library!!.index!!.songs, HealthTag.Year, SubsonicHealth)) }
             shot("health-fill-year", 1_000)
-            popup { lookUpSong(app, report().songs(HealthCheck.NoGenre).first { it.title == "Angel" }, HealthCheck.NoGenre) }
-            until("Look up tags", 1)
-            shot("health-lookup", 2_000)
-            popup { showTrash(app) }
-            until("Pick a song to put it back", 1)
+            opens(LOOK_UP_TAGS) { lookUpSong(app, report().songs(HealthCheck.NoGenre).first { it.title == "Angel" }, HealthCheck.NoGenre) }
+            until("Looking it up.", 0)
+            shot("health-lookup", 1_000)
+            opens("Pick a song to put it back") { showTrash(app) }
             shot("health-trash", 1_500)
-            popup { askToDelete(app, report().songs(HealthCheck.NoGenre).take(1)) }
-            until("Delete this song from disk?", 1)
+            opens(deleteTitle(1)) { askToDelete(app, report().songs(HealthCheck.NoGenre).take(1)) }
             shot("delete-from-disk", 1_000)
             // The second copy of Holocene: its menu.
             popup { app.health.picked = HealthCheck.Duplicates }
@@ -164,14 +162,14 @@ class HealthScreenShotsTest {
             until("Keep this copy instead", 1)
             shot("health-menu", 800)
         }
-        draw(out, tidyLibrary(), removable = false) { _, shot, until, _ -> until("Radiohead", 1); shot("health-clean", 2_500) }
+        draw(out, tidyLibrary(), removable = false) { _, shot, until, _, _ -> until("Radiohead", 1); shot("health-clean", 2_500) }
     }
 
     private fun draw(
         out: File,
         songs: String,
         removable: Boolean,
-        steps: (AppState, shot: (String?, Long) -> Unit, until: (String, Int) -> Unit, rightClick: (String, Int) -> Unit) -> Unit,
+        steps: (AppState, shot: (String?, Long) -> Unit, until: (String, Int) -> Unit, rightClick: (String, Int) -> Unit, opens: (String, () -> Unit) -> Unit) -> Unit,
     ) {
         FakeServer().use { server ->
             val extensions = if (removable) {
@@ -243,12 +241,28 @@ class HealthScreenShotsTest {
             fun until(text: String, count: Int) {
                 val begin = System.currentTimeMillis()
                 var t = 0L
-                while (nodes(text).size < count) {
-                    if (System.currentTimeMillis() > begin + 30_000) throw AssertionError("\"$text\" (x$count) never drew in 30 s")
+                while (if (count == 0) nodes(text).isNotEmpty() else nodes(text).size < count) {
+                    if (System.currentTimeMillis() > begin + 30_000) throw AssertionError(if (count == 0) "\"$text\" never went away in 30 s" else "\"$text\" (x$count) never drew in 30 s")
                     SwingUtilities.invokeAndWait { scene.render(t).close() }
                     Thread.sleep(30)
                     t = (System.currentTimeMillis() - begin) * 1_000_000
                 }
+            }
+            // Closes what is open, lets the page settle, counts `text` on it, then opens the sheet
+            // and draws until `text` is there once more than before: a sheet whose words the page
+            // behind it shares is still waited for by its own copy.
+            fun opens(text: String, open: () -> Unit) {
+                SwingUtilities.invokeAndWait { app.popups.close() }
+                val settled = System.currentTimeMillis() + 300
+                var t = 0L
+                while (System.currentTimeMillis() < settled) {
+                    SwingUtilities.invokeAndWait { scene.render(t).close() }
+                    Thread.sleep(30)
+                    t += 30_000_000
+                }
+                val before = nodes(text).size
+                SwingUtilities.invokeAndWait { open() }
+                until(text, before + 1)
             }
             fun rightClick(text: String, index: Int) {
                 val at = nodes(text).getOrNull(index)?.boundsInRoot?.center?.let { Offset(it.x, it.y) } ?: throw AssertionError("no \"$text\" number $index to click")
@@ -269,7 +283,7 @@ class HealthScreenShotsTest {
                 app.signedIn(done.connection)
                 app.navigator.go(Page.LibraryHealth)
             }
-            steps(app, ::shot, ::until, ::rightClick)
+            steps(app, ::shot, ::until, ::rightClick, ::opens)
             scene.close()
         }
     }
