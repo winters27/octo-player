@@ -312,4 +312,13 @@ class HealthFixesTest {
         assertEquals("a b", "a b".noLoneWord())
         assertEquals("", "".noLoneWord())
     }
+
+    // Red when a phone's run of one step counts "0 of 1 done" and offers a Stop it cannot honor.
+    @Test
+    fun aPhoneRunOfOneStepSaysItIsWorkingAndHasNoStop() {
+        assertEquals("Working on it…", runningWords(0, 1))
+        assertEquals("2 of 5 done", runningWords(2, 5))
+        assertFalse(runStoppable(1))
+        assertTrue(runStoppable(2))
+    }
 }

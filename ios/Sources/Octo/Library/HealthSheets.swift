@@ -230,11 +230,13 @@ private struct RunningSheet: View {
 
     var body: some View {
         SheetPage(title: "Changing the files") {
-            GlazeButton("Stop", action: model.stop)
+            if model.files?.progress.map({ runStoppable(total: $0.total) }) ?? true {
+                GlazeButton("Stop", action: model.stop)
+            }
         } content: {
             if let run = model.files?.progress {
-                SheetWords("\(run.done) of \(run.total) done", muted: true, live: true)
-                ProgressLine(done: run.done, total: run.total)
+                SheetWords(runningWords(done: run.done, total: run.total), muted: true, live: true)
+                if runStoppable(total: run.total) { ProgressLine(done: run.done, total: run.total) }
             } else {
                 SheetWords("Starting", muted: true)
             }

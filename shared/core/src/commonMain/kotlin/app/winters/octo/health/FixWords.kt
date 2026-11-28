@@ -107,3 +107,10 @@ fun HealthCheck.fixMeaning(): String = when (this) {
     HealthCheck.NoTrackNumber ->
         "Looks each song up the way a download is tagged, and shows what it found before anything is written."
 }
+
+// What a run says of how far it is on a phone: "n of m done", and for a run of one step only that
+// it is working, since a step already sent cannot be stopped between two and has no count to show.
+fun runningWords(done: Int, total: Int): String = if (total == 1) "Working on it…" else "$done of $total done"
+
+// Whether a run can be stopped between two of its steps: only one of more than one.
+fun runStoppable(total: Int): Boolean = total > 1

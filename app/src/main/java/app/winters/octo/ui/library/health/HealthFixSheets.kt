@@ -54,6 +54,8 @@ import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoInk
 import app.winters.octo.design.OctoType
+import app.winters.octo.health.runStoppable
+import app.winters.octo.health.runningWords
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.LOOK_UP_TAGS
 import app.winters.octo.health.copyName
@@ -285,12 +287,12 @@ private fun LookUpSheet(vm: HealthViewModel) {
 private fun RunningSheet(vm: HealthViewModel) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val run = progress
-    SheetPage(title = "Changing the files", buttons = { GlazeButton("Stop", onClick = vm::stop) }) {
+    SheetPage(title = "Changing the files", buttons = { if (run == null || runStoppable(run.total)) GlazeButton("Stop", onClick = vm::stop) }) {
         if (run == null) {
             SheetWords("Starting", muted = true)
         } else {
-            SheetWords("${run.done} of ${run.total} done", muted = true, live = true)
-            ProgressLine(run.done, run.total)
+            SheetWords(runningWords(run.done, run.total), muted = true, live = true)
+            if (runStoppable(run.total)) ProgressLine(run.done, run.total)
         }
         SheetWords("Closing this lets it carry on. It says how it went when it is done.", muted = true)
     }

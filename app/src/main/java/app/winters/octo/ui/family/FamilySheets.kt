@@ -12,6 +12,7 @@ import app.winters.octo.server.passwordDraftProblem
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.ui.common.AnswerButtons
 import app.winters.octo.ui.common.answersStack
+import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.ui.common.MoreBelow
 import app.winters.octo.ui.common.rememberStillDrawn
 import kotlinx.coroutines.CoroutineStart
@@ -599,12 +600,12 @@ internal fun Header(name: String, title: String, subtitle: String, subtitleColor
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, style = OctoType.headline.copy(fontSize = 22.sp), color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
             Row(verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (clock) Icon(painterResource(OctoIcons.Timer), contentDescription = null, tint = subtitleColor, modifier = Modifier.size(if (large) with(LocalDensity.current) { OctoType.caption.fontSize.toDp() } else 13.dp))
+                if (clock) Icon(octoIcon(OctoIcons.Timer), contentDescription = null, tint = subtitleColor, modifier = Modifier.size(if (large) with(LocalDensity.current) { OctoType.caption.fontSize.toDp() } else 13.dp))
                 Text(subtitle, style = OctoType.caption, color = subtitleColor)
             }
         }
         IconButton(onClick = close) {
-            Icon(painterResource(OctoIcons.Close), contentDescription = "Close", tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
+            Icon(octoIcon(OctoIcons.Close), contentDescription = "Close", tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
         }
     }
 }

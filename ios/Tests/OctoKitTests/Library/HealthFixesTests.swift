@@ -270,4 +270,13 @@ import Testing
         #expect(said.last == "copy")
         #expect(copyStarted)
     }
+
+    /// Fails without the change: a run of one step counted "0 of 1 done" and offered a Stop it
+    /// could not honor. A run of several keeps its count and its Stop.
+    @Test func aRunOfOneStepSaysItIsWorkingAndHasNoStop() {
+        #expect(runningWords(done: 0, total: 1) == "Working on it…")
+        #expect(runningWords(done: 2, total: 5) == "2 of 5 done")
+        #expect(!runStoppable(total: 1))
+        #expect(runStoppable(total: 2))
+    }
 }

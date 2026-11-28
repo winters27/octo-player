@@ -18,3 +18,12 @@ public func putBack(
     show(outcome)
     syncAfter(outcome)
 }
+
+/// What a run says of how far it is: "n of m done", and for a run of one step only that it is
+/// working, since a step already sent cannot be stopped between two and has no count to show.
+public func runningWords(done: Int, total: Int) -> String {
+    total == 1 ? "Working on it…" : "\(done) of \(total) done"
+}
+
+/// Whether a run can be stopped between two of its steps: only one of more than one.
+public func runStoppable(total: Int) -> Bool { total > 1 }
