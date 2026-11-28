@@ -605,6 +605,7 @@ class EnginePlayer(
         val current = queue.currentEntry
         if (current == null) {
             mirror = emptyList()
+            forgetGone()
             pending = null
             expecting = null
             engine.load(emptyList(), 0, 0, false)
@@ -618,6 +619,7 @@ class EnginePlayer(
             // A station waiting to be played holds no connection open: Play
             // opens it then.
             mirror = emptyList()
+            forgetGone()
             pending = null
             expecting = null
             lastShown = 0
@@ -626,6 +628,7 @@ class EnginePlayer(
         }
         val ordered = engineOrder()
         mirror = ordered.map { it.key }
+        forgetGone()
         // A live stream starts where its station is.
         val start = if (live) 0 else startMs
         engine.load(ordered.map(::itemOf), mirror.indexOf(current.key), start, play)
@@ -660,12 +663,22 @@ class EnginePlayer(
     private fun syncQueue() {
         val current = queue.currentEntry ?: return
         if (current.key !in mirror) return load(startMs = positionMsLocked(), play = playing)
+        forgetGone()
         val ordered = engineOrder()
         val keys = ordered.map { it.key }
         if (keys == mirror) return
         engine.replaceQueue(ordered.map(::itemOf), keys.indexOf(current.key))
         mirror = keys
         askProfiles()
+    }
+
+    // Restart counts and reopen marks go with their entries: kept for every
+    // entry the queue holds or an undo could bring back, so an entry put
+    // back plays under the address of the play it had.
+    private fun forgetGone() {
+        val held = queue.heldKeys
+        restarts.keys.retainAll(held)
+        reopened.retainAll(held)
     }
 
     // The playing entry and the one after it get their profiles, so a
