@@ -94,14 +94,27 @@ class HealthWordsTableTest {
         val input = inputs(row)
         return when (val fn = row.text("fn")) {
             "who" -> {
-                // The page's words: the check's meaning, then this sentence.
+                // The page's words: the check's meaning, then this sentence. An empty text is no
+                // sentence: the words are the meaning alone.
                 val check = checkOf(input)
-                val words = checkWords(check, refusal(check, input), rule(input), fixable = false, mixed = input.flag("mixed"), banner = input.flag("banner"), count = if (input.containsKey("n")) input.count("n") else 2)
-                val meaning = "${check.meaning(if (input.containsKey("n")) input.count("n") else 2)} "
-                require(words.primary.startsWith(meaning)) { "the page's words do not start with the check's meaning: ${words.primary}" }
-                words.primary.removePrefix(meaning)
+                val count = if (input.containsKey("n")) input.count("n") else 2
+                val cross = input.flag("crossLibrary")
+                val refusal = refusal(check, input)
+                val words = checkWords(check, refusal, rule(input), fixable = false, mixed = input.flag("mixed"), banner = input.flag("banner"), count = count, crossLibrary = cross)
+                val meaning = check.meaning(count, cross)
+                val said = if (words.primary == meaning) {
+                    ""
+                } else {
+                    require(words.primary.startsWith("$meaning ")) { "the page's words do not start with the check's meaning: ${words.primary}" }
+                    words.primary.removePrefix("$meaning ")
+                }
+                // The line a page sets apart is that sentence, and null when there is none, so no page draws an empty one.
+                require(words.who?.isEmpty() != true) { "an empty who line, which a page would draw as an empty note" }
+                if (refusal != null) require(words.who.orEmpty() == said) { "the who line '${words.who}' is not the end of the page's words '$said'" }
+                said
             }
             "meaning" -> checkOf(input).meaning(if (input.containsKey("n")) input.count("n") else 2, crossLibrary = input.flag("crossLibrary"))
+            "fix" -> checkOf(input).fixMeaning(if (input.containsKey("n")) input.count("n") else 2)
             "hand" -> checkOf(input).handLine(rule(input), crossLibrary = input.flag("crossLibrary"), count = if (input.containsKey("n")) input.count("n") else 2)
             "after" -> when (val kind = input.text("kind")) {
                 "unknown" -> UNSURE_AFTER
@@ -216,6 +229,17 @@ class HealthWordsTableTest {
         assertEquals(2, of("meaning").size)
         assertTrue(of("meaning").any { it.flag("crossLibrary") && it.count("n") == 1 })
         assertTrue(of("hand").any { it.count("n") == 1 && it.text("check") == "NoLength" })
+        // Albums all kept apart by libraries, under every refusal a split albums page can show, for one album and several.
+        val cross = who.filter { it.flag("crossLibrary") }
+        assertEquals(setOf("SplitAlbums"), cross.map { it.text("check") }.toSet())
+        val crossRefusals = cross.map { it.text("refusal") }.toSet()
+        assertEquals(setOf("OwnerOnly", "Unknown", "NoUsername", "OffListener", "AdminBlockers", "CannotTags"), crossRefusals)
+        for (name in crossRefusals) assertEquals("cross-library $name rows by count", setOf(0, 1), cross.filter { it.text("refusal") == name }.map { it.count("n") }.toSet())
+        // The fill-in fixes' sentence, for one song and several.
+        val fix = of("fix")
+        val fills = setOf("NoAlbumArtist", "NoYear", "NoGenre")
+        assertEquals(fills, fix.map { it.text("check") }.toSet())
+        for (name in fills) assertEquals("fix rows of $name by count", setOf(0, 1), fix.filter { it.text("check") == name }.map { it.count("n") }.toSet())
         assertTrue(who.any { it.count("n") == 1 && it.text("refusal") == null })
         // The banner rows: each check that has an action of its own.
         assertEquals(setOf("Duplicates", "NoLength"), who.filter { it.flag("banner") }.map { it.text("check") }.toSet())
@@ -288,6 +312,7 @@ class HealthWordsTableTest {
         val words = HealthCheck.entries.flatMap { check ->
             listOf(
                 check.handLine(null), check.handLine(AlbumRule.Tags), check.handLine(AlbumRule.FolderOnly), check.fixVerb(),
+                check.fixMeaning(1), check.fixMeaning(2), check.handLine(null, crossLibrary = true, count = 1),
                 Refusal.OwnerOnly.words(check), Refusal.Unknown.words(check), Refusal.OffListener.words(check),
                 Refusal.AdminBlockers(off = true, actionOff = true, notAllowed = true, rehearsal = true).words(check),
             )

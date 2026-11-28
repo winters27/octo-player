@@ -118,7 +118,7 @@ fun HealthSheetHost(vm: HealthViewModel) {
                 title = HealthCheck.NoLength.title(),
                 buttons = { SheetButtons(HealthCheck.NoLength.fixAllLabel(sheet.asks.count), onConfirm = { vm.upgrade(sheet.asks) }, onCancel = vm::close) },
             ) {
-                SheetWords(HealthCheck.NoLength.fixMeaning())
+                SheetWords(HealthCheck.NoLength.fixMeaning(sheet.asks.count))
                 PreviewLines(sheet.asks.first.map { it.title to null }, sheet.asks.count)
             }
             HealthSheet.LookUp -> LookUpSheet(vm)
@@ -213,7 +213,7 @@ private fun FixAllSheet(sheet: HealthSheet.FixAll, vm: HealthViewModel) {
         title = sheet.check.title(),
         buttons = { SheetButtons(sheet.check.fixAllLabel(preview.count), onConfirm = { vm.runFixAll(preview) }, onCancel = vm::close) },
     ) {
-        SheetWords(sheet.check.fixMeaning())
+        SheetWords(sheet.check.fixMeaning(sheet.findings))
         if (sheet.check == HealthCheck.SplitAlbums) joinRuleLine(actions?.albumRuleKind)?.let { SheetWords(it, muted = true) }
         PreviewLines(preview.lines, preview.count)
     }

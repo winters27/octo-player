@@ -51,11 +51,11 @@ private struct HealthSheetView: View {
         case .duplicate(let title, let group, let keep):
             DuplicateSheet(model: model, title: title, group: group, keep: keep)
                 .id("\(title)|\(keep?.id ?? "")|\(model.sheetRevision)")
-        case .fixAll(let check, let preview):
+        case .fixAll(let check, let preview, let findings):
             SheetPage(title: check.title) {
                 SheetButtons(check.fixAllLabel(preview.count), onConfirm: { model.run(preview.steps) }, onCancel: model.close)
             } content: {
-                SheetWords(check.fixMeaning)
+                SheetWords(check.fixMeaning(count: findings))
                 if check == .splitAlbums, let rule = joinSheetRuleLine(model.albumRule) { SheetWords(rule, muted: true) }
                 PreviewLines(lines: preview.lines)
             }
@@ -70,7 +70,7 @@ private struct HealthSheetView: View {
             SheetPage(title: HealthCheck.noLength.title) {
                 SheetButtons(HealthCheck.noLength.fixAllLabel(songs.count), onConfirm: { model.upgrade(songs) }, onCancel: model.close)
             } content: {
-                SheetWords(HealthCheck.noLength.fixMeaning)
+                SheetWords(HealthCheck.noLength.fixMeaning(count: songs.count))
                 PreviewLines(lines: songs.map { ($0.title, nil) })
             }
         case .lookUp:

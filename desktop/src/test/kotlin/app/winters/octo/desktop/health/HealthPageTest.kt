@@ -529,16 +529,18 @@ class HealthPageTest {
     }
 
     // Red when the page stops passing its count and its libraries to the words: one finding is
-    // "this album", every album kept apart by libraries goes into one library by hand, and a page
-    // with an album that is not keeps the folder line.
+    // "this album", every album kept apart by libraries has no who line (nobody can join it) and
+    // goes into one library by hand, and a page with an album that is not keeps its who line and
+    // the folder line.
     @Test
     fun theAboutWordsTakeTheCountAndWhetherEveryAlbumIsKeptApartByLibraries() {
         val report = checkLibrary(sameYear, SubsonicHealth)
         val check = HealthCheck.SplitAlbums
         val every = CrossLibraryIndex(listOf(SplitNote(listOf("s2"), "crossLibrary")))
         val one = aboutWords(check, Refusal.OwnerOnly, AlbumRule.Folder, false, report, every)
-        assertTrue(one.primary, "can join this album" in one.primary)
-        assertEquals("By hand: Move the album's songs into one library on your server, then let it rescan.", one.hand)
+        assertEquals(check.meaning(1, crossLibrary = true), one.primary)
+        assertNull(one.who)
+        assertEquals("By hand: Move the album's songs into one library, then let the server rescan.", one.hand)
         val none = aboutWords(check, Refusal.OwnerOnly, AlbumRule.Folder, false, report, CrossLibraryIndex.None)
         assertEquals(check.handLine(AlbumRule.Folder), none.hand)
         val elsewhere = aboutWords(check, Refusal.OwnerOnly, AlbumRule.Folder, false, report, CrossLibraryIndex(listOf(SplitNote(listOf("zzz"), "crossLibrary"))))
@@ -548,6 +550,20 @@ class HealthPageTest {
         val mixed = aboutWords(check, Refusal.OwnerOnly, AlbumRule.Folder, false, two, every)
         assertTrue(mixed.primary, "can join these albums" in mixed.primary)
         assertEquals(check.handLine(AlbumRule.Folder), mixed.hand)
+    }
+
+    // Red when a fill-in check with one song still says "the others can be looked up": the page's
+    // words take the check's count, so one song reads that it can be looked up itself.
+    @Test
+    fun aNoYearCheckWithOneSongSaysThatSongCanBeLookedUp() {
+        val report = checkLibrary(library, SubsonicHealth)
+        assertEquals(1, report.count(HealthCheck.NoYear))
+        val about = aboutWords(HealthCheck.NoYear, null, null, true, report, CrossLibraryIndex.None)
+        assertEquals(
+            "${HealthCheck.NoYear.meaning(1)} Fills in the tag where the rest of the album agrees on it. " +
+                "If it does not, the song can be looked up the way a download is tagged, and every change is shown before it is written.",
+            about.primary,
+        )
     }
 
     // Red when the refusal is again only buried in the meaning's paragraph: it comes apart as its

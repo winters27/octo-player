@@ -224,7 +224,7 @@ import Testing
         #expect(healthRefusal(.duplicates, read: read) == nil)
         #expect(healthOffers(actions).fixDuplicates)
         let words = checkWords(check: .duplicates, refusal: nil, rule: nil, fixable: true, mixed: false, count: 2)
-        #expect(words.primary == "\(HealthCheck.duplicates.meaning) \(HealthCheck.duplicates.fixMeaning)")
+        #expect(words.primary == "\(HealthCheck.duplicates.meaning) \(HealthCheck.duplicates.fixMeaning(count: 2))")
         #expect(words.hand == nil)
     }
 }

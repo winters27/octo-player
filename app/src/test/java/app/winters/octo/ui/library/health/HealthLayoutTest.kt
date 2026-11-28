@@ -1,6 +1,7 @@
 package app.winters.octo.ui.library.health
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
@@ -19,6 +20,7 @@ import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.Refusal
 import app.winters.octo.health.checkWords
 import app.winters.octo.health.meaning
+import app.winters.octo.subsonic.AlbumRule
 import app.winters.octo.testing.PageLocals
 import app.winters.octo.testing.RobolectricComposeRule
 import org.junit.Assert.assertEquals
@@ -181,15 +183,43 @@ class HealthLayoutTest {
         assertEquals(checkWords(check, Refusal.Unknown, null, fixable = false), answered)
     }
 
-    // Red when the page stops passing its count and its libraries to the words.
+    // Red when the page stops passing its count and its libraries to the words, or a page whose
+    // every album is kept apart by libraries says someone can join it, under any refusal, or
+    // leaves an empty paragraph where that line was: the meaning, then the by-hand line right under it.
     @Test
-    fun aPageSaysThisAlbumForOneAndMovesAlbumsKeptApartByLibrariesIntoOne() {
+    fun aPageWhoseAlbumsAreAllKeptApartByLibrariesHasNoWhoLineAndNoGap() {
         val check = HealthCheck.SplitAlbums
-        val who = PageWords(Refusal.OwnerOnly, null, mixed = false, allCross = true)
-        val one = pageParagraphs(check, who, fixable = false, count = 1)
-        assertTrue(one.primary, "can join this album" in one.primary)
-        assertEquals("By hand: Move the album's songs into one library on your server, then let it rescan.", one.hand)
-        val many = pageParagraphs(check, who.copy(allCross = false), fixable = false, count = 4)
+        val meaning = check.meaning(1, crossLibrary = true)
+        val hand = "By hand: Move the album's songs into one library, then let the server rescan."
+        val refusals = listOf(
+            Refusal.OwnerOnly, Refusal.Unknown, Refusal.NoUsername, Refusal.OffListener, Refusal.CannotTags,
+            Refusal.AdminBlockers(off = true, actionOff = false, notAllowed = true, rehearsal = true),
+        )
+        for (refusal in refusals) {
+            val one = pageParagraphs(check, PageWords(refusal, AlbumRule.Folder, mixed = false, allCross = true), fixable = false, count = 1)
+            assertEquals("$refusal", CheckWords(meaning, hand, null), one)
+        }
+        ui.compose.setContent { PageLocals { Column { CheckPageWords(null, pageParagraphs(check, PageWords(Refusal.OwnerOnly, AlbumRule.Folder, mixed = false, allCross = true), fixable = false, count = 1)) } } }
+        val texts = ui.compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+        assertEquals(listOf(meaning, hand), texts.sortedBy { it.boundsInRoot.top }.map { node -> node.config[SemanticsProperties.Text].joinToString("") { it.text } })
+        val drawnMeaning = ui.compose.onNodeWithText(meaning).fetchSemanticsNode().boundsInRoot
+        val drawnHand = ui.compose.onNodeWithText(hand).fetchSemanticsNode().boundsInRoot
+        val gap = drawnHand.top - drawnMeaning.bottom
+        // Two paragraphs' own 6 dp padding at most (1 px a dp at mdpi): no empty paragraph between them.
+        assertTrue("the by-hand line starts $gap under the meaning", gap in -1f..13f)
+        // Twin: a page with an album not kept apart by libraries keeps its who line.
+        val many = pageParagraphs(check, PageWords(Refusal.OwnerOnly, null, mixed = false, allCross = false), fixable = false, count = 4)
         assertTrue(many.primary, "can join these albums" in many.primary)
+    }
+
+    // Red when a fill-in check with one song still says "the others can be looked up".
+    @Test
+    fun aNoYearPageWithOneSongSaysThatSongCanBeLookedUp() {
+        val words = pageParagraphs(HealthCheck.NoYear, PageWords(null, null, mixed = false), fixable = true, count = 1)
+        assertEquals(
+            "${HealthCheck.NoYear.meaning(1)} Fills in the tag where the rest of the album agrees on it. " +
+                "If it does not, the song can be looked up the way a download is tagged, and every change is shown before it is written.",
+            words.primary,
+        )
     }
 }

@@ -178,7 +178,7 @@ class HealthRefusalTest {
     fun aPageSaysWhatTheFixesDoOrWhyNotAndTheHandLineApart() {
         val check = HealthCheck.NoYear
         val offered = checkWords(check, null, null, fixable = true)
-        assertEquals("${check.meaning()} ${check.fixMeaning()}", offered.primary)
+        assertEquals("${check.meaning()} ${check.fixMeaning(2)}", offered.primary)
         assertNull(offered.hand)
         // A local-only page, or a server that is not Octo: today's advice, no hand line.
         val plain = checkWords(check, null, null, fixable = false)
@@ -203,13 +203,13 @@ class HealthRefusalTest {
         assertTrue(many.primary, many.primary.contains("find better copies of these songs"))
         // Copies stay plural.
         assertTrue(checkWords(HealthCheck.Duplicates, Refusal.Unknown, null, fixable = false, count = 1).primary.contains("fix these copies"))
-        val move = "Move each album's songs into one library on your server, then let it rescan."
+        val move = "Move each album's songs into one library, then let the server rescan."
         val split = HealthCheck.SplitAlbums
         assertEquals("By hand: $move", checkWords(split, Refusal.OwnerOnly, AlbumRule.Folder, false, crossLibrary = true).hand)
         assertEquals(split.handLine(AlbumRule.Folder), checkWords(split, Refusal.OwnerOnly, AlbumRule.Folder, false).hand)
         assertEquals("${split.meaning(2, crossLibrary = true)} $move", checkWords(split, null, AlbumRule.Folder, false, crossLibrary = true).primary)
         // One album: "this album" and "the album's songs".
-        assertEquals("By hand: Move the album's songs into one library on your server, then let it rescan.", checkWords(split, Refusal.OwnerOnly, AlbumRule.Folder, false, count = 1, crossLibrary = true).hand)
+        assertEquals("By hand: Move the album's songs into one library, then let the server rescan.", checkWords(split, Refusal.OwnerOnly, AlbumRule.Folder, false, count = 1, crossLibrary = true).hand)
         assertTrue(checkWords(split, null, AlbumRule.Folder, false, count = 1, crossLibrary = true).primary.startsWith("This album shows up as more than one album, because its songs are in different libraries"))
         // A mixed page keeps the tags sentence.
         assertEquals(split.meaning(), checkWords(split, Refusal.OwnerOnly, AlbumRule.Folder, false).primary.substringBefore(" Only your server's owner"))

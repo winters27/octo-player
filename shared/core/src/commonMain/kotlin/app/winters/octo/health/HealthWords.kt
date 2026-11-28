@@ -315,7 +315,7 @@ private fun Refusal.AdminBlockers.bannerWords(check: HealthCheck, count: Int): S
 // folder or release id can help, so the advice is to move the songs into one library.
 // `count`: how many findings the check has; one song is "it", not "one".
 fun HealthCheck.handAdvice(rule: AlbumRule?, crossLibrary: Boolean = false, count: Int = 2): String = when {
-    this == HealthCheck.SplitAlbums && crossLibrary -> "Move ${if (count == 1) "the" else "each"} album's songs into one library on your server, then let it rescan."
+    this == HealthCheck.SplitAlbums && crossLibrary -> "Move ${if (count == 1) "the" else "each"} album's songs into one library, then let the server rescan."
     this == HealthCheck.NoLength && count == 1 -> "Play it to check. If it will not play, replace the file."
     this != HealthCheck.SplitAlbums || rule == null -> advice()
     rule == AlbumRule.Tags ->
@@ -332,8 +332,13 @@ fun HealthCheck.handLine(rule: AlbumRule?, crossLibrary: Boolean = false, count:
 // end of `primary`, for a window that sets it apart from the meaning.
 data class CheckWords(val primary: String, val hand: String?, val who: String? = null)
 
+// Whether nobody can fix a check from any page, its owner included: split albums that are all
+// kept apart by libraries, which no join can make one.
+fun nobodyCanFix(check: HealthCheck, crossLibrary: Boolean): Boolean = check == HealthCheck.SplitAlbums && crossLibrary
+
 // `count`: how many findings the check has, so one reads "this song";
-// `crossLibrary`: every split album is kept apart by libraries.
+// `crossLibrary`: every split album is kept apart by libraries, so nobody can join them: the
+// page has no who line (`who` is null, never empty), only the meaning and the move by hand.
 fun checkWords(
     check: HealthCheck,
     refusal: Refusal?,
@@ -343,14 +348,23 @@ fun checkWords(
     banner: Boolean = false,
     count: Int = 2,
     crossLibrary: Boolean = false,
-): CheckWords =
-    if (refusal == null) {
-        CheckWords("${check.meaning(count, crossLibrary)} ${if (fixable) check.fixMeaning() else check.handAdvice(rule, crossLibrary, count)}", null)
+): CheckWords {
+    val meaning = check.meaning(count, crossLibrary)
+    if (nobodyCanFix(check, crossLibrary)) {
+        return if (refusal == null && !fixable) {
+            CheckWords("$meaning ${check.handAdvice(rule, crossLibrary, count)}", null)
+        } else {
+            CheckWords(meaning, check.handLine(rule, crossLibrary, count))
+        }
+    }
+    return if (refusal == null) {
+        CheckWords("$meaning ${if (fixable) check.fixMeaning(count) else check.handAdvice(rule, crossLibrary, count)}", null)
     } else {
         val who = refusal.sentence(check, mixed, banner, count)
         val said = who?.let { " $it" }.orEmpty()
-        CheckWords("${check.meaning(count, crossLibrary)}$said", check.handLine(rule, crossLibrary, count), who)
+        CheckWords("$meaning$said", check.handLine(rule, crossLibrary, count), who)
     }
+}
 
 // After a join: how many albums still show apart, and why, one line for each
 // reason that applies, then the line for albums the server could not say

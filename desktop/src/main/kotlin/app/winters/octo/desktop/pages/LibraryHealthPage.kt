@@ -208,7 +208,7 @@ internal fun fixesFor(app: AppState, health: HealthModel, report: HealthReport<S
         HealthCheck.NoTrackNumber -> CheckFixes(null, lookUp)
         HealthCheck.NoYear, HealthCheck.NoGenre, HealthCheck.NoAlbumArtist -> {
             val fills = if (actions.canEdit) fillsFromAlbum(songs, all, check.tag!!, SubsonicHealth) else emptyList()
-            CheckFixes(if (fills.isNotEmpty()) check.fixAllLabel(fills.size) to { askToFill(app, check, fills) } else null, lookUp)
+            CheckFixes(if (fills.isNotEmpty()) check.fixAllLabel(fills.size) to { askToFill(app, check, fills, songs.size) } else null, lookUp)
         }
     }
 }
@@ -243,6 +243,13 @@ private fun About(app: AppState, health: HealthModel, report: HealthReport<Song>
     if (read == null) return
     val about = aboutWords(check, refusalFor(check, read), read.actionsOrNull?.albumRuleKind, fixable, report, health.cross)
     val tip = if (fixable) "Right-click a song for the fixes for that song alone." else null
+    AboutText(about, tip)
+}
+
+// The page's words: the meaning (with `tip`), who can fix it as a note of its own, and the
+// by-hand line. A check with no who line has no note and no gap where one would be.
+@Composable
+internal fun AboutText(about: CheckWords, tip: String?) {
     Column(Modifier.widthIn(max = PageSize.Reading).padding(bottom = Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
         val meaning = about.who?.let { about.primary.removeSuffix(" $it") } ?: about.primary
         Txt(listOfNotNull(meaning, tip).joinToString(" ").noLoneWord(), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)

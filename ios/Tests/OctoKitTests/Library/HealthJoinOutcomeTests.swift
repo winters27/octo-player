@@ -257,7 +257,7 @@ import Testing
         #expect(health.allCrossLibrary(serverIds: ids, notes: both))
         #expect(!health.allCrossLibrary(serverIds: ids, notes: [both[0]]))
         #expect(!health.allCrossLibrary(serverIds: ids, notes: []))
-        let move = "By hand: Move each album's songs into one library on your server, then let it rescan."
+        let move = "By hand: Move each album's songs into one library, then let the server rescan."
         #expect(checkWords(check: .splitAlbums, refusal: .ownerOnly, rule: .folder, fixable: false, mixed: false, crossLibrary: true).hand == move)
         #expect(checkWords(check: .splitAlbums, refusal: .ownerOnly, rule: .folder, fixable: false, mixed: false).hand == handLine(.splitAlbums, rule: .folder))
         let one = checkWords(check: .noLength, refusal: .ownerOnly, rule: nil, fixable: false, mixed: false, count: 1)
@@ -265,6 +265,34 @@ import Testing
         let many = checkWords(check: .noLength, refusal: .ownerOnly, rule: nil, fixable: false, mixed: false, count: 3)
         #expect(many.primary.contains("find better copies of these songs"))
         #expect(checkWords(check: .duplicates, refusal: .unknown, rule: nil, fixable: false, mixed: false, count: 1).primary.contains("fix these copies"))
+    }
+
+    /// Fails without the change: a split albums page whose every album is kept apart by libraries
+    /// says someone can join it. Under every refusal it says only what the albums mean, with
+    /// nothing after it for the page to draw, then the by-hand line. Twin: a page with an album
+    /// that is not kept apart keeps its who line.
+    @Test func aPageWhoseAlbumsAreAllKeptApartByLibrariesHasNoWhoLine() {
+        let meaning = HealthCheck.splitAlbums.meaningFor(count: 1, crossLibrary: true)
+        let hand = "By hand: Move the album's songs into one library, then let the server rescan."
+        let refusals: [HealthRefusal] = [.ownerOnly, .unknown, .noUsername, .offListener, .cannotTags,
+                                         .adminBlockers(AdminBlockers(off: true, action: nil, notListed: true, rehearsal: true))]
+        for refusal in refusals {
+            let words = checkWords(check: .splitAlbums, refusal: refusal, rule: .folder, fixable: false, mixed: false, count: 1, crossLibrary: true)
+            #expect(words == CheckWords(primary: meaning, hand: hand), "\(refusal)")
+        }
+        let kept = checkWords(check: .splitAlbums, refusal: .ownerOnly, rule: .folder, fixable: false, mixed: false, count: 1)
+        #expect(kept.primary.hasSuffix(" Only your server's owner can join this album, from Library health in the Octo app or on Octo's dashboard."))
+    }
+
+    /// Fails without the change: a fill-in check with one song still reads "The others can be
+    /// looked up", on its page and over its preview.
+    @Test func aNoYearCheckWithOneSongSaysThatSongCanBeLookedUp() {
+        let one = "Fills in the tag where the rest of the album agrees on it. If it does not, the song can be looked up the way a download is tagged, "
+            + "and every change is shown before it is written."
+        #expect(HealthCheck.noYear.fixMeaning(count: 1) == one)
+        #expect(checkWords(check: .noYear, refusal: nil, rule: nil, fixable: true, mixed: false, count: 1).primary
+            == "\(HealthCheck.noYear.meaningFor(count: 1)) \(one)")
+        #expect(HealthCheck.noYear.fixMeaning(count: 2).contains("The others can be looked up"))
     }
 
     /// Fails without the change: an album kept apart by libraries still says its parts are in

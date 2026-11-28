@@ -140,12 +140,14 @@ class HealthScreenShotsTest {
             popup { app.health.picked = HealthCheck.SplitAlbums }
             until("It Was Fun While It Lasted", 1)
             shot("health-split", 1_000)
-            opens(HealthCheck.SplitAlbums.fixMeaning()) { askToJoinAlbums(app, report().splitAlbums) }
+            opens(HealthCheck.SplitAlbums.fixMeaning(report().splitAlbums.size)) { askToJoinAlbums(app, report().splitAlbums) }
             shot("health-join", 1_000)
             popup { app.health.picked = HealthCheck.NoGenre }
             until("Teardrop", 1)
             shot("health-no-genre", 1_000)
-            opens(HealthCheck.NoYear.fixMeaning()) { askToFill(app, HealthCheck.NoYear, fillsFromAlbum(report().songs(HealthCheck.NoYear), app.library!!.index!!.songs, HealthTag.Year, SubsonicHealth)) }
+            opens(HealthCheck.NoYear.fixMeaning(report().count(HealthCheck.NoYear))) {
+                askToFill(app, HealthCheck.NoYear, fillsFromAlbum(report().songs(HealthCheck.NoYear), app.library!!.index!!.songs, HealthTag.Year, SubsonicHealth), report().count(HealthCheck.NoYear))
+            }
             shot("health-fill-year", 1_000)
             opens(LOOK_UP_TAGS) { lookUpSong(app, report().songs(HealthCheck.NoGenre).first { it.title == "Angel" }, HealthCheck.NoGenre) }
             until("Looking it up.", 0)

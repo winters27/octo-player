@@ -127,8 +127,9 @@ sealed interface HealthSheet {
     data class Duplicate(val title: String, val group: DuplicateGroup<SourceTrackEntity>, val keep: SourceTrackEntity? = null) : HealthSheet
 
     // Every finding's fix, shown before it runs: how many, and the first
-    // page of them.
-    data class FixAll(val check: HealthCheck, val preview: FixPreview) : HealthSheet
+    // page of them. `findings`: how many the check found, which its words
+    // follow (one song to fill in has no others to look up).
+    data class FixAll(val check: HealthCheck, val preview: FixPreview, val findings: Int) : HealthSheet
 
     // One split album joined. `rule`: the line about how the server groups
     // albums, when songs in other folders keep showing apart.
@@ -386,7 +387,7 @@ class HealthViewModel @Inject constructor(
             is FixAllOffer.LookUp -> lookUp(offer.batch)
             is FixAllOffer.Plan -> viewModelScope.launch {
                 val plan = plans.open(check, files.source.value, offers.value.edit, offer.counted, offer.counted.cross) ?: return@launch
-                if (cleared) plan.putAside() else show(HealthSheet.FixAll(check, FixPreview(plan.count, plan.lines, plan)))
+                if (cleared) plan.putAside() else show(HealthSheet.FixAll(check, FixPreview(plan.count, plan.lines, plan), shown.value.report()?.count(check) ?: plan.count))
             }
         }
     }
@@ -617,17 +618,23 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
         shown.report() == null && problem == null || fixAll == null -> Loading()
         else -> LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = ListPadding) {
             item(key = "words") {
-                val about = pageParagraphs(check, aboutWho, fixable = fixAll.count > 0, count = shown.report()?.count(check) ?: 2)
-                // The by-hand line sits a little further from the rows under it than from its own sentence.
-                Column(Modifier.padding(bottom = 8.dp)) {
-                    if (problem != null) Words(problem)
-                    Words(about.primary)
-                    about.hand?.let { Words(it, muted = true) }
-                }
+                CheckPageWords(problem, pageParagraphs(check, aboutWho, fixable = fixAll.count > 0, count = shown.report()?.count(check) ?: 2))
             }
             if (meta?.count == 0) item(key = "empty") { Words("Nothing to fix here any more.", muted = true) }
             listRows(items, null, heading = {}) { item -> LineRow(check, item?.row, offers, source, vm) }
         }
+    }
+}
+
+// The words at the top of a check's page: the read's problem, then what the check means with who
+// can fix it, then the by-hand line. A page with no who line draws the meaning alone.
+@Composable
+internal fun CheckPageWords(problem: String?, about: CheckWords) {
+    // The by-hand line sits a little further from the rows under it than from its own sentence.
+    Column(Modifier.padding(bottom = 8.dp)) {
+        if (problem != null) Words(problem)
+        Words(about.primary)
+        about.hand?.let { Words(it, muted = true) }
     }
 }
 

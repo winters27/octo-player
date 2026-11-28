@@ -271,12 +271,13 @@ import Testing
         switch row.fn {
         case "who":
             // A null refusal is the check's own advice, which the page says when nothing stops a fix.
-            try input.only(["check", "refusal", "mixed", "blockers", "sources", "rule", "banner", "n"])
+            try input.only(["check", "refusal", "mixed", "blockers", "sources", "rule", "banner", "n", "crossLibrary"])
             let check = try checkOf(input)
             guard input.has("refusal") else { throw input.problem("refusal is missing") }
             let mixed = try input.bool("mixed") ?? false
+            let cross = try input.bool("crossLibrary") ?? false
             guard let name = try input.string("refusal") else {
-                guard !mixed, !input.has("blockers"), !input.has("sources") else { throw input.problem("no refusal takes no other inputs") }
+                guard !mixed, !cross, !input.has("blockers"), !input.has("sources") else { throw input.problem("no refusal takes no other inputs") }
                 let rule = try ruleOf(input)
                 let count = try input.int("n") ?? 2
                 var group = rule.map { "who.none.\(check.rawValue).\($0.rawValue)" } ?? "who.none.\(check.rawValue)"
@@ -306,7 +307,22 @@ import Testing
             }
             let count = try input.int("n") ?? 2
             if count == 1 { groups.append("who.one.\(check.rawValue)") }
+            if cross {
+                // Albums all kept apart by libraries: the page's words are what they mean and
+                // nothing after it, so there is no who line to draw.
+                guard check == .splitAlbums else { throw input.problem("crossLibrary is for split albums") }
+                let primary = checkWords(check: check, refusal: refusal, rule: nil, fixable: false, mixed: mixed, banner: banner,
+                                         count: count, crossLibrary: true).primary
+                let lead = check.meaningFor(count: count, crossLibrary: true)
+                guard primary.hasPrefix(lead) else { throw input.problem("the page's words do not start with what the albums mean: \(primary)") }
+                let rest = String(primary.dropFirst(lead.count))
+                return Rendered(texts: [rest.hasPrefix(" ") ? String(rest.dropFirst()) : rest],
+                                groups: groups.map { "\($0).crossLibrary" } + ["who.crossLibrary\(count == 1 ? ".one" : "")"])
+            }
             guard let said = whoLine(check, refusal, mixed: mixed, banner: banner, count: count) else { throw input.problem("the banner says it all, so the row has no words") }
+            // The page's words end with the same sentence.
+            let primary = checkWords(check: check, refusal: refusal, rule: nil, fixable: false, mixed: mixed, banner: banner, count: count).primary
+            guard primary == "\(check.meaningFor(count: count)) \(said)" else { throw input.problem("the page's words do not end with the who line: \(primary)") }
             return Rendered(texts: [said], groups: groups)
         case "hand":
             try input.only(["check", "rule", "crossLibrary", "n"])
@@ -324,6 +340,12 @@ import Testing
             let count = try input.int("n") ?? 2
             return Rendered(texts: [check.meaningFor(count: count, crossLibrary: cross)],
                             groups: ["meaning.\(check.rawValue)\(cross ? ".crossLibrary" : "")\(count == 1 ? ".one" : "")"])
+        case "fix":
+            // The sentence over a check's preview, for the check's count of findings.
+            try input.only(["check", "n"])
+            let check = try checkOf(input)
+            let count = try input.int("n") ?? 2
+            return Rendered(texts: [check.fixMeaning(count: count)], groups: ["fix.\(check.rawValue)\(count == 1 ? ".one" : "")"])
         case "after":
             // `n` distinct albums, each one join answering why it still shows apart.
             try input.only(["kind", "n"])
@@ -428,6 +450,16 @@ import Testing
         }
         for check in HealthCheck.allCases where check != .duplicates {
             needed.insert("who.one.\(check.rawValue)")
+        }
+        // Albums all kept apart by libraries under every refusal a split albums page can show,
+        // for one album and several, and the fill-in fixes' sentence for one song and several.
+        for refusal in ["OwnerOnly", "Unknown", "NoUsername", "OffListener", "AdminBlockers", "CannotTags"] {
+            needed.insert("who.\(refusal).crossLibrary")
+        }
+        needed.formUnion(["who.crossLibrary", "who.crossLibrary.one", "who.one.SplitAlbums.crossLibrary"])
+        for check in [HealthCheck.noAlbumArtist, .noYear, .noGenre] {
+            needed.insert("fix.\(check.rawValue)")
+            needed.insert("fix.\(check.rawValue).one")
         }
         for group in ["who.none.one.NoLength", "hand.one.NoLength"] {
             needed.insert(group)

@@ -7,8 +7,9 @@ import OctoKit
 enum HealthSheet {
     /// One set of copies put right, keeping `keep` (nil for the best).
     case duplicate(title: String, group: DuplicateGroup<SourceTrack>, keep: SourceTrack?)
-    /// Every finding's fix, shown before it runs.
-    case fixAll(HealthCheck, FixPreview)
+    /// Every finding's fix, shown before it runs. `findings`: how many the check found, which its
+    /// words follow (one song to fill in has no others to look up).
+    case fixAll(HealthCheck, FixPreview, findings: Int)
     /// One split album joined.
     case join(title: String, words: String, steps: [FixStep])
     /// Songs with no length, asked of Find higher quality.

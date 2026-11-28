@@ -226,7 +226,7 @@ struct HealthCheckPage: View {
         default:
             let preview = health.fixAllPreview(check, offers: offers, source: model.source, serverIds: model.serverIds,
                                                crossLibrary: check == .splitAlbums ? model.crossLibrary(health) : [])
-            return (preview.count, { model.open(.fixAll(check, preview)) })
+            return (preview.count, { model.open(.fixAll(check, preview, findings: health.report.count(check))) })
         }
     }
 }

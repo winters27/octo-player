@@ -229,7 +229,7 @@ import Testing
         #expect(goneText(goneAtMillis: 13 * day - 1, nowMillis: 0) == "Deleted for good in 12 days")
         #expect(goneText(goneAtMillis: day + 5, nowMillis: 0) == "Deleted for good tomorrow")
         #expect(goneText(goneAtMillis: nil, nowMillis: 0) == "Kept until someone clears the trash")
-        let lines = [body, deletedLine(2, title: nil)] + HealthCheck.allCases.flatMap { [$0.fixAllLabel(2), $0.fixMeaning] }
+        let lines = [body, deletedLine(2, title: nil)] + HealthCheck.allCases.flatMap { [$0.fixAllLabel(2), $0.fixMeaning(count: 2), $0.fixMeaning(count: 1)] }
         for line in lines { #expect(!line.contains("\u{2014}") && !line.contains("\u{2013}") && !line.contains(" - "), "\(line)") }
     }
 

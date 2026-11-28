@@ -91,8 +91,9 @@ fun HealthCheck.fixAllShortLabel(count: Int): String = when (this) {
     else -> fixAllLabel(count)
 }
 
-// How a fix for a check works, in a sentence, for the preview.
-fun HealthCheck.fixMeaning(): String = when (this) {
+// How a fix for a check works, in a sentence, for the preview, for a check with `count` findings:
+// a fill-in with one song has no others to look up.
+fun HealthCheck.fixMeaning(count: Int): String = when (this) {
     HealthCheck.Duplicates ->
         "Keeps the best copy of each song, fills in the tags it lacks from the others, and moves the others to the server's trash, where they can be put back."
     HealthCheck.SplitAlbums ->
@@ -103,7 +104,13 @@ fun HealthCheck.fixMeaning(): String = when (this) {
     HealthCheck.NoLength ->
         "Asks the server for a higher quality copy of each song, which takes the damaged file's place once it passes the server's checks."
     HealthCheck.NoYear, HealthCheck.NoGenre, HealthCheck.NoAlbumArtist ->
-        "Fills in the tag where the rest of the album agrees on it. The others can be looked up the way a download is tagged, and every change is shown before it is written."
+        if (count == 1) {
+            "Fills in the tag where the rest of the album agrees on it. If it does not, the song can be looked up the way a download is tagged, " +
+                "and every change is shown before it is written."
+        } else {
+            "Fills in the tag where the rest of the album agrees on it. The others can be looked up the way a download is tagged, " +
+                "and every change is shown before it is written."
+        }
     HealthCheck.NoTrackNumber ->
         "Looks each song up the way a download is tagged, and shows what it found before anything is written."
 }

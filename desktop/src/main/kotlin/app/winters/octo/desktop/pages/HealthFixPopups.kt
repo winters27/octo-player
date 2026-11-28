@@ -133,7 +133,7 @@ fun askToFixDuplicates(app: AppState, groups: List<DuplicateGroup<Song>>) {
     app.popups.showCentred(WideForm) { close ->
         SheetTitle("Fix ${countText(fixes.size, "song", "songs")} you have twice")
         PopupPadding {
-            Line(HealthCheck.Duplicates.fixMeaning(), muted = true)
+            Line(HealthCheck.Duplicates.fixMeaning(fixes.size), muted = true)
             fixes.take(PREVIEW_LINES).forEachIndexed { i, fix ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Heading(groups[i].heading(SubsonicHealth))
@@ -211,7 +211,7 @@ fun askToJoinAlbums(app: AppState, albums: List<SplitAlbum<Song>>) {
     app.popups.showCentred(WideForm) { close ->
         SheetTitle(if (joins.size == 1) "Join this album" else "Join ${countText(joins.size, "album", "albums")}")
         PopupPadding {
-            Line(HealthCheck.SplitAlbums.fixMeaning(), muted = true)
+            Line(HealthCheck.SplitAlbums.fixMeaning(albums.size), muted = true)
             // How the server groups albums is a note under the words, not another paragraph of them.
             rule?.let { FormNote(it, NoteKind.Info, Modifier.padding(top = Space.Xs, bottom = Space.S), inset = 0.dp) }
             joins.take(PREVIEW_LINES).forEach { join ->
@@ -228,12 +228,13 @@ fun askToJoinAlbums(app: AppState, albums: List<SplitAlbum<Song>>) {
     }
 }
 
-// Tags filled in from the rest of each song's album.
-fun askToFill(app: AppState, check: HealthCheck, fills: List<Pair<Song, TagChange>>) {
+// Tags filled in from the rest of each song's album. `findings`: how many songs the check found,
+// which the words follow (one song has no others to look up).
+fun askToFill(app: AppState, check: HealthCheck, fills: List<Pair<Song, TagChange>>, findings: Int) {
     app.popups.showCentred(WideForm) { close ->
         SheetTitle("Fill in ${countText(fills.size, "song", "songs")}")
         PopupPadding {
-            Line(check.fixMeaning(), muted = true)
+            Line(check.fixMeaning(findings), muted = true)
             fills.take(PREVIEW_LINES).forEach { (song, change) -> Line("${song.title}: ${change.words()}") }
             More(PREVIEW_LINES, fills.size)
             Buttons("Fill in ${countText(fills.size, "song", "songs")}", close = close) {
@@ -248,7 +249,7 @@ fun askToAddCovers(app: AppState, songs: List<Song>) {
     app.popups.showCentred(WideForm) { close ->
         SheetTitle("Find ${countText(songs.size, "cover", "covers")}")
         PopupPadding {
-            Line(HealthCheck.NoCover.fixMeaning(), muted = true)
+            Line(HealthCheck.NoCover.fixMeaning(songs.size), muted = true)
             Buttons("Find ${countText(songs.size, "cover", "covers")}", close = close) {
                 app.runFix("Finding covers", songs.map { FixStep.AddCover(it.id, it.title) }, HealthCheck.NoCover)
             }

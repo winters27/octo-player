@@ -108,8 +108,9 @@ extension HealthCheck {
         }
     }
 
-    /// How a fix for a check works, in a sentence, for the preview.
-    public var fixMeaning: String {
+    /// How a fix for a check works, in a sentence, for the preview, for a check with `count`
+    /// findings: a fill-in with one song has no others to look up.
+    public func fixMeaning(count: Int) -> String {
         switch self {
         case .duplicates:
             "Keeps the best copy of each song, fills in the tags it lacks from the others, and moves the others to the server's trash, where they can be put back."
@@ -121,7 +122,11 @@ extension HealthCheck {
         case .noLength:
             "Asks the server for a higher quality copy of each song, which takes the damaged file's place once it passes the server's checks."
         case .noYear, .noGenre, .noAlbumArtist:
-            "Fills in the tag where the rest of the album agrees on it. The others can be looked up the way a download is tagged, and every change is shown before it is written."
+            count == 1
+                ? "Fills in the tag where the rest of the album agrees on it. If it does not, the song can be looked up the way a download is tagged, "
+                    + "and every change is shown before it is written."
+                : "Fills in the tag where the rest of the album agrees on it. The others can be looked up the way a download is tagged, "
+                    + "and every change is shown before it is written."
         case .noTrackNumber:
             "Looks each song up the way a download is tagged, and shows what it found before anything is written."
         }
@@ -301,7 +306,7 @@ extension HealthCheck {
     /// libraries, which no folder or release id can help.
     /// `count`: how many findings the check has; one song is "it", not "one".
     public func handAdvice(rule: AlbumRule?, crossLibrary: Bool = false, count: Int = 2) -> String {
-        if self == .splitAlbums && crossLibrary { return "Move \(count == 1 ? "the" : "each") album's songs into one library on your server, then let it rescan." }
+        if self == .splitAlbums && crossLibrary { return "Move \(count == 1 ? "the" : "each") album's songs into one library, then let the server rescan." }
         if self == .noLength && count == 1 { return "Play it to check. If it will not play, replace the file." }
         guard self == .splitAlbums, let rule else { return advice }
         switch rule {
@@ -405,16 +410,31 @@ public struct CheckWords: Equatable, Sendable {
     }
 }
 
+/// Whether nobody can fix a check from any page, its owner included: split albums that are all
+/// kept apart by libraries, which no join can make one.
+public func nobodyCanFix(_ check: HealthCheck, crossLibrary: Bool) -> Bool {
+    check == .splitAlbums && crossLibrary
+}
+
 /// The words of a check's page. Under a refusal: what it means and who can fix it, then the
 /// by-hand line (with no rule read, the check's own advice). Otherwise today's paragraph: what it means,
-/// then what the fix does when it can be done, or what to do by hand.
+/// then what the fix does when it can be done, or what to do by hand. `crossLibrary`: every split
+/// album is kept apart by libraries, so nobody can join them: no who line under any refusal, only
+/// what they mean and the move by hand.
 public func checkWords(check: HealthCheck, refusal: HealthRefusal?, rule: AlbumRule?, fixable: Bool, mixed: Bool,
                        banner: Bool = false, count: Int = 2, crossLibrary: Bool = false) -> CheckWords {
+    let meaning = check.meaningFor(count: count, crossLibrary: crossLibrary)
+    if nobodyCanFix(check, crossLibrary: crossLibrary) {
+        if refusal == nil && !fixable {
+            return CheckWords(primary: "\(meaning) \(check.handAdvice(rule: rule, crossLibrary: crossLibrary, count: count))")
+        }
+        return CheckWords(primary: meaning, hand: handLine(check, rule: rule, crossLibrary: crossLibrary, count: count))
+    }
     if let refusal {
         let said = whoLine(check, refusal, mixed: mixed, banner: banner, count: count).map { " \($0)" } ?? ""
-        return CheckWords(primary: "\(check.meaningFor(count: count, crossLibrary: crossLibrary))\(said)", hand: handLine(check, rule: rule, crossLibrary: crossLibrary, count: count))
+        return CheckWords(primary: "\(meaning)\(said)", hand: handLine(check, rule: rule, crossLibrary: crossLibrary, count: count))
     }
-    return CheckWords(primary: "\(check.meaningFor(count: count, crossLibrary: crossLibrary)) \(fixable ? check.fixMeaning : check.handAdvice(rule: rule, crossLibrary: crossLibrary, count: count))")
+    return CheckWords(primary: "\(meaning) \(fixable ? check.fixMeaning(count: count) : check.handAdvice(rule: rule, crossLibrary: crossLibrary, count: count))")
 }
 
 /// What the Join sheet says about the server's rule, when songs in other folders will keep showing apart.

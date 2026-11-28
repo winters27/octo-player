@@ -184,7 +184,7 @@ import Testing
 
     @Test func aFixableCheckKeepsTodaysWordsAndHasNoHandLine() {
         let words = checkWords(check: .noCover, refusal: nil, rule: nil, fixable: true, mixed: false)
-        #expect(words == CheckWords(primary: "\(HealthCheck.noCover.meaning) \(HealthCheck.noCover.fixMeaning)"))
+        #expect(words == CheckWords(primary: "\(HealthCheck.noCover.meaning) \(HealthCheck.noCover.fixMeaning(count: 2))"))
         #expect(words.hand == nil)
     }
 
