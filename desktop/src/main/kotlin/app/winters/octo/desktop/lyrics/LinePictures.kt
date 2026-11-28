@@ -133,6 +133,9 @@ internal class LinePictures(
                     } else {
                         handIn()
                         made.add(Made(line, ticket, copy))
+                        // A view closed meanwhile has already drained; what it
+                        // missed is closed here.
+                        if (closed) drain()
                     }
                 } finally {
                     lent.back(picture)
@@ -295,9 +298,12 @@ internal class LinePictures(
     }
 }
 
-// The blur a copy is drawn through: the layer's own kept blur at that
-// strength.
-internal val copyBlurFilter: (Float) -> ImageFilter = { blurOf(it).skiaImageFilter }
+// The blur a copy is drawn through: one made for that copy, from the same
+// factory the line's layer blur comes from, so the copy draws exactly as the
+// layer does. Skia keeps what a blur works out on the CPU for as long as the
+// blur lives, under a key no later draw asks for, so the copy closes it once
+// drawn and that goes with it.
+internal val copyBlurFilter: (Float) -> ImageFilter = { BlurEffect(it, it, TileMode.Decal).skiaImageFilter }
 
 // `picture` blurred as a layer with the blur `filters` gives for `radius`
 // would draw it, cut to what it covers and the blur's reach, on a surface
@@ -318,18 +324,27 @@ internal fun blurredCopy(
     val top = floor(drawn.top - reach)
     val width = (ceil(drawn.right + reach) - left).toInt()
     val height = (ceil(drawn.bottom + reach) - top).toInt()
-    val surface = surfaces(width, height)
-    val blur = Paint().apply { imageFilter = filters(radius) }
+    // The blur first, so a surface that cannot be made still closes it.
+    val filter = filters(radius)
     try {
-        val canvas = surface.canvas
-        canvas.translate(-left, -top)
-        canvas.saveLayer(null, blur)
-        step(canvas)
-        canvas.drawPicture(picture)
-        canvas.restore()
-        return BlurCopy(surface.makeImageSnapshot(), left, top, version, radius)
+        val surface = surfaces(width, height)
+        try {
+            val blur = Paint().apply { imageFilter = filter }
+            try {
+                val canvas = surface.canvas
+                canvas.translate(-left, -top)
+                canvas.saveLayer(null, blur)
+                step(canvas)
+                canvas.drawPicture(picture)
+                canvas.restore()
+                return BlurCopy(surface.makeImageSnapshot(), left, top, version, radius)
+            } finally {
+                blur.close()
+            }
+        } finally {
+            surface.close()
+        }
     } finally {
-        blur.close()
-        surface.close()
+        filter.close()
     }
 }

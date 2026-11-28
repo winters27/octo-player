@@ -237,16 +237,20 @@ internal fun edgePaint(): Paint = Paint().apply {
 private val Shrink = FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR)
 
 // Draws a frame's small copy into the tiny surface, softened by the edge
-// blur, clearing what the last frame left there.
+// blur, clearing what the last frame left there. Each frame takes a blur of
+// its own and closes it after the draw: Skia keeps what a blur works out on
+// the CPU for as long as the blur lives, so one kept for a whole loop would
+// hold a little of every frame.
 internal class TinyCopier : AutoCloseable {
-    private val paint = edgePaint()
-
     fun draw(copy: SkiaImage, tiny: Surface) {
         tiny.canvas.clear(0)
-        tiny.canvas.drawImageRect(copy, Rect.makeWH(copy.width.toFloat(), copy.height.toFloat()), Rect.makeWH(tiny.width.toFloat(), tiny.height.toFloat()), Shrink, paint, true)
+        edgePaint().use { paint ->
+            tiny.canvas.drawImageRect(copy, Rect.makeWH(copy.width.toFloat(), copy.height.toFloat()), Rect.makeWH(tiny.width.toFloat(), tiny.height.toFloat()), Shrink, paint, true)
+        }
     }
 
-    override fun close() = paint.close()
+    // Nothing is held between frames.
+    override fun close() {}
 }
 
 // Reads frames while the loop plays: each new one is copied into a bitmap
