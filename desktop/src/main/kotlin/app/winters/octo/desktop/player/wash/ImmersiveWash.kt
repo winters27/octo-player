@@ -26,6 +26,7 @@ import app.winters.octo.player.immersive.WashVisibility
 import app.winters.octo.player.immersive.dollyScale
 import app.winters.octo.player.immersive.targetFps
 import app.winters.octo.desktop.ui.LateClose
+import app.winters.octo.desktop.ui.LocalSoftwareDrawing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.jetbrains.skia.Image
@@ -61,9 +62,11 @@ fun ImmersiveWash(
     moving: Boolean,
     dolly: () -> Float,
     modifier: Modifier = Modifier,
+    // Makes the wash's renderer, once.
+    newRenderer: () -> WashRenderer = { WashRenderer() },
     opacity: () -> Float = { 1f },
 ) {
-    val renderer = remember { WashRenderer() }
+    val renderer = remember { newRenderer() }
     val covers = remember { CoverSwap<Image>() }
     val first = remember { FirstFrame() }
     // One more for every frame drawn; only the drawing reads it.
@@ -72,6 +75,8 @@ fun ImmersiveWash(
     val fadeIn = motionScale().ms(FadeInMs.toInt())
     var arrivals by remember { mutableIntStateOf(0) }
 
+    // Whether this window draws without its graphics card.
+    val software = LocalSoftwareDrawing.current
     val focused = LocalWindowInfo.current.isWindowFocused
     val target by rememberUpdatedState(targetFps(if (focused) WashVisibility.Focused else WashVisibility.Unfocused, fpsLimit, powerSave = false))
     val tempo by rememberUpdatedState(bpm)
@@ -132,7 +137,9 @@ fun ImmersiveWash(
                 val zoom = dollyScale(dolly())
                 val alpha = shown.value * opacity()
                 drawIntoCanvas { canvas ->
-                    if (renderer.draw(canvas.skiaCanvas, size.width, size.height, clock.motion, clock.fade.mix, zoom, alpha)) first.drawn = true
+                    // Nothing moving and no cover fading.
+                    val still = !clock.busy(moving)
+                    if (renderer.draw(canvas.skiaCanvas, size.width, size.height, clock.motion, clock.fade.mix, zoom, alpha, still, software)) first.drawn = true
                 }
             },
     )

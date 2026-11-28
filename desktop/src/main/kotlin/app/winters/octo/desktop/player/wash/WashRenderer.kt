@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.player.wash
 
+import app.winters.octo.desktop.ui.LateClose
 import app.winters.octo.player.immersive.BlurStepAcross
 import app.winters.octo.player.immersive.BlurStepDown
 import app.winters.octo.player.immersive.CompositeShader
@@ -27,6 +28,7 @@ import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Shader
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -46,7 +48,14 @@ import kotlin.random.Random
 // it was drawn with, so they are made for it and closed once it is drawn
 // (what was drawn keeps its own hold on them); the paint and the covers'
 // shaders are made once.
-class WashRenderer : AutoCloseable {
+class WashRenderer(
+    // Where each frame's speck of noise comes from.
+    private val seeds: () -> Float = { Random.nextFloat() * 64f },
+    // Takes a kept frame no longer wanted, to close once no frame draws it.
+    private val closer: (AutoCloseable) -> Unit = { LateClose.close(it) },
+    // Whether a still frame is kept at all.
+    private val keep: Boolean = true,
+) : AutoCloseable {
     private val composite = RuntimeShaderBuilder(RuntimeEffect.makeForShader(CompositeShader))
     private val final = RuntimeShaderBuilder(RuntimeEffect.makeForShader(FinalShader))
     private val squareBounds = IRect.makeWH(WashSize, WashSize)
@@ -57,6 +66,18 @@ class WashRenderer : AutoCloseable {
     private var newCover: Image? = null
     private var oldShader: Shader? = null
     private var newShader: Shader? = null
+
+    // The still frame kept, while what it was drawn from holds.
+    private var kept: KeptWash? = null
+
+    // Filter chains built and still frames kept by this wash.
+    internal var chainsBuilt = 0
+        private set
+    internal var keptMade = 0
+        private set
+
+    // The still frame kept now, if any.
+    internal val keptFrame: KeptWash? get() = kept
 
     // The phone's platform blur radius turned into the spread Skia takes
     // (Android's blur treats a radius r as a spread of 0.57735 r + 0.5).
@@ -91,9 +112,18 @@ class WashRenderer : AutoCloseable {
     }
 
     // Draws one frame over a width x height area. `zoom` scales the final
-    // magnification, for the way in; `alpha` fades it in.
-    fun draw(canvas: Canvas, width: Float, height: Float, motion: WashMotion, fade: Float, zoom: Float, alpha: Float): Boolean {
+    // magnification, for the way in; `alpha` fades it in. `still` says
+    // nothing moves and no cover is fading; `software` that the window
+    // draws without its graphics card.
+    fun draw(canvas: Canvas, width: Float, height: Float, motion: WashMotion, fade: Float, zoom: Float, alpha: Float, still: Boolean = false, software: Boolean = false): Boolean {
         if (newCover == null || width <= 0f || height <= 0f) return false
+        drawLive(canvas, width, height, motion, fade, zoom, alpha, seeds())
+        if (still) WashCounters.drewLive()
+        return true
+    }
+
+    // One frame worked out as it is drawn, `seed` placing its speck of noise.
+    private fun drawLive(canvas: Canvas, width: Float, height: Float, motion: WashMotion, fade: Float, zoom: Float, alpha: Float, seed: Float) {
         val b = motion.breathing
         WashCopies.forEachIndexed { i, copy -> copyPlacement(copy, motion.time, motion.rotation, b, placement, i * 6) }
         for (i in WashCopies.indices) {
@@ -104,7 +134,7 @@ class WashRenderer : AutoCloseable {
         composite.uniform("rotation", motion.rotation)
         composite.uniform("warp", motion.warpPhase)
         composite.uniform("fade", fade)
-        final.uniform("seed", Random.nextFloat() * 64f)
+        final.uniform("seed", seed)
 
         // Steps 1 and 2, in the square's own pixels.
         val shader = composite.makeShader()
@@ -119,6 +149,7 @@ class WashRenderer : AutoCloseable {
             .makeConcat(Matrix33.makeTranslate(-WashSize / 2f, -WashSize / 2f))
         val placed = ImageFilter.makeMatrixTransform(place, smooth, blurred)
         val washed = ImageFilter.makeRuntimeShader(final, "wash", placed)
+        chainsBuilt++
         try {
             paint.imageFilter = washed
             paint.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
@@ -132,10 +163,11 @@ class WashRenderer : AutoCloseable {
             square.close()
             shader.close()
         }
-        return true
     }
 
     override fun close() {
+        kept?.close()
+        kept = null
         oldShader?.close()
         newShader?.close()
         oldShader = null
@@ -158,4 +190,34 @@ class WashRenderer : AutoCloseable {
     private fun coverShader(image: Image): Shader = image.makeShader(FilterTileMode.REPEAT, FilterTileMode.REPEAT, SamplingMode.LINEAR)
 
     private fun spread(step: Float): Float = 0.57735f * blurRadiusFor(blurSigmaTexels(step)) * WashBlurBoost + 0.5f
+}
+
+// What the washes drew since they were last asked: still draws worked out
+// live, draws from a kept frame, and kept frames made.
+data class WashCounts(val live: Long, val kept: Long, val made: Long)
+
+// Every wash's draws in this process, counted for the memory log. Only the
+// log's line takes them, starting again from nothing; anything else peeks.
+object WashCounters {
+    private val live = AtomicLong()
+    private val kept = AtomicLong()
+    private val made = AtomicLong()
+
+    internal fun drewLive() {
+        live.incrementAndGet()
+    }
+
+    internal fun drewKept() {
+        kept.incrementAndGet()
+    }
+
+    internal fun madeKept() {
+        made.incrementAndGet()
+    }
+
+    // The counts since the last take, and from now on counting from nothing.
+    fun takeAndReset(): WashCounts = WashCounts(live.getAndSet(0), kept.getAndSet(0), made.getAndSet(0))
+
+    // The counts since the last take, left as they are.
+    fun peek(): WashCounts = WashCounts(live.get(), kept.get(), made.get())
 }
