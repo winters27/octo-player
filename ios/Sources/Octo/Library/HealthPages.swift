@@ -154,8 +154,10 @@ struct HealthCheckPage: View {
             if rows.hasServer && model.settledRead == nil {
                 HealthWords(check.meaning)
             } else {
+                let allCross = check == .splitAlbums
+                    && health.allCrossLibrary(serverIds: model.serverIds, notes: model.files?.actions?.splitNotes ?? [])
                 let words = checkWords(check: check, refusal: model.refusal(check, health), rule: rows.hasServer ? model.albumRule : nil,
-                                       fixable: fixable, mixed: rows.mixed)
+                                       fixable: fixable, mixed: rows.mixed, count: health.report.count(check), crossLibrary: allCross)
                 HealthWords(words.primary)
                 if let hand = words.hand { HealthWords(hand, muted: true) }
             }

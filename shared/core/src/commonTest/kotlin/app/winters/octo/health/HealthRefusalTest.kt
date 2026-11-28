@@ -193,6 +193,25 @@ class HealthRefusalTest {
         assertEquals("${split.meaning()} ${split.handAdvice(AlbumRule.FolderOnly)}", checkWords(split, null, AlbumRule.FolderOnly, false).primary)
     }
 
+    // Red when a check with one finding still says "these", or albums all kept apart by libraries
+    // are still sent to folders and release ids by hand.
+    @Test
+    fun aPageSaysThisForOneFindingAndMovesAlbumsKeptApartByLibrariesIntoOne() {
+        val one = checkWords(HealthCheck.NoLength, Refusal.OwnerOnly, null, fixable = false, count = 1)
+        assertTrue(one.primary, one.primary.endsWith("Only your server's owner can find a better copy of this song, from Library health in the Octo app or on Octo's dashboard."))
+        val many = checkWords(HealthCheck.NoLength, Refusal.OwnerOnly, null, fixable = false, count = 3)
+        assertTrue(many.primary, many.primary.contains("find better copies of these songs"))
+        // Copies stay plural.
+        assertTrue(checkWords(HealthCheck.Duplicates, Refusal.Unknown, null, fixable = false, count = 1).primary.contains("fix these copies"))
+        val move = "Move the album's songs into one library on your server, then let it rescan."
+        val split = HealthCheck.SplitAlbums
+        assertEquals("By hand: $move", checkWords(split, Refusal.OwnerOnly, AlbumRule.Folder, false, crossLibrary = true).hand)
+        assertEquals(split.handLine(AlbumRule.Folder), checkWords(split, Refusal.OwnerOnly, AlbumRule.Folder, false).hand)
+        assertEquals("${split.meaning()} $move", checkWords(split, null, AlbumRule.Folder, false, crossLibrary = true).primary)
+        // Only split albums have the library advice.
+        assertEquals(HealthCheck.NoYear.handLine(null), checkWords(HealthCheck.NoYear, Refusal.OwnerOnly, null, false, crossLibrary = true).hand)
+    }
+
     @Test
     fun aSplitAlbumWhoseOnlyDifferenceIsSomethingElseSaysItsPartsAreInDifferentFolders() {
         val album = SplitAlbum(

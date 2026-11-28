@@ -337,6 +337,18 @@ class HealthFixPlansTest {
         assertFalse(two.crossLibrary)
     }
 
+    // Red when a check is told all its albums are kept apart by libraries while one is not, or
+    // when none is.
+    @Test
+    fun theCheckKnowsWhenEveryAlbumIsKeptApartByLibraries() = timed(120) {
+        val tracks = splitTracks()
+        val rig = rig(tracks, onServer(tracks))
+        suspend fun all(cross: CrossLibraryIndex) = rig.build.lines(HealthCheck.SplitAlbums, server, AlbumRule.Folder, cross).allCrossLibrary()
+        assertTrue(all(CrossLibraryIndex(listOf(SplitNote(listOf("nb"), "crossLibrary")))))
+        assertFalse(all(CrossLibraryIndex.None))
+        assertFalse(all(CrossLibraryIndex(listOf(SplitNote(listOf("zzz"), "crossLibrary")))))
+    }
+
     @Test
     fun fixAllLeavesACrossLibraryAlbumOut() = timed(120) {
         val tracks = splitTracks()

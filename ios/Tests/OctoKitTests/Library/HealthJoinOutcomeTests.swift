@@ -249,6 +249,24 @@ import Testing
                 health.report.splitAlbums.firstIndex { $0.title == "Beta" } ?? -1)
     }
 
+    /// Fails without the change: the page cannot tell that every album is kept apart by libraries,
+    /// and says to fix folders and release ids that cannot help. Also the singular who line.
+    @Test func everyAlbumKeptApartByLibrariesSendsTheHandLineToLibraries() {
+        let (health, ids, _, _) = twoSplits()
+        let both = [SplitNote(songs: ["sa1"], reason: .crossLibrary), SplitNote(songs: ["sb2"], reason: .crossLibrary)]
+        #expect(health.allCrossLibrary(serverIds: ids, notes: both))
+        #expect(!health.allCrossLibrary(serverIds: ids, notes: [both[0]]))
+        #expect(!health.allCrossLibrary(serverIds: ids, notes: []))
+        let move = "By hand: Move the album's songs into one library on your server, then let it rescan."
+        #expect(checkWords(check: .splitAlbums, refusal: .ownerOnly, rule: .folder, fixable: false, mixed: false, crossLibrary: true).hand == move)
+        #expect(checkWords(check: .splitAlbums, refusal: .ownerOnly, rule: .folder, fixable: false, mixed: false).hand == handLine(.splitAlbums, rule: .folder))
+        let one = checkWords(check: .noLength, refusal: .ownerOnly, rule: nil, fixable: false, mixed: false, count: 1)
+        #expect(one.primary.hasSuffix("Only your server's owner can find a better copy of this song, from Library health in the Octo app or on Octo's dashboard."))
+        let many = checkWords(check: .noLength, refusal: .ownerOnly, rule: nil, fixable: false, mixed: false, count: 3)
+        #expect(many.primary.contains("find better copies of these songs"))
+        #expect(checkWords(check: .duplicates, refusal: .unknown, rule: nil, fixable: false, mixed: false, count: 1).primary.contains("fix these copies"))
+    }
+
     @Test func aSplitAlbumMatchesANoteWhenItsServerIdsOverlapTheNotesSongs() {
         let (health, ids, alpha, beta) = twoSplits()
         #expect(alpha >= 0 && beta >= 0 && alpha != beta)

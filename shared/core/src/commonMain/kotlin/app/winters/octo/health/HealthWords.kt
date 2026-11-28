@@ -201,15 +201,27 @@ fun HealthCheck.fixVerb(): String = when (this) {
     HealthCheck.NoLength -> "find better copies of these songs"
 }
 
-// The sentence for why a check cannot be fixed here, with `{verb}` filled.
-fun Refusal.words(check: HealthCheck): String = when (this) {
-    Refusal.OwnerOnly -> "Only your server's owner can ${check.fixVerb()}, from Library health in the Octo app or on Octo's dashboard."
-    Refusal.Unknown -> "Your server's owner can ${check.fixVerb()} from Library health on Octo's dashboard."
+// `fixVerb` for `count` findings: one album, song or cover is "this", not
+// "these". Copies stay plural, as a set is always two or more.
+fun HealthCheck.fixVerb(count: Int): String = if (count != 1) fixVerb() else when (this) {
+    HealthCheck.Duplicates -> fixVerb()
+    HealthCheck.SplitAlbums -> "join this album"
+    HealthCheck.NoTrackNumber -> "look this song up"
+    HealthCheck.NoAlbumArtist, HealthCheck.NoYear, HealthCheck.NoGenre -> "fill this tag in"
+    HealthCheck.NoCover -> "find this cover"
+    HealthCheck.NoLength -> "find a better copy of this song"
+}
+
+// The sentence for why a check cannot be fixed here, with `{verb}` filled
+// for `count` findings (more than one unless told).
+fun Refusal.words(check: HealthCheck, count: Int = 2): String = when (this) {
+    Refusal.OwnerOnly -> "Only your server's owner can ${check.fixVerb(count)}, from Library health in the Octo app or on Octo's dashboard."
+    Refusal.Unknown -> "Your server's owner can ${check.fixVerb(count)} from Library health on Octo's dashboard."
     Refusal.NoUsername -> "Sign in with your username to fix these here."
     Refusal.OffListener ->
         "Library actions are off on this server, so nothing can be fixed from here. " +
             "Your server's owner can turn them on under Library actions on Octo's dashboard."
-    is Refusal.AdminBlockers -> blockerWords(check)
+    is Refusal.AdminBlockers -> blockerWords(check, count)
     Refusal.CannotCovers -> "This server cannot look covers up."
     Refusal.CannotTags -> "This server cannot change these tags."
     Refusal.CannotRemove -> "This server cannot remove songs."
@@ -236,7 +248,7 @@ fun HealthCheck.blockerAction(): String? = when (this) {
 // list and turn rehearsal off." Every blocker in one sentence: the check's
 // own action joins "turn library actions on" when both are off; two items
 // read "a and b", three "a, b and c".
-private fun Refusal.AdminBlockers.blockerWords(check: HealthCheck): String {
+private fun Refusal.AdminBlockers.blockerWords(check: HealthCheck, count: Int): String {
     val action = when (check.blockerAction()) {
         "delete" -> "the Delete action"
         "betterQuality" -> "the Better quality action"
@@ -250,9 +262,9 @@ private fun Refusal.AdminBlockers.blockerWords(check: HealthCheck): String {
     }
     if (notAllowed) items += "add yourself to the allowed list"
     if (rehearsal) items += "turn rehearsal off"
-    if (items.isEmpty()) return Refusal.Unknown.words(check)
+    if (items.isEmpty()) return Refusal.Unknown.words(check, count)
     val list = if (items.size == 1) items[0] else items.dropLast(1).joinToString(", ") + " and " + items.last()
-    return "To ${check.fixVerb()} here, open Library actions on Octo's dashboard and $list."
+    return "To ${check.fixVerb(count)} here, open Library actions on Octo's dashboard and $list."
 }
 
 // The refusal as a page says it: on a page that mixes songs of the Octo
@@ -260,25 +272,28 @@ private fun Refusal.AdminBlockers.blockerWords(check: HealthCheck): String {
 // `banner`: the dashboard's banner already names what an admin turns on
 // page-wide, so only the check's own action is said, and nothing (null) when
 // there is none; the apps never show a banner.
-fun Refusal.sentence(check: HealthCheck, mixed: Boolean = false, banner: Boolean = false): String? {
-    val own = if (banner && this is Refusal.AdminBlockers) bannerWords(check) ?: return null else words(check)
+fun Refusal.sentence(check: HealthCheck, mixed: Boolean = false, banner: Boolean = false, count: Int = 2): String? {
+    val own = if (banner && this is Refusal.AdminBlockers) bannerWords(check, count) ?: return null else words(check, count)
     return if (mixed) MIXED_PREFIX + own.replaceFirstChar { it.lowercase() } else own
 }
 
 // What an admin-blockers sentence says under the dashboard's banner: the check's own action, which the banner lacks.
-private fun Refusal.AdminBlockers.bannerWords(check: HealthCheck): String? {
+private fun Refusal.AdminBlockers.bannerWords(check: HealthCheck, count: Int): String? {
     val action = when (check.blockerAction()) {
         "delete" -> "the Delete action"
         "betterQuality" -> "the Better quality action"
         else -> null
     }
-    return if (actionOff && action != null) "To ${check.fixVerb()} here, also turn on $action under Library actions." else null
+    return if (actionOff && action != null) "To ${check.fixVerb(count)} here, also turn on $action under Library actions." else null
 }
 
 // What to do by hand for a check: today's advice, and for split albums the
 // advice that fits how the server groups albums (today's advice when the
 // server has not said).
-fun HealthCheck.handAdvice(rule: AlbumRule?): String = when {
+// `crossLibrary`: every split album is kept apart by libraries, which no
+// folder or release id can help, so the advice is to move the songs into one library.
+fun HealthCheck.handAdvice(rule: AlbumRule?, crossLibrary: Boolean = false): String = when {
+    this == HealthCheck.SplitAlbums && crossLibrary -> "Move the album's songs into one library on your server, then let it rescan."
     this != HealthCheck.SplitAlbums || rule == null -> advice()
     rule == AlbumRule.Tags ->
         "Give every song of the album the same album title, album artist, year and MusicBrainz release id with a tag editor, then let the server rescan."
@@ -286,19 +301,30 @@ fun HealthCheck.handAdvice(rule: AlbumRule?): String = when {
     else -> "Put the album's songs in one folder, or give them one MusicBrainz release id with a tag editor, then let the server rescan."
 }
 
-fun HealthCheck.handLine(rule: AlbumRule?): String = "By hand: ${handAdvice(rule)}"
+fun HealthCheck.handLine(rule: AlbumRule?, crossLibrary: Boolean = false): String = "By hand: ${handAdvice(rule, crossLibrary)}"
 
 // What a check's page says: the meaning, then either what the server's fixes
 // do, what to do by hand, or why it cannot be fixed here with the hand line
 // apart (`hand`, set only with a refusal).
 data class CheckWords(val primary: String, val hand: String?)
 
-fun checkWords(check: HealthCheck, refusal: Refusal?, rule: AlbumRule?, fixable: Boolean, mixed: Boolean = false, banner: Boolean = false): CheckWords =
+// `count`: how many findings the check has, so one reads "this song";
+// `crossLibrary`: every split album is kept apart by libraries.
+fun checkWords(
+    check: HealthCheck,
+    refusal: Refusal?,
+    rule: AlbumRule?,
+    fixable: Boolean,
+    mixed: Boolean = false,
+    banner: Boolean = false,
+    count: Int = 2,
+    crossLibrary: Boolean = false,
+): CheckWords =
     if (refusal == null) {
-        CheckWords("${check.meaning()} ${if (fixable) check.fixMeaning() else check.handAdvice(rule)}", null)
+        CheckWords("${check.meaning()} ${if (fixable) check.fixMeaning() else check.handAdvice(rule, crossLibrary)}", null)
     } else {
-        val said = refusal.sentence(check, mixed, banner)?.let { " $it" }.orEmpty()
-        CheckWords("${check.meaning()}$said", check.handLine(rule))
+        val said = refusal.sentence(check, mixed, banner, count)?.let { " $it" }.orEmpty()
+        CheckWords("${check.meaning()}$said", check.handLine(rule, crossLibrary))
     }
 
 // After a join: how many albums still show apart, and why, one line for each

@@ -96,12 +96,12 @@ class HealthWordsTableTest {
             "who" -> {
                 // The page's words: the check's meaning, then this sentence.
                 val check = checkOf(input)
-                val words = checkWords(check, refusal(check, input), rule(input), fixable = false, mixed = input.flag("mixed"), banner = input.flag("banner"))
+                val words = checkWords(check, refusal(check, input), rule(input), fixable = false, mixed = input.flag("mixed"), banner = input.flag("banner"), count = if (input.containsKey("n")) input.count("n") else 2)
                 val meaning = "${check.meaning()} "
                 require(words.primary.startsWith(meaning)) { "the page's words do not start with the check's meaning: ${words.primary}" }
                 words.primary.removePrefix(meaning)
             }
-            "hand" -> checkOf(input).handLine(rule(input))
+            "hand" -> checkOf(input).handLine(rule(input), crossLibrary = input.flag("crossLibrary"))
             "after" -> when (val kind = input.text("kind")) {
                 "unknown" -> UNSURE_AFTER
                 else -> afterLine(MergeReason.of(kind) ?: error("an after row names a kind the apps do not know: $kind"), input.count("n"))
@@ -203,6 +203,14 @@ class HealthWordsTableTest {
         assertTrue("AdminBlockers rows by things to do: $sizes", sizes.containsAll(setOf(1, 2, 3)))
         assertEquals(setOf(null, "delete", "betterQuality"), blockers.map { it.text("action") }.toSet())
         assertTrue(who.any { it.flag("mixed") })
+        // The singular rows: every check whose verb changes with one finding, owner-only and unknown, and the banner row.
+        val singular = who.filter { it.count("n") == 1 }
+        assertEquals(
+            HealthCheck.entries.filter { it != HealthCheck.Duplicates }.map { it.name }.toSet(),
+            singular.filter { it.text("refusal") == "OwnerOnly" }.map { it.text("check") }.toSet(),
+        )
+        assertTrue(singular.any { it.flag("banner") })
+        assertTrue(of("hand").any { it.flag("crossLibrary") })
         // The banner rows: each check that has an action of its own.
         assertEquals(setOf("Duplicates", "NoLength"), who.filter { it.flag("banner") }.map { it.text("check") }.toSet())
         for (name in listOf("NoSource", "NoSourceListener")) {

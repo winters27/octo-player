@@ -96,4 +96,16 @@ class HealthLayoutTest {
         assertTrue(answered.primary, answered.primary.startsWith(check.meaning()) && answered.primary.length > check.meaning().length)
         assertEquals(checkWords(check, Refusal.Unknown, null, fixable = false), answered)
     }
+
+    // Red when the page stops passing its count and its libraries to the words.
+    @Test
+    fun aPageSaysThisAlbumForOneAndMovesAlbumsKeptApartByLibrariesIntoOne() {
+        val check = HealthCheck.SplitAlbums
+        val who = PageWords(Refusal.OwnerOnly, null, mixed = false, allCross = true)
+        val one = pageParagraphs(check, who, fixable = false, count = 1)
+        assertTrue(one.primary, "can join this album" in one.primary)
+        assertEquals("By hand: Move the album's songs into one library on your server, then let it rescan.", one.hand)
+        val many = pageParagraphs(check, who.copy(allCross = false), fixable = false, count = 4)
+        assertTrue(many.primary, "can join these albums" in many.primary)
+    }
 }

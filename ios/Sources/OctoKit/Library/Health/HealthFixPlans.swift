@@ -195,6 +195,11 @@ extension PhoneHealth {
         return out
     }
 
+    /// Whether every split album is kept apart by libraries, so no folder or release id can join any.
+    public func allCrossLibrary(serverIds: [String: String], notes: [SplitNote]) -> Bool {
+        !report.splitAlbums.isEmpty && crossLibraryAlbums(serverIds: serverIds, notes: notes).count == report.splitAlbums.count
+    }
+
     /// A check's missing tag filled where the rest of the album agrees, one step per song the
     /// server has.
     public func fillSteps(_ check: HealthCheck, serverIds: [String: String]) -> [FixStep] {

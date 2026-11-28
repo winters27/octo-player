@@ -271,7 +271,7 @@ import Testing
         switch row.fn {
         case "who":
             // A null refusal is the check's own advice, which the page says when nothing stops a fix.
-            try input.only(["check", "refusal", "mixed", "blockers", "sources", "rule", "banner"])
+            try input.only(["check", "refusal", "mixed", "blockers", "sources", "rule", "banner", "n"])
             let check = try checkOf(input)
             guard input.has("refusal") else { throw input.problem("refusal is missing") }
             let mixed = try input.bool("mixed") ?? false
@@ -302,14 +302,17 @@ import Testing
                 case nil: break
                 }
             }
-            guard let said = whoLine(check, refusal, mixed: mixed, banner: banner) else { throw input.problem("the banner says it all, so the row has no words") }
+            let count = try input.int("n") ?? 2
+            if count == 1 { groups.append("who.one.\(check.rawValue)") }
+            guard let said = whoLine(check, refusal, mixed: mixed, banner: banner, count: count) else { throw input.problem("the banner says it all, so the row has no words") }
             return Rendered(texts: [said], groups: groups)
         case "hand":
-            try input.only(["check", "rule"])
+            try input.only(["check", "rule", "crossLibrary"])
             let check = try checkOf(input)
             let rule = try ruleOf(input)
-            let group = rule.map { "hand.\(check.rawValue).\($0.rawValue)" } ?? "hand.\(check.rawValue)"
-            return Rendered(texts: [handLine(check, rule: rule)], groups: [group])
+            let cross = try input.bool("crossLibrary") ?? false
+            let group = cross ? "hand.crossLibrary" : (rule.map { "hand.\(check.rawValue).\($0.rawValue)" } ?? "hand.\(check.rawValue)")
+            return Rendered(texts: [handLine(check, rule: rule, crossLibrary: cross)], groups: [group])
         case "after":
             // `n` distinct albums, each one join answering why it still shows apart.
             try input.only(["kind", "n"])
@@ -400,7 +403,7 @@ import Testing
         var needed: Set<String> = [
             "who.mixed", "who.AdminBlockers.items1", "who.AdminBlockers.items2", "who.AdminBlockers.items3",
             "who.AdminBlockers.delete", "who.AdminBlockers.betterQuality",
-            "who.banner.Duplicates", "who.banner.NoLength",
+            "who.banner.Duplicates", "who.banner.NoLength", "hand.crossLibrary",
             "split", "sheet.folder", "sheet.folderOnly", "sheet.tags", "sheet.unknown",
             "head.moved.1", "head.moved.many", "head.gave.1", "head.gave.many", "head.matched",
             "old", "join.libraries", "after.unknown",
@@ -410,6 +413,9 @@ import Testing
         for refusal in ["OwnerOnly", "Unknown", "NoUsername", "OffListener", "AdminBlockers", "CannotCovers", "CannotTags", "CannotRemove",
                         "NoSource", "NoSourceListener", "NotListedListener", "RehearsalListener", "ActionOffListener"] {
             needed.insert("who.\(refusal)")
+        }
+        for check in HealthCheck.allCases where check != .duplicates {
+            needed.insert("who.one.\(check.rawValue)")
         }
         for check in HealthCheck.allCases {
             // Every verb, the advice with no refusal, and the hand line.

@@ -356,6 +356,18 @@ class HealthLines internal constructor(
         OWNER, gen, key.first, key.second, key.third, row = ::splitOf,
     ).firstOrNull()
 
+    // Whether every split album is kept apart by libraries, so no folder or
+    // release id can join any of them. The server's notes name at least as
+    // many albums as there are, and each album is then checked against them.
+    suspend fun allCrossLibrary(): Boolean = io {
+        if (check != HealthCheck.SplitAlbums || source == null) return@io false
+        val gen = gen()
+        val total = db.readLong("SELECT COUNT(*) FROM health_split WHERE owner = ? AND gen = ?", OWNER, gen)
+        if (total == 0L || cross.notes.count { it.crossLibrary } < total) return@io false
+        db.read("SELECT setId FROM health_split WHERE owner = ? AND gen = ?", OWNER, gen) { it.getLong(0) }
+            .all { setId -> cross.covers(db.read(SPLIT_SERVER_IDS_SQL, OWNER, gen, setId, source) { it.getString(0) }) }
+    }
+
     // A split album's heading: its title, artist and how many parts, why
     // its parts are one and how they differ, and whether the server in use
     // has a song of its first part to lead a join and one of another to

@@ -207,7 +207,8 @@ internal data class FixAllAsk(val gen: Long?, val source: String?, val offers: H
 // What a check's page says about who can fix it: why not (null when the fix
 // is offered or nothing is said), how the server groups albums, and whether
 // the page also lists songs from other places than the Octo server.
-data class PageWords(val refusal: Refusal?, val rule: AlbumRule?, val mixed: Boolean)
+// `allCross`: every split album is kept apart by libraries.
+data class PageWords(val refusal: Refusal?, val rule: AlbumRule?, val mixed: Boolean, val allCross: Boolean = false)
 
 private const val WORDS_OWNER = "words"
 
@@ -356,7 +357,10 @@ class HealthViewModel @Inject constructor(
                 if (gen == null) return@mapLatest null
                 val rows = if (source == null || read == ActionsRead.NotOcto) ServerRows.None else build.loader(check, WORDS_OWNER).serverRows(source)
                 val settled = if (rows.any) files.actionsRead.settledWithin(files.actionsWaitMs) else read
-                PageWords(if (rows.any) refusalFor(check, settled) else null, settled.actionsOrNull?.albumRuleKind, rows.any && rows.other)
+                val rule = settled.actionsOrNull?.albumRuleKind
+                val allCross = check == HealthCheck.SplitAlbums && source != null &&
+                    build.lines(check, source, rule, CrossLibraryIndex(settled.actionsOrNull?.splitNotes.orEmpty())).allCrossLibrary()
+                PageWords(if (rows.any) refusalFor(check, settled) else null, rule, rows.any && rows.other, allCross)
             }
             .flowOn(Dispatchers.IO)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -611,7 +615,7 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
         shown.report() == null && problem == null || fixAll == null -> Loading()
         else -> LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = ListPadding) {
             item(key = "words") {
-                val about = pageParagraphs(check, aboutWho, fixable = fixAll.count > 0)
+                val about = pageParagraphs(check, aboutWho, fixable = fixAll.count > 0, count = shown.report()?.count(check) ?: 2)
                 // The by-hand line sits a little further from the rows under it than from its own sentence.
                 Column(Modifier.padding(bottom = 8.dp)) {
                     if (problem != null) Words(problem)
@@ -628,8 +632,13 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
 // What a check's page says first. While the server's answer is still on its
 // way (`who` is null), only what the check means, so the words do not change
 // twice when it comes.
-internal fun pageParagraphs(check: HealthCheck, who: PageWords?, fixable: Boolean): CheckWords =
-    if (who == null) CheckWords(check.meaning(), null) else checkWords(check, who.refusal, who.rule, fixable = fixable, mixed = who.mixed)
+// `count`: how many findings the check has, so one reads "this song".
+internal fun pageParagraphs(check: HealthCheck, who: PageWords?, fixable: Boolean, count: Int = 2): CheckWords =
+    if (who == null) {
+        CheckWords(check.meaning(), null)
+    } else {
+        checkWords(check, who.refusal, who.rule, fixable = fixable, mixed = who.mixed, count = count, crossLibrary = who.allCross)
+    }
 
 // One line of a check's page: a set's or an album's heading with its fix,
 // or a song with its own button where the server can do something to it.

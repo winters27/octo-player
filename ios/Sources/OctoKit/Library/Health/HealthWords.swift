@@ -245,9 +245,25 @@ extension HealthCheck {
         }
     }
 
+    /// `verb` for `count` findings: one album, song or cover is "this", not "these". Copies stay
+    /// plural, as a set is always two or more.
+    public func verbFor(count: Int) -> String {
+        guard count == 1 else { return verb }
+        return switch self {
+        case .duplicates: verb
+        case .splitAlbums: "join this album"
+        case .noTrackNumber: "look this song up"
+        case .noAlbumArtist, .noYear, .noGenre: "fill this tag in"
+        case .noCover: "find this cover"
+        case .noLength: "find a better copy of this song"
+        }
+    }
+
     /// What to do by hand. For split albums it follows how the server groups albums; without a
-    /// rule it is the check's own advice.
-    public func handAdvice(rule: AlbumRule?) -> String {
+    /// rule it is the check's own advice. `crossLibrary`: every split album is kept apart by
+    /// libraries, which no folder or release id can help.
+    public func handAdvice(rule: AlbumRule?, crossLibrary: Bool = false) -> String {
+        if self == .splitAlbums && crossLibrary { return "Move the album's songs into one library on your server, then let it rescan." }
         guard self == .splitAlbums, let rule else { return advice }
         switch rule {
         case .tags:
@@ -283,9 +299,10 @@ public func whoCanFix(_ check: HealthCheck, _ refusal: HealthRefusal, mixed: Boo
     whoLine(check, refusal, mixed: mixed, banner: false) ?? ""
 }
 
-/// The who line, or nil when the banner says it all.
-public func whoLine(_ check: HealthCheck, _ refusal: HealthRefusal, mixed: Bool, banner: Bool) -> String? {
-    let verb = check.verb
+/// The who line, or nil when the banner says it all. `count`: how many findings the check has,
+/// so one reads "this song" (more than one unless told).
+public func whoLine(_ check: HealthCheck, _ refusal: HealthRefusal, mixed: Bool, banner: Bool, count: Int = 2) -> String? {
+    let verb = check.verbFor(count: count)
     let sentence: String
     if banner, case .adminBlockers(let blockers) = refusal {
         switch blockers.action {
@@ -333,8 +350,8 @@ private func mixedLine(_ sentence: String, _ mixed: Bool) -> String {
 }
 
 /// What to do by hand, under the sentence that says who can fix it.
-public func handLine(_ check: HealthCheck, rule: AlbumRule?) -> String {
-    "By hand: " + check.handAdvice(rule: rule)
+public func handLine(_ check: HealthCheck, rule: AlbumRule?, crossLibrary: Bool = false) -> String {
+    "By hand: " + check.handAdvice(rule: rule, crossLibrary: crossLibrary)
 }
 
 /// The words of a check's page: what it means and, under a refusal, who can fix it, with the
@@ -353,12 +370,12 @@ public struct CheckWords: Equatable, Sendable {
 /// by-hand line (with no rule read, the check's own advice). Otherwise today's paragraph: what it means,
 /// then what the fix does when it can be done, or what to do by hand.
 public func checkWords(check: HealthCheck, refusal: HealthRefusal?, rule: AlbumRule?, fixable: Bool, mixed: Bool,
-                       banner: Bool = false) -> CheckWords {
+                       banner: Bool = false, count: Int = 2, crossLibrary: Bool = false) -> CheckWords {
     if let refusal {
-        let said = whoLine(check, refusal, mixed: mixed, banner: banner).map { " \($0)" } ?? ""
-        return CheckWords(primary: "\(check.meaning)\(said)", hand: handLine(check, rule: rule))
+        let said = whoLine(check, refusal, mixed: mixed, banner: banner, count: count).map { " \($0)" } ?? ""
+        return CheckWords(primary: "\(check.meaning)\(said)", hand: handLine(check, rule: rule, crossLibrary: crossLibrary))
     }
-    return CheckWords(primary: "\(check.meaning) \(fixable ? check.fixMeaning : check.handAdvice(rule: rule))")
+    return CheckWords(primary: "\(check.meaning) \(fixable ? check.fixMeaning : check.handAdvice(rule: rule, crossLibrary: crossLibrary))")
 }
 
 /// What the Join sheet says about the server's rule, when songs in other folders will keep showing apart.

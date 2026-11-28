@@ -221,7 +221,11 @@ private fun About(app: AppState, health: HealthModel, report: HealthReport<Song>
     // server's, so the page never mixes.
     val read = if (app.connection?.isOcto == true) health.readSettled else ActionsRead.NotOcto
     if (read == null) return
-    val about = checkWords(check, refusalFor(check, read), read.actionsOrNull?.albumRuleKind, fixable)
+    val allCross = check == HealthCheck.SplitAlbums && report.splitAlbums.isNotEmpty() && report.splitAlbums.all { it.isCrossLibrary(health.cross) }
+    val about = checkWords(
+        check, refusalFor(check, read), read.actionsOrNull?.albumRuleKind, fixable,
+        count = report.count(check), crossLibrary = allCross,
+    )
     val tip = if (fixable) "Right-click a song for the fixes for that song alone." else null
     Column(Modifier.widthIn(max = PageSize.Reading).padding(bottom = Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
         Txt(listOfNotNull(about.primary, tip).joinToString(" "), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
