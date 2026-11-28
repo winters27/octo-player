@@ -232,4 +232,10 @@ import Testing
         let lines = [body, deletedLine(2, title: nil)] + HealthCheck.allCases.flatMap { [$0.fixAllLabel(2), $0.fixMeaning] }
         for line in lines { #expect(!line.contains("\u{2014}") && !line.contains("\u{2013}") && !line.contains(" - "), "\(line)") }
     }
+
+    /// Fails without the change: one song to fill in read "from their albums".
+    @Test func oneSongToFillInComesFromItsAlbum() {
+        #expect(HealthCheck.noYear.fixAllLabel(1) == "Fill in 1 song from its album")
+        #expect(HealthCheck.noYear.fixAllLabel(2) == "Fill in 2 songs from their albums")
+    }
 }
