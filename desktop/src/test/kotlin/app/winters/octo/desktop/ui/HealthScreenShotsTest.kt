@@ -145,13 +145,13 @@ class HealthScreenShotsTest {
             until("Teardrop", 1)
             shot("health-no-genre", 1_000)
             popup { askToFill(app, HealthCheck.NoYear, fillsFromAlbum(report().songs(HealthCheck.NoYear), app.library!!.index!!.songs, HealthTag.Year, SubsonicHealth)) }
-            until("Fill in 3 songs", 1)
+            until("Fills in the tag where the rest", 1)
             shot("health-fill-year", 1_000)
             popup { lookUpSong(app, report().songs(HealthCheck.NoGenre).first { it.title == "Angel" }, HealthCheck.NoGenre) }
             until("Look up tags", 1)
             shot("health-lookup", 2_000)
             popup { showTrash(app) }
-            until("Recently removed", 1)
+            until("Pick a song to put it back", 1)
             shot("health-trash", 1_500)
             popup { askToDelete(app, report().songs(HealthCheck.NoGenre).take(1)) }
             until("Delete this song from disk?", 1)
