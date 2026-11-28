@@ -35,7 +35,8 @@ internal class GpuCacheTrimmer(
     val trims = AtomicLong()
 
     // What the last trim freed, in MB (negative when a shown window drew more
-    // meanwhile); null when the card's use could not be read.
+    // meanwhile); null when the card's use could not be read or the last
+    // trim reached no window.
     @Volatile var lastFreedMb: Long? = null
 
     // How many windows the last trim reached; null before the first.
@@ -72,9 +73,12 @@ internal class GpuCacheTrimmer(
                     val n = trim()
                     delay(settleMs)
                     val after = readGpuMb()
+                    lastTrimmed = n
                     if (n > 0) {
                         trims.incrementAndGet()
                         lastFreedMb = if (before != null && after != null) before - after else null
+                    } else {
+                        lastFreedMb = null
                     }
                 }.onFailure { if (it is CancellationException) throw it }
             }

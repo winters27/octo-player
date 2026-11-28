@@ -69,6 +69,19 @@ import app.winters.octo.desktop.system.LocalSystem
 import app.winters.octo.desktop.system.PortalWatcher
 import app.winters.octo.desktop.system.MemoryLog
 import app.winters.octo.desktop.system.logFolder
+import app.winters.octo.desktop.system.LineContext
+import app.winters.octo.desktop.system.LineSources
+import app.winters.octo.desktop.system.MemoryEvents
+import app.winters.octo.desktop.system.RenderApis
+import app.winters.octo.desktop.system.isSoftwareApi
+import app.winters.octo.desktop.system.lookFields
+import app.winters.octo.desktop.system.readOnWindowThread
+import app.winters.octo.desktop.system.screenText
+import app.winters.octo.desktop.system.windowFacts
+import app.winters.octo.desktop.audio.SoundTarget
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import app.winters.octo.desktop.system.SOAK_RUN
 import app.winters.octo.desktop.system.SingleInstance
 import app.winters.octo.desktop.system.SystemIntegration
@@ -130,7 +143,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import org.jetbrains.skiko.GraphicsApi
 import app.winters.octo.desktop.system.OctopusArt
 import app.winters.octo.desktop.system.OctopusPainter
 import java.awt.image.BufferedImage
@@ -399,11 +411,25 @@ fun main(args: Array<String>) {
                                 windowState.isMinimized -> "minimized"
                                 else -> "shown"
                             }
-                            where to app.player.state.value.playing
+                            // What the window shows, read on its own thread; a busy
+                            // thread leaves it unread and the line is still written.
+                            LineContext(where, app.player.state.value.playing, readOnWindowThread { windowFacts(app) })
                         },
+                        sources = LineSources(queued = { (app.player as? EnginePlayer)?.engine?.queued() }),
                         reopens = { (app.player as? EnginePlayer)?.engine?.deviceReopens() },
                     )
                     GpuCacheTrim.start(app.scope)
+                    // The sound's output changing, as an event line; the first
+                    // device opened is not a change.
+                    launch {
+                        (app.player as? SoundTarget)?.deviceKey?.filterNotNull()?.collect { id ->
+                            MemoryEvents.app.noteChange("output", "main", "changed", value = id)
+                        }
+                    }
+                    // The settings that shape the look, as a look line when they change.
+                    launch {
+                        app.settings.state.map { lookFields(it) }.distinctUntilChanged().debounce(2_000).collect { MemoryEvents.app.look(it) }
+                    }
                     // Music the server took in is looked for now and then
                     // while Octo runs, and on coming back to it; the library
                     // decides whether a look is due.
@@ -453,14 +479,21 @@ fun main(args: Array<String>) {
                         keepPlace()
                     }
             }
-            // Whether the window fell back to drawing without the graphics card.
+            // Whether the window fell back to drawing without the graphics
+            // card: from its callback, and from the memory log's read of the
+            // window on each line, which also logs the change.
             var software by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
-                fun check() {
-                    software = window.renderApi == GraphicsApi.SOFTWARE_FAST || window.renderApi == GraphicsApi.SOFTWARE_COMPAT
-                }
+                RenderApis.app.register(RenderApis.Which.Main, window, { it.renderApi.name }) { api -> software = isSoftwareApi(api) }
+                fun check() = RenderApis.app.seen(RenderApis.Which.Main, window.renderApi.name)
                 check()
                 window.onRenderApiChanged(::check)
+                // The screen the window is on, for the memory log; the first is not a change.
+                fun screen() {
+                    screenText(window)?.let { MemoryEvents.app.noteChange("screen", "main", "main $it") }
+                }
+                screen()
+                window.addPropertyChangeListener("graphicsConfiguration") { screen() }
             }
             // The theme this window is drawn in: the app's once it is made,
             // the one the settings name until then.

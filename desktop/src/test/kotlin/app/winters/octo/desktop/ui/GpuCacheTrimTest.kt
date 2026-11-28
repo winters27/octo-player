@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -92,5 +93,31 @@ class GpuCacheTrimTest {
     fun trimmingWithNoWindowsDoesNotThrow() = runTest {
         val emptied = trimAllWindows(holdMs = 0)
         assertTrue(emptied >= 0)
+    }
+
+    // Fails without the change: the reach is not kept, and the first trim's
+    // figure stays after a trim that reached no window.
+    @Test
+    fun aTrimThatReachedNoWindowLeavesNoFigure() = runTest {
+        val reached = ArrayDeque(listOf(2, 0))
+        val readings = ArrayDeque(listOf<Long?>(100, 60, 100, 100))
+        val trimmer = GpuCacheTrimmer(
+            trim = { reached.removeFirstOrNull() ?: 0 },
+            readGpuMb = { readings.removeFirstOrNull() },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            clock = { testScheduler.currentTime },
+        )
+        trimmer.start(backgroundScope)
+        // The first trim at 5 minutes, read again after its 2 s settle.
+        advanceTimeBy(302_001)
+        runCurrent()
+        assertEquals(2, trimmer.lastTrimmed)
+        assertEquals(40L, trimmer.lastFreedMb)
+        // The next, 5 minutes after the first ended, reaches no window.
+        advanceTimeBy(302_000)
+        runCurrent()
+        assertEquals(0, trimmer.lastTrimmed)
+        assertNull(trimmer.lastFreedMb)
+        assertEquals(1L, trimmer.trims.get())
     }
 }

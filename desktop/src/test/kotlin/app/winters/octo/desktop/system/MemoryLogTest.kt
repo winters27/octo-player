@@ -1,6 +1,8 @@
 package app.winters.octo.desktop.system
 
 import app.winters.octo.audio.HookReport
+import app.winters.octo.desktop.audio.EngineQueued
+import app.winters.octo.desktop.player.wash.WashCounts
 import app.winters.octo.desktop.settings.AppSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -225,5 +227,123 @@ class MemoryLogTest {
         assertNotNull(r.threads)
         assertEquals(3L, r.deviceReopens)
         assertTrue(r.heapCommittedMb >= r.heapUsedMb)
+    }
+
+    private class Counts(var now: WashCounts) : WashSource {
+        override fun take(): WashCounts = now.also { now = WashCounts(0, 0, 0) }
+
+        override fun peek(): WashCounts = now
+    }
+
+    private fun sources(wash: WashSource) = LineSources(
+        wash = wash,
+        probe = { ProbeFields("freed", 0, "1234", "idle") },
+        queued = { EngineQueued(0, 1) },
+        trimmed = { 2 },
+        dropped = { "0" },
+    )
+
+    private val facts = WindowFacts(full = true, page = "Album", panel = "lyrics", render = "DIRECT3D,mini:OPENGL")
+
+    // Fails without the change: today's line ends at playing=.
+    @Test
+    fun theLineEndsWithWhatTheWindowShowedAndTheNewCounts() {
+        val extras = sources(Counts(WashCounts(3, 120, 1))).extras(LineContext("shown", true, facts))
+        val line = memoryLine("2026-01-01T10:00:00", 11, known, "shown", true, 0, 5, windows = true, extras = extras)
+        assertEquals(
+            "2026-01-01T10:00:00 min=11 private=1000 ws=800 handles=2000 threads=150 gpu=200/40 cpu=60 io=9 heap=60/100 reopens=0 " +
+                "trims=0 trimFreed=5 gpuc=300 swap=50 nonheap=70/80 direct=20/12 mapped=3 other=500 covers=40/210 loops=1 " +
+                "streams=2/0 infos=4 overlays=nvidia-overlay:4600:5,rtss:?:1 window=shown playing=yes " +
+                "render=DIRECT3D,mini:OPENGL full=yes page=Album panel=lyrics probe=freed probesWaiting=0 skiaLive=1234 cleaner=idle " +
+                "queued=0/1 trimmed=2 wash=3/120/1 eventsDropped=0",
+            line,
+        )
+        assertTrue(line.split(' ').drop(1).all { it.count { c -> c == '=' } == 1 })
+        val unread = memoryLine("t", 1, unknown, "tray", false, 0, null, windows = true, extras = LineExtras())
+        assertTrue(
+            unread,
+            unread.endsWith(
+                " window=tray playing=no render=? full=? page=? panel=? probe=? probesWaiting=? skiaLive=? cleaner=? " +
+                    "queued=? trimmed=? wash=? eventsDropped=?",
+            ),
+        )
+        // The report's "Memory now" stops before the window's parts, as before.
+        val report = bugDetails("1.2.3", null, 0, known, emptyList(), emptyList(), wash = Counts(WashCounts(3, 120, 1)))
+        assertTrue(report, report.contains("Memory now: private=1000 ws=800 "))
+        assertFalse(report, report.contains("render="))
+    }
+
+    // Fails without the change: today each log writes on its own, so the
+    // second writer finishes while the first log's lock is held.
+    @Test
+    fun everyLogInTheProcessWritesUnderOneLock() {
+        val dir = File(temp.root, "logs")
+        val other = MemoryLog(dir)
+        val writer = Thread { other.append("waited") }
+        synchronized(MemoryLog.lock) {
+            writer.start()
+            val until = System.nanoTime() + 10_000_000_000L
+            while (writer.state != Thread.State.BLOCKED && writer.state != Thread.State.TERMINATED && System.nanoTime() < until) Thread.sleep(5)
+            assertEquals(Thread.State.BLOCKED, writer.state)
+            assertFalse(File(dir, "memory.log").exists())
+        }
+        writer.join(10_000)
+        assertEquals(listOf("waited"), MemoryLog(dir).lastLines(5))
+    }
+
+    // Smoke run beside the step test above: four writers on two logs of one
+    // folder across one rollover keep every line whole and lose none.
+    @Test
+    fun fourWritersOnTwoLogsLoseNoLineAcrossARollover() {
+        val dir = File(temp.root, "logs")
+        val logs = listOf(MemoryLog(dir, capBytes = 10_000), MemoryLog(dir, capBytes = 10_000))
+        val writers = (0 until 4).map { w -> Thread { repeat(500) { n -> logs[w % 2].append("w$w-%04d".format(n)) } } }
+        writers.forEach(Thread::start)
+        writers.forEach { it.join(10_000) }
+        assertEquals(listOf("memory.log", "memory.log.1"), dir.list()!!.sorted())
+        val lines = listOf("memory.log.1", "memory.log").flatMap { File(dir, it).readLines() }
+        assertTrue(lines.all { Regex("""w[0-3]-\d{4}""").matches(it) })
+        assertEquals((0 until 4).flatMap { w -> (0 until 500).map { "w$w-%04d".format(it) } }.toSet(), lines.toSet())
+        assertEquals(2_000, lines.size)
+    }
+
+    // Fails without the change: today the report quotes the last 24 lines,
+    // which here are mostly event lines.
+    @Test
+    fun theReportKeepsItsMemoryLinesWhateverElseTheLogHolds() {
+        val log = MemoryLog(File(temp.root, "logs"))
+        val written = ArrayList<String>()
+        for (minute in 1..30) {
+            written += "t min=$minute private=1"
+            if (minute % 3 == 0) repeat(4) { written += "t event display e$minute-$it" }
+        }
+        written.forEach(log::append)
+        val report = log.reportLines()
+        assertEquals((7..30).map { "t min=$it private=1" }, report.filter { it.contains(" min=") })
+        assertEquals(24, report.count { it.contains(" event ") })
+        assertEquals(written.filter { it in report }, report)
+    }
+
+    // Fails without the change: the report does not read the counts and the
+    // line has no wash part.
+    @Test
+    fun copyingTheReportLeavesTheNextLineItsWashCounts() {
+        val counts = Counts(WashCounts(5, 50, 1))
+        val lineSources = sources(counts)
+        val text = bugDetails("1.2.3", null, 0, unknown, emptyList(), emptyList(), wash = counts)
+        assertTrue(text, text.contains("Wash now: 5 live, 50 kept, 1 made"))
+        val context = LineContext("shown", true, null)
+        val first = memoryLine("t", 11, unknown, "shown", true, 0, null, windows = true, extras = lineSources.extras(context))
+        assertTrue(first, first.contains(" wash=5/50/1 "))
+        val second = memoryLine("t", 21, unknown, "shown", true, 0, null, windows = true, extras = lineSources.extras(context))
+        assertTrue(second, second.contains(" wash=0/0/0 "))
+    }
+
+    // Fails without the change: today's time drops ":00" seconds.
+    @Test
+    fun timesHaveOneWidth() {
+        fun at(instant: String) = java.time.Clock.fixed(java.time.Instant.parse(instant), java.time.ZoneOffset.UTC)
+        assertEquals("2026-11-27T10:00:00", nowText(at("2026-11-27T10:00:00Z")))
+        assertEquals("2026-11-27T10:00:07", nowText(at("2026-11-27T10:00:07.250Z")))
     }
 }

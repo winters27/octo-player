@@ -308,6 +308,26 @@ fun MiniPlayerWindow(
             // Its icons for Alt+Tab and the taskbar, each size drawn from the vector.
             if (icon == null) window.iconImages = withContext(Dispatchers.Default) { OctopusArt.windowIcons() }
         }
+        // The mini window's graphics API and screen, for the memory log while
+        // it is open: its callback and the log's read of it on each line feed
+        // one compare; the first screen is not a change.
+        DisposableEffect(window) {
+            RenderApis.app.register(RenderApis.Which.Mini, window, { it.renderApi.name }) { api -> software = isSoftwareApi(api) }
+            fun check() = RenderApis.app.seen(RenderApis.Which.Mini, window.renderApi.name)
+            check()
+            window.onRenderApiChanged(::check)
+            fun screen() {
+                screenText(window)?.let { MemoryEvents.app.noteChange("screen", "mini", "mini $it") }
+            }
+            screen()
+            val moved = java.beans.PropertyChangeListener { screen() }
+            window.addPropertyChangeListener("graphicsConfiguration", moved)
+            onDispose {
+                window.removePropertyChangeListener("graphicsConfiguration", moved)
+                RenderApis.app.unregister(RenderApis.Which.Mini, window)
+                MemoryEvents.app.forget("screen", "mini")
+            }
+        }
         // Asked again whenever the window's style can change (pinned, kept
         // on top) or its native window is made again, which drops the ask.
         if (systemRounds) {

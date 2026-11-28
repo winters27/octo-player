@@ -27,7 +27,7 @@ import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
 import java.time.Clock
 import java.time.LocalDateTime
-import java.time.temporal.ChronoUnit
+import java.time.format.DateTimeFormatter
 import javax.swing.SwingUtilities
 
 // What the app holds at one moment: memory, handles, threads, graphics card
@@ -245,7 +245,8 @@ internal fun memoryLine(
         "mapped=${r.mappedMb ?: "?"} other=${r.otherMb(windows) ?: "?"} covers=${r.coverMemMb ?: "?"}/${r.coverCount ?: "?"} " +
         "loops=${r.loops ?: "?"} streams=${r.httpStreams ?: "?"}/${r.hlsStreams ?: "?"} infos=${r.trackInfos ?: "?"} " +
         "overlays=${overlaysText(r.overlays)} " +
-        "window=$window playing=${if (playing) "yes" else "no"}"
+        "window=$window playing=${if (playing) "yes" else "no"}" +
+        (extras?.let { " " + extrasText(it) } ?: "")
 
 // The hook line and the names line for a module report, when it differs from
 // the last one given: the hook line names only known overlay modules and how
@@ -286,15 +287,22 @@ class MemoryLog(internal val dir: File, private val capBytes: Long = 512L * 1024
     // The lines a new file starts with after a rollover.
     @Volatile var header: () -> List<String> = { emptyList() }
 
-    // Adds a line; a failure to write is let go.
+    // Adds a line, under the one lock every log in the process shares; a
+    // file just rolled over starts with the header's lines. A failure to
+    // write is let go.
     fun append(line: String) {
         runCatching {
-            dir.mkdirs()
-            if (current.length() > capBytes) {
-                older.delete()
-                current.renameTo(older)
+            synchronized(lock) {
+                dir.mkdirs()
+                val text = StringBuilder()
+                if (current.length() > capBytes) {
+                    older.delete()
+                    current.renameTo(older)
+                    runCatching { header() }.getOrNull()?.forEach { text.append(it).append('\n') }
+                }
+                text.append(line).append('\n')
+                current.appendText(text.toString(), Charsets.UTF_8)
             }
-            current.appendText(line + "\n", Charsets.UTF_8)
         }
     }
 
@@ -303,8 +311,17 @@ class MemoryLog(internal val dir: File, private val capBytes: Long = 512L * 1024
         (listOf(older, current).filter { it.isFile }.flatMap { it.readLines(Charsets.UTF_8) }).takeLast(n)
     }.getOrDefault(emptyList())
 
-    // The lines a bug report quotes.
-    fun reportLines(memory: Int = 24, others: Int = 24): List<String> = lastLines(memory)
+    // The lines a bug report quotes: the last `memory` memory lines and,
+    // among them, at most the last `others` other lines (events, looks, the
+    // renderer, hooks), in file order, so other lines never push memory
+    // lines out. With fewer memory lines it starts at the top.
+    fun reportLines(memory: Int = 24, others: Int = 24): List<String> = runCatching {
+        val all = listOf(older, current).filter { it.isFile }.flatMap { it.readLines(Charsets.UTF_8) }
+        val memoryAt = all.indices.filter { isMemoryLine(all[it]) }
+        val from = if (memoryAt.size > memory) memoryAt[memoryAt.size - memory] else 0
+        val kept = (from until all.size).filterNot { isMemoryLine(all[it]) }.takeLast(others).toSet()
+        (from until all.size).filter { isMemoryLine(all[it]) || it in kept }.map { all[it] }
+    }.getOrDefault(emptyList())
 
     companion object {
         // Held by every write of every log in the process, so two writers
@@ -312,6 +329,9 @@ class MemoryLog(internal val dir: File, private val capBytes: Long = 512L * 1024
         internal val lock = Any()
     }
 }
+
+// Whether a line is a memory line: its second word is the minute.
+private fun isMemoryLine(line: String): Boolean = line.split(' ', limit = 3).getOrNull(1)?.startsWith("min=") == true
 
 // The drawing surface inside a window, found by walking its components.
 internal fun findSkiaLayer(window: java.awt.Window): org.jetbrains.skiko.SkiaLayer? {
@@ -373,6 +393,7 @@ internal fun bugDetails(
         nvidia?.let(::appendLine)
         appendLine("Up for ${minutes / 60} h ${minutes % 60} min")
         appendLine("Memory now: private=$fields")
+        runCatching { wash.peek() }.getOrNull()?.let { appendLine("Wash now: ${it.live} live, ${it.kept} kept, ${it.made} made") }
         appendLine("Settings: ${settings.joinToString(", ") { (name, value) -> "$name=$value" }}")
         appendLine()
         appendLine("Memory log (newest last):")
@@ -394,7 +415,7 @@ suspend fun copyBugDetails(app: AppState, window: java.awt.Window?, logs: File) 
                 }.getOrDefault(0L),
                 reading = readMemory { (app.player as? EnginePlayer)?.engine?.deviceReopens() },
                 settings = bugSettings(app.settings.current, app.library?.index?.songs?.size),
-                logLines = MemoryLog(logs).lastLines(24),
+                logLines = MemoryLog(logs).reportLines(),
                 hooks = runCatching { loadedHooks()?.let { hooksText(it.hooks, it.foreign.toLong()) } }.getOrNull(),
                 nvidia = if (onWindows) runCatching { NvidiaOverlays.reportLine() }.getOrNull() else null,
             )
@@ -420,19 +441,25 @@ internal fun bugSettings(settings: AppSettings, songs: Int?): List<Pair<String, 
     songs?.let { add("library songs" to it.toString()) }
 }
 
-// The time a line is stamped with.
-internal fun nowText(clock: Clock = Clock.systemDefaultZone()): String = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS).toString()
+// The time a line is stamped with, always the same width: the seconds are
+// written even when they are 0.
+private val TimeText: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
 
-// Writes a start line, then one memory line a minute in and every 10 minutes
-// after, and the renderer once it is known. From then on, with each memory
-// line, a hooks line when the modules other programs put into the app
-// change; their names go to modules.log beside it, never into the memory log
-// that bug reports quote. Nothing here throws into the app.
-fun startMemoryLog(
+internal fun nowText(clock: Clock = Clock.systemDefaultZone()): String = LocalDateTime.now(clock).format(TimeText)
+
+// Writes a start line, then the event and look lines that came before the
+// log was open, then one memory line a minute in and every 10 minutes after,
+// and the renderer once it is known. From then on, with each memory line, a
+// hooks line when the modules other programs put into the app change; their
+// names go to modules.log beside it, never into the memory log that bug
+// reports quote. Nothing here throws into the app.
+internal fun startMemoryLog(
     scope: CoroutineScope,
     log: MemoryLog,
     renderer: () -> String?,
-    state: () -> Pair<String, Boolean>,
+    state: () -> LineContext,
+    sources: LineSources = LineSources(),
+    events: MemoryEvents = MemoryEvents.app,
     reopens: () -> Long?,
 ) {
     scope.launch(Dispatchers.IO) {
@@ -441,6 +468,7 @@ fun startMemoryLog(
                 "${nowText()} start version=${System.getProperty("octo.version")} " +
                     "os=${System.getProperty("os.name")} ${System.getProperty("os.version")} java=${System.getProperty("java.version")}",
             )
+            events.attach(log) { RenderApis.app.text() }
             var rendererLogged = false
             val hookLines = HookLines()
             val modules = MemoryLog(log.dir, name = "modules.log")
@@ -448,9 +476,14 @@ fun startMemoryLog(
             delay(60_000)
             while (true) {
                 runCatching {
-                    val (window, playing) = state()
+                    val context = state()
                     val minute = (System.currentTimeMillis() - started) / 60_000
-                    log.append(memoryLine(nowText(), minute, readMemory(reopens), window, playing, GpuCacheTrim.trims.get(), GpuCacheTrim.lastFreedMb))
+                    log.append(
+                        memoryLine(
+                            nowText(), minute, readMemory(reopens), context.window, context.playing,
+                            GpuCacheTrim.trims.get(), GpuCacheTrim.lastFreedMb, extras = sources.extras(context),
+                        ),
+                    )
                     if (!rendererLogged) {
                         renderer()?.let {
                             log.append("${nowText()} renderer $it")
