@@ -243,9 +243,9 @@ private fun About(app: AppState, health: HealthModel, report: HealthReport<Song>
     val tip = if (fixable) "Right-click a song for the fixes for that song alone." else null
     Column(Modifier.widthIn(max = PageSize.Reading).padding(bottom = Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
         val meaning = about.who?.let { about.primary.removeSuffix(" $it") } ?: about.primary
-        Txt(listOfNotNull(meaning, tip).joinToString(" "), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
-        about.who?.let { FormNote(it, NoteKind.Lock, inset = Space.None) }
-        about.hand?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, Modifier.padding(top = Space.Xs), maxLines = Int.MAX_VALUE) }
+        Txt(listOfNotNull(meaning, tip).joinToString(" ").noLoneWord(), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
+        about.who?.let { FormNote(it.noLoneWord(), NoteKind.Lock, inset = Space.None) }
+        about.hand?.let { Txt(it.noLoneWord(), DesktopType.meta, OctoColors.TextMuted, Modifier.padding(top = Space.Xs), maxLines = Int.MAX_VALUE) }
     }
 }
 
@@ -282,4 +282,11 @@ private fun songRows(app: AppState, health: HealthModel, report: HealthReport<So
             }, OctoIcons.Folder)
         }
     }
+}
+
+// A paragraph for display: its last two words joined by a no-break space, so the last line
+// never holds one word alone. The words themselves, and the table's, are never changed.
+internal fun String.noLoneWord(): String {
+    val at = trimEnd().lastIndexOf(' ')
+    return if (at <= 0 || at == length - 1) this else substring(0, at) + ' ' + substring(at + 1)
 }
