@@ -7,6 +7,7 @@ import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.FIX_OTHER_SERVER
 import app.winters.octo.health.FixOutcome
 import app.winters.octo.desktop.pages.aboutWords
+import app.winters.octo.desktop.pages.fixesAsked
 import app.winters.octo.health.Refusal
 import app.winters.octo.health.meaning
 import app.winters.octo.health.handLine
@@ -581,5 +582,29 @@ class HealthPageTest {
         // A row overlapping two notes takes none.
         val two = CrossLibraryIndex(listOf(SplitNote(listOf("s1"), "crossLibrary"), SplitNote(listOf("s2"), "crossLibrary")))
         assertFalse(album.isCrossLibrary(two))
+    }
+
+    // Red when the page's paragraph asks the fixes only while no run is going: it then switches
+    // to the by-hand advice as a run starts, and back when it ends.
+    @Test
+    fun theParagraphAsksTheSameBeforeDuringAndAfterARun() {
+        for (running in listOf(false, true, false)) assertTrue(fixesAsked(running = running, whileRunning = true))
+        // The header keeps its own call: its buttons give way to the progress line.
+        assertTrue(fixesAsked(running = false, whileRunning = false))
+        assertFalse(fixesAsked(running = true, whileRunning = false))
+    }
+
+    // Red when a run of one step counts "0 of 1", fills a ring that cannot, or offers a Stop that
+    // cannot stop a step already sent; a run of several keeps its count, ring and Stop.
+    @Test
+    fun aRunOfOneStepSaysWhatItDoesAndAMultiStepRunCounts() {
+        val one = FixProgress("Putting back", 0, 1)
+        assertEquals("Putting back…", one.words)
+        assertEquals(null, one.fraction)
+        assertFalse(one.stoppable)
+        val many = FixProgress("Putting back", 1, 4)
+        assertEquals("Putting back: 1 of 4", many.words)
+        assertEquals(0.25f, many.fraction!!, 0.0001f)
+        assertTrue(many.stoppable)
     }
 }

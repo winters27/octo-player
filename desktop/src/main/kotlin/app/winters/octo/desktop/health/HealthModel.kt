@@ -280,7 +280,14 @@ private fun FixOutcome.merged(step: FixStep): Boolean {
 
 // How far a fix has got: `done` of `total` songs.
 data class FixProgress(val label: String, val done: Int, val total: Int) {
-    val words: String get() = "$label: $done of $total"
+    // A run of one step has no count to show and nothing to stop between two: it says what it is doing.
+    val words: String get() = if (total == 1) "$label…" else "$label: $done of $total"
+
+    // How far the ring fills; none, so it turns, for a run of one step.
+    val fraction: Float? get() = if (total > 1) done.toFloat() / total else null
+
+    // A step already sent cannot be stopped, so only a run of more than one can be.
+    val stoppable: Boolean get() = total > 1
 
     // Why another fix waits: one runs at a time.
     val busy: String get() = "$label is still going ($done of $total). Try again once it is done."

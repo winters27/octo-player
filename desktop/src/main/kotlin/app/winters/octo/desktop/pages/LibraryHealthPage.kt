@@ -148,9 +148,9 @@ private fun HealthHeader(app: AppState, health: HealthModel, report: HealthRepor
         }),
         actions = if (running == null && reading == null && fixes?.all == null && fixes?.lookUp == null && !trash) null else ({
             if (running != null) {
-                ProgressRing(running.done.toFloat() / running.total.coerceAtLeast(1), size = IconSize.Table)
+                ProgressRing(running.fraction, size = IconSize.Table)
                 Txt(running.words, DesktopType.meta, OctoColors.TextSecondary, Modifier.widthIn(max = PageSize.RunningWords))
-                GlazeCapsule(null, "Stop", { health.stop() }, height = ControlHeight.L)
+                if (running.stoppable) GlazeCapsule(null, "Stop", { health.stop() }, height = ControlHeight.L)
             } else if (reading != null) {
                 Spinner(size = IconSize.Table)
                 Txt(readLine(reading), DesktopType.meta.copy(fontFeatureSettings = "tnum"), OctoColors.TextSecondary, Modifier.widthIn(max = PageSize.RunningWords))
@@ -176,9 +176,10 @@ internal class CheckFixes(
     val lookUp: Pair<String, () -> Unit>?,
 )
 
-internal fun fixesFor(app: AppState, health: HealthModel, report: HealthReport<Song>, check: HealthCheck, all: List<Song>): CheckFixes {
+// `whileRunning`: the page's words ask what the server could fix, not whether a run is going, so they hold still while one runs; the header keeps the buttons away.
+internal fun fixesFor(app: AppState, health: HealthModel, report: HealthReport<Song>, check: HealthCheck, all: List<Song>, whileRunning: Boolean = false): CheckFixes {
     val actions = health.actions
-    if (actions == null || health.running != null) return CheckFixes(null, null)
+    if (actions == null || !fixesAsked(running = health.running != null, whileRunning = whileRunning)) return CheckFixes(null, null)
     val songs = report.songs(check)
     val lookUp = if (actions.canLookUp && actions.canEdit && songs.isNotEmpty()) {
         val batch = songs.take(LOOKUP_BATCH)
@@ -232,7 +233,7 @@ internal fun aboutWords(
 // line), else what to do by hand.
 @Composable
 private fun About(app: AppState, health: HealthModel, report: HealthReport<Song>, check: HealthCheck, all: List<Song>) {
-    val fixes = remember(report, check, health.actions, health.running == null, all) { fixesFor(app, health, report, check, all) }
+    val fixes = remember(report, check, health.actions, health.running == null, all) { fixesFor(app, health, report, check, all, whileRunning = true) }
     val fixable = fixes.all != null || fixes.lookUp != null
     // A connection that is not Octo is known at once; for one that is, the
     // words wait for the read of what the user may do, at most its limit,
@@ -284,3 +285,8 @@ private fun songRows(app: AppState, health: HealthModel, report: HealthReport<So
         }
     }
 }
+
+// Whether the fixes are asked of the server's read at all: not while a run is going, for the
+// header, whose buttons give way to the progress line; always for the page's words, which
+// must not switch to the by-hand advice and back as a run starts and ends.
+internal fun fixesAsked(running: Boolean, whileRunning: Boolean): Boolean = !running || whileRunning

@@ -232,7 +232,7 @@ class HealthScreenShotsTest {
                     val image = scene.render(t)
                     val now = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
                     image.close()
-                    val landed = !AmbienceProbe.composed || AmbienceProbe.covered
+                    val landed = AmbienceProbe.composed && AmbienceProbe.covered
                     if (landed && bytes != null && bytes.contentEquals(now)) {
                         if (name != null) File(out, "$name.png").writeBytes(now)
                         return
