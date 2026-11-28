@@ -85,4 +85,20 @@ import Testing
         #expect("a b".withoutLoneWord == "a\u{00A0}b")
         #expect("Undid the changes".withoutLoneWord.replacingOccurrences(of: "\u{00A0}", with: " ") == "Undid the changes")
     }
+
+    /// Fails without the change: the pill's label was a fixed 12 pt and its veil a fixed 56 pt,
+    /// a speck over words 50 pt tall at the largest text. At the default size it is as it was.
+    @Test func theMoreBelowPillGrowsWithTheText() {
+        let usual = moreBelowMetrics(scale: 1)
+        #expect(usual.label == 12 && usual.chevron == 11 && usual.veil == 56)
+        let largest = moreBelowMetrics(scale: 3)
+        #expect(largest.label == 36 && largest.chevron == 33 && largest.veil == 168)
+    }
+
+    /// Fails without the change: "Wren Alder / • Demos" put a dot at the end of a line.
+    @Test func aSubtitleStacksWithoutItsDotAtTheAccessibilitySizes() {
+        #expect(stackedSubtitle("Wren Alder • Demos") == "Wren Alder\nDemos")
+        #expect(stackedSubtitle("Wren Alder") == "Wren Alder")
+        #expect(!stackedSubtitle("A • B • C").contains("•"))
+    }
 }

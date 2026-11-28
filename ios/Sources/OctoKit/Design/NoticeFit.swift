@@ -76,3 +76,15 @@ extension String {
         return head + "\u{00A0}" + tail
     }
 }
+
+/// The sizes of the "More below" pill's label, chevron and veil at a text scale (1 at the default
+/// size), so at the largest text the pill is not a speck over words as big as the page's.
+public func moreBelowMetrics(scale: Double) -> (label: Double, chevron: Double, veil: Double) {
+    (12 * scale, 11 * scale, 56 * scale)
+}
+
+/// A song row's subtitle with its dot separators turned into line breaks, for the accessibility
+/// sizes: a separator then never starts or ends a line.
+public func stackedSubtitle(_ subtitle: String) -> String {
+    subtitle.replacingOccurrences(of: " • ", with: "\n")
+}

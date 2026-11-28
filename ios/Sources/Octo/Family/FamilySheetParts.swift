@@ -196,8 +196,11 @@ struct SheetScrollArea<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var moreBelow = false
     @Environment(\.octoPalette) private var palette
+    /// How much the text has grown from its default size, which the pill and its veil follow.
+    @ScaledMetric(relativeTo: .subheadline) private var textScale: CGFloat = 1
 
     var body: some View {
+        let pill = moreBelowMetrics(scale: Double(textScale))
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: spacing) { content }
@@ -219,7 +222,7 @@ struct SheetScrollArea<Content: View>: View {
                 if moreBelow {
                     ZStack(alignment: .bottom) {
                         LinearGradient(colors: [.clear, palette.color(.background).opacity(0.9)], startPoint: .top, endPoint: .bottom)
-                            .frame(height: 56)
+                            .frame(height: CGFloat(pill.veil))
                             .allowsHitTesting(false)
                         Button {
                             withAnimation {
@@ -231,8 +234,8 @@ struct SheetScrollArea<Content: View>: View {
                             }
                         } label: {
                             HStack(spacing: 6) {
-                                Text(FamilySheetText.moreBelow).font(.system(size: 12, weight: .semibold))
-                                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                                Text(FamilySheetText.moreBelow).font(.system(size: CGFloat(pill.label), weight: .semibold))
+                                Image(systemName: "chevron.down").font(.system(size: CGFloat(pill.chevron), weight: .semibold))
                             }
                             .foregroundStyle(OctoColor.textPrimary)
                             .padding(.horizontal, 12)

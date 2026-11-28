@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -59,6 +60,7 @@ import app.winters.octo.design.NowPlayingBars
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.health.stackedSubtitle
 import app.winters.octo.design.OverArt
 import app.winters.octo.design.SelectedFill
 import app.winters.octo.design.SelectedRow
@@ -490,7 +492,8 @@ private fun SongFace(
                 },
             )
             if (!subtitle.isNullOrEmpty()) {
-                Text(subtitle, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val stacked = answersStack(LocalDensity.current.fontScale)
+                Text(if (stacked) stackedSubtitle(subtitle) else subtitle, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

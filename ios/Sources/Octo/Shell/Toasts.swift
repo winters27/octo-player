@@ -116,7 +116,7 @@ private struct ToastPill: View {
         .floatingGlass(shape)
         .contentShape(shape)
         .onTapGesture { if toast.action == nil { dismiss() } }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: toast.action == nil ? .combine : .contain)
     }
 
     private var text: some View {

@@ -321,4 +321,11 @@ class HealthFixesTest {
         assertFalse(runStoppable(1))
         assertTrue(runStoppable(2))
     }
+
+    // Red when a song row's separator can end a line again: "Wren Alder / • Demos".
+    @Test
+    fun aSubtitleStacksWithoutItsDotAtLargeText() {
+        assertEquals("Wren Alder\nDemos", stackedSubtitle("Wren Alder • Demos"))
+        assertEquals("Wren Alder", stackedSubtitle("Wren Alder"))
+    }
 }

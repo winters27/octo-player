@@ -114,3 +114,7 @@ fun runningWords(done: Int, total: Int): String = if (total == 1) "Working on it
 
 // Whether a run can be stopped between two of its steps: only one of more than one.
 fun runStoppable(total: Int): Boolean = total > 1
+
+// A song row's subtitle with its dot separators turned into line breaks, for large text: a
+// separator then never starts or ends a line.
+fun stackedSubtitle(subtitle: String): String = subtitle.replace(" • ", "\n")

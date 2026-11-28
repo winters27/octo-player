@@ -252,7 +252,7 @@ struct TrackRow: View {
                     }
                 }
                 if !shownSubtitle.isEmpty {
-                    Text(shownSubtitle)
+                    Text(stacksTail ? stackedSubtitle(shownSubtitle) : shownSubtitle)
                         .font(.octoCaption)
                         .foregroundStyle(OctoColor.textMuted)
                         .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
