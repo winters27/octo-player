@@ -100,10 +100,16 @@ class MediaSessionTest {
         return player to started(player, controls, others)
     }
 
-    private fun TestScope.started(player: DesktopPlayer, controls: FakeControls, others: (SystemEvent) -> Unit = {}): MediaSession {
+    private fun TestScope.started(
+        player: DesktopPlayer,
+        controls: FakeControls,
+        others: (SystemEvent) -> Unit = {},
+        systemLog: SystemEventLog = NoSystemLog,
+    ): MediaSession {
         val session = MediaSession(
             player, controls, covers, backgroundScope, others,
             clock = { clock }, checkEveryMs = 1_000, refreshEveryMs = 5_000, startOn = EmptyCoroutineContext,
+            systemLog = systemLog,
         )
         session.start()
         runCurrent()
@@ -268,6 +274,34 @@ class MediaSessionTest {
         controls.events!!(SystemEvent.Wake)
         runCurrent()
         assertFalse("waking does not start the music again", player.state.value.playing)
+        assertEquals(listOf(SystemEvent.Sleep, SystemEvent.Wake), others)
+    }
+
+    // Fails without the change: `handle` writes nothing down, and a display
+    // event reaches `others`.
+    @Test
+    fun displayAndSleepEventsAreWrittenDownAndChangeNoPlayback() = runTest(UnconfinedTestDispatcher()) {
+        val controls = FakeControls()
+        val others = ArrayList<SystemEvent>()
+        val log = RecordingSystemLog()
+        val player = SilentPlayer(clock = { clock })
+        started(player, controls, { others += it }, log)
+        player.play(songs)
+        runCurrent()
+        controls.events!!(SystemEvent.DisplayMode(2560, 1440, 32, 144))
+        controls.events!!(SystemEvent.DisplayMode(2560, 1440, 32, 59))
+        controls.events!!(SystemEvent.DisplayState(DisplayPower.Off))
+        runCurrent()
+        assertTrue("display events change no playback", player.state.value.playing)
+        assertEquals(emptyList<SystemEvent>(), others)
+        assertEquals(
+            listOf("note display mode 2560x1440x32@144", "note display mode 2560x1440x32@59", "change display power off"),
+            log.lines,
+        )
+        controls.events!!(SystemEvent.Sleep)
+        controls.events!!(SystemEvent.Wake)
+        runCurrent()
+        assertEquals(listOf("note machine sleep", "note machine wake"), log.lines.drop(3))
         assertEquals(listOf(SystemEvent.Sleep, SystemEvent.Wake), others)
     }
 

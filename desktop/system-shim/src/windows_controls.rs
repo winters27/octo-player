@@ -4,8 +4,11 @@
 //! A desktop app reaches them through a window of its own. This library
 //! makes a hidden one on its own thread, so they keep working while Octo's
 //! window is closed to the tray, and that window also hears the machine
-//! going to sleep and waking.
+//! going to sleep and waking, a display changing mode, and the console
+//! display going off, on or dim.
 
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::mpsc;
 use std::thread;
@@ -18,20 +21,26 @@ use windows::Media::{
     SystemMediaTransportControlsButtonPressedEventArgs, SystemMediaTransportControlsTimelineProperties,
 };
 use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
 use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{
+    HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification,
+    UnregisterPowerSettingNotification,
+};
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
-    PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
-    WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_POWERBROADCAST, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetMessageW, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE, PostMessageW,
+    PostQuitMessage, RegisterClassW, TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_POWERBROADCAST, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
-use windows::core::{HSTRING, Ref, w};
+use windows::core::{GUID, HSTRING, PCWSTR, Ref, w};
 
 use crate::{
-    EVENT_NEXT, EVENT_PAUSE, EVENT_PLAY, EVENT_PREVIOUS, EVENT_SEEK, EVENT_SLEEP, EVENT_STOP, EVENT_WAKE,
-    NOT_STARTED, Status, Track, emit,
+    EVENT_DISPLAY_MODE, EVENT_DISPLAY_STATE, EVENT_NEXT, EVENT_PAUSE, EVENT_PLAY, EVENT_PREVIOUS, EVENT_SEEK,
+    EVENT_SLEEP, EVENT_STOP, EVENT_WAKE, NOT_STARTED, Status, Track, display, emit,
 };
 
 struct Controls {
@@ -283,6 +292,9 @@ fn hidden_window() -> Result<isize, i32> {
             match made {
                 Ok(window) => {
                     let _ = sender.send(Ok(window.0 as isize));
+                    // After the window is handed back, so a refusal or a
+                    // panic here never holds up the media controls.
+                    let _ = catch_unwind(AssertUnwindSafe(|| hear_display_power(window)));
                     let mut message = MSG::default();
                     while GetMessageW(&mut message, None, 0, 0).as_bool() {
                         let _ = TranslateMessage(&message);
@@ -306,26 +318,222 @@ fn close_window(window: isize) {
     }
 }
 
+// The console display's power state (GUID_CONSOLE_DISPLAY_STATE).
+const CONSOLE_DISPLAY_STATE: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+
+thread_local! {
+    // The console display's power notification for the window on this
+    // thread, 0 when there is none.
+    static DISPLAY_POWER: Cell<isize> = const { Cell::new(0) };
+}
+
+// Asks Windows to tell `window` when the console display goes off, on or
+// dim; Windows also sends the state at once. A refusal is ignored: the
+// window still serves the media keys and sleep and wake.
+fn hear_display_power(window: HWND) {
+    hear_display_power_with(window, |recipient| unsafe {
+        RegisterPowerSettingNotification(recipient, &CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE)
+    });
+}
+
+fn hear_display_power_with(
+    window: HWND,
+    register: impl FnOnce(HANDLE) -> windows::core::Result<HPOWERNOTIFY>,
+) {
+    if let Ok(handle) = register(HANDLE(window.0)) {
+        DISPLAY_POWER.with(|power| power.set(handle.0));
+    }
+}
+
+// Stops the console display's notification, before the window goes.
+fn stop_display_power() {
+    let handle = DISPLAY_POWER.with(|power| power.replace(0));
+    if handle != 0 {
+        let _ = unsafe { UnregisterPowerSettingNotification(HPOWERNOTIFY(handle)) };
+    }
+}
+
+// The primary display's mode now: width, height, bits per pixel and refresh
+// rate. While a change is announced it is already the current one.
+fn current_mode() -> Option<(u32, u32, u32, u32)> {
+    let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    let read = unsafe { EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode) };
+    read.as_bool().then_some((
+        mode.dmPelsWidth,
+        mode.dmPelsHeight,
+        mode.dmBitsPerPel,
+        mode.dmDisplayFrequency,
+    ))
+}
+
+// Tells the app a display changed mode, with the rate, which the message
+// itself does not carry (a change of rate alone comes with the same size and
+// bits). When the mode cannot be read, the message's size and bits go with
+// a rate of 0.
+fn display_changed(w: WPARAM, l: LPARAM) {
+    let (width, height, bits, hertz) = current_mode().unwrap_or_else(|| {
+        let size = l.0 as u32;
+        (size & 0xFFFF, (size >> 16) & 0xFFFF, w.0 as u32, 0)
+    });
+    emit(EVENT_DISPLAY_MODE, display::pack_mode(width, height, bits, hertz));
+}
+
+// The console display's power state from a power setting message, when the
+// message is about that setting and carries the four bytes it should.
+//
+// Safety: `l` is 0 or points to a POWERBROADCAST_SETTING as Windows sends
+// it, followed by `DataLength` bytes.
+unsafe fn power_setting_changed(l: LPARAM) {
+    if l.0 == 0 {
+        return;
+    }
+    let setting = l.0 as *const POWERBROADCAST_SETTING;
+    let (guid, length) = unsafe {
+        (
+            std::ptr::read_unaligned(&raw const (*setting).PowerSetting),
+            std::ptr::read_unaligned(&raw const (*setting).DataLength),
+        )
+    };
+    let state = display::power_state(guid == CONSOLE_DISPLAY_STATE, length, || unsafe {
+        let data = setting.cast::<u8>().add(std::mem::offset_of!(POWERBROADCAST_SETTING, Data));
+        std::ptr::read_unaligned(data.cast::<u32>())
+    });
+    if let Some(state) = state {
+        emit(EVENT_DISPLAY_STATE, state);
+    }
+}
+
 unsafe extern "system" fn window_messages(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // A panic must not unwind into Windows, which would end the app: a
+    // message whose handling panics goes to the default handler instead.
+    catch_unwind(AssertUnwindSafe(|| unsafe { handle_message(window, message, w, l) }))
+        .unwrap_or_else(|_| unsafe { DefWindowProcW(window, message, w, l) })
+}
+
+unsafe fn handle_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         WM_POWERBROADCAST => {
             match w.0 as u32 {
                 PBT_APMSUSPEND => emit(EVENT_SLEEP, 0),
                 PBT_APMRESUMEAUTOMATIC => emit(EVENT_WAKE, 0),
+                PBT_POWERSETTINGCHANGE => unsafe { power_setting_changed(l) },
                 _ => {}
             }
             LRESULT(1)
         }
+        WM_DISPLAYCHANGE => {
+            display_changed(w, l);
+            unsafe { DefWindowProcW(window, message, w, l) }
+        }
         WM_CLOSE => {
+            stop_display_power();
             unsafe {
                 let _ = DestroyWindow(window);
             }
             LRESULT(0)
         }
         WM_DESTROY => {
+            stop_display_power();
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(window, message, w, l) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread::ThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+    use windows::core::HRESULT;
+
+    // What the library told the app, and on which thread.
+    static HEARD: Mutex<Vec<(i32, i64, ThreadId)>> = Mutex::new(Vec::new());
+
+    extern "C" fn record(kind: i32, value: i64) {
+        HEARD.lock().unwrap_or_else(|e| e.into_inner()).push((kind, value, thread::current().id()));
+    }
+
+    // What was told on this thread since the last look, taken out of the
+    // record.
+    fn told_here() -> Vec<(i32, i64)> {
+        let me = thread::current().id();
+        let mut heard = HEARD.lock().unwrap_or_else(|e| e.into_inner());
+        let here = heard.iter().filter(|h| h.2 == me).map(|h| (h.0, h.1)).collect();
+        heard.retain(|h| h.2 != me);
+        here
+    }
+
+    // A power setting message as Windows lays it out: the setting's GUID, the
+    // length of its data, then the data.
+    #[repr(C)]
+    struct Setting {
+        guid: GUID,
+        length: u32,
+        data: [u8; 8],
+    }
+
+    // Hands the window procedure a power setting message on this thread and
+    // answers what it told the app.
+    fn power_message(window: HWND, guid: GUID, length: u32, value: u32) -> Vec<(i32, i64)> {
+        let mut data = [0u8; 8];
+        data[..4].copy_from_slice(&value.to_le_bytes());
+        let setting = Setting { guid, length, data };
+        let message = LPARAM((&raw const setting) as isize);
+        let answer = unsafe {
+            window_messages(window, WM_POWERBROADCAST, WPARAM(PBT_POWERSETTINGCHANGE as usize), message)
+        };
+        assert_eq!(answer, LRESULT(1));
+        told_here()
+    }
+
+    #[test]
+    fn the_hidden_window_hears_displays_and_survives_bad_messages() {
+        *crate::CALLBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(record as crate::EventCallback);
+        let window = hidden_window().expect("the hidden window");
+        let hwnd = HWND(window as *mut _);
+
+        // A real message to the window: its own thread reads the mode, rate
+        // included.
+        let expected = current_mode().unwrap_or((1234, 567, 32, 0));
+        let _ = unsafe {
+            SendMessageW(hwnd, WM_DISPLAYCHANGE, Some(WPARAM(32)), Some(LPARAM((567 << 16) | 1234)))
+        };
+        let modes: Vec<i64> = HEARD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|h| h.0 == EVENT_DISPLAY_MODE)
+            .map(|h| h.1)
+            .collect();
+        assert_eq!(modes, vec![display::pack_mode(expected.0, expected.1, expected.2, expected.3)]);
+
+        // The console display's state, and messages that must say nothing.
+        assert_eq!(power_message(hwnd, CONSOLE_DISPLAY_STATE, 4, 2), vec![(EVENT_DISPLAY_STATE, 2)]);
+        assert_eq!(power_message(hwnd, CONSOLE_DISPLAY_STATE, 4, 0), vec![(EVENT_DISPLAY_STATE, 0)]);
+        assert!(power_message(hwnd, GUID::from_u128(1), 4, 1).is_empty(), "another setting");
+        assert!(power_message(hwnd, CONSOLE_DISPLAY_STATE, 2, 1).is_empty(), "a short setting");
+        assert!(power_message(hwnd, CONSOLE_DISPLAY_STATE, 4, 9).is_empty(), "an unknown state");
+        let empty = unsafe {
+            window_messages(hwnd, WM_POWERBROADCAST, WPARAM(PBT_POWERSETTINGCHANGE as usize), LPARAM(0))
+        };
+        assert_eq!(empty, LRESULT(1));
+        assert!(told_here().is_empty(), "no setting at all");
+
+        // A refused registration leaves sleep and wake working.
+        hear_display_power_with(hwnd, |_| {
+            Err(windows::core::Error::from_hresult(HRESULT(0x8000_4005_u32 as i32)))
+        });
+        assert_eq!(DISPLAY_POWER.with(Cell::get), 0);
+        let _ =
+            unsafe { window_messages(hwnd, WM_POWERBROADCAST, WPARAM(PBT_APMSUSPEND as usize), LPARAM(0)) };
+        let _ = unsafe {
+            window_messages(hwnd, WM_POWERBROADCAST, WPARAM(PBT_APMRESUMEAUTOMATIC as usize), LPARAM(0))
+        };
+        assert_eq!(told_here(), vec![(EVENT_SLEEP, 0), (EVENT_WAKE, 0)]);
+
+        close_window(window);
+        *crate::CALLBACK.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }

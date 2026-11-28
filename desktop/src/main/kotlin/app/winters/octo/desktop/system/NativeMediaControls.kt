@@ -45,7 +45,18 @@ fun systemEventOf(kind: Int, value: Long): SystemEvent? = when (kind) {
     7 -> SystemEvent.SeekTo(value.coerceAtLeast(0))
     8 -> SystemEvent.Sleep
     9 -> SystemEvent.Wake
+    10 -> displayModeOf(value)
+    11 -> DisplayPower.of(value)?.let { SystemEvent.DisplayState(it) }
     else -> null
+}
+
+// A display mode as the system library packs it: the width at bit 40 and
+// the height at bit 24 (16 bits each), the bits per pixel at bit 16 (8 bits)
+// and the rate in hertz at bit 0 (16 bits). A negative value is not one.
+internal fun displayModeOf(value: Long): SystemEvent.DisplayMode? {
+    if (value < 0) return null
+    fun field(shift: Int, mask: Long): Int = ((value ushr shift) and mask).toInt()
+    return SystemEvent.DisplayMode(width = field(40, 0xFFFF), height = field(24, 0xFFFF), bits = field(16, 0xFF), hertz = field(0, 0xFFFF))
 }
 
 // Loads the system library, or answers null when it is not there (Linux,

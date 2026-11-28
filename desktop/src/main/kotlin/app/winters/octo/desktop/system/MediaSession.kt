@@ -130,6 +130,42 @@ fun looksLikeImage(bytes: ByteArray): Boolean {
 private fun sha(text: String): String =
     MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
+// Where the machine's and the displays' own events are written down: the
+// memory log's event lines.
+interface SystemEventLog {
+    fun note(kind: String, detail: String)
+
+    // Writes only a change: the first value for `key` is kept silently.
+    fun noteChange(kind: String, key: String, detail: String)
+
+    companion object {
+        // The app's memory log.
+        val App: SystemEventLog = object : SystemEventLog {
+            override fun note(kind: String, detail: String) {
+                MemoryEvents.app.note(kind, detail)
+            }
+
+            override fun noteChange(kind: String, key: String, detail: String) {
+                MemoryEvents.app.noteChange(kind, key, detail)
+            }
+        }
+    }
+}
+
+// Writes down the events the memory log keeps: every display mode (a change
+// of rate and its way back carry the same size, so none is skipped), the
+// console display's power when it changes (the state sent when the library
+// starts hearing it is the first value, kept silently), and sleep and wake.
+internal fun logSystemEvent(event: SystemEvent, log: SystemEventLog) {
+    when (event) {
+        is SystemEvent.DisplayMode -> log.note("display", "mode ${event.width}x${event.height}x${event.bits}@${event.hertz}")
+        is SystemEvent.DisplayState -> log.noteChange("display", "power", event.power.word)
+        SystemEvent.Sleep -> log.note("machine", "sleep")
+        SystemEvent.Wake -> log.note("machine", "wake")
+        else -> {}
+    }
+}
+
 // Keeps the system's player in step with Octo's: the song, its cover,
 // playing or paused, and where it is, and turns the system's buttons into
 // player calls. Everything it does runs in `scope` (the window's main
@@ -149,6 +185,9 @@ class MediaSession(
     // Where the system is first reached, which can take seconds; the tests
     // pass their own.
     private val startOn: CoroutineContext = Dispatchers.IO,
+    // Where display, sleep and wake events are written down; the tests pass
+    // their own.
+    private val systemLog: SystemEventLog = SystemEventLog.App,
 ) : AutoCloseable {
     private var shown: NowPlaying? = null
     private var coverJob: Job? = null
@@ -272,6 +311,7 @@ class MediaSession(
     }
 
     fun handle(event: SystemEvent) {
+        logSystemEvent(event, systemLog)
         // A live station plays on from wherever it is: nothing to seek.
         if ((event is SystemEvent.SeekTo || event is SystemEvent.SeekBy) && shown?.live == true) return
         when (event) {
@@ -290,6 +330,8 @@ class MediaSession(
                 if (player.state.value.playing) player.pause()
                 others(event)
             }
+            // Only written down: nothing for the player or the window.
+            is SystemEvent.DisplayMode, is SystemEvent.DisplayState -> {}
             else -> others(event)
         }
         // The player's state flow tells the system most of this; a seek

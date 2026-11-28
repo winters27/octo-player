@@ -4,7 +4,8 @@ import app.winters.octo.desktop.player.RepeatMode
 import java.io.File
 
 // What the operating system tells the app: the listener pressed a media
-// key or a button in the system's player, or the machine is going to sleep.
+// key or a button in the system's player, the machine is going to sleep, or
+// a display changed.
 sealed interface SystemEvent {
     data object Play : SystemEvent
     data object Pause : SystemEvent
@@ -39,6 +40,26 @@ sealed interface SystemEvent {
 
     data object Sleep : SystemEvent
     data object Wake : SystemEvent
+
+    // The primary display's mode changed (Windows): its size, bits per pixel
+    // and refresh rate in hertz (Windows reports 60 Hz as 59).
+    data class DisplayMode(val width: Int, val height: Int, val bits: Int, val hertz: Int) : SystemEvent
+
+    // The console display went off, on or dimmed (Windows).
+    data class DisplayState(val power: DisplayPower) : SystemEvent
+}
+
+// The console display's power, as the system library numbers it, and the
+// word the memory log writes for it.
+enum class DisplayPower(val code: Long, val word: String) {
+    Off(0, "off"),
+    On(1, "on"),
+    Dimmed(2, "dimmed"),
+    ;
+
+    companion object {
+        fun of(code: Long): DisplayPower? = entries.firstOrNull { it.code == code }
+    }
 }
 
 // How long closing the media controls waits for the system to let go.

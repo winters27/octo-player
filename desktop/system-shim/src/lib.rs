@@ -7,6 +7,9 @@
 //!   Control Centre, the Touch Bar, AirPods), plus sleep and wake.
 //! - Windows only, since version 3: the taskbar button's thumbnail buttons
 //!   and progress, and the jump list.
+//! - Windows only, since version 4: a display changing mode (with its
+//!   refresh rate) and the console display going off, on or dim, for the
+//!   app's memory log.
 //!
 //! Linux does all of this on the Kotlin side over D-Bus, so this library is
 //! not built there.
@@ -20,6 +23,7 @@ use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
+mod display;
 #[cfg(windows)]
 mod jump_list;
 #[cfg(windows)]
@@ -71,6 +75,14 @@ pub const EVENT_SEEK: i32 = 7;
 pub const EVENT_SLEEP: i32 = 8;
 /// The machine woke up.
 pub const EVENT_WAKE: i32 = 9;
+/// A display changed mode (Windows, version 4 on). The value packs its
+/// width, height, bits per pixel and refresh rate in hertz, as
+/// `display::pack_mode` writes them.
+pub const EVENT_DISPLAY_MODE: i32 = 10;
+/// The console display went off (0), on (1) or dimmed (2) (Windows, version
+/// 4 on). Windows also sends the state once when the window starts hearing
+/// it.
+pub const EVENT_DISPLAY_STATE: i32 = 11;
 
 pub const NOT_SUPPORTED: i32 = -1;
 pub const NOT_STARTED: i32 = -2;
@@ -158,7 +170,7 @@ unsafe fn text(value: *const c_char) -> String {
 /// Which version of these calls the library offers.
 #[unsafe(no_mangle)]
 pub extern "C" fn octo_system_version() -> i32 {
-    3
+    4
 }
 
 /// Starts listening to the system: its media buttons, and sleep and wake.
@@ -520,7 +532,7 @@ mod tests {
     #[test]
     fn the_rate_call_checks_its_status_too() {
         assert_eq!(octo_system_set_playback_at_rate(9, 0, 0, 0, 1.5), BAD_ARGUMENT);
-        assert_eq!(octo_system_version(), 3);
+        assert_eq!(octo_system_version(), 4);
     }
 
     #[test]
