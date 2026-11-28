@@ -301,6 +301,10 @@ compose.desktop {
             "-XX:-G1PeriodicGCInvokesConcurrent",
             "-XX:MinHeapFreeRatio=10",
             "-XX:MaxHeapFreeRatio=30",
+            // skiko asks for a full collection every 30 s while a window
+            // draws; as a concurrent cycle it no longer stops the window for
+            // the 24 to 49 ms a full one takes.
+            "-XX:+ExplicitGCInvokesConcurrent",
         )
         // How much the graphics card cache keeps of what it has drawn, as
         // spares to reuse. Skia frees spares only once this is full and never
