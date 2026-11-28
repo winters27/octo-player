@@ -46,6 +46,9 @@ final class DeckSource: @unchecked Sendable {
     /// Tells this song load apart from every other.
     let serial = DeckSource.made.add(1, ordering: .relaxed).newValue
     let item: QueueItem
+    /// Whether the deck's live tap hears this song: a radio station is never read for a blend.
+    /// Stored, since the render thread reads it at each song's start and must not touch the item.
+    let listens: Bool
     /// How the song's loudness is judged, decided as it was queued.
     let setUp: SongSetUp?
     let ring: PCMRing
@@ -78,6 +81,7 @@ final class DeckSource: @unchecked Sendable {
     init(item: QueueItem, setUp: SongSetUp?, startMs: Int, outputRate: Double, isLocal: Bool, holdSeconds: Double = 15,
          skipSilence: Bool, open: @escaping @Sendable (OpenToken) throws -> OpenedSong) {
         self.item = item
+        listens = !item.isRadioStation
         self.setUp = setUp
         self.outputRate = outputRate
         self.isLocal = isLocal

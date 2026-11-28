@@ -5,11 +5,19 @@ import Foundation
 /// channel and are summed to mono. A block may end in the middle of a frame; the rest of that
 /// frame is taken from the next block. Each hop's onsets come from a Hann-windowed FFT of the
 /// last `onsetFftSize` mono samples up to the hop's end (zeros before the first sample).
+/// With a window (`keepHops`), it holds only the last `keepHops` hops: once it holds
+/// `keepHops + slackHops` it drops the oldest `slackHops`, while `heardMs` still counts every hop.
 public final class EnvelopeBuilder {
     private let sampleRate: Int
     private let channels: Int
     private let startMs: Int
     private let hopMs: Int
+    private let keepHops: Int?
+    private let slackHops: Int
+    /// The room each array is given up front: the whole window with its slack, or 1,024 hops.
+    private let reserved: Int
+    /// Hops dropped from the front of the window so far.
+    private var droppedHops = 0
 
     /// The bass band's low-pass, run inline: y = b0 x + b1 x1 + b2 x2 - a1 y1 - a2 y2.
     private let b0: Double, b1: Double, b2: Double, a1: Double, a2: Double
@@ -47,14 +55,18 @@ public final class EnvelopeBuilder {
     private var onset: [Float] = []
     private var lowOnset: [Float] = []
 
-    public init(sampleRate: Int, channels: Int, startMs: Int, hopMs: Int = envelopeHopMs) {
+    public init(sampleRate: Int, channels: Int, startMs: Int, hopMs: Int = envelopeHopMs, keepHops: Int? = nil, slackHops: Int = 0) {
         precondition(sampleRate > 0, "sampleRate must be positive")
         precondition(channels > 0, "channels must be positive")
         precondition(hopMs > 0, "hopMs must be positive")
+        if let keepHops { precondition(keepHops > 0 && slackHops > 0, "a window keeps and drops at least one hop") }
         self.sampleRate = sampleRate
         self.channels = channels
         self.startMs = startMs
         self.hopMs = hopMs
+        self.keepHops = keepHops
+        self.slackHops = slackHops
+        reserved = keepHops.map { $0 + slackHops } ?? 1024
         let bass = Biquad.lowPass(sampleRate: sampleRate, hz: bassCutoffHz)
         b0 = bass.b0
         b1 = bass.b1
@@ -79,10 +91,10 @@ public final class EnvelopeBuilder {
         lowEnd = bandEdge(bassCutoffHz)
         highFrom = max(lowEnd, bandEdge(trebleFromHz))
         hopEnd = hopEndOf(0)
-        db.reserveCapacity(1024)
-        lowDb.reserveCapacity(1024)
-        onset.reserveCapacity(1024)
-        lowOnset.reserveCapacity(1024)
+        db.reserveCapacity(reserved)
+        lowDb.reserveCapacity(reserved)
+        onset.reserveCapacity(reserved)
+        lowOnset.reserveCapacity(reserved)
     }
 
     deinit {
@@ -201,10 +213,25 @@ public final class EnvelopeBuilder {
         lastCompressed = now
         compressed = before
 
+        if keepHops != nil {
+            // While an envelope built earlier still shares the arrays, the copy made here keeps
+            // the window's whole room, so they never grow past it. Unshared, this does nothing.
+            db.reserveCapacity(reserved)
+            lowDb.reserveCapacity(reserved)
+            onset.reserveCapacity(reserved)
+            lowOnset.reserveCapacity(reserved)
+        }
         db.append(dbOf(sumSquares / frames))
         lowDb.append(dbOf(lowSquares / frames))
         onset.append(Float(allFlux))
         lowOnset.append(Float(bassFlux))
+        if let keepHops, db.count == keepHops + slackHops {
+            db.removeFirst(slackHops)
+            lowDb.removeFirst(slackHops)
+            onset.removeFirst(slackHops)
+            lowOnset.removeFirst(slackHops)
+            droppedHops += slackHops
+        }
         sumSquares = 0
         lowSquares = 0
         hopStart = frame
@@ -223,11 +250,23 @@ public final class EnvelopeBuilder {
         return sum / Double(to - from)
     }
 
-    /// How much sound the whole hops fed so far cover, in milliseconds.
-    public var heardMs: Int { db.count * hopMs }
+    /// How much sound the whole hops fed so far cover, in milliseconds, dropped ones included.
+    public var heardMs: Int { (droppedHops + db.count) * hopMs }
 
-    /// The envelope of every whole hop fed so far; a last partial hop is left out.
+    /// The hops held now: every hop fed, or with a window at most `keepHops + slackHops`.
+    public var heldHops: Int { db.count }
+
+    /// The capacity of each of the four arrays, for checks.
+    var capacities: [Int] { [db.capacity, lowDb.capacity, onset.capacity, lowOnset.capacity] }
+
+    /// The envelope of every whole hop fed so far, or with a window of the last `keepHops` of
+    /// them, starting where its first hop is in the song; a last partial hop is left out.
     public func build() -> SectionEnvelope {
-        SectionEnvelope(startMs: startMs, hopMs: hopMs, db: db, lowDb: lowDb, onset: onset, lowOnset: lowOnset)
+        guard let keepHops, db.count > keepHops else {
+            return SectionEnvelope(startMs: startMs + droppedHops * hopMs, hopMs: hopMs, db: db, lowDb: lowDb, onset: onset, lowOnset: lowOnset)
+        }
+        let from = db.count - keepHops
+        return SectionEnvelope(startMs: startMs + (droppedHops + from) * hopMs, hopMs: hopMs, db: Array(db[from...]),
+                               lowDb: Array(lowDb[from...]), onset: Array(onset[from...]), lowOnset: Array(lowOnset[from...]))
     }
 }

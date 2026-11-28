@@ -86,6 +86,9 @@ public final class DeckProcessor: DeckSound, @unchecked Sendable {
 
     public func reading(_ entryId: String?, tagBpm: Double?) -> TapReading? { tap?.reading(entryId, tagBpm: tagBpm) }
 
+    /// Any thread: the hops the live tap holds of the song playing, 0 with none.
+    public var heldHops: Int { tap?.heldHops ?? 0 }
+
     /// The speed the frames handed on play at, against the song's own pace.
     public func setSpeed(_ value: Float) {
         speedBits.store(value.bitPattern, ordering: .relaxed)
@@ -103,20 +106,24 @@ public final class DeckProcessor: DeckSound, @unchecked Sendable {
     }
 
     /// Audio thread: a stream starts at `streamStartMs` in its song, after a jump or as the next
-    /// song begins. A new song (not the same one carried on) starts a new live tap.
-    public func flush(streamStartMs: Double, entryId: String?) {
+    /// song begins. A new song (not the same one carried on) starts a new live tap; a song the
+    /// tap does not listen to (`listens` false, a radio station) feeds it nothing.
+    public func flush(streamStartMs: Double, entryId: String?, listens: Bool) {
         let sameSong = configured && entryId == self.entryId && tapStarted
         self.entryId = entryId
         self.streamStartMs = streamStartMs
         framesOut = 0
+        listening = listens
         stage?.flush()
         if !sameSong {
-            tap?.begin(entryId, sampleRate: sampleRate, channels: channels)
+            tap?.begin(entryId, sampleRate: sampleRate, channels: channels, listens: listens)
             tapStarted = true
         }
     }
 
     private var tapStarted = false
+    /// Whether the song streaming now feeds the live tap.
+    private var listening = false
 
     /// Audio thread: the frames handed on next are at `ms` in the song, after a stretch left
     /// out (a skipped silence). The stage carries on as it was.
@@ -130,8 +137,8 @@ public final class DeckProcessor: DeckSound, @unchecked Sendable {
     /// fills at the start of a stream.
     public func process(_ input: [UnsafeMutablePointer<Float>], frames: Int, output: [UnsafeMutablePointer<Float>]) -> Int {
         guard frames > 0, input.count == channels, output.count == channels else { return 0 }
-        // The tap is only for planning blends.
-        if keepActive() { tap?.push(channels: input, frames: frames) }
+        // The tap is only for planning blends, and never hears a song it does not listen to.
+        if keepActive() && listening { tap?.push(channels: input, frames: frames) }
         let written: Int
         if let stage {
             written = stage.process(input, frames: frames, output: output)
@@ -241,5 +248,6 @@ public final class DeckProcessor: DeckSound, @unchecked Sendable {
         tap?.close()
         entryId = nil
         tapStarted = false
+        listening = false
     }
 }

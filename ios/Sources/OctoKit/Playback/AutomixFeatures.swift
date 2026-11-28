@@ -646,14 +646,21 @@ private func combMean(_ values: [Float], _ phase: Double, _ period: Double, _ fr
 /// Rounds halves up, the same in every language.
 func roundHalfUp(_ x: Double) -> Double { (x + 0.5).rounded(.down) }
 
-/// Listens to a song as it plays and keeps its envelope, so the whole song's body level and tempo
-/// are known when the next transition is planned. Feed it the same samples the listener hears;
-/// start it again for each song.
+/// The live tap keeps the envelope of a song's last 30 minutes (hops of `envelopeHopMs`), and
+/// drops the oldest 5 minutes at a time once it holds 35.
+public let liveTapKeepHops = 180_000
+public let liveTapSlackHops = 30_000
+
+/// Listens to a song as it plays and keeps its envelope, so the song's body level and tempo are
+/// known when the next transition is planned: of the whole song, or of its last 30 minutes for a
+/// longer one, while the heard length counts it all. Feed it the same samples the listener
+/// hears; start it again for each song.
 public final class LiveTap {
     private let builder: EnvelopeBuilder
 
     public init(sampleRate: Int, channels: Int) {
-        builder = EnvelopeBuilder(sampleRate: sampleRate, channels: channels, startMs: 0)
+        builder = EnvelopeBuilder(sampleRate: sampleRate, channels: channels, startMs: 0, keepHops: liveTapKeepHops,
+                                  slackHops: liveTapSlackHops)
     }
 
     public func push(_ samples: UnsafeBufferPointer<Float>) { builder.push(samples) }
@@ -662,6 +669,15 @@ public final class LiveTap {
 
     /// How much has been heard, in milliseconds.
     public func heardMs() -> Int { builder.heardMs }
+
+    /// The hops held now, at most `liveTapKeepHops + liveTapSlackHops`.
+    public var heldHops: Int { builder.heldHops }
+
+    /// The capacity of each of the envelope's four arrays, for checks.
+    var capacities: [Int] { builder.capacities }
+
+    /// What has been heard and the envelope a reading is made from, taken together.
+    public func snapshot() -> TapSnapshot { TapSnapshot(heardMs: builder.heardMs, envelope: builder.build()) }
 
     /// The body level of everything heard, or nil while it is all silence.
     public func bodyLevelDb() -> Double? { bodyLevelOf(builder.build()) }

@@ -25,7 +25,7 @@ import Testing
         let processor = DeckProcessor(keepActive: { true }, tap: nil, stage: nil)
         processor.configure(sampleRate: rate, channels: 1)
         processor.setSpeed(speed)
-        processor.flush(streamStartMs: Double(fromMs), entryId: entry)
+        processor.flush(streamStartMs: Double(fromMs), entryId: entry, listens: true)
         return processor
     }
 
@@ -286,7 +286,7 @@ import Testing
     @Test func theTapHearsTheSongsLevel() {
         let feed = LiveTapFeed()
         defer { feed.close() }
-        feed.begin("q:1", sampleRate: rate, channels: 2)
+        feed.begin("q:1", sampleRate: rate, channels: 2, listens: true)
         pushAll(feed, sine(5))
         let reading = feed.reading("q:1")!
         #expect(reading.heardMs == 5_000)
@@ -296,9 +296,9 @@ import Testing
     @Test func aNewSongStartsANewTapWhereItsSoundStarts() {
         let feed = LiveTapFeed()
         defer { feed.close() }
-        feed.begin("q:1", sampleRate: rate, channels: 2)
+        feed.begin("q:1", sampleRate: rate, channels: 2, listens: true)
         feed.push(sine(1), count: rate * 2)
-        feed.begin("q:2", sampleRate: rate, channels: 2)
+        feed.begin("q:2", sampleRate: rate, channels: 2, listens: true)
         feed.push(sine(1), count: rate * 2)
         #expect(feed.reading("q:1") == nil)
         #expect(feed.reading("q:2")!.heardMs == 1_000)
@@ -307,7 +307,7 @@ import Testing
     @Test func aSteadyBeatGivesATempo() {
         let feed = LiveTapFeed()
         defer { feed.close() }
-        feed.begin("q:1", sampleRate: rate, channels: 2)
+        feed.begin("q:1", sampleRate: rate, channels: 2, listens: true)
         pushAll(feed, beat(20))
         let tempo = feed.reading("q:1")!.tempoPrior
         #expect(tempo != nil)
@@ -317,7 +317,7 @@ import Testing
     @Test func soundThatDoesNotFitIsDroppedNotWrappedOver() {
         let feed = LiveTapFeed()
         defer { feed.close() }
-        feed.begin("q:1", sampleRate: rate, channels: 1)
+        feed.begin("q:1", sampleRate: rate, channels: 1, listens: true)
         let tooMuch = [Float](repeating: 0.5, count: tapRingSamples + 10)
         feed.push(tooMuch, count: tooMuch.count)
         #expect(feed.reading("q:1")!.heardMs == 0)
@@ -326,7 +326,7 @@ import Testing
     @Test func theSongsTagTempoPicksTheOctaveHeard() {
         let feed = LiveTapFeed()
         defer { feed.close() }
-        feed.begin("q:1", sampleRate: rate, channels: 2)
+        feed.begin("q:1", sampleRate: rate, channels: 2, listens: true)
         pushAll(feed, beat(20))
         #expect(abs(feed.reading("q:1", tagBpm: 61)!.tempoPrior! - 60) <= 1)
         #expect(abs(feed.reading("q:1")!.tempoPrior! - 120) <= 1)

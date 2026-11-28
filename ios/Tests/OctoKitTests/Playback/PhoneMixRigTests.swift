@@ -13,6 +13,7 @@ final class RigSong: DeckFeed, @unchecked Sendable {
     let isLocal = true
     private(set) var isDecodedToEnd = false
     let hasFailed = false
+    let listens = true
     let jumpedToMs: Int
     private var next: Int64
     private let endFrame: Int64
@@ -989,7 +990,7 @@ func rigPlan(kind: TransitionKind = .blend, startMs: Int = 10_000, entryMs: Int 
     @Test func aTransitionMadeAfterAnotherIsFreedRunsOnItsOwnTimeEvenAtTheSameAddress() {
         let processor = DeckProcessor(keepActive: { false }, tap: nil, stage: nil)
         processor.configure(sampleRate: 48_000, channels: 2)
-        processor.flush(streamStartMs: 10_000, entryId: "a")
+        processor.flush(streamStartMs: 10_000, entryId: "a", listens: true)
         func render() {
             var l = [Float](repeating: 0.5, count: 4_800)
             var r = l
@@ -1023,7 +1024,7 @@ func rigPlan(kind: TransitionKind = .blend, startMs: Int = 10_000, entryMs: Int 
     @Test func aReplacedTransitionIsFreedOnMainNeverByTheRender() {
         let processor = DeckProcessor(keepActive: { false }, tap: nil, stage: nil)
         processor.configure(sampleRate: 48_000, channels: 2)
-        processor.flush(streamStartMs: 0, entryId: "a")
+        processor.flush(streamStartMs: 0, entryId: "a", listens: true)
         func render() {
             var l = [Float](repeating: 0.5, count: 480)
             var r = l
@@ -1063,6 +1064,43 @@ func rigPlan(kind: TransitionKind = .blend, startMs: Int = 10_000, entryMs: Int 
             // By where: the mix before the pull, after it, A's render, A's level, B's render, B's level.
             #expect(calls.reduce(0, +) == 0, "\(part): \(calls) calls into the allocator")
         }
+    }
+
+    /// A deck's step with its live tap on: the render thread's song starts (the first one
+    /// included) and its pushes into the tap allocate nothing. The same run goes first on another
+    /// step, so the runtime's one-time type records are made before counting.
+    @Test func theLiveTapsStartsAndPushesAllocateNothingOnTheRenderThread() throws {
+        try #require(octo_alloc_supported() == 1, "counting needs Linux and glibc")
+        _ = tapRun(counting: false)
+        #expect(tapRun(counting: true) == 0)
+    }
+
+    /// 1,000 render cycles of 512 frames through a fresh step whose tap listens, with song starts
+    /// at the first cycle and the 500th; the worker's drains run between counted cycles. Answers
+    /// the allocator calls counted inside the cycles.
+    func tapRun(counting: Bool) -> Int {
+        let feed = LiveTapFeed(drivesItself: false)
+        let processor = DeckProcessor(keepActive: { true }, tap: feed, stage: nil)
+        processor.configure(sampleRate: 48_000, channels: 2)
+        let left = UnsafeMutablePointer<Float>.allocate(capacity: 512)
+        let right = UnsafeMutablePointer<Float>.allocate(capacity: 512)
+        defer {
+            left.deallocate()
+            right.deallocate()
+        }
+        left.initialize(repeating: 0.25, count: 512)
+        right.initialize(repeating: -0.25, count: 512)
+        let buffers = [left, right]
+        var calls = 0
+        for cycle in 0..<1_000 {
+            if counting { octo_alloc_arm() }
+            if cycle == 0 { processor.flush(streamStartMs: 0, entryId: "a", listens: true) }
+            if cycle == 500 { processor.flush(streamStartMs: 0, entryId: "b", listens: true) }
+            _ = processor.process(buffers, frames: 512, output: buffers)
+            if counting { calls += octo_alloc_disarm() }
+            if cycle % 100 == 99 { feed.drain() }
+        }
+        return calls
     }
 
     /// Every rig shaped (Octo's shaping with the equalizer, ReplayGain and the limiter on each

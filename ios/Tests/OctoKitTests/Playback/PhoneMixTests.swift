@@ -707,7 +707,7 @@ private func plan(kind: TransitionKind = .blend, startMs: Int = 100_000, entryMs
     @Test func theBlendTimeStandsStillWhileFrozenAndCarriesOnShiftedByTheExtension() {
         let processor = DeckProcessor(keepActive: { false }, tap: nil, stage: nil)
         processor.configure(sampleRate: 48_000, channels: 2)
-        processor.flush(streamStartMs: 10_000, entryId: "a")
+        processor.flush(streamStartMs: 10_000, entryId: "a", listens: true)
         processor.arm(DeckTransition(entryId: "a", plan: plan(startMs: 10_000, overlapMs: 8_000), incoming: false))
         var l = [Float](repeating: 0.5, count: 4_800)
         var r = l
@@ -732,7 +732,7 @@ private func plan(kind: TransitionKind = .blend, startMs: Int = 100_000, entryMs
     @Test func aDisarmedTransitionIsNotTakenUpAgainUntilAnotherPlanIsArmed() {
         let processor = DeckProcessor(keepActive: { false }, tap: nil, stage: nil)
         processor.configure(sampleRate: 48_000, channels: 2)
-        processor.flush(streamStartMs: 0, entryId: "b")
+        processor.flush(streamStartMs: 0, entryId: "b", listens: true)
         processor.arm(DeckTransition(entryId: "b", plan: plan(startMs: 0, entryMs: 0, overlapMs: 8_000), incoming: true))
         var l = [Float](repeating: 1, count: 2_400)
         var r = l

@@ -15,6 +15,9 @@ public protocol DeckFeed: AnyObject, Sendable {
     var hasFailed: Bool { get }
     /// Where the latest jump went, in ms.
     var jumpedToMs: Int { get }
+    /// Whether the deck's live tap hears this song: false for a radio station, which no blend
+    /// plan ever reads. Read on the audio thread, so it is a stored value.
+    var listens: Bool { get }
 }
 
 /// What a deck's render is told, and what it changes back: the song it plays, the one to follow
@@ -406,7 +409,7 @@ public final class DeckRender: @unchecked Sendable {
                 newSong = false
                 needsFlush = false
                 let frame = source.ring.nextSongFrame() ?? Int64(Double(source.jumpedToMs) * blendBusRate / 1_000)
-                processor.flush(streamStartMs: Double(frame) * 1_000 / blendBusRate, entryId: source.entryId)
+                processor.flush(streamStartMs: Double(frame) * 1_000 / blendBusRate, entryId: source.entryId, listens: source.listens)
                 expectedFrame = frame
             }
             let want = min(end - written, Self.block)
