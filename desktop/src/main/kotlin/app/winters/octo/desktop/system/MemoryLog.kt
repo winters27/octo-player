@@ -6,9 +6,12 @@ import app.winters.octo.audio.loadedHooks
 import app.winters.octo.audio.overlayProcesses
 import app.winters.octo.audio.processStats
 import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.audio.EngineQueued
 import app.winters.octo.desktop.audio.EnginePlayer
 import app.winters.octo.desktop.copyWords
 import app.winters.octo.desktop.library.CoverMemory
+import app.winters.octo.desktop.player.wash.WashCounters
+import app.winters.octo.desktop.player.wash.WashCounts
 import app.winters.octo.desktop.settings.AppPlaces
 import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.desktop.settings.DesktopOs
@@ -22,6 +25,7 @@ import java.io.File
 import java.lang.management.BufferPoolMXBean
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
+import java.time.Clock
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import javax.swing.SwingUtilities
@@ -147,9 +151,81 @@ private fun overlaysText(overlays: List<OverlayReading>?): String = when {
     else -> overlays.joinToString(",") { "${it.key}:${it.privateMb ?: "?"}:${it.count}" }
 }
 
+// What the window showed when a memory line was taken, read on its own
+// thread: whether the full player was open, the page's kind, the panel
+// beside it, and each window's graphics API.
+internal data class WindowFacts(val full: Boolean, val page: String, val panel: String, val render: String)
+
+// What a memory line names of the moment besides the memory: where the
+// window is, whether a song plays, and what the window showed (null when
+// its thread did not answer in time).
+internal data class LineContext(val window: String, val playing: Boolean, val facts: WindowFacts? = null)
+
+// The parts of a memory line after `playing=`; each null part is written "?".
+internal data class LineExtras(
+    val render: String? = null,
+    val full: Boolean? = null,
+    val page: String? = null,
+    val panel: String? = null,
+    val probe: ProbeFields? = null,
+    val queued: EngineQueued? = null,
+    val trimmed: Int? = null,
+    val wash: WashCounts? = null,
+    val eventsDropped: String? = null,
+)
+
+// The still wash's counts since the last memory line: `take` hands them
+// over and starts again from nothing, `peek` only reads them.
+internal interface WashSource {
+    fun take(): WashCounts
+
+    fun peek(): WashCounts
+}
+
+// The app's own wash counts.
+internal object AppWash : WashSource {
+    override fun take(): WashCounts = WashCounters.takeAndReset()
+
+    override fun peek(): WashCounts = WashCounters.peek()
+}
+
+// Where a memory line's later parts come from. Only the memory log's own
+// loop builds a line's parts, so only it takes the wash counts. A part
+// whose read throws is left unread.
+internal class LineSources(
+    private val wash: WashSource = AppWash,
+    private val probe: () -> ProbeFields? = { CleanerProbe.app.next() },
+    private val queued: () -> EngineQueued? = { null },
+    private val trimmed: () -> Int? = { GpuCacheTrim.lastTrimmed },
+    private val dropped: () -> String? = { MemoryEvents.app.takeDropped() },
+) {
+    fun extras(context: LineContext): LineExtras {
+        val facts = context.facts
+        return LineExtras(
+            render = facts?.render,
+            full = facts?.full,
+            page = facts?.page,
+            panel = facts?.panel,
+            probe = runCatching { probe() }.getOrNull(),
+            queued = runCatching { queued() }.getOrNull(),
+            trimmed = runCatching { trimmed() }.getOrNull(),
+            wash = runCatching { wash.take() }.getOrNull(),
+            eventsDropped = runCatching { dropped() }.getOrNull(),
+        )
+    }
+}
+
+// The parts after `playing=`, as the memory line writes them.
+internal fun extrasText(e: LineExtras): String =
+    "render=${e.render ?: "?"} full=${e.full?.let { if (it) "yes" else "no" } ?: "?"} page=${e.page ?: "?"} panel=${e.panel ?: "?"} " +
+        "probe=${e.probe?.probe ?: "?"} probesWaiting=${e.probe?.waiting ?: "?"} skiaLive=${e.probe?.live ?: "?"} cleaner=${e.probe?.cleaner ?: "?"} " +
+        "queued=${e.queued?.let { "${it.events}/${it.commands}" } ?: "?"} trimmed=${e.trimmed ?: "?"} " +
+        "wash=${e.wash?.let { "${it.live}/${it.kept}/${it.made}" } ?: "?"} eventsDropped=${e.eventsDropped ?: "?"}"
+
 // One log line for a reading, as the memory log writes it. Every value is
-// one word, so the line splits on spaces.
-fun memoryLine(
+// one word, so the line splits on spaces. `extras` are the parts after
+// `playing=`.
+internal fun memoryLine(
     time: String,
     minute: Long,
     r: MemoryReading,
@@ -158,6 +234,7 @@ fun memoryLine(
     trims: Long,
     trimFreedMb: Long?,
     windows: Boolean = onWindows,
+    extras: LineExtras? = null,
 ): String =
     "$time min=$minute private=${r.privateMb ?: "?"} ws=${r.workingSetMb ?: "?"} handles=${r.handles ?: "?"} " +
         "threads=${r.threads ?: "?"} gpu=${r.gpuDedicatedMb ?: "?"}/${r.gpuSharedMb ?: "?"} cpu=${r.cpuSeconds ?: "?"} " +
@@ -206,6 +283,9 @@ class MemoryLog(internal val dir: File, private val capBytes: Long = 512L * 1024
     private val current get() = File(dir, name)
     private val older get() = File(dir, "$name.1")
 
+    // The lines a new file starts with after a rollover.
+    @Volatile var header: () -> List<String> = { emptyList() }
+
     // Adds a line; a failure to write is let go.
     fun append(line: String) {
         runCatching {
@@ -222,6 +302,15 @@ class MemoryLog(internal val dir: File, private val capBytes: Long = 512L * 1024
     fun lastLines(n: Int): List<String> = runCatching {
         (listOf(older, current).filter { it.isFile }.flatMap { it.readLines(Charsets.UTF_8) }).takeLast(n)
     }.getOrDefault(emptyList())
+
+    // The lines a bug report quotes.
+    fun reportLines(memory: Int = 24, others: Int = 24): List<String> = lastLines(memory)
+
+    companion object {
+        // Held by every write of every log in the process, so two writers
+        // never mix their lines or roll the same file over twice.
+        internal val lock = Any()
+    }
 }
 
 // The drawing surface inside a window, found by walking its components.
@@ -263,7 +352,7 @@ fun logFolder(os: DesktopOs, places: AppPlaces = AppPlaces.forSystem()): File =
 // the overlay modules in the app, uptime, memory now, the settings that
 // matter and the recent memory log. It holds no server address, user name or
 // other account detail, and no name of another program's module.
-fun bugDetails(
+internal fun bugDetails(
     version: String?,
     renderer: String?,
     uptimeMs: Long,
@@ -272,6 +361,7 @@ fun bugDetails(
     logLines: List<String>,
     hooks: String? = null,
     nvidia: String? = null,
+    wash: WashSource = AppWash,
 ): String {
     val minutes = uptimeMs / 60_000
     val fields = memoryLine("", 0, reading, "", false, GpuCacheTrim.trims.get(), GpuCacheTrim.lastFreedMb).substringAfter("private=").substringBefore(" window=")
@@ -330,7 +420,8 @@ internal fun bugSettings(settings: AppSettings, songs: Int?): List<Pair<String, 
     songs?.let { add("library songs" to it.toString()) }
 }
 
-private fun nowText(): String =LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS).toString()
+// The time a line is stamped with.
+internal fun nowText(clock: Clock = Clock.systemDefaultZone()): String = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS).toString()
 
 // Writes a start line, then one memory line a minute in and every 10 minutes
 // after, and the renderer once it is known. From then on, with each memory

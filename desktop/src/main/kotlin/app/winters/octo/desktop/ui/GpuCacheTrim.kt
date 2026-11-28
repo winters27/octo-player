@@ -38,6 +38,9 @@ internal class GpuCacheTrimmer(
     // meanwhile); null when the card's use could not be read.
     @Volatile var lastFreedMb: Long? = null
 
+    // How many windows the last trim reached; null before the first.
+    @Volatile var lastTrimmed: Int? = null
+
     private val requests = Channel<Unit>(Channel.CONFLATED)
 
     // Asks for a trim soon; never blocks, and does nothing before `start`.
@@ -93,6 +96,7 @@ object GpuCacheTrim {
 
     val trims: AtomicLong get() = trimmer.trims
     val lastFreedMb: Long? get() = trimmer.lastFreedMb
+    val lastTrimmed: Int? get() = trimmer.lastTrimmed
 
     private fun off() = System.getProperty("octo.gpuTrim") == "off"
 
