@@ -17,7 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.Corner
 import app.winters.octo.design.DesktopType
@@ -245,7 +245,7 @@ private fun About(app: AppState, health: HealthModel, report: HealthReport<Song>
     Column(Modifier.widthIn(max = PageSize.Reading).padding(bottom = Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
         val meaning = about.who?.let { about.primary.removeSuffix(" $it") } ?: about.primary
         Txt(listOfNotNull(meaning, tip).joinToString(" "), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
-        about.who?.let { FormNote(it, NoteKind.Lock, inset = 0.dp) }
+        about.who?.let { FormNote(it, NoteKind.Lock, inset = Dp.Zero) }
         about.hand?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, Modifier.padding(top = Space.Xs), maxLines = Int.MAX_VALUE) }
     }
 }
