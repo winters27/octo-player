@@ -7,7 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.winters.octo.design.DesktopType
 import app.winters.octo.design.GlazeCapsule
-import app.winters.octo.design.MenuTitle
+import app.winters.octo.desktop.pages.SheetTitle
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.PopupPadding
@@ -38,7 +38,7 @@ fun askToDelete(app: AppState, songs: List<Song>) {
     val names = songs.singleOrNull()?.title ?: countText(songs.size, "song", "songs")
     val keepDays = app.health.actions?.keepDays ?: 0
     app.popups.showCentred { close ->
-        MenuTitle(deleteTitle(songs.size))
+        SheetTitle(deleteTitle(songs.size))
         PopupPadding {
             Txt(deleteBody(names, keepDays), DesktopType.body, OctoColors.TextPrimary, maxLines = 8)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End)) {
