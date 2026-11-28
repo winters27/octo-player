@@ -127,7 +127,10 @@ public struct PhoneHealth: @unchecked Sendable {
 
     /// A check's list: headings and songs. A split album with a song on the signed-in server
     /// (`serverIds`) says what the server's `rule` makes of it.
-    public func lines(_ check: HealthCheck, rule: AlbumRule? = nil, serverIds: [String: String] = [:]) -> [HealthLine] {
+    /// An album kept apart by libraries (`crossLibrary`, by place in the report) is apart for that
+    /// alone, so its words leave the folder reason out.
+    public func lines(_ check: HealthCheck, rule: AlbumRule? = nil, serverIds: [String: String] = [:],
+                      crossLibrary: Set<Int> = []) -> [HealthLine] {
         switch check {
         case .duplicates:
             return report.duplicates.enumerated().flatMap { index, group -> [HealthLine] in
@@ -138,9 +141,9 @@ public struct PhoneHealth: @unchecked Sendable {
                 }
             }
         case .splitAlbums:
-            return report.splitAlbums.flatMap { album -> [HealthLine] in
+            return report.splitAlbums.enumerated().flatMap { index, album -> [HealthLine] in
                 let onServer = album.parts.contains { part in part.songs.contains { serverIds[$0.id] != nil } }
-                return [.heading(title: album.heading, detail: album.summary(rule: onServer ? rule : nil))]
+                return [.heading(title: album.heading, detail: album.summary(rule: onServer && !crossLibrary.contains(index) ? rule : nil))]
                     + album.parts.flatMap { $0.songs.map { .song($0, note: nil) } }
             }
         default:

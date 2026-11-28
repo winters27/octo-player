@@ -114,11 +114,11 @@ struct HealthCheckPage: View {
 
     @ViewBuilder
     private func content(_ check: HealthCheck, _ health: PhoneHealth) -> some View {
-        let lines = health.lines(check, rule: model.albumRule, serverIds: model.serverIds)
+        let crossed: Set<Int> = check == .splitAlbums ? model.crossLibrary(health) : []
+        let lines = health.lines(check, rule: model.albumRule, serverIds: model.serverIds, crossLibrary: crossed)
         let songs = health.songs(check)
         let groups = groupIndexes(lines)
         let fixAll = fixAllButton(check, health)
-        let crossed: Set<Int> = check == .splitAlbums ? model.crossLibrary(health) : []
         checkParagraphs(check, health, fixable: fixAll.count > 0)
         if lines.isEmpty { HealthWords("Nothing to fix here any more.", muted: true) }
         ForEach(Array(lines.enumerated()), id: \.offset) { index, line in

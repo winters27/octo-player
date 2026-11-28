@@ -6,7 +6,9 @@ import app.winters.octo.health.CROSS_LIBRARY_LINE
 import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.FIX_OTHER_SERVER
 import app.winters.octo.health.FixOutcome
+import app.winters.octo.desktop.pages.aboutWords
 import app.winters.octo.health.Refusal
+import app.winters.octo.health.handLine
 import app.winters.octo.health.SPLIT_BY_FOLDER
 import app.winters.octo.health.refusalFor
 import app.winters.octo.subsonic.ActionsRead
@@ -524,6 +526,28 @@ class HealthPageTest {
         assertTrue(healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Tags).details[0]!!.startsWith("Something else in the tags differs"))
     }
 
+    // Red when the page stops passing its count and its libraries to the words: one finding is
+    // "this album", every album kept apart by libraries goes into one library by hand, and a page
+    // with an album that is not keeps the folder line.
+    @Test
+    fun theAboutWordsTakeTheCountAndWhetherEveryAlbumIsKeptApartByLibraries() {
+        val report = checkLibrary(sameYear, SubsonicHealth)
+        val check = HealthCheck.SplitAlbums
+        val every = CrossLibraryIndex(listOf(SplitNote(listOf("s2"), "crossLibrary")))
+        val one = aboutWords(check, Refusal.OwnerOnly, AlbumRule.Folder, false, report, every)
+        assertTrue(one.primary, "can join this album" in one.primary)
+        assertEquals("By hand: Move the album's songs into one library on your server, then let it rescan.", one.hand)
+        val none = aboutWords(check, Refusal.OwnerOnly, AlbumRule.Folder, false, report, CrossLibraryIndex.None)
+        assertEquals(check.handLine(AlbumRule.Folder), none.hand)
+        val elsewhere = aboutWords(check, Refusal.OwnerOnly, AlbumRule.Folder, false, report, CrossLibraryIndex(listOf(SplitNote(listOf("zzz"), "crossLibrary"))))
+        assertEquals(check.handLine(AlbumRule.Folder), elsewhere.hand)
+        // Two albums, one kept apart by libraries: plural, and the folder line.
+        val two = checkLibrary(sameYear + listOf(song("s3", "Three", album = "Other", albumId = "r", track = 1), song("s4", "Four", album = "Other", albumId = "t", track = 2)), SubsonicHealth)
+        val mixed = aboutWords(check, Refusal.OwnerOnly, AlbumRule.Folder, false, two, every)
+        assertTrue(mixed.primary, "can join these albums" in mixed.primary)
+        assertEquals(check.handLine(AlbumRule.Folder), mixed.hand)
+    }
+
     @Test
     fun anAlbumTheServerHoldsInTwoLibrariesSaysSo() {
         val report = checkLibrary(sameYear, SubsonicHealth)
@@ -531,6 +555,10 @@ class HealthPageTest {
         val album = report.splitAlbums.single()
         assertTrue(album.isCrossLibrary(cross))
         assertTrue(healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, cross).details[0]!!.endsWith(CROSS_LIBRARY_LINE))
+        // Red when the folder reason comes back: an album kept apart by libraries is apart for that alone.
+        val plain = healthRows(report, HealthCheck.SplitAlbums).details[0]!!
+        assertEquals("$plain $CROSS_LIBRARY_LINE", healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, cross).details[0])
+        assertFalse(healthRows(report, HealthCheck.SplitAlbums, AlbumRule.Folder, cross).details[0]!!.contains(SPLIT_BY_FOLDER))
         // Positive twin: another album's note leaves it as it was.
         val other = CrossLibraryIndex(listOf(SplitNote(listOf("zzz"), "crossLibrary")))
         assertFalse(album.isCrossLibrary(other))

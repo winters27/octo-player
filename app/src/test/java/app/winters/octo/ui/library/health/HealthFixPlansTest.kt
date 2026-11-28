@@ -326,7 +326,9 @@ class HealthFixPlansTest {
         assertTrue(row.crossLibrary)
         assertFalse(row.joinable)
         // The library note is drawn on a line of its own, never run on inside the folder words.
-        assertEquals(SPLIT_BY_FOLDER, row.detail)
+        // Red when the folder reason comes back: the album is apart for its libraries alone.
+        assertEquals(rig.split(null).detail, row.detail)
+        assertFalse(row.detail, row.detail.contains(SPLIT_BY_FOLDER))
         assertFalse(row.detail, row.detail.contains(CROSS_LIBRARY_LINE))
         // Positive twin: a note about other songs leaves the album joinable.
         val other = rig.split(AlbumRule.Folder, CrossLibraryIndex(listOf(SplitNote(listOf("zzz"), "crossLibrary"))))

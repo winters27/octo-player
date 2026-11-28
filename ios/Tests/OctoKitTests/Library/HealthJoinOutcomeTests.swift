@@ -267,6 +267,24 @@ import Testing
         #expect(checkWords(check: .duplicates, refusal: .unknown, rule: nil, fixable: false, mixed: false, count: 1).primary.contains("fix these copies"))
     }
 
+    /// Fails without the change: an album kept apart by libraries still says its parts are in
+    /// different folders. Twin: the other album, and the same album with no note, say it.
+    @Test func anAlbumKeptApartByLibrariesLeavesTheFolderReasonOut() {
+        let (health, ids, alpha, beta) = twoSplits()
+        let folder = SplitAlbum<LibraryTrack>(title: "A", artist: "B", parts: [], differences: [AlbumDifferenceValues(kind: .other, values: [])])
+            .summary(rule: .folder)
+        func details(_ crossed: Set<Int>) -> [String] {
+            health.lines(.splitAlbums, rule: .folder, serverIds: ids, crossLibrary: crossed).compactMap {
+                if case .heading(_, let detail) = $0 { detail } else { nil }
+            }
+        }
+        #expect(details([])[alpha] == folder)
+        let crossed = details([alpha])
+        #expect(crossed[alpha] != folder)
+        #expect(!crossed[alpha].contains(folder))
+        #expect(crossed[beta] == folder)
+    }
+
     @Test func aSplitAlbumMatchesANoteWhenItsServerIdsOverlapTheNotesSongs() {
         let (health, ids, alpha, beta) = twoSplits()
         #expect(alpha >= 0 && beta >= 0 && alpha != beta)

@@ -49,8 +49,12 @@ import app.winters.octo.desktop.ui.PageHeader
 import app.winters.octo.desktop.ui.PageTitle
 import app.winters.octo.desktop.ui.SongTable
 import app.winters.octo.desktop.ui.rememberListState
+import app.winters.octo.health.CheckWords
+import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.FixStep
 import app.winters.octo.health.HEALTH_ALL_CLEAR
+import app.winters.octo.health.Refusal
+import app.winters.octo.subsonic.AlbumRule
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.HealthReport
 import app.winters.octo.health.LOOK_UP_TAGS
@@ -208,6 +212,21 @@ internal fun fixesFor(app: AppState, health: HealthModel, report: HealthReport<S
     }
 }
 
+// What a check's page says: its findings' count (one reads "this song") and, for split
+// albums, whether every one is kept apart by libraries (the by-hand line then sends the songs
+// into one library).
+internal fun aboutWords(
+    check: HealthCheck,
+    refusal: Refusal?,
+    rule: AlbumRule?,
+    fixable: Boolean,
+    report: HealthReport<Song>,
+    cross: CrossLibraryIndex,
+): CheckWords {
+    val allCross = check == HealthCheck.SplitAlbums && report.splitAlbums.isNotEmpty() && report.splitAlbums.all { it.isCrossLibrary(cross) }
+    return checkWords(check, refusal, rule, fixable, count = report.count(check), crossLibrary = allCross)
+}
+
 // What the picked check means and what to do about it, in one paragraph:
 // the server's fixes when it has them (the buttons are on the control
 // line), else what to do by hand.
@@ -221,11 +240,7 @@ private fun About(app: AppState, health: HealthModel, report: HealthReport<Song>
     // server's, so the page never mixes.
     val read = if (app.connection?.isOcto == true) health.readSettled else ActionsRead.NotOcto
     if (read == null) return
-    val allCross = check == HealthCheck.SplitAlbums && report.splitAlbums.isNotEmpty() && report.splitAlbums.all { it.isCrossLibrary(health.cross) }
-    val about = checkWords(
-        check, refusalFor(check, read), read.actionsOrNull?.albumRuleKind, fixable,
-        count = report.count(check), crossLibrary = allCross,
-    )
+    val about = aboutWords(check, refusalFor(check, read), read.actionsOrNull?.albumRuleKind, fixable, report, health.cross)
     val tip = if (fixable) "Right-click a song for the fixes for that song alone." else null
     Column(Modifier.widthIn(max = PageSize.Reading).padding(bottom = Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
         Txt(listOfNotNull(about.primary, tip).joinToString(" "), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)

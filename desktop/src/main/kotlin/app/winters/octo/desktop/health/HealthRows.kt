@@ -61,7 +61,8 @@ fun healthRows(
         val numbers = ArrayList<String>()
         report.splitAlbums.forEach { album ->
             titles[songs.size] = album.heading()
-            details[songs.size] = if (album.isCrossLibrary(cross)) "${album.summary(rule)} $CROSS_LIBRARY_LINE" else album.summary(rule)
+            // An album kept apart by libraries is apart for that alone: no folder reason in its words.
+            details[songs.size] = if (album.isCrossLibrary(cross)) "${album.summary()} $CROSS_LIBRARY_LINE" else album.summary(rule)
             album.parts.forEach { part ->
                 part.songs.forEach { song ->
                     songs += song
