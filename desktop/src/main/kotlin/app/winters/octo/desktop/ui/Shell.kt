@@ -728,7 +728,9 @@ internal fun Notice(
         Column(
             Modifier
                 .padding(start = Space.L, end = Space.S, top = Space.S, bottom = Space.S)
-                .width(IntrinsicSize.Max)
+                // A notice with details has its full width from the start, so nothing moves when
+                // they open; one without keeps the width of its own words.
+                .then(if (detail != null) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))
                 .semantics { liveRegion = LiveRegionMode.Polite },
         ) {
             // The controls sit on the middle of the first line's capitals, so over words that
@@ -743,11 +745,7 @@ internal fun Notice(
                     horizontalArrangement = Arrangement.spacedBy(Space.M),
                 ) {
                     if (action != null) AccentAction(action.label, action.run)
-                    // The button keeps the width of its wider label, so the controls never shift.
-                    if (detail != null) Box {
-                        TextAction("Hide details", {}, Modifier.alpha(0f).focusProperties { canFocus = false }.clearAndSetSemantics { })
-                        TextAction(if (open) "Hide details" else "Details", { open = !open }, Modifier.matchParentSize())
-                    }
+                    if (detail != null) TextAction(if (open) "Hide details" else "Details", { open = !open })
                     IconAction(OctoIcons.Close, "Dismiss this notice", onClose, size = ControlHeight.S, iconSize = IconSize.Inline, tint = OctoColors.TextSecondary)
                 }
             }

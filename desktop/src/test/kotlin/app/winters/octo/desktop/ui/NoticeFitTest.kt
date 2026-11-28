@@ -239,17 +239,17 @@ class NoticeFitTest {
             scene.close()
         }
     }
-
-    // Red when opening Details widens the notice but leaves the controls where they were: the cross keeps
-    // its distance from the notice's right edge, and the Details button keeps its width, closed or open.
+    // Red when a notice with details grows as they open: the cross, the Details button's right edge
+    // and the notice itself stay where they were, and nothing but the button that now says "Hide
+    // details" sits where "Details" was (Undo moves left, never onto it).
     @Test
-    fun theControlsStayAtTheEndWhenDetailsOpen() {
+    fun theControlsStayWhereTheyWereWhenDetailsOpen() {
         val text = "Gave 4 songs their album's tags."
         val detail = "These songs could not be done, so they are left as they were. " + oldLine
         val scene = ImageComposeScene(900, 300, Density(1f)) {
             ProvideWindowLook(reduceMotion = true) {
-                Box(Modifier.width(FrameSize.CardMax).padding(horizontal = PageSide)) {
-                    Notice(text, detail, null, remember { HazeState() }, onHover = {}, onClose = {})
+                Box(Modifier.width(FrameSize.PageMin).padding(horizontal = PageSide)) {
+                    Notice(text, detail, NoticeAction(text, "Undo") {}, remember { HazeState() }, onHover = {}, onClose = {})
                 }
             }
         }
@@ -260,21 +260,29 @@ class NoticeFitTest {
             return found
         }
         fun settle() { scene.render(0L).close(); scene.render(16_000_000L).close(); scene.render(400_000_000L).close() }
+        fun byText(label: String) = all { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true }.first()
         try {
             settle()
-            fun dismiss() = all { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Dismiss this notice") == true }.first()
-            fun toggle(label: String) = all { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true }.first()
-            fun notice() = all { it.config.getOrNull(SemanticsProperties.LiveRegion) != null }.first()
-            val closedGap = notice().boundsInRoot.right - dismiss().boundsInRoot.right
-            val closedWidth = toggle("Details").parent!!.boundsInRoot.width
-            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, toggle("Details").boundsInRoot.center)
-            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, toggle("Details").boundsInRoot.center)
+            fun dismiss() = all { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Dismiss this notice") == true }.first().boundsInRoot
+            fun notice() = all { it.config.getOrNull(SemanticsProperties.LiveRegion) != null }.first().boundsInRoot
+            val noticeClosed = notice()
+            val crossClosed = dismiss()
+            val detailsClosed = byText("Details").parent!!.boundsInRoot
+            val undoClosed = byText("Undo").parent!!.boundsInRoot
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, detailsClosed.center)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, detailsClosed.center)
             settle()
-            val shown = all { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == detail } == true }
-            assertEquals("the details open", 1, shown.size)
-            val openGap = notice().boundsInRoot.right - dismiss().boundsInRoot.right
-            assertEquals("the cross keeps its distance from the right edge", closedGap, openGap, 1f)
-            assertEquals("the Details button keeps its width", closedWidth, toggle("Hide details").parent!!.boundsInRoot.width, 1f)
+            assertEquals("the details open", 1, all { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == detail } == true }.size)
+            val noticeOpen = notice()
+            val crossOpen = dismiss()
+            val detailsOpen = byText("Hide details").parent!!.boundsInRoot
+            val undoOpen = byText("Undo").parent!!.boundsInRoot
+            assertEquals("the notice's right edge", noticeClosed.right, noticeOpen.right, 1f)
+            assertEquals("the notice's left edge", noticeClosed.left, noticeOpen.left, 1f)
+            assertEquals("the cross's x", crossClosed.left, crossOpen.left, 1f)
+            assertEquals("the Details button's right edge", detailsClosed.right, detailsOpen.right, 1f)
+            assertTrue("Undo at ${undoOpen.left}..${undoOpen.right} sits where Details was, ${detailsClosed.left}..${detailsClosed.right}", undoOpen.right <= detailsClosed.left + 1f)
+            assertTrue("no hole before the cross: Details ends at ${detailsClosed.right}, the cross starts at ${crossClosed.left}", crossClosed.left - detailsClosed.right < 16f)
         } finally {
             scene.close()
         }
