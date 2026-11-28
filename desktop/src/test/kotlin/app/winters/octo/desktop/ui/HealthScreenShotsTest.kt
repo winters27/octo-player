@@ -227,10 +227,10 @@ class HealthScreenShotsTest {
                 if (name != null) File(out, "$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             }
             // The nodes of the window whose text holds `text`, as the semantics tree has them now.
-            fun nodes(text: String): List<SemanticsNode> {
+            fun nodes(text: String, exact: Boolean = false): List<SemanticsNode> {
                 val found = mutableListOf<SemanticsNode>()
                 fun walk(node: SemanticsNode) {
-                    if (node.config.getOrNull(SemanticsProperties.Text)?.any { text in it.text } == true) found += node
+                    if (node.config.getOrNull(SemanticsProperties.Text)?.any { if (exact) it.text == text else text in it.text } == true) found += node
                     node.children.forEach(::walk)
                 }
                 SwingUtilities.invokeAndWait { scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) } }
@@ -265,7 +265,7 @@ class HealthScreenShotsTest {
                 until(text, before + 1)
             }
             fun rightClick(text: String, index: Int) {
-                val at = nodes(text).getOrNull(index)?.boundsInRoot?.center?.let { Offset(it.x, it.y) } ?: throw AssertionError("no \"$text\" number $index to click")
+                val at = nodes(text, exact = true).getOrNull(index)?.boundsInRoot?.center?.let { Offset(it.x, it.y) } ?: throw AssertionError("no \"$text\" number $index to click")
                 val buttons = PointerButtons(isSecondaryPressed = true)
                 listOf(
                     { scene.sendPointerEvent(PointerEventType.Move, at) },
