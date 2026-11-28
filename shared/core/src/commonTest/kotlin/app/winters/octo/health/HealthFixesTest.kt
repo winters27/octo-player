@@ -289,4 +289,18 @@ class HealthFixesTest {
         for (check in HealthCheck.entries) for (count in listOf(1, 2, 1_234))
             assertTrue(check.fixAllShortLabel(count).length <= check.fixAllLabel(count).length)
     }
+
+    // Red when the copy after an undo is waited for without a bound: a copy that never finishes
+    // would hold up the words that say how it went.
+    @Test
+    fun aCopyThatNeverFinishesDoesNotHoldUpWhatComesAfterIt() = kotlinx.coroutines.test.runTest {
+        var after = false
+        giveUpAfter(60_000) { kotlinx.coroutines.awaitCancellation() }
+        after = true
+        assertTrue(after)
+        var ran = false
+        giveUpAfter(60_000) { ran = true }
+        assertTrue(ran)
+        assertEquals("Putting back…", PUTTING_BACK)
+    }
 }

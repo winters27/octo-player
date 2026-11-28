@@ -46,4 +46,31 @@ import Testing
         #expect(songRowStacksTail(accessibilitySize: true))
         #expect(!songRowStacksTail(accessibilitySize: false))
     }
+
+    /// Fails without the change: a capsule kept its fixed height while its words grew, so the
+    /// words were cut. At the largest size the capsule is at least its words and their room; at
+    /// the default size it is as tall as it was.
+    @Test func aButtonsCapsuleHoldsItsWordsAtTheLargestTextAndIsUnchangedAtTheDefault() {
+        #expect(buttonCapsuleHeight(minimum: 50, labelHeight: 60, accessibilitySize: true) >= 60)
+        #expect(buttonCapsuleHeight(minimum: 50, labelHeight: 60, accessibilitySize: true) == 80)
+        #expect(buttonCapsuleHeight(minimum: 50, labelHeight: 18, accessibilitySize: false) == 50)
+        #expect(buttonCapsuleHeight(minimum: 40, labelHeight: 17, accessibilitySize: false) == 40)
+        #expect(buttonVerticalPadding(accessibilitySize: false) == 0)
+    }
+
+    /// Fails without the change: the short label never showed (the line gave it unlimited
+    /// width), so the long one pushed the title off the line at the largest text.
+    @Test func theFixAllButtonSaysItShortAtTheAccessibilitySizesOnly() {
+        #expect(fixAllLabelFor(.noGenre, count: 1, accessibilitySize: false) == "Fill in 1 song from its album")
+        #expect(fixAllLabelFor(.noGenre, count: 1, accessibilitySize: true) == "Fill in 1 song")
+        #expect(fixAllLabelFor(.noLength, count: 3, accessibilitySize: true) == "Find better copies")
+        #expect(fixAllLabelFor(.duplicates, count: 2, accessibilitySize: true) == HealthCheck.duplicates.fixAllLabel(2))
+    }
+
+    /// Fails without the change: a song's title took one line at every size. Twin: at the usual
+    /// sizes the row is as it was.
+    @Test func aSongRowsTitleTakesTwoLinesOnlyAtTheAccessibilitySizes() {
+        #expect(songRowTextLines(accessibilitySize: true) == 2)
+        #expect(songRowTextLines(accessibilitySize: false) == 1)
+    }
 }

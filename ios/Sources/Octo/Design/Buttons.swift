@@ -37,6 +37,7 @@ struct ButtonLabel: View {
     @Environment(\.octoPalette) private var palette
     /// The icon grows and shrinks with the text size, as the words beside it do.
     @ScaledMetric(relativeTo: .footnote) private var iconScale: CGFloat = 1
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let ink = color ?? palette.color(.textPrimary)
@@ -53,6 +54,7 @@ struct ButtonLabel: View {
             if loading { Spinner(size: CGFloat(size.iconSize), color: ink) }
         }
         .padding(.horizontal, CGFloat(size.padding))
+        .padding(.vertical, CGFloat(buttonVerticalPadding(accessibilitySize: textSize.isAccessibilitySize)))
     }
 }
 
@@ -92,7 +94,7 @@ struct AccentButton: View {
         Button(action: action) {
             ButtonLabel(text: text, icon: icon, size: size, loading: loading, color: Color(argb: contentArgbFor(fill)))
                 .frame(maxWidth: fillWidth ? .infinity : nil)
-                .frame(height: CGFloat(dense ? size.dense : size.height))
+                .frame(minHeight: CGFloat(dense ? size.dense : size.height))
                 .contentShape(Capsule())
         }
         .buttonStyle(PressScale())
@@ -131,7 +133,7 @@ struct GlazeButton: View {
         Button(action: action) {
             ButtonLabel(text: text, icon: icon, size: size, loading: loading)
                 .frame(maxWidth: fillWidth ? .infinity : nil)
-                .frame(height: CGFloat(dense ? size.dense : size.height))
+                .frame(minHeight: CGFloat(dense ? size.dense : size.height))
                 .contentShape(Capsule())
         }
         .buttonStyle(PressScale())

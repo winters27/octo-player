@@ -251,6 +251,7 @@ private struct SheetPage<Buttons: View, Content: View>: View {
     let title: String
     @ViewBuilder var buttons: Buttons
     @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         NavigationStack {
@@ -264,6 +265,9 @@ private struct SheetPage<Buttons: View, Content: View>: View {
                 content
             }
             .toolbar(.hidden, for: .navigationBar)
+            // At the accessibility sizes the buttons are tall, and words showing through their soft
+            // edge read as part of them: the words end at a hard edge above the bar.
+            .scrollEdgeEffectStyle(textSize.isAccessibilitySize ? .hard : .automatic, for: .bottom)
             .safeAreaBar(edge: .bottom, spacing: 0) {
                 // Side by side while they fit; at the largest text one above the other, whole.
                 ViewThatFits(in: .horizontal) {

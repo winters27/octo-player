@@ -93,18 +93,18 @@ final class LibraryFiles {
     /// Runs the steps one after another on the server `on` and says nothing; the caller tells how
     /// it went. A run that waited its turn while another server was signed in to is not sent.
     /// What puts it back is kept as the last change, unless this run is itself an undo.
-    func run(_ steps: [FixStep], keepUndo: Bool = true, on: String?) async -> FixOutcome {
+    func run(_ steps: [FixStep], keepUndo: Bool = true, on: String?, waitForSync: Bool = true) async -> FixOutcome {
         let before = queue
         let task = Task { @MainActor [weak self] () -> FixOutcome in
             _ = await before?.value
             guard let self else { return FixOutcome() }
-            return await self.runNow(steps, keepUndo: keepUndo, on: on)
+            return await self.runNow(steps, keepUndo: keepUndo, on: on, waitForSync: waitForSync)
         }
         queue = task
         return await task.value
     }
 
-    private func runNow(_ steps: [FixStep], keepUndo: Bool, on: String?) async -> FixOutcome {
+    private func runNow(_ steps: [FixStep], keepUndo: Bool, on: String?, waitForSync: Bool) async -> FixOutcome {
         guard !steps.isEmpty else { return FixOutcome() }
         stopping = false
         guard let on, let client = session.client else { return FixOutcome(failed: steps.map { ($0, "Not signed in") }) }
@@ -120,7 +120,7 @@ final class LibraryFiles {
         progress = nil
         let still = server() == on
         if still, keepUndo, !outcome.undo.isEmpty { lastUndo = outcome.undo }
-        if still, !outcome.done.isEmpty { _ = await sync.syncNowAndWait() }
+        if still, waitForSync, !outcome.done.isEmpty { _ = await sync.syncNowAndWait() }
         return outcome
     }
 
@@ -134,6 +134,7 @@ final class LibraryFiles {
             let outcome = undo ? await self.undo(steps, on: on) : await run(steps, on: on)
             if on != nil, server() != on { return }
             if !shown(outcome) { say(outcome.summary(), outcome, on: on) }
+            if undo { afterUndo(outcome, on: on) }
         }
     }
 
@@ -152,17 +153,26 @@ final class LibraryFiles {
                 return
             }
             Task {
-                let put = await self.undo(back, on: on)
-                if self.server() == on { self.router?.show(put.summary(), long: true) }
+                await putBack(
+                    working: { self.router?.show(puttingBackWords) },
+                    undo: { await self.undo(back, on: on) },
+                    show: { put in if self.server() == on { self.router?.show(put.summary(), long: true) } },
+                    syncAfter: { put in self.afterUndo(put, on: on) }
+                )
             }
         }
+    }
+
+    /// The library copy that follows an undo, started after its words are shown, and not waited for.
+    func afterUndo(_ outcome: FixOutcome, on: String?) {
+        if !outcome.done.isEmpty, server() == on { sync.syncNow() }
     }
 
     /// Puts back what a run on the server `on` did, from its outcome's `undo`. Once it is put back,
     /// it is no longer the last change to undo.
     func undo(_ steps: [FixStep], on: String?) async -> FixOutcome {
         if lastUndo == steps { lastUndo = [] }
-        return await run(steps, keepUndo: false, on: on)
+        return await run(steps, keepUndo: false, on: on, waitForSync: false)
     }
 
     /// The tags a download of a song would get.

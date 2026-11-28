@@ -70,6 +70,7 @@ struct HealthCheckPage: View {
     @Environment(Library.self) private var library
     @Environment(LibraryActions.self) private var actions
     @State private var model = HealthModel()
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var found: HealthCheck? { HealthCheck(rawValue: check) }
 
@@ -85,12 +86,9 @@ struct HealthCheckPage: View {
                         let fixAll = fixAllButton(found, health)
                         if fixAll.count > 0 {
                             ControlLine {
-                                // The label shortens before the line gives way; the title above never does.
-                                ViewThatFits(in: .horizontal) {
-                                    AccentButton(found.fixAllLabel(fixAll.count), size: .small, action: fixAll.open)
-                                    AccentButton(found.fixAllShortLabel(fixAll.count), size: .small, action: fixAll.open)
-                                }
-                                .padding(.trailing, 7)
+                                // The label shortens at the accessibility sizes; the title above never does.
+                                AccentButton(fixAllLabelFor(found, count: fixAll.count, accessibilitySize: textSize.isAccessibilitySize), size: .small, action: fixAll.open)
+                                    .padding(.trailing, 7)
                             }
                         }
                     }

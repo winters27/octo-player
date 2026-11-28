@@ -250,4 +250,23 @@ import Testing
             for count in [1, 2, 1_234] { #expect(check.fixAllShortLabel(count).count <= check.fixAllLabel(count).count) }
         }
     }
+
+    /// Fails without the change: the summary waited for the library copy, so a copy that never
+    /// finishes never let it show. Here the copy never finishes, and the words still come, in
+    /// order: "Putting back…", the summary, then the copy is started.
+    @MainActor @Test func theUndoSummaryShowsWhileTheLibraryCopyNeverFinishes() async {
+        var said: [String] = []
+        var copyStarted = false
+        let never = Task { try? await Task.sleep(for: .seconds(100_000)) }
+        defer { never.cancel() }
+        await putBack(
+            working: { said.append(puttingBackWords) },
+            undo: { FixOutcome() },
+            show: { said.append($0.summary()) },
+            syncAfter: { _ in copyStarted = true; _ = never }
+        )
+        #expect(said.first == "Putting back…")
+        #expect(said.count == 2)
+        #expect(copyStarted)
+    }
 }

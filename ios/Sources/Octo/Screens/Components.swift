@@ -233,7 +233,7 @@ struct TrackRow: View {
     }
 
     private var face: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: stacksTail ? .top : .center, spacing: 12) {
             leadView
             if ownership { ownershipMark }
             VStack(alignment: .leading, spacing: 2) {
@@ -246,7 +246,7 @@ struct TrackRow: View {
                     Text(track.title)
                         .font(.octoBodySmall)
                         .foregroundStyle(OctoColor.textPrimary)
-                        .lineLimit(1)
+                        .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
                     if track.explicit == true {
                         ExplicitMark().padding(.leading, 6).layoutPriority(1)
                     }
@@ -255,7 +255,7 @@ struct TrackRow: View {
                     Text(shownSubtitle)
                         .font(.octoCaption)
                         .foregroundStyle(OctoColor.textMuted)
-                        .lineLimit(1)
+                        .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
                 }
                 if stacksTail {
                     HStack(spacing: 6) {

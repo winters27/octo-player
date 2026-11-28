@@ -274,7 +274,7 @@ private fun songRows(app: AppState, health: HealthModel, report: HealthReport<So
         if (join) MenuRow("Join this album", { close(); askToJoinAlbums(app, listOf(split!!)) }, OctoIcons.Album)
         if (lookUp) MenuRow(LOOK_UP_TAGS, { close(); lookUpSong(app, song, check) }, OctoIcons.Search)
         if (cover) MenuRow("Find a cover", { close(); app.runFix("Finding a cover", listOf(FixStep.AddCover(song.id, song.title)), check) }, OctoIcons.Album)
-        if (undo) MenuRow(UNDO_LAST_CHANGE, { close(); app.runFix("Putting it back", listOf(FixStep.Undo(song.id, song.title))) }, OctoIcons.History)
+        if (undo) MenuRow(UNDO_LAST_CHANGE, { close(); app.runFix("Putting back", listOf(FixStep.Undo(song.id, song.title))) }, OctoIcons.History)
         if (path != null) {
             MenuRow("Copy file path", {
                 runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(path), null) }

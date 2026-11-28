@@ -37,3 +37,29 @@ public func wordsHeightTaken(content: Double, proposed: Double?, cap: Double) ->
 public func songRowStacksTail(accessibilitySize: Bool) -> Bool {
     accessibilitySize
 }
+
+/// Points of room above and below a button's words at the accessibility text sizes, so the
+/// capsule holds its words as they grow instead of cutting them at a fixed height.
+public func buttonVerticalPadding(accessibilitySize: Bool) -> Double {
+    accessibilitySize ? 10 : 0
+}
+
+/// How tall a button's capsule is: at least its own height, and at the accessibility sizes at
+/// least its words and their room above and below.
+public func buttonCapsuleHeight(minimum: Double, labelHeight: Double, accessibilitySize: Bool) -> Double {
+    max(minimum, labelHeight + 2 * buttonVerticalPadding(accessibilitySize: accessibilitySize))
+}
+
+/// The label of the page's fix-all button for `count` items: the whole one at the usual text
+/// sizes, the short one at the accessibility sizes, where the whole one would push the page's
+/// title off the line.
+public func fixAllLabelFor(_ check: HealthCheck, count: Int, accessibilitySize: Bool) -> String {
+    accessibilitySize ? check.fixAllShortLabel(count) : check.fixAllLabel(count)
+}
+
+/// How many lines a song row's title and artist take: two at the accessibility sizes, where one
+/// would leave a word or two, one at the usual sizes. A title may end in an ellipsis; the row's
+/// length, count and button never do.
+public func songRowTextLines(accessibilitySize: Bool) -> Int {
+    accessibilitySize ? 2 : 1
+}

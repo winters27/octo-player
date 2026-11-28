@@ -45,7 +45,7 @@ fun AppState.runFix(
         val undo = outcome.undo
         noticeAction = if (undo.isEmpty() || client == null) null else NoticeAction(words, "Undo") {
             noticeAction = null
-            runFix("Putting it back", undo, on = client)
+            runFix("Putting back", undo, on = client)
         }
         if (outcome.done.isNotEmpty()) catchUp()
     }

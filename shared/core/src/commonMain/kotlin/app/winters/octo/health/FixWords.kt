@@ -1,6 +1,7 @@
 package app.winters.octo.health
 
 import app.winters.octo.subsonic.TrashedSong
+import kotlinx.coroutines.withTimeoutOrNull
 
 // The words both apps use around Library health's fixes and deleting a
 // song from disk, so the desktop and the phone ask and answer alike.
@@ -10,6 +11,15 @@ const val RECENTLY_REMOVED = "Recently removed"
 const val PUT_BACK = "Put back"
 const val LOOK_UP_TAGS = "Look up tags"
 const val UNDO_LAST_CHANGE = "Undo the last change"
+
+// What an Undo says the moment it is tapped, before the server has answered.
+const val PUTTING_BACK = "Putting back…"
+
+// Runs `work` and gives up on it after `withinMs`: for the library copy that follows a fix, which
+// must never hold up the words that say how the fix went.
+suspend fun giveUpAfter(withinMs: Long, work: suspend () -> Unit) {
+    withTimeoutOrNull(withinMs) { work() }
+}
 
 // The question before songs leave the server's disk.
 fun deleteTitle(count: Int): String = if (count == 1) "Delete this song from disk?" else "Delete ${countText(count, "song", "songs")} from disk?"

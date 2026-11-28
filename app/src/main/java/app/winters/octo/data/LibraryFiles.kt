@@ -5,7 +5,9 @@ import app.winters.octo.catalog.SourceTrackEntity
 import app.winters.octo.catalog.copiesInChunks
 import app.winters.octo.health.FIX_OTHER_SERVER
 import app.winters.octo.health.FixStep
+import app.winters.octo.health.PUTTING_BACK
 import app.winters.octo.health.deletedLine
+import app.winters.octo.health.giveUpAfter
 import app.winters.octo.server.ServerSync
 import app.winters.octo.subsonic.LIBRARY_ACTION_COVER
 import app.winters.octo.subsonic.LIBRARY_ACTION_JOIN_ALBUM
@@ -51,6 +53,9 @@ fun listsLibraryActions(extensions: Set<String>): Boolean =
 // How long a Library health page waits for the read of what the user may do
 // before it says it could not tell.
 const val ACTIONS_WAIT_MS = 5_000L
+
+// How long the library copy after an undo may run before it is let go of.
+private const val RELOAD_AFTER_UNDO_MS = 60_000L
 
 // The read once it has answered (not an Octo server, failed, or read), or as
 // it stands when `waitMs` has passed without an answer.
@@ -273,7 +278,11 @@ class LibraryFiles @Inject constructor(
                 } finally {
                     _progress.value = null
                 }
-                if (server() == on && done.tally.done > 0) reload()
+                if (server() == on && done.tally.done > 0) {
+                    // An undo's words come as soon as the server has answered; the copy follows them,
+                    // and never holds them up for longer than it may take.
+                    if (putsBack != null) scope.launch { giveUpAfter(RELOAD_AFTER_UNDO_MS) { reload() } } else reload()
+                }
                 done
             }
         } finally {
@@ -339,6 +348,7 @@ class LibraryFiles @Inject constructor(
         if (on != null && back != null && actions.value.canPutBack(back)) {
             val undo: () -> Unit = {
                 val held = runs.claim(back)
+                feedback.show(PUTTING_BACK)
                 scope.launch {
                     if (server() != on) {
                         if (held) runs.unclaim(back)
