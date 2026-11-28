@@ -63,6 +63,19 @@ class HeaderLargeTextTest {
         assertTrue("the title ends at $right, the margin is at 344", right <= 344f)
     }
 
+    // Red when the fit scales the size in sp again: through this density a smaller sp draws
+    // less than proportionally smaller, so the drawn width is what must fit, not the sp ratio.
+    // The width here is 10 px for each dp of the font size, a title 30 characters long.
+    @Test
+    fun theFittedTitleIsNarrowEnoughAsDrawnNotAsScaledInSp() {
+        val drawn = { style: androidx.compose.ui.text.TextStyle -> with(Uneven) { (style.fontSize.toDp().value * 10f).toInt() } }
+        val base = HeaderTitle
+        val room = drawn(base) * 6 / 10
+        val style = fittedTitle(base, room, Uneven, drawn)
+        assertTrue("drawn ${drawn(style)} in a room of $room", drawn(style) <= room)
+        assertTrue("the title was not set smaller than it needs: ${drawn(style)} of $room", drawn(style) > room * 8 / 10)
+    }
+
     // Positive twin: a short title keeps its full size, not set smaller than it needs.
     @Test
     fun aShortTitleKeepsItsSize() {
