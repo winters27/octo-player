@@ -1,11 +1,16 @@
 package app.winters.octo.desktop.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import app.winters.octo.design.LocalTyping
 import app.winters.octo.design.TypingState
@@ -47,6 +52,7 @@ import org.junit.rules.TemporaryFolder
 // when asked:
 // OCTO_SHOTS=1 ./gradlew :desktop:test --tests '*ScreenShotsTest*'.
 // Saved as build/shots/health-*.png.
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class HealthScreenShotsTest {
     @get:Rule val folder = TemporaryFolder()
 
@@ -114,46 +120,58 @@ class HealthScreenShotsTest {
     fun drawLibraryHealth() {
         assumeTrue(System.getenv("OCTO_SHOTS") == "1")
         val out = File("build/shots").apply { mkdirs() }
-        draw(out, sickLibrary(), removable = true) { app, shot, click ->
+        draw(out, sickLibrary(), removable = true) { app, shot, until, rightClick ->
             fun report() = app.health.report!!
             fun popup(open: () -> Unit) = SwingUtilities.invokeAndWait {
                 app.popups.close()
                 open()
             }
+            until("Holocene", 2)
             shot("health-duplicates", 2_500)
             popup { askToFixDuplicates(app, report().duplicates) }
+            until("Move 3 copies to the trash", 1)
             shot("health-fix-all", 1_000)
             // The three copies of one song, keeping a plain FLAC instead of the master.
             popup { report().duplicates.first { it.copies.size == 3 }.let { askToFixCopies(app, it, it.copies.last()) } }
+            until("Fix these copies", 1)
             shot("health-fix-copies", 1_000)
             popup { app.health.picked = HealthCheck.SplitAlbums }
+            until("It Was Fun While It Lasted", 1)
             shot("health-split", 1_000)
             popup { askToJoinAlbums(app, report().splitAlbums) }
+            until("Join this album", 1)
             shot("health-join", 1_000)
             popup { app.health.picked = HealthCheck.NoGenre }
+            until("Teardrop", 1)
             shot("health-no-genre", 1_000)
             popup { askToFill(app, HealthCheck.NoYear, fillsFromAlbum(report().songs(HealthCheck.NoYear), app.library!!.index!!.songs, HealthTag.Year, SubsonicHealth)) }
+            until("Fill in 3 songs", 1)
             shot("health-fill-year", 1_000)
             popup { lookUpSong(app, report().songs(HealthCheck.NoGenre).first { it.title == "Angel" }, HealthCheck.NoGenre) }
+            until("Look up tags", 1)
             shot("health-lookup", 2_000)
             popup { showTrash(app) }
+            until("Recently removed", 1)
             shot("health-trash", 1_500)
             popup { askToDelete(app, report().songs(HealthCheck.NoGenre).take(1)) }
+            until("Delete this song from disk?", 1)
             shot("delete-from-disk", 1_000)
             // The second copy of Holocene: its menu.
             popup { app.health.picked = HealthCheck.Duplicates }
+            until("Holocene", 2)
             shot(null, 1_000)
-            click(ROW_X, SECOND_ROW_Y, true)
+            rightClick("Holocene", 1)
+            until("Keep this copy instead", 1)
             shot("health-menu", 800)
         }
-        draw(out, tidyLibrary(), removable = false) { _, shot, _ -> shot("health-clean", 2_500) }
+        draw(out, tidyLibrary(), removable = false) { _, shot, until, _ -> until("Radiohead", 1); shot("health-clean", 2_500) }
     }
 
     private fun draw(
         out: File,
         songs: String,
         removable: Boolean,
-        steps: (AppState, shot: (String?, Long) -> Unit, click: (Float, Float, Boolean) -> Unit) -> Unit,
+        steps: (AppState, shot: (String?, Long) -> Unit, until: (String, Int) -> Unit, rightClick: (String, Int) -> Unit) -> Unit,
     ) {
         FakeServer().use { server ->
             val extensions = if (removable) {
@@ -210,13 +228,35 @@ class HealthScreenShotsTest {
                 val image = scene.render(t)
                 if (name != null) File(out, "$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             }
-            fun click(x: Float, y: Float, right: Boolean) {
-                val at = Offset(x, y)
-                val button = if (right) PointerButton.Secondary else PointerButton.Primary
+            // The nodes of the window whose text holds `text`, as the semantics tree has them now.
+            fun nodes(text: String): List<SemanticsNode> {
+                val found = mutableListOf<SemanticsNode>()
+                fun walk(node: SemanticsNode) {
+                    if (node.config.getOrNull(SemanticsProperties.Text)?.any { text in it.text } == true) found += node
+                    node.children.forEach(::walk)
+                }
+                SwingUtilities.invokeAndWait { scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) } }
+                return found
+            }
+            // Draws until `count` nodes hold `text`, and fails by name if they never do, so no
+            // picture is taken of a frame whose sheet or menu has not drawn.
+            fun until(text: String, count: Int) {
+                val begin = System.currentTimeMillis()
+                var t = 0L
+                while (nodes(text).size < count) {
+                    if (System.currentTimeMillis() > begin + 30_000) throw AssertionError("\"$text\" (x$count) never drew in 30 s")
+                    SwingUtilities.invokeAndWait { scene.render(t).close() }
+                    Thread.sleep(30)
+                    t = (System.currentTimeMillis() - begin) * 1_000_000
+                }
+            }
+            fun rightClick(text: String, index: Int) {
+                val at = nodes(text).getOrNull(index)?.boundsInRoot?.center?.let { Offset(it.x, it.y) } ?: throw AssertionError("no \"$text\" number $index to click")
+                val buttons = PointerButtons(isSecondaryPressed = true)
                 listOf(
                     { scene.sendPointerEvent(PointerEventType.Move, at) },
-                    { scene.sendPointerEvent(PointerEventType.Press, at, buttons = PointerButtons(isPrimaryPressed = !right, isSecondaryPressed = right), button = button) },
-                    { scene.sendPointerEvent(PointerEventType.Release, at, buttons = PointerButtons(), button = button) },
+                    { scene.sendPointerEvent(PointerEventType.Press, at, buttons = buttons, button = PointerButton.Secondary) },
+                    { scene.sendPointerEvent(PointerEventType.Release, at, buttons = PointerButtons(), button = PointerButton.Secondary) },
                 ).forEach { step ->
                     SwingUtilities.invokeAndWait {
                         step()
@@ -229,15 +269,8 @@ class HealthScreenShotsTest {
                 app.signedIn(done.connection)
                 app.navigator.go(Page.LibraryHealth)
             }
-            steps(app, ::shot, ::click)
+            steps(app, ::shot, ::until, ::rightClick)
             scene.close()
         }
-    }
-
-    private companion object {
-        // Where the second copy's row is in the 1440 by 900 window; found by
-        // looking at the pictures.
-        const val ROW_X = 700f
-        const val SECOND_ROW_Y = 761f
     }
 }
