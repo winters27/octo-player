@@ -25,6 +25,7 @@ import app.winters.octo.playback.detail
 import app.winters.octo.playback.fadeInGain
 import app.winters.octo.playback.fadeOutGain
 import app.winters.octo.playback.label
+import app.winters.octo.playback.resumeWindowWords
 import app.winters.octo.playback.speedLabel
 import app.winters.octo.player.BetweenSongsChange
 import app.winters.octo.player.CrossfadeSecondsRange
@@ -171,13 +172,13 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                 SettingsIndex.ResumeWired,
                 checked = prefs.resumeWired,
                 onChange = vm::setResumeWired,
-                helper = "If unplugging paused it in the last 30 minutes.",
+                helper = "If unplugging paused it ${resumeWindowWords()}.",
             )
             SwitchRow(
                 SettingsIndex.ResumeBluetooth,
                 checked = prefs.resumeBluetooth,
                 onChange = vm::setResumeBluetooth,
-                helper = "If losing them paused it in the last 30 minutes.",
+                helper = "If losing them paused it ${resumeWindowWords()}.",
             )
             if (prefs.resumeWired || prefs.resumeBluetooth) {
                 SwitchRow(

@@ -108,10 +108,16 @@ fun songRequest(trackId: String, source: String? = null): MediaItem {
 }
 
 // Turns artwork references back into pictures for the lock screen and
-// notification; anything else goes to the standard loader.
+// notification; anything else goes to the standard loader. It keeps the
+// application's context, so a load still queued never holds a service that
+// was destroyed. `load` makes the picture; tests put in their own.
 @OptIn(UnstableApi::class)
-class OctoArtLoader(private val context: Context, private val fallback: BitmapLoader) : BitmapLoader {
-    private val worker = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
+class OctoArtLoader(
+    context: Context,
+    private val fallback: BitmapLoader,
+    private val load: (Context, String?) -> Bitmap? = { app, ref -> artworkBitmap(app, ref, 512) },
+) : BitmapLoader {
+    private val context = context.applicationContext
 
     override fun supportsMimeType(mimeType: String) = fallback.supportsMimeType(mimeType)
 
@@ -121,7 +127,15 @@ class OctoArtLoader(private val context: Context, private val fallback: BitmapLo
         if (uri.scheme != ART_SCHEME) return fallback.loadBitmap(uri)
         val ref = uri.schemeSpecificPart
         return worker.submit(
-            Callable { artworkBitmap(context, ref, 512) ?: throw IllegalArgumentException("No artwork") },
+            Callable { load(context, ref) ?: throw IllegalArgumentException("No artwork") },
+        )
+    }
+
+    private companion object {
+        // One thread for every loader, as each playback service makes its
+        // own; a daemon, so it never keeps the process alive.
+        val worker = MoreExecutors.listeningDecorator(
+            Executors.newSingleThreadExecutor { task -> Thread(task, "octo-art").apply { isDaemon = true } },
         )
     }
 }

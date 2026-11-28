@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
 // car's screen, which cannot read the app's own artwork references. Each
 // cover is made once as a small JPEG and kept in the cache; a drawn playlist
 // cover is drawn for each ask (the playlist covers keep their own drawings).
-// Nothing is readable without a grant for its address (see `grantArtwork`).
+// Nothing is readable without a grant for its address (see `CarArtGrants`).
 //
 // No ask ever waits here: the app's binder threads also carry the system's
 // answers about ducking, so a car loading a grid of covers must never tie

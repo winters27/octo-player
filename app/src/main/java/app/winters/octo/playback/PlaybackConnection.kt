@@ -21,7 +21,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -88,6 +90,24 @@ open class PlaybackConnection @Inject constructor(
     // Requests made before the connection is up run as soon as it is.
     private val waiting = mutableListOf<(MediaController) -> Unit>()
 
+    // When a connection kept while the app is behind the screen lets go,
+    // and the job that lets go at that time.
+    private val letGo = BackgroundRelease()
+    private var releaseJob: Job? = null
+
+    // How long after the last thing asked or answered a connection behind
+    // the screen lets go; tests set their own.
+    internal var settleMs: Long
+        get() = letGo.settleMs
+        set(value) {
+            letGo.settleMs = value
+        }
+
+    // Whether a connection to the service is held or being made, and
+    // whether one is up.
+    internal val holding: Boolean get() = future != null || controller != null
+    internal val connected: Boolean get() = controller != null
+
     private val _now = MutableStateFlow(NowPlaying())
 
     // What plays, or while a play is starting, the song it starts with as
@@ -152,20 +172,42 @@ open class PlaybackConnection @Inject constructor(
         }
     }
 
+    // The service went away: a play still starting says it could not. A
+    // controller this class let go of itself is not the service going away,
+    // so its play stays starting until the player holds it.
+    private val controllerListener = object : MediaController.Listener {
+        override fun onDisconnected(controller: MediaController) {
+            if (controller === letGoOf) {
+                letGoOf = null
+                return
+            }
+            startingPlays.starting.value?.let { failed(it.token, START_FAILED_WORDS, false) }
+        }
+    }
+
+    // The controller this class is letting go of.
+    private var letGoOf: MediaController? = null
+
+    // Makes the connection to the playback service; tests connect to a
+    // session of their own.
+    internal var connector: (MediaController.Listener) -> ListenableFuture<MediaController> = { heard ->
+        val token = SessionToken(context, ComponentName(context, OctoPlaybackService::class.java))
+        MediaController.Builder(context, token).setListener(heard).buildAsync()
+    }
+
     // Called when the app comes to the front.
     fun connect() {
+        letGo.inFront = true
+        releaseJob?.cancel()
+        releaseJob = null
+        open()
+    }
+
+    // Opens the connection unless one is held or being made. Until it is
+    // up, it counts as an answer still to come.
+    private fun open() {
         if (future != null) return
-        val token = SessionToken(context, ComponentName(context, OctoPlaybackService::class.java))
-        val pending = MediaController.Builder(context, token)
-            .setListener(
-                object : MediaController.Listener {
-                    // The service went away: a play still starting says it could not.
-                    override fun onDisconnected(controller: MediaController) {
-                        startingPlays.starting.value?.let { failed(it.token, START_FAILED_WORDS, false) }
-                    }
-                },
-            )
-            .buildAsync()
+        val pending = tracked(connector(controllerListener), command = false)
         future = pending
         pending.addListener(
             {
@@ -181,6 +223,9 @@ open class PlaybackConnection @Inject constructor(
                 ready.addListener(listener)
                 publish(ready)
                 publishQueue(ready)
+                // A play that started while the app was away ends here if its
+                // first song is already the player's.
+                startingPlays.playing(ready.currentMediaItem?.entryId)
                 waiting.forEach { it(ready) }
                 waiting.clear()
             },
@@ -189,12 +234,58 @@ open class PlaybackConnection @Inject constructor(
     }
 
     // Called when the app leaves the front, so the service can stop when
-    // nothing is playing.
+    // nothing is playing: the connection lets go once no answer is still to
+    // come and the settle time has passed since the last thing asked or
+    // answered, and at once when nothing was.
     fun release() {
+        letGo.inFront = false
+        releaseWhenDue()
+    }
+
+    // Keeps one job at the time the connection is due to let go, or none.
+    private fun releaseWhenDue() {
+        releaseJob?.cancel()
+        releaseJob = null
+        if (!holding) return
+        val now = SystemClock.elapsedRealtime()
+        val due = letGo.dueAt(now) ?: return
+        releaseJob = scope.launch {
+            delay(due - now)
+            releaseJob = null
+            val at = SystemClock.elapsedRealtime()
+            if (letGo.dueAt(at)?.let { it <= at } == true) letGoNow() else releaseWhenDue()
+        }
+    }
+
+    private fun letGoNow() {
+        letGoOf = controller
         controller?.removeListener(listener)
         future?.let(MediaController::releaseFuture)
         future = null
         controller = null
+    }
+
+    // Something was asked of the service: a connection behind the screen
+    // lets go no sooner than the settle time after it.
+    private fun noteAction() {
+        letGo.acted(SystemClock.elapsedRealtime())
+        releaseWhenDue()
+    }
+
+    // An answer still to come keeps a connection behind the screen until it
+    // arrives; every one does, or fails once the service is gone. A
+    // command's answer starts the settle time again; the connection's own
+    // does not.
+    private fun <T> tracked(answer: ListenableFuture<T>, command: Boolean = true): ListenableFuture<T> {
+        letGo.started()
+        answer.addListener(
+            {
+                if (command) letGo.answered(SystemClock.elapsedRealtime()) else letGo.finished()
+                releaseWhenDue()
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+        return answer
     }
 
     // A play that did not start: the starting state goes and, unless the
@@ -260,7 +351,7 @@ open class PlaybackConnection @Inject constructor(
     // The service works out what that means and plays it only when it finds
     // something; saying nothing in particular shuffles everything.
     fun playFromSearch(query: String, extras: Bundle? = null) = withController { c ->
-        c.sendCustomCommand(PLAY_FROM_SEARCH, playFromSearchArgs(query, extras))
+        tracked(c.sendCustomCommand(PLAY_FROM_SEARCH, playFromSearchArgs(query, extras)))
     }
 
     fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs.coerceAtLeast(0)) }
@@ -276,6 +367,7 @@ open class PlaybackConnection @Inject constructor(
     fun stepDeviceVolume(up: Boolean): Boolean {
         val c = controller ?: return false
         if (!_now.value.casting) return false
+        noteAction()
         if (up) c.increaseDeviceVolume(0) else c.decreaseDeviceVolume(0)
         return true
     }
@@ -307,14 +399,14 @@ open class PlaybackConnection @Inject constructor(
 
     // Plays an entry anywhere in the queue, past the window too.
     fun playEntry(key: String) = withController { c ->
-        entryOfKey(key)?.let { c.sendCustomCommand(PLAY_ENTRY, Bundle().apply { putLong(ARG_ENTRY, it) }) }
+        entryOfKey(key)?.let { tracked(c.sendCustomCommand(PLAY_ENTRY, Bundle().apply { putLong(ARG_ENTRY, it) })) }
     }
 
     // Plays the entry on (by its key) again from its start as a new play,
     // once a version was picked for its song. Nothing happens when another
     // entry is on by the time it arrives.
     fun restartFresh(entryKey: String) = withController { c ->
-        c.sendCustomCommand(RESTART_FRESH, Bundle().apply { putString(ARG_ENTRY_KEY, entryKey) })
+        tracked(c.sendCustomCommand(RESTART_FRESH, Bundle().apply { putString(ARG_ENTRY_KEY, entryKey) }))
     }
 
     // ---- Up next past the songs the player holds ----
@@ -375,12 +467,13 @@ open class PlaybackConnection @Inject constructor(
         word: String? = null,
         answered: ((PlayAnswer) -> Unit)? = null,
     ) {
+        noteAction()
         scope.launch {
             val token = withContext(Dispatchers.IO) { queue.claimList() }
             startingPlays.start(StartingPlay(token, shown?.title, shown?.artist, shown?.artwork))
             val args = playListArgs(spec, start, shuffle, source, playWhenReady, pageOwner, shownOverWindow, token, word)
             withController { c ->
-                val result = c.sendCustomCommand(PLAY_LIST, args)
+                val result = tracked(c.sendCustomCommand(PLAY_LIST, args))
                 result.addListener(
                     {
                         val answer = runCatching { result.get() }.getOrNull()
@@ -414,7 +507,7 @@ open class PlaybackConnection @Inject constructor(
         inserted: (count: Int, undo: () -> Unit) -> Unit = { _, _ -> },
         shownOverWindow: Boolean = false,
     ) = withController { c ->
-        val result = c.sendCustomCommand(if (next) ADD_NEXT else ADD_LAST, addListArgs(spec, source, shownOverWindow))
+        val result = tracked(c.sendCustomCommand(if (next) ADD_NEXT else ADD_LAST, addListArgs(spec, source, shownOverWindow)))
         result.addListener(
             {
                 val answer = runCatching { result.get() }.getOrNull() ?: return@addListener
@@ -423,18 +516,21 @@ open class PlaybackConnection @Inject constructor(
                 val count = answer.extras.getInt(ARG_COUNT, 0)
                 if (listId == 0L && count == 0) return@addListener
                 inserted(count) {
-                    withController { it.sendCustomCommand(REMOVE_ENTRIES, Bundle().apply { putLong(ARG_LIST, listId) }) }
+                    withController { tracked(it.sendCustomCommand(REMOVE_ENTRIES, Bundle().apply { putLong(ARG_LIST, listId) })) }
                 }
             },
             ContextCompat.getMainExecutor(context),
         )
     }
 
+    // Runs `action` on the controller, connecting first when there is none.
+    // Connecting from here leaves the app's place (front or behind) as it is.
     private fun withController(action: (MediaController) -> Unit) {
+        noteAction()
         val ready = controller
         if (ready != null) action(ready) else {
             waiting += action
-            connect()
+            open()
         }
     }
 

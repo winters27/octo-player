@@ -4,7 +4,7 @@ package app.winters.octo.playback
 
 import android.content.ContentResolver
 import android.content.Context
-import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
@@ -157,6 +157,8 @@ class CarLibrary @Inject constructor(
     private val finds: FindMap,
     // Songs the server owns that the phone's copy lacked: shown as library songs.
     private val owned: OwnedFinds,
+    // Where a list fetched behind another says it changed.
+    private val listChanges: CarListChanges,
 ) {
     // Finds downloaded into the library, and songs the server owns already:
     // neither is marked as outside the library.
@@ -182,10 +184,6 @@ class CarLibrary @Inject constructor(
         scope = scope,
         keptState = { merge.swapStamp.value to offline.doneVersion.value },
     )
-
-    // Told when a list fetched behind another (a whole album, top songs)
-    // came back changing it.
-    var listChanged: (String) -> Unit = {}
 
     // What the car's lists play, for a choice made in the car.
     val plays = CarPlays(::playList, ::signedIn) { discovery.listGone(it) }
@@ -413,13 +411,10 @@ class CarLibrary @Inject constructor(
         }
     }
 
-    // Lets a car app read the covers of the items it was just sent. Icons
-    // from the app's own drawables need no grant.
-    fun grantArtwork(packageName: String, items: List<MediaItem>) {
-        items.mapNotNull { it.mediaMetadata.artworkUri }.filter { it.scheme == ContentResolver.SCHEME_CONTENT }.forEach {
-            context.grantUriPermission(packageName, it, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-    }
+    // The covers a car app reads of the items it is sent, which the playback
+    // service grants it. Icons from the app's own drawables need no grant.
+    fun artworkUris(items: List<MediaItem>): List<Uri> =
+        items.mapNotNull { it.mediaMetadata.artworkUri }.filter { it.scheme == ContentResolver.SCHEME_CONTENT }
 
     // A search's answer as the car shows it, as on the phone's All: artists,
     // songs (the library's first), the named artist's top songs, albums
@@ -566,7 +561,7 @@ class CarLibrary @Inject constructor(
     private suspend fun artistTop(node: CarNode.Artist, fetchBehind: Boolean): List<TrackEntity>? {
         val artist = catalog.artist(node.id).first() ?: return null
         val top = if (fetchBehind) {
-            lists.behind(node, { extras.forArtist(artist)?.topSongs }) { listChanged(carId(node)) }
+            lists.behind(node, { extras.forArtist(artist)?.topSongs }) { listChanges.changed(carId(node)) }
         } else {
             lists.keptFor<Behind<List<TrackEntity>>>(node)?.value
         }

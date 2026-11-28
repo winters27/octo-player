@@ -1,3 +1,5 @@
+@file:OptIn(UnstableApi::class)
+
 package app.winters.octo.playback
 
 import android.content.Context
@@ -8,12 +10,20 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSessionService
 import app.winters.octo.player.PlayerPrefs
 
 // How long after headphones went away the music still comes back when they
-// return. Past this, connecting them is taken as something new.
-const val RESUME_WINDOW_MS = 30 * 60_000L
+// return: Media3's foreground timeout. A paused service leaves the
+// foreground then, and Android stops it soon after, its headphone listener
+// with it. Past this, connecting them is taken as something new.
+const val RESUME_WINDOW_MS = MediaSessionService.DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS
+
+// The settings' words for that window, so they say what the phone does.
+fun resumeWindowWords(): String = "in the last ${RESUME_WINDOW_MS / 60_000} minutes"
 
 // Headphones that can bring the music back: over a cable (a USB-C headset
 // counts), or over Bluetooth.
@@ -34,7 +44,7 @@ fun headsetKind(type: Int): HeadsetKind? = when (type) {
 // Whether headphones that just connected should start the music: their kind
 // is switched on, nothing is playing, there is a queue, and either the music
 // was paused by the output going away (a cable pulled, Bluetooth dropped) in
-// the last 30 minutes, or "always play on connect" is on.
+// the resume window (RESUME_WINDOW_MS), or "always play on connect" is on.
 fun shouldResumeOnConnect(
     kind: HeadsetKind,
     prefs: PlayerPrefs,

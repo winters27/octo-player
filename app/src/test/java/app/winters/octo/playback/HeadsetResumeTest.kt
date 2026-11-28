@@ -1,5 +1,8 @@
 package app.winters.octo.playback
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSessionService
 import app.winters.octo.player.PlayerPrefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,8 +30,18 @@ class HeadsetResumeTest {
     }
 
     @Test
-    fun notAfterHalfAnHour() {
+    fun notPastTheWindow() {
         assertFalse(decide(lostOutputAt = now - RESUME_WINDOW_MS - 1))
+    }
+
+    // A paused service leaves the foreground at Media3's timeout and is
+    // stopped soon after, so the window can be no longer, and the settings
+    // say the same number.
+    @Test
+    @OptIn(UnstableApi::class)
+    fun theWindowIsMedia3sForegroundLimitAndTheWordsFollowIt() {
+        assertTrue(RESUME_WINDOW_MS <= MediaSessionService.DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS)
+        assertEquals("in the last 10 minutes", resumeWindowWords())
     }
 
     @Test

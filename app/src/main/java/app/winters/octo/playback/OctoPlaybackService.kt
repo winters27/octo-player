@@ -93,6 +93,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
@@ -187,8 +188,23 @@ class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var merge: app.winters.octo.catalog.CatalogMerge
     @Inject lateinit var finds: FindMap
     @Inject lateinit var drops: VersionDrops
+    @Inject lateinit var listChanges: CarListChanges
+
+    companion object {
+        // Whether music plays now, as the service's own player says. The
+        // memory log reads it with or without a screen; the app's connection
+        // stops hearing the player once the app leaves the front.
+        @Volatile
+        var playingNow: Boolean = false
+
+        // How many playback services are alive in this process.
+        val live = AtomicInteger(0)
+    }
 
     private val scope = MainScope()
+    // The read grants on covers given to apps that browse, all taken back
+    // as the service ends.
+    private val grants = CarArtGrants.of(this)
     // What each car said it can show as tabs, kept from its root call.
     private val rootLimits = ConcurrentHashMap<MediaSession.ControllerInfo, Int>()
 
@@ -250,6 +266,7 @@ class OctoPlaybackService : MediaLibraryService() {
     @kotlin.OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
+        live.incrementAndGet()
         // Both decks shape their sound from the same settings, and share one
         // memory of the last album for Smart ReplayGain, since a crossfade
         // hands the next song to the other deck.
@@ -367,16 +384,12 @@ class OctoPlaybackService : MediaLibraryService() {
         scope.launch {
             playerSettings.streamPrefs.map { it.startAfter.ms }.distinctUntilChanged().collect { ms -> loads.forEach { it.startAfterMs = ms } }
         }
-        // Headphones connecting can start the music again. With that on, the
-        // service stays in the foreground for the whole 30 minutes it waits
-        // after a pause, since Android may refuse to bring it back later.
-        // It is the phone's player that headphones bring back, never a TV.
+        // Headphones connecting can start the music again. The listener lives
+        // as long as the service, which keeps its foreground place for
+        // Media3's foreground timeout after a pause (RESUME_WINDOW_MS);
+        // Android stops it soon after once nothing else holds it. It is the
+        // phone's player that headphones bring back, never a TV.
         headsets = HeadsetResume(this, local) { prefs.value }.also { it.start() }
-        scope.launch {
-            prefs.map { it.resumeWired || it.resumeBluetooth }.distinctUntilChanged().collect { on ->
-                setForegroundServiceTimeoutMs(if (on) RESUME_WINDOW_MS else DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS)
-            }
-        }
         // Editing the queue saves it once things settle.
         scope.launch { queueChanged.debounce(500).collect { saveQueue() } }
         // A song that waited on a changed server certificate goes on once
@@ -398,7 +411,9 @@ class OctoPlaybackService : MediaLibraryService() {
         scope.launch {
             combine(serverSync.syncing, serverSync.copyRun, ::carHoldsLibrary).distinctUntilChanged().collect { notifier.syncing(it) }
         }
-        car.listChanged = { id -> scope.launch { notifier.changedNode(id) } }
+        // A list fetched behind another came back changing it; the
+        // collection ends with the scope as the service is destroyed.
+        scope.launch { listChanges.changes.collect { notifier.changedNode(it) } }
         // A switch of server stops the music and brings the other's queue.
         switcher.attach(side)
     }
@@ -443,12 +458,15 @@ class OctoPlaybackService : MediaLibraryService() {
         outputs.detach(casting)
         casting.release()
         session?.release()
+        grants.close()
         player.release()
         mix?.release()
         mix = null
         audioSession.close()
         session = null
         scope.cancel()
+        playingNow = false
+        live.decrementAndGet()
         super.onDestroy()
     }
 
@@ -834,6 +852,7 @@ class OctoPlaybackService : MediaLibraryService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playingNow = isPlaying
             positionSaver?.cancel()
             widgets.show(player)
             stationRefill.check()
@@ -1148,7 +1167,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 val (none, shown) = withContext(Dispatchers.Default) {
                     val items = car.children(parentId, rootLimits[browser]?.takeIf { it > 0 }, read.ownAccord)
                     val shown = pageOf(items, page, pageSize)
-                    car.grantArtwork(browser.packageName, shown)
+                    grants.grant(browser.packageName, car.artworkUris(shown))
                     items.isEmpty() to shown
                 }
                 if (read.ownAccord && none && parseCarId(parentId) == CarNode.Radio && browser.packageName in carPackages) {
@@ -1172,7 +1191,7 @@ class OctoPlaybackService : MediaLibraryService() {
             mediaId: String,
         ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
             val item = withContext(Dispatchers.Default) {
-                car.lookup(mediaId, rootLimits[browser]?.takeIf { it > 0 })?.also { car.grantArtwork(browser.packageName, listOf(it)) }
+                car.lookup(mediaId, rootLimits[browser]?.takeIf { it > 0 })?.also { grants.grant(browser.packageName, car.artworkUris(listOf(it))) }
             } ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
             LibraryResult.ofItem(item, null)
         }
@@ -1244,7 +1263,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 Log.w("Octo", "car search answer failed: ${e.javaClass.simpleName}")
                 emptyList()
             }
-            val shown = withContext(Dispatchers.Default) { pageOf(items, page, pageSize).also { car.grantArtwork(browser.packageName, it) } }
+            val shown = withContext(Dispatchers.Default) { pageOf(items, page, pageSize).also { grants.grant(browser.packageName, car.artworkUris(it)) } }
             LibraryResult.ofItemList(shown, params)
         }
     }
