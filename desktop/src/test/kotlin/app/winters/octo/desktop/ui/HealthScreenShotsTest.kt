@@ -139,7 +139,7 @@ class HealthScreenShotsTest {
             until("It Was Fun While It Lasted", 1)
             shot("health-split", 1_000)
             popup { askToJoinAlbums(app, report().splitAlbums) }
-            until("Join this album", 1)
+            until("Gives the songs of the other parts", 1)
             shot("health-join", 1_000)
             popup { app.health.picked = HealthCheck.NoGenre }
             until("Teardrop", 1)
