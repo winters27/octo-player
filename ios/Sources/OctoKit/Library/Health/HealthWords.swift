@@ -48,6 +48,21 @@ extension HealthCheck {
         }
     }
 
+    /// `meaning` for `count` findings: one album or song is "this", not "these". Copies and album
+    /// artists keep their one sentence.
+    public func meaningFor(count: Int) -> String {
+        guard count == 1 else { return meaning }
+        return switch self {
+        case .splitAlbums: "This album shows up as more than one album, because its songs' tags do not agree."
+        case .noLength: "The server could not tell how long this song is, which usually means the file is damaged or cut short."
+        case .noTrackNumber: "This song is on an album but has no track number, so its album plays out of order."
+        case .noCover: "This song has no picture, so it shows a blank square."
+        case .noYear: "This song has no year, so year filters leave it out and it sorts last by year."
+        case .noGenre: "This song has no genre, so genre pages and genre filters leave it out."
+        case .duplicates, .noAlbumArtist: meaning
+        }
+    }
+
     /// What to do about it.
     public var advice: String {
         switch self {
@@ -373,9 +388,9 @@ public func checkWords(check: HealthCheck, refusal: HealthRefusal?, rule: AlbumR
                        banner: Bool = false, count: Int = 2, crossLibrary: Bool = false) -> CheckWords {
     if let refusal {
         let said = whoLine(check, refusal, mixed: mixed, banner: banner, count: count).map { " \($0)" } ?? ""
-        return CheckWords(primary: "\(check.meaning)\(said)", hand: handLine(check, rule: rule, crossLibrary: crossLibrary))
+        return CheckWords(primary: "\(check.meaningFor(count: count))\(said)", hand: handLine(check, rule: rule, crossLibrary: crossLibrary))
     }
-    return CheckWords(primary: "\(check.meaning) \(fixable ? check.fixMeaning : check.handAdvice(rule: rule, crossLibrary: crossLibrary))")
+    return CheckWords(primary: "\(check.meaningFor(count: count)) \(fixable ? check.fixMeaning : check.handAdvice(rule: rule, crossLibrary: crossLibrary))")
 }
 
 /// What the Join sheet says about the server's rule, when songs in other folders will keep showing apart.

@@ -635,7 +635,7 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
 // `count`: how many findings the check has, so one reads "this song".
 internal fun pageParagraphs(check: HealthCheck, who: PageWords?, fixable: Boolean, count: Int = 2): CheckWords =
     if (who == null) {
-        CheckWords(check.meaning(), null)
+        CheckWords(check.meaning(count), null)
     } else {
         checkWords(check, who.refusal, who.rule, fixable = fixable, mixed = who.mixed, count = count, crossLibrary = who.allCross)
     }

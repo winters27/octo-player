@@ -50,6 +50,18 @@ fun HealthCheck.meaning(): String = when (this) {
         "These songs have no genre, so genre pages and genre filters leave them out."
 }
 
+// `meaning` for `count` findings: one album or song is "this", not "these".
+// Copies and album artists keep their one sentence.
+fun HealthCheck.meaning(count: Int): String = if (count != 1) meaning() else when (this) {
+    HealthCheck.SplitAlbums -> "This album shows up as more than one album, because its songs' tags do not agree."
+    HealthCheck.NoLength -> "The server could not tell how long this song is, which usually means the file is damaged or cut short."
+    HealthCheck.NoTrackNumber -> "This song is on an album but has no track number, so its album plays out of order."
+    HealthCheck.NoCover -> "This song has no picture, so it shows a blank square."
+    HealthCheck.NoYear -> "This song has no year, so year filters leave it out and it sorts last by year."
+    HealthCheck.NoGenre -> "This song has no genre, so genre pages and genre filters leave it out."
+    HealthCheck.Duplicates, HealthCheck.NoAlbumArtist -> meaning()
+}
+
 // What to do about it.
 fun HealthCheck.advice(): String = when (this) {
     HealthCheck.Duplicates ->
@@ -321,10 +333,10 @@ fun checkWords(
     crossLibrary: Boolean = false,
 ): CheckWords =
     if (refusal == null) {
-        CheckWords("${check.meaning()} ${if (fixable) check.fixMeaning() else check.handAdvice(rule, crossLibrary)}", null)
+        CheckWords("${check.meaning(count)} ${if (fixable) check.fixMeaning() else check.handAdvice(rule, crossLibrary)}", null)
     } else {
         val said = refusal.sentence(check, mixed, banner, count)?.let { " $it" }.orEmpty()
-        CheckWords("${check.meaning()}$said", check.handLine(rule, crossLibrary))
+        CheckWords("${check.meaning(count)}$said", check.handLine(rule, crossLibrary))
     }
 
 // After a join: how many albums still show apart, and why, one line for each

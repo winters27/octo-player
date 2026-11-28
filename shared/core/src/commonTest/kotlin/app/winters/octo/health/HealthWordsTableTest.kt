@@ -97,7 +97,7 @@ class HealthWordsTableTest {
                 // The page's words: the check's meaning, then this sentence.
                 val check = checkOf(input)
                 val words = checkWords(check, refusal(check, input), rule(input), fixable = false, mixed = input.flag("mixed"), banner = input.flag("banner"), count = if (input.containsKey("n")) input.count("n") else 2)
-                val meaning = "${check.meaning()} "
+                val meaning = "${check.meaning(if (input.containsKey("n")) input.count("n") else 2)} "
                 require(words.primary.startsWith(meaning)) { "the page's words do not start with the check's meaning: ${words.primary}" }
                 words.primary.removePrefix(meaning)
             }

@@ -212,6 +212,26 @@ class HealthRefusalTest {
         assertEquals(HealthCheck.NoYear.handLine(null), checkWords(HealthCheck.NoYear, Refusal.OwnerOnly, null, false, crossLibrary = true).hand)
     }
 
+    // Red when the page's own meaning sentence says "these" for one finding. The words are the
+    // server's `meaning_for` for one finding.
+    @Test
+    fun aCheckWithOneFindingMeansThisSongOrThisAlbum() {
+        assertEquals("This album shows up as more than one album, because its songs' tags do not agree.", HealthCheck.SplitAlbums.meaning(1))
+        assertEquals("This song has no year, so year filters leave it out and it sorts last by year.", HealthCheck.NoYear.meaning(1))
+        assertEquals("This song has no picture, so it shows a blank square.", HealthCheck.NoCover.meaning(1))
+        assertEquals("The server could not tell how long this song is, which usually means the file is damaged or cut short.", HealthCheck.NoLength.meaning(1))
+        for (check in HealthCheck.entries) {
+            assertEquals(check.meaning(), check.meaning(2))
+            assertEquals(check.meaning(), check.meaning(0))
+        }
+        assertEquals(HealthCheck.Duplicates.meaning(), HealthCheck.Duplicates.meaning(1))
+        assertEquals(HealthCheck.NoAlbumArtist.meaning(), HealthCheck.NoAlbumArtist.meaning(1))
+        // And the page says it: with a refusal, without one, and while waiting for the server.
+        assertTrue(checkWords(HealthCheck.NoGenre, Refusal.OwnerOnly, null, false, count = 1).primary.startsWith(HealthCheck.NoGenre.meaning(1)))
+        assertTrue(checkWords(HealthCheck.NoGenre, null, null, true, count = 1).primary.startsWith(HealthCheck.NoGenre.meaning(1)))
+        assertTrue(checkWords(HealthCheck.NoGenre, null, null, true).primary.startsWith(HealthCheck.NoGenre.meaning()))
+    }
+
     @Test
     fun aSplitAlbumWhoseOnlyDifferenceIsSomethingElseSaysItsPartsAreInDifferentFolders() {
         val album = SplitAlbum(

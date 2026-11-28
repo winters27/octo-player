@@ -285,6 +285,23 @@ import Testing
         #expect(crossed[beta] == folder)
     }
 
+    /// Fails without the change: the page's own meaning sentence says "these" for one finding.
+    @Test func aCheckWithOneFindingMeansThisSongOrThisAlbum() {
+        #expect(HealthCheck.splitAlbums.meaningFor(count: 1) == "This album shows up as more than one album, because its songs' tags do not agree.")
+        #expect(HealthCheck.noYear.meaningFor(count: 1) == "This song has no year, so year filters leave it out and it sorts last by year.")
+        #expect(HealthCheck.noCover.meaningFor(count: 1) == "This song has no picture, so it shows a blank square.")
+        for check in HealthCheck.allCases {
+            #expect(check.meaningFor(count: 2) == check.meaning)
+            #expect(check.meaningFor(count: 0) == check.meaning)
+        }
+        #expect(HealthCheck.duplicates.meaningFor(count: 1) == HealthCheck.duplicates.meaning)
+        #expect(HealthCheck.noAlbumArtist.meaningFor(count: 1) == HealthCheck.noAlbumArtist.meaning)
+        #expect(checkWords(check: .noGenre, refusal: .ownerOnly, rule: nil, fixable: false, mixed: false, count: 1)
+            .primary.hasPrefix(HealthCheck.noGenre.meaningFor(count: 1)))
+        #expect(checkWords(check: .noGenre, refusal: nil, rule: nil, fixable: true, mixed: false, count: 1)
+            .primary.hasPrefix(HealthCheck.noGenre.meaningFor(count: 1)))
+    }
+
     @Test func aSplitAlbumMatchesANoteWhenItsServerIdsOverlapTheNotesSongs() {
         let (health, ids, alpha, beta) = twoSplits()
         #expect(alpha >= 0 && beta >= 0 && alpha != beta)

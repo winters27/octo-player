@@ -152,7 +152,7 @@ struct HealthCheckPage: View {
         // The by-hand line sits a little further from the rows under it than from its own sentence.
         VStack(spacing: 0) {
             if rows.hasServer && model.settledRead == nil {
-                HealthWords(check.meaning)
+                HealthWords(check.meaningFor(count: health.report.count(check)))
             } else {
                 let allCross = check == .splitAlbums
                     && health.allCrossLibrary(serverIds: model.serverIds, notes: model.files?.actions?.splitNotes ?? [])

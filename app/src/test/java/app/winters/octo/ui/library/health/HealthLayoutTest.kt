@@ -92,6 +92,8 @@ class HealthLayoutTest {
     fun aPageWaitingOnTheServerSaysOnlyWhatTheCheckMeans() {
         val check = HealthCheck.SplitAlbums
         assertEquals(CheckWords(check.meaning(), null), pageParagraphs(check, null, fixable = true))
+        // One finding: "this album", while waiting too.
+        assertEquals(CheckWords(check.meaning(1), null), pageParagraphs(check, null, fixable = true, count = 1))
         val answered = pageParagraphs(check, PageWords(Refusal.Unknown, null, mixed = false), fixable = false)
         assertTrue(answered.primary, answered.primary.startsWith(check.meaning()) && answered.primary.length > check.meaning().length)
         assertEquals(checkWords(check, Refusal.Unknown, null, fixable = false), answered)
