@@ -278,10 +278,12 @@ import Testing
             guard let name = try input.string("refusal") else {
                 guard !mixed, !input.has("blockers"), !input.has("sources") else { throw input.problem("no refusal takes no other inputs") }
                 let rule = try ruleOf(input)
-                let group = rule.map { "who.none.\(check.rawValue).\($0.rawValue)" } ?? "who.none.\(check.rawValue)"
+                let count = try input.int("n") ?? 2
+                var group = rule.map { "who.none.\(check.rawValue).\($0.rawValue)" } ?? "who.none.\(check.rawValue)"
+                if count == 1 { group = "who.none.one.\(check.rawValue)" }
                 // The page's paragraph with what the check means taken off the front.
-                let primary = checkWords(check: check, refusal: nil, rule: rule, fixable: false, mixed: false).primary
-                let lead = "\(check.meaning) "
+                let primary = checkWords(check: check, refusal: nil, rule: rule, fixable: false, mixed: false, count: count).primary
+                let lead = "\(check.meaningFor(count: count)) "
                 let advice = primary.hasPrefix(lead) ? String(primary.dropFirst(lead.count)) : primary
                 return Rendered(texts: [advice], groups: [group])
             }
@@ -307,12 +309,14 @@ import Testing
             guard let said = whoLine(check, refusal, mixed: mixed, banner: banner, count: count) else { throw input.problem("the banner says it all, so the row has no words") }
             return Rendered(texts: [said], groups: groups)
         case "hand":
-            try input.only(["check", "rule", "crossLibrary"])
+            try input.only(["check", "rule", "crossLibrary", "n"])
             let check = try checkOf(input)
             let rule = try ruleOf(input)
             let cross = try input.bool("crossLibrary") ?? false
-            let group = cross ? "hand.crossLibrary" : (rule.map { "hand.\(check.rawValue).\($0.rawValue)" } ?? "hand.\(check.rawValue)")
-            return Rendered(texts: [handLine(check, rule: rule, crossLibrary: cross)], groups: [group])
+            let count = try input.int("n") ?? 2
+            var group = cross ? "hand.crossLibrary" : (rule.map { "hand.\(check.rawValue).\($0.rawValue)" } ?? "hand.\(check.rawValue)")
+            if count == 1 { group = "hand.one.\(check.rawValue)" }
+            return Rendered(texts: [handLine(check, rule: rule, crossLibrary: cross, count: count)], groups: [group])
         case "after":
             // `n` distinct albums, each one join answering why it still shows apart.
             try input.only(["kind", "n"])
@@ -416,6 +420,9 @@ import Testing
         }
         for check in HealthCheck.allCases where check != .duplicates {
             needed.insert("who.one.\(check.rawValue)")
+        }
+        for group in ["who.none.one.NoLength", "hand.one.NoLength"] {
+            needed.insert(group)
         }
         for check in HealthCheck.allCases {
             // Every verb, the advice with no refusal, and the hand line.

@@ -304,8 +304,10 @@ private fun Refusal.AdminBlockers.bannerWords(check: HealthCheck, count: Int): S
 // server has not said).
 // `crossLibrary`: every split album is kept apart by libraries, which no
 // folder or release id can help, so the advice is to move the songs into one library.
-fun HealthCheck.handAdvice(rule: AlbumRule?, crossLibrary: Boolean = false): String = when {
+// `count`: how many findings the check has; one song is "it", not "one".
+fun HealthCheck.handAdvice(rule: AlbumRule?, crossLibrary: Boolean = false, count: Int = 2): String = when {
     this == HealthCheck.SplitAlbums && crossLibrary -> "Move the album's songs into one library on your server, then let it rescan."
+    this == HealthCheck.NoLength && count == 1 -> "Play it to check. If it will not play, replace the file."
     this != HealthCheck.SplitAlbums || rule == null -> advice()
     rule == AlbumRule.Tags ->
         "Give every song of the album the same album title, album artist, year and MusicBrainz release id with a tag editor, then let the server rescan."
@@ -313,7 +315,7 @@ fun HealthCheck.handAdvice(rule: AlbumRule?, crossLibrary: Boolean = false): Str
     else -> "Put the album's songs in one folder, or give them one MusicBrainz release id with a tag editor, then let the server rescan."
 }
 
-fun HealthCheck.handLine(rule: AlbumRule?, crossLibrary: Boolean = false): String = "By hand: ${handAdvice(rule, crossLibrary)}"
+fun HealthCheck.handLine(rule: AlbumRule?, crossLibrary: Boolean = false, count: Int = 2): String = "By hand: ${handAdvice(rule, crossLibrary, count)}"
 
 // What a check's page says: the meaning, then either what the server's fixes
 // do, what to do by hand, or why it cannot be fixed here with the hand line
@@ -333,10 +335,10 @@ fun checkWords(
     crossLibrary: Boolean = false,
 ): CheckWords =
     if (refusal == null) {
-        CheckWords("${check.meaning(count)} ${if (fixable) check.fixMeaning() else check.handAdvice(rule, crossLibrary)}", null)
+        CheckWords("${check.meaning(count)} ${if (fixable) check.fixMeaning() else check.handAdvice(rule, crossLibrary, count)}", null)
     } else {
         val said = refusal.sentence(check, mixed, banner, count)?.let { " $it" }.orEmpty()
-        CheckWords("${check.meaning(count)}$said", check.handLine(rule, crossLibrary))
+        CheckWords("${check.meaning(count)}$said", check.handLine(rule, crossLibrary, count))
     }
 
 // After a join: how many albums still show apart, and why, one line for each

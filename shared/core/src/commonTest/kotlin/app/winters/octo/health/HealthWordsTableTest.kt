@@ -101,7 +101,7 @@ class HealthWordsTableTest {
                 require(words.primary.startsWith(meaning)) { "the page's words do not start with the check's meaning: ${words.primary}" }
                 words.primary.removePrefix(meaning)
             }
-            "hand" -> checkOf(input).handLine(rule(input), crossLibrary = input.flag("crossLibrary"))
+            "hand" -> checkOf(input).handLine(rule(input), crossLibrary = input.flag("crossLibrary"), count = if (input.containsKey("n")) input.count("n") else 2)
             "after" -> when (val kind = input.text("kind")) {
                 "unknown" -> UNSURE_AFTER
                 else -> afterLine(MergeReason.of(kind) ?: error("an after row names a kind the apps do not know: $kind"), input.count("n"))
@@ -211,6 +211,8 @@ class HealthWordsTableTest {
         )
         assertTrue(singular.any { it.flag("banner") })
         assertTrue(of("hand").any { it.flag("crossLibrary") })
+        assertTrue(of("hand").any { it.count("n") == 1 && it.text("check") == "NoLength" })
+        assertTrue(who.any { it.count("n") == 1 && it.text("refusal") == null })
         // The banner rows: each check that has an action of its own.
         assertEquals(setOf("Duplicates", "NoLength"), who.filter { it.flag("banner") }.map { it.text("check") }.toSet())
         for (name in listOf("NoSource", "NoSourceListener")) {
