@@ -162,7 +162,7 @@ class HealthScreenShotsTest {
             until("Keep this copy instead", 1)
             shot("health-menu", 800)
         }
-        draw(out, tidyLibrary(), removable = false) { _, shot, until, _, _ -> until("Radiohead", 1); shot("health-clean", 2_500) }
+        draw(out, tidyLibrary(), removable = false) { _, shot, until, _, _ -> until("Everything looks right", 1); shot("health-clean", 2_500) }
     }
 
     private fun draw(
