@@ -173,8 +173,13 @@ extension CatalogStore {
         changed(.sources)
     }
 
+    /// Removes a source's rows and, in the same step, the record of which account its whole copy
+    /// was taken in for, so a source added again reads as never copied.
     public func deleteSource(_ sourceId: String) throws {
-        try db.transaction { try deleteSourceRows(sourceId) }
+        try db.transaction {
+            try deleteSourceRows(sourceId)
+            try db.run("DELETE FROM sync_mark WHERE kind = ? AND owner = ?", [MarkKind.copyOf.rawValue, sourceId])
+        }
         changed(.sources)
     }
 

@@ -4,6 +4,9 @@ import SQLite3
 #else
 import CSQLite
 #endif
+#if canImport(os)
+import os
+#endif
 
 /// One value going into or coming out of the database.
 public enum SQLValue: Sendable, Equatable {
@@ -48,11 +51,54 @@ public struct SQLiteError: Error, CustomStringConvertible, Equatable {
 /// SQLite's own word for "copy the bytes now".
 private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
+#if canImport(os)
+private let catalogLog = Logger(subsystem: "app.winters.octo", category: "catalog")
+#endif
+
+/// The statement count and missed columns of the catalog in use, for the memory line. The catalog's
+/// database tells them as they change; anything may read them, without waiting on the catalog.
+public enum CatalogReadouts {
+    static let shared = CatalogReadoutBox()
+
+    /// The counts of the catalog opened last, or nil before one is open.
+    public static func current() -> (statements: Int, missedColumns: Int)? { shared.read() }
+}
+
+/// Counts handed across threads: written by the database's owner, read by the memory line.
+final class CatalogReadoutBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: (statements: Int, missedColumns: Int)?
+
+    func set(statements: Int, missedColumns: Int) {
+        lock.lock()
+        counts = (statements, missedColumns)
+        lock.unlock()
+    }
+
+    func read() -> (statements: Int, missedColumns: Int)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts
+    }
+}
+
 /// One open database. Not safe to share between threads: the catalog's actor owns it.
 public final class SQLiteDatabase {
+    /// Statements kept for reuse: the ones used last, up to this many.
+    static let keptStatements = 128
+    /// A statement binding more values than this is used once and let go: the long id lookups,
+    /// each length its own text, are seldom asked twice alike.
+    static let singleUseValues = 100
+
     private var handle: OpaquePointer?
     private var statements: [String: Statement] = [:]
+    /// Goes up by one each time a statement is taken, so the one used longest ago can be found.
+    private var useClock = 0
     private var depth = 0
+    /// Columns a read asked for that its query does not answer, as "<column> in: <query>".
+    private(set) var missedColumns: Set<String> = []
+    /// Where the statement count and missed columns are told, for the catalog in use.
+    var readout: CatalogReadoutBox?
 
     /// Opens (or makes) the database at `path`; ":memory:" keeps it in memory.
     public init(path: String) throws {
@@ -66,13 +112,24 @@ public final class SQLiteDatabase {
         }
         handle = db
         sqlite3_busy_timeout(db, 5_000)
-        try execute("PRAGMA foreign_keys = ON")
-        if path != ":memory:" { try execute("PRAGMA journal_mode = WAL") }
+        do {
+            try execute("PRAGMA foreign_keys = ON")
+            if path != ":memory:" { try execute("PRAGMA journal_mode = WAL") }
+        } catch {
+            // A file that fails here is let go at once, so it can be moved aside.
+            close()
+            throw error
+        }
     }
 
-    deinit {
+    deinit { close() }
+
+    /// Lets go of the file now: every kept statement, then the connection.
+    func close() {
         for statement in statements.values { sqlite3_finalize(statement.pointer) }
+        statements = [:]
         sqlite3_close(handle)
+        handle = nil
     }
 
     /// Runs one or more statements with nothing bound and nothing read back.
@@ -88,8 +145,8 @@ public final class SQLiteDatabase {
 
     /// Runs one statement with its `?` marks bound in order.
     public func run(_ sql: String, _ args: [any SQLBindable] = []) throws {
-        let statement = try prepare(sql)
-        defer { statement.reset() }
+        let statement = try take(sql)
+        defer { release(statement) }
         try statement.bind(args)
         try statement.stepToEnd(self)
     }
@@ -97,7 +154,8 @@ public final class SQLiteDatabase {
     /// Runs one statement once for each set of values, as in a batch insert.
     public func runEach(_ sql: String, _ rows: [[any SQLBindable]]) throws {
         guard !rows.isEmpty else { return }
-        let statement = try prepare(sql)
+        let statement = try take(sql)
+        defer { release(statement) }
         for args in rows {
             defer { statement.reset() }
             try statement.bind(args)
@@ -107,8 +165,8 @@ public final class SQLiteDatabase {
 
     /// Reads every row a query answers.
     public func query<T>(_ sql: String, _ args: [any SQLBindable] = [], _ read: (SQLRow) throws -> T) throws -> [T] {
-        let statement = try prepare(sql)
-        defer { statement.reset() }
+        let statement = try take(sql)
+        defer { release(statement) }
         try statement.bind(args)
         var rows: [T] = []
         while true {
@@ -169,25 +227,119 @@ public final class SQLiteDatabase {
         set { try? execute("PRAGMA user_version = \(newValue)") }
     }
 
+    /// Statements kept now.
+    var cachedStatementCount: Int { statements.count }
+
+    /// The statement kept for `sql`, for tests that follow one through the cache.
+    func keptStatement(_ sql: String) -> AnyObject? { statements[sql] }
+
+    /// Notes a column a read asked for that its query does not answer: once per column and query.
+    func missed(_ column: String, in sql: String) {
+        guard missedColumns.insert("\(column) in: \(sql)").inserted else { return }
+        #if canImport(os)
+        catalogLog.fault("No column \(column, privacy: .public) in a catalog query")
+        #endif
+        tellReadout()
+    }
+
+    /// Hands the counts to the readout, when this database has one.
+    func tellReadout() { readout?.set(statements: statements.count, missedColumns: missedColumns.count) }
+
+    /// The `user_version` of the file at `path`, read on a connection opened read-only that sets
+    /// nothing: it writes no page and makes no `-wal`; SQLite may make or rewrite the `-shm` index.
+    static func readOnlyUserVersion(path: String) throws -> Int {
+        var db: OpaquePointer?
+        let status = sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
+        defer { sqlite3_close(db) }
+        guard status == SQLITE_OK, let db else {
+            throw SQLiteError(code: status, message: db.map { String(cString: sqlite3_errmsg($0)) } ?? "could not open")
+        }
+        sqlite3_busy_timeout(db, 5_000)
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let prepared = sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &statement, nil)
+        guard prepared == SQLITE_OK, let statement else {
+            throw SQLiteError(code: prepared, message: String(cString: sqlite3_errmsg(db)))
+        }
+        let stepped = sqlite3_step(statement)
+        guard stepped == SQLITE_ROW else { throw SQLiteError(code: stepped, message: String(cString: sqlite3_errmsg(db))) }
+        return Int(sqlite3_column_int64(statement, 0))
+    }
+
     fileprivate var lastMessage: String { String(cString: sqlite3_errmsg(handle)) }
 
-    private func prepare(_ sql: String) throws -> Statement {
-        if let cached = statements[sql] { return cached }
+    /// A statement for `sql`, marked in use until `release`. A kept one is reused when free; one
+    /// already running is never handed out again, so a read that runs its own query once more gets
+    /// a statement of its own.
+    private func take(_ sql: String) throws -> Statement {
+        useClock += 1
+        if let kept = statements[sql], kept.inUse == 0 {
+            kept.inUse = 1
+            kept.lastUse = useClock
+            return kept
+        }
         var pointer: OpaquePointer?
         let status = sqlite3_prepare_v2(handle, sql, -1, &pointer, nil)
         guard status == SQLITE_OK, let pointer else { throw SQLiteError(code: status, message: lastMessage + " in: " + sql) }
-        let statement = Statement(pointer)
-        statements[sql] = statement
+        let keep = statements[sql] == nil && sqlite3_bind_parameter_count(pointer) <= Self.singleUseValues
+        let statement = Statement(pointer, sql: sql, database: self, kept: keep)
+        statement.inUse = 1
+        statement.lastUse = useClock
+        if keep {
+            statements[sql] = statement
+            trim()
+            tellReadout()
+        }
         return statement
+    }
+
+    /// A call is done with `statement`: a kept one is reset for the next, any other let go.
+    private func release(_ statement: Statement) {
+        statement.inUse -= 1
+        guard statement.kept else {
+            sqlite3_finalize(statement.pointer)
+            return
+        }
+        statement.reset()
+        if statements.count > Self.keptStatements {
+            trim()
+            tellReadout()
+        }
+    }
+
+    /// Lets go of the statements used longest ago until no more than `keptStatements` are kept.
+    /// One in use stays, so while every kept statement runs the cache grows past the limit, and
+    /// it shrinks back as they end.
+    private func trim() {
+        while statements.count > Self.keptStatements {
+            var oldest: (sql: String, lastUse: Int)?
+            for (sql, statement) in statements where statement.inUse == 0 && statement.lastUse < (oldest?.lastUse ?? .max) {
+                oldest = (sql, statement.lastUse)
+            }
+            guard let oldest, let statement = statements.removeValue(forKey: oldest.sql) else { return }
+            sqlite3_finalize(statement.pointer)
+        }
     }
 }
 
-/// A prepared statement, kept for reuse.
+/// A prepared statement, kept for reuse unless it binds more values than the cache keeps.
 final class Statement {
     let pointer: OpaquePointer
+    let sql: String
+    let kept: Bool
+    unowned let database: SQLiteDatabase
+    /// Calls running it now. One in use is never let go.
+    var inUse = 0
+    /// When it was last taken, for letting go of the one used longest ago.
+    var lastUse = 0
     private var columns: [String: Int32]?
 
-    init(_ pointer: OpaquePointer) { self.pointer = pointer }
+    init(_ pointer: OpaquePointer, sql: String, database: SQLiteDatabase, kept: Bool) {
+        self.pointer = pointer
+        self.sql = sql
+        self.database = database
+        self.kept = kept
+    }
 
     func reset() {
         sqlite3_reset(pointer)
@@ -232,21 +384,23 @@ final class Statement {
     }
 }
 
-/// One row of an answer, read by column name or place.
+/// One row of an answer, read by column name or place. A name the query does not answer is noted
+/// on the database and reads as empty (0, "", false, nil), never stopping the app.
 public struct SQLRow {
     let statement: Statement
 
     private var pointer: OpaquePointer { statement.pointer }
 
-    private func index(_ name: String) -> Int32 {
-        guard let index = statement.column(name) else { preconditionFailure("no column \(name)") }
-        return index
+    private func index(_ name: String) -> Int32? {
+        if let index = statement.column(name) { return index }
+        statement.database.missed(name, in: statement.sql)
+        return nil
     }
 
     public func has(_ name: String) -> Bool { statement.column(name) != nil }
 
     public func isNull(at index: Int32) -> Bool { sqlite3_column_type(pointer, index) == SQLITE_NULL }
-    public func isNull(_ name: String) -> Bool { isNull(at: index(name)) }
+    public func isNull(_ name: String) -> Bool { index(name).map { isNull(at: $0) } ?? true }
 
     public func string(at index: Int32) -> String {
         guard let text = sqlite3_column_text(pointer, index) else { return "" }
@@ -255,13 +409,13 @@ public struct SQLRow {
 
     public func int64(at index: Int32) -> Int64 { sqlite3_column_int64(pointer, index) }
 
-    public func string(_ name: String) -> String { string(at: index(name)) }
+    public func string(_ name: String) -> String { index(name).map { string(at: $0) } ?? "" }
     public func optionalString(_ name: String) -> String? { isNull(name) ? nil : string(name) }
-    public func int(_ name: String) -> Int { Int(int64(at: index(name))) }
+    public func int(_ name: String) -> Int { Int(int64(name)) }
     public func optionalInt(_ name: String) -> Int? { isNull(name) ? nil : int(name) }
-    public func int64(_ name: String) -> Int64 { int64(at: index(name)) }
+    public func int64(_ name: String) -> Int64 { index(name).map { int64(at: $0) } ?? 0 }
     public func optionalInt64(_ name: String) -> Int64? { isNull(name) ? nil : int64(name) }
-    public func double(_ name: String) -> Double { sqlite3_column_double(pointer, index(name)) }
+    public func double(_ name: String) -> Double { index(name).map { sqlite3_column_double(pointer, $0) } ?? 0 }
     public func optionalFloat(_ name: String) -> Float? { isNull(name) ? nil : Float(double(name)) }
     public func float(_ name: String) -> Float { Float(double(name)) }
     public func bool(_ name: String) -> Bool { int64(name) != 0 }

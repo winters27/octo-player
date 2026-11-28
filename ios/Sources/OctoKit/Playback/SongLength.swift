@@ -47,28 +47,34 @@ extension Song {
     }
 }
 
+/// How many real lengths are kept: the ones learned most recently.
+public let realLengthsKept = 5_000
+
 /// The real lengths of songs whose listing was wrong, learned by playing them, by song id.
 /// Rows, the queue and the next play of a song read their length through here, so a song shows
-/// the length of its sound everywhere once it has played. Kept for as long as the app runs.
+/// the length of its sound everywhere once it has played. The last 5,000 learned are kept; a song
+/// learned longer ago shows its listed length until it plays again.
 public final class RealLengths: @unchecked Sendable {
     private let lock = NSLock()
-    private var values: [String: Int] = [:]
+    private var values = CappedMap<String, Int>(capacity: realLengthsKept)
     /// Told of each change, on the thread that made it.
     public var onChange: (@Sendable ([String: Int]) -> Void)?
 
     public init() {}
 
-    public var corrected: [String: Int] { lock.withLock { values } }
+    public var corrected: [String: Int] { lock.withLock { values.dictionary } }
 
     /// Takes the player's measure of a song listed at `listedMs`. Answers the length its listing
-    /// should have when it is wrong, else nil.
+    /// should have when it is wrong, else nil. A new or changed length counts as learned now, and
+    /// the one learned longest ago goes past the cap in the same change; the same length again
+    /// changes nothing.
     @discardableResult
     public func learn(_ id: String, listedMs: Int, playerMs: Int?) -> Int? {
         guard let ms = correctedLengthMs(listedMs: listedMs, playerMs: playerMs) else { return nil }
         let changed: [String: Int]? = lock.withLock {
             guard values[id] != ms else { return nil }
             values[id] = ms
-            return values
+            return values.dictionary
         }
         if let changed { onChange?(changed) }
         return ms

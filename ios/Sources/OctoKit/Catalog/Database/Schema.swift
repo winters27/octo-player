@@ -153,6 +153,9 @@ enum Schema {
     CREATE INDEX IF NOT EXISTS index_folder_op_space_seq ON folder_op (space, seq);
 
     CREATE TABLE IF NOT EXISTS playlist_base_mark (sourceId TEXT NOT NULL PRIMARY KEY, at INTEGER NOT NULL);
+
+    CREATE TABLE IF NOT EXISTS sync_mark (
+        kind TEXT NOT NULL, owner TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(kind, owner, item));
     """
 
     /// Steps from each older version to the next, by the version they start from.
@@ -174,10 +177,12 @@ enum Schema {
     ]
 
     /// Makes the tables, or brings a file from an older version up to `version`. A file written
-    /// by a newer Octo is left exactly as it is and `NewerCatalogFile` is thrown, so the app
-    /// opens a fresh catalog in its place, as it does for a file it cannot read. The work runs
-    /// in one transaction, so an upgrade cut short leaves the file as it was.
-    static func open(_ db: SQLiteDatabase, version: Int = Schema.version, migrations: [Int: String] = Schema.migrations) throws {
+    /// by a newer Octo throws `NewerCatalogFile`; `CatalogStore.open` reads the version before
+    /// anything here runs, so such a file is left exactly as it is and nothing is made for it. The
+    /// work runs in one transaction, so an upgrade cut short leaves the file as it was. `then` runs
+    /// last inside it, with the version the file held before, for writes that land with the tables.
+    static func open(_ db: SQLiteDatabase, version: Int = Schema.version, migrations: [Int: String] = Schema.migrations,
+                     then: (_ found: Int) throws -> Void = { _ in }) throws {
         let found = db.userVersion
         if found > version { throw NewerCatalogFile(found: found, known: version) }
         try db.execute("BEGIN IMMEDIATE")
@@ -191,6 +196,7 @@ enum Schema {
                 try db.execute(create)
             }
             try db.execute("PRAGMA user_version = \(version)")
+            try then(found)
             try db.execute("COMMIT")
         } catch {
             try? db.execute("ROLLBACK")

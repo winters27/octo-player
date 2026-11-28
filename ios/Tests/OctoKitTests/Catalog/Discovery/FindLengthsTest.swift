@@ -139,4 +139,20 @@ import Testing
         try await failing.learn("find:a", listedMs: 0, playerMs: 215_000)
         #expect(await tries.asked == 2)
     }
+
+    /// The finds stored are the last 500: the one stored longest ago writes its length once more
+    /// the next time it opens, while finds still among the last 500 write nothing again.
+    @Test func theLast500StoredAreKept() async throws {
+        let ids = (1...501).map { "find:\($0)" }
+        let storage = Lengths(Dictionary(uniqueKeysWithValues: ids.map { ($0, Int64(0)) }))
+        let real = RealLengths()
+        let lengths = makeLengths(storage, real)
+        for id in ids { try await lengths.learn(id, listedMs: 0, playerMs: 215_000) }
+        #expect(await storage.asked == 501)
+        try await lengths.learn("find:1", listedMs: 0, playerMs: 215_000)
+        #expect(await storage.asked == 502)
+        try await lengths.learn("find:501", listedMs: 0, playerMs: 215_000)
+        try await lengths.learn("find:250", listedMs: 0, playerMs: 215_000)
+        #expect(await storage.asked == 502)
+    }
 }

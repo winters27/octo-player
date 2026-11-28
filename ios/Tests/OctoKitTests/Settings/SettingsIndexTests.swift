@@ -141,6 +141,19 @@ private let longDashes: [Character] = ["\u{2014}", "\u{2013}"]
         #expect(settingsNormalized("What's  new") == "whats new")
     }
 
+    /// Red when the bug report's row is missing from search, or sits anywhere but right after Check now.
+    @Test func theBugReportRowIsFoundOnAboutUnderHelp() throws {
+        let entry = try #require(SettingsIndex.byId("bug_details"))
+        #expect(entry.title == "Details for a bug report")
+        #expect(entry.place == "About · Help")
+        for words in ["bug report", "diagnostics", "crash", "logs", "support"] {
+            #expect(titles(words).contains("Details for a bug report"), "\(words)")
+        }
+        #expect(SettingsIndex.searchable(updaterOn: false).contains(entry))
+        let ids = SettingsIndex.all.map(\.id)
+        #expect(ids.firstIndex(of: "bug_details") == ids.firstIndex(of: "check_now").map { $0 + 1 })
+    }
+
     @Test func theServerPagesRowsAreFound() {
         #expect(titles("password").contains("Change password"))
         #expect(searchSettings("version").contains(SettingsIndex.serverKind))

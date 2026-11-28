@@ -14,8 +14,10 @@ public actor FindLengths {
     private let store: @Sendable (String, Int64) async throws -> Int
     private let correct: @Sendable (String, Int64, Int64) async -> Int64?
 
-    /// Finds already stored with their length, so the same song opening again writes nothing.
-    private var stored: [String: Int64] = [:]
+    /// Finds already stored with their length, so the same song opening again writes nothing. The
+    /// last 500 stored are kept; an older one only writes its length once more the next time it
+    /// opens.
+    private var stored = CappedMap<String, Int64>(capacity: 500)
 
     public init(store: @escaping @Sendable (String, Int64) async throws -> Int,
                 correct: @escaping @Sendable (String, Int64, Int64) async -> Int64?) {
