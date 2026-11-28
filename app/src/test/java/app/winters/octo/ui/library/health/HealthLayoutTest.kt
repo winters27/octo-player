@@ -117,6 +117,15 @@ class HealthLayoutTest {
         ui.compose.onNodeWithText("More below").assertExists()
     }
 
+    // Red when the health sheet's pill gets a flat-colored veil again (the sheet is frosted glass, so it
+    // is a rectangle of the wrong color), or its words stop fading over the last 56 dp above it.
+    @Test
+    fun theHealthSheetsPillHasNoVeilAndItsWordsFadeAtLeast56dpAboveIt() {
+        assertEquals(null, HealthSheetPillVeil)
+        assertEquals(56.dp, sheetBottomFade(24.dp))
+        assertEquals(80.dp, sheetBottomFade(80.dp))
+    }
+
     // Red when the pill sits on the words with no sheet-colored veil behind it again: it then
     // rests 4 dp, not 6 dp, above the foot of the words, where the veil's fade ends.
     @Test

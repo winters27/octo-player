@@ -61,6 +61,7 @@ import app.winters.octo.design.FloatingGlaze
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.health.noLoneWord
 import app.winters.octo.ui.nav.BarBottomGap
 import app.winters.octo.ui.nav.BarHeight
 import kotlinx.coroutines.delay
@@ -211,7 +212,7 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
             // taller than the glass may be.
             val text: @Composable (Modifier) -> Unit = { place ->
                 Text(
-                    current.text,
+                    current.text.noLoneWord(),
                     style = words,
                     color = OctoColors.TextPrimary,
                     maxLines = if (current.wraps) Int.MAX_VALUE else 2,

@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
+import app.winters.octo.health.noLoneWord
 import app.winters.octo.health.CROSS_LIBRARY_LINE
 import app.winters.octo.health.UNSURE_AFTER
 import app.winters.octo.health.afterLine
@@ -78,7 +79,7 @@ class RunNoticeFitTest {
         ui.compose.setContent { PageLocals(feedback) { FeedbackHost(feedback) } }
         if (undo) feedback.show(text, action = "Undo", onAction = {}, wraps = wraps) else feedback.show(text, wraps = wraps)
         ui.compose.mainClock.advanceTimeBy(500)
-        val node = ui.compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        val node = ui.compose.onNodeWithText(text.noLoneWord(), useUnmergedTree = true).fetchSemanticsNode()
         val laid = mutableListOf<TextLayoutResult>()
         node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(laid)
         return laid.single()
@@ -131,7 +132,7 @@ class RunNoticeFitTest {
         val laid = laidOut(text, wraps = true, undo = true)
         assertTrue("${laid.lineCount} lines", laid.lineCount > 2)
         assertFalse(laid.hasVisualOverflow)
-        assertEquals(text, laid.layoutInput.text.text)
+        assertEquals(text.noLoneWord(), laid.layoutInput.text.text)
     }
 
     // Positive twin: every other notice keeps its two lines and its ellipsis.
@@ -162,7 +163,7 @@ class RunNoticeFitTest {
         ui.compose.setContent { PageLocals(feedback) { FeedbackHost(feedback) } }
         feedback.show(text, action = "Undo", onAction = {}, wraps = true)
         ui.compose.mainClock.advanceTimeBy(500)
-        val node = ui.compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        val node = ui.compose.onNodeWithText(text.noLoneWord(), useUnmergedTree = true).fetchSemanticsNode()
         val density = ui.compose.density.density
         val height = node.boundsInRoot.height / density
         assertTrue("the words' box is $height dp tall", height <= 320f)
@@ -193,7 +194,7 @@ class RunNoticeFitTest {
         }
         feedback.show(longRun, action = "Undo", onAction = {}, wraps = true)
         ui.compose.mainClock.advanceTimeBy(500)
-        val words = ui.compose.onNodeWithText(longRun, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val words = ui.compose.onNodeWithText(longRun.noLoneWord(), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val undo = ui.compose.onNodeWithText("Undo", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         return words to undo
     }

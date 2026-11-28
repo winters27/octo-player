@@ -54,7 +54,6 @@ import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoInk
 import app.winters.octo.design.OctoType
-import app.winters.octo.design.SheetFill
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.LOOK_UP_TAGS
 import app.winters.octo.health.copyName
@@ -310,9 +309,10 @@ internal fun SheetPage(title: String, buttons: @Composable () -> Unit, body: @Co
         val fade = noticeFade(with(density) { (if (words.lineHeight.isSpecified) words.lineHeight else words.fontSize * 1.4f).toDp() })
         // Where the words run past the sheet, a "More below" pill says so at their foot.
         Box(Modifier.weight(1f, fill = false)) {
-            Column(Modifier.softScrollEdges(reading, fade).verticalScroll(reading).padding(top = 4.dp), content = body)
-            // The sheet's own color fades in behind the pill, so it never sits on words mid line.
-            MoreBelow(reading, Modifier.align(Alignment.BottomCenter), veil = SheetFill, veilHeight = 56.dp, border = OctoInk.Quaternary, bottom = 6.dp)
+            Column(Modifier.softScrollEdges(reading, fade, bottomFade = sheetBottomFade(fade)).verticalScroll(reading).padding(top = 4.dp), content = body)
+            // The sheet is frosted glass, so the pill has no veil: the last 56 dp of words fade into the
+            // glass under it instead, and it never sits on words mid line.
+            MoreBelow(reading, Modifier.align(Alignment.BottomCenter), veil = HealthSheetPillVeil, border = OctoInk.Quaternary, bottom = 6.dp)
         }
         // The buttons wrap under one another where large text leaves no room side by side.
         FlowRow(
@@ -417,3 +417,11 @@ private fun ProgressLine(done: Int, total: Int) {
         Box(Modifier.fillMaxWidth(share).fillMaxHeight().background(OctoColors.Accent))
     }
 }
+
+// The health sheet is frosted glass, so its "More below" pill has no veil of a flat color behind
+// it (a rectangle of the wrong color with hard sides).
+internal val HealthSheetPillVeil: androidx.compose.ui.graphics.Color? = null
+
+// How far the foot of the sheet's words fades: a line and a half, and at least 56 dp, so the words
+// are gone by the time they reach the pill.
+internal fun sheetBottomFade(fade: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp = maxOf(fade, 56.dp)

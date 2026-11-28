@@ -2,6 +2,7 @@ package app.winters.octo.ui.family
 
 import app.winters.octo.ui.imports.GET_MY_MUSIC
 import app.winters.octo.ui.imports.IMPORT
+import app.winters.octo.ui.common.AnswerButtons
 import app.winters.octo.ui.common.PageHeader
 import app.winters.octo.data.PasswordChanges
 import app.winters.octo.server.passwordChangeWords
@@ -140,13 +141,15 @@ fun FamilyScreen(onBack: () -> Unit, onImport: () -> Unit = {}, owner: FamilyShe
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Reset $name's password?", style = OctoType.headline, color = OctoColors.TextPrimary)
                 Text("Their password stops working at once, on every app and device. You get a new sign-in link to give them, to choose another.", style = OctoType.bodySmall, color = OctoColors.TextSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlazeButton("Cancel", { resetting = null }, size = ButtonSize.Medium, modifier = Modifier.weight(1f))
-                    AccentButton(RESET_PASSWORD, onClick = {
-                        resetting = null
-                        model.resetPassword(member)
-                    }, size = ButtonSize.Medium, fill = OctoColors.Accent, modifier = Modifier.weight(1f))
-                }
+                AnswerButtons(
+                    first = { GlazeButton("Cancel", { resetting = null }, size = ButtonSize.Medium, modifier = it) },
+                    second = {
+                        AccentButton(RESET_PASSWORD, onClick = {
+                            resetting = null
+                            model.resetPassword(member)
+                        }, size = ButtonSize.Medium, fill = OctoColors.Accent, modifier = it)
+                    },
+                )
             }
         }
     }

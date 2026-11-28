@@ -65,6 +65,7 @@ import app.winters.octo.health.countLabel
 import app.winters.octo.health.countText
 import app.winters.octo.health.fillsFromAlbum
 import app.winters.octo.health.fixAllLabel
+import app.winters.octo.health.noLoneWord
 import app.winters.octo.health.overview
 import app.winters.octo.health.refusalFor
 import app.winters.octo.health.title
@@ -282,11 +283,4 @@ private fun songRows(app: AppState, health: HealthModel, report: HealthReport<So
             }, OctoIcons.Folder)
         }
     }
-}
-
-// A paragraph for display: its last two words joined by a no-break space, so the last line
-// never holds one word alone. The words themselves, and the table's, are never changed.
-internal fun String.noLoneWord(): String {
-    val at = trimEnd().lastIndexOf(' ')
-    return if (at <= 0 || at == length - 1) this else substring(0, at) + ' ' + substring(at + 1)
 }

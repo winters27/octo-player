@@ -100,6 +100,7 @@ import app.winters.octo.subsonic.FIND_SEARCHING
 import app.winters.octo.subsonic.FindSourceState
 import app.winters.octo.subsonic.FoundCandidate
 import app.winters.octo.subsonic.FoundSongs
+import app.winters.octo.ui.common.AnswerButtons
 import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.MoreBelow
 import app.winters.octo.ui.common.QuietButton
@@ -179,10 +180,10 @@ private fun ReplaceAnywaySheet(model: ServerDownloads, fallbackTitle: String?) {
                     }
                     MoreBelow(scroll, Modifier.align(Alignment.BottomCenter), veil = SheetFill, border = Thread)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlazeButton(KEEP_MINE, { model.keepMine(asked) }, size = ButtonSize.Medium, modifier = Modifier.weight(1f))
-                    AccentButton(REPLACE_ANYWAY, onClick = model::replaceAnyway, size = ButtonSize.Medium, fill = OctoColors.Accent, modifier = Modifier.weight(1f))
-                }
+                AnswerButtons(
+                    first = { GlazeButton(KEEP_MINE, { model.keepMine(asked) }, size = ButtonSize.Medium, modifier = it) },
+                    second = { AccentButton(REPLACE_ANYWAY, onClick = model::replaceAnyway, size = ButtonSize.Medium, fill = OctoColors.Accent, modifier = it) },
+                )
             }
         }
     }

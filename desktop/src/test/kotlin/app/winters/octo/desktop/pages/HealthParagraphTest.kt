@@ -22,6 +22,7 @@ import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.fixMeaning
 import app.winters.octo.health.handLine
 import app.winters.octo.health.meaning
+import app.winters.octo.health.noLoneWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

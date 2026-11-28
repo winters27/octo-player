@@ -303,4 +303,13 @@ class HealthFixesTest {
         assertTrue(ran)
         assertEquals("Putting back…", PUTTING_BACK)
     }
+
+    // Red when the display helper goes: "Undid the changes to 4 / songs." strands one word on a line.
+    @Test
+    fun aNoticesLastTwoWordsAreJoinedForDisplayOnly() {
+        assertEquals("Undid the changes to 4 songs.", "Undid the changes to 4 songs.".noLoneWord())
+        assertEquals("Done", "Done".noLoneWord())
+        assertEquals("a b", "a b".noLoneWord())
+        assertEquals("", "".noLoneWord())
+    }
 }

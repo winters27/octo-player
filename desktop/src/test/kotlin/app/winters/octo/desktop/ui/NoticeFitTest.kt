@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
@@ -84,11 +85,12 @@ class NoticeFitTest {
     // does not mark the cut line itself).
     private fun shownInOldNotice(laid: TextLayoutResult): String {
         val input = laid.layoutInput
+        val plain = input.text.text.replace(' ', ' ')
         val old = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection).measure(
-            input.text, input.style, TextOverflow.Ellipsis, softWrap = true, maxLines = 2, constraints = input.constraints,
+            AnnotatedString(plain), input.style, TextOverflow.Ellipsis, softWrap = true, maxLines = 2, constraints = input.constraints,
         )
         val last = old.lineCount - 1
-        val shown = input.text.text.substring(0, old.getLineEnd(last, visibleEnd = true))
+        val shown = plain.substring(0, old.getLineEnd(last, visibleEnd = true))
         return if (old.hasVisualOverflow) "$shown…" else shown
     }
 
@@ -107,7 +109,7 @@ class NoticeFitTest {
     }
 
     private fun find(node: SemanticsNode, text: String): SemanticsNode? {
-        if (node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true) return node
+        if (node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.replace(' ', ' ') == text } == true) return node
         return node.children.firstNotNullOfOrNull { find(it, text) }
     }
 
@@ -207,7 +209,7 @@ class NoticeFitTest {
         val laid = laidOut(text, undo = true)
         assertTrue("${laid.lineCount} lines", laid.lineCount > 2)
         assertFalse(laid.hasVisualOverflow)
-        assertEquals(text, laid.layoutInput.text.text)
+        assertEquals(text, laid.layoutInput.text.text.replace(' ', ' '))
     }
 
     // Red when Undo, Details and the cross are centered on the whole block of words again: over

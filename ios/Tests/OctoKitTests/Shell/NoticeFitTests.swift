@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import OctoKit
 
@@ -72,5 +73,16 @@ import Testing
     @Test func aSongRowsTitleTakesTwoLinesOnlyAtTheAccessibilitySizes() {
         #expect(songRowTextLines(accessibilitySize: true) == 2)
         #expect(songRowTextLines(accessibilitySize: false) == 1)
+    }
+
+    /// Fails without the change: "Undid the changes to 4 / songs." stranded one word on a line. The
+    /// last two words are joined at display time; one word, or none, is left alone.
+    @Test func aNoticesLastTwoWordsAreJoinedForDisplay() {
+        #expect("Undid the changes to 4 songs.".withoutLoneWord == "Undid the changes to 4\u{00A0}songs.")
+        #expect("then let the server rescan.".withoutLoneWord == "then let the server\u{00A0}rescan.")
+        #expect("Done".withoutLoneWord == "Done")
+        #expect("".withoutLoneWord == "")
+        #expect("a b".withoutLoneWord == "a\u{00A0}b")
+        #expect("Undid the changes".withoutLoneWord.replacingOccurrences(of: "\u{00A0}", with: " ") == "Undid the changes")
     }
 }

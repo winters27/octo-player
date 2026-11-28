@@ -54,7 +54,7 @@ internal fun fadeShare(distance: Float, fade: Float): Float = if (fade <= 0f) 0f
 // bottom melts away over `fade` instead of ending in a hard line. Each end
 // fades only while there is more of the block that way. Goes before the
 // scroll modifier, so the fade stays on the viewport.
-fun Modifier.softScrollEdges(scroll: ScrollState, fade: Dp = 16.dp): Modifier = this
+fun Modifier.softScrollEdges(scroll: ScrollState, fade: Dp = 16.dp, bottomFade: Dp = fade): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
@@ -67,12 +67,13 @@ fun Modifier.softScrollEdges(scroll: ScrollState, fade: Dp = 16.dp): Modifier = 
                 blendMode = BlendMode.DstIn,
             )
         }
-        val below = fadeShare((scroll.maxValue - scroll.value).toFloat(), length)
+        val lengthBelow = minOf(bottomFade.toPx(), size.height / 2f)
+        val below = fadeShare((scroll.maxValue - scroll.value).toFloat(), lengthBelow)
         if (below > 0f) {
             drawRect(
-                Brush.verticalGradient(0f to Shown, 1f to Shown.copy(alpha = 1f - below), startY = size.height - length, endY = size.height),
-                topLeft = Offset(0f, size.height - length),
-                size = Size(size.width, length),
+                Brush.verticalGradient(0f to Shown, 1f to Shown.copy(alpha = 1f - below), startY = size.height - lengthBelow, endY = size.height),
+                topLeft = Offset(0f, size.height - lengthBelow),
+                size = Size(size.width, lengthBelow),
                 blendMode = BlendMode.DstIn,
             )
         }
@@ -80,7 +81,8 @@ fun Modifier.softScrollEdges(scroll: ScrollState, fade: Dp = 16.dp): Modifier = 
 
 // A "More below" pill at a scrolling block's foot while more of it is below; a tap
 // scrolls to its end (or runs `onTap`). Gone once the end shows. `veil` and `veilHeight`:
-// a fade of the sheet's own color behind the pill; `border`: a hairline around it;
+// a fade of the sheet's own color behind the pill, only for a sheet whose fill is `SheetFill` (a
+// frosted sheet takes none: its words fade out above the pill instead); `border`: a hairline around it;
 // `bottom`: its distance from the foot; `pill`: what else the pill carries (a test tag).
 @Composable
 fun MoreBelow(

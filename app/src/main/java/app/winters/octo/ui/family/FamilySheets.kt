@@ -10,6 +10,8 @@ import app.winters.octo.design.GlassInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.server.passwordDraftProblem
 import app.winters.octo.connection.SignInWords
+import app.winters.octo.ui.common.AnswerButtons
+import app.winters.octo.ui.common.answersStack
 import app.winters.octo.ui.common.MoreBelow
 import app.winters.octo.ui.common.rememberStillDrawn
 import kotlinx.coroutines.CoroutineStart
@@ -82,6 +84,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -361,14 +364,12 @@ fun ColumnScope.AskingContent(asking: FamilySignInPending, sending: Boolean, all
         Announce(askingTitle(asking))
     }
     Hairline()
-    Row(
+    AnswerButtons(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        GlazeButton(DENY, deny, size = ButtonSize.Medium, enabled = !sending, modifier = Modifier.weight(1f))
-        AccentButton(ALLOW, onClick = allow, size = ButtonSize.Medium, fill = OctoColors.Accent, loading = sending, modifier = Modifier.weight(1f))
-    }
+        first = { GlazeButton(DENY, deny, size = ButtonSize.Medium, enabled = !sending, modifier = it) },
+        second = { AccentButton(ALLOW, onClick = allow, size = ButtonSize.Medium, fill = OctoColors.Accent, loading = sending, modifier = it) },
+    )
 }
 
 // Changing a family member's password: the current one, the new one twice
@@ -414,14 +415,12 @@ fun ColumnScope.PasswordSheetContent(
     }
     Hairline()
     // The main answer first and Cancel second, as every question in the app sets them.
-    Row(
+    AnswerButtons(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        AccentButton(CHANGE_PASSWORD, onClick = ::go, size = ButtonSize.Medium, fill = OctoColors.Accent, loading = busy, modifier = Modifier.weight(1f))
-        GlazeButton("Cancel", leave, size = ButtonSize.Medium, enabled = !busy, modifier = Modifier.weight(1f))
-    }
+        first = { AccentButton(CHANGE_PASSWORD, onClick = ::go, size = ButtonSize.Medium, fill = OctoColors.Accent, loading = busy, modifier = it) },
+        second = { GlazeButton("Cancel", leave, size = ButtonSize.Medium, enabled = !busy, modifier = it) },
+    )
 }
 
 // A password field with its name over it, so a typed field keeps its name.
@@ -585,20 +584,22 @@ private fun ColumnScope.ScrollArea(target: BringIntoViewRequester, content: @Com
 }
 
 @Composable
-private fun Header(name: String, title: String, subtitle: String, subtitleColor: Color, clock: Boolean, close: () -> Unit, avatar: Boolean = true) {
+internal fun Header(name: String, title: String, subtitle: String, subtitleColor: Color, clock: Boolean, close: () -> Unit, avatar: Boolean = true) {
+    // At large text the avatar goes, the row aligns to the top so Close sits on the title's first line, and the clock sits on the subtitle's first line at the size of its words.
+    val large = answersStack(LocalDensity.current.fontScale)
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-        if (avatar) Box(Modifier.size(40.dp).background(OctoColors.AccentSelected, CircleShape).border(1.dp, OctoInk.Quaternary, CircleShape), contentAlignment = Alignment.Center) {
+        if (avatar && !large) Box(Modifier.size(40.dp).background(OctoColors.AccentSelected, CircleShape).border(1.dp, OctoInk.Quaternary, CircleShape), contentAlignment = Alignment.Center) {
             Text(initial, style = OctoType.body.copy(fontWeight = FontWeight.Bold), color = OctoColors.TextPrimary)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, style = OctoType.headline.copy(fontSize = 22.sp), color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (clock) Icon(painterResource(OctoIcons.Timer), contentDescription = null, tint = subtitleColor, modifier = Modifier.size(13.dp))
+            Row(verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (clock) Icon(painterResource(OctoIcons.Timer), contentDescription = null, tint = subtitleColor, modifier = Modifier.size(if (large) with(LocalDensity.current) { OctoType.caption.fontSize.toDp() } else 13.dp))
                 Text(subtitle, style = OctoType.caption, color = subtitleColor)
             }
         }

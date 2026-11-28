@@ -120,7 +120,7 @@ private struct ToastPill: View {
     }
 
     private var text: some View {
-        Text(toast.text)
+        Text(toast.text.withoutLoneWord)
             .font(.octo(14, .medium, .subheadline))
             .foregroundStyle(OctoColor.textPrimary)
             .lineLimit(toast.long ? nil : 2)

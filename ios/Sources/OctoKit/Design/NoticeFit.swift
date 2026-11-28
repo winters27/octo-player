@@ -63,3 +63,16 @@ public func fixAllLabelFor(_ check: HealthCheck, count: Int, accessibilitySize: 
 public func songRowTextLines(accessibilitySize: Bool) -> Int {
     accessibilitySize ? 2 : 1
 }
+
+extension String {
+    /// The text for display: its last two words joined by a no-break space, so its last line never
+    /// holds one word alone. Only what is drawn changes; the words themselves never do.
+    public var withoutLoneWord: String {
+        let trimmed = self.reversed().drop(while: { $0 == " " })
+        guard let space = trimmed.firstIndex(of: " ") else { return self }
+        let head = String(trimmed[trimmed.index(after: space)...].reversed())
+        let tail = String(trimmed[..<space].reversed())
+        guard !head.isEmpty, !tail.isEmpty else { return self }
+        return head + "\u{00A0}" + tail
+    }
+}

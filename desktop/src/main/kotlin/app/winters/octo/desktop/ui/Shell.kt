@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.lerp
 import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.OctoEasing
 import app.winters.octo.design.SettingsSize
+import app.winters.octo.health.noLoneWord
 import app.winters.octo.desktop.nav.SettingsKey
 import app.winters.octo.desktop.pages.SettingsList
 import app.winters.octo.desktop.pages.capsMiddle
@@ -738,7 +739,7 @@ internal fun Notice(
             // is as wide as the notice, with the details open or not, so they stay at its end.
             val caps = capsMiddle(OctoType.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.M)) {
-                Txt(text, OctoType.bodySmall, OctoColors.TextPrimary, Modifier.weight(1f).alignBy(FirstBaseline), maxLines = Int.MAX_VALUE)
+                Txt(text.noLoneWord(), OctoType.bodySmall, OctoColors.TextPrimary, Modifier.weight(1f).alignBy(FirstBaseline), maxLines = Int.MAX_VALUE)
                 Row(
                     Modifier.alignBy { it.measuredHeight / 2 + caps },
                     verticalAlignment = Alignment.CenterVertically,

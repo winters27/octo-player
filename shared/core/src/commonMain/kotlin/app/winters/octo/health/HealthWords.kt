@@ -407,3 +407,10 @@ fun joinRuleLine(rule: AlbumRule?): String? = when (rule) {
             "put the album's songs in one folder."
     else -> null
 }
+
+// A paragraph for display: its last two words joined by a no-break space, so its last line never
+// holds one word alone. Only what is drawn changes; the words themselves, and the table's, never do.
+fun String.noLoneWord(): String {
+    val at = trimEnd().lastIndexOf(' ')
+    return if (at <= 0 || at == length - 1) this else substring(0, at) + ' ' + substring(at + 1)
+}
