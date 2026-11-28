@@ -112,4 +112,20 @@ class FindLengthsTest {
         assertEquals(215_000L, storage.rows["find:a"])
         assertEquals(215_000L, real.lengthMs("t-42", 200_000))
     }
+
+    // Only the finds stored most recently are remembered: an older one that
+    // plays wrong again is stored again, which writes the same length.
+    @Test
+    fun onlyTheFindsStoredMostRecentlyAreRemembered() = runBlocking {
+        val storage = Lengths(*Array(501) { "find:f$it" to 0L })
+        val lengths = FindLengths(storage::store, RealLengths())
+        repeat(501) { lengths.learn("find:f$it", listedMs = 0, playerMs = 215_000) }
+        assertEquals(501, storage.asked)
+        // The newest is remembered and stores nothing again.
+        lengths.learn("find:f500", listedMs = 0, playerMs = 215_000)
+        assertEquals(501, storage.asked)
+        // The oldest went, so it stores again.
+        lengths.learn("find:f0", listedMs = 0, playerMs = 215_000)
+        assertEquals(502, storage.asked)
+    }
 }

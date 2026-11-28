@@ -12,6 +12,11 @@ import javax.inject.Singleton
 // its listing wrong, else the listed one. Zero when neither is known.
 fun shownLengthMs(listedMs: Long, learnedMs: Long?): Long = learnedMs ?: listedMs.coerceAtLeast(0)
 
+// How many finds FindLengths remembers storing: past that, the one used
+// longest ago is stored again the next time it plays wrong, which writes
+// the same length again.
+internal const val FIND_LENGTHS_KEPT = 500
+
 // Lengths learned by playing songs. Half the finds come with no length,
 // and a find's listed length can be another copy's; the phone's player
 // knows the length of the sound once the song opens. A listing more than
@@ -32,15 +37,16 @@ class FindLengths internal constructor(
     val learned: StateFlow<Map<String, Long>> = real.corrected
 
     // Finds already stored with their length, so the same song opening
-    // again writes nothing: only once a row took it.
-    private val stored = HashMap<String, Long>()
+    // again writes nothing: only once a row took it. The FIND_LENGTHS_KEPT
+    // used most recently.
+    private val stored = RecentRows<Long>(FIND_LENGTHS_KEPT)
 
     // Takes the player's length of a song listed at `listedMs`.
     suspend fun learn(trackId: String, listedMs: Long, playerMs: Long) {
         val ms = real.learn(trackId, listedMs, playerMs) ?: return
         if (!isFind(trackId)) return
-        synchronized(stored) { if (stored[trackId] == ms) return }
+        if (stored[trackId] == ms) return
         kept(trackId)
-        if (store(trackId, ms) == 1) synchronized(stored) { stored[trackId] = ms }
+        if (store(trackId, ms) == 1) stored[trackId] = ms
     }
 }

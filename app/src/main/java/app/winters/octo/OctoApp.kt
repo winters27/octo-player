@@ -49,8 +49,9 @@ private const val COVER_REQUESTS_PER_HOST = 16
 
 // The most the cover memory cache may hold, in bytes. Coil's own default is
 // a quarter of the heap; a 200,000-song library already peaks near 154 MB
-// of a 256 MB heap, and the playlist covers keep 24 MB of their own, so the
-// covers here keep to an eighth of the heap and never more than this. A
+// of a 256 MB heap, and the playlist covers keep their own: up to 24 MB of
+// drawn covers plus up to 16 MB of stand-ins, mostly the same pictures. So
+// the covers here keep to an eighth of the heap and never more than this. A
 // cover that falls out loads again from the disk cache.
 private const val COVER_MEMORY_MAX_BYTES = 32L * 1024 * 1024
 

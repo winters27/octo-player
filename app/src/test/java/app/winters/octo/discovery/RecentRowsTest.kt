@@ -28,4 +28,15 @@ class RecentRowsTest {
         rows.remove("find:${ADOPTED_SEEN_KEPT * 3 - 1}")
         assertEquals(ADOPTED_SEEN_KEPT - 1, rows.size)
     }
+
+    @Test
+    fun removeAllTakesOnlyTheRowsThatMatch() {
+        val rows = RecentRows<String>(kept = 10)
+        rows["me@a|ar1"] = "x"
+        rows["me@b|ar1"] = "y"
+        rows["me@a|ar12"] = "z"
+        rows.removeAll { it.endsWith("|ar1") }
+        assertEquals(1, rows.size)
+        assertEquals("z", rows["me@a|ar12"])
+    }
 }

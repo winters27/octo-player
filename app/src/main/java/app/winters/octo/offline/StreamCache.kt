@@ -18,7 +18,6 @@ import app.winters.octo.playback.StreamShape
 import app.winters.octo.playback.StreamShapes
 import app.winters.octo.playback.songKey
 import app.winters.octo.playback.songOfCacheKey
-import java.util.concurrent.ConcurrentHashMap
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,21 +44,18 @@ class StreamCache @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val evictor = ResizableEvictor()
 
-    // Each song's write generation (see FencedSink), by song.
-    private val generations = ConcurrentHashMap<String, Long>()
+    // The write generation and open writers of each song being written
+    // (see FencedSink); a song with no writer open keeps nothing.
+    private val writers = SongWriters()
 
-    private val songFence = object : SongFence {
-        override fun generation(song: String): Long = generations[song] ?: 0L
-
-        override fun dropAgain(song: String) = dropCopies(song)
-    }
+    private val songFence = writers.asFence(::dropCopies)
 
     // The writers saved copies are filled through, each for its song's
     // generation.
     fun fencedSinks(): DataSink.Factory = DataSink.Factory { FencedSink(CacheDataSink.Factory().setCache(cache).createDataSink(), songFence) }
 
     override fun fence(song: String) {
-        generations.merge(song, 1L, Long::plus)
+        writers.fence(song)
     }
 
     // Lets every saved copy of the song go, whatever type, request or size
@@ -89,6 +85,13 @@ class StreamCache @Inject constructor(
 
     // Whether any of the song is saved, under any of its names.
     fun hasSong(song: String): Boolean = _enabled.value && cache.keys.any { songOfCacheKey(it) == song && cache.getCachedSpans(it).isNotEmpty() }
+
+    // How many songs have any of themselves saved, under any of their
+    // names. Reads the store's index: call it off the main thread.
+    fun savedSongs(): Int {
+        if (!_enabled.value) return 0
+        return cache.keys.filter { cache.getCachedSpans(it).isNotEmpty() }.mapTo(HashSet(), ::songOfCacheKey).count { it.isNotEmpty() }
+    }
 
     // Nothing is saved while songs are not kept (turning them off cleared
     // the store), so there is nothing to let go then.

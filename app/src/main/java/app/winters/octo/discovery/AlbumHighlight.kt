@@ -7,7 +7,7 @@ import app.winters.octo.data.SessionState
 import app.winters.octo.subsonic.Song
 import app.winters.octo.ui.paging.Keyed
 import app.winters.octo.ui.paging.RowKey
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -68,20 +68,24 @@ suspend fun highlightWalk(ranked: List<RankedSong>, page: suspend (after: RowKey
 }
 
 // The artist's top songs from the signed-in server, for marking an album's
-// main song. Kept for as long as the app runs, per server, user and artist;
-// nothing without a server or when it cannot be reached (asked again then).
+// main song. The answers for the last PAGE_ANSWERS_KEPT artists are kept,
+// per server, user and artist; nothing without a server or when it cannot
+// be reached (asked again then).
 @Singleton
 class TopSongsSource @Inject constructor(private val sessions: SessionRepository) {
-    private val cache = ConcurrentHashMap<String, List<RankedSong>>()
+    private val cache = PageAnswers<List<RankedSong>>(PAGE_ANSWERS_KEPT, kept)
 
     suspend fun forArtist(name: String): List<RankedSong> {
         if (name.isBlank()) return emptyList()
         val client = (sessions.state.value as? SessionState.SignedIn)?.session?.client ?: return emptyList()
         val key = "${client.username}@${client.baseUrl}|${SongIdentity.key(name)}"
-        cache[key]?.let { return it }
-        val songs = runCatching { client.topSongs(name, RANKED) }.getOrNull() ?: return emptyList()
-        return songs.map(::ranked).also { cache[key] = it }
+        return cache.answer(key) { runCatching { client.topSongs(name, RANKED) }.getOrNull()?.map(::ranked) } ?: emptyList()
     }
 
     private fun ranked(song: Song) = RankedSong(song.id, song.title, (song.displayArtist ?: song.artist).orEmpty())
+
+    companion object {
+        // How many artists' top songs are kept now, for the memory log.
+        val kept = AtomicInteger()
+    }
 }

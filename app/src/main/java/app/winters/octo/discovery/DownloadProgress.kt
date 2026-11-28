@@ -251,6 +251,7 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
     private suspend fun poll(canArrive: Boolean): Poll {
         val waiting = host.waiting()
         if (waiting.isEmpty()) {
+            synchronized(lock) { prune(emptySet(), listed = null) }
             _live.value = emptyMap()
             return Poll.Idle
         }
@@ -298,10 +299,27 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
                     else -> pending = true
                 }
             }
+            prune(waiting.mapTo(HashSet()) { it.id }, list.toHashSet())
         }
         _live.value = next
         _listedSince.value = askedAt
         return if (pending || due.isNotEmpty()) Poll.Asked(due) else Poll.Idle
+    }
+
+    // Keeps only what a later poll or retry can still read: the progress,
+    // tries and unseen times of finds still waiting; the last entry seen of
+    // those, and of failures the server still lists (a retry passes those
+    // over); and the failures passed over that the server still lists.
+    // `listed` is null when the server was not asked. Called holding `lock`.
+    private fun prune(waitingIds: Set<String>, listed: Set<Acquisition>?) {
+        highest.keys.retainAll(waitingIds)
+        tries.keys.retainAll(waitingIds)
+        triedAt.keys.retainAll(waitingIds)
+        unseenSince.keys.retainAll(waitingIds)
+        lastSeen.entries.removeAll { (id, entry) ->
+            id !in waitingIds && !(entry.stage == AcquisitionStage.Failed && (listed == null || entry in listed))
+        }
+        if (listed != null) passedOver.values.removeAll { it !in listed }
     }
 
     // Progress never goes back: a lower or unknown figure keeps the highest

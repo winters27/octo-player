@@ -409,4 +409,89 @@ class DownloadProgressTest {
         assertEquals(DownloadPhase.None, phaseFor(host.row("find:a"), watch.live.value["find:a"], NOW, watch.listedSince.value))
         run.cancel()
     }
+
+    // How many entries one of the watch's own maps holds, read by its name.
+    private fun ProgressWatch.held(field: String): Int {
+        val map = ProgressWatch::class.java.getDeclaredField(field)
+        map.isAccessible = true
+        return (map.get(this) as Map<*, *>).size
+    }
+
+    // Finds that waited one poll and then went (brought into the library)
+    // leave nothing behind at the next poll; the find still waiting keeps
+    // only its own entry.
+    @Test
+    fun findsNoLongerWaitingLeaveNothingBehind() = runTest {
+        // 100 downloading, 100 finished on the server, 100 it does not list.
+        val finds = (0 until 300).map { find("s$it", "Song $it", artist = if (it >= 200) "Nobody" else "Kavinsky") }
+        val host = FakeHost(*finds.toTypedArray(), find("keep", "Nightcall"))
+        host.answer = {
+            (0 until 100).map { entry("s$it", "downloading", 0.5f, title = "Song $it") } +
+                (100 until 200).map { entry("s$it", "done", title = "Song $it") } +
+                entry("keep", "queued")
+        }
+        // All 300 are brought in by the copy of the library after the first poll.
+        host.onSync = { (0 until 300).forEach { host.adoptNow("find:s$it", "t$it") } }
+        val watch = watchOf(host)
+        val run = backgroundScope.async { watch.run() }
+        runCurrent()
+        advanceTimeBy(POLL_MS)
+        runCurrent()
+        assertEquals(0, watch.held("highest"))
+        assertEquals(0, watch.held("tries"))
+        assertEquals(0, watch.held("triedAt"))
+        assertEquals(0, watch.held("unseenSince"))
+        assertEquals(0, watch.held("passedOver"))
+        assertEquals(1, watch.held("lastSeen"))
+        run.cancel()
+    }
+
+    // A failure the server still lists stays passed over after a retry,
+    // poll after poll, while another find keeps the watch running.
+    @Test
+    fun aRetriedFailureStaysPassedOverAcrossPolls() = runTest {
+        val host = FakeHost(find("a", "Nightcall"), find("b", "Roadgame"))
+        val old = entry("a", "failed", error = "No source had this song", startedAt = "2026-09-26T17:00:00Z")
+        host.answer = { listOf(old, entry("b", "downloading", 0.3f, title = "Roadgame")) }
+        val watch = watchOf(host)
+        val run = backgroundScope.async { watch.run() }
+        runCurrent()
+        assertEquals(DownloadPhase.Failed("No source had this song"), watch.live.value["find:a"])
+        // A second poll prunes; the failure is still listed, so it is still known.
+        advanceTimeBy(POLL_MS)
+        runCurrent()
+        watch.retry("find:a")
+        runCurrent()
+        assertNull(watch.live.value["find:a"])
+        advanceTimeBy(POLL_MS)
+        runCurrent()
+        assertNull(watch.live.value["find:a"])
+        assertEquals(1, watch.held("passedOver"))
+        run.cancel()
+    }
+
+    // A failure the server no longer lists is not kept, for a find given up
+    // as for one passed over.
+    @Test
+    fun aFailureTheServerNoLongerListsIsNotKept() = runTest {
+        val host = FakeHost(find("a", "Nightcall"), find("b", "Roadgame"))
+        val old = entry("a", "failed", error = "No source had this song", startedAt = "2026-09-26T17:00:00Z")
+        var list = listOf(old, entry("b", "downloading", 0.3f, title = "Roadgame"))
+        host.answer = { list }
+        val watch = watchOf(host)
+        val run = backgroundScope.async { watch.run() }
+        runCurrent()
+        watch.retry("find:a")
+        runCurrent()
+        assertEquals(1, watch.held("passedOver"))
+        // The server forgot the failure, and the find was given up.
+        list = listOf(entry("b", "downloading", 0.4f, title = "Roadgame"))
+        host.finds.removeAll { it.id == "find:a" }
+        advanceTimeBy(POLL_MS)
+        runCurrent()
+        assertEquals(0, watch.held("passedOver"))
+        // Only the find still waiting has an entry.
+        assertEquals(1, watch.held("lastSeen"))
+        run.cancel()
+    }
 }

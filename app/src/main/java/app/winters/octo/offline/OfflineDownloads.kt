@@ -81,6 +81,53 @@ private const val RULES_SETTLE_MS = 1_500L
 private const val TRIES = 3
 private const val RETRY_AFTER_MS = 5_000L
 
+// How many times each download has broken off, kept only while it may still
+// be tried again by itself: a download finished, failed for good or waiting
+// for a connection keeps no count.
+internal class DownloadTries(private val limit: Int = TRIES) {
+    private val counts = ConcurrentHashMap<String, Int>()
+
+    // What follows a try that broke off.
+    enum class Next {
+        // No connection: it waits for one, however long that takes.
+        WaitForConnection,
+
+        // A sign-in page answered in place of the song: nothing is kept, a
+        // saved copy that is one goes, and the download waits to be tried
+        // again by hand.
+        SignInPage,
+
+        // The server said no, or it broke off too often: failed.
+        Failed,
+
+        // Tried again in a moment.
+        TryAgain,
+    }
+
+    // Counts a try of `key` that broke off and answers what follows. Asked
+    // in this order: no connection, a sign-in page, the server saying no
+    // (asking again will not change that) or the last try.
+    fun brokeOff(key: String, offline: Boolean, signInPage: Boolean, refused: Boolean): Next {
+        val tried = counts.merge(key, 1, Int::plus) ?: 1
+        val next = when {
+            offline -> Next.WaitForConnection
+            signInPage -> Next.SignInPage
+            refused || tried >= limit -> Next.Failed
+            else -> Next.TryAgain
+        }
+        if (next != Next.TryAgain) counts.remove(key)
+        return next
+    }
+
+    // Starts the download's count afresh: done, failed or asked again by hand.
+    fun forget(key: String) {
+        counts.remove(key)
+    }
+
+    // How many downloads have a count kept.
+    val kept: Int get() = counts.size
+}
+
 // How long the file of a download removed by hand is set aside, so the
 // removal can be taken back. A little longer than the undo line stays up.
 private const val UNDO_KEEP_MS = 10_000L
@@ -129,7 +176,7 @@ class OfflineDownloads @Inject constructor(
 
     // The download running now, so removing it can stop it.
     @Volatile private var running: Pair<String, Job>? = null
-    private val tries = ConcurrentHashMap<String, Int>()
+    private val tries = DownloadTries()
 
     // The "Download on Wi-Fi only" setting as it is now.
     @Volatile private var wifiOnly = OfflinePrefs().wifiOnly
@@ -293,7 +340,7 @@ class OfflineDownloads @Inject constructor(
     fun retry(trackId: String) {
         scope.launch {
             dao.forTrack(trackId).filter { it.state == DownloadStatus.Failed }.forEach {
-                tries.remove(key(it))
+                tries.forget(key(it))
                 book.setState(it.sourceId, it.serverId, DownloadStatus.Queued)
             }
             poke()
@@ -448,6 +495,7 @@ class OfflineDownloads @Inject constructor(
         val key = key(row)
         val copy = dao.serverCopy(row.sourceId, row.serverId)
         if (copy == null) {
+            tries.forget(key)
             book.setState(row.sourceId, row.serverId, DownloadStatus.Failed)
             return
         }
@@ -475,7 +523,7 @@ class OfflineDownloads @Inject constructor(
             book.finish(row.sourceId, row.serverId, target.absolutePath, target.length(), arrival.label, copy.sizeBytes?.takeIf { it > 0 })
             // A song downloaded again under a new name lets its old file go.
             if (row.path.isNotEmpty() && row.path != target.absolutePath) File(row.path).delete()
-            tries.remove(key)
+            tries.forget(key)
             loops.poke()
         } catch (e: CancellationException) {
             part.delete()
@@ -483,25 +531,16 @@ class OfflineDownloads @Inject constructor(
         } catch (e: IOException) {
             part.delete()
             Log.w("Octo", "download failed: ${e.javaClass.simpleName}")
-            val tried = (tries[key] ?: 0) + 1
-            tries[key] = tried
-            when {
-                // No connection: it waits for one, however long that takes.
-                e is StreamUnavailable || !streams.online() -> {
-                    tries.remove(key)
-                    book.setState(row.sourceId, row.serverId, DownloadStatus.Queued)
-                }
-                // A sign-in page answered in place of the song: nothing is
-                // kept, a saved copy that is one goes, and the download
-                // waits to be tried again by hand.
-                signInPageIn(e) -> {
+            val offline = e is StreamUnavailable || !streams.online()
+            val refused = e is HttpDataSource.InvalidResponseCodeException
+            when (tries.brokeOff(key, offline, signInPage = !offline && signInPageIn(e), refused = refused)) {
+                DownloadTries.Next.WaitForConnection -> book.setState(row.sourceId, row.serverId, DownloadStatus.Queued)
+                DownloadTries.Next.SignInPage -> {
                     streams.dropStoredHtml(streamUri(ref))
                     book.setState(row.sourceId, row.serverId, DownloadStatus.Failed)
                 }
-                // The server said no; asking again will not change that.
-                e is HttpDataSource.InvalidResponseCodeException || tried >= TRIES ->
-                    book.setState(row.sourceId, row.serverId, DownloadStatus.Failed)
-                else -> {
+                DownloadTries.Next.Failed -> book.setState(row.sourceId, row.serverId, DownloadStatus.Failed)
+                DownloadTries.Next.TryAgain -> {
                     book.setState(row.sourceId, row.serverId, DownloadStatus.Queued)
                     delay(RETRY_AFTER_MS)
                 }

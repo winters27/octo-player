@@ -38,6 +38,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -82,13 +83,26 @@ class PlaylistArt @Inject constructor(
     fun known(key: String): ImageBitmap? = pictures.get(key)
 
     // The last picture drawn or read for a list with these words, at any
-    // size and colours: what a bigger cover of the same list (its page's)
-    // shows until its own is drawn, so it opens on the art its thumbnail has.
-    private val latest = LruCache<String, ImageBitmap>(64)
+    // size and colors: what a bigger cover of the same list (its page's)
+    // shows until its own is drawn, so it opens on the art its thumbnail
+    // has. Kept by size, StandInKb at most.
+    private val latest = StandIns<ImageBitmap>(StandInKb) { it.width * it.height * 4 / 1024 }
 
-    fun standIn(id: String, name: String, line: String?): ImageBitmap? = latest.get(standInKey(id, name, line))
+    fun standIn(id: String, name: String, line: String?): ImageBitmap? = latest[standInKey(id, name, line)]
 
     private fun standInKey(id: String, name: String, line: String?) = "$id\n$name\n${line.orEmpty()}"
+
+    // Keeps a drawn or read picture, and notes what the pictures hold.
+    private fun keep(key: String, picture: ImageBitmap) {
+        pictures.put(key, picture)
+        pictureKb.set(pictures.size().toLong())
+    }
+
+    // Keeps a picture as its list's stand-in, and notes what they hold.
+    private fun keepStandIn(key: String, picture: ImageBitmap) {
+        latest.put(key, picture)
+        standInKb.set(latest.keptKb.toLong())
+    }
 
     // A list's colours, from its covers (artwork references); the list's own
     // when it has none, or none could be read.
@@ -106,24 +120,24 @@ class PlaylistArt @Inject constructor(
     suspend fun art(spec: CoverSpec, side: Int): ImageBitmap {
         val key = coverArtKey(spec, side)
         val standIn = standInKey(spec.id, spec.name, spec.line)
-        known(key)?.let { return it.also { latest.put(standIn, it) } }
+        known(key)?.let { return it.also { keepStandIn(standIn, it) } }
         val file = File(folder, coverFileName(key, "png"))
         val stored = withContext(Dispatchers.IO) {
             if (file.isFile) runCatching { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull() else null
         }
-        if (stored != null) return stored.also { pictures.put(key, it); latest.put(standIn, it) }
+        if (stored != null) return stored.also { keep(key, it); keepStandIn(standIn, it) }
         val drawn = drawing.withPermit {
             withContext(Dispatchers.Default) { designCover(spec, side, coverMeasurer(fonts), CoverFontFamily, ::backgroundPixels, ::pictureOf) }
         }
         withContext(Dispatchers.IO) { save(file, drawn) }
-        pictures.put(key, drawn)
-        latest.put(standIn, drawn)
+        keep(key, drawn)
+        keepStandIn(standIn, drawn)
         return drawn
     }
 
     // Notes a picture shown straight from memory as the list's latest.
     fun shown(spec: CoverSpec, picture: ImageBitmap) {
-        latest.put(standInKey(spec.id, spec.name, spec.line), picture)
+        keepStandIn(standInKey(spec.id, spec.name, spec.line), picture)
     }
 
     // The library's backgrounds as pixels (WebP, which Android reads), the
@@ -174,11 +188,17 @@ class PlaylistArt @Inject constructor(
         return out
     }
 
-    private companion object {
-        const val MemoryKb = 24 * 1024
-        const val DiskBytes = 48L * 1024 * 1024
-        const val TrimEvery = 40
-        const val SampleSize = 64
+    companion object {
+        private const val MemoryKb = 24 * 1024
+        private const val StandInKb = 16 * 1024
+        private const val DiskBytes = 48L * 1024 * 1024
+        private const val TrimEvery = 40
+        private const val SampleSize = 64
+
+        // What the kept pictures hold now, in KB, for the memory log: the
+        // drawn covers, and the stand-ins.
+        val pictureKb = AtomicLong()
+        val standInKb = AtomicLong()
     }
 }
 

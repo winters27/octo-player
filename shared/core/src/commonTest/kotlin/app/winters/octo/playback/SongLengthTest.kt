@@ -95,4 +95,21 @@ class SongLengthTest {
         assertNull(lengths.learn("s", listedMs = 291_000, playerMs = null))
         assertEquals(emptyMap(), lengths.corrected.value)
     }
+
+    // The lengths learned most recently are kept, 5,000 of them; a song
+    // learned again with a new length counts as the newest.
+    @Test
+    fun theNewestLearnedLengthsAreKept() {
+        val lengths = RealLengths()
+        for (i in 1..5_000) lengths.learn("s$i", listedMs = 100_000, playerMs = 200_000)
+        assertEquals(210_000L, lengths.learn("s2", listedMs = 100_000, playerMs = 210_000))
+        lengths.learn("s5001", listedMs = 100_000, playerMs = 200_000)
+        lengths.learn("s5002", listedMs = 100_000, playerMs = 200_000)
+        assertEquals(5_000, lengths.corrected.value.size)
+        // The two learned longest ago went, and read as listed.
+        assertEquals(100_000, lengths.lengthMs("s1", 100_000))
+        assertEquals(100_000, lengths.lengthMs("s3", 100_000))
+        assertEquals(210_000, lengths.lengthMs("s2", 100_000))
+        assertEquals(200_000, lengths.lengthMs("s5002", 100_000))
+    }
 }

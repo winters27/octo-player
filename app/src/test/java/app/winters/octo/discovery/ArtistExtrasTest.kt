@@ -2,8 +2,11 @@ package app.winters.octo.discovery
 
 import app.winters.octo.subsonic.Song
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class ArtistExtrasTest {
     @Test
@@ -26,5 +29,20 @@ class ArtistExtrasTest {
             Song(id = "4", title = "Nothing", artist = null),
         )
         assertEquals(listOf("1", "2"), ownSongs(songs, "Kavinsky").map { it.id })
+    }
+
+    // An artist's page answers and its top songs are kept through the store
+    // that keeps only the last few hundred artists, and a forget goes
+    // through it too, so an answer on its way never undoes one.
+    @Test
+    fun bothPageSourcesKeepTheirAnswersBounded() {
+        val main = System.getProperty("octo.mainSources")!!
+        val extras = File(main, "app/winters/octo/discovery/ArtistExtras.kt").readText()
+        val top = File(main, "app/winters/octo/discovery/AlbumHighlight.kt").readText()
+        assertTrue(extras.contains("private val cache = PageAnswers<ArtistExtras>(PAGE_ANSWERS_KEPT, kept)"))
+        assertTrue(extras.contains("cache.forget { it.endsWith(\"|\$artistId\") }"))
+        assertFalse(extras.contains("ConcurrentHashMap<String, ArtistExtras>"))
+        assertTrue(top.contains("private val cache = PageAnswers<List<RankedSong>>(PAGE_ANSWERS_KEPT, kept)"))
+        assertFalse(top.contains("ConcurrentHashMap<String, List<RankedSong>>"))
     }
 }

@@ -7,9 +7,17 @@ import androidx.media3.datasource.DataSpec
 import app.winters.octo.playback.songOfCacheKey
 
 // Each saved song's write generation, which goes up each time the song's
-// saved copies are let go because the file it streams as changed.
+// saved copies are let go because the file it streams as changed, and the
+// writers open for it, counted from open to close.
 interface SongFence {
     fun generation(song: String): Long
+
+    // A writer of the song opens: counted until it closes. Answers the
+    // generation it writes for.
+    fun opened(song: String): Long
+
+    // A writer of the song that opened has closed, or failed to open.
+    fun closed(song: String)
 
     // Lets the song's saved copies go again, the generation as it is.
     fun dropAgain(song: String)
@@ -43,10 +51,20 @@ class FencedSink(private val inner: DataSink, private val fence: SongFence) : Da
     private var opened = 0L
 
     override fun open(dataSpec: DataSpec) {
-        val key = dataSpec.key
-        song = key?.let(::songOfCacheKey)?.takeIf(String::isNotEmpty)
-        opened = song?.let(fence::generation) ?: 0L
-        inner.open(dataSpec)
+        val named = dataSpec.key?.let(::songOfCacheKey)?.takeIf(String::isNotEmpty)
+        // Counted before the inner writer opens, so a fence while it opens
+        // still reaches this writer.
+        opened = named?.let(fence::opened) ?: 0L
+        song = named
+        try {
+            inner.open(dataSpec)
+        } catch (e: Throwable) {
+            // A writer that failed to open is not closed by its reader, so
+            // its count goes now, and a close after this counts nothing.
+            song = null
+            named?.let(fence::closed)
+            throw e
+        }
     }
 
     override fun write(buffer: ByteArray, offset: Int, length: Int) {
@@ -61,7 +79,13 @@ class FencedSink(private val inner: DataSink, private val fence: SongFence) : Da
         } finally {
             val closed = song
             song = null
-            if (closed != null && (wasStale || fence.generation(closed) != opened)) fence.dropAgain(closed)
+            if (closed != null) {
+                // Read before the count goes: with its last writer gone the
+                // song keeps no generation.
+                val drop = wasStale || fence.generation(closed) != opened
+                fence.closed(closed)
+                if (drop) fence.dropAgain(closed)
+            }
         }
     }
 

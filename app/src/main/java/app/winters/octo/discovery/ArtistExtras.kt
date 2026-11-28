@@ -19,6 +19,7 @@ import app.winters.octo.subsonic.SubsonicException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,10 +47,51 @@ data class ArtistExtras(
 fun ArtistExtras.inLibraryOnly(owned: Set<String> = emptySet()): ArtistExtras =
     copy(topSongs = librarySongsOnly(topSongs, true) { isFind(it.id) && it.id !in owned }, similar = similar.filter { it.libraryId != null })
 
+// How many artists' answers a page source keeps: going back to any of the
+// last this many asks the server nothing again.
+internal const val PAGE_ANSWERS_KEPT = 200
+
+// Answers kept by key, the `kept` used most recently, for pages that ask
+// the server once. `count` is set to how many are kept after each change.
+// An answer asked for while anything was forgotten is handed back but not
+// kept, so an answer already on its way never undoes a forget.
+internal class PageAnswers<V : Any>(kept: Int, private val count: AtomicInteger) {
+    private val rows = RecentRows<V>(kept)
+    private val lock = Any()
+    private var forgets = 0L
+
+    // The kept answer for `key`, else `ask`'s, kept when there is one.
+    suspend fun answer(key: String, ask: suspend () -> V?): V? {
+        rows[key]?.let { return it }
+        val before = synchronized(lock) { forgets }
+        val answer = ask() ?: return null
+        synchronized(lock) {
+            if (forgets == before) {
+                rows[key] = answer
+                count.set(rows.size)
+            }
+        }
+        return answer
+    }
+
+    // Drops every answer whose key matches, and keeps none of those asked
+    // for before now.
+    fun forget(matching: (String) -> Boolean) {
+        synchronized(lock) {
+            forgets++
+            rows.removeAll(matching)
+            count.set(rows.size)
+        }
+    }
+
+    val size: Int get() = rows.size
+}
+
 // Reads what the server knows about library artists: their top songs, a
-// biography and artists like them. Kept for as long as the app runs, per
-// server and user, so going back to a page asks nothing again. Nothing comes
-// back without a server, or when it cannot be reached.
+// biography and artists like them. The answers for the last
+// PAGE_ANSWERS_KEPT artists are kept, per server and user, so going back to
+// one of those pages asks nothing again. Nothing comes back without a
+// server, or when it cannot be reached.
 @Singleton
 class ArtistExtrasSource @Inject constructor(
     private val sessions: SessionRepository,
@@ -57,41 +99,39 @@ class ArtistExtrasSource @Inject constructor(
     private val catalog: CatalogDao,
     private val discovery: Discovery,
 ) {
-    private val cache = ConcurrentHashMap<String, ArtistExtras>()
+    private val cache = PageAnswers<ArtistExtras>(PAGE_ANSWERS_KEPT, kept)
     private val extensions = ConcurrentHashMap<String, Set<String>>()
 
     // Drops what was kept for one artist, so the next read asks the server again.
     fun forget(artistId: String) {
-        cache.keys.removeAll { it.endsWith("|$artistId") }
+        cache.forget { it.endsWith("|$artistId") }
     }
 
     suspend fun forArtist(artist: ArtistEntity): ArtistExtras? {
         val client = (sessions.state.value as? SessionState.SignedIn)?.session?.client ?: return null
         val sourceId = serverSourceId(client.baseUrl)
         val server = "${client.username}@${client.baseUrl}"
-        cache["$server|${artist.id}"]?.let { return it }
-
-        val serverId = serverArtistId(client, sourceId, artist)
-        val (info, songs) = coroutineScope {
-            val info = async { serverId?.let { id -> answerOf { client.artistInfo(id) } } }
-            val songs = async {
-                val byId = serverId?.takeIf { TOP_SONGS_BY_ID in extensionsOf(server, client) }
-                answerOf { client.topSongs(artist.name, TOP_SONGS, byId) }?.let { found ->
-                    if (byId != null) found else ownSongs(found, artist.name)
+        return cache.answer("$server|${artist.id}") {
+            val serverId = serverArtistId(client, sourceId, artist)
+            val (info, songs) = coroutineScope {
+                val info = async { serverId?.let { id -> answerOf { client.artistInfo(id) } } }
+                val songs = async {
+                    val byId = serverId?.takeIf { TOP_SONGS_BY_ID in extensionsOf(server, client) }
+                    answerOf { client.topSongs(artist.name, TOP_SONGS, byId) }?.let { found ->
+                        if (byId != null) found else ownSongs(found, artist.name)
+                    }
                 }
+                info.await() to songs.await()
             }
-            info.await() to songs.await()
-        }
-        // Neither answered: the server could not be reached, so ask again next time.
-        if (info == null && songs == null) return null
+            // Neither answered: the server could not be reached, so ask again next time.
+            if (info == null && songs == null) return@answer null
 
-        val extras = ArtistExtras(
-            topSongs = songs?.let { discovery.resolveFromServer(it) }.orEmpty().take(TOP_SONGS),
-            about = info?.biography?.let(::cleanBiography),
-            similar = info?.let { similarArtists(sourceId, artist, it) }.orEmpty(),
-        )
-        cache["$server|${artist.id}"] = extras
-        return extras
+            ArtistExtras(
+                topSongs = songs?.let { discovery.resolveFromServer(it) }.orEmpty().take(TOP_SONGS),
+                about = info?.biography?.let(::cleanBiography),
+                similar = info?.let { similarArtists(sourceId, artist, it) }.orEmpty(),
+            )
+        }
     }
 
     // The artist's id on the server: the library's own when the artist came
@@ -133,6 +173,11 @@ class ArtistExtrasSource @Inject constructor(
         } catch (e: SubsonicException) {
             null
         }
+
+    companion object {
+        // How many artists' answers are kept now, for the memory log.
+        val kept = AtomicInteger()
+    }
 }
 
 // The server's own id for a library artist id of the form

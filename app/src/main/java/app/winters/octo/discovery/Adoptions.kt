@@ -48,5 +48,10 @@ internal class RecentRows<V : Any>(private val kept: Int) {
         synchronized(rows) { rows.remove(id) }
     }
 
+    // Removes every row whose id matches.
+    fun removeAll(matching: (String) -> Boolean) {
+        synchronized(rows) { rows.keys.removeAll(matching) }
+    }
+
     val size: Int get() = synchronized(rows) { rows.size }
 }

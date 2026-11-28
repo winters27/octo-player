@@ -7,9 +7,11 @@ import androidx.media3.datasource.DataSink
 import androidx.media3.datasource.DataSpec
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 // A saved copy's writer opened before its song's copies were let go writes
 // nothing more, and lets them go again when it closes, so a late write
@@ -38,9 +40,20 @@ class FencedSinkTest {
 
         override fun generation(song: String): Long = generations[song] ?: 0L
 
+        override fun opened(song: String): Long = generation(song)
+
+        override fun closed(song: String) = Unit
+
         override fun dropAgain(song: String) {
             dropped += song
         }
+    }
+
+    // The store's own fence: writers counted from open to close.
+    private class Store {
+        val writers = SongWriters()
+        val dropped = mutableListOf<String>()
+        val fence = writers.asFence { dropped += it }
     }
 
     private fun spec(key: String?): DataSpec = DataSpec.Builder().setUri(TestUri("octo-stream://song/ext-1")).setKey(key).build()
@@ -92,5 +105,49 @@ class FencedSinkTest {
         assertArrayEquals(byteArrayOf(1), inner.written.toByteArray())
         assertArrayEquals(byteArrayOf(9), plain.written.toByteArray())
         assertTrue(fence.dropped.isEmpty())
+    }
+
+    @Test
+    fun throughTheStoresFenceAWriterFromBeforeTheDropStopsAndOneAfterWrites() {
+        val store = Store()
+        val before = Sink()
+        val early = FencedSink(before, store.fence)
+        early.open(spec(key))
+        early.write(byteArrayOf(1), 0, 1)
+        store.writers.fence("server:a|ext-1")
+        early.write(byteArrayOf(2), 0, 1)
+        val after = Sink()
+        val late = FencedSink(after, store.fence)
+        late.open(spec(key))
+        late.write(byteArrayOf(3), 0, 1)
+        early.close()
+        assertEquals(listOf("server:a|ext-1"), store.dropped)
+        late.close()
+        assertArrayEquals(byteArrayOf(1), before.written.toByteArray())
+        assertArrayEquals(byteArrayOf(3), after.written.toByteArray())
+        // The writer of the new generation closing drops nothing more.
+        assertEquals(listOf("server:a|ext-1"), store.dropped)
+        assertEquals(0, store.writers.songsWriting)
+    }
+
+    @Test
+    fun aWriterThatFailsToOpenLeavesNoCount() {
+        val store = Store()
+        val broken = object : DataSink {
+            override fun open(dataSpec: DataSpec) {
+                throw IOException("disk full")
+            }
+
+            override fun write(buffer: ByteArray, offset: Int, length: Int) = Unit
+
+            override fun close() = Unit
+        }
+        val sink = FencedSink(broken, store.fence)
+        assertThrows(IOException::class.java) { sink.open(spec(key)) }
+        assertEquals(0, store.writers.songsWriting)
+        // A close after the failed open counts nothing down and drops nothing.
+        sink.close()
+        assertEquals(0, store.writers.songsWriting)
+        assertTrue(store.dropped.isEmpty())
     }
 }
