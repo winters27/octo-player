@@ -68,12 +68,15 @@ impl Timeline {
     }
 
     /// The markers from `after` (exclusive) up to `upto` (inclusive), for
-    /// the events of songs starting.
+    /// the events of songs starting. `upto` is heard, so once they are
+    /// collected the markers well behind it are let go, and the timeline
+    /// stays short while nothing asks where playback is.
     pub fn crossed(&self, after: f64, upto: f64, out: &mut Vec<Marker>) {
-        let inner = self.lock();
+        let mut inner = self.lock();
         out.extend(
             inner.markers.iter().filter(|m| (m.frame as f64) > after && (m.frame as f64) <= upto).copied(),
         );
+        trim(&mut inner, upto);
     }
 
     /// The moment heard at ring frame `frame`, or `None` with nothing heard.

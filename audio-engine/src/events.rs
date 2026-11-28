@@ -1,5 +1,8 @@
 //! The engine's events on their way from the player thread to the event
-//! thread, which hands them to the listener in the order they were sent.
+//! thread, which hands them to the listener in the order they were sent. A
+//! `Position` still waiting last in the queue is replaced by a newer one
+//! instead of queued behind it, so a listener that is slow or stopped for a
+//! while finds at most one position behind each other event.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -14,6 +17,8 @@ type Slot = Arc<Mutex<Option<EngineEvent>>>;
 /// The player thread's end of the queue, its only sender.
 pub struct EventSender {
     queue: Sender<Slot>,
+    // The slot of the last event queued, while that event is a position.
+    last: Mutex<Option<Slot>>,
     waiting: Arc<AtomicUsize>,
 }
 
@@ -27,7 +32,7 @@ pub struct EventReceiver {
 pub fn channel() -> (EventSender, EventReceiver, Arc<AtomicUsize>) {
     let (sender, receiver) = unbounded();
     let waiting = Arc::new(AtomicUsize::new(0));
-    let tx = EventSender { queue: sender, waiting: waiting.clone() };
+    let tx = EventSender { queue: sender, last: Mutex::new(None), waiting: waiting.clone() };
     let rx = EventReceiver { queue: receiver, waiting: waiting.clone() };
     (tx, rx, waiting)
 }
@@ -37,10 +42,25 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl EventSender {
-    /// Queues `event` and returns at once. Once the event thread is gone,
-    /// events are dropped.
+    /// Queues `event` and returns at once. A position given while the last
+    /// event queued is a position not yet taken replaces that one's place
+    /// instead. Once the event thread is gone, events are dropped.
     pub fn send(&self, event: EngineEvent) {
-        self.put(Arc::new(Mutex::new(Some(event))));
+        let mut last = lock(&self.last);
+        if !matches!(event, EngineEvent::Position { .. }) {
+            *last = None;
+            self.put(Arc::new(Mutex::new(Some(event))));
+            return;
+        }
+        if let Some(slot) = last.as_ref() {
+            let mut waiting = lock(slot);
+            if waiting.is_some() {
+                *waiting = Some(event);
+                return;
+            }
+        }
+        let slot: Slot = Arc::new(Mutex::new(Some(event)));
+        *last = if self.put(slot.clone()) { Some(slot) } else { None };
     }
 
     // Counted before it is queued, so the event thread never takes one off

@@ -13,6 +13,7 @@ import app.winters.octo.audio.QueueItem
 import app.winters.octo.audio.ReplayGainSettings
 import app.winters.octo.audio.SongProfile
 import app.winters.octo.audio.TrustedCertificate
+import com.sun.jna.Native
 import app.winters.octo.audio.OutputDevice as EngineDevice
 import app.winters.octo.audio.OutputFormat as EngineFormat
 import app.winters.octo.audio.RepeatMode as EngineRepeat
@@ -137,7 +138,19 @@ class NativeAudioEngine(private val engine: Engine) : AudioEngine {
     override fun setListener(listener: (EngineEvent) -> Unit) {
         engine.setListener(
             object : EngineListener {
-                override fun onEvent(event: EngineEvent) = listener(event)
+                // JNA attaches the engine's event thread to the JVM for each
+                // call and detaches it after, a new Java thread every time.
+                // Kept attached, it is one Java thread until the engine ends
+                // it, when JNA detaches it.
+                private val attached = ThreadLocal.withInitial { false }
+
+                override fun onEvent(event: EngineEvent) {
+                    if (!attached.get()) {
+                        Native.detach(false)
+                        attached.set(true)
+                    }
+                    listener(event)
+                }
             },
         )
     }
