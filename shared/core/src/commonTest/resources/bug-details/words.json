@@ -1,0 +1,19 @@
+{
+  "group": "Help",
+  "rowTitle": "Details for a bug report",
+  "rowHelper": "Version, memory and how Octo started and stopped lately, to share in an issue.",
+  "searchId": "bug_details",
+  "searchHelper": "Version, memory and how Octo started and stopped lately, to share in an issue",
+  "keywords": ["bug", "issue", "report", "logs", "version", "copy", "support", "share", "diagnostics", "crash"],
+  "heading": "Details for a bug report",
+  "paragraphOne": "These details help find what went wrong. They hold Octo's version, this <device>'s model and system version, memory use, how Octo started and stopped lately, and the settings below.",
+  "paragraphTwo": "They never hold your server's address, your user name, passwords, what you listened to, or song titles.",
+  "device": {"android": "phone", "iphone": "iPhone"},
+  "notReady": "Some details weren't ready and are left out.",
+  "cannotWrite": "Octo couldn't make the file. You can copy the text below.",
+  "showEverything": "Show everything",
+  "share": "Share",
+  "cancel": "Cancel",
+  "shareTitle": "Octo details for a bug report",
+  "fileName": "octo-details-<yyyy-MM-dd-HHmm>.txt"
+}

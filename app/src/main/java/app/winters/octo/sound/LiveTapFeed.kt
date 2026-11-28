@@ -1,5 +1,6 @@
 package app.winters.octo.sound
 
+import app.winters.octo.playback.ENVELOPE_HOP_MS
 import app.winters.octo.playback.LiveTap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
@@ -118,6 +119,7 @@ class LiveTapFeed(private val worker: ScheduledExecutorService = sharedWorker) {
                 tap = LiveTap(start.sampleRate, start.channels)
                 tapEntry = start.entryId
             }
+            tap?.let { lastHops = (it.heardMs() / ENVELOPE_HOP_MS).toInt() }
         }
     }
 
@@ -136,6 +138,11 @@ class LiveTapFeed(private val worker: ScheduledExecutorService = sharedWorker) {
     }
 
     companion object {
+        // The hops the tap fed by the last drain of any deck holds, for the
+        // memory log; 0 before any deck drained.
+        @Volatile
+        var lastHops: Int = 0
+
         val sharedWorker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "octo-live-tap").apply {
                 isDaemon = true

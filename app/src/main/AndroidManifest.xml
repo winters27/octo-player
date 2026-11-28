@@ -183,6 +183,17 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
+        <!-- The details for a bug report, one file, readable only by the app it is shared to. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/details_files" />
+        </provider>
+
         <!-- How Octo uses Google Cast: the standard receiver, no framework
              notification. -->
         <meta-data

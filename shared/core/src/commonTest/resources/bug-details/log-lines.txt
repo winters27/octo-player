@@ -1,0 +1,98 @@
+# The memory log's line forms, read by the Android and iPhone tests. Every
+# block is a case name, the line kind, its inputs as one JSON object, and the
+# line the builder writes, or (none) when it writes no line.
+
+case: start on Android
+line: start
+in: {"time": "2026-11-27T10:04:19", "version": "1.13.0", "os": "Android", "osVersion": "16", "model": "Google Pixel 9 Pro", "extra": [["api", "36"]]}
+out: 2026-11-27T10:04:19 start version=1.13.0 os=Android_16 model=Google_Pixel_9_Pro api=36
+
+case: start on the iPhone
+line: start
+in: {"time": "2026-11-27T10:04:19", "version": "1.13.0", "os": "iOS", "osVersion": "26.2", "model": "iPhone17,1", "extra": []}
+out: 2026-11-27T10:04:19 start version=1.13.0 os=iOS_26.2 model=iPhone17,1
+
+case: start with an empty model
+line: start
+in: {"time": "2026-11-27T10:04:19", "version": "1.13.0", "os": "Android", "osVersion": "16", "model": "", "extra": [["api", "36"]]}
+out: 2026-11-27T10:04:19 start version=1.13.0 os=Android_16 model=? api=36
+
+case: memory with every value read
+line: memory
+in: {"time": "2026-11-27T10:09:19", "min": 5, "footprintMb": 310, "availableMb": 1840, "app": "front", "playing": true, "tapHops": 412, "extra": [["rss", "402"], ["java", "38"], ["threads", "61"]]}
+out: 2026-11-27T10:09:19 min=5 footprint=310 available=1840 app=front playing=yes tap=412 rss=402 java=38 threads=61
+
+case: memory with available and one extra field unread
+line: memory
+in: {"time": "2026-11-27T10:14:19", "min": 10, "footprintMb": 298, "availableMb": null, "app": "back", "playing": false, "tapHops": 0, "extra": [["rss", "390"], ["fds", null]]}
+out: 2026-11-27T10:14:19 min=10 footprint=298 available=? app=back playing=no tap=0 rss=390 fds=?
+
+case: memory with playing unread
+line: memory
+in: {"time": "2026-11-27T10:19:19", "min": 15, "footprintMb": 301, "availableMb": 1902, "app": "back", "playing": null, "tapHops": 0, "extra": []}
+out: 2026-11-27T10:19:19 min=15 footprint=301 available=1902 app=back playing=? tap=0
+
+case: memory with an empty app
+line: memory
+in: {"time": "2026-11-27T10:24:19", "min": 20, "footprintMb": 305, "availableMb": 1880, "app": "", "playing": true, "tapHops": 9, "extra": []}
+out: 2026-11-27T10:24:19 min=20 footprint=305 available=1880 app=? playing=yes tap=9
+
+case: launch with no previous launch
+line: launch
+in: {"time": "2026-11-27T10:04:19", "kind": "foreground", "previous": null, "extra": []}
+out: 2026-11-27T10:04:19 launch kind=foreground previous=none
+
+case: launch after one that stopped during launch
+line: launch
+in: {"time": "2026-11-27T10:04:19", "kind": "foreground", "previous": {"time": "2026-11-27T09:58:02", "kind": "foreground", "phase": "initEnd", "minutes": 0, "footprintMb": 140, "current": false}, "extra": []}
+out: 2026-11-27T10:04:19 launch kind=foreground previous=during_launch_at_initEnd
+
+case: launch after one that ran
+line: launch
+in: {"time": "2026-11-27T10:04:19", "kind": "background:service", "previous": {"time": "2026-11-27T08:10:12", "kind": "foreground", "phase": "active", "minutes": 52, "footprintMb": 310, "current": false}, "extra": []}
+out: 2026-11-27T10:04:19 launch kind=background:service previous=ran_52_min_last_footprint_310_MB
+
+case: launch after one with no footprint
+line: launch
+in: {"time": "2026-11-27T10:04:19", "kind": "foreground", "previous": {"time": "2026-11-27T06:30:00", "kind": "background:job", "phase": "initEnd", "minutes": 25, "footprintMb": null, "current": false}, "extra": []}
+out: 2026-11-27T10:04:19 launch kind=foreground previous=ran_25_min_last_footprint_unknown
+
+case: launch on the iPhone
+line: launch
+in: {"time": "2026-11-27T10:04:19", "kind": "background:refresh", "previous": {"time": "2026-11-27T08:10:12", "kind": "foreground", "phase": "active", "minutes": 52, "footprintMb": 310, "current": false}, "extra": [["protected", "yes"]]}
+out: 2026-11-27T10:04:19 launch kind=background:refresh previous=ran_52_min_last_footprint_310_MB protected=yes
+
+case: phase
+line: phase
+in: {"time": "2026-11-27T10:04:20", "name": "firstFrame", "ms": 868}
+out: 2026-11-27T10:04:20 phase firstFrame ms=868
+
+case: memory warning on Android
+line: memory_warning
+in: {"time": "2026-11-27T11:40:02", "beforeMb": 402, "afterMb": 288, "extra": [["level", "15"]]}
+out: 2026-11-27T11:40:02 memory_warning before=402 after=288 level=15
+
+case: memory warning on the iPhone
+line: memory_warning
+in: {"time": "2026-11-27T11:40:02", "beforeMb": 402, "afterMb": 288, "extra": []}
+out: 2026-11-27T11:40:02 memory_warning before=402 after=288
+
+case: exits out of order with a 0
+line: exits
+in: {"time": "2026-11-27T10:04:19", "exits": [{"side": "back", "kind": "watchdog", "count": 1}, {"side": "front", "kind": "abnormal", "count": 0}, {"side": "back", "kind": "normal", "count": 3}, {"side": "front", "kind": "memory limit", "count": 2}]}
+out: 2026-11-27T10:04:19 exits front:memory_limit=2 back:normal=3 back:watchdog=1
+
+case: exits all 0
+line: exits
+in: {"time": "2026-11-27T10:04:19", "exits": [{"side": "front", "kind": "normal", "count": 0}, {"side": "back", "kind": "memory pressure", "count": 0}]}
+out: (none)
+
+case: crash on Android
+line: crash
+in: {"time": "2026-11-27T12:31:44", "extra": [["thread", "main"], ["class", "java.lang.OutOfMemoryError"]]}
+out: 2026-11-27T12:31:44 crash thread=main class=java.lang.OutOfMemoryError
+
+case: crash on the iPhone
+line: crash
+in: {"time": "2026-11-27T12:31:44", "extra": [["type", "1"], ["code", "0"], ["signal", "9"]]}
+out: 2026-11-27T12:31:44 crash type=1 code=0 signal=9

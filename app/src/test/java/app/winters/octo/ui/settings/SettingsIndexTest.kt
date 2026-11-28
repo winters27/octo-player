@@ -1,6 +1,10 @@
 package app.winters.octo.ui.settings
 
+import app.winters.octo.diagnostics.BugDetailsFiles
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -189,5 +193,18 @@ class SettingsIndexTest {
         // The page's name counts as another word; both rank the same, so
         // they keep the order they are written in.
         assertEquals(listOf("spread", "title"), searchSettings("playback resume", entries).map { it.id })
+    }
+
+    // The bug report row is on About under Help, in the words both phones share.
+    @Test
+    fun theBugReportRowIsFoundByItsWords() {
+        val entry = SettingsIndex.byId(BugDetailsFiles.word("searchId"))
+        assertNotNull("the bug report row is listed", entry)
+        assertEquals(SettingsPage.About, entry!!.page)
+        assertEquals(BugDetailsFiles.word("group"), entry.section)
+        assertEquals(BugDetailsFiles.word("rowTitle"), entry.title)
+        assertEquals(BugDetailsFiles.word("searchHelper"), entry.summary)
+        assertEquals(BugDetailsFiles.words.getValue("keywords").jsonArray.map { it.jsonPrimitive.content }, entry.keywords)
+        listOf("bug", "diagnostics", "crash", "logs").forEach { assertTrue(it, entry.title in titles(it)) }
     }
 }

@@ -6,6 +6,7 @@ import app.winters.octo.radio.SONG_RADIO
 
 import app.winters.octo.covers.PLAYLIST_COVERS_SETTING
 import app.winters.octo.animated.AnimatedArtSetting
+import app.winters.octo.diagnostics.BugDetailsWords
 import app.winters.octo.ui.search.rankSettings
 import kotlinx.serialization.Serializable
 
@@ -571,6 +572,10 @@ object SettingsIndex {
     val CheckNow = add(
         "check_now", SettingsPage.About, "Check now", "Look for a new version of Octo",
         listOf("update", "new version", "upgrade"), section = "Updates",
+    )
+    val BugDetails = add(
+        BugDetailsWords.SEARCH_ID, SettingsPage.About, BugDetailsWords.ROW_TITLE, BugDetailsWords.SEARCH_HELPER,
+        BugDetailsWords.KEYWORDS, section = BugDetailsWords.GROUP,
     )
 
     val all: List<SettingEntry> get() = registered

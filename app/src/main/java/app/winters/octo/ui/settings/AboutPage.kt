@@ -30,6 +30,9 @@ import app.winters.octo.BuildConfig
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.diagnostics.BugDetailsSheet
+import app.winters.octo.diagnostics.BugDetailsViewModel
+import app.winters.octo.diagnostics.BugDetailsWords
 import app.winters.octo.ui.common.Choice
 import app.winters.octo.ui.common.ChoiceRequest
 import app.winters.octo.ui.common.LocalChoiceSheet
@@ -92,6 +95,7 @@ fun AboutPage(onBack: () -> Unit, highlight: String?) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val sheet = LocalChoiceSheet.current
+    val details = hiltViewModel<BugDetailsViewModel>()
     // Coming back from the system's settings, where installs may now be allowed.
     var mayInstall by rememberSaveable { mutableStateOf(vm.mayInstall()) }
     LifecycleResumeEffect(Unit) {
@@ -161,9 +165,26 @@ fun AboutPage(onBack: () -> Unit, highlight: String?) {
                 chevron = false,
             )
         }
+        // Details for a bug report: gathered when asked, read in the sheet,
+        // shared from there.
+        SettingsGroup(title = BugDetailsWords.GROUP, icon = OctoIcons.Info) {
+            ActionRow(
+                SettingsIndex.BugDetails,
+                onClick = details::gather,
+                helper = BugDetailsWords.ROW_HELPER,
+                trailing = BugDetailsWords.SHARE,
+                busy = details.gathering,
+                chevron = false,
+            )
+        }
         Credit()
     }
     WhatsNewPanel(visible = reading, onDismiss = { reading = false })
+    BugDetailsSheet(
+        details.shown,
+        onShare = { details.shareIntent()?.let { context.startActivity(it) } },
+        onDismiss = details::close,
+    )
 }
 
 internal fun installName(choice: InstallWhen): String = when (choice) {

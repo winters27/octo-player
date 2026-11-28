@@ -1,0 +1,15 @@
+between songs
+crossfade seconds
+smart automix
+skip silence
+stream quality
+song cache
+downloads on Wi-Fi only
+animated art
+sound shaping
+theme
+server signed in
+family
+library songs
+downloads
+saved songs

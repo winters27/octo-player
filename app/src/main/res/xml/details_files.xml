@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the details provider can hand out: the bug report file and nothing else. -->
+<paths>
+    <cache-path name="details" path="details/" />
+</paths>

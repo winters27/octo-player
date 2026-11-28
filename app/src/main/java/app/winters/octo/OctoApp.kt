@@ -13,6 +13,10 @@ import app.winters.octo.data.Upgrades
 import app.winters.octo.device.DeviceArtworkFetcher
 import app.winters.octo.device.DeviceArtworkKeyer
 import app.winters.octo.device.DeviceLibrary
+import app.winters.octo.diagnostics.CrashNote
+import app.winters.octo.diagnostics.DiagnosticsLog
+import app.winters.octo.diagnostics.PHASE_INIT_END
+import app.winters.octo.diagnostics.sinceProcessStart
 import app.winters.octo.family.FamilyHub
 import app.winters.octo.listening.ListenBrainzSync
 import app.winters.octo.listening.PlayTotals
@@ -93,8 +97,22 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    companion object {
+        // The cover loader once Coil asked for it, for the memory log; null
+        // until then.
+        @Volatile
+        var coverLoader: ImageLoader? = null
+    }
+
     override fun onCreate() {
+        val initMs = sinceProcessStart()
+        // A crash from here on leaves its classes and frames for a bug
+        // report, then reaches the handler that was there before.
+        CrashNote.install(this)
         super.onCreate()
+        // The memory log runs from the start, also while an upgrade waits
+        // for space.
+        DiagnosticsLog.begin(this, initMs)
         // The system's night mode follows the theme, now and on every change.
         ThemeApplier.applyNightMode(this, themes.settings.value)
         scope.launch { themes.settings.collect { ThemeApplier.applyNightMode(this@OctoApp, it) } }
@@ -102,6 +120,14 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
         // some (MainActivity asks); nothing that reads the library starts
         // until then.
         if (upgradeGuard.check()) startAll()
+        DiagnosticsLog.mark(PHASE_INIT_END)
+    }
+
+    // Android asking for memory back, for the memory log; the levels every
+    // Home press brings write nothing.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (DiagnosticsLog.warnsAt(level)) DiagnosticsLog.memoryWarning(level)
     }
 
     // Starts everything that keeps the library and the app up to date.
@@ -162,5 +188,6 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
             .coverMemoryCache()
             .crossfade(true)
             .build()
+            .also { coverLoader = it }
     }
 }

@@ -32,9 +32,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.view.OneShotPreDrawListener
 import androidx.lifecycle.lifecycleScope
 import app.winters.octo.catalog.UpgradeGuard
 import app.winters.octo.catalog.UpgradeState
+import app.winters.octo.diagnostics.DiagnosticsLog
+import app.winters.octo.diagnostics.PHASE_ACTIVE
+import app.winters.octo.diagnostics.PHASE_FIRST_FRAME
 import app.winters.octo.listening.PlayTotals
 import app.winters.octo.ui.common.UpgradeSpaceScreen
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +134,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // The launch's first frame, for the memory log.
+        OneShotPreDrawListener.add(window.decorView) { DiagnosticsLog.mark(PHASE_FIRST_FRAME) }
         publishShortcuts(this)
         // Opened by a voice request or a widget; not again when the screen turns.
         if (savedInstanceState == null) {
@@ -217,6 +223,12 @@ class MainActivity : ComponentActivity() {
         queueSync.check()
         totals.foreground()
         versionFeed.foreground()
+    }
+
+    // The first time Octo is in front in this process, for the memory log.
+    override fun onResume() {
+        super.onResume()
+        DiagnosticsLog.mark(PHASE_ACTIVE)
     }
 
     // Letting go lets the service stop itself when nothing is playing.

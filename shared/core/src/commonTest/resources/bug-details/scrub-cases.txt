@@ -1,0 +1,134 @@
+# The bug report scrub, read by the Android and iPhone tests. The first block
+# is the known values every case runs with; every other block is one case,
+# "in: " and "out: " followed by the text, kept exactly as written. Every case
+# runs as a memory log or crash line, where the known values apply.
+
+server: music.example.com
+server: Den Server
+server: The "Den"
+server: Octo
+user: brandon_w
+user: bw
+package: app.winters.octo
+
+in: https://user:pass@music.example.com/rest?t=abc
+out: <address>
+
+in: https%3A%2F%2Fmusic.example.com%2Frest
+out: <address>
+
+in: https:\/\/music.example.com\/rest
+out: <address>
+
+in: "OkHttp https://music.example.com/..." prio=5
+out: "OkHttp <address>" prio=5
+
+in: content://app.winters.octo.art/512/a
+out: <address>
+
+in: file:///storage/emulated/0/Music/x.flac
+out: <address>
+
+in: "OkHttp music.example.com" prio=5
+out: "OkHttp <server>" prio=5
+
+in: host MUSIC.EXAMPLE.COM refused
+out: host <server> refused
+
+in: thread=OkHttp_music.example.com
+out: thread=OkHttp_<server>
+
+in: signed in as brandon_w on the den
+out: signed in as <user> on the den
+
+in: user brandon_wx
+out: user brandon_wx
+
+in: bw is short
+out: bw is short
+
+in: playing on Den Server tonight
+out: playing on <server> tonight
+
+in: label=Den%20Server&next=1
+out: label=<server>&next=1
+
+in: {"label":"The \"Den\"","songs":12}
+out: {"label":"<server>","songs":12}
+
+in: server The "Den" refused
+out: server <server> refused
+
+in: name@example.com
+out: <email>
+
+in: 192.168.1.20
+out: <ip>
+
+in: [fe80::1]
+out: <ip>
+
+in: peer 2001:db8::8a2e:370:7334 closed
+out: peer <ip> closed
+
+in: a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0
+out: <token>
+
+in: key=AbCdEfGhIjKlMnOpQrStUvWx_0123456789abcd
+out: key=<token>
+
+in: 2026-11-27T10:04:19 launch kind=foreground previous=ran_1030_min_last_footprint_388_MB
+out: 2026-11-27T10:04:19 launch kind=foreground previous=ran_1030_min_last_footprint_388_MB
+
+in: 2026-11-27T10:04:19 launch kind=background:service previous=ran_52_min_last_footprint_310_MB
+out: 2026-11-27T10:04:19 launch kind=background:service previous=ran_52_min_last_footprint_310_MB
+
+in: androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat.sendEvent(AndroidComposeViewAccessibilityDelegateCompat.android.kt:123)
+out: androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat.sendEvent(AndroidComposeViewAccessibilityDelegateCompat.android.kt:123)
+
+in: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJvY3RvIn0.dGhpcy1pcy1hLXNpZ25hdHVyZQ
+out: <token>
+
+in: /storage/emulated/0/Music/Song Title.flac
+out: <path>
+
+in: open failed: /storage/emulated/0/Music/A B.flac (No such file)
+out: open failed: <path>)
+
+in: ["/storage/emulated/0/Music/x.flac", 3]
+out: ["<path>", 3]
+
+in: (/sdcard/Music/a b.mp3) next
+out: (<path>) next
+
+in: /sdcard/Music/a b.mp3, next
+out: <path>, next
+
+in: \/storage\/emulated\/0\/Music\/Song Title.flac"
+out: <path>"
+
+in: path=%2Fstorage%2Femulated%2F0%2FMusic%2FA%20B.flac
+out: path=<path>
+
+in: /var/mobile/Containers/Data/Application/AB12/Documents/Song Title.m4a
+out: <path>
+
+in: /private/var/mobile/Library/Song Title.m4a
+out: <path>
+
+in: at app.winters.octo.playback.QueueWindow.trim(QueueWindow.kt:1365)
+out: at app.winters.octo.playback.QueueWindow.trim(QueueWindow.kt:1365)
+
+# The known value "Octo" equals a part of the package name, so it is skipped
+# and the frame keeps app.winters.octo.
+in: at app.winters.octo.MainActivity.onResume(MainActivity.kt:231)
+out: at app.winters.octo.MainActivity.onResume(MainActivity.kt:231)
+
+in: Octo 1.13.0 (1130)
+out: Octo 1.13.0 (1130)
+
+in: 0x1a2b3c 4F1E2D3C-5B6A-4789-8ABC-DEF012345678
+out: 0x1a2b3c 4F1E2D3C-5B6A-4789-8ABC-DEF012345678
+
+in: 2026-11-27T13:05:22 min=5 footprint=310 available=1840
+out: 2026-11-27T13:05:22 min=5 footprint=310 available=1840

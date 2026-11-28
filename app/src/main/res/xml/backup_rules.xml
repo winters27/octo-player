@@ -3,4 +3,5 @@
      before, less the Live radio file with the last place. -->
 <full-backup-content>
     <exclude domain="file" path="datastore/live_radio.preferences_pb" />
+    <exclude domain="file" path="logs/" />
 </full-backup-content>

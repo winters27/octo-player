@@ -1,5 +1,6 @@
 package app.winters.octo.sound
 
+import app.winters.octo.playback.ENVELOPE_HOP_MS
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -17,6 +18,16 @@ class LiveTapFeedTest {
     @After
     fun stop() {
         worker.shutdownNow()
+    }
+
+    // A drain leaves the hops of the tap it fed, for the memory log.
+    @Test
+    fun aDrainLeavesTheHopsItFed() {
+        val feed = LiveTapFeed(worker)
+        feed.begin("q:1", rate, 2)
+        feed.pushAll(sine(2.0))
+        feed.drain()
+        assertEquals((2_000L / ENVELOPE_HOP_MS).toInt(), LiveTapFeed.lastHops)
     }
 
     // `seconds` of stereo sine at half scale: an RMS of -9 dBFS.
