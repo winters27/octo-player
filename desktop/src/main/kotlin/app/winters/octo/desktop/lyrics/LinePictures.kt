@@ -26,6 +26,7 @@ import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.RTreeFactory
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -41,8 +42,9 @@ private const val HOLD_NANOS = 100_000_000L
 private const val COPIES_KEPT = 3
 
 // The blur Compose draws a layer with, at `radius` pixels, one per size so
-// moving lines reuse them.
-private val blurs = HashMap<Float, RenderEffect>()
+// moving lines reuse them. Asked for from the window's thread and from the
+// copy worker.
+private val blurs = ConcurrentHashMap<Float, RenderEffect>()
 
 internal fun blurOf(radius: Float): RenderEffect = blurs.getOrPut(radius) { BlurEffect(radius, radius, TileMode.Decal) }
 
@@ -77,6 +79,12 @@ internal class BlurCopy(val image: Image?, val left: Float, val top: Float, val 
 internal class LinePictures(
     private val density: Float,
     private val worker: Executor = BlurWorker,
+    // The blur each copy is drawn through, by radius.
+    private val filters: (Float) -> ImageFilter = copyBlurFilter,
+    // How an image the view no longer wants is let go.
+    private val closeImage: (Image) -> Unit = { it.close() },
+    // Runs on the worker just before a made copy is handed in.
+    private val handIn: () -> Unit = {},
 ) : AutoCloseable {
     private val lines = HashMap<Int, LinePicture>()
     private val made = ConcurrentLinkedQueue<Made>()
@@ -104,7 +112,7 @@ internal class LinePictures(
     fun follow(states: List<LineState>, shown: IntRange, nanos: Long) {
         while (true) {
             val done = made.poll() ?: break
-            if (!done.line.take(done.ticket, done.copy)) done.copy?.image?.close()
+            if (!done.line.take(done.ticket, done.copy)) done.copy?.image?.let(closeImage)
         }
         if (lines.keys.any { it !in shown }) {
             val gone = lines.keys.filter { it !in shown }
@@ -116,12 +124,16 @@ internal class LinePictures(
             val radius = blurPx(st, density)
             val version = st.drawVersion.intValue
             val (picture, ticket) = line.follow(version, radius, nanos) ?: continue
-            val filter = blurOf(radius).skiaImageFilter
             lent.lend(picture)
             worker.execute {
                 try {
-                    val copy = if (closed || !line.stillWants(ticket)) null else blurredCopy(picture, filter, radius, version)
-                    if (closed) copy?.image?.close() else made.add(Made(line, ticket, copy))
+                    val copy = if (closed || !line.stillWants(ticket)) null else blurredCopy(picture, radius, version, filters)
+                    if (closed) {
+                        copy?.image?.let(closeImage)
+                    } else {
+                        handIn()
+                        made.add(Made(line, ticket, copy))
+                    }
                 } finally {
                     lent.back(picture)
                 }
@@ -145,12 +157,21 @@ internal class LinePictures(
         closed = true
         lines.values.forEach { it.letGo() }
         lines.clear()
-        while (true) {
-            val done = made.poll() ?: break
-            done.copy?.image?.close()
-        }
+        drain()
         LateClose.close(recorder)
         LateClose.close(bounds)
+    }
+
+    // How many made copies wait to be taken in.
+    internal fun waiting(): Int = made.size
+
+    // Closes every made copy still waiting. Each is taken by one caller only,
+    // so one closed while another drain runs is never closed twice.
+    private fun drain() {
+        while (true) {
+            val done = made.poll() ?: break
+            done.copy?.image?.let(closeImage)
+        }
     }
 
     // Pictures the worker is blurring: one replaced while it is out closes
@@ -274,9 +295,22 @@ internal class LinePictures(
     }
 }
 
-// `picture` blurred as a layer with `filter` would draw it, cut to what it
-// covers and the blur's reach.
-internal fun blurredCopy(picture: Picture, filter: ImageFilter, radius: Float, version: Int): BlurCopy {
+// The blur a copy is drawn through: the layer's own kept blur at that
+// strength.
+internal val copyBlurFilter: (Float) -> ImageFilter = { blurOf(it).skiaImageFilter }
+
+// `picture` blurred as a layer with the blur `filters` gives for `radius`
+// would draw it, cut to what it covers and the blur's reach, on a surface
+// from `surfaces`. `step` runs on the copy's canvas just before the picture
+// is drawn.
+internal fun blurredCopy(
+    picture: Picture,
+    radius: Float,
+    version: Int,
+    filters: (Float) -> ImageFilter = copyBlurFilter,
+    surfaces: (Int, Int) -> Surface = { w, h -> Surface.makeRasterN32Premul(w, h) },
+    step: (Canvas) -> Unit = {},
+): BlurCopy {
     val drawn = picture.cullRect
     if (drawn.isEmpty) return BlurCopy(null, 0f, 0f, version, radius)
     val reach = blurReach(radius)
@@ -284,12 +318,13 @@ internal fun blurredCopy(picture: Picture, filter: ImageFilter, radius: Float, v
     val top = floor(drawn.top - reach)
     val width = (ceil(drawn.right + reach) - left).toInt()
     val height = (ceil(drawn.bottom + reach) - top).toInt()
-    val surface = Surface.makeRasterN32Premul(width, height)
-    val blur = Paint().apply { imageFilter = filter }
+    val surface = surfaces(width, height)
+    val blur = Paint().apply { imageFilter = filters(radius) }
     try {
         val canvas = surface.canvas
         canvas.translate(-left, -top)
         canvas.saveLayer(null, blur)
+        step(canvas)
         canvas.drawPicture(picture)
         canvas.restore()
         return BlurCopy(surface.makeImageSnapshot(), left, top, version, radius)

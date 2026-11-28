@@ -146,7 +146,7 @@ class LinePicturesTest {
         val radius = 6f
         val picture = shapes()
         val filter = blurOf(radius).skiaImageFilter
-        val copy = blurredCopy(picture, filter, radius, 0)
+        val copy = blurredCopy(picture, radius, 0)
         // Where the line sits makes no difference on whole pixels.
         for ((x, y) in listOf(20f to 30f, 0f to 0f, 57f to 11f)) {
             val live = Surface.makeRasterN32Premul(320, 160)
@@ -165,7 +165,7 @@ class LinePicturesTest {
     fun aLineThatDrawsNothingNeedsNoImage() {
         val recorder = PictureRecorder()
         recorder.beginRecording(Rect.makeWH(100f, 100f), RTreeFactory())
-        val copy = blurredCopy(recorder.finishRecordingAsPicture(), blurOf(2f).skiaImageFilter, 2f, 3)
+        val copy = blurredCopy(recorder.finishRecordingAsPicture(), 2f, 3)
         assertNull(copy.image)
         assertEquals(3, copy.version)
     }

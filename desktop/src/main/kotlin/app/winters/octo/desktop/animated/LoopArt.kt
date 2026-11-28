@@ -236,6 +236,19 @@ internal fun edgePaint(): Paint = Paint().apply {
 // so the copy does not flicker as the picture moves.
 private val Shrink = FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR)
 
+// Draws a frame's small copy into the tiny surface, softened by the edge
+// blur, clearing what the last frame left there.
+internal class TinyCopier : AutoCloseable {
+    private val paint = edgePaint()
+
+    fun draw(copy: SkiaImage, tiny: Surface) {
+        tiny.canvas.clear(0)
+        tiny.canvas.drawImageRect(copy, Rect.makeWH(copy.width.toFloat(), copy.height.toFloat()), Rect.makeWH(tiny.width.toFloat(), tiny.height.toFloat()), Shrink, paint, true)
+    }
+
+    override fun close() = paint.close()
+}
+
 // Reads frames while the loop plays: each new one is copied into a bitmap
 // of the loop's size and handed to the drawing as an image of its own, and
 // shrunk for the small copy when the feed has one.
@@ -246,7 +259,7 @@ private suspend fun readFrames(video: LoopVideo, feed: LoopFeed) = withContext(D
     val small = feed.small?.let { Surface.makeRasterN32Premul(it.width, it.height) }
     val tiny = feed.tiny?.let { Surface.makeRasterN32Premul(it.width, it.height) }
     val paint = Paint()
-    val tinyPaint = edgePaint()
+    val tinies = TinyCopier()
     try {
         if (!bitmap.allocPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))) return@withContext
         val pixels = bitmap.peekPixels() ?: return@withContext
@@ -268,8 +281,7 @@ private suspend fun readFrames(video: LoopVideo, feed: LoopFeed) = withContext(D
                 small.canvas.drawImageRect(frame, all, Rect.makeWH(small.width.toFloat(), small.height.toFloat()), Shrink, paint, true)
                 val copy = small.makeImageSnapshot()
                 if (tiny != null) {
-                    tiny.canvas.clear(0)
-                    tiny.canvas.drawImageRect(copy, Rect.makeWH(copy.width.toFloat(), copy.height.toFloat()), Rect.makeWH(tiny.width.toFloat(), tiny.height.toFloat()), Shrink, tinyPaint, true)
+                    tinies.draw(copy, tiny)
                     feed.tinies?.put(tiny.makeImageSnapshot())
                 }
                 feed.smalls?.put(copy)
@@ -282,7 +294,7 @@ private suspend fun readFrames(video: LoopVideo, feed: LoopFeed) = withContext(D
         small?.close()
         tiny?.close()
         paint.close()
-        tinyPaint.close()
+        tinies.close()
     }
 }
 // The album's square loop over its cover: the cover first, then the loop
