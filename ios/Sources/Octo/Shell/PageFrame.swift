@@ -4,9 +4,8 @@ import SwiftUI
 import UIKit
 
 /// A page's big title: 32 point Black, scrolling with the page under the bar. Always whole:
-/// never cut short and never broken inside a word. A long title wraps between its words; a
-/// single word too wide for the line on its own is set just small enough to fit (never below
-/// half size). It names its page for the bar, which shows the name once the page has scrolled
+/// never cut short and never broken inside a word. A title too wide for its line is set just
+/// small enough to fit on one line, at every text size, and never wraps. It names its page for the bar, which shows the name once the page has scrolled
 /// these capitals up to the status bar; the title fades out just before.
 struct ScreenTitle: View {
     let text: String
@@ -86,16 +85,12 @@ struct SectionTitle: View {
 enum TitleFit {
     static func scale(_ text: String, size: CGFloat, weight: UIFont.Weight, tracking: CGFloat, width: CGFloat) -> CGFloat {
         guard width > 0, !text.isEmpty else { return 1 }
-        var scale = 1.0
-        // Type does not scale quite evenly, so it is measured again after each step.
-        for _ in 0..<3 {
-            let font = UIFont.systemFont(ofSize: size * scale, weight: weight)
-            let step = fitScale(widest: widestStretch(breakableText(text), font: font, tracking: tracking), width: Double(width))
-            if step >= 1 { break }
-            scale = max(titleLeastShare, scale * step)
-            if scale <= titleLeastShare { break }
-        }
-        return CGFloat(scale)
+        // The whole title on one line, at any text size: it is set just small enough to fit.
+        let one = text.replacingOccurrences(of: "\n", with: " ")
+        return CGFloat(oneLineTitleScale(width: Double(width)) { share in
+            let font = UIFont.systemFont(ofSize: size * share, weight: weight)
+            return Double((one as NSString).size(withAttributes: [.font: font, .kern: tracking]).width)
+        })
     }
 
     /// The widest stretch of the text a line may not break inside: a word, the part of one a line

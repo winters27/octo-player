@@ -73,6 +73,14 @@ fun HealthCheck.fixAllLabel(count: Int): String = when (this) {
     HealthCheck.NoTrackNumber -> "Look up ${countText(count, "song", "songs")}"
 }
 
+// The same button in fewer words, for a line too narrow for the whole label: the title above it
+// never shortens, the button does. The other checks' labels are as short as they get.
+fun HealthCheck.fixAllShortLabel(count: Int): String = when (this) {
+    HealthCheck.NoYear, HealthCheck.NoGenre, HealthCheck.NoAlbumArtist -> "Fill in ${countText(count, "song", "songs")}"
+    HealthCheck.NoLength -> "Find better copies"
+    else -> fixAllLabel(count)
+}
+
 // How a fix for a check works, in a sentence, for the preview.
 fun HealthCheck.fixMeaning(): String = when (this) {
     HealthCheck.Duplicates ->

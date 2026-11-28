@@ -29,3 +29,21 @@ public func actionsBeside(titleWidth: Double, actionsWidth: Double, gap: Double,
     guard let width else { return true }
     return titleWidth + gap + actionsWidth <= width
 }
+
+/// The least a title is set at when it must stay on one line, as a share of its size.
+public let titleOneLineLeastShare = 0.1
+
+/// How small a page title's type must be for the whole title to fit `width` on one line, as a
+/// share of its size: 1 when it already fits. `measure` gives the title's width in points at a
+/// share of its size. Type does not scale quite evenly, so it is measured again after each step.
+public func oneLineTitleScale(width: Double, measure: (Double) -> Double) -> Double {
+    guard width > 0 else { return 1 }
+    var scale = 1.0
+    for _ in 0..<8 {
+        let wide = measure(scale)
+        if wide <= width { break }
+        scale = max(titleOneLineLeastShare, scale * fitScale(widest: wide, width: width))
+        if scale <= titleOneLineLeastShare { break }
+    }
+    return scale
+}

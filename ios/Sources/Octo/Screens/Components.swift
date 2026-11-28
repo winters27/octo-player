@@ -140,6 +140,7 @@ struct TrackRow: View {
     @Environment(Downloads.self) private var downloads
     @Environment(\.songSelection) private var selection
     @Environment(\.octoPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var key: String { selectKey ?? track.id }
     private var song: Song { track.asSong }
@@ -256,15 +257,30 @@ struct TrackRow: View {
                         .foregroundStyle(OctoColor.textMuted)
                         .lineLimit(1)
                 }
+                if stacksTail {
+                    HStack(spacing: 6) {
+                        sourceMark
+                        lengthSlot
+                        Spacer(minLength: 0)
+                        end
+                    }
+                }
             }
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                sourceMark
-                lengthSlot
+            .frame(maxWidth: stacksTail ? .infinity : nil, alignment: .leading)
+            if !stacksTail {
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    sourceMark
+                    lengthSlot
+                }
+                end
             }
-            end
         }
     }
+
+    /// At the accessibility text sizes the length and the button sit on a second line under the
+    /// title, so neither is cut beside it.
+    private var stacksTail: Bool { songRowStacksTail(accessibilitySize: textSize.isAccessibilitySize) }
 
     @ViewBuilder
     private var leadView: some View {

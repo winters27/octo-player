@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -73,6 +74,7 @@ import app.winters.octo.health.changes
 import app.winters.octo.health.checkWords
 import app.winters.octo.health.countLabel
 import app.winters.octo.health.fixAllLabel
+import app.winters.octo.health.fixAllShortLabel
 import app.winters.octo.health.healthOverview
 import app.winters.octo.health.heading
 import app.winters.octo.health.joinRuleLine
@@ -607,7 +609,7 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
         check.title(),
         onBack,
         actions = if (fixAll == null || fixAll.count == 0) null else {
-            { AccentButton(check.fixAllLabel(fixAll.count), onClick = { vm.openFixAll(check, fixAll) }, size = ButtonSize.Small) }
+            { AccentButton(if (LocalDensity.current.fontScale >= 1.5f) check.fixAllShortLabel(fixAll.count) else check.fixAllLabel(fixAll.count), onClick = { vm.openFixAll(check, fixAll) }, size = ButtonSize.Small) }
         },
     )
     val problem = (shown as? HealthShown.Problem)?.words

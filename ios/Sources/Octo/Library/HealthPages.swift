@@ -85,8 +85,12 @@ struct HealthCheckPage: View {
                         let fixAll = fixAllButton(found, health)
                         if fixAll.count > 0 {
                             ControlLine {
-                                AccentButton(found.fixAllLabel(fixAll.count), size: .small, action: fixAll.open)
-                                    .padding(.trailing, 7)
+                                // The label shortens before the line gives way; the title above never does.
+                                ViewThatFits(in: .horizontal) {
+                                    AccentButton(found.fixAllLabel(fixAll.count), size: .small, action: fixAll.open)
+                                    AccentButton(found.fixAllShortLabel(fixAll.count), size: .small, action: fixAll.open)
+                                }
+                                .padding(.trailing, 7)
                             }
                         }
                     }

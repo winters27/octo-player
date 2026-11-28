@@ -238,4 +238,16 @@ import Testing
         #expect(HealthCheck.noYear.fixAllLabel(1) == "Fill in 1 song from its album")
         #expect(HealthCheck.noYear.fixAllLabel(2) == "Fill in 2 songs from their albums")
     }
+
+    /// Fails without the change: the long label was the only one, and at the largest text it
+    /// pushed the page's title off the screen. The short one is never longer and keeps the count.
+    @Test func theShortFixAllLabelsKeepTheCountAndAreNeverLonger() {
+        #expect(HealthCheck.noGenre.fixAllShortLabel(1) == "Fill in 1 song")
+        #expect(HealthCheck.noYear.fixAllShortLabel(12) == "Fill in 12 songs")
+        #expect(HealthCheck.noLength.fixAllShortLabel(3) == "Find better copies")
+        #expect(HealthCheck.duplicates.fixAllShortLabel(2) == HealthCheck.duplicates.fixAllLabel(2))
+        for check in HealthCheck.allCases {
+            for count in [1, 2, 1_234] { #expect(check.fixAllShortLabel(count).count <= check.fixAllLabel(count).count) }
+        }
+    }
 }

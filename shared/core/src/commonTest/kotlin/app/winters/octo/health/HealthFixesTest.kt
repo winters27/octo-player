@@ -277,4 +277,16 @@ class HealthFixesTest {
         assertEquals("Fill in 1 song from its album", HealthCheck.NoYear.fixAllLabel(1))
         assertEquals("Fill in 2 songs from their albums", HealthCheck.NoYear.fixAllLabel(2))
     }
+
+    // Red when the short labels grow back to the long ones: at the largest text they must fit a line
+    // the title shares, and they keep the count.
+    @Test
+    fun theShortFixAllLabelsKeepTheCountAndAreNeverLonger() {
+        assertEquals("Fill in 1 song", HealthCheck.NoGenre.fixAllShortLabel(1))
+        assertEquals("Fill in 12 songs", HealthCheck.NoYear.fixAllShortLabel(12))
+        assertEquals("Find better copies", HealthCheck.NoLength.fixAllShortLabel(3))
+        assertEquals(HealthCheck.Duplicates.fixAllLabel(2), HealthCheck.Duplicates.fixAllShortLabel(2))
+        for (check in HealthCheck.entries) for (count in listOf(1, 2, 1_234))
+            assertTrue(check.fixAllShortLabel(count).length <= check.fixAllLabel(count).length)
+    }
 }

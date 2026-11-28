@@ -93,6 +93,16 @@ extension HealthCheck {
         }
     }
 
+    /// The same button in fewer words, for a line too narrow for the whole label: the title above
+    /// it never shortens, the button does. The other checks' labels are as short as they get.
+    public func fixAllShortLabel(_ count: Int) -> String {
+        switch self {
+        case .noYear, .noGenre, .noAlbumArtist: "Fill in \(countText(count, "song", "songs"))"
+        case .noLength: "Find better copies"
+        default: fixAllLabel(count)
+        }
+    }
+
     /// How a fix for a check works, in a sentence, for the preview.
     public var fixMeaning: String {
         switch self {

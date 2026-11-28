@@ -76,4 +76,25 @@ import Testing
         #expect(!actionsBeside(titleWidth: 101, actionsWidth: 200, gap: 12, width: 312))
         #expect(actionsBeside(titleWidth: 5_000, actionsWidth: 200, gap: 12, width: nil))
     }
+
+    /// Fails without the change: a title wider than its line wrapped between its words, so only a
+    /// single long word was ever set smaller. Now the whole title fits on one line at every size,
+    /// the longest of them on a 375 pt phone (a 335 pt line) at the default and the largest size.
+    @Test func aTitleTooWideForItsLineIsSetSmallEnoughToFitOneLine() {
+        let titles = ["Songs you have twice", "A Song Title Of Forty Characters Long!!", "An Album Title That Goes On And On For Sixty Characters Or So"]
+        for size in [32.0, 80.0] {
+            for title in titles {
+                let measure = { (share: Double) in Double(title.count) * 0.6 * size * share }
+                let scale = oneLineTitleScale(width: 335, measure: measure)
+                #expect(measure(scale) <= 335, "\(title) at \(size)")
+                #expect(scale <= 1)
+                if measure(1) > 335 { #expect(measure(scale) > 335 * 0.9, "not set smaller than it needs: \(title) at \(size)") }
+            }
+        }
+        // A title that fits keeps its size.
+        #expect(oneLineTitleScale(width: 335, measure: { $0 * 200 }) == 1)
+        // Type that scales unevenly (the drawn width falls slower than the size) is measured again.
+        let uneven = { (share: Double) in 600 * share.squareRoot() }
+        #expect(uneven(oneLineTitleScale(width: 300, measure: uneven)) <= 300)
+    }
 }

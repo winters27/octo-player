@@ -191,6 +191,8 @@ struct SheetScrollArea<Content: View>: View {
     var target: String?
     /// What to bring into view as the sheet opens, by its id.
     var startAt: String?
+    /// The space between the content's rows; a page that spaces its own rows passes 0.
+    var spacing: CGFloat = 12
     @ViewBuilder var content: Content
     @State private var moreBelow = false
     @Environment(\.octoPalette) private var palette
@@ -198,7 +200,8 @@ struct SheetScrollArea<Content: View>: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) { content }
+                VStack(alignment: .leading, spacing: spacing) { content }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 4)
                     .id("top")

@@ -95,6 +95,9 @@ private struct HealthSheetView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.updatesFrequently)
+                // The sheet replaces the one VoiceOver was reading, so what the run did is said
+                // once, as a whole, as the sheet turns to Done.
+                .onAppear { AccessibilityNotification.Announcement(outcome.summary()).post() }
             }
         }
     }
@@ -251,26 +254,25 @@ private struct SheetPage<Buttons: View, Content: View>: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(OctoColor.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 20)
-                        .accessibilityAddTraits(.isHeader)
-                    content
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 12)
+            SheetScrollArea(spacing: 0) {
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(OctoColor.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 16)
+                    .accessibilityAddTraits(.isHeader)
+                content
             }
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaBar(edge: .bottom, spacing: 0) {
-                HStack(spacing: 10) { buttons }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
+                // Side by side while they fit; at the largest text one above the other, whole.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { buttons }
+                    VStack(alignment: .trailing, spacing: 10) { buttons }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
             }
         }
     }

@@ -26,4 +26,24 @@ import Testing
         #expect(healthSheetOpensLarge(accessibilitySize: true))
         #expect(!healthSheetOpensLarge(accessibilitySize: false))
     }
+
+    /// Fails without the change: the words were given a frame as tall as the cap, so a one-line
+    /// notice's glass filled 45% of the screen. A one-line notice takes its own height; a long
+    /// one takes the cap and scrolls.
+    @Test func aOneLineNoticeTakesItsOwnHeightAndALongOneTheCap() {
+        let cap = longNoticeWordsHeight(screen: 852)
+        #expect(heightUpTo(proposed: nil, cap: cap) == cap)
+        #expect(heightUpTo(proposed: 120, cap: cap) == 120)
+        #expect(heightUpTo(proposed: 900, cap: cap) == cap)
+        #expect(wordsHeightTaken(content: 40, proposed: 900, cap: cap) == 40)
+        #expect(wordsHeightTaken(content: 40, proposed: nil, cap: cap) == 40)
+        #expect(wordsHeightTaken(content: 2_000, proposed: 900, cap: cap) == cap)
+    }
+
+    /// Fails without the change: the length and button sat beside the title at every size and were
+    /// cut to "2:..." at the largest. Twin: at the default size the row is as it was.
+    @Test func aSongRowPutsItsTailOnASecondLineOnlyAtTheAccessibilitySizes() {
+        #expect(songRowStacksTail(accessibilitySize: true))
+        #expect(!songRowStacksTail(accessibilitySize: false))
+    }
 }

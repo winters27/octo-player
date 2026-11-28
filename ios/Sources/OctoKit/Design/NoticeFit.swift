@@ -19,3 +19,21 @@ public func longNoticeStacksAction(long: Bool, accessibilitySize: Bool) -> Bool 
 public func healthSheetOpensLarge(accessibilitySize: Bool) -> Bool {
     accessibilitySize
 }
+
+/// The height a view that takes up to `cap` points is offered: what its parent proposes, never
+/// more than the cap, and the cap itself when the parent names no height. A one-line notice then
+/// asks for its own height, and only a long one grows to the cap.
+public func heightUpTo(proposed: Double?, cap: Double) -> Double {
+    min(proposed ?? cap, cap)
+}
+
+/// The height a notice's words take of what they are offered: their own, up to the offer.
+public func wordsHeightTaken(content: Double, proposed: Double?, cap: Double) -> Double {
+    min(content, heightUpTo(proposed: proposed, cap: cap))
+}
+
+/// Whether a song row puts its source mark, length and button on a second line under the title:
+/// at the accessibility text sizes, where beside the title they would be cut to a letter or two.
+public func songRowStacksTail(accessibilitySize: Bool) -> Bool {
+    accessibilitySize
+}

@@ -68,6 +68,22 @@ private struct ToastPill: View {
     let screenHeight: CGFloat
     let dismiss: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
+    /// The depth of each cut edge's fade: a line and a half of the words, growing with the text.
+    @ScaledMetric(relativeTo: .subheadline) private var fade: CGFloat = 24
+    /// Which sides of the scrolled words have more of them beyond the glass.
+    @State private var more = WordsBeyond(above: false, below: false)
+
+    /// Fades the words out at each edge that has more words beyond it, and leaves a clear edge
+    /// alone, so the words never fade where there is nothing more to read.
+    private var fadeMask: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.black.opacity(more.above ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: fade)
+            Rectangle()
+            LinearGradient(colors: [.black, .black.opacity(more.below ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+                .frame(height: fade)
+        }
+    }
 
     var body: some View {
         if toast.long { pill(RoundedRectangle(cornerRadius: 24, style: .continuous)) } else { pill(Capsule()) }
@@ -117,13 +133,22 @@ private struct ToastPill: View {
     @ViewBuilder
     private var words: some View {
         if toast.long {
-            ViewThatFits(in: .vertical) {
-                text.frame(maxWidth: .infinity, alignment: .leading)
-                ScrollView { text.frame(maxWidth: .infinity, alignment: .leading) }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollEdgeEffectStyle(.soft, for: .all)
+            UpToHeight(cap: CGFloat(longNoticeWordsHeight(screen: Double(screenHeight)))) {
+                ViewThatFits(in: .vertical) {
+                    text.frame(maxWidth: .infinity, alignment: .leading)
+                    ScrollView { text.frame(maxWidth: .infinity, alignment: .leading) }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .onScrollGeometryChange(for: WordsBeyond.self) { geometry in
+                            WordsBeyond(
+                                above: geometry.contentOffset.y + geometry.contentInsets.top > 1,
+                                below: geometry.contentOffset.y + geometry.containerSize.height < geometry.contentSize.height - 1
+                            )
+                        } action: { _, beyond in
+                            more = beyond
+                        }
+                        .mask(fadeMask)
+                }
             }
-            .frame(maxHeight: longNoticeWordsHeight(screen: Double(screenHeight)))
         } else {
             text
         }
@@ -159,5 +184,27 @@ private struct ToastActionPress: ButtonStyle {
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
             .padding(7)
             .contentShape(Capsule())
+    }
+}
+
+/// Which sides of a scrolled notice have more words beyond them.
+private struct WordsBeyond: Equatable {
+    var above: Bool
+    var below: Bool
+}
+
+/// Offers its one child up to `cap` points of height: what the parent proposes, never more, so a
+/// one-line notice is as tall as its words and a long one grows to the cap and scrolls.
+private struct UpToHeight: Layout {
+    let cap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let height = CGFloat(heightUpTo(proposed: proposal.height.map(Double.init), cap: Double(cap)))
+        return child.sizeThatFits(ProposedViewSize(width: proposal.width, height: height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
