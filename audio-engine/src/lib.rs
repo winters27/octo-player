@@ -8,6 +8,7 @@ pub mod crossfade;
 pub mod deck;
 pub mod decode;
 pub mod error;
+pub mod events;
 pub mod fifo;
 pub mod hooks;
 pub mod lane;

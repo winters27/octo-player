@@ -105,11 +105,26 @@ impl Timeline {
             moment.secs = last.secs;
         }
         inner.last = Some(moment);
-        // Markers well behind what is heard are no longer needed.
-        while inner.markers.len() > 1 && (inner.markers[1].frame as f64) < frame - 48_000.0 {
-            inner.markers.pop_front();
-        }
+        trim(&mut inner, frame);
         Some(moment)
+    }
+
+    /// The frames of the markers kept, oldest first.
+    // Read only by the timeline tests, which the trim commit adds; until
+    // then nothing calls it.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn marker_frames(&self) -> Vec<u64> {
+        self.lock().markers.iter().map(|m| m.frame).collect()
+    }
+}
+
+// Lets go of markers well behind ring frame `frame`, which is heard: a
+// second of them is kept, and the one before, so a moment just behind what
+// is heard still answers.
+fn trim(inner: &mut Inner, frame: f64) {
+    while inner.markers.len() > 1 && (inner.markers[1].frame as f64) < frame - 48_000.0 {
+        inner.markers.pop_front();
     }
 }
 

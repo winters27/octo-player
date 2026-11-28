@@ -741,6 +741,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_octo_audio_checksum_method_engine_queue(
     ): Int
+    external fun uniffi_octo_audio_checksum_method_engine_queued(
+    ): Int
     external fun uniffi_octo_audio_checksum_method_engine_replace_queue(
     ): Int
     external fun uniffi_octo_audio_checksum_method_engine_replace_upcoming(
@@ -875,6 +877,8 @@ internal object UniffiLib {
     external fun uniffi_octo_audio_fn_method_engine_position(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_octo_audio_fn_method_engine_queue(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_octo_audio_fn_method_engine_queued(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_octo_audio_fn_method_engine_replace_queue(`ptr`: Long,`items`: RustBuffer.ByValue,`current`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1171,6 +1175,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_octo_audio_checksum_method_engine_queue() and 0xFFFF) != 45348) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_octo_audio_checksum_method_engine_queued() and 0xFFFF) != 46433) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_octo_audio_checksum_method_engine_replace_queue() and 0xFFFF) != 34454) {
@@ -1907,6 +1914,12 @@ public interface EngineInterface {
     fun `queue`(): QueueSnapshot
     
     /**
+     * How many events wait for the listener, and how many calls wait for
+     * the engine's own thread, now.
+     */
+    fun `queued`(): QueuedCounts
+    
+    /**
      * Replaces the whole queue, in the order it plays, around the playing
      * song, which carries on untouched. The playing song is found in
      * `items` by its id, and `current` is its place when it is not there.
@@ -2346,6 +2359,23 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_octo_audio_fn_method_engine_queue(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * How many events wait for the listener, and how many calls wait for
+     * the engine's own thread, now.
+     */override fun `queued`(): QueuedCounts {
+            return FfiConverterTypeQueuedCounts.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_octo_audio_fn_method_engine_queued(
         it,
         _status)
 }
@@ -4841,6 +4871,53 @@ public object FfiConverterTypeQueueSnapshot: FfiConverterRustBuffer<QueueSnapsho
     override fun write(value: QueueSnapshot, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`itemIds`, buf)
             FfiConverterOptionalUInt.write(value.`currentIndex`, buf)
+    }
+}
+
+
+
+/**
+ * How many messages wait in the engine's two queues right now.
+ */
+data class QueuedCounts (
+    /**
+     * Events not yet handed to the listener.
+     */
+    val `events`: kotlin.ULong
+    , 
+    /**
+     * Calls the engine's own thread has not taken yet.
+     */
+    val `commands`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQueuedCounts: FfiConverterRustBuffer<QueuedCounts> {
+    override fun read(buf: ByteBuffer): QueuedCounts {
+        return QueuedCounts(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: QueuedCounts) = (
+            FfiConverterULong.allocationSize(value.`events`) +
+            FfiConverterULong.allocationSize(value.`commands`)
+    )
+
+    override fun write(value: QueuedCounts, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`events`, buf)
+            FfiConverterULong.write(value.`commands`, buf)
     }
 }
 

@@ -170,6 +170,15 @@ pub struct PlaybackPosition {
     pub duration_ms: Option<u64>,
 }
 
+/// How many messages wait in the engine's two queues right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QueuedCounts {
+    /// Events not yet handed to the listener.
+    pub events: u64,
+    /// Calls the engine's own thread has not taken yet.
+    pub commands: u64,
+}
+
 /// The queue as the engine holds it.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct QueueSnapshot {
@@ -269,6 +278,8 @@ pub struct Engine {
     shared: Arc<Shared>,
     player: Mutex<Option<thread::JoinHandle<()>>>,
     events: Mutex<Option<thread::JoinHandle<()>>>,
+    // How many events wait in the queue to the event thread.
+    events_waiting: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[uniffi::export]
@@ -502,6 +513,15 @@ impl Engine {
         self.shared.device_reopens.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// How many events wait for the listener, and how many calls wait for
+    /// the engine's own thread, now.
+    pub fn queued(&self) -> QueuedCounts {
+        QueuedCounts {
+            events: self.events_waiting.load(std::sync::atomic::Ordering::Relaxed) as u64,
+            commands: self.commands.len() as u64,
+        }
+    }
+
     /// Replaces the certificates trusted for streams. A server's certificate
     /// is checked the system's way first; only when that fails is it let
     /// through, and only when its host has a pin equal to its SHA-256.
@@ -570,14 +590,14 @@ impl Engine {
         track_infos: &'static std::sync::atomic::AtomicI64,
     ) -> Arc<Self> {
         let (commands, command_rx) = unbounded();
-        let (event_tx, event_rx) = unbounded::<EngineEvent>();
+        let (event_tx, event_rx, events_waiting) = crate::events::channel();
         let shared = Arc::new(Shared::counting(track_infos));
         let events_shared = shared.clone();
         let events = thread::Builder::new()
             .name("octo-events".into())
             .spawn(move || {
                 // Calls into the app happen here, never on the audio path.
-                for event in event_rx {
+                while let Some(event) = event_rx.recv() {
                     let listener = events_shared.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if let Some(listener) = listener {
                         listener.on_event(event);
@@ -604,6 +624,7 @@ impl Engine {
             shared,
             player: Mutex::new(Some(player)),
             events: Mutex::new(Some(events)),
+            events_waiting,
         })
     }
 

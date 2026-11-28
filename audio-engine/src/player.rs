@@ -21,6 +21,7 @@ use crate::automix::{
 use crate::crossfade::{FadeSong, SHORTEST_FADE_MS, blend_decision};
 use crate::deck::{Deck, DeckStatus};
 use crate::decode::TrackInfo;
+use crate::events::EventSender;
 use crate::lane::Lane;
 use crate::live::LenCount;
 use crate::mixer::{FadeShape, Marker, MixState, Mixer, Transition};
@@ -123,7 +124,7 @@ pub enum Command {
 pub struct Driven {
     pub driver: Box<dyn Driver>,
     pub commands: Receiver<Command>,
-    pub events: Sender<EngineEvent>,
+    pub events: EventSender,
     pub shared: Arc<Shared>,
 }
 
@@ -346,7 +347,7 @@ struct Out {
 struct Player {
     driver: Box<dyn Driver>,
     commands: Receiver<Command>,
-    events: Sender<EngineEvent>,
+    events: EventSender,
     shared: Arc<Shared>,
     queue: Vec<Entry>,
     current: Option<usize>,
@@ -473,7 +474,7 @@ pub fn run(driven: Driven) {
 
 impl Player {
     fn emit(&self, event: EngineEvent) {
-        let _ = self.events.send(event);
+        self.events.send(event);
     }
 
     fn set_state(&mut self, state: PlaybackState) {
@@ -950,7 +951,7 @@ impl Player {
             if let Some(i) = self.queue.iter().position(|e| e.key == key) {
                 self.queue[i].failed = true;
                 let id = self.queue[i].item.id.clone();
-                let _ = self.events.send(EngineEvent::Error {
+                self.events.send(EngineEvent::Error {
                     kind: failure.kind,
                     message: failure.message.clone(),
                     item_id: Some(id),

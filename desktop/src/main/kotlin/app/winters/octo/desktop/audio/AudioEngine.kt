@@ -21,6 +21,10 @@ import app.winters.octo.audio.RepeatMode as EngineRepeat
 // in (with a fraction, for word-by-word lyrics), and its length when known.
 data class Heard(val itemId: String?, val positionMs: Double, val durationMs: Long?)
 
+// How many events wait in the engine for the listener, and how many calls
+// wait for the engine's own thread.
+data class EngineQueued(val events: Long, val commands: Long)
+
 // The calls the desktop player makes on the audio engine. The real one is
 // the Rust engine through its bindings; the tests give a pretend one that
 // writes down what it was asked, so the player's side can be checked
@@ -85,6 +89,9 @@ interface AudioEngine : AutoCloseable {
     // How many times the engine opened its output device again since it
     // started; null when it cannot say.
     fun deviceReopens(): Long? = null
+
+    // What waits in the engine's queues now; null when it cannot say.
+    fun queued(): EngineQueued? = null
 
     fun heard(): Heard
 
@@ -188,6 +195,10 @@ class NativeAudioEngine(private val engine: Engine) : AudioEngine {
     override fun outputFormat(): EngineFormat? = ifOpen(null) { engine.outputFormat() }
 
     override fun deviceReopens(): Long? = ifOpen(null) { engine.deviceReopens().toLong() }
+
+    override fun queued(): EngineQueued? = ifOpen(null) {
+        engine.queued().let { EngineQueued(it.events.toLong(), it.commands.toLong()) }
+    }
 
     override fun heard(): Heard = ifOpen(lastHeard) {
         val p = engine.position()
