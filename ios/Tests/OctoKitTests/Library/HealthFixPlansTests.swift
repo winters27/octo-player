@@ -212,4 +212,19 @@ import Testing
         // A library of this phone's own songs never waits for a server.
         #expect(checkPageStage(hasServer: false, read: .notRead, waited: false) == .settled)
     }
+
+    /// Fails without the change: with the read answered the page must be the fixable one, with its
+    /// buttons and the fix's own words, not the pending page nor a refusal. A read still out, with
+    /// the same server rows, is the pending page.
+    @Test func aReadAnsweredWithActionsGivesTheFixablePageAndAPendingOneThePendingPage() {
+        let actions = FileActions(enabled: true, allowed: true, dryRun: false, actions: ["remove", "retag", "joinAlbum"], admin: true)
+        let read = ActionsRead.read(actions)
+        #expect(checkPageStage(hasServer: true, read: .notRead, waited: false) == .pending)
+        #expect(checkPageStage(hasServer: true, read: read, waited: false) == .settled)
+        #expect(healthRefusal(.duplicates, read: read) == nil)
+        #expect(healthOffers(actions).fixDuplicates)
+        let words = checkWords(check: .duplicates, refusal: nil, rule: nil, fixable: true, mixed: false, count: 2)
+        #expect(words.primary == "\(HealthCheck.duplicates.meaning) \(HealthCheck.duplicates.fixMeaning)")
+        #expect(words.hand == nil)
+    }
 }
