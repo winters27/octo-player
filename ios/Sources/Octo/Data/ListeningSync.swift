@@ -5,21 +5,11 @@ import OctoKit
 /// How many songs go in one star or unstar call, so the address stays short.
 private let starBatch = 50
 
-/// What keeping in step with each kept server remembers between launches: the stars and ratings
-/// both sides last agreed on, plays waiting to be sent, and plays already sent. Each account's are
-/// its own, by the kept server's id, since song ids only mean something on their server.
+/// The plays waiting to be sent to each kept server, kept on the phone between launches by the
+/// kept server's id: they happened, whichever library is open, so the server is still owed them.
+/// What both sides last agreed on (stars, ratings, plays already sent) is the catalog's own.
 struct ListeningStore {
     private let prefs = Prefs("listening")
-
-    func synced(_ account: String) -> Set<String> { prefs.strings("synced_stars", account) }
-    func updateSynced(_ account: String, _ change: (Set<String>) -> Set<String>) {
-        prefs.set(strings: change(synced(account)), "synced_stars", account)
-    }
-
-    func syncedRatings(_ account: String) -> [String: Int] { decodeRatings(prefs.strings("synced_ratings", account)) }
-    func updateSyncedRatings(_ account: String, _ change: ([String: Int]) -> [String: Int]) {
-        prefs.set(strings: encodeRatings(change(syncedRatings(account))), "synced_ratings", account)
-    }
 
     func pending(_ account: String) -> [PendingPlay] { decodePending(prefs.strings("pending_plays", account)) }
     func addPending(_ account: String, _ play: PendingPlay) {
@@ -27,17 +17,11 @@ struct ListeningStore {
     }
 
     /// A waiting play is done with: sent, or refused for good.
-    func finishPending(_ account: String, _ play: PendingPlay, sent: Bool) {
+    func finishPending(_ account: String, _ play: PendingPlay) {
         prefs.set(strings: encodePending(pending(account).filter { $0 != play }), "pending_plays", account)
-        if sent { updateSent(account) { $0.plusSent(play.serverId, play.startedAt) } }
     }
 
-    func sent(_ account: String) -> [String: SentPlays] { decodeSent(prefs.strings("sent_plays", account)) }
-    func updateSent(_ account: String, _ change: ([String: SentPlays]) -> [String: SentPlays]) {
-        prefs.set(strings: encodeSent(change(sent(account))), "sent_plays", account)
-    }
-
-    /// Forgets everything kept for a server taken off the list.
+    /// Forgets everything kept here for a server taken off the list.
     func forget(_ account: String) { prefs.forgetAccount(account) }
 }
 
@@ -49,25 +33,23 @@ struct ListeningStore {
 final class ListeningSync {
     private let session: Session
     private let library: Library
-    let store = ListeningStore()
+    private let store = ListeningStore()
     /// One reconcile or send of each kind at a time.
     private let stars = SerialWork()
     private let plays = SerialWork()
     private let ratings = SerialWork()
-    /// Plays still being noted, so a switch can wait for them.
-    private var noting: [UUID: Task<Void, Never>] = [:]
+    /// Plays still being written and noted, so a switch can wait for them.
+    private let notes = PlayNotes()
 
     init(session: Session, library: Library, sync: ServerSync) {
         self.session = session
         self.library = library
         sync.afterSync("listening") { [weak self] in await self?.afterSync() }
-        refreshSent()
     }
 
-    /// The plays sent to the server in use, for counting the server's plays once.
-    func refreshSent() {
-        library.sentPlays = session.inUse.map { store.sent($0.account) } ?? [:]
-    }
+    /// The server in use now. A play reads it as it is counted, so a switch made while the play is
+    /// written does not send it to the next server.
+    var serverInUse: ServerInUse? { session.inUse }
 
     /// Runs after each copy of the server's library: brings likes and stars together, rating
     /// with rating, notes which sent plays the server now counts, and sends plays that could not
@@ -79,8 +61,8 @@ final class ListeningSync {
         await ratings.run { [weak self] in await self?.syncRatings(server) }
         var lastPlayed: [String: Int64?] = [:]
         for copy in copies { lastPlayed[copy.serverId] = copy.lastPlayedAt }
-        store.updateSent(server.account) { $0.foldedInto(lastPlayed) }
-        refreshSent()
+        let held = lastPlayed
+        _ = try? await library.store.updateMark(kind: .sentPlays, owner: server.account) { encodeSent(decodeSent($0).foldedInto(held)) }
         await plays.run { [weak self] in await self?.sendPending(server) }
     }
 
@@ -94,7 +76,11 @@ final class ListeningSync {
                 let failure = await failureOf {
                     if liked { try await server.client.star(songIds: ids) } else { try await server.client.unstar(songIds: ids) }
                 }
-                if failure == nil { self.store.updateSynced(server.account) { liked ? $0.union(ids) : $0.subtracting(ids) } }
+                if failure == nil {
+                    _ = try? await self.library.store.updateMark(kind: .syncedStars, owner: server.account) {
+                        liked ? $0.union(ids) : $0.subtracting(ids)
+                    }
+                }
             }
         }
     }
@@ -112,11 +98,12 @@ final class ListeningSync {
                 var sent = true
                 for id in ids where await failureOf({ try await server.client.setRating(id, rating: rating) }) != nil { sent = false }
                 if sent {
-                    self.store.updateSyncedRatings(server.account) { before in
-                        var next = before
+                    let encoded = try? await self.library.store.updateMark(kind: .syncedRatings, owner: server.account) { before in
+                        var next = decodeRatings(before)
                         for id in ids { next[id] = rating > 0 ? rating : nil }
-                        return next
+                        return encodeRatings(next)
                     }
+                    if let encoded { LegacyMarksReader.mirrorRatings(account: server.account, encoded) }
                 }
             }
         }
@@ -131,31 +118,42 @@ final class ListeningSync {
         }
     }
 
-    /// A play counted. It waits in its server's queue until the server has it.
-    func played(_ trackId: String, startedAt: Int64) {
-        guard let server = session.inUse else { return }
-        let key = UUID()
-        noting[key] = Task { [weak self] in
-            guard let self else { return }
-            defer { self.noting[key] = nil }
-            guard let id = await self.serverIds(server, trackId).first else { return }
-            self.store.addPending(server.account, PendingPlay(serverId: id, startedAt: startedAt))
-            await self.plays.run { await self.sendPending(server) }
-        }
+    /// Starts a play's work at once, for the server the caller read as the play counted, and keeps
+    /// it until it ends, so `noted()` waits for it.
+    func noting(for server: ServerInUse?, _ work: @escaping @MainActor (ServerInUse?) async -> Void) {
+        notes.note(for: server, work)
     }
 
-    /// Waits until every play counted so far is noted for its server: before a switch, so the last
-    /// song counts for the server it played from.
+    /// A play counted, for the server it was heard on. It waits in that server's queue until the
+    /// server has it. It runs inside the play's own noted work and starts no work of its own.
+    func note(server: ServerInUse?, trackId: String, startedAt: Int64) async {
+        guard let server else { return }
+        guard let id = await serverIds(server, trackId).first else { return }
+        store.addPending(server.account, PendingPlay(serverId: id, startedAt: startedAt))
+        await plays.run { await self.sendPending(server) }
+    }
+
+    /// Waits until every play counted so far is noted for its server, also any counted while it
+    /// waits: before a switch, so the last song counts for the server it played from.
     func noted() async {
-        for task in Array(noting.values) { await task.value }
+        await notes.noted()
+    }
+
+    /// Forgets what is kept for a server taken off the list: its waiting plays and the ratings an
+    /// older build reads here, and what both sides last agreed on in the catalog.
+    func forget(_ account: String) async {
+        store.forget(account)
+        try? await library.store.forgetMarks(owner: account, kinds: [.syncedStars, .syncedRatings, .sentPlays])
     }
 
     private func reconcile(_ server: ServerInUse, _ copies: [ServerCopy]) async {
         // Without the server's stars as they are now, nothing can be decided.
         guard let starred = try? await server.client.starred().song else { return }
         let store = library.store
+        // Nor without what both sides last agreed on: a record that cannot be read is not an empty one.
+        guard let synced = try? await store.syncMarks(.syncedStars, owner: server.account) else { return }
         let liked = Set((try? await store.likedIds()) ?? [])
-        let plan = reconcileStars(copies, liked: liked, starred: Set(starred.map(\.id)), synced: self.store.synced(server.account))
+        let plan = reconcileStars(copies, liked: liked, starred: Set(starred.map(\.id)), synced: synced)
         let starFailed = await inBatches(plan.star) { try await server.client.star(songIds: $0) }
         let unstarFailed = await inBatches(plan.unstar) { try await server.client.unstar(songIds: $0) }
         // A like from the server keeps the time it was starred there.
@@ -170,12 +168,14 @@ final class ListeningSync {
         let tracks = await library.tracks(ids: Array(plan.like))
         try? await store.likeAll(tracks.map { LikedTrack(trackId: $0.id, relinkKey: $0.relinkKey, likedAt: likedAt[$0.id] ?? now) })
         for id in plan.unlike { try? await store.unlike(id) }
-        self.store.updateSynced(server.account) { _ in plan.settled(starFailed: starFailed, unstarFailed: unstarFailed) }
+        let settled = plan.settled(starFailed: starFailed, unstarFailed: unstarFailed)
+        _ = try? await store.updateMark(kind: .syncedStars, owner: server.account) { _ in settled }
     }
 
     private func syncRatings(_ server: ServerInUse) async {
         let store = library.store
-        let before = self.store.syncedRatings(server.account)
+        guard let agreed = try? await store.syncMarks(.syncedRatings, owner: server.account) else { return }
+        let before = decodeRatings(agreed)
         var local: [String: Int] = [:]
         for row in (try? await store.ratings()) ?? [] { local[row.trackId] = cleanRating(row.rating) }
         let plan = reconcileRatings((try? await store.serverRatings()) ?? [], local: local, synced: before)
@@ -200,7 +200,10 @@ final class ListeningSync {
         var shown = plan.adopt
         for (song, send) in plan.send { shown[song] = send.rating }
         for (song, rating) in shown { try? await store.showRating(song, rating) }
-        self.store.updateSyncedRatings(server.account) { _ in plan.settled(failed: failed, before: before) }
+        let settled = encodeRatings(plan.settled(failed: failed, before: before))
+        if let encoded = try? await store.updateMark(kind: .syncedRatings, owner: server.account, { _ in settled }) {
+            LegacyMarksReader.mirrorRatings(account: server.account, encoded)
+        }
     }
 
     /// Sends the waiting plays oldest first, and stops at the first one the server cannot take now.
@@ -209,9 +212,13 @@ final class ListeningSync {
             let failure = await failureOf { try await server.client.scrobble(play.serverId, timeMs: play.startedAt, submission: true) }
             // Cut short (the work was stopped): the play waits for the next send.
             if let failure, isCancellation(failure) || worthRetrying(failure) { break }
-            store.finishPending(server.account, play, sent: failure == nil)
+            // The waiting list first: a sent mark lost counts the play once more on the phone, while
+            // a play still waiting after its send would reach the server twice.
+            store.finishPending(server.account, play)
+            if failure == nil {
+                try? await library.store.addSentPlay(owner: server.account, serverId: play.serverId, startedAt: play.startedAt)
+            }
         }
-        if session.inUse?.account == server.account { refreshSent() }
     }
 
     /// The ids that did not go through.

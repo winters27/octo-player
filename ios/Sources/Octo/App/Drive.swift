@@ -63,6 +63,14 @@ import UIKit
 ///   `GatewayDrive`
 /// - `servers:rows` opens Server and sync with two sample rows after the kept servers: one a
 ///   sign-in page turned away, one that needs https
+/// - `memorywarning` posts the system's memory warning once, as a real one comes
+/// - `tmplist` logs the names of the files in `tmp` that start with `octo-details-`, then
+///   `tmplist done count=N`
+/// - `notice:startedover`, `notice:startedover-noserver`, `notice:startedover-downloads` show the
+///   started-over notice for a kept server, for no kept server, and with the downloads line
+/// - `shell:newer`, `shell:cannotopen`, `shell:nospace`, `shell:notready` are read as the app
+///   starts, not here: that launch shows the launch screen with that line and its details action,
+///   and probes, opens and makes nothing
 @MainActor
 enum Drive {
     static func run(session: Session, player: Player, router: Router, motion: MotionSettings,
@@ -125,6 +133,12 @@ enum Drive {
             case "signin": GatewayDrive.signIn(value, router: router)
             case "servers": await GatewayDrive.servers(value, router: router)
             case "keychainProbe": KeychainProbe.run()
+            case "memorywarning":
+                NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: UIApplication.shared)
+            case "tmplist": listDetailsFiles()
+            case "notice": showStartedOver(value, router: router)
+            // Read by the launch before any part exists.
+            case "shell": break
             case "list":
                 guard let client = session.client,
                       let list = try? await client.playlists().first(where: { $0.name.caseInsensitiveCompare(value) == .orderedSame }),
@@ -188,6 +202,25 @@ enum Drive {
         let y = min(max(top, scroll.contentOffset.y + points), bottom)
         scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
         log.info("scroll: \(String(describing: type(of: scroll)), privacy: .public) at \(String(describing: scroll.frame), privacy: .public) to \(Double(y), privacy: .public)")
+    }
+
+    /// The names of the details files left in `tmp`, one line each, then their count.
+    private static func listDetailsFiles() {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? [])
+            .filter { $0.hasPrefix("octo-details-") }
+            .sorted()
+        for name in names { log.info("tmplist \(name, privacy: .public)") }
+        log.info("tmplist done count=\(names.count, privacy: .public)")
+    }
+
+    /// The started-over notice in one of its three forms, shown as the library shows it.
+    private static func showStartedOver(_ form: String, router: Router) {
+        switch form {
+        case "startedover": router.show(LaunchWords.startedOver(keptServer: true, heldDownloads: false))
+        case "startedover-noserver": router.show(LaunchWords.startedOver(keptServer: false, heldDownloads: false))
+        case "startedover-downloads": router.show(LaunchWords.startedOver(keptServer: true, heldDownloads: true))
+        default: break
+        }
     }
 
     /// More steps, added by parts of the app: each answers whether it took the step.

@@ -20,6 +20,7 @@ enum SettingsIcon {
     static let scrobbling = "chart.line.uptrend.xyaxis"
     static let backup = "archivebox"
     static let info = "info.circle"
+    static let help = "questionmark.circle"
     static let phone = "iphone"
     static let radio = "dot.radiowaves.left.and.right"
     static let headphones = "headphones"

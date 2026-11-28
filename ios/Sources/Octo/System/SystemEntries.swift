@@ -1,4 +1,5 @@
 import AVFoundation
+import CarPlay
 import Observation
 import Intents
 import OctoKit
@@ -243,7 +244,8 @@ enum QueueItemStreams {
     }
 }
 
-/// The app's delegate: quick actions, notices tapped, and the scene that hands them on.
+/// The app's delegate: quick actions, notices tapped, Siri, the downloads' background events,
+/// and the scene that hands them on. Each reaches the app's parts only through `Launch`.
 final class OctoAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -252,8 +254,12 @@ final class OctoAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
 
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        // The car's screen takes the configuration Info.plist names, with its own delegate.
+        if session.role == .carTemplateApplication {
+            return UISceneConfiguration(name: "CarPlay", sessionRole: session.role)
+        }
         if let item = options.shortcutItem, let shortcut = LauncherShortcut(rawValue: item.type) {
-            MainActor.assumeIsolated { SystemEntries.shared?.pendingShortcut = shortcut }
+            MainActor.assumeIsolated { Launch.shared.quickAction(shortcut) }
         }
         let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
         configuration.delegateClass = OctoSceneDelegate.self
@@ -266,14 +272,20 @@ final class OctoAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     }
 
     /// Siri hands the request over to play, with the app started in the background if need be.
+    /// An app started for it answers once its parts exist, or fails after 5 seconds.
     func application(_ application: UIApplication, handle intent: INIntent, completionHandler: @escaping (INIntentResponse) -> Void) {
-        guard let intent = intent as? INPlayMediaIntent, let actions = SystemActions.shared else {
+        Diagnostics.shared.note(.siri)
+        guard let intent = intent as? INPlayMediaIntent else {
             completionHandler(INPlayMediaIntentResponse(code: .failure, userActivity: nil))
             return
         }
         let ask = voiceAsk(SiriMediaHandler.request(intent))
         let shuffle = intent.playShuffled == true
         Task {
+            guard await Launch.shared.parts(within: 5) != nil, let actions = SystemActions.shared else {
+                completionHandler(INPlayMediaIntentResponse(code: .failure, userActivity: nil))
+                return
+            }
             let words = await actions.voice(ask)
             // "Shuffle ..." asks for the songs in a random order.
             if words == nil, shuffle, !actions.player.shuffled { actions.player.toggleShuffle() }
@@ -281,30 +293,50 @@ final class OctoAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         }
     }
 
+    /// The downloads' background session has events while the app was away: the system's handler
+    /// is kept until the session has handed over what it delivered.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        Launch.shared.downloadEvents(completionHandler)
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
     }
 
-    /// A family notice tapped opens the Family screen.
+    /// A family notice tapped opens the Family screen, once the app's parts exist.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         completionHandler()
-        Task { @MainActor in SystemEntries.shared?.family.open(.family) }
+        Task { @MainActor in await Launch.shared.parts()?.entries.family.open(.family) }
     }
 }
 
 final class OctoSceneDelegate: NSObject, UIWindowSceneDelegate {
+    /// The window scene's connection starts the launch's own window: prewarming can run the app's
+    /// code long before, and none of that counts toward the launch.
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        Diagnostics.shared.note(.scene)
+    }
+
+    /// The window scene coming to the front: the launch's foreground event, and a door for the
+    /// launch gate.
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        Launch.shared.sceneWillEnterForeground()
+    }
+
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem) async -> Bool {
-        guard let shortcut = LauncherShortcut(rawValue: shortcutItem.type) else { return false }
-        await SystemEntries.shared?.run(shortcut)
+        guard let shortcut = LauncherShortcut(rawValue: shortcutItem.type), let parts = await Launch.shared.parts() else { return false }
+        await parts.entries.run(shortcut)
         return true
     }
 }
 
 extension View {
-    /// Everything the app answers from outside its screens: addresses opened with it, the
-    /// clipboard, quick actions, the share card and the request sheet.
+    /// Everything the app answers from outside its screens once its parts exist: the clipboard,
+    /// quick actions, the share card and the request sheet. Addresses opened with the app come in
+    /// at the launch root, through `Launch`.
     func systemEntries() -> some View { modifier(SystemEntryHost()) }
 }
 
@@ -316,7 +348,6 @@ private struct SystemEntryHost: ViewModifier {
         content
             .shareCardHost()
             .modifier(FamilyRequestSheetHost())
-            .onOpenURL { url in SystemEntries.shared?.open(url) }
             .onAppear { SystemEntries.shared?.overlays = overlays }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 guard phase == .active, let entries = SystemEntries.shared else { return }

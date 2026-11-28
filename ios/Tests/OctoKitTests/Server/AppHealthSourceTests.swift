@@ -1,0 +1,194 @@
+import Foundation
+import Testing
+@testable import OctoKit
+
+/// The health log, the memory sampler and the bug report's sheet live in the app target, which has
+/// no test target, so how they are wired is pinned by their text; every rule they follow is OctoKit's
+/// and tested there.
+@Suite struct AppHealthSourceTests {
+    static let diagnostics = "Octo/App/Diagnostics.swift"
+    static let relief = "Octo/App/MemoryRelief.swift"
+    static let sheet = "Octo/Settings/BugDetailsSheet.swift"
+    static let about = "Octo/Settings/AboutSettingsPage.swift"
+
+    /// What a health line may never be handed: free text in any form.
+    static let forbidden = ["\\(", "\"", ".name", "label", "username", "address", "host", "title", "description", "error", "path",
+                            "url", "String(", "message", "server"]
+
+    /// The names of what reads or writes the app's stores, which the launch shell's form and the
+    /// gathering must never name.
+    static let stores = ["Session", "AppSettings", "StreamCache", "CatalogStore", "Library", "UserDefaults", "Keychain", "SoundStore",
+                         "OfflineDownloads", "Accounts", "ThemeState", "@Environment"]
+
+    /// A file's text without its comment lines.
+    private static func code(_ path: String) throws -> String {
+        try SourceText.read(path).components(separatedBy: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+    }
+
+    /// Each call of a function named after `prefix`, from its name to its closing parenthesis.
+    private static func calls(_ prefix: String, in text: String) -> [String] {
+        var out: [String] = []
+        var from = text.startIndex
+        while let found = text.range(of: prefix, range: from..<text.endIndex) {
+            guard let open = text[found.upperBound...].firstIndex(of: "(") else { break }
+            var depth = 0
+            var index = open
+            repeat {
+                if text[index] == "(" { depth += 1 } else if text[index] == ")" { depth -= 1 }
+                index = text.index(after: index)
+            } while index < text.endIndex && depth > 0
+            out.append(String(text[found.lowerBound..<index]))
+            from = found.upperBound
+        }
+        return out
+    }
+
+    /// Red when the sheet builds its text on main or outside the shared builder, takes its needles
+    /// from anywhere but the kept servers, or when the shell's form names a store, passes needles or
+    /// keeps the crash part.
+    @Test func theSheetBuildsTheTextOffMainThroughTheSharedBuilder() throws {
+        let code = try Self.code(Self.sheet)
+        let detached = try SourceText.slice(code, from: "Task.detached(priority: .utility) {", to: "}.value")
+        #expect(detached.contains("BugDetailsGather.make("))
+        #expect(SourceText.count("BugDetails.text(", in: code) == 1)
+        let gather = try SourceText.slice(code, from: "enum BugDetailsGather {", to: "\n}\n")
+        #expect(gather.contains("let text = BugDetails.text(input)"))
+        #expect(code.contains("BugDetails.needles(from: session.servers, packageName: DeviceFacts.bundleId)"))
+        #expect(SourceText.count("contentsOf", in: code) == 0)
+        #expect(gather.contains("RollingLog(folder: DiagnosticsFiles.logs)"))
+        #expect(gather.contains("LaunchRecord.read(DiagnosticsFiles.launch)"))
+        #expect(gather.contains("DiagnosticsFiles.readExits()"))
+        #expect(gather.contains("DiagnosticsFiles.newestCrash()"))
+        #expect(gather.contains("if app == nil { leftOut.insert(.crash) }"))
+        #expect(gather.contains("needles: app?.needles ?? ScrubNeedles(servers: [], users: [], packageName: device.packageName)"))
+        let shell = try SourceText.slice(code, from: "struct BugDetailsShellSheet: View {", to: "\n}\n")
+        #expect(shell.contains("await model.gather { nil }"))
+        for name in Self.stores {
+            #expect(!shell.contains(name), "the shell's form names \(name)")
+            #expect(!gather.contains(name), "the gathering names \(name)")
+        }
+        let model = try SourceText.slice(code, from: "final class BugDetailsModel {", to: "\n}\n")
+        #expect(try SourceText.at("DiagnosticsFiles.sweepDetails()", in: model) < SourceText.at("let app = take()", in: model))
+        #expect(model.contains("try? FileManager.default.removeItem(at: file)"))
+        #expect(code.contains(".onDisappear { model.close() }"))
+    }
+
+    /// Red when a health line is handed anything but numbers, flags, enum names, fixed words and the
+    /// allowlisted system values, or is built in a file other than the two that own them.
+    @Test func healthLinesGetOnlyNumbersFlagsAndFixedWords() throws {
+        let sources = try ServerCallSourceTests.sources().filter { $0.path.hasPrefix("Octo/") }
+        let callers = sources.filter { ServerCallSourceTests.code($0).contains("HealthLines.") }.map(\.path)
+        #expect(Set(callers) == [Self.diagnostics, Self.relief], "\(callers)")
+        var seen = 0
+        for path in [Self.diagnostics, Self.relief] {
+            for call in Self.calls("HealthLines.", in: try Self.code(path)) {
+                seen += 1
+                let arguments = String(call.drop { $0 != "(" })
+                for token in Self.forbidden { #expect(!arguments.contains(token), "\(path): \(call) is handed \(token)") }
+                if call.hasPrefix("HealthLines.start(") {
+                    #expect(arguments.contains("version: facts.version"), "\(call)")
+                    #expect(arguments.contains("os: DeviceFacts.systemName"), "\(call)")
+                    #expect(arguments.contains("osVersion: facts.systemVersion"), "\(call)")
+                    #expect(arguments.contains("model: facts.model"), "\(call)")
+                }
+            }
+        }
+        #expect(seen >= 18)
+        let diagnostics = try Self.code(Self.diagnostics)
+        #expect(SourceText.count("privacy: .public", in: diagnostics) == 1)
+        #expect(diagnostics.contains("logger.notice(\"\\(text, privacy: .public)\")"))
+        #expect(SourceText.count("Logger(", in: diagnostics) == 1)
+    }
+
+    /// Red when the row or the sheet types one of the shared words instead of naming it from
+    /// BugDetailsWords.
+    @Test func theRowAndTheSheetSayOnlyTheSharedWords() throws {
+        let words: Set<String> = [
+            BugDetailsWords.group, BugDetailsWords.rowTitle, BugDetailsWords.rowHelper, BugDetailsWords.searchHelper, BugDetailsWords.heading,
+            BugDetailsWords.paragraphOne, BugDetailsWords.paragraphOne(device: BugDetailsWords.deviceIphone), BugDetailsWords.paragraphTwo,
+            BugDetailsWords.notReady, BugDetailsWords.cannotWrite, BugDetailsWords.showEverything, BugDetailsWords.share,
+            BugDetailsWords.cancel, BugDetailsWords.shareTitle, BugDetailsWords.fileName, BugDetailsWords.deviceIphone,
+        ]
+        for path in [Self.about, Self.sheet] {
+            for literal in SourceText.literals(try Self.code(path)) {
+                #expect(!words.contains(literal), "\(path) types \"\(literal)\"")
+            }
+        }
+        let about = try Self.code(Self.about)
+        for name in ["BugDetailsWords.group", "BugDetailsWords.rowHelper", "BugDetailsWords.share", "SettingsIndex.bugDetails"] {
+            #expect(about.contains(name), "\(name)")
+        }
+        let sheet = try Self.code(Self.sheet)
+        for name in ["BugDetailsWords.heading", "BugDetailsWords.paragraphOne(device: BugDetailsWords.deviceIphone)",
+                     "BugDetailsWords.paragraphTwo", "BugDetailsWords.notReady", "BugDetailsWords.cannotWrite",
+                     "BugDetailsWords.showEverything", "BugDetailsWords.share", "BugDetailsWords.cancel", "BugDetailsWords.shareTitle",
+                     "BugDetailsWords.fileName(stamp:"] {
+            #expect(sheet.contains(name), "\(name)")
+        }
+    }
+
+    /// Red when the launch's kind reads the app's state, or the window scene's connection is not one
+    /// of its events.
+    @Test func theLaunchKindComesFromEventsNotTheAppState() throws {
+        let diagnostics = try Self.code(Self.diagnostics)
+        #expect(!diagnostics.contains("applicationState"))
+        #expect(diagnostics.contains("LaunchRecord.kind(events: events, nowMs: now)"))
+        let entries = try Self.code("Octo/System/SystemEntries.swift")
+        let connect = try SourceText.slice(entries, from: "willConnectTo", to: "\n    }\n")
+        #expect(connect.contains("Diagnostics.shared.note(.scene)"))
+    }
+
+    /// Red when the Help group leaves its place between Updates and Licenses, its icon or its row.
+    @Test func theHelpGroupSitsBetweenUpdatesAndLicenses() throws {
+        let about = try Self.code(Self.about)
+        let updates = try SourceText.at("SettingsGroup(title: \"Updates\"", in: about)
+        let help = try SourceText.at("SettingsGroup(title: BugDetailsWords.group, icon: SettingsIcon.help)", in: about)
+        let licenses = try SourceText.at("SettingsGroup(title: \"Licenses\"", in: about)
+        #expect(updates < help && help < licenses)
+        #expect(SourceText.squashed(about).contains(
+            "ActionRow(SettingsIndex.bugDetails, helper: BugDetailsWords.rowHelper, trailing: BugDetailsWords.share, chevron: false, busy: gatheringDetails)"))
+        #expect(about.contains("BugDetailsSnapshot.take(session: session, sound: sound, accounts: accounts, library: library, offline: offline)"))
+        #expect(try Self.code("Octo/Settings/SettingsRows.swift").contains("static let help = \"questionmark.circle\""))
+    }
+
+    /// Red when the logs are made with file protection or into backups, leave the one serial
+    /// utility queue, or MetricKit's crash text goes in uncleaned or its files unbounded.
+    @Test func theLogsAreUnprotectedOutOfBackupsAndWrittenInOrder() throws {
+        let code = try Self.code(Self.diagnostics)
+        #expect(code.contains("attributes: [.protectionKey: FileProtectionType.none]"))
+        #expect(code.contains("values.isExcludedFromBackup = true"))
+        #expect(SourceText.count("options: [.atomic, .noFileProtection]", in: code) == 2)
+        #expect(code.contains("DispatchQueue(label: \"app.winters.octo.health\", qos: .utility)"))
+        #expect(code.contains("MXMetricManager.shared.add(inbox)"))
+        #expect(code.contains("CrashText.cleaned(crash.jsonRepresentation())"))
+        #expect(code.contains("dropFirst(crashesKept)"))
+        #expect(code.contains("static let crashesKept = 5"))
+        let start = try SourceText.slice(code, from: "func start() {", to: "\n    }\n")
+        #expect(try SourceText.at("DiagnosticsFiles.prepare()", in: start) < SourceText.at("writer.begin(", in: start))
+        #expect(start.contains("DiagnosticsFiles.sweepDetails()"))
+        #expect(start.contains("phase(.`init`)"))
+        let phase = try SourceText.slice(code, from: "func phase(_ phase: LaunchPhase) {", to: "\n    }\n")
+        #expect(phase.contains("if phase == .initEnd { writer.stopHolding() }"))
+    }
+
+    /// Red when the sampler stops running every 5 minutes and at background entry, misses the
+    /// footprint jetsam judges or a readout, or a warning clears caches before they exist.
+    @Test func theSamplerReadsEveryFiveMinutesAndTheWarningClearsOnlyWhatExists() throws {
+        let code = try Self.code(Self.relief)
+        #expect(code.contains("static let sampleSeconds = 300.0"))
+        #expect(code.contains("static let warningAfterSeconds = 2.0"))
+        #expect(code.contains("UIApplication.didReceiveMemoryWarningNotification"))
+        #expect(code.contains("UIApplication.didEnterBackgroundNotification"))
+        #expect(code.contains("if attached { await clearPictureCaches() }"))
+        #expect(code.contains("info.phys_footprint"))
+        #expect(code.contains("os_proc_available_memory()"))
+        #expect(code.contains("$0.engine.deck.processor.heldHops"))
+        for readout in ["CatalogReadouts.current()", "ArtworkCache.ledgerBytes()", "Covers.ledgerBytes()", "SavedCopyWriter.pendingBytes()"] {
+            #expect(code.contains(readout), "\(readout)")
+        }
+        let detailsReading = try SourceText.slice(code, from: "func detailsReading()", to: "\n    }\n")
+        #expect(detailsReading.contains("sample()"))
+    }
+}

@@ -2,6 +2,7 @@ import AVFoundation
 import MediaPlayer
 import OctoKit
 import SwiftUI
+import Synchronization
 import UIKit
 
 /// The pictures library rows carry (`LibraryTrack.artwork` and the like): covers from the server
@@ -12,19 +13,35 @@ actor ArtworkCache {
     static let shared = ArtworkCache()
 
     private let memory = NSCache<NSString, UIImage>()
+    /// The memory's delegate, kept here since the cache does not keep it, with the ledger of what
+    /// the decoded pictures hold.
+    private let evictions = PictureEvictions(cost: { ($0 as? UIImage).map { PictureBudget.cost($0) } ?? 0 })
+    /// The ledger of the one `ArtworkCache`, once it is made, for the memory log.
+    private static let ledger = Mutex<PictureLedger?>(nil)
     private let folder: URL
-    /// Downloads the server answered with its stand-in this run, by their disk key.
-    private var standIns = Set<String>()
+    /// Downloads the server answered with its stand-in this run, by their disk key; the newest
+    /// 4,096.
+    private var standIns = CappedSet<String>(capacity: PictureBudget.standInsKept)
     private var loading: [String: Task<(UIImage?, Bool), Never>] = [:]
-
-    /// The disk cache is trimmed back to this when it grows past it.
-    private let diskLimit: Int64 = 400 * 1024 * 1024
 
     init() {
         folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("artwork")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        memory.countLimit = 400
-        Task { await self.trim() }
+        memory.countLimit = PictureBudget.artworkCount
+        memory.totalCostLimit = PictureBudget.artworkBytes
+        memory.delegate = evictions
+        let kept = evictions.ledger
+        ArtworkCache.ledger.withLock { $0 = kept }
+    }
+
+    /// What the decoded pictures in memory hold, in bytes, for the memory log; nil before the
+    /// artwork is first used.
+    static func ledgerBytes() -> Int? { ledger.withLock { $0?.bytes } }
+
+    /// Lets every picture in memory go (a memory warning). A picture on screen stays, since its
+    /// view holds its own; one asked for again is read from disk.
+    func clearMemory() {
+        memory.removeAllObjects()
     }
 
     /// The picture for a stored artwork reference at `px` pixels, or nil when there is none.
@@ -32,7 +49,7 @@ actor ArtworkCache {
         guard let ref = ArtworkRef.decode(artwork) else { return nil }
         switch ref {
         case .server:
-            guard let tries = serverCoverTries(ref, signedInSource: signedInSource, wantedPx: px, standIns: standIns),
+            guard let tries = serverCoverTries(ref, signedInSource: signedInSource, wantedPx: px)?.filter({ !standIns.contains($0.diskKey) }),
                   let client
             else { return nil }
             for attempt in tries {
@@ -44,7 +61,7 @@ actor ArtworkCache {
             let memoryKey = "device-art:\(key)|\(size)" as NSString
             if let hit = memory.object(forKey: memoryKey) { return hit }
             guard let image = await Self.devicePicture(uri: uri, size: size) else { return nil }
-            memory.setObject(image, forKey: memoryKey)
+            evictions.keep(image, forKey: memoryKey, in: memory)
             return image
         }
     }
@@ -64,7 +81,10 @@ actor ArtworkCache {
                         try? FileManager.default.removeItem(at: file)
                         return (nil, true)
                     }
-                    if let image = UIImage(data: data) { return (image.preparingForDisplay() ?? image, false) }
+                    if let image = decodePicture(data, step: attempt.px) {
+                        touchIfOld(file)
+                        return (image, false)
+                    }
                 }
             }
             // Through the server's own connection, which refuses a sign-in page answering in the
@@ -74,58 +94,41 @@ actor ArtworkCache {
                   response.statusCode == 200
             else { return (nil, false) }
             if serverCoverIsStandIn([UInt8](data)) { return (nil, true) }
-            guard let image = UIImage(data: data) else { return (nil, false) }
+            guard let image = decodePicture(data, step: attempt.px) else { return (nil, false) }
             try? data.write(to: file, options: .atomic)
-            return (image.preparingForDisplay() ?? image, false)
+            return (image, false)
         }
         loading[attempt.diskKey] = task
         let (image, standIn) = await task.value
         loading[attempt.diskKey] = nil
-        if let image { memory.setObject(image, forKey: attempt.diskKey as NSString) }
+        if let image { evictions.keep(image, forKey: attempt.diskKey as NSString, in: memory) }
         // The stand-in is not asked for again this run.
         if standIn { standIns.insert(attempt.diskKey) }
         return image
     }
 
-    /// The cover inside a song on the phone: the media library's, or a file's own.
+    /// The cover inside a song on the phone: the media library's, or a file's own, no larger than
+    /// `size` calls for.
     private static func devicePicture(uri: String, size: Int) async -> UIImage? {
         guard let url = URL(string: uri) else { return nil }
         if url.scheme == "ipod-library" {
             guard let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
                   let persistent = UInt64(id)
             else { return nil }
-            return await MainActor.run {
+            let picture = await MainActor.run {
                 let query = MPMediaQuery.songs()
                 query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: persistent),
                                                                   forProperty: MPMediaItemPropertyPersistentID))
                 return query.items?.first?.artwork?.image(at: CGSize(width: size, height: size))
             }
+            return picture.map { fitPicture($0, step: size) }
         }
         let asset = AVURLAsset(url: url)
         guard let items = try? await asset.load(.commonMetadata) else { return nil }
         for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: .commonIdentifierArtwork) {
-            if let data = try? await item.load(.dataValue), let image = UIImage(data: data) {
-                return await image.byPreparingThumbnail(ofSize: CGSize(width: size, height: size)) ?? image
-            }
+            if let data = try? await item.load(.dataValue), let image = decodePicture(data, step: size) { return image }
         }
         return nil
-    }
-
-    /// Lets go of the oldest pictures once the folder grows past its limit.
-    private func trim() {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentAccessDateKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys)) else { return }
-        let entries = files.compactMap { url -> (URL, Int64, Date)? in
-            guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
-            return (url, Int64(values.fileSize ?? 0), values.contentAccessDate ?? .distantPast)
-        }
-        var total = entries.reduce(Int64(0)) { $0 + $1.1 }
-        guard total > diskLimit else { return }
-        for (url, size, _) in entries.sorted(by: { $0.2 < $1.2 }) {
-            try? FileManager.default.removeItem(at: url)
-            total -= size
-            if total <= diskLimit * 3 / 4 { break }
-        }
     }
 }
 

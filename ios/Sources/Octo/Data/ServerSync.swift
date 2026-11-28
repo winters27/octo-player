@@ -79,7 +79,10 @@ final class ServerSync {
 
     @ObservationIgnored private let session: Session
     @ObservationIgnored private let library: Library
+    /// The music folder chosen per account. What was copied, and for whom, is the catalog's own.
     @ObservationIgnored private let prefs = Prefs("server_sync")
+    /// When the app is first in front: an automatic copy waits for it.
+    @ObservationIgnored private let activity: AppActivityGate
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var arriving: Task<Void, Never>?
     @ObservationIgnored private var watch: Watch<SyncAccount?>?
@@ -88,9 +91,10 @@ final class ServerSync {
     /// playlists, downloads. Each part adds its own step when it starts.
     @ObservationIgnored private var steps: [(name: String, run: @MainActor () async -> Void)] = []
 
-    init(session: Session, library: Library) {
+    init(session: Session, library: Library, activity: AppActivityGate) {
         self.session = session
         self.library = library
+        self.activity = activity
     }
 
     /// The server in use, when one is signed in.
@@ -127,33 +131,55 @@ final class ServerSync {
     }
 
     /// Another server (or none) is in use: a copy of the last one stops, the library becomes the
-    /// new one's, and its copy is made again when old.
+    /// new one's, and its copy is made again when old. An automatic copy waits until the app is
+    /// first in front, so a launch in the background never copies.
     private func arrived(_ account: SyncAccount?, origin: SyncOrigin) async {
         job?.cancel()
         await job?.value
         problem = nil
         // How the last server's first copy ended is not this one's.
         note { $0.clearOutcome() }
-        awaiting = account.map { prefs.string("copy_of", $0.sourceId) == nil } ?? false
+        if let account { awaiting = await mark(.copyOf, account.sourceId) == nil } else { awaiting = false }
         await dropUnkept()
         let want = account?.sourceId ?? ""
         library.serverInUse = account?.sourceId
-        if prefs.string("library_server") != want {
+        if await mark(.libraryServer, "") != want {
             _ = try? await library.store.rebuild(serverInUse: account?.sourceId)
-            prefs.set(want, "library_server")
+            await setMark(.libraryServer, "", want)
         }
         library.ready = account?.id ?? phoneLibrary
-        refreshLast()
-        if let account, stale(account) { syncNow(origin: origin) }
+        await refreshLast()
+        guard let account, await stale(account) else { return }
+        if origin != .auto {
+            syncNow(origin: origin)
+            return
+        }
+        activity.whenFirstActive { [weak self] in
+            Task { [weak self] in
+                // Another server may be in use by now, or its copy made, while the app waited.
+                guard let self, self.account == account, await self.stale(account) else { return }
+                self.syncNow(origin: .auto)
+            }
+        }
     }
 
     /// Whether the server's copy should be made again: never made, made by an older version, old,
     /// or made for another account on the same address.
-    private func stale(_ account: SyncAccount) -> Bool {
-        guard let at = prefs.int64("synced_at", account.id) else { return true }
-        return prefs.int("rows_version", account.id) != rowsVersion
-            || prefs.string("copy_of", account.sourceId) != account.id
-            || epochNowMs() - at > staleMs
+    private func stale(_ account: SyncAccount) async -> Bool {
+        guard let at = await mark(.syncedAt, account.id).flatMap({ Int64($0) }) else { return true }
+        let version = await mark(.rowsVersion, account.id)
+        let copyOf = await mark(.copyOf, account.sourceId)
+        return version != String(rowsVersion) || copyOf != account.id || epochNowMs() - at > staleMs
+    }
+
+    /// One copy record of `owner`, or nil when there is none or the catalog cannot answer.
+    private func mark(_ kind: MarkKind, _ owner: String) async -> String? {
+        (try? await library.store.syncMarks(kind, owner: owner))?.first
+    }
+
+    /// Sets one copy record of `owner` to `value`, in one catalog write.
+    private func setMark(_ kind: MarkKind, _ owner: String, _ value: String) async {
+        _ = try? await library.store.updateMark(kind: kind, owner: owner) { _ in [value] }
     }
 
     /// Starts a copy unless one is already running. `origin` says who asked: only the listener's
@@ -225,9 +251,10 @@ final class ServerSync {
     /// After a kept server is taken off the list: its copy goes (unless another kept account
     /// shares the address), and its record with it.
     func forget(_ accountId: String) async {
-        for name in ["synced_at", "songs", "albums", "rows_version", "source_id", "music_folder"] { prefs.remove(name, accountId) }
+        try? await library.store.forgetMarks(owner: accountId, kinds: [.syncedAt, .songs, .albums, .rowsVersion, .sourceId])
+        prefs.remove("music_folder", accountId)
         await dropUnkept()
-        refreshLast()
+        await refreshLast()
     }
 
     /// Puts one song from the server into the library at once, with the rest of its album as the
@@ -265,8 +292,10 @@ final class ServerSync {
         let sourceId = account.sourceId
         let folder = musicFolder(account.id)
         let server = session.active.map { serverName(label: $0.label ?? "", address: $0.address.absoluteString) } ?? ""
+        let firstCopy = await mark(.copyOf, sourceId) == nil
         syncing = true
-        let token = ledger.begin(account: account.id, server: server, arriving: prefs.string("copy_of", sourceId) == nil)
+        Diagnostics.shared.copyStart(origin: String(describing: origin))
+        let token = ledger.begin(account: account.id, server: server, arriving: firstCopy)
         CopyNotices.progressed(ledger.run)
         CopyNotices.cancelClosing()
         // A few seconds to hand over to the system's own task, or to finish, if the app leaves.
@@ -277,6 +306,7 @@ final class ServerSync {
             CopyNotices.ended(token, outcome: ledger.outcome)
             note { $0.end(token) }
             handOver.end()
+            Diagnostics.shared.copyEnd()
         }
         // Building and saving report from the store's own executor.
         let built: @Sendable (Double) -> Void = { part in Task { @MainActor [weak self] in self?.note { $0.built(token, part) } } }
@@ -298,7 +328,7 @@ final class ServerSync {
             try await library.store.rebuild(serverInUse: sourceId) { part in built(0.5 + 0.5 * part) }
             // The address's music is in the library: a whole copy of it was taken in, whatever
             // the steps after it do.
-            prefs.set(account.id, "copy_of", sourceId)
+            await setMark(.copyOf, sourceId, account.id)
             awaiting = false
             note { $0.swapped(token) }
             for (index, step) in steps.enumerated() {
@@ -308,13 +338,13 @@ final class ServerSync {
             }
             // A copy cut short saves nothing of itself, so it is made again.
             try Task.checkCancellation()
-            prefs.set(sourceId, "source_id", account.id)
-            prefs.set(epochNowMs(), "synced_at", account.id)
-            prefs.set(catalog.tracks.count, "songs", account.id)
-            prefs.set(catalog.albums.count, "albums", account.id)
-            prefs.set(rowsVersion, "rows_version", account.id)
+            await setMark(.sourceId, account.id, sourceId)
+            await setMark(.syncedAt, account.id, String(epochNowMs()))
+            await setMark(.songs, account.id, String(catalog.tracks.count))
+            await setMark(.albums, account.id, String(catalog.albums.count))
+            await setMark(.rowsVersion, account.id, String(rowsVersion))
             problem = nil
-            refreshLast()
+            await refreshLast()
             note { $0.done(token) }
         } catch let error where isCancellation(error) {
             // A copy stopped says nothing.
@@ -331,19 +361,28 @@ final class ServerSync {
         let kept = Set(session.servers.map(\.sourceId))
         let store = library.store
         let gone = ((try? await store.sourceIds()) ?? []).filter { isServerSource($0) && !kept.contains($0) }
-        for source in gone {
-            try? await store.deleteSource(source)
-            prefs.remove("copy_of", source)
-        }
+        // Each source's copy record goes with its rows.
+        for source in gone { try? await store.deleteSource(source) }
         // Playlists kept with a server that is gone stay, only on the phone.
         try? await store.unlinkServersExcept(Array(kept))
     }
 
-    private func refreshLast() {
-        guard let account, let sourceId = prefs.string("source_id", account.id), let at = prefs.int64("synced_at", account.id) else {
+    private func refreshLast() async {
+        guard let account else {
             last = nil
             return
         }
-        last = LastSync(accountId: account.id, sourceId: sourceId, at: at, songs: prefs.int("songs", account.id) ?? 0, albums: prefs.int("albums", account.id) ?? 0)
+        let id = account.id
+        let sourceId = await mark(.sourceId, id)
+        let at = await mark(.syncedAt, id).flatMap { Int64($0) }
+        let songs = await mark(.songs, id).flatMap { Int($0) } ?? 0
+        let albums = await mark(.albums, id).flatMap { Int($0) } ?? 0
+        // Another account came into use while these were read: its own arrival reads them again.
+        guard self.account?.id == id else { return }
+        guard let sourceId, let at else {
+            last = nil
+            return
+        }
+        last = LastSync(accountId: id, sourceId: sourceId, at: at, songs: songs, albums: albums)
     }
 }

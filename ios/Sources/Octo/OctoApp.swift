@@ -1,3 +1,4 @@
+import OctoKit
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -6,122 +7,84 @@ import UIKit
 @main
 struct OctoApp: App {
     @UIApplicationDelegateAdaptor(OctoAppDelegate.self) private var appDelegate
-    @State private var session: Session
-    @State private var player: Player
-    @State private var router: Router
-    @State private var lyrics: LyricsStore
-    @State private var sound: SoundStore
-    @State private var downloads: Downloads
-    @State private var data: DataServices
-    @State private var discovery: Discovery
-    @State private var serverDownloads: ServerDownloads
-    @State private var liveLists: LiveListStore
-    @State private var liveLibrary: LiveLibrary
-    @State private var artistExtras: ArtistExtrasSource
-    @State private var overlays: Overlays
-    @State private var motion = MotionSettings()
-    @State private var ambience = AmbientSettings()
-    @State private var pageArtworks = PageArtworks()
-    @State private var selectionBar: SelectionBarState
-    @State private var selectionActions: SelectionActions
-    @State private var libraryActions: LibraryActions
-    @State private var artworkColors: ArtworkColorStore
-    @State private var accounts: Accounts
-    /// The ways in from outside the app; kept here so they live as long as it does.
-    @State private var entries: SystemEntries
+    /// The launch: the shell, and every part once the library has opened.
+    @State private var launch: Launch
 
     init() {
-        let session = Session()
-        let sound = SoundStore()
-        let router = Router()
-        router.session = session
-        let data = DataServices(session: session) { words, done in router.show(words, done: done) }
-        _data = State(initialValue: data)
-        _router = State(initialValue: router)
-        let downloads = data.downloads
-        _downloads = State(initialValue: downloads)
-        let discovery = Discovery(session: session, online: data.discovery, library: data.library)
-        _discovery = State(initialValue: discovery)
-        let serverDownloads = ServerDownloads(session: session, router: router)
-        downloads.onAsk = { serverDownloads.wake() }
-        _serverDownloads = State(initialValue: serverDownloads)
-        _liveLists = State(initialValue: LiveListStore(session: session))
-        _liveLibrary = State(initialValue: LiveLibrary(library: data.library))
-        _artistExtras = State(initialValue: ArtistExtrasSource(session: session, library: data.library, discovery: discovery))
-        _session = State(initialValue: session)
-        _sound = State(initialValue: sound)
-        let player = Player(session: session, sound: sound.processor, data: data)
-        player.announce = { router.show($0) }
-        _player = State(initialValue: player)
-        let overlays = Overlays()
-        let selectionBar = SelectionBarState()
-        let selectionActions = SelectionActions()
-        _overlays = State(initialValue: overlays)
-        _selectionBar = State(initialValue: selectionBar)
-        _selectionActions = State(initialValue: selectionActions)
-        _libraryActions = State(initialValue: LibraryActions(
-            state: LibraryState(data: data, session: session), player: player, router: router, session: session,
-            selection: selectionActions, selectionBar: selectionBar))
-        _lyrics = State(initialValue: LyricsStore(session: session, library: data.library, player: player))
-        _artworkColors = State(initialValue: ArtworkColorStore(session: session))
-        data.start()
-        SegmentedAccent.tint(ThemeState.shared.resolved)
-        let accounts = Accounts(session: session, router: router)
-        _accounts = State(initialValue: accounts)
-        let entries = SystemEntries(session: session, player: player, router: router, accounts: accounts)
-        _entries = State(initialValue: entries)
-        SystemEntries.shared = entries
-        SystemHooks.start(player: player, router: router)
-        FamilyNotices.session = session
-        AccountHooks.install(data, session: session, family: accounts.family)
-        AnimatedArtStore.shared.attach(session: session, player: player, library: data.library)
-        #if DEBUG
-        DataDrive.install(data) { router.show($0) }
-        AnimatedDrive.install(player: player, session: session)
-        PageBarDrive.install()
-        SwipeDrive.install()
-        QueueDrive.install(router: router)
-        #endif
+        _launch = State(initialValue: Launch.shared)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(session)
-                .environment(player)
-                .environment(router)
-                .environment(lyrics)
-                .environment(sound)
-                .environment(downloads)
-                .dataEnvironment(data)
-                .environment(discovery)
-                .environment(serverDownloads)
-                .environment(liveLists)
-                .environment(liveLibrary)
-                .environment(artistExtras)
-                .environment(overlays)
-                .environment(motion)
-                .environment(ambience)
-                .environment(pageArtworks)
-                .environment(artworkColors)
-                .environment(selectionBar)
-                .environment(selectionActions)
-                .environment(libraryActions)
-                .environment(libraryActions.state)
-                .environment(accounts)
-                .task { accounts.start() }
-                .motionScaled(motion)
-                #if DEBUG
-                .task { PlaybackDrive.install(player: player, router: router, overlays: overlays)
-                        SystemDrive.install(router: router)
-                        await Drive.run(session: session, player: player, router: router, motion: motion,
-                                         overlays: overlays, ambience: ambience, selectionBar: selectionBar) }
-                #endif
+            LaunchRoot(launch: launch)
         }
         .backgroundTask(.appRefresh(FamilyNotices.taskId)) {
+            await Diagnostics.shared.note(.refresh)
+            // A refresh that started the app waits for its parts, until the task's own end.
+            guard await Launch.shared.parts() != nil else { return }
             await FamilyNotices.check()
             await FamilyNotices.scheduleNext()
         }
+    }
+}
+
+/// The launch shell until the parts are made, then the library; the one link handler for both.
+private struct LaunchRoot: View {
+    let launch: Launch
+
+    var body: some View {
+        ZStack {
+            if let parts = launch.built {
+                PartsRoot(parts: parts)
+                    .onAppear { launch.libraryShown() }
+            } else {
+                LaunchShell(line: launch.line)
+            }
+        }
+        .onOpenURL { url in launch.open(url) }
+    }
+}
+
+/// The library, with every part in the pages' environment.
+private struct PartsRoot: View {
+    let parts: AppParts
+
+    var body: some View {
+        stores
+            .environment(parts.overlays)
+            .environment(parts.motion)
+            .environment(parts.ambience)
+            .environment(parts.pageArtworks)
+            .environment(parts.artworkColors)
+            .environment(parts.selectionBar)
+            .environment(parts.selectionActions)
+            .environment(parts.libraryActions)
+            .environment(parts.libraryActions.state)
+            .environment(parts.accounts)
+            .task { parts.accounts.start() }
+            .motionScaled(parts.motion)
+            #if DEBUG
+            .task { PlaybackDrive.install(player: parts.player, router: parts.router, overlays: parts.overlays)
+                    SystemDrive.install(router: parts.router)
+                    await Drive.run(session: parts.session, player: parts.player, router: parts.router, motion: parts.motion,
+                                     overlays: parts.overlays, ambience: parts.ambience, selectionBar: parts.selectionBar) }
+            #endif
+    }
+
+    private var stores: some View {
+        RootView()
+            .environment(parts.session)
+            .environment(parts.player)
+            .environment(parts.router)
+            .environment(parts.lyrics)
+            .environment(parts.sound)
+            .environment(parts.downloads)
+            .dataEnvironment(parts.data)
+            .environment(parts.discovery)
+            .environment(parts.serverDownloads)
+            .environment(parts.liveLists)
+            .environment(parts.liveLibrary)
+            .environment(parts.artistExtras)
     }
 }
 

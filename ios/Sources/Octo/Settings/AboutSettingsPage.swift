@@ -10,6 +10,13 @@ struct AboutSettingsPage: View {
     @State private var navigator = SettingsNavigator.shared
     @State private var whatsNewOpen = false
     @State private var opusLicenseOpen = false
+    @State private var details: BugDetailsModel?
+    @State private var gatheringDetails = false
+    @Environment(Session.self) private var session
+    @Environment(SoundStore.self) private var sound
+    @Environment(Accounts.self) private var accounts
+    @Environment(Library.self) private var library
+    @Environment(OfflineDownloads.self) private var offline
 
     var body: some View {
         let state = updates.state
@@ -37,6 +44,10 @@ struct AboutSettingsPage: View {
                     ActionRow(SettingsIndex.checkNow, helper: state.line, chevron: false, busy: state.checking) { updates.checkNow() }
                 }
             }
+            SettingsGroup(title: BugDetailsWords.group, icon: SettingsIcon.help) {
+                ActionRow(SettingsIndex.bugDetails, helper: BugDetailsWords.rowHelper, trailing: BugDetailsWords.share, chevron: false,
+                          busy: gatheringDetails) { openDetails() }
+            }
             SettingsGroup(title: "Licenses", icon: SettingsIcon.info) {
                 ActionRow(nil, title: "Opus audio decoder",
                           helper: "libopus 1.5.2, under the BSD license. Copyright Xiph.Org Foundation and others.",
@@ -46,11 +57,33 @@ struct AboutSettingsPage: View {
         }
         .whatsNewPanel(isPresented: $whatsNewOpen)
         .sheet(isPresented: $opusLicenseOpen) { LicenseSheet(title: "Opus license", text: Self.opusLicense) }
+        .sheet(isPresented: detailsOpen) {
+            if let details { BugDetailsSheet(model: details) }
+        }
         .onChange(of: navigator.whatsNewOpen, initial: true) { _, open in
             if open {
                 navigator.whatsNewOpen = false
                 whatsNewOpen = true
             }
+        }
+    }
+
+    /// Open while a gathered report shows; closing it lets the report go.
+    private var detailsOpen: Binding<Bool> {
+        Binding(get: { details != nil }, set: { if !$0 { details = nil } })
+    }
+
+    /// Gathers the report, the row busy meanwhile, then shows it. Each tap makes a fresh model.
+    private func openDetails() {
+        guard !gatheringDetails else { return }
+        gatheringDetails = true
+        let model = BugDetailsModel()
+        Task {
+            await model.gather {
+                BugDetailsSnapshot.take(session: session, sound: sound, accounts: accounts, library: library, offline: offline)
+            }
+            gatheringDetails = false
+            details = model
         }
     }
 

@@ -245,10 +245,10 @@ final class ServerTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         var items: CFArray?
         let status = SecPKCS12Import(data as CFData, [kSecImportExportPassphrase as String: password] as CFDictionary, &items)
         guard status == errSecSuccess, let first = (items as? [[String: Any]])?.first,
-              let found = first[kSecImportItemIdentity as String]
+              let found = checkedIdentity(first[kSecImportItemIdentity as String])
         else { throw ClientCertificateError.unreadable }
         let certificates = first[kSecImportItemCertChain as String] as? [SecCertificate] ?? []
-        return ClientIdentity(identity: found as! SecIdentity, chain: certificates)
+        return ClientIdentity(identity: found, chain: certificates)
     }
 
     /// SHA-256 of the certificate, as colon-separated pairs, the way people compare them.
@@ -286,4 +286,14 @@ enum ClientCertificateError: LocalizedError {
     case unreadable
 
     var errorDescription: String? { "That certificate could not be opened. Check its password." }
+}
+
+/// The identity a PKCS #12 import found, when the item really is one. A Core Foundation cast
+/// never fails as Swift casts do, so the type is checked by its id first; an item of any other
+/// type answers nil instead of crashing.
+func checkedIdentity(_ item: Any?) -> SecIdentity? {
+    guard let item else { return nil }
+    let object = item as CFTypeRef
+    guard CFGetTypeID(object) == SecIdentityGetTypeID() else { return nil }
+    return unsafeDowncast(object, to: SecIdentity.self)
 }

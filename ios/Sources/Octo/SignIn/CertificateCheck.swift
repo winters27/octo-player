@@ -12,10 +12,10 @@ enum CertificateCheck {
         var items: CFArray?
         let status = SecPKCS12Import(data as CFData, [kSecImportExportPassphrase as String: password] as CFDictionary, &items)
         guard status == errSecSuccess, let first = (items as? [[String: Any]])?.first,
-              let found = first[kSecImportItemIdentity as String]
+              let found = checkedIdentity(first[kSecImportItemIdentity as String])
         else { throw ClientCertificateError.unreadable }
         var certificate: SecCertificate?
-        guard SecIdentityCopyCertificate(found as! SecIdentity, &certificate) == errSecSuccess, let certificate else { return nil }
+        guard SecIdentityCopyCertificate(found, &certificate) == errSecSuccess, let certificate else { return nil }
         return SecCertificateCopyNotValidAfterDate(certificate).map { $0 as Date }
     }
 

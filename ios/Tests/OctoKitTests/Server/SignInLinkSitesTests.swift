@@ -278,7 +278,7 @@ import Testing
         #expect(!shell.contains("router.signIn = .again("))
         let servers = try SourceText.read("Octo/Settings/Server/ServersSection.swift")
         #expect(servers.contains("case .needsPassword(_, let note): router.askSignIn(serverId: server.id, note: note)"))
-        let app = try SourceText.read("Octo/OctoApp.swift")
+        let app = try SourceText.read("Octo/App/AppParts.swift")
         #expect(app.contains("        let router = Router()\n        router.session = session\n"))
     }
 

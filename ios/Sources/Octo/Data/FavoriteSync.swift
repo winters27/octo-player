@@ -13,7 +13,6 @@ private let favoriteBatch = 50
 final class FavoriteSync {
     private let session: Session
     private let library: Library
-    private let prefs = Prefs("favourite_stars")
     private let lock = SerialWork()
 
     init(session: Session, library: Library, sync: ServerSync) {
@@ -22,17 +21,23 @@ final class FavoriteSync {
         sync.afterSync("favorites") { [weak self] in await self?.afterSync() }
     }
 
-    /// The server album or artist ids both sides last agreed were starred, per account and kind.
-    private func synced(_ account: String, _ kind: FavoriteKind) -> Set<String> { prefs.strings(name(kind), account) }
-
-    private func updateSynced(_ account: String, _ kind: FavoriteKind, _ change: (Set<String>) -> Set<String>) {
-        prefs.set(strings: change(synced(account, kind)), name(kind), account)
+    /// The server album or artist ids both sides last agreed were starred, per account and kind,
+    /// as the catalog keeps them; nil when it cannot answer.
+    private func synced(_ account: String, _ kind: FavoriteKind) async -> Set<String>? {
+        try? await library.store.syncMarks(markKind(kind), owner: account)
     }
 
-    private func name(_ kind: FavoriteKind) -> String { kind == .album ? "synced_albums" : "synced_artists" }
+    /// Changes that record in one catalog write.
+    private func updateSynced(_ account: String, _ kind: FavoriteKind, _ change: @escaping @Sendable (Set<String>) -> Set<String>) async {
+        _ = try? await library.store.updateMark(kind: markKind(kind), owner: account, change)
+    }
+
+    private func markKind(_ kind: FavoriteKind) -> MarkKind { kind == .album ? .syncedAlbums : .syncedArtists }
 
     /// Forgets everything kept for a server taken off the list.
-    func forget(_ account: String) { prefs.forgetAccount(account) }
+    func forget(_ account: String) async {
+        try? await library.store.forgetMarks(owner: account, kinds: [.syncedAlbums, .syncedArtists])
+    }
 
     /// Runs after each sync of the server's library.
     func afterSync() async {
@@ -83,7 +88,7 @@ final class FavoriteSync {
                 return
             }
             let sent = await failureOf { try await self.call(server, kind, star: liked, ids) } == nil
-            if sent { self.updateSynced(server.account, kind) { liked ? $0.union(ids) : $0.subtracting(ids) } }
+            if sent { await self.updateSynced(server.account, kind) { liked ? $0.union(ids) : $0.subtracting(ids) } }
             done.value = sent
         }
         return done.value
@@ -105,7 +110,9 @@ final class FavoriteSync {
 
     private func reconcile(_ server: ServerInUse, _ kind: FavoriteKind, _ copies: [ServerCopy], _ liked: Set<String>,
                            _ starredAt: [String: Int64?]) async {
-        let plan = reconcileStars(copies, liked: liked, starred: Set(starredAt.keys), synced: synced(server.account, kind))
+        // A record that cannot be read is not an empty one.
+        guard let agreed = await synced(server.account, kind) else { return }
+        let plan = reconcileStars(copies, liked: liked, starred: Set(starredAt.keys), synced: agreed)
         var starFailed = Set<String>()
         for batch in plan.star.sorted().catalogBatches(favoriteBatch)
         where await failureOf({ try await self.call(server, kind, star: true, batch) }) != nil {
@@ -140,7 +147,8 @@ final class FavoriteSync {
             try? await store.likeArtists(rows)
             for id in plan.unlike { try? await store.unlikeArtist(id) }
         }
-        updateSynced(server.account, kind) { _ in plan.settled(starFailed: starFailed, unstarFailed: unstarFailed) }
+        let settled = plan.settled(starFailed: starFailed, unstarFailed: unstarFailed)
+        await updateSynced(server.account, kind) { _ in settled }
     }
 
     /// The library's albums or artists and their copies on the signed-in server.

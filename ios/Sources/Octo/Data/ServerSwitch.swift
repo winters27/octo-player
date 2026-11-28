@@ -146,8 +146,8 @@ final class ServerSwitch {
             session.remove(id)
             await sync.forget(id)
             guard forgetHere else { return }
-            listening.store.forget(id)
-            favorites.forget(id)
+            await listening.forget(id)
+            await favorites.forget(id)
             playlists.forget(id, sourceId: gone.sourceId)
             for forget in forgetters.values { await forget(id) }
             // Another kept account on the same address keeps the downloads.

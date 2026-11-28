@@ -26,6 +26,8 @@ final class DeckOutput {
     private var resetSinceStart = false
     private var stopTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    /// Whether the graph reaches the output yet: it is joined at the first start (`wire`).
+    private var wired = false
 
     /// A call or another app took the sound (`began`), or gave it back (`shouldResume` when the
     /// system says playing may go on).
@@ -42,20 +44,34 @@ final class DeckOutput {
         #if DEBUG
         mix.observer = tap
         #endif
-        for deck in decks { connect(deck) }
+        for deck in decks { attach(deck) }
         if let limiter { engine.attach(limiter) }
+        listen()
+    }
+
+    /// A deck's nodes in the engine, joined to nothing yet.
+    private func attach(_ deck: Deck) {
+        engine.attach(deck.node)
+        engine.attach(deck.timePitch)
+        if let level = deck.level { engine.attach(level) }
+    }
+
+    /// Joins the graph to the output, once, at the first start: each deck into the main mixer
+    /// (whose first use joins the engine to its output), the main mixer through the limiter into
+    /// the output, then the engine prepared. Until then nothing has made the output unit, so a
+    /// launch that never plays never touches the sound device.
+    private func wire() {
+        guard !wired else { return }
+        wired = true
+        for deck in decks { connect(deck) }
         connectOutput()
         engine.prepare()
-        listen()
     }
 
     private func connect(_ deck: Deck) {
         let format = AVAudioFormat(standardFormatWithSampleRate: deckRate, channels: 2)
-        engine.attach(deck.node)
-        engine.attach(deck.timePitch)
         engine.connect(deck.node, to: deck.timePitch, format: format)
         if let level = deck.level {
-            engine.attach(level)
             engine.connect(deck.timePitch, to: level, format: format)
             engine.connect(level, to: engine.mainMixerNode, format: format)
         } else {
@@ -99,6 +115,7 @@ final class DeckOutput {
             return .refused
         }
         wanted = true
+        wire()
         if !engine.isRunning {
             do {
                 try startEngine()
@@ -144,8 +161,9 @@ final class DeckOutput {
 
     /// The time between a deck handing out sound and it being heard, for each deck's position, and
     /// the numbers the blend's rules run on: the output's delay (the limiter's included) and the
-    /// larger time-pitch latency.
+    /// larger time-pitch latency. Nothing before the first start, since it reads the output.
     func updateDelays() {
+        guard wired else { return }
         let session = AVAudioSession.sharedInstance()
         let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
         let limiterDelay = rate > 0 ? Double(mix.limiterLatencyFrames) / rate : 0
@@ -182,7 +200,7 @@ final class DeckOutput {
                 // The output changed under the engine (a new device, another rate): it stopped and
                 // reset its stages, so the limiter is reconnected at the new format, and the engine
                 // starts again when it should be running.
-                guard let self, !self.engine.isRunning else { return }
+                guard let self, self.wired, !self.engine.isRunning else { return }
                 self.resetSinceStart = true
                 self.connectOutput()
                 guard self.wanted else { return }
@@ -192,7 +210,7 @@ final class DeckOutput {
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.wired else { return }
                 self.engine.stop()
                 self.resetSinceStart = true
                 self.connectOutput()

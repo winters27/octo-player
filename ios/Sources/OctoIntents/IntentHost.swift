@@ -26,9 +26,17 @@ public protocol OctoIntentHandling: AnyObject {
 @MainActor
 public enum OctoIntentHost {
     public static weak var handler: (any OctoIntentHandling)?
+    /// The app's own wait, set as it starts: a few seconds at most for its parts, answering how
+    /// ready it is then. The widgets' process, which runs no app, sets none.
+    public static var waitForApp: (@MainActor () async -> AppReadiness)?
 
-    /// The handler, waiting up to three seconds for an app started for the intent to be ready.
+    /// The handler: through the app's own wait when it set one, else waiting up to three seconds
+    /// for an app started for the intent to be ready.
     static func ready() async -> (any OctoIntentHandling)? {
+        if let waitForApp = Self.waitForApp {
+            _ = await waitForApp()
+            return handler
+        }
         var waits = 0
         while handler == nil && waits < 30 {
             try? await Task.sleep(for: .milliseconds(100))
@@ -37,10 +45,59 @@ public enum OctoIntentHost {
         return handler
     }
 
-    static func run(_ command: WidgetCommand) async -> String? { await ready()?.run(command) }
-    static func playMusic(_ text: String?) async -> String? { await ready()?.playMusic(text) }
-    static func play(_ item: MusicItemRef) async -> String? { await ready()?.play(item) }
-    static func startRadio(_ item: MusicItemRef) async -> String? { await ready()?.startRadio(item) }
+    /// What a play intent reaches: the handler; once the app's own wait ended with none, the
+    /// words for why; with no app at all, nothing.
+    private enum Reach {
+        case handler(any OctoIntentHandling)
+        case words(String)
+        case noApp
+    }
+
+    private static func reach() async -> Reach {
+        guard let waitForApp = Self.waitForApp else {
+            guard let handler = await ready() else { return .noApp }
+            return .handler(handler)
+        }
+        let readiness = await waitForApp()
+        if let handler = Self.handler { return .handler(handler) }
+        return .words(words(for: readiness))
+    }
+
+    /// The words a play intent says when the app's wait ended with no handler.
+    static func words(for readiness: AppReadiness) -> String { readiness.words }
+
+    static func run(_ command: WidgetCommand) async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.run(command)
+        case .words(let words): return words
+        case .noApp: return nil
+        }
+    }
+
+    static func playMusic(_ text: String?) async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.playMusic(text)
+        case .words(let words): return words
+        case .noApp: return nil
+        }
+    }
+
+    static func play(_ item: MusicItemRef) async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.play(item)
+        case .words(let words): return words
+        case .noApp: return nil
+        }
+    }
+
+    static func startRadio(_ item: MusicItemRef) async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.startRadio(item)
+        case .words(let words): return words
+        case .noApp: return nil
+        }
+    }
+
     static func find(_ text: String) async -> [MusicItemRef] { await ready()?.find(text) ?? [] }
     static func suggestions() async -> [MusicItemRef] { await ready()?.suggestions() ?? [] }
     static func items(_ ids: [String]) async -> [MusicItemRef] { await ready()?.items(ids) ?? [] }

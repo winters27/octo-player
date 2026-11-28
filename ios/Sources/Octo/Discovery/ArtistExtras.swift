@@ -27,15 +27,17 @@ struct ArtistExtras: Sendable {
 }
 
 /// Reads what the server knows about library artists: their top songs, a biography and artists like
-/// them. Kept for as long as the app runs, per server and user, so going back to a page asks nothing
-/// again. Nothing comes back without a server, or when it cannot be reached.
+/// them. The last 200 artist pages are kept, per server and user, so going back to a page asks
+/// nothing again. Nothing comes back without a server, or when it cannot be reached.
 @MainActor
 @Observable
 final class ArtistExtrasSource {
     @ObservationIgnored private let session: Session
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let discovery: Discovery
-    @ObservationIgnored private var cache: [String: ArtistExtras] = [:]
+    @ObservationIgnored private var cache = CappedMap<String, ArtistExtras>(capacity: 200)
+    /// Each artist's forgets, so an answer a forget overtook is shown but not kept.
+    @ObservationIgnored private var forgets = ForgetCounts<String>()
     @ObservationIgnored private var extensions: [String: Set<String>] = [:]
 
     init(session: Session, library: Library, discovery: Discovery) {
@@ -46,6 +48,7 @@ final class ArtistExtrasSource {
 
     /// Drops what was kept for one artist, so the next read asks the server again.
     func forget(_ artistId: String) {
+        forgets.forget(artistId)
         for key in cache.keys where key.hasSuffix("|\(artistId)") { cache[key] = nil }
     }
 
@@ -53,6 +56,7 @@ final class ArtistExtrasSource {
         guard let client = session.client, let sourceId = session.active?.sourceId else { return nil }
         let server = "\(client.credentials.username)@\(client.baseURL.absoluteString)"
         if let kept = cache["\(server)|\(artist.id)"] { return kept }
+        let asked = forgets.count(artist.id)
         let serverId = await serverArtistId(client, sourceId: sourceId, artist: artist)
         async let infoAnswer = Self.info(client, serverId)
         let byId = await extensionsOf(server, client).contains(topSongsByArtistId) ? serverId : nil
@@ -65,7 +69,7 @@ final class ArtistExtrasSource {
             topSongs: Array(await discovery.resolve(songs ?? []).prefix(artistPageTopSongs)),
             about: info?.biography.flatMap(cleanBiography),
             similar: await similarArtists(sourceId, artist: artist, info: info))
-        cache["\(server)|\(artist.id)"] = extras
+        if forgets.stillCurrent(artist.id, since: asked) { cache["\(server)|\(artist.id)"] = extras }
         return extras
     }
 

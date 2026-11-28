@@ -11,8 +11,9 @@ struct PlayableItems {
     let session: Session
     let data: DataServices?
 
-    /// Phone files that would not play this run, passed over for the song's other copies.
-    static var unplayableCopies: Set<String> = []
+    /// Phone files that would not play this run, passed over for the song's other copies; the last
+    /// 1,024.
+    static var unplayableCopies = CappedSet<String>(capacity: 1_024)
 
     /// One queue item for each song asked for, in order; nil for any that cannot be found. A song
     /// as the server lists it that the library does not know yet is taken in first, as the

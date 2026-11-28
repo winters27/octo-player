@@ -133,9 +133,10 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
     private var served = false
     /// The video the server named for this song's stream (a song found online), once it did.
     private var video: String?
-    /// The generation of the song's saved copies this file saves under: once they are dropped (a
-    /// version picked for the song), nothing it writes or describes lands.
-    private let generation: Int
+    /// Writes the song's saved copy in order, under the generation of its saved copies when this
+    /// file was made: once they are dropped (a version picked for the song), nothing it writes or
+    /// describes lands. Nil when the song is not kept.
+    private let savedWriter: SavedCopyWriter?
 
     private let file: URL
     private let handle: FileHandle
@@ -160,7 +161,8 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         self.sign = sign
         self.savedKey = savedKey
         self.online = online
-        generation = savedKey.flatMap { key in try? blocking { await StreamCache.shared.generation(key) } } ?? 0
+        let made = savedKey.flatMap { key in try? blocking { await StreamCache.shared.generation(key) } } ?? 0
+        savedWriter = savedKey.map { SavedCopyWriter(key: $0, generation: made) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("playing", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         file = folder.appendingPathComponent(UUID().uuidString)
@@ -171,6 +173,7 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
     }
 
     deinit {
+        savedWriter?.close()
         try? handle.close()
         try? FileManager.default.removeItem(at: file)
     }
@@ -290,6 +293,7 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         task = nil
         condition.broadcast()
         condition.unlock()
+        savedWriter?.close()
         session.invalidateAndCancel()
     }
 
@@ -384,6 +388,8 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
     }
 
     private func start(from offset: Int64) throws {
+        // The request before ends here: what it gathered for the saved copy goes on.
+        savedWriter?.flush()
         task?.cancel()
         task = nil
         let signed: SignedStream
@@ -473,13 +479,7 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
             // another video of a song found online): the saved copy goes with its length, type and
             // video, and nothing held of it is read again.
             ignoreSaved = true
-            if let savedKey {
-                let length = answer.total
-                let mime = http.mimeType
-                let named = answer.video
-                let made = self.generation
-                Task { await StreamCache.shared.answered(savedKey, contentLength: length, mimeType: mime, video: named, generation: made) }
-            }
+            savedWriter?.note(.answered(contentLength: answer.total, mimeType: http.mimeType, video: answer.video))
             if served {
                 // The player has read the other file: it opens the song again.
                 task = nil
@@ -522,12 +522,8 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         }
         errorsInARow = 0
         // A changed file was described as the saved copy went, in that order.
-        if let savedKey, !changed {
-            let length = total
-            let mime = http.mimeType
-            let named = answer.video
-            let made = self.generation
-            Task { await StreamCache.shared.describe(savedKey, contentLength: length, mimeType: mime, video: named, generation: made) }
+        if !changed {
+            savedWriter?.note(.describe(contentLength: total, mimeType: http.mimeType, video: answer.video))
         }
         condition.broadcast()
         completionHandler(.allow)
@@ -546,12 +542,8 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
             return
         }
         held.insert(writeAt..<(writeAt + Int64(data.count)))
-        if let savedKey {
-            // Saved as it plays, under the song's stable name, so it plays again without the network.
-            let at = writeAt
-            let made = self.generation
-            Task { await StreamCache.shared.write(savedKey, offset: at, data: data, generation: made) }
-        }
+        // Saved as it plays, under the song's stable name, so it plays again without the network.
+        savedWriter?.add(data, at: writeAt)
         writeAt += Int64(data.count)
         condition.broadcast()
     }
@@ -578,6 +570,8 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         asked[finished.taskIdentifier] = nil
         guard finished === task else { return }
         task = nil
+        // The request ended: what it gathered for the saved copy goes on.
+        savedWriter?.flush()
         if let error {
             let urlError = error as? URLError
             if urlError?.code == .cancelled { return }
@@ -594,10 +588,8 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
             if total == nil || held.covers(0..<writeAt) {
                 total = writeAt
                 // The saved copy takes the length the song really has, so it counts as whole.
-                if let savedKey, held.covers(0..<writeAt) {
-                    let length = writeAt
-                    let made = self.generation
-                    Task { await StreamCache.shared.describe(savedKey, contentLength: length, mimeType: nil, generation: made) }
+                if held.covers(0..<writeAt) {
+                    savedWriter?.note(.describe(contentLength: writeAt, mimeType: nil, video: nil))
                 }
             }
         }

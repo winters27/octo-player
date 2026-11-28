@@ -47,7 +47,7 @@ final class Discovery {
     @ObservationIgnored private var chart: (server: String, at: Date, list: RankedSongs<Song>)?
     @ObservationIgnored private var choices: [String: (at: Date, value: ChartChoices)] = [:]
     @ObservationIgnored private var chartLists: [String: (at: Date, value: ChartList<Song>)] = [:]
-    @ObservationIgnored private var albumTops: [String: [TopSongRef]] = [:]
+    @ObservationIgnored private var albumTops = CappedMap<String, [TopSongRef]>(capacity: 200)
 
     /// Counts the times the listener's own charts became another country's (a save, or a change
     /// made elsewhere), so Home asks for its chart again.
@@ -271,7 +271,7 @@ final class Discovery {
     /// An artist the server found, with the albums it lists.
     func artist(_ id: String) async throws -> OnlineArtistPage? { try await online.artist(id) }
 
-    /// The artist's top songs, for marking an album's main song: kept for the app's run per user,
+    /// The artist's top songs, for marking an album's main song: the last 200 kept, per user,
     /// server and artist; nothing when it cannot be reached (asked again then).
     func artistTopRefs(_ artist: String) async -> [TopSongRef] {
         guard !artist.trimmingCharacters(in: .whitespaces).isEmpty, let client = session.client else { return [] }

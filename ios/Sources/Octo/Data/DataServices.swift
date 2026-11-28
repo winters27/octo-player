@@ -37,13 +37,25 @@ final class DataServices {
     private var links: SettingsLinks?
     /// The last cache size change, so the next one waits for it and the sizes apply in order.
     private var resize: Task<Void, Never>?
+    /// When the app is first in front.
+    private let activity: AppActivityGate
+    /// What the open found of a library that started over: the notice still to show, and whether
+    /// the downloads set aside with it held any.
+    private let told: Bool
+    private let heldDownloads: Bool
+    private let announce: @MainActor (String, Bool) -> Void
 
-    /// `announce` shows a line: the words, and whether it marks something done.
-    init(session: Session, announce: @escaping @MainActor (String, Bool) -> Void) {
+    /// `opened` is the catalog the launch opened, `activity` says when the app is first in front,
+    /// and `announce` shows a line: the words, and whether it marks something done.
+    init(session: Session, opened: OpenedCatalog, activity: AppActivityGate, announce: @escaping @MainActor (String, Bool) -> Void) {
         self.session = session
-        library = Library.open()
+        self.activity = activity
+        told = opened.told
+        heldDownloads = opened.heldDownloads
+        self.announce = announce
+        library = Library(store: opened.store)
         connectivity = Connectivity()
-        serverSync = ServerSync(session: session, library: library)
+        serverSync = ServerSync(session: session, library: library, activity: activity)
         discovery = ServerDiscovery(session: session, library: library)
         listening = ListeningSync(session: session, library: library, sync: serverSync)
         favoriteSync = FavoriteSync(session: session, library: library, sync: serverSync)
@@ -81,9 +93,12 @@ final class DataServices {
     /// show of them.
     func start() {
         links = SettingsLinks(device: device, sync: serverSync)
-        device.start()
+        // The phone's music is read once the app is first in front, never in a background launch.
+        activity.whenFirstActive { [weak self] in self?.device.start() }
         serverSync.start()
         offline.start()
+        // A library that started over says so when the listener first sees the app.
+        if told { activity.whenFirstActive { [weak self] in self?.tellStartedOver() } }
         let settings = AppSettings.shared
         // Each new size is measured again once the cache has taken it, so what was let go shows.
         resize = Task { await Self.applySize(to: settings.offline.cacheSize, after: nil) }
@@ -98,6 +113,13 @@ final class DataServices {
                                                               queue: .main) { _ in
             Task { await StreamCache.shared.save() }
         })
+    }
+
+    /// The started-over notice, once; then the catalog forgets its start-over.
+    private func tellStartedOver() {
+        announce(LaunchWords.startedOver(keptServer: !session.servers.isEmpty, heldDownloads: heldDownloads), false)
+        let store = library.store
+        Task { try? await store.toldStartedOver() }
     }
 
     private static func applySize(to size: CacheSize, after before: Task<Void, Never>?) async {

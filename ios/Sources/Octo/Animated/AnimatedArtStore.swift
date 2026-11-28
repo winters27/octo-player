@@ -26,8 +26,8 @@ final class AnimatedArtStore {
     #endif
 
     /// The server albums of library songs whose album the library made, by song, found through
-    /// the songs' copies on the server; nil when a song has none there.
-    @ObservationIgnored private var lookedUp: [String: String?] = [:]
+    /// the songs' copies on the server; nil when a song has none there. The last 2,048 looked up.
+    @ObservationIgnored private var lookedUp = CappedMap<String, String?>(capacity: 2_048)
     @ObservationIgnored private var lookingUp = Set<String>()
     @ObservationIgnored private weak var library: Library?
 
@@ -113,7 +113,7 @@ final class AnimatedArtStore {
         book = made
         bookKey = key
         // Another server: its albums are other ones.
-        lookedUp = [:]
+        lookedUp.removeAll()
         return made
     }
 

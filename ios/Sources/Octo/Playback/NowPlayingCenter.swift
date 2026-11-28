@@ -175,10 +175,14 @@ final class NowPlayingCenter {
 
     // MARK: Buttons
 
+    /// The buttons. The targets `Launch` held for presses made before the player existed come off
+    /// first, so no press is answered twice.
     private func setUpCommands() {
+        Launch.shared.releaseRemoteCommands()
         let commands = MPRemoteCommandCenter.shared()
         commands.playCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated {
+                Diagnostics.shared.note(.remote)
                 guard let player = self?.player else { return .commandFailed }
                 // Nothing to resume: no queue was kept, or none of it can play.
                 if player.engine.queue.isEmpty && !player.restoring { return .noActionableNowPlayingItem }
@@ -187,11 +191,15 @@ final class NowPlayingCenter {
             }
         }
         commands.pauseCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.player.pause() }
+            MainActor.assumeIsolated {
+                Diagnostics.shared.note(.remote)
+                self?.player.pause()
+            }
             return .success
         }
         commands.togglePlayPauseCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated {
+                Diagnostics.shared.note(.remote)
                 guard let player = self?.player else { return .commandFailed }
                 // A headset or the lock screen brings back what was kept, never a shuffle of
                 // everything: with nothing to resume, it says so.
@@ -205,11 +213,17 @@ final class NowPlayingCenter {
             }
         }
         commands.nextTrackCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.player.next() }
+            MainActor.assumeIsolated {
+                Diagnostics.shared.note(.remote)
+                self?.player.next()
+            }
             return .success
         }
         commands.previousTrackCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.player.previous() }
+            MainActor.assumeIsolated {
+                Diagnostics.shared.note(.remote)
+                self?.player.previous()
+            }
             return .success
         }
         commands.changePlaybackPositionCommand.addTarget { [weak self] event in

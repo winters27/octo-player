@@ -1,10 +1,9 @@
-import ImageIO
 import OctoKit
 import SwiftUI
 import UIKit
 
 /// Station logos from the addresses the radio catalog gives: fetched once, at most 512 KB each,
-/// cut down to the size drawn, and kept in memory while the app runs.
+/// cut down to the size drawn, and kept in memory up to 16 MB of decoded pictures.
 actor StationLogos {
     static let shared = StationLogos()
 
@@ -24,6 +23,17 @@ actor StationLogos {
     /// The largest logo file fetched.
     private static let maxBytes = 512 << 10
 
+    init() {
+        cache.totalCostLimit = PictureBudget.stationLogoBytes
+    }
+
+    /// Lets the logos in memory go (a memory warning), and the failures whose wait is over.
+    func clearMemory() {
+        cache.removeAllObjects()
+        let now = Date()
+        failed = failed.filter { now.timeIntervalSince($0.value) < Self.retryAfter }
+    }
+
     nonisolated func cached(_ address: String, pixels: Int) -> UIImage? {
         cache.object(forKey: "\(pixels)|\(address)" as NSString)
     }
@@ -39,10 +49,13 @@ actor StationLogos {
         let image = await task.value
         running[key] = nil
         if let image {
-            cache.setObject(image, forKey: key as NSString)
+            cache.setObject(image, forKey: key as NSString, cost: PictureBudget.cost(image))
             failed[key] = nil
         } else {
-            failed[key] = Date()
+            // The failures whose wait is over go as each new one comes, so the list stays short.
+            let now = Date()
+            failed = failed.filter { now.timeIntervalSince($0.value) < Self.retryAfter }
+            failed[key] = now
         }
         return image
     }
@@ -62,14 +75,7 @@ actor StationLogos {
         } catch {
             return nil
         }
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: pixels,
-        ]
-        guard let cut = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: cut)
+        return decodePicture(data, maxSide: pixels)
     }
 }
 

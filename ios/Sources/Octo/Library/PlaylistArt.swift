@@ -192,7 +192,8 @@ enum CoverPainter {
 actor PlaylistArt {
     static let shared = PlaylistArt()
 
-    private var palettes: [String: CoverPalette] = [:]
+    /// The newest 512 lists' colors.
+    private var palettes = CappedMap<String, CoverPalette>(capacity: PictureBudget.palettesKept)
     private let pictures = NSCache<NSString, UIImage>()
     private var drawing: [String: Task<UIImage?, Never>] = [:]
     /// The last two backgrounds read, by file: a list of playlists often shares one.
@@ -202,7 +203,14 @@ actor PlaylistArt {
     init() {
         folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("playlist-art")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        pictures.totalCostLimit = 24 * 1024 * 1024
+        pictures.totalCostLimit = PictureBudget.playlistArtBytes
+    }
+
+    /// Lets the pictures in memory and the backgrounds read go (a memory warning). A cover on
+    /// screen stays, since its view holds its own; one asked for again is read from disk.
+    func clearMemory() {
+        pictures.removeAllObjects()
+        backgrounds.removeAll()
     }
 
     func knownPalette(_ key: String) -> CoverPalette? { palettes[key] }
@@ -236,7 +244,10 @@ actor PlaylistArt {
         if let running = drawing[key] { return await running.value }
         let file = folder.appendingPathComponent(coverFileName(key, "png"))
         let task = Task<UIImage?, Never> {
-            if let data = try? Data(contentsOf: file), let stored = UIImage(data: data) { return stored }
+            if let data = try? Data(contentsOf: file), let stored = decodePicture(data, step: side) {
+                touchIfOld(file)
+                return stored
+            }
             guard let made = await self.draw(spec, side: side) else { return nil }
             if let png = made.pngData() { try? png.write(to: file, options: .atomic) }
             return made
@@ -244,7 +255,7 @@ actor PlaylistArt {
         drawing[key] = task
         let image = await task.value
         drawing[key] = nil
-        if let image { pictures.setObject(image, forKey: key as NSString, cost: side * side * 4) }
+        if let image { pictures.setObject(image, forKey: key as NSString, cost: PictureBudget.cost(width: side, height: side)) }
         return image
     }
 

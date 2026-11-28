@@ -154,7 +154,8 @@ final class MixTapReport {
     private var entries: [MixTap.Entry] = []
     /// Clicks of the test tracks come every this many ms from 0.
     var periodMs = 500.0
-    /// The plans registered: generation, start, entry, rate and pace, and which deck played out.
+    /// The plans registered and not yet reported: generation, start, entry, rate and pace, and
+    /// which deck played out.
     private var plans: [Int64: (startMs: Double, entryMs: Double, rate: Double, pace: Double, outgoing: Int)] = [:]
     /// Each kind's number in the written log, by its place among the kinds.
     private let actionCodes = Dictionary(uniqueKeysWithValues: BlendActionKind.allCases.enumerated().map { ($1, $0) })
@@ -193,7 +194,9 @@ final class MixTapReport {
     /// One line for a blend: S, the incoming song's first click after it and the outgoing song's
     /// first click at or after it, each against the plan, in ms (positive: late).
     private func report(_ generation: Int64, _ output: DeckOutput) {
-        guard let plan = plans[generation],
+        // A blend ends with its report, so its plan goes now on either path.
+        let planned = plans.removeValue(forKey: generation)
+        guard let plan = planned,
               let s = entries.last(where: { $0.code == MixTap.action && $0.action == .startB })?.a else {
             logger.info("mixtap: gen \(generation) ended with no start")
             return

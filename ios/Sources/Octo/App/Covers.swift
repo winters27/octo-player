@@ -1,3 +1,4 @@
+import ImageIO
 import OctoKit
 import os
 import SwiftUI
@@ -27,6 +28,11 @@ actor Covers {
     private static let lanes = 4
 
     private nonisolated(unsafe) let memory = NSCache<NSString, UIImage>()
+    /// The memory's delegate, kept here since the cache does not keep it, with the ledger of what
+    /// the decoded covers hold.
+    private nonisolated let evictions = PictureEvictions(cost: { ($0 as? UIImage).map { PictureBudget.cost($0) } ?? 0 })
+    /// The ledger of the one `Covers`, once it is made, for the memory log.
+    private nonisolated static let ledger = Mutex<PictureLedger?>(nil)
     private let folder: URL
     private var loading: [String: Task<(UIImage?, Bool), Never>] = [:]
     private var ahead: Task<Void, Never>?
@@ -34,14 +40,27 @@ actor Covers {
     private nonisolated let soon = Mutex<[String]>([])
     private var busyLanes = 0
     private var waiting: [CheckedContinuation<Void, Never>] = []
-    /// Downloads the server answered with its stand-in this run, by their key.
-    private var standIns = Set<String>()
+    /// Downloads the server answered with its stand-in this run, by their key; the newest 4,096.
+    private var standIns = CappedSet<String>(capacity: PictureBudget.standInsKept)
 
     init() {
         folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("covers")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        memory.countLimit = 300
-        memory.totalCostLimit = 120 << 20
+        memory.countLimit = PictureBudget.coversCount
+        memory.totalCostLimit = PictureBudget.coversBytes
+        memory.delegate = evictions
+        let kept = evictions.ledger
+        Covers.ledger.withLock { $0 = kept }
+    }
+
+    /// What the decoded covers in memory hold, in bytes, for the memory log; nil before the covers
+    /// are first used.
+    static func ledgerBytes() -> Int? { ledger.withLock { $0?.bytes } }
+
+    /// Lets every cover in memory go (a memory warning). A cover on screen stays, since its view
+    /// holds its own; one asked for again is read from disk.
+    nonisolated func clearMemory() {
+        memory.removeAllObjects()
     }
 
     /// The size a request of `size` pixels is fetched at.
@@ -129,9 +148,9 @@ actor Covers {
         let larger = Covers.steps.filter { $0 >= wanted }
         if let hit = await atHand(cover, larger) { return hit }
         let files = larger.map { file(cover.key($0)) }
-        let saved = await Task.detached(priority: .userInitiated, operation: { await Covers.read(files, step: wanted) }).value
+        let saved = await Task.detached(priority: .userInitiated, operation: { Covers.read(files, step: wanted) }).value
         if let image = saved.image {
-            memory.setObject(image, forKey: key as NSString, cost: Covers.cost(image))
+            evictions.keep(image, forKey: key as NSString, in: memory)
             return image
         }
         if saved.standIn {
@@ -151,7 +170,7 @@ actor Covers {
         loading[key] = task
         let (image, standIn) = await task.value
         loading[key] = nil
-        if let image { memory.setObject(image, forKey: key as NSString, cost: Covers.cost(image)) }
+        if let image { evictions.keep(image, forKey: key as NSString, in: memory) }
         // The stand-in is not asked for again this run.
         if standIn { standIns.insert(key) }
         return image
@@ -181,9 +200,9 @@ actor Covers {
         if let next = waiting.popLast() { next.resume() } else { busyLanes -= 1 }
     }
 
-    /// The first of these saved files that opens, cut down to `step` when it is much larger. A
-    /// saved file that is the server's stand-in is let go, and said so.
-    private static func read(_ files: [URL], step: Int) async -> (image: UIImage?, standIn: Bool) {
+    /// The first of these saved files that opens, decoded for `step` (`decodePicture`) and marked
+    /// as used. A saved file that is the server's stand-in is let go, and said so.
+    private static func read(_ files: [URL], step: Int) -> (image: UIImage?, standIn: Bool) {
         for file in files {
             guard let data = try? Data(contentsOf: file) else { continue }
             // A web page an older version kept as a cover (a sign-in page) is let go and fetched
@@ -196,13 +215,9 @@ actor Covers {
                 try? FileManager.default.removeItem(at: file)
                 return (nil, true)
             }
-            guard let image = UIImage(data: data) else { continue }
-            let side = CGFloat(step) / image.scale
-            if image.size.width > side * 1.25, let smaller = await image.byPreparingThumbnail(
-                ofSize: CGSize(width: side, height: side * image.size.height / image.size.width)) {
-                return (smaller, false)
-            }
-            return (image.preparingForDisplay() ?? image, false)
+            guard let image = decodePicture(data, step: step) else { continue }
+            touchIfOld(file)
+            return (image, false)
         }
         return (nil, false)
     }
@@ -221,14 +236,9 @@ actor Covers {
               response.statusCode == 200
         else { return (nil, false) }
         if serverCoverIsStandIn([UInt8](data)) { return (nil, true) }
-        guard let image = UIImage(data: data) else { return (nil, false) }
+        guard let image = decodePicture(data, step: step) else { return (nil, false) }
         try? data.write(to: file, options: .atomic)
-        return (image.preparingForDisplay() ?? image, false)
-    }
-
-    /// The bytes a decoded picture holds.
-    private static func cost(_ image: UIImage) -> Int {
-        Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+        return (image, false)
     }
 
     /// Fetches these covers together at the largest size, so the player has them the moment
@@ -305,3 +315,73 @@ private let coverLog = Logger(subsystem: "app.winters.octo", category: "covers")
 
 /// Whether a cover id is a cover inside the phone's own music rather than one on the server.
 func isPhoneCover(_ id: String) -> Bool { id.hasPrefix("device:") }
+
+extension PictureBudget {
+    /// The bytes a decoded picture holds, as every picture cache counts it.
+    static func cost(_ image: UIImage) -> Int {
+        cost(width: Int((image.size.width * image.scale).rounded()), height: Int((image.size.height * image.scale).rounded()))
+    }
+}
+
+/// A picture's bytes decoded, upright, at the size a step calls for (`PictureBudget.decodeSide`):
+/// the short side on `step`, or the picture's own size when that is within a quarter of it. Every
+/// picture cache decodes through here, so none holds a picture larger than it is drawn. A picture
+/// that does not say its size is decoded with its long side at the step. Nil when the bytes are no
+/// picture.
+func decodePicture(_ data: Data, step: Int) -> UIImage? {
+    guard let source = pictureSource(data) else { return nil }
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+    let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+    let side = width > 0 && height > 0 ? PictureBudget.decodeSide(step: step, width: width, height: height) : step
+    return thumbnail(source, maxSide: side)
+}
+
+/// A picture's bytes decoded, upright, with its long side at most `maxSide` pixels (a logo drawn
+/// whole inside its square).
+func decodePicture(_ data: Data, maxSide: Int) -> UIImage? {
+    guard let source = pictureSource(data) else { return nil }
+    return thumbnail(source, maxSide: maxSide)
+}
+
+/// A picture already made at a size its source chose (the phone's media library), drawn again no
+/// larger than `step` calls for (`PictureBudget.decodeSide`), upright; as it is when not larger.
+func fitPicture(_ image: UIImage, step: Int) -> UIImage {
+    let width = Int((image.size.width * image.scale).rounded())
+    let height = Int((image.size.height * image.scale).rounded())
+    let long = max(width, height)
+    let side = PictureBudget.decodeSide(step: step, width: width, height: height)
+    guard long > 0, side < long else { return image }
+    let scale = CGFloat(side) / CGFloat(long)
+    let size = CGSize(width: (CGFloat(width) * scale).rounded(), height: (CGFloat(height) * scale).rounded())
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+}
+
+/// Marks a cached file as used now once its date is more than a day old
+/// (`PictureBudget.shouldTouch`), so the folder trims let go of the files used longest ago: at
+/// most one write per file a day, and a failed one is let go.
+func touchIfOld(_ file: URL, now: Date = Date()) {
+    guard let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+          PictureBudget.shouldTouch(modified: modified, now: now) else { return }
+    try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+}
+
+private func pictureSource(_ data: Data) -> CGImageSource? {
+    CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+}
+
+/// ImageIO's picture: at most `maxSide` on its long side, decoded now rather than when first
+/// drawn, and turned upright by the picture's own orientation (without the last option a turned
+/// photo draws turned).
+private func thumbnail(_ source: CGImageSource, maxSide: Int) -> UIImage? {
+    let options: [CFString: Any] = [
+        kCGImageSourceThumbnailMaxPixelSize: max(1, maxSide),
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+    return UIImage(cgImage: image)
+}

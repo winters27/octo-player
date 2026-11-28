@@ -45,6 +45,9 @@ final class OfflineDownloads {
     @ObservationIgnored private var started = false
     @ObservationIgnored private let pumping = SerialWork()
     @ObservationIgnored private var loopsFollowed = false
+    /// The work on each file the background transfer delivered, so its events are handed back
+    /// only once every such file is in place.
+    @ObservationIgnored private let deliveries = PlayNotes()
 
     private struct Running {
         var row: KeptDownload
@@ -106,6 +109,10 @@ final class OfflineDownloads {
         for name in leftoverDownloadParts(entries) {
             try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(name))
         }
+        // Downloads folders a library that started over set aside, and its unreadable catalog
+        // once that is 30 days old.
+        let catalogPath = CatalogStore.defaultPath()
+        Task.detached(priority: .utility) { sweepSetAside(catalogPath: catalogPath, now: Date()) }
         watches.append(Watch({ [weak library] in library?.downloadsVersion ?? 0 }) { [weak self] _ in
             Task { await self?.reload() }
         })
@@ -616,7 +623,9 @@ final class OfflineDownloads {
         self.running = nil
         let row = running.row
         let key = downloadKey(row.sourceId, row.serverId)
-        Task {
+        // The file's move into place and its row are noted work, so the system hears its events
+        // were handled only once they are done. What comes after runs on its own.
+        deliveries.note(for: ()) { [self] _ in
             let store = library.store
             // A web page where the song was asked for is a sign-in page in front of the server:
             // never kept, and counted as the server saying no.
@@ -628,10 +637,10 @@ final class OfflineDownloads {
                 switch await arrive(job) {
                 case .finished:
                     tries[key] = nil
-                    await pump()
+                    Task { await self.pump() }
                     return
                 case .removed:
-                    await pump()
+                    Task { await self.pump() }
                     return
                 case .failed:
                     break
@@ -639,8 +648,15 @@ final class OfflineDownloads {
             } else if let part {
                 try? FileManager.default.removeItem(at: part)
             }
-            await afterFailure(row, refused: turnedAway, error: error)
+            Task { await self.afterFailure(row, refused: turnedAway, error: error) }
         }
+    }
+
+    /// The background transfer handed over every event it held: once the work on each file it
+    /// delivered is done, the system is told, so it can put the app away again.
+    fileprivate func eventsDelivered() async {
+        await deliveries.noted()
+        Launch.shared.finishDownloadEvents()
     }
 
     /// A download that did not finish (its transfer, or the redirects followed before it): tried
@@ -740,6 +756,18 @@ final class TransferBridge: NSObject, URLSessionDownloadDelegate, @unchecked Sen
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
         async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         ServerTrust.shared.answer(challenge)
+    }
+
+    /// Every event the system held for the transfer has been delivered (after the last
+    /// `didCompleteWithError`, whose work is already noted on main by then).
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        Task { @MainActor [weak owner] in
+            if let owner {
+                await owner.eventsDelivered()
+            } else {
+                Launch.shared.finishDownloadEvents()
+            }
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge)

@@ -14,22 +14,37 @@ enum CarLink {
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var interfaceController: CPInterfaceController?
     private var library: CarLibrary?
+    /// Waits for the app's parts while the car is connected.
+    private var waitForParts: Task<Void, Never>?
 
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
         MainActor.assumeIsolated {
+            // A car connecting is the app's first active even when the app never comes to the
+            // front; it is no unlock, so the lists wait for the parts.
+            Launch.shared.carPlayConnected()
             self.interfaceController = interfaceController
-            guard let player = CarLink.player else { return }
-            let library = CarLibrary(player: player, interface: interfaceController)
-            self.library = library
-            player.onLibraryChanged = { [weak library] in library?.reload() }
-            player.onHeartChange = { [weak library] heart in library?.showHeart(heart) }
-            library.showHeart(player.heart)
-            interfaceController.setRootTemplate(library.root(), animated: false, completion: nil)
+            waitForParts?.cancel()
+            waitForParts = Task { [weak self] in
+                guard let player = await Launch.shared.parts()?.player, !Task.isCancelled,
+                      let self, let interface = self.interfaceController else { return }
+                self.showLists(player, on: interface)
+            }
         }
+    }
+
+    private func showLists(_ player: Player, on interfaceController: CPInterfaceController) {
+        let library = CarLibrary(player: player, interface: interfaceController)
+        self.library = library
+        player.onLibraryChanged = { [weak library] in library?.reload() }
+        player.onHeartChange = { [weak library] heart in library?.showHeart(heart) }
+        library.showHeart(player.heart)
+        interfaceController.setRootTemplate(library.root(), animated: false, completion: nil)
     }
 
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         MainActor.assumeIsolated {
+            waitForParts?.cancel()
+            waitForParts = nil
             self.interfaceController = nil
             library = nil
             CarLink.player?.onLibraryChanged = nil
@@ -47,10 +62,15 @@ final class CarLibrary {
     private let playlists = CPListTemplate(title: "Playlists", sections: [])
     private let albums = CPListTemplate(title: "Albums", sections: [])
     private let artists = CPListTemplate(title: "Artists", sections: [])
+    /// The pixels a row's cover is asked at: the list's largest row picture, in the car screen's
+    /// own pixels.
+    private let rowCoverPx: Int
 
     init(player: Player, interface: CPInterfaceController) {
         self.player = player
         self.interface = interface
+        let rowImage = CPListItem.maximumImageSize
+        rowCoverPx = Int((max(rowImage.width, rowImage.height) * max(interface.carTraitCollection.displayScale, 1)).rounded(.up))
         recent.tabImage = UIImage(systemName: "clock")
         playlists.tabImage = UIImage(systemName: "music.note.list")
         albums.tabImage = UIImage(systemName: "square.stack")
@@ -213,11 +233,12 @@ final class CarLibrary {
         return row
     }
 
-    /// Car covers are drawn about 320 px wide.
+    /// A row's cover, asked at the size the car draws a row's picture.
     private func loadCover(_ artwork: String, into row: CPListItem) {
         let session = player.session
+        let px = rowCoverPx
         Task {
-            if let image = await ArtworkCache.shared.image(artwork, px: 320, client: session.client, signedInSource: session.inUse?.sourceId) {
+            if let image = await ArtworkCache.shared.image(artwork, px: px, client: session.client, signedInSource: session.inUse?.sourceId) {
                 row.setImage(image)
             }
         }

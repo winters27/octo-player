@@ -30,13 +30,11 @@ import Testing
     static let ownSessions: [String: Set<String>] = [
         "Octo/App/ServerTrust.swift": ["URLSession(configuration:"],
         "Octo/Playback/ByteSource.swift": ["URLSession(configuration:", "dataTask(with:"],
-        "Octo/Data/CachingStream.swift": ["URLSession(configuration:", "dataTask(with:"],
-        "Octo/Player/TrustedStream.swift": ["URLSession(configuration:", "dataTask(with:"],
         "Octo/Data/OfflineDownloads.swift": ["URLSession(configuration:", "downloadTask(with:"],
     ]
 
     /// The byte delegates: each keeps the sign-in page's cookies on every hop and final answer.
-    static let byteDelegates = ["Octo/Playback/ByteSource.swift", "Octo/Data/CachingStream.swift", "Octo/Player/TrustedStream.swift"]
+    static let byteDelegates = ["Octo/Playback/ByteSource.swift"]
 
     /// Files with an exact number of plain calls, each named: LoopFetcher's one is for Apple's
     /// own loop addresses, a server's going through ServerExchange; the admin screen's picture is

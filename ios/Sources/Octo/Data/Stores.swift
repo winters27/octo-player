@@ -346,12 +346,16 @@ final class PlayStore {
     /// A song stopped or ended after `playedMs` heard of `durationMs`: kept when it counts as a play.
     func record(_ trackId: String, startedAt: Int64, playedMs: Int64, durationMs: Int64) {
         guard PlayRules.countsAsPlay(played: Double(playedMs) / 1000, duration: Double(durationMs) / 1000) else { return }
-        Task {
-            let store = library.store
+        // The server the play was heard on, read now: a switch made while it is written does not
+        // send it to the next server.
+        let server = listening.serverInUse
+        let store = library.store
+        listening.noting(for: server) { [listening] server in
             let key = (try? await store.track(trackId))?.relinkKey ?? ""
             try? await store.addPlay(PlayEvent(trackId: trackId, relinkKey: key, startedAt: startedAt, playedMs: playedMs, durationMs: durationMs))
+            // The play's row comes first, so its send can mark it sent.
+            await listening.note(server: server, trackId: trackId, startedAt: startedAt)
         }
-        listening.played(trackId, startedAt: startedAt)
         Task {
             if let song = await playedSong(trackId) {
                 ListenBrainzSync.shared.played(song, startedAt: Date(timeIntervalSince1970: Double(startedAt) / 1000))

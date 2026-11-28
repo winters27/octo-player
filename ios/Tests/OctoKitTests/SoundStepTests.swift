@@ -119,24 +119,19 @@ private struct Mono {
 
     @Test func inPlaceTheEndOfTheSongBeforePlaysWhileTheDelayFills() {
         let box = SoundSettingsBox(SoundSettings())
-        let handOff = SoundHandOff()
         let before = ShapingStep(settings: box)
         before.configure(sampleRate: 48_000, channels: 1)
         before.flush()
         var song = (0..<1_000).map { Float($0) / 1_000 }
         song.withUnsafeMutableBufferPointer { before.process([$0.baseAddress!], frames: 1_000) }
         var tail = [Float](repeating: 0, count: 256)
-        let count = tail.withUnsafeMutableBufferPointer { buffer -> Int in
-            let n = before.endOfStream(into: [buffer.baseAddress!])
-            handOff.put([buffer.baseAddress!], count: n, sampleRate: 48_000, now: 10)
-            return n
-        }
+        let count = tail.withUnsafeMutableBufferPointer { before.endOfStream(into: [$0.baseAddress!]) }
         #expect(count == 72)
         #expect(Array(tail.prefix(count)) == (928..<1_000).map { Float($0) / 1_000 })
 
         let next = ShapingStep(settings: box)
         next.configure(sampleRate: 48_000, channels: 1)
-        next.flush(lead: handOff.take(sampleRate: 48_000, channels: 1, now: 10.02))
+        next.flush(lead: [Array(tail.prefix(count))])
         // A first buffer shorter than the delay, then the rest.
         var a = [Float](repeating: 0.5, count: 40)
         var b = [Float](repeating: 0.5, count: 200)
@@ -145,18 +140,6 @@ private struct Mono {
         let heard = a + b
         #expect(Array(heard.prefix(72)) == (928..<1_000).map { Float($0) / 1_000 })
         #expect(heard.dropFirst(72).allSatisfy { $0 == 0.5 })
-    }
-
-    @Test func aHandOffWaitsOnlyALittleAndOnlyForItsFormat() {
-        let handOff = SoundHandOff(window: 0.5)
-        var tail: [Float] = [0.1, 0.2]
-        tail.withUnsafeMutableBufferPointer { handOff.put([$0.baseAddress!], count: 2, sampleRate: 44_100, now: 1) }
-        #expect(handOff.take(sampleRate: 48_000, channels: 1, now: 1.1) == nil)
-        tail.withUnsafeMutableBufferPointer { handOff.put([$0.baseAddress!], count: 2, sampleRate: 44_100, now: 1) }
-        #expect(handOff.take(sampleRate: 44_100, channels: 1, now: 2) == nil)
-        tail.withUnsafeMutableBufferPointer { handOff.put([$0.baseAddress!], count: 2, sampleRate: 44_100, now: 1) }
-        #expect(handOff.take(sampleRate: 44_100, channels: 1, now: 1.2) == [[0.1, 0.2]])
-        #expect(handOff.take(sampleRate: 44_100, channels: 1, now: 1.2) == nil)
     }
 }
 

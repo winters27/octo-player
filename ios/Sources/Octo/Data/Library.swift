@@ -36,10 +36,6 @@ final class Library {
     /// The server source in use, when one is: its rows join the library.
     var serverInUse: String?
 
-    /// What Octo sent the server of each song's plays, so its counts are not counted twice. Kept
-    /// by the listening sync.
-    var sentPlays: [String: SentPlays] = [:]
-
     init(store: CatalogStore) {
         self.store = store
         Task { [weak self] in
@@ -47,12 +43,6 @@ final class Library {
                 Task { @MainActor in self?.bump(change) }
             }
         }
-    }
-
-    /// Opens the library database on the phone, or one in memory when the file cannot be opened.
-    static func open() -> Library {
-        let store = (try? CatalogStore(path: CatalogStore.defaultPath())) ?? (try! CatalogStore(path: ":memory:"))
-        return Library(store: store)
     }
 
     private func bump(_ change: CatalogChange) {
@@ -180,10 +170,15 @@ final class Library {
 
     // MARK: Listening
 
-    /// Every played song, the phone's plays and the server's counted together.
+    /// Every played song, the phone's plays and the server's counted together. The plays Octo sent
+    /// the server, for the account whose library is in place, are read in the same read, so they
+    /// are never older than the plays they correct.
     func playedTracks() async -> [PlayedTrack] {
-        let sent = sentPlays
-        return await read([]) { store in withServerPlays(try await store.playedTracks(), try await store.serverPlayedTracks(), sent) }
+        let owner = ready ?? phoneLibrary
+        return await read([]) { store in
+            let sent = try await store.sentPlays(owner: owner)
+            return withServerPlays(try await store.playedTracks(), try await store.serverPlayedTracks(), sent)
+        }
     }
 
     /// Every album with a played song, at its latest play on the phone or the server.
@@ -211,8 +206,9 @@ final class Library {
     func mostPlayed(_ range: HistoryRange, limit: Int = 100) async -> [PlayedTrack] {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let since = rangeStart(range, now: now, zone: .current)
-        let sent = sentPlays
+        let owner = ready ?? phoneLibrary
         return await read([]) { store in
+            let sent = try await store.sentPlays(owner: owner)
             let local = if let since { try await store.playedTracks(since: since) } else { try await store.playedTracks() }
             return OctoKit.mostPlayed(local, try await store.serverPlayedTracks(), sent, since: since, limit: limit)
         }
