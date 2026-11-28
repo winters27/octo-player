@@ -449,18 +449,32 @@ class SmoothCoverDecoder(private val source: ImageSource, private val options: O
 }
 
 // `image` at `width` by `height`, closing it. `step` draws each size from
-// the one before.
+// the one before. Each halved bitmap is made immutable so the next image
+// shares its pixels, and closes at once; whichever image is current when
+// a step fails is closed too.
 internal fun shrink(image: Image, width: Int, height: Int, step: (Image, Int, Int, SamplingMode) -> Bitmap = ::draw): Bitmap {
-    var current = image
-    while (current.width >= width * 2 && current.height >= height * 2) {
-        val half = step(current, (current.width + 1) / 2, (current.height + 1) / 2, FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE))
-        current.close()
-        current = Image.makeFromBitmap(half)
+    // The image still to close, or null while none is open.
+    var open: Image? = image
+    try {
+        var from = image
+        while (from.width >= width * 2 && from.height >= height * 2) {
+            val half = step(from, (from.width + 1) / 2, (from.height + 1) / 2, FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE))
+            open = null
+            from.close()
+            try {
+                half.setImmutable()
+                from = Image.makeFromBitmap(half)
+                open = from
+            } finally {
+                half.close()
+            }
+        }
+        val done = step(from, width, height, CubicResampler(1f / 3, 1f / 3))
+        done.setImmutable()
+        return done
+    } finally {
+        open?.close()
     }
-    val done = step(current, width, height, CubicResampler(1f / 3, 1f / 3))
-    current.close()
-    done.setImmutable()
-    return done
 }
 
 private fun draw(image: Image, width: Int, height: Int, sampling: SamplingMode): Bitmap {

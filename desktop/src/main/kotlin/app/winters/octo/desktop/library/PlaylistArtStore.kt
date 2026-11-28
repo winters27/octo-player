@@ -68,15 +68,15 @@ class PlaylistArtStore(
     // Where covers are kept between runs; none in tests.
     @Volatile var folder: File? = null
 
-    private val palettes = HashMap<String, CoverPalette>()
+    // The colors worked out, the ones asked for longest ago going first
+    // past PalettesKept. Read and written only while holding the map.
+    private val palettes = object : LinkedHashMap<String, CoverPalette>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CoverPalette>): Boolean = size > PalettesKept
+    }
+    // The pictures in the order they were last asked for, and the bytes
+    // they take (`keep` holds the total under `memoryBytes`).
     private val pictures = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
         var bytes = 0L
-
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>): Boolean {
-            if (bytes <= memoryBytes) return false
-            bytes -= eldest.value.width.toLong() * eldest.value.height * 4
-            return true
-        }
     }
 
     // One at a time: the text engine's font cache is not safe to fill from
@@ -121,7 +121,7 @@ class PlaylistArtStore(
         known(key)?.let { return it }
         val file = folder?.let { File(File(it, "art"), coverFileName(key, "png")) }
         val stored = withContext(Dispatchers.IO) {
-            file?.takeIf(File::isFile)?.let { runCatching { Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap() }.getOrNull() }
+            file?.takeIf(File::isFile)?.let { runCatching { Image.makeFromEncoded(it.readBytes()).use { image -> image.toComposeImageBitmap() } }.getOrNull() }
         }
         if (stored != null) return keep(key, stored)
         val drawn = drawing.withPermit {
@@ -141,15 +141,29 @@ class PlaylistArtStore(
         backgrounds.getOrPut(background.file) { decodePixels(CoverBackgrounds.bytes(background.file)) }
     }
 
+    // Keeps `image` under `key`, then lets the pictures asked for longest
+    // ago go until the rest fit in `memoryBytes`; the one just kept stays.
     internal fun keep(key: String, image: ImageBitmap): ImageBitmap = synchronized(pictures) {
-        if (pictures.put(key, image) == null) pictures.bytes += image.width.toLong() * image.height * 4
+        pictures.put(key, image)?.let { before -> pictures.bytes -= bytesOf(before) }
+        pictures.bytes += bytesOf(image)
+        val oldest = pictures.entries.iterator()
+        while (pictures.bytes > memoryBytes && oldest.hasNext()) {
+            val entry = oldest.next()
+            if (entry.key == key) continue
+            pictures.bytes -= bytesOf(entry.value)
+            oldest.remove()
+        }
         image
     }
+
+    private fun bytesOf(image: ImageBitmap): Long = image.width.toLong() * image.height * 4
 
     private fun save(file: File, image: ImageBitmap) {
         runCatching {
             file.parentFile.mkdirs()
-            val png = Image.makeFromBitmap(image.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)?.bytes ?: return
+            val png = Image.makeFromBitmap(image.asSkiaBitmap()).use { picture ->
+                picture.encodeToData(EncodedImageFormat.PNG)?.use { it.bytes }
+            } ?: return
             val temp = File(file.parentFile, file.name + ".tmp")
             temp.writeBytes(png)
             if (!temp.renameTo(file)) temp.delete()
@@ -179,6 +193,7 @@ class PlaylistArtStore(
         private const val MemoryBytes = 64L * 1024 * 1024
         private const val DiskBytes = 96L * 1024 * 1024
         private const val TrimEvery = 40
+        private const val PalettesKept = 256
 
         // Covers are looked at this small: plenty for their colours.
         const val SampleSize = 64
@@ -194,16 +209,21 @@ class PlaylistArtStore(
         // size, as ARGB pixels and its side.
         fun decodePixels(bytes: ByteArray): Pair<IntArray, Int> {
             val image = Image.makeFromEncoded(bytes)
-            val side = image.width
-            val info = ImageInfo(side, image.height, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
             val bitmap = Bitmap()
-            bitmap.allocPixels(info)
-            Canvas(bitmap).drawImage(image, 0f, 0f)
-            val raw = bitmap.readPixels(info, side * 4, 0, 0)!!
-            return IntArray(side * image.height) { i ->
-                val o = i * 4
-                (0xFF shl 24) or ((raw[o + 2].toInt() and 0xFF) shl 16) or ((raw[o + 1].toInt() and 0xFF) shl 8) or (raw[o].toInt() and 0xFF)
-            } to side
+            try {
+                val side = image.width
+                val info = ImageInfo(side, image.height, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
+                bitmap.allocPixels(info)
+                Canvas(bitmap).use { it.drawImage(image, 0f, 0f) }
+                val raw = bitmap.readPixels(info, side * 4, 0, 0)!!
+                return IntArray(side * image.height) { i ->
+                    val o = i * 4
+                    (0xFF shl 24) or ((raw[o + 2].toInt() and 0xFF) shl 16) or ((raw[o + 1].toInt() and 0xFF) shl 8) or (raw[o].toInt() and 0xFF)
+                } to side
+            } finally {
+                bitmap.close()
+                image.close()
+            }
         }
 
         // ARGB pixels, `side` square, as a picture.
@@ -228,21 +248,30 @@ class PlaylistArtStore(
         // A picture's pixels at 64 square, as ARGB.
         fun coverPixels(bytes: ByteArray): IntArray? {
             val source = runCatching { Image.makeFromEncoded(bytes) }.getOrNull() ?: return null
-            val info = ImageInfo(SampleSize, SampleSize, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
             val bitmap = Bitmap()
-            bitmap.allocPixels(info)
-            Canvas(bitmap).drawImageRect(
-                source,
-                Rect.makeWH(source.width.toFloat(), source.height.toFloat()),
-                Rect.makeWH(SampleSize.toFloat(), SampleSize.toFloat()),
-                FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
-                Paint(),
-                true,
-            )
-            val raw = bitmap.readPixels(info, SampleSize * 4, 0, 0) ?: return null
-            return IntArray(SampleSize * SampleSize) { i ->
-                val o = i * 4
-                (0xFF shl 24) or ((raw[o + 2].toInt() and 0xFF) shl 16) or ((raw[o + 1].toInt() and 0xFF) shl 8) or (raw[o].toInt() and 0xFF)
+            try {
+                val info = ImageInfo(SampleSize, SampleSize, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
+                bitmap.allocPixels(info)
+                Canvas(bitmap).use { canvas ->
+                    Paint().use { paint ->
+                        canvas.drawImageRect(
+                            source,
+                            Rect.makeWH(source.width.toFloat(), source.height.toFloat()),
+                            Rect.makeWH(SampleSize.toFloat(), SampleSize.toFloat()),
+                            FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
+                            paint,
+                            true,
+                        )
+                    }
+                }
+                val raw = bitmap.readPixels(info, SampleSize * 4, 0, 0) ?: return null
+                return IntArray(SampleSize * SampleSize) { i ->
+                    val o = i * 4
+                    (0xFF shl 24) or ((raw[o + 2].toInt() and 0xFF) shl 16) or ((raw[o + 1].toInt() and 0xFF) shl 8) or (raw[o].toInt() and 0xFF)
+                }
+            } finally {
+                bitmap.close()
+                source.close()
             }
         }
     }

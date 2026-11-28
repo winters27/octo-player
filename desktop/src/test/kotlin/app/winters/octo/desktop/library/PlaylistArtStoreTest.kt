@@ -1,10 +1,12 @@
 package app.winters.octo.desktop.library
 
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import app.winters.octo.covers.CHART_COVER_LINE
 import app.winters.octo.covers.CoverGlyph
 import app.winters.octo.covers.CoverSpec
 import app.winters.octo.covers.PLAYLIST_COVER_LINE
+import app.winters.octo.covers.coverFileName
 import app.winters.octo.covers.coverPaletteKey
 import app.winters.octo.covers.hueDistance
 import app.winters.octo.covers.seededPalette
@@ -16,10 +18,20 @@ import app.winters.octo.subsonic.Playlist
 import app.winters.octo.subsonic.RadioStation
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.FilterMipmap
+import org.jetbrains.skia.FilterMode
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -140,6 +152,93 @@ class PlaylistArtStoreTest {
         assertEquals("Popular", chart.coverTitle)
         assertEquals(CHART_COVER_LINE, chart.line)
         assertEquals("Popular right now", chart.name)
+    }
+
+    private fun picture(side: Int): ImageBitmap = ImageBitmap(side, side)
+
+    // Fails without the change: the large put takes the total past the limit.
+    @Test
+    fun oneLargePictureLetsAsManyOldOnesGoAsItNeeds() {
+        val limit = 16L * 128 * 128 * 4
+        val store = PlaylistArtStore(OkHttpClient(), memoryBytes = limit)
+        for (i in 0 until 16) store.keep("small$i", picture(128))
+        assertEquals(limit, store.keptBytes)
+        store.keep("large", picture(256))
+        assertTrue("kept ${store.keptBytes} of $limit", store.keptBytes <= limit)
+        assertNotNull(store.known("large"))
+        for (i in 0 until 4) assertNull("small$i", store.known("small$i"))
+        for (i in 4 until 16) assertNotNull("small$i", store.known("small$i"))
+        assertEquals(limit, store.keptBytes)
+    }
+
+    // Fails without the change: a key kept again keeps its first size's count.
+    @Test
+    fun aPictureKeptAgainUnderItsKeyCountsAtItsNewSize() {
+        val store = PlaylistArtStore(OkHttpClient(), memoryBytes = 1L shl 30)
+        store.keep("a", picture(128))
+        store.keep("a", picture(256))
+        assertEquals(256L * 256 * 4, store.keptBytes)
+        store.keep("a", picture(64))
+        assertEquals(64L * 64 * 4, store.keptBytes)
+    }
+
+    // Fails without the change: all 300 palettes stay.
+    @Test
+    fun atMost256PalettesAreKeptTheNewestStaying() = runBlocking {
+        val store = PlaylistArtStore(OkHttpClient()).apply { folder = this@PlaylistArtStoreTest.folder.root }
+        val stored = File(folder.root, "palettes").apply { mkdirs() }
+        for (i in 0 until 300) File(stored, coverFileName("k$i", "txt")).writeText(PlaylistArtStore.writePalette(seededPalette("p$i")))
+        for (i in 0 until 300) store.palette(null, CoverOrder("p$i", "List $i", null, null, emptyList()), "k$i")
+        val kept = (0 until 300).filter { store.knownPalette("k$it") != null }
+        assertEquals((44 until 300).toList(), kept)
+    }
+
+    // The 64 square's pixels as the store read them with nothing closed.
+    private fun coverPixelsLeavingThingsOpen(bytes: ByteArray): IntArray {
+        val source = Image.makeFromEncoded(bytes)
+        val info = ImageInfo(PlaylistArtStore.SampleSize, PlaylistArtStore.SampleSize, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
+        val bitmap = Bitmap()
+        bitmap.allocPixels(info)
+        Canvas(bitmap).drawImageRect(
+            source,
+            Rect.makeWH(source.width.toFloat(), source.height.toFloat()),
+            Rect.makeWH(PlaylistArtStore.SampleSize.toFloat(), PlaylistArtStore.SampleSize.toFloat()),
+            FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
+            Paint(),
+            true,
+        )
+        val raw = bitmap.readPixels(info, PlaylistArtStore.SampleSize * 4, 0, 0)!!
+        return IntArray(PlaylistArtStore.SampleSize * PlaylistArtStore.SampleSize) { i ->
+            val o = i * 4
+            (0xFF shl 24) or ((raw[o + 2].toInt() and 0xFF) shl 16) or ((raw[o + 1].toInt() and 0xFF) shl 8) or (raw[o].toInt() and 0xFF)
+        }
+    }
+
+    // A picture's pixels at its own size as the store read them with nothing closed.
+    private fun decodedLeavingThingsOpen(bytes: ByteArray): Pair<IntArray, Int> {
+        val image = Image.makeFromEncoded(bytes)
+        val side = image.width
+        val info = ImageInfo(side, image.height, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
+        val bitmap = Bitmap()
+        bitmap.allocPixels(info)
+        Canvas(bitmap).drawImage(image, 0f, 0f)
+        val raw = bitmap.readPixels(info, side * 4, 0, 0)!!
+        return IntArray(side * image.height) { i ->
+            val o = i * 4
+            (0xFF shl 24) or ((raw[o + 2].toInt() and 0xFF) shl 16) or ((raw[o + 1].toInt() and 0xFF) shl 8) or (raw[o].toInt() and 0xFF)
+        } to side
+    }
+
+    // Guard: passes before and after; a change to the sampling or the pixel
+    // order turns it red.
+    @Test
+    fun coverAndBackgroundPixelsAreAsTheyWere() {
+        val bytes = mosaic()
+        assertArrayEquals(coverPixelsLeavingThingsOpen(bytes), PlaylistArtStore.coverPixels(bytes)!!)
+        val (pixels, side) = PlaylistArtStore.decodePixels(bytes)
+        val (expected, expectedSide) = decodedLeavingThingsOpen(bytes)
+        assertEquals(expectedSide, side)
+        assertArrayEquals(expected, pixels)
     }
 
     @Test

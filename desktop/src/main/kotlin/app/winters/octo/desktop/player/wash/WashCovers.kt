@@ -210,22 +210,21 @@ class WashCovers(
                 ByteArray(WashSize * WashSize * 4)
             } else {
                 val bitmap = Bitmap()
-                val canvas: Canvas
                 val paint = Paint()
                 try {
                     bitmap.allocPixels(SquareInfo)
-                    canvas = Canvas(bitmap)
-                    val side = minOf(source.width, source.height).toFloat()
-                    val crop = Rect.makeXYWH((source.width - side) / 2f, (source.height - side) / 2f, side, side)
-                    canvas.drawImageRect(
-                        source,
-                        crop,
-                        Rect.makeWH(WashSize.toFloat(), WashSize.toFloat()),
-                        FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
-                        paint,
-                        true,
-                    )
-                    canvas.close()
+                    Canvas(bitmap).use { canvas ->
+                        val side = minOf(source.width, source.height).toFloat()
+                        val crop = Rect.makeXYWH((source.width - side) / 2f, (source.height - side) / 2f, side, side)
+                        canvas.drawImageRect(
+                            source,
+                            crop,
+                            Rect.makeWH(WashSize.toFloat(), WashSize.toFloat()),
+                            FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
+                            paint,
+                            true,
+                        )
+                    }
                     bitmap.readPixels(SquareInfo, WashSize * 4, 0, 0) ?: ByteArray(WashSize * WashSize * 4)
                 } finally {
                     paint.close()

@@ -81,13 +81,17 @@ object OctopusArt {
     // The tile and the octopus over it, filling the square from (0, 0) to `side`.
     fun drawSquare(canvas: Canvas, side: Float) {
         Paint().use { sky ->
-            sky.shader = Shader.makeLinearGradient(Point(0f, 0f), Point(side, side), gradient(SkyTop, SkyBottom))
-            canvas.drawRect(Rect.makeWH(side, side), sky)
+            Shader.makeLinearGradient(Point(0f, 0f), Point(side, side), gradient(SkyTop, SkyBottom)).use { shader ->
+                sky.shader = shader
+                canvas.drawRect(Rect.makeWH(side, side), sky)
+            }
         }
         Paint().use { glow ->
             val white = Color.makeARGB((GlowAlpha * 255).roundToInt(), 255, 255, 255)
-            glow.shader = Shader.makeRadialGradient(Point(side / 2f, side / 2f), side * GlowRadius, gradient(white, Color.makeARGB(0, 255, 255, 255)))
-            canvas.drawRect(Rect.makeWH(side, side), glow)
+            Shader.makeRadialGradient(Point(side / 2f, side / 2f), side * GlowRadius, gradient(white, Color.makeARGB(0, 255, 255, 255))).use { shader ->
+                glow.shader = shader
+                canvas.drawRect(Rect.makeWH(side, side), glow)
+            }
         }
         drawOctopus(canvas, side, SquareReach)
     }
@@ -98,24 +102,29 @@ object OctopusArt {
     // sharp cubic filter, which keeps a small icon's thin arms crisp, and
     // the rounded outline is cut at the icon's own size. At small sizes the
     // outline's edges sit on whole pixels, so it stays crisp at 100% scaling.
-    // Each surface it draws on comes from `surfaces`.
+    // Each surface it draws on comes from `surfaces` and closes once its
+    // picture is taken (the picture keeps the pixels).
     fun icon(size: Int, shape: IconShape? = FlatShape, surfaces: (Int, Int) -> Surface = Raster): Image {
         val surface = surfaces(size, size)
-        val canvas = surface.canvas
-        canvas.clear(Color.TRANSPARENT)
-        if (shape == null) {
-            art(size, surfaces).use { canvas.drawImage(it, 0f, 0f) }
-        } else {
-            val margin = size * shape.margin
-            val start = if (size <= SnapBelow) floor(margin + 0.5f) else margin
-            val side = size - start * 2
-            val radius = size * shape.radius
-            canvas.save()
-            canvas.clipRRect(RRect.makeXYWH(start, start, side, side, radius), true)
-            art(ceil(side).toInt(), surfaces).use { canvas.drawImageRect(it, Rect.makeWH(it.width.toFloat(), it.height.toFloat()), Rect.makeXYWH(start, start, side, side), SamplingMode.LINEAR, null, true) }
-            canvas.restore()
+        try {
+            val canvas = surface.canvas
+            canvas.clear(Color.TRANSPARENT)
+            if (shape == null) {
+                art(size, surfaces).use { canvas.drawImage(it, 0f, 0f) }
+            } else {
+                val margin = size * shape.margin
+                val start = if (size <= SnapBelow) floor(margin + 0.5f) else margin
+                val side = size - start * 2
+                val radius = size * shape.radius
+                canvas.save()
+                canvas.clipRRect(RRect.makeXYWH(start, start, side, side, radius), true)
+                art(ceil(side).toInt(), surfaces).use { canvas.drawImageRect(it, Rect.makeWH(it.width.toFloat(), it.height.toFloat()), Rect.makeXYWH(start, start, side, side), SamplingMode.LINEAR, null, true) }
+                canvas.restore()
+            }
+            return surface.makeImageSnapshot()
+        } finally {
+            surface.close()
         }
-        return surface.makeImageSnapshot()
     }
 
     // The square art `side` pixels across, drawn at a power of two times
@@ -125,24 +134,28 @@ object OctopusArt {
         var steps = 2
         while (side shl steps < ArtDrawnAt && steps < MaxHalvings) steps++
         val drawn = side shl steps
-        var image = surfaces(drawn, drawn).run {
-            canvas.clear(Color.TRANSPARENT)
-            drawSquare(canvas, drawn.toFloat())
-            makeImageSnapshot()
+        var image = surfaces(drawn, drawn).use { surface ->
+            surface.canvas.clear(Color.TRANSPARENT)
+            drawSquare(surface.canvas, drawn.toFloat())
+            surface.makeImageSnapshot()
         }
         repeat(steps) {
             val half = image.width / 2
-            val next = surfaces(half, half).run {
-                canvas.drawImageRect(image, Rect.makeWH(image.width.toFloat(), image.height.toFloat()), Rect.makeWH(half.toFloat(), half.toFloat()), SamplingMode.CATMULL_ROM, null, true)
-                makeImageSnapshot()
+            val next = try {
+                surfaces(half, half).use { surface ->
+                    surface.canvas.drawImageRect(image, Rect.makeWH(image.width.toFloat(), image.height.toFloat()), Rect.makeWH(half.toFloat(), half.toFloat()), SamplingMode.CATMULL_ROM, null, true)
+                    surface.makeImageSnapshot()
+                }
+            } finally {
+                image.close()
             }
-            image.close()
             image = next
         }
         return image
     }
 
-    fun iconPng(size: Int, shape: IconShape? = FlatShape): ByteArray = icon(size, shape).encodeToData(EncodedImageFormat.PNG)!!.bytes
+    fun iconPng(size: Int, shape: IconShape? = FlatShape): ByteArray =
+        icon(size, shape).use { image -> image.encodeToData(EncodedImageFormat.PNG)!!.use { it.bytes } }
 
     fun iconImage(size: Int, shape: IconShape? = FlatShape): BufferedImage = ImageIO.read(ByteArrayInputStream(iconPng(size, shape)))
 

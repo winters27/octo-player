@@ -290,10 +290,21 @@ internal object OctoArt {
     private const val OCTO_ART_PX = 512
     @Volatile private var made: WashCover? = null
 
+    // One caller prepares at a time, so callers at once share one cover.
+    @Synchronized
     fun cover(tuning: WashTuning, icon: () -> Image? = { OctopusArt.icon(OCTO_ART_PX, shape = null) }): WashCover {
-        made?.takeIf { it.key == keyFor(tuning) }?.let { return it }
+        val key = keyFor(tuning)
+        made?.takeIf { it.key == key }?.let { return it }
         val image = runCatching { icon() }.getOrNull()
-        return WashCovers.prepared(keyFor(tuning), image, tuning).also { made = it }
+        return try {
+            WashCovers.prepared(key, image, tuning).also { next ->
+                // Whoever draws the one before draws from a hold of their own.
+                made?.retire()
+                made = next
+            }
+        } finally {
+            image?.close()
+        }
     }
 
     private fun keyFor(tuning: WashTuning) = "octo|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
