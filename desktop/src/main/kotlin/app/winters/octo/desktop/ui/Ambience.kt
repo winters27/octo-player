@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -300,6 +301,13 @@ internal object OctoArt {
     private fun keyFor(tuning: WashTuning) = "octo|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
 }
 
+// What a picture-taking test reads: whether the wash has been drawn at all, and whether its
+// cover (made off the main thread) has landed. Nothing in the app reads it.
+internal object AmbienceProbe {
+    @Volatile var composed = false
+    @Volatile var covered = false
+}
+
 // Octo's own colors as a slow wash, for when there is no cover to show:
 // behind the sign-in, and very dim behind the pages while nothing plays.
 // It is the full player's background seeded with the app's icon, or in a
@@ -318,6 +326,10 @@ fun OctoAmbience(app: AppState, moving: Boolean, veil: Float, modifier: Modifier
     val accent = OctoColors.Accent.toArgb()
     val cover by produceState<WashCover?>(null, tuning, theme, glow, look.glowStrength, accent) {
         value = withContext(Dispatchers.Default) { quietCover(theme, glow, look.glowStrength, tuning, accent) }
+    }
+    SideEffect {
+        AmbienceProbe.composed = true
+        if (cover != null) AmbienceProbe.covered = true
     }
     val words = currentPageWords()
     val light = cover?.let { words.veil(it.washPatches, glowOpacity(1f)) } ?: 0f

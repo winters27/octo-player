@@ -171,6 +171,8 @@ class HealthScreenShotsTest {
         removable: Boolean,
         steps: (AppState, shot: (String?, Long) -> Unit, until: (String, Int) -> Unit, rightClick: (String, Int) -> Unit, opens: (String, () -> Unit) -> Unit) -> Unit,
     ) {
+        AmbienceProbe.composed = false
+        AmbienceProbe.covered = false
         FakeServer().use { server ->
             val extensions = if (removable) {
                 """{"name":"octoAcquisitions","versions":[1]},{"name":"octoLibraryActions","versions":[1,2,3]}"""
@@ -223,8 +225,26 @@ class HealthScreenShotsTest {
                     Thread.sleep(30)
                     t = (System.currentTimeMillis() - begin) * 1_000_000
                 }
-                val image = scene.render(t)
-                if (name != null) File(out, "$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+                // The page's wash is made off the main thread: draw until it has landed (when the
+                // page has one), then until two frames in a row are the same picture.
+                var bytes: ByteArray? = null
+                while (true) {
+                    val image = scene.render(t)
+                    val now = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
+                    image.close()
+                    val landed = !AmbienceProbe.composed || AmbienceProbe.covered
+                    if (landed && bytes != null && bytes.contentEquals(now)) {
+                        if (name != null) File(out, "$name.png").writeBytes(now)
+                        return
+                    }
+                    bytes = now
+                    if (System.currentTimeMillis() > begin + settleMs + 30_000) {
+                        throw AssertionError("the picture ${name ?: "(unnamed)"} never settled: wash landed=$landed in 30 s")
+                    }
+                    Thread.sleep(30)
+                    t = (System.currentTimeMillis() - begin) * 1_000_000
+                    SwingUtilities.invokeAndWait { scene.render(t).close() }
+                }
             }
             // The nodes of the window whose text holds `text`, as the semantics tree has them now.
             fun nodes(text: String, exact: Boolean = false): List<SemanticsNode> {
