@@ -144,7 +144,9 @@ pub struct Track {
 
 static CALLBACK: Mutex<Option<EventCallback>> = Mutex::new(None);
 
-/// Tells the app what the listener asked for.
+/// Tells the app what the listener asked for. Only the Windows and macOS
+/// controls hear the listener; Linux has nothing that calls it.
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn emit(kind: i32, value: i64) {
     let callback = *CALLBACK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(callback) = callback {
