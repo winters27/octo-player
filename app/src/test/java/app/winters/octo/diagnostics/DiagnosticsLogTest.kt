@@ -170,9 +170,13 @@ class DiagnosticsLogTest {
 
     @Test
     fun theLevelsEveryHomePressBringsAreNoWarning() {
-        assertFalse(DiagnosticsLog.warnsAt(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
-        assertFalse(DiagnosticsLog.warnsAt(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
-        listOf(5, 10, 15, 60, 80).forEach { assertTrue("level $it", DiagnosticsLog.warnsAt(it)) }
+        assertFalse(DiagnosticsLog.warnsAt(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, sdk = 33))
+        assertFalse(DiagnosticsLog.warnsAt(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND, sdk = 33))
+        listOf(5, 10, 15, 60, 80).forEach { assertTrue("level $it", DiagnosticsLog.warnsAt(it, sdk = 33)) }
+        // From Android 14 on only 20 and 40 arrive: 40 is the warning then.
+        assertFalse(DiagnosticsLog.warnsAt(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, sdk = 34))
+        assertTrue(DiagnosticsLog.warnsAt(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND, sdk = 34))
+        assertTrue(DiagnosticsLog.warnsAt(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND, sdk = 36))
         val app = File(System.getProperty("octo.mainSources")!!, "app/winters/octo/OctoApp.kt").readText()
         assertTrue(app.substringAfter("override fun onTrimMemory").substringBefore("\n    }"), "if (DiagnosticsLog.warnsAt(level)) DiagnosticsLog.memoryWarning(level)" in app)
     }

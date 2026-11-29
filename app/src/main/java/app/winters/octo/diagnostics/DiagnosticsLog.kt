@@ -196,9 +196,13 @@ class DiagnosticsLog(
         }
 
         // Whether a trim level is a memory warning. The screen going away
-        // (20) and the app moving to the back list (40) come on every Home
-        // press and ask for nothing a leak would show, so they write no line.
-        fun warnsAt(level: Int): Boolean =
-            level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && level != ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        // (20) comes on every Home press and asks for nothing a leak would
+        // show, so it writes no line. Before Android 14 the app moving to
+        // the back list (40) comes with it and writes none either; from
+        // Android 14 on, 20 and 40 are the only levels Android sends, and 40
+        // is the one that says the app may now be stopped for memory.
+        fun warnsAt(level: Int, sdk: Int = Build.VERSION.SDK_INT): Boolean =
+            level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN &&
+                (level != ComponentCallbacks2.TRIM_MEMORY_BACKGROUND || sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     }
 }

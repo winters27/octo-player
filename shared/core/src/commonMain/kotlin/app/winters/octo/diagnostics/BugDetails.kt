@@ -20,7 +20,12 @@ data class ExitCount(val side: String, val kind: String, val count: Int)
 // dot-separated parts are never replaced.
 data class ScrubNeedles(val servers: List<String>, val users: List<String>, val packageName: String)
 
-// Everything a bug report is made from. A null value is one that was not read.
+// The report's sections after its first lines. A section left out is not
+// written at all, its heading included.
+enum class BugDetailsSection { Launches, Exits, MemoryLog, Crash }
+
+// Everything a bug report is made from. A null value is one that was not
+// read; a section whose part was not read in time is left out.
 data class BugDetailsInput(
     val version: String?,
     val build: String?,
@@ -33,6 +38,7 @@ data class BugDetailsInput(
     val logLines: List<String>,
     val crash: String?,
     val needles: ScrubNeedles,
+    val leftOut: Set<BugDetailsSection> = emptySet(),
 )
 
 // The text of "Details for a bug report", the same on both phones.
@@ -106,25 +112,37 @@ object BugDetails {
 
     // The whole file: LF line ends and one final LF. Every line is scrubbed;
     // the known values are replaced only in the memory log and the crash text.
+    // A section left out is not written, its heading included.
     fun text(input: BugDetailsInput): String {
         val values = input.settings.toMap()
+        val out = input.leftOut
         val fixed = buildList {
             add("Octo ${input.version.orUnknown()} (${input.build.orUnknown()})")
             add(input.system.orUnknown())
             add(input.upMinutes?.let { "Up for ${it / 60} h ${it % 60} min" } ?: "Up for $UNKNOWN")
             add("Memory now: " + input.memoryNow.joinToString(" ") { (name, value) -> "$name=${value.orAsk()}" }.ifEmpty { "?" })
             add("Settings: " + SETTINGS_NAMES.joinToString(", ") { name -> "$name=${values[name].orUnknown()}" })
-            add("")
-            add("Last launches (newest last):")
-            addAll(input.launches.takeLast(LAUNCHES_KEPT).map { "${it.time} kind=${it.kind} ended=${verdict(it)}" }.ifEmpty { listOf(NONE) })
-            add("")
-            add("Exits (last report):")
-            addAll(exitLines(input.exits))
-            add("")
-            add("Memory log (newest last):")
+            if (BugDetailsSection.Launches !in out) {
+                add("")
+                add("Last launches (newest last):")
+                addAll(input.launches.takeLast(LAUNCHES_KEPT).map { "${it.time} kind=${it.kind} ended=${verdict(it)}" }.ifEmpty { listOf(NONE) })
+            }
+            if (BugDetailsSection.Exits !in out) {
+                add("")
+                add("Exits (last report):")
+                addAll(exitLines(input.exits))
+            }
+            if (BugDetailsSection.MemoryLog !in out) {
+                add("")
+                add("Memory log (newest last):")
+            }
         }.map { DetailsScrub.line(it, null) }
-        val log = input.logLines.takeLast(LOG_LINES_KEPT).map { DetailsScrub.line(it, input.needles) }.ifEmpty { listOf(NONE) }
-        val crash = listOf("", "Last crash (raw):") + crashLines(input.crash, input.needles)
+        val log = if (BugDetailsSection.MemoryLog in out) {
+            emptyList()
+        } else {
+            input.logLines.takeLast(LOG_LINES_KEPT).map { DetailsScrub.line(it, input.needles) }.ifEmpty { listOf(NONE) }
+        }
+        val crash = if (BugDetailsSection.Crash in out) emptyList() else listOf("", "Last crash (raw):") + crashLines(input.crash, input.needles)
         return (fixed + log + crash).joinToString("\n", postfix = "\n")
     }
 

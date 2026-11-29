@@ -183,6 +183,10 @@ class BugDetailsGatherTest {
         val details = gather(failing)
         assertTrue(details.notReady)
         assertFalse(details.text, "kind=foreground ended=active" in details.text)
+        // The section is gone, heading and all: never "none reported" for
+        // what was not read.
+        assertFalse(details.text, "Last launches (newest last):" in details.text)
+        assertTrue(details.text, "Exits (last report):" in details.text)
     }
 
     @Test

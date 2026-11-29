@@ -118,6 +118,24 @@ class BugDetailsTest {
         assertEquals(expected, linesOf(BugDetails.text(empty)))
     }
 
+    // A section left out is not written at all, its heading included, and
+    // the rest of the text stays as it was.
+    @Test
+    fun aSectionLeftOutIsNotWrittenAtAll() {
+        val input = inputs()
+        val whole = linesOf(BugDetails.text(input))
+        val noCrash = linesOf(BugDetails.text(input.copy(leftOut = setOf(BugDetailsSection.Crash))))
+        val crashAt = whole.indexOf("Last crash (raw):")
+        assertTrue(crashAt > 0)
+        assertEquals(whole.subList(0, crashAt - 1), noCrash)
+        val noLaunches = linesOf(BugDetails.text(input.copy(leftOut = setOf(BugDetailsSection.Launches))))
+        val launchesAt = whole.indexOf("Last launches (newest last):")
+        val exitsAt = whole.indexOf("Exits (last report):")
+        assertEquals(whole.subList(0, launchesAt - 1) + whole.subList(exitsAt - 1, whole.size), noLaunches)
+        val all = setOf(BugDetailsSection.Launches, BugDetailsSection.Exits, BugDetailsSection.MemoryLog, BugDetailsSection.Crash)
+        assertEquals(whole.take(5), linesOf(BugDetails.text(input.copy(leftOut = all))))
+    }
+
     // The known values are replaced only in the memory log and the crash text;
     // the settings and the other fixed lines keep their words.
     @Test

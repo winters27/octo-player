@@ -29,6 +29,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 // A fixed now, for plays to fall before and shelves to count from.
@@ -45,20 +47,53 @@ private val rigsLock = Any()
 
 // A test's body, ended if it takes longer than `seconds`. The totals rigs
 // made in it stop sharing their shelves as it ends, and a read the shelves
-// were running ends before it returns.
-internal fun timed(seconds: Long = 10, block: suspend () -> Unit) = runBlocking {
-    val made = ArrayList<TotalsRig>()
-    val outer = synchronized(rigsLock) { rigsMade.also { rigsMade = made } }
+// were running ends before it returns. A timeout only ends a body that
+// listens to its cancel: one still running `stuckGraceMs` past both its
+// limits (a loop that never suspends, a child that swallows its cancel) is
+// handed to `onStuck`, with the thread it runs on.
+internal fun timed(seconds: Long = 10, block: suspend () -> Unit) {
+    val runner = Thread.currentThread()
+    val stuck = stuckWatch.schedule({ onStuck(runner, seconds) }, 2 * seconds * 1000 + stuckGraceMs, TimeUnit.MILLISECONDS)
     try {
-        withTimeout(seconds * 1000) { block() }
-    } finally {
-        val rigs = synchronized(rigsLock) {
-            rigsMade = outer
-            made.toList()
+        runBlocking {
+            val made = ArrayList<TotalsRig>()
+            val outer = synchronized(rigsLock) { rigsMade.also { rigsMade = made } }
+            try {
+                withTimeout(seconds * 1000) { block() }
+            } finally {
+                val rigs = synchronized(rigsLock) {
+                    rigsMade = outer
+                    made.toList()
+                }
+                withContext(NonCancellable) { withTimeout(seconds * 1000) { rigs.forEach { it.stop() } } }
+            }
         }
-        withContext(NonCancellable) { withTimeout(seconds * 1000) { rigs.forEach { it.stop() } } }
+    } finally {
+        stuck.cancel(false)
     }
 }
+
+// How long past its limits a timed body may still run before it counts as stuck.
+internal var stuckGraceMs = 30_000L
+
+// What a stuck timed body gets: every thread's stack on the error stream,
+// the stuck one first, then the test JVM stops, so the run fails within
+// seconds of the limit and never holds its build until someone stops it.
+internal var onStuck: (Thread, Long) -> Unit = { runner, seconds ->
+    val out = StringBuilder("timed($seconds): the body on ${runner.name} ignored its cancel; stopping the test JVM\n")
+    runner.stackTrace.forEach { out.append("\tat ").append(it).append('\n') }
+    Thread.getAllStackTraces().forEach { (thread, frames) ->
+        if (thread != runner) {
+            out.append('"').append(thread.name).append("\" ").append(thread.state).append('\n')
+            frames.forEach { out.append("\tat ").append(it).append('\n') }
+        }
+    }
+    System.err.println(out)
+    System.err.flush()
+    Runtime.getRuntime().halt(70)
+}
+
+private val stuckWatch = Executors.newSingleThreadScheduledExecutor { run -> Thread(run, "timed-stuck-watch").apply { isDaemon = true } }
 
 // The totals and their readers over a test library, with the account in
 // use, the free space and the page size given. The shelves stop being

@@ -60,13 +60,18 @@ class SleepCheckOnceTest {
         val tables = rig.scope.launch {
             rig.db.invalidationTracker.createFlow("queue_entry", "queue_account", "queue_list", emitInitialState = false).collect { reports++ }
         }
+        // Still means two rounds in a row with nothing new, each settling the
+        // store and making Room check its tables on this thread, so a report
+        // of the join's writes comes inside a round, never after the wait.
+        var quiet = 0
         rig.until("the window and the queue's tables are still") {
             val seen = changes
             val reported = reports
             rig.settle()
-            Thread.sleep(50)
+            rig.db.invalidationTracker.refreshVersionsSync()
             rig.settle()
-            changes == seen && reports == reported
+            quiet = if (changes == seen && reports == reported) quiet + 1 else 0
+            quiet >= 2
         }
         val entry = rig.rows().first { it.trackId == "s30" }.entry
         assertNull("the row is past the player's songs", rig.window.indexOf(entry))

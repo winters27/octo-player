@@ -161,6 +161,12 @@ class BugDetailsGather(
             logLines = logsGot?.value.orEmpty(),
             crash = crashGot?.value,
             needles = needles,
+            leftOut = buildSet {
+                if (launchesGot == null) add(BugDetailsSection.Launches)
+                if (exitsGot == null) add(BugDetailsSection.Exits)
+                if (logsGot == null) add(BugDetailsSection.MemoryLog)
+                if (crashGot == null) add(BugDetailsSection.Crash)
+            },
         )
         val text = withContext(io) { BugDetails.text(input) }
         val file = withContext(io) { BugDetailsShare.write(folder, text, nowMs) }
