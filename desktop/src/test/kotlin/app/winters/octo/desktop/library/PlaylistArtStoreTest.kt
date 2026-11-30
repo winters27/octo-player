@@ -30,6 +30,7 @@ import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -43,6 +44,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import kotlin.random.Random
 
 // Designed covers on the desktop: colours from the server's picture of a
 // playlist's first albums, kept in memory and on disk, and the pictures
@@ -193,8 +195,22 @@ class PlaylistArtStoreTest {
         assertEquals((44 until 300).toList(), kept)
     }
 
+    // A 300 square whose every pixel has its own color, finer than the 64
+    // square can show, so each way of bringing it down gives other pixels.
+    private fun speckled(): ByteArray {
+        val random = Random(7)
+        val info = ImageInfo(300, 300, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        val raw = random.nextBytes(300 * 300 * 4)
+        for (i in 3 until raw.size step 4) raw[i] = -1
+        return Image.makeRaster(info, raw, 300 * 4).encodeToData(EncodedImageFormat.PNG)!!.bytes
+    }
+
     // The 64 square's pixels as the store read them with nothing closed.
-    private fun coverPixelsLeavingThingsOpen(bytes: ByteArray): IntArray {
+    private fun coverPixelsLeavingThingsOpen(
+        bytes: ByteArray,
+        sampling: SamplingMode = FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
+        strict: Boolean = true,
+    ): IntArray {
         val source = Image.makeFromEncoded(bytes)
         val info = ImageInfo(PlaylistArtStore.SampleSize, PlaylistArtStore.SampleSize, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
         val bitmap = Bitmap()
@@ -203,9 +219,9 @@ class PlaylistArtStoreTest {
             source,
             Rect.makeWH(source.width.toFloat(), source.height.toFloat()),
             Rect.makeWH(PlaylistArtStore.SampleSize.toFloat(), PlaylistArtStore.SampleSize.toFloat()),
-            FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
+            sampling,
             Paint(),
-            true,
+            strict,
         )
         val raw = bitmap.readPixels(info, PlaylistArtStore.SampleSize * 4, 0, 0)!!
         return IntArray(PlaylistArtStore.SampleSize * PlaylistArtStore.SampleSize) { i ->
@@ -233,8 +249,15 @@ class PlaylistArtStoreTest {
     // order turns it red.
     @Test
     fun coverAndBackgroundPixelsAreAsTheyWere() {
-        val bytes = mosaic()
-        assertArrayEquals(coverPixelsLeavingThingsOpen(bytes), PlaylistArtStore.coverPixels(bytes)!!)
+        val bytes = speckled()
+        val cover = coverPixelsLeavingThingsOpen(bytes)
+        // The picture tells one sampling from another. Skia takes no mipmaps
+        // for a draw held strictly to its source, as this one is, so there
+        // the mipmap mode alone changes no pixel.
+        assertFalse("nearest", cover.contentEquals(coverPixelsLeavingThingsOpen(bytes, FilterMipmap(FilterMode.NEAREST, MipmapMode.LINEAR))))
+        assertFalse("cubic", cover.contentEquals(coverPixelsLeavingThingsOpen(bytes, SamplingMode.MITCHELL)))
+        assertFalse("mipmaps", cover.contentEquals(coverPixelsLeavingThingsOpen(bytes, strict = false)))
+        assertArrayEquals(cover, PlaylistArtStore.coverPixels(bytes)!!)
         val (pixels, side) = PlaylistArtStore.decodePixels(bytes)
         val (expected, expectedSide) = decodedLeavingThingsOpen(bytes)
         assertEquals(expectedSide, side)
