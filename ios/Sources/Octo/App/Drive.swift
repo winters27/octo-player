@@ -216,9 +216,9 @@ enum Drive {
     /// The started-over notice in one of its three forms, shown as the library shows it.
     private static func showStartedOver(_ form: String, router: Router) {
         switch form {
-        case "startedover": router.show(LaunchWords.startedOver(keptServer: true, heldDownloads: false))
-        case "startedover-noserver": router.show(LaunchWords.startedOver(keptServer: false, heldDownloads: false))
-        case "startedover-downloads": router.show(LaunchWords.startedOver(keptServer: true, heldDownloads: true))
+        case "startedover": router.show(LaunchWords.startedOver(keptServer: true, heldDownloads: false), long: true)
+        case "startedover-noserver": router.show(LaunchWords.startedOver(keptServer: false, heldDownloads: false), long: true)
+        case "startedover-downloads": router.show(LaunchWords.startedOver(keptServer: true, heldDownloads: true), long: true)
         default: break
         }
     }

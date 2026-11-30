@@ -43,16 +43,18 @@ final class DataServices {
     /// the downloads set aside with it held any.
     private let told: Bool
     private let heldDownloads: Bool
-    private let announce: @MainActor (String, Bool) -> Void
+    private let announceLong: @MainActor (String) -> Void
 
     /// `opened` is the catalog the launch opened, `activity` says when the app is first in front,
-    /// and `announce` shows a line: the words, and whether it marks something done.
-    init(session: Session, opened: OpenedCatalog, activity: AppActivityGate, announce: @escaping @MainActor (String, Bool) -> Void) {
+    /// `announce` shows a line (the words, and whether it marks something done), and
+    /// `announceLong` shows words that need more lines than that one gives.
+    init(session: Session, opened: OpenedCatalog, activity: AppActivityGate, announce: @escaping @MainActor (String, Bool) -> Void,
+         announceLong: @escaping @MainActor (String) -> Void) {
         self.session = session
         self.activity = activity
         told = opened.told
         heldDownloads = opened.heldDownloads
-        self.announce = announce
+        self.announceLong = announceLong
         library = Library(store: opened.store)
         connectivity = Connectivity()
         serverSync = ServerSync(session: session, library: library, activity: activity)
@@ -117,7 +119,7 @@ final class DataServices {
 
     /// The started-over notice, once; then the catalog forgets its start-over.
     private func tellStartedOver() {
-        announce(LaunchWords.startedOver(keptServer: !session.servers.isEmpty, heldDownloads: heldDownloads), false)
+        announceLong(LaunchWords.startedOver(keptServer: !session.servers.isEmpty, heldDownloads: heldDownloads))
         let store = library.store
         Task { try? await store.toldStartedOver() }
     }

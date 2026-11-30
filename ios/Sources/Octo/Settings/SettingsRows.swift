@@ -590,10 +590,16 @@ struct ActionRow: View {
                     RowLabel(title: title ?? entry?.title ?? "", below: helper, enabled: enabled,
                              titleColor: destructive ? OctoColor.error : nil)
                         .layoutValue(key: RowShare.self, value: 1)
-                    if busy {
-                        ProgressView().controlSize(.small).tint(OctoColor.accent).frame(width: 18, height: 18)
-                    } else if let trailing {
-                        Reading(value: trailing, enabled: enabled).layoutValue(key: RowShare.self, value: 0.8)
+                    if let trailing {
+                        // The word keeps its room while the row is busy, so the title and helper never
+                        // rewrap; it and the spinner swap at once, never one through the other.
+                        Reading(value: trailing, enabled: enabled)
+                            .opacity(busy ? 0 : 1)
+                            .overlay(alignment: .trailing) { if busy { spinner } }
+                            .animation(nil, value: busy)
+                            .layoutValue(key: RowShare.self, value: 0.8)
+                    } else if busy {
+                        spinner
                     }
                     if chevron && !busy {
                         Image(systemName: SettingsIcon.chevron)
@@ -608,6 +614,10 @@ struct ActionRow: View {
         }
         .buttonStyle(SettingsRowPress())
         .disabled(!enabled || busy)
+    }
+
+    private var spinner: some View {
+        ProgressView().controlSize(.small).tint(OctoColor.accent).frame(width: 18, height: 18)
     }
 }
 

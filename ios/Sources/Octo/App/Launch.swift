@@ -345,61 +345,82 @@ final class Launch {
     }
 }
 
-/// The launch screen, drawn until the parts are made: the launch screen's own color and picture
-/// placed as the launch screen places them (centered on the whole screen), so the first frame is
-/// the launch screen and nothing moves when the library takes its place. When the library
-/// cannot be shown, one line under the picture says why, with a way to the details for a bug
-/// report.
+/// The launch screen as the system draws it: its color, and its picture centered on the whole
+/// screen, on the same pixels.
+struct LaunchPage: View {
+    /// The picture and the color, read from the asset catalog once; the color's own value when the
+    /// catalog does not hold it.
+    private static let picture = UIImage(named: "LaunchOctopus") ?? UIImage()
+    private static let color = UIColor(named: "LaunchBackground") ?? UIColor(red: 12 / 255, green: 12 / 255, blue: 13 / 255, alpha: 1)
+
+    var body: some View {
+        Color(uiColor: Self.color)
+            .overlay { Image(uiImage: Self.picture) }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+    }
+
+    /// Where the picture ends on a screen `height` points tall.
+    static func pictureEnd(on height: CGFloat) -> CGFloat { (height + picture.size.height) / 2 }
+}
+
+/// The launch screen, drawn until the parts are made, so the first frame is the launch screen and
+/// nothing moves when the library takes its place. When the library cannot be shown, one line
+/// under the picture says why, with a way to the details for a bug report.
 struct LaunchShell: View {
     let line: LaunchLine?
     @State private var showsDetails = false
     /// One line of the words' own height between the words and the button.
     @ScaledMetric(relativeTo: .body) private var lineGap: CGFloat = 20
-    /// The space between the picture and the words.
+    /// The space between the picture and the words, where words scrolled up fade out.
     private let pictureGap: CGFloat = 24
+    /// The screen's last part, where words that go on past it fade out.
+    private let endFade: CGFloat = 48
+    /// How far the button takes a tap above and below its words.
+    private let buttonReach: CGFloat = 12
 
     var body: some View {
         GeometryReader { proxy in
-            ZStack {
-                background
-                picture(width: proxy.size.width)
+            ZStack(alignment: .top) {
+                LaunchPage()
+                if let line {
+                    // From the picture to the screen's end; only words too tall for that scroll.
+                    ScrollView {
+                        words(line)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 16)
+                            .padding(.top, pictureGap)
+                            .padding(.bottom, endFade)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.hidden)
+                    .fadedEnds(top: pictureGap, bottom: endFade)
+                    .padding(.top, LaunchPage.pictureEnd(on: proxy.size.height))
+                }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .ignoresSafeArea()
         .sheet(isPresented: $showsDetails) { BugDetailsShellSheet() }
     }
 
-    /// The launch screen's color, or its value when the asset catalog does not hold it.
-    private var background: Color {
-        Color(uiColor: UIColor(named: "LaunchBackground") ?? UIColor(red: 12 / 255, green: 12 / 255, blue: 13 / 255, alpha: 1))
-    }
-
-    private func picture(width: CGFloat) -> some View {
-        let image = UIImage(named: "LaunchOctopus")
-        let size = image?.size ?? .zero
-        return Image(uiImage: image ?? UIImage())
-            .frame(width: size.width, height: size.height)
-            .overlay(alignment: .top) {
-                if let line {
-                    words(line)
-                        .frame(width: max(0, width - 32))
-                        .alignmentGuide(.top) { $0[.top] - size.height - pictureGap }
-                }
-            }
-    }
-
     private func words(_ line: LaunchLine) -> some View {
-        VStack(spacing: lineGap) {
-            Text(line.words)
+        VStack(spacing: max(0, lineGap - buttonReach)) {
+            Text(line.words.withoutLoneWord)
                 .font(.octoBody)
                 .foregroundStyle(OctoColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(BugDetailsWords.rowTitle) { showsDetails = true }
-                .font(.octoBody)
-                .foregroundStyle(OctoColor.accent)
-                .buttonStyle(.plain)
+            Button { showsDetails = true } label: {
+                Text(BugDetailsWords.rowTitle)
+                    .font(.octo(16, .semibold))
+                    .foregroundStyle(OctoColor.accent)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, buttonReach)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 }

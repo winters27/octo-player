@@ -139,7 +139,9 @@ struct BugDetailsShellSheet: View {
     init() {}
 
     var body: some View {
+        // The shell draws Octo's dark colors whatever the phone's look, and so does its sheet.
         BugDetailsPanel(model: model)
+            .preferredColorScheme(.dark)
             .task { await model.gather { nil } }
     }
 }
@@ -150,6 +152,7 @@ struct BugDetailsShellSheet: View {
 private struct BugDetailsPanel: View {
     @Bindable var model: BugDetailsModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         NavigationStack {
@@ -166,17 +169,16 @@ private struct BugDetailsPanel: View {
     @ViewBuilder
     private var content: some View {
         if let ready = model.ready {
-            VStack(alignment: .leading, spacing: 0) {
-                words(ready)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        settings(ready)
-                        everything(ready)
-                    }
-                    .padding(.top, 4)
-                    .padding(.bottom, 24)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    words(ready)
+                    settings(ready)
+                    everything(ready)
                 }
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             ProgressView()
                 .tint(OctoColor.accent)
@@ -189,29 +191,42 @@ private struct BugDetailsPanel: View {
             Text(BugDetailsWords.paragraphOne(device: BugDetailsWords.deviceIphone))
             Text(BugDetailsWords.paragraphTwo)
             if ready.file == nil {
-                Text(BugDetailsWords.cannotWrite)
-                    .foregroundStyle(OctoColor.textPrimary)
+                FormNote(.error, BugDetailsWords.cannotWrite)
             }
             if ready.missing {
-                Text(BugDetailsWords.notReady)
-                    .font(.octoCaption)
-                    .foregroundStyle(OctoColor.textMuted)
+                FormNote(.info, BugDetailsWords.notReady)
             }
         }
         .font(.body)
         .foregroundStyle(OctoColor.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
+        .padding(.horizontal, 32)
     }
 
     private func settings(_ ready: BugDetailsReady) -> some View {
         SettingsGroup {
             ForEach(ready.settings, id: \.name) { field in
-                InfoRow(nil, title: field.name, value: field.value ?? BugDetails.unknown)
+                setting(field.name, field.value ?? BugDetails.unknown)
             }
+        }
+    }
+
+    /// One setting: its value beside its name, or under it at the accessibility text sizes, where
+    /// beside it a long value would be cut.
+    @ViewBuilder
+    private func setting(_ name: String, _ value: String) -> some View {
+        if textSize.isAccessibilitySize {
+            RowFrame {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.octoBody).foregroundStyle(OctoColor.textPrimary)
+                    Text(value).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            InfoRow(nil, title: name, value: value)
         }
     }
 
@@ -219,11 +234,12 @@ private struct BugDetailsPanel: View {
         DisclosureGroup(isExpanded: $model.showAll) {
             DetailsText(text: ready.text)
                 .frame(height: 360)
-                .padding(.top, 10)
+                .padding(.top, 4)
         } label: {
             Text(BugDetailsWords.showEverything)
                 .font(.octoBody)
                 .foregroundStyle(OctoColor.textPrimary)
+                .multilineTextAlignment(.leading)
         }
         .tint(OctoColor.accent)
         .padding(.horizontal, 32)
@@ -232,22 +248,45 @@ private struct BugDetailsPanel: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button(BugDetailsWords.cancel) { dismiss() }
+            // The theme's words: the accent falls under 4.5:1 on the bar's glass on a dark theme.
+            Button(BugDetailsWords.cancel) { dismiss() }.tint(OctoColor.textPrimary)
+        }
+        ToolbarItem(placement: .principal) {
+            // Drawn here so it shrinks to the room between the buttons; the bar's own title is cut.
+            Text(BugDetailsWords.heading)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .accessibilityAddTraits(.isHeader)
         }
         if let file = model.ready?.file {
             ToolbarItem(placement: .confirmationAction) {
                 ShareLink(item: file, preview: SharePreview(BugDetailsWords.shareTitle)) {
                     Text(BugDetailsWords.share)
                 }
+                .tint(OctoColor.textPrimary)
             }
         }
     }
 }
 
-/// The whole report in a selectable, scrolling monospaced block. A text view keeps a report of a few
-/// hundred kilobytes smooth, where one SwiftUI text would lay it all out at once.
-private struct DetailsText: UIViewRepresentable {
+/// The whole report in a selectable, scrolling monospaced block, its lines fading at the block's two
+/// ends.
+private struct DetailsText: View {
     let text: String
+    /// The depth of each end's fade, which the text's own first and last lines start clear of.
+    private let fade: CGFloat = 14
+
+    var body: some View {
+        DetailsTextView(text: text, inset: fade).fadedEnds(top: fade, bottom: fade)
+    }
+}
+
+/// A text view keeps a report of a few hundred kilobytes smooth, where one SwiftUI text would lay it
+/// all out at once.
+private struct DetailsTextView: UIViewRepresentable {
+    let text: String
+    let inset: CGFloat
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -257,7 +296,7 @@ private struct DetailsText: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 12, weight: .regular))
         view.textColor = .label
-        view.textContainerInset = .zero
+        view.textContainerInset = UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
         view.textContainer.lineFragmentPadding = 0
         return view
     }

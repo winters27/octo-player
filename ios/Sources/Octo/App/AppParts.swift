@@ -45,9 +45,9 @@ final class AppParts {
         let sound = SoundStore()
         let router = Router()
         router.session = session
-        let data = DataServices(session: session, opened: opened, activity: Launch.shared.activity) { words, done in
-            router.show(words, done: done)
-        }
+        let data = DataServices(session: session, opened: opened, activity: Launch.shared.activity,
+                                announce: { words, done in router.show(words, done: done) },
+                                announceLong: { words in router.show(words, long: true) })
         Diagnostics.shared.phase(.data)
         let downloads = data.downloads
         let discovery = Discovery(session: session, online: data.discovery, library: data.library)

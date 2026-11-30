@@ -165,6 +165,60 @@ import Testing
         #expect(try Self.code("Octo/Settings/SettingsRows.swift").contains("static let help = \"questionmark.circle\""))
     }
 
+    /// Red when the sheet's words leave the settings' scroll, where at the largest text they pushed
+    /// the settings and the disclosure out of reach, or scrolled lines meet a hard edge.
+    @Test func theSheetScrollsItsWordsWithItsSettings() throws {
+        let sheet = SourceText.squashed(try Self.code(Self.sheet))
+        #expect(sheet.contains("ScrollView { VStack(alignment: .leading, spacing: 24) { words(ready) settings(ready) everything(ready) }"))
+        #expect(SourceText.count("ScrollView", in: sheet) == 1)
+        #expect(sheet.contains(".scrollEdgeEffectStyle(.soft, for: .top)"))
+        #expect(sheet.contains("DetailsTextView(text: text, inset: fade).fadedEnds(top: fade, bottom: fade)"))
+        #expect(sheet.contains("UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)"))
+    }
+
+    /// Red when the sheet's title goes back to the bar's own, which cuts it, or a value is cut at the
+    /// largest text.
+    @Test func theSheetsTitleAndValuesAreNeverCut() throws {
+        let sheet = SourceText.squashed(try Self.code(Self.sheet))
+        #expect(sheet.contains("ToolbarItem(placement: .principal) { Text(BugDetailsWords.heading) .font(.headline) .lineLimit(1) .minimumScaleFactor(0.5) .accessibilityAddTraits(.isHeader) }"))
+        #expect(sheet.contains(".navigationTitle(BugDetailsWords.heading)"))
+        #expect(sheet.contains("if textSize.isAccessibilitySize { RowFrame { VStack(alignment: .leading, spacing: 2) {"))
+        #expect(sheet.contains("} else { InfoRow(nil, title: name, value: value) }"))
+    }
+
+    /// Red when the sheet's notes lose their marks, its words the rows' column, its buttons the words'
+    /// color, or the shell's form draws the dark palette on a light sheet.
+    @Test func theSheetReadsOnItsOwnSurface() throws {
+        let sheet = try Self.code(Self.sheet)
+        #expect(sheet.contains("FormNote(.error, BugDetailsWords.cannotWrite)"))
+        #expect(sheet.contains("FormNote(.info, BugDetailsWords.notReady)"))
+        #expect(SourceText.count(".padding(.horizontal, 32)", in: sheet) == 2)
+        #expect(SourceText.count(".tint(OctoColor.textPrimary)", in: sheet) == 2)
+        let shell = try SourceText.slice(sheet, from: "struct BugDetailsShellSheet: View {", to: "\n}\n")
+        #expect(shell.contains(".preferredColorScheme(.dark)"))
+        #expect(SourceText.count(".preferredColorScheme(", in: sheet) == 1)
+    }
+
+    /// Red when a busy row gives up its word's room, so its title and helper wrap anew and back.
+    @Test func aBusyRowKeepsItsWordsPlace() throws {
+        let rows = SourceText.squashed(try Self.code("Octo/Settings/SettingsRows.swift"))
+        #expect(rows.contains(
+            "if let trailing { Reading(value: trailing, enabled: enabled) .opacity(busy ? 0 : 1) .overlay(alignment: .trailing) { if busy { spinner } } .animation(nil, value: busy) .layoutValue(key: RowShare.self, value: 0.8) } else if busy { spinner }"))
+    }
+
+    /// Red when the started-over words go back to a line of two, which cut the part that says the
+    /// library copies again, or a debug step shows them another way than the library does.
+    @Test func theStartedOverWordsShowWhole() throws {
+        let parts = SourceText.squashed(try Self.code("Octo/App/AppParts.swift"))
+        #expect(parts.contains("announceLong: { words in router.show(words, long: true) })"))
+        let data = try Self.code("Octo/Data/DataServices.swift")
+        #expect(data.contains("announceLong(LaunchWords.startedOver("))
+        #expect(SourceText.count("LaunchWords.startedOver(", in: data) == 1)
+        let drive = try SourceText.slice(try Self.code("Octo/App/Drive.swift"), from: "func showStartedOver(", to: "\n    }\n")
+        #expect(SourceText.count("LaunchWords.startedOver(", in: drive) == 3)
+        #expect(SourceText.count(", long: true)", in: drive) == 3)
+    }
+
     /// Red when the logs are made with file protection or into backups, leave the one serial
     /// utility queue, or MetricKit's crash text goes in uncleaned or its files unbounded.
     @Test func theLogsAreUnprotectedOutOfBackupsAndWrittenInOrder() throws {

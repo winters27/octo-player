@@ -244,6 +244,63 @@ import Testing
         }
     }
 
+    /// Red when the shell's line lies over the picture again, cannot be scrolled to its end, or its
+    /// way to the details is cut, or too small to tap.
+    @Test func theShellsLineSitsUnderThePictureAndScrolls() throws {
+        let launch = try Self.code(at: "Octo/App/Launch.swift", in: Self.sources())
+        let shell = SourceText.squashed(try #require(Self.block("struct LaunchShell: View", in: launch)))
+        #expect(shell.contains("ZStack(alignment: .top) { LaunchPage() if let line { ScrollView { words(line)"))
+        #expect(shell.contains(".padding(.top, LaunchPage.pictureEnd(on: proxy.size.height))"))
+        #expect(shell.contains(".fadedEnds(top: pictureGap, bottom: endFade)"))
+        #expect(shell.contains(".padding(.top, pictureGap) .padding(.bottom, endFade)"))
+        #expect(!shell.contains(".overlay(") && !shell.contains(".alignmentGuide("))
+        #expect(shell.contains("Text(line.words.withoutLoneWord)"))
+        let button = try SourceText.slice(shell, from: "Button { showsDetails = true } label: {", to: ".buttonStyle(.plain)")
+        for part in ["Text(BugDetailsWords.rowTitle)", ".fixedSize(horizontal: false, vertical: true)", ".frame(minHeight: 44)",
+                     ".contentShape(Rectangle())"] {
+            #expect(button.contains(part), "\(part)")
+        }
+    }
+
+    /// Red when the launch screen is drawn anywhere but in its one page, its picture is read again at
+    /// every layout, or the fade into the library leaves the picture out.
+    @Test func theLaunchScreenIsDrawnByOnePage() throws {
+        let sources = try Self.sources()
+        for (path, text) in sources where path.hasPrefix("Octo/") {
+            let expected = path == "Octo/App/Launch.swift" ? 1 : 0
+            #expect(Self.count(#""LaunchOctopus""#, in: Self.code(text)) == expected, "\(path)")
+            #expect(Self.count(#""LaunchBackground""#, in: Self.code(text)) == expected, "\(path)")
+        }
+        let launch = try Self.code(at: "Octo/App/Launch.swift", in: sources)
+        let page = try #require(Self.block("struct LaunchPage: View", in: launch))
+        #expect(page.contains("private static let picture = UIImage(named: \"LaunchOctopus\") ?? UIImage()"))
+        #expect(page.contains("private static let color = UIColor(named: \"LaunchBackground\")"))
+        #expect(page.contains(".overlay { Image(uiImage: Self.picture) }"))
+        #expect(page.contains("CGFloat { (height + picture.size.height) / 2 }"))
+        let theme = try Self.code(at: "Octo/Design/ThemeState.swift", in: sources)
+        let take = try #require(Self.block("func takeLaunchCover()", in: theme))
+        #expect(Self.inside(take) == ["guard !launchCovered else { return false }", "launchCovered = true", "return true"])
+        let fade = try #require(Self.block("private struct LaunchFade: View", in: theme))
+        #expect(fade.contains("if covers { LaunchPage().transition(.opacity) }"))
+        #expect(fade.contains("withAnimation(.linear(duration: 0.25)) { covers = false }"))
+    }
+
+    /// Red when the launch picture is not whole points wide and tall, or an odd number of pixels: the
+    /// launch screen then stretches it or starts it between two pixels, where the app's own does not.
+    @Test func theLaunchPictureFillsWholePointsAndEvenPixels() throws {
+        var root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        while root.path != "/" && !FileManager.default.fileExists(atPath: root.appendingPathComponent("Launch.xcassets").path) {
+            root = root.deletingLastPathComponent()
+        }
+        for (scale, width, height) in [(2, 336, 308), (3, 504, 462)] {
+            let file = root.appendingPathComponent("Launch.xcassets/LaunchOctopus.imageset/LaunchOctopus@\(scale)x.png")
+            let bytes = try Data(contentsOf: file)
+            func side(at offset: Int) -> Int { bytes[offset..<offset + 4].reduce(0) { $0 << 8 | Int($1) } }
+            #expect(side(at: 16) == width && side(at: 20) == height, "\(file.lastPathComponent)")
+            for side in [width, height] { #expect(side % scale == 0 && side % 2 == 0) }
+        }
+    }
+
     @Test func anIntentWaitsThroughTheAppsHookAndSaysWhyWhenNothingCanPlay() throws {
         let sources = try Self.sources()
         let host = try Self.code(at: "OctoIntents/IntentHost.swift", in: sources)

@@ -99,12 +99,12 @@ final class ThemeState {
         }
     }
 
-    /// Whether the launch screen's Octo page still has to fade into the theme's: true once, on
-    /// the first look, when the theme's page differs from Octo's.
+    /// Whether the launch screen still has to fade into the theme's page: true once, on the first
+    /// look.
     func takeLaunchCover() -> Bool {
         guard !launchCovered else { return false }
         launchCovered = true
-        return resolved.page != ThemeChoice.octo.base.page
+        return true
     }
 
     private struct PaletteKey: Equatable {
@@ -151,21 +151,21 @@ struct KeepTheme: ViewModifier {
     }
 }
 
-/// Octo's launch page laid over the first frame, fading into the theme's page in 0.25 s. Drawn
-/// only on a cold launch into a theme whose page is not Octo's.
+/// The launch screen laid over the first frame, its picture with it, fading into the theme's page
+/// in 0.25 s. Drawn only on a cold launch.
 private struct LaunchFade: View {
-    @State private var opacity: Double = ThemeState.shared.takeLaunchCover() ? 1 : 0
+    @State private var covers = ThemeState.shared.takeLaunchCover()
 
     var body: some View {
-        Color(argb: ThemeChoice.octo.base.page)
-            .opacity(opacity)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .task {
-                guard opacity > 0 else { return }
-                withAnimation(.linear(duration: 0.25)) { opacity = 0 }
-            }
+        ZStack {
+            if covers { LaunchPage().transition(.opacity) }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task {
+            guard covers else { return }
+            withAnimation(.linear(duration: 0.25)) { covers = false }
+        }
     }
 }
 
