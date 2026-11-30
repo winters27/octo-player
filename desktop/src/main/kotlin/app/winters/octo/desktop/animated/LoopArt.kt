@@ -143,11 +143,21 @@ internal class LoopFeed(val small: IntSize?) {
 // are read only while it plays, as the loop makes them (24 a second), so
 // the window draws again only for a new frame. Held, the last frame stays
 // and nothing is decoded; with only the still, no decoder is opened.
+// `onFrame` hears each frame as it arrives, by the loop's own count of the
+// frames it has shown, on the window's thread.
 @Composable
-internal fun rememberLoopFeed(file: File?, play: LoopPlay, size: IntSize, small: IntSize? = null, fadeMs: Int = LOOP_FADE_MS): LoopFeed {
+internal fun rememberLoopFeed(
+    file: File?,
+    play: LoopPlay,
+    size: IntSize,
+    small: IntSize? = null,
+    fadeMs: Int = LOOP_FADE_MS,
+    onFrame: ((ULong) -> Unit)? = null,
+): LoopFeed {
     val feed = remember(file, small) { LoopFeed(small) }
     DisposableEffect(feed) { onDispose { feed.close() } }
     val playing by rememberUpdatedState(play)
+    val heard by rememberUpdatedState(onFrame)
     val opened = file != null && play != LoopPlay.StillOnly && size != IntSize.Zero && videoAvailable
     val wanted by rememberUpdatedState(size)
     LaunchedEffect(feed, opened) {
@@ -163,7 +173,7 @@ internal fun rememberLoopFeed(file: File?, play: LoopPlay, size: IntSize, small:
             snapshotFlow { playing }.collectLatest { now ->
                 if (now == LoopPlay.Play) {
                     video.play()
-                    readFrames(video, feed)
+                    readFrames(video, feed) { heard?.invoke(it) }
                 } else {
                     video.hold()
                 }
@@ -194,11 +204,11 @@ internal suspend fun <T : Any> openAndUse(open: () -> T, close: (T) -> Unit, use
 
 // A loop's frames filling the box, scaled to cover it: nothing at all
 // until the first frame is drawn, then that frame fades in over what is
-// under it.
+// under it. `onFrame` hears each frame as `rememberLoopFeed` says.
 @Composable
-fun LoopFrames(file: File?, play: LoopPlay, modifier: Modifier = Modifier, fadeMs: Int = LOOP_FADE_MS) {
+fun LoopFrames(file: File?, play: LoopPlay, modifier: Modifier = Modifier, fadeMs: Int = LOOP_FADE_MS, onFrame: ((ULong) -> Unit)? = null) {
     var size by remember { mutableStateOf(IntSize.Zero) }
-    val feed = rememberLoopFeed(file, play, size, fadeMs = fadeMs)
+    val feed = rememberLoopFeed(file, play, size, fadeMs = fadeMs, onFrame = onFrame)
     val paint = remember { Paint() }
     Spacer(
         modifier
@@ -255,8 +265,9 @@ internal class TinyCopier : AutoCloseable {
 
 // Reads frames while the loop plays: each new one is copied into a bitmap
 // of the loop's size and handed to the drawing as an image of its own, and
-// shrunk for the small copy when the feed has one.
-private suspend fun readFrames(video: LoopVideo, feed: LoopFeed) = withContext(Dispatchers.IO) {
+// shrunk for the small copy when the feed has one. `onFrame` hears each
+// one's number.
+private suspend fun readFrames(video: LoopVideo, feed: LoopFeed, onFrame: (ULong) -> Unit) = withContext(Dispatchers.IO) {
     val width = video.width().toInt()
     val height = video.height().toInt()
     val bitmap = Bitmap()
@@ -291,7 +302,10 @@ private suspend fun readFrames(video: LoopVideo, feed: LoopFeed) = withContext(D
                 feed.smalls?.put(copy)
             }
             feed.frames.put(frame)
-            withContext(Dispatchers.Main) { feed.frames.arrived.intValue++ }
+            withContext(Dispatchers.Main) {
+                feed.frames.arrived.intValue++
+                onFrame(have)
+            }
         }
     } finally {
         bitmap.close()

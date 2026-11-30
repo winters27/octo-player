@@ -9,7 +9,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Density
 import app.winters.octo.animated.AnimatedArtSetting
+import app.winters.octo.animated.LOOP_FADE_MS
 import app.winters.octo.animated.LoopPlay
+import app.winters.octo.audio.LoopVideo
 import app.winters.octo.audio.loopVideoAvailable
 import app.winters.octo.desktop.FakeServer
 import app.winters.octo.desktop.server.Connection
@@ -38,6 +40,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 import kotlin.math.pow
 
@@ -255,18 +259,32 @@ class AnimatedArtTest {
         assertEquals(Color(0xFFFF0000), backdropColor(AnimatedClip(video = "v"), 0xFFFF0000.toInt()))
     }
 
-    @Test(timeout = 60_000)
+    @Test(timeout = 300_000)
     fun aLoopPlaysItsFramesAndHeldItStops() {
         assumeTrue(fixture.isFile && runCatching { loopVideoAvailable() }.getOrDefault(false))
         val play = mutableStateOf(LoopPlay.Play)
+        // Each frame the loop reads, by the loop's own count, as it arrives.
+        val arrived = LinkedBlockingQueue<Long>()
         val scene = ImageComposeScene(90, 90, Density(1f)) {
-            Box(Modifier.fillMaxSize().background(Color.Black)) { LoopFrames(fixture, play.value, Modifier.fillMaxSize()) }
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                LoopFrames(fixture, play.value, Modifier.fillMaxSize(), onFrame = { arrived.put(it.toLong()) })
+            }
         }
+        // A loop of the same video that plays throughout: time here is
+        // counted in its frames, so a machine too slow to play one is not
+        // asked to have played the other.
+        val other = LoopVideo.open(fixture.path, 16u, 16u)
+        fun played() = other.frames().toLong()
+        // The scene's own clock: each picture is drawn a 60th of a second
+        // after the last, so the fade in goes by in pictures however slow
+        // the machine is.
+        var now = 0L
         fun frame(): Pair<Int, Int> {
             var top = 0
             var bottom = 0
+            now += 16_666_667L
             SwingUtilities.invokeAndWait {
-                val image = scene.render(System.nanoTime())
+                val image = scene.render(now)
                 val bitmap = org.jetbrains.skia.Bitmap.makeFromImage(image)
                 top = bitmap.getColor(45, 10)
                 bottom = bitmap.getColor(45, 80)
@@ -275,24 +293,69 @@ class AnimatedArtTest {
             }
             return top to bottom
         }
+        // Only failure limits: each wait ends once the loop has done the work.
+        val stuck = System.nanoTime() + 120_000_000_000L
+        fun red(seen: Pair<Int, Int>) = (seen.first shr 16 and 0xFF) > 200
+        // The next frame the loop reads. The scene is drawn meanwhile, so
+        // the loop is measured, opened and played or held as it was told.
+        fun nextFrame(): Long {
+            while (true) {
+                frame()
+                arrived.poll(20, TimeUnit.MILLISECONDS)?.let { return it }
+                assertTrue("no frame from the loop", System.nanoTime() < stuck)
+            }
+        }
         try {
-            val until = System.currentTimeMillis() + 5_000
+            other.play()
+            nextFrame()
+            // Drawn from then on, it fades in over the pictures that follow.
             var seen = frame()
-            while (System.currentTimeMillis() < until && (seen.first shr 16 and 0xFF) < 200) {
-                Thread.sleep(30)
+            while (!red(seen)) {
+                assertTrue("never faded in: top ${Integer.toHexString(seen.first)}", System.nanoTime() < stuck)
                 seen = frame()
             }
+            // To the fade's end, so the picture is the loop's alone.
+            repeat(LOOP_FADE_MS / 16 + 2) { seen = frame() }
             // Faded in from nothing over black: red over blue.
-            assertTrue("top ${Integer.toHexString(seen.first)}", (seen.first shr 16 and 0xFF) > 200 && (seen.first and 0xFF) < 60)
+            assertTrue("top ${Integer.toHexString(seen.first)}", red(seen) && (seen.first and 0xFF) < 60)
             assertTrue("bottom ${Integer.toHexString(seen.second)}", (seen.second and 0xFF) > 200 && (seen.second shr 16 and 0xFF) < 60)
-            // Held, the frame stays.
-            repeat(20) { frame(); Thread.sleep(30) }
+            // It plays on: more frames come.
+            var last = 0L
+            repeat(5) { last = nextFrame() }
+            // Held: once what was on its way has come, not one frame more
+            // comes while the other loop plays a round, and the picture
+            // stays.
+            val round = 24L
+            val heldAt = played()
             play.value = LoopPlay.Hold
-            repeat(5) { frame(); Thread.sleep(30) }
-            val held = frame()
-            repeat(10) { frame(); Thread.sleep(30) }
-            assertEquals(held, frame())
+            var quietFrom: Long
+            do {
+                while (true) last = arrived.poll() ?: break
+                quietFrom = played()
+                val held = frame()
+                var after = held
+                while (played() < quietFrom + round) {
+                    assertTrue("the other loop stopped", System.nanoTime() < stuck && other.failure() == null)
+                    other.waitFrame(other.frames(), 20u)
+                    after = frame()
+                }
+                val quiet = arrived.isEmpty()
+                assertTrue("held, the loop played on for ${played() - heldAt} frames", quiet || played() < heldAt + 10 * round)
+                if (quiet) assertEquals(held, after)
+            } while (!quiet)
+            // Nor was one decoded: playing again goes on from the frame it
+            // was held at, plus at most what was played before the hold
+            // reached the loop and since it was let go.
+            val resumedAt = played()
+            play.value = LoopPlay.Play
+            val first = nextFrame()
+            val playing = (quietFrom - heldAt) + (played() - resumedAt) + round / 2
+            assertTrue("held at $last, it went on at $first; only $playing played", first - last <= playing)
+            // And it plays on.
+            while (nextFrame() <= first) Unit
         } finally {
+            other.stop()
+            other.destroy()
             SwingUtilities.invokeAndWait { scene.close() }
         }
     }
