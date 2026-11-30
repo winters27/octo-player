@@ -1,6 +1,7 @@
 package app.winters.octo.diagnostics
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -48,8 +49,9 @@ object BugDetailsShare {
 
     fun uriFor(context: Context, file: File): Uri = FileProvider.getUriForFile(context, authority(context), file)
 
-    // The system share sheet for one details file.
-    fun intent(stream: Uri): Intent {
+    // The system share sheet for one details file, without `own`: Octo's own
+    // screen that takes shared text, which would read the report as music.
+    fun intent(stream: Uri, own: ComponentName): Intent {
         val send = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
             .putExtra(Intent.EXTRA_STREAM, stream)
@@ -57,6 +59,6 @@ object BugDetailsShare {
         // The chooser passes the read grant on only for addresses in the clip.
         send.clipData = ClipData.newRawUri(null, stream)
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        return Intent.createChooser(send, BugDetailsWords.SHARE_TITLE)
+        return Intent.createChooser(send, BugDetailsWords.SHARE_TITLE).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(own))
     }
 }

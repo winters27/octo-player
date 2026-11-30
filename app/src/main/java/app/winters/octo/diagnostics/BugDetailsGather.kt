@@ -1,5 +1,6 @@
 package app.winters.octo.diagnostics
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -26,6 +27,7 @@ import app.winters.octo.playback.BetweenSongs
 import app.winters.octo.sound.ReplayGainMode
 import app.winters.octo.sound.SoundEngine
 import app.winters.octo.sound.SoundSettings
+import app.winters.octo.system.ShareToImportActivity
 import app.winters.octo.theme.ThemeSettings
 import app.winters.octo.theme.ThemeStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -319,7 +321,9 @@ class BugDetailsViewModel @Inject constructor(
     }
 
     // The share sheet for the file shown, or null when none was written.
-    fun shareIntent(): Intent? = shown?.file?.let { BugDetailsShare.intent(BugDetailsShare.uriFor(context, it)) }
+    fun shareIntent(): Intent? = shown?.file?.let {
+        BugDetailsShare.intent(BugDetailsShare.uriFor(context, it), ComponentName(context, ShareToImportActivity::class.java))
+    }
 
     fun close() {
         shown = null

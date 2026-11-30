@@ -1,5 +1,6 @@
 package app.winters.octo.diagnostics
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,8 +30,11 @@ class BugDetailsShareTest {
     @Test
     fun theShareHandsOneReadableFile() {
         val uri = Uri.parse("content://app.winters.octo.files/details/octo-details-2026-11-27-1000.txt")
-        val chooser = BugDetailsShare.intent(uri)
+        val own = ComponentName("app.winters.octo", "app.winters.octo.system.ShareToImportActivity")
+        val chooser = BugDetailsShare.intent(uri, own)
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        // Octo takes shared text too: it is not offered its own report.
+        assertEquals(listOf(own), chooser.getParcelableArrayExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, ComponentName::class.java)?.toList())
         assertEquals(BugDetailsFiles.word("shareTitle"), chooser.getCharSequenceExtra(Intent.EXTRA_TITLE).toString())
         val send = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
         assertEquals(Intent.ACTION_SEND, send.action)

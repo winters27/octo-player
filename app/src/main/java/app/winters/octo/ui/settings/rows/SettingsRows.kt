@@ -242,7 +242,8 @@ fun ChoiceRow(
 // up to its share of the row (0.8 to the title's 1), or up to all the room
 // the title leaves when the title fits on one line beside it. The title
 // takes the rest, so a short value never leaves it wrapping beside an
-// empty gap.
+// empty gap. Busy, a spinner stands at the value's end in its place, and
+// the value keeps its room.
 @Composable
 private fun RowScope.TitleValue(
     title: String,
@@ -252,6 +253,7 @@ private fun RowScope.TitleValue(
     titleColor: Color = OctoColors.TextPrimary,
     answers: List<String> = emptyList(),
     belows: List<String> = emptyList(),
+    busy: Boolean = false,
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 64)
     Layout(
@@ -260,17 +262,22 @@ private fun RowScope.TitleValue(
                 Text(title, style = OctoType.body, color = if (enabled) titleColor else OctoColors.TextMuted)
                 below?.let { Text(it, style = OctoType.caption, color = OctoColors.TextMuted, modifier = Modifier.padding(top = 2.dp)) }
             }
-            Text(
-                value,
-                style = OctoType.bodySmall,
-                color = if (enabled) OctoColors.TextSecondary else OctoColors.TextMuted,
-                textAlign = TextAlign.End,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(if (busy) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier, propagateMinConstraints = true) {
+                Text(
+                    value,
+                    style = OctoType.bodySmall,
+                    color = if (enabled) OctoColors.TextSecondary else OctoColors.TextMuted,
+                    textAlign = TextAlign.End,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (busy) CircularProgressIndicator(color = OctoColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
         },
         modifier = Modifier.weight(1f),
-    ) { (label, reading), constraints ->
+    ) { children, constraints ->
+        val (label, reading) = children
+        val spinner = children.getOrNull(2)?.measure(Constraints())
         val room = (constraints.maxWidth - TitleValueGap.roundToPx()).coerceAtLeast(0)
         val widest = answers.maxOfOrNull { measurer.measure(it, OctoType.bodySmall, maxLines = 1, softWrap = false).size.width } ?: 0
         val need = maxOf(reading.maxIntrinsicWidth(Constraints.Infinity), widest)
@@ -327,6 +334,7 @@ private fun RowScope.TitleValue(
         layout(constraints.maxWidth, height) {
             words.placeRelative(0, (height - labelHeight) / 2)
             shown.placeRelative(constraints.maxWidth - shown.width, (height - shown.height) / 2)
+            spinner?.let { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
         }
     }
 }
@@ -407,12 +415,14 @@ fun ActionRow(
 ) {
     RowFrame(entry, Modifier.clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick)) {
         val titleColor = if (destructive) OctoColors.Error else OctoColors.TextPrimary
-        if (trailing != null && !busy) {
-            TitleValue(title, helper, trailing, enabled, titleColor)
+        if (trailing != null) {
+            // While the row is busy its value keeps its room under the
+            // spinner, so the words beside it never move.
+            TitleValue(title, helper, trailing, enabled, titleColor, busy = busy)
         } else {
             Label(title, helper, enabled, titleColor = titleColor)
         }
-        if (busy) CircularProgressIndicator(color = OctoColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+        if (busy && trailing == null) CircularProgressIndicator(color = OctoColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
         if (chevron && !busy) {
             Icon(
                 painterResource(OctoIcons.Chevron),

@@ -2,11 +2,20 @@ package app.winters.octo.diagnostics
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import app.winters.octo.testing.PageLocals
 import app.winters.octo.testing.RobolectricComposeRule
 import java.io.File
@@ -30,7 +39,7 @@ private const val WHOLE_LINE = "Memory log (newest last): marker 7f3"
 // cannot-write states.
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-mdpi")
 class BugDetailsSheetTest {
     @get:Rule
     val ui = RobolectricComposeRule()
@@ -42,12 +51,14 @@ class BugDetailsSheetTest {
     private fun details(file: File? = File("octo-details.txt"), notReady: Boolean = false) =
         GatheredDetails("Octo 1.13.0 (113)\n$WHOLE_LINE\n", names.map { it to "value-$it" }, notReady, file)
 
-    private fun show(details: GatheredDetails) {
+    private fun show(details: GatheredDetails, fontScale: Float = 1f) {
         shown.value = details
         ui.compose.setContent {
-            PageLocals {
-                Box(Modifier.fillMaxSize()) {
-                    BugDetailsSheet(shown.value, onShare = { shares++ }, onDismiss = { shown.value = null })
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                PageLocals {
+                    Box(Modifier.fillMaxSize()) {
+                        BugDetailsSheet(shown.value, onShare = { shares++ }, onDismiss = { shown.value = null })
+                    }
                 }
             }
         }
@@ -105,6 +116,54 @@ class BugDetailsSheetTest {
     fun aPartNotReadySaysSo() {
         show(details(notReady = true))
         assertTrue(has(BugDetailsFiles.word("notReady")))
+    }
+
+    // Both buttons stand whole inside the screen, and every word above them
+    // is reached by scrolling: the last setting, then Show everything, which
+    // opens the text and closes it again.
+    private fun assertAllInReach() {
+        val screen = ui.compose.onRoot().getBoundsInRoot()
+        listOf("cancel", "share").forEach { word ->
+            val button = ui.compose.onNodeWithText(BugDetailsFiles.word(word), useUnmergedTree = true).getBoundsInRoot()
+            assertTrue("$word at $button in $screen", button.bottom <= screen.bottom && button.height >= 14.dp)
+        }
+        val last = ui.compose.onNodeWithText("value-${names.last()}", useUnmergedTree = true)
+        last.performScrollTo()
+        last.assertIsDisplayed()
+        val everything = ui.compose.onNodeWithText(BugDetailsFiles.word("showEverything"), useUnmergedTree = true)
+        everything.performScrollTo()
+        everything.performClick()
+        ui.compose.waitForIdle()
+        assertTrue(has(WHOLE_LINE))
+        everything.performScrollTo()
+        everything.performClick()
+        ui.compose.waitForIdle()
+        assertTrue(has("value-${names.last()}"))
+    }
+
+    // Red when the words hold their place on a screen too short for them and
+    // push the buttons off it.
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-mdpi")
+    fun theButtonsStayInReachOnAShortScreen() {
+        show(details())
+        assertAllInReach()
+    }
+
+    // Red when large words push the buttons off the screen.
+    @Test
+    fun theButtonsStayInReachWithLargeWords() {
+        show(details(), fontScale = 2f)
+        assertAllInReach()
+    }
+
+    // Red when the words scroll away on a screen with room for them.
+    @Test
+    fun theWordsStayWithRoomForThem() {
+        show(details())
+        ui.compose.onNodeWithText("value-${names.last()}", useUnmergedTree = true).performScrollTo()
+        ui.compose.onNodeWithText(BugDetailsFiles.word("heading"), useUnmergedTree = true).assertIsDisplayed()
+        ui.compose.onNodeWithText(BugDetailsFiles.word("showEverything"), useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

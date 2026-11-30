@@ -61,6 +61,7 @@ import app.winters.octo.ambient.AmbientBackdrop
 import app.winters.octo.ambient.LocalPageArtworks
 import app.winters.octo.ambient.PageArtworks
 import app.winters.octo.ambient.rememberBarFilm
+import app.winters.octo.design.LocalPageSheets
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OverArt
 import app.winters.octo.design.StatusGlaze
@@ -299,6 +300,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     val choiceSheet = remember { ChoiceSheet() }
     val shareSheet = remember { ShareSheetState() }
     val pressSpot = remember { PressSpot() }
+    val pageSheets = remember { mutableIntStateOf(0) }
     // The covers of open album and artist pages, and the bar's film, for the
     // artwork's glow.
     val pageArtworks = remember { PageArtworks() }
@@ -338,16 +340,18 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                         .hazeSource(haze),
                 ) {
                     AmbientBackdrop(stack.lastOrNull(), now, pageArtworks, awake = !playerOpen)
-                    NavDisplay(
-                        entries = tabPages[selected],
-                        onBack = { stack.backOne() },
-                        // Turned sideways, pages keep clear of the camera cutout and
-                        // a side navigation bar; the glow still fills the screen.
-                        modifier = Modifier.fillMaxSize().windowInsetsPadding(SideInsets),
-                        transitionSpec = { if (changingTab) tabMotion(motion) else pushMotion(motion) },
-                        popTransitionSpec = { if (changingTab) tabMotion(motion) else popMotion(motion) },
-                        predictivePopTransitionSpec = { gestureMotion(motion) },
-                    )
+                    CompositionLocalProvider(LocalPageSheets provides pageSheets) {
+                        NavDisplay(
+                            entries = tabPages[selected],
+                            onBack = { stack.backOne() },
+                            // Turned sideways, pages keep clear of the camera cutout and
+                            // a side navigation bar; the glow still fills the screen.
+                            modifier = Modifier.fillMaxSize().windowInsetsPadding(SideInsets),
+                            transitionSpec = { if (changingTab) tabMotion(motion) else pushMotion(motion) },
+                            popTransitionSpec = { if (changingTab) tabMotion(motion) else popMotion(motion) },
+                            predictivePopTransitionSpec = { gestureMotion(motion) },
+                        )
+                    }
                 }
                 // The status bar's glass: what scrolls up under the clock is frosted. The full
                 // player, once it covers the pages, has its own top.
@@ -357,10 +361,10 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 // Back from the top of another tab goes Home rather than out.
                 BackHandler(enabled = selected != 0 && stack.size == 1) { selected = 0 }
 
-                // The bar steps aside while the full player is open; the artwork
-                // flies between the two.
+                // The bar steps aside while the full player is open (the artwork
+                // flies between the two) and while a page's sheet is.
                 AnimatedVisibility(
-                    visible = barShown(playerOpen, stack.lastOrNull()),
+                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
                     enter = fadeIn(tween(300)),
                     exit = fadeOut(tween(300)),
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -386,7 +390,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 // Songs on their way: a small pill above the bar, on the
                 // right, that opens the server downloads sheet when tapped.
                 AnimatedVisibility(
-                    visible = barShown(playerOpen, stack.lastOrNull()),
+                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
                     enter = fadeIn(tween(300)),
                     exit = fadeOut(tween(300)),
                     modifier = Modifier.align(Alignment.BottomEnd),

@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -36,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +53,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+// How many sheets a page has open now. A page's sheet is drawn under what
+// floats over the pages, so whatever floats there (the bar) steps aside
+// while this is above 0. Null where nothing floats over a sheet.
+val LocalPageSheets = staticCompositionLocalOf<MutableIntState?> { null }
 
 // Solid enough to read on over any background, with a little accent in it.
 val SheetFill: Color @Composable @ReadOnlyComposable get() = LocalOctoSurfaces.current.sheet
@@ -69,6 +77,13 @@ fun GlassSheet(
     scrolls: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val pageSheets = LocalPageSheets.current
+    if (pageSheets != null && visible) {
+        DisposableEffect(pageSheets) {
+            pageSheets.intValue++
+            onDispose { pageSheets.intValue-- }
+        }
+    }
     HoldLook(visible) { SheetBody(visible, onDismiss, tall, scrolls, content) }
 }
 

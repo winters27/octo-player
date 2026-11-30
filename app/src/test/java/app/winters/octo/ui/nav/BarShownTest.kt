@@ -19,10 +19,17 @@ class BarShownTest {
     // Red when a sign-in page leaves the bar up, or another page loses it.
     @Test
     fun theBarHidesOverSignInPagesAndUnderThePlayer() {
-        assertTrue(barShown(playerOpen = false, topRoute = SettingsRoute))
-        assertTrue(barShown(playerOpen = false, topRoute = null))
-        assertFalse(barShown(playerOpen = true, topRoute = SettingsRoute))
-        for (route in signInRoutes.values) assertFalse("$route", barShown(playerOpen = false, topRoute = route))
+        assertTrue(barShown(playerOpen = false, topRoute = SettingsRoute, pageSheetOpen = false))
+        assertTrue(barShown(playerOpen = false, topRoute = null, pageSheetOpen = false))
+        assertFalse(barShown(playerOpen = true, topRoute = SettingsRoute, pageSheetOpen = false))
+        for (route in signInRoutes.values) assertFalse("$route", barShown(playerOpen = false, topRoute = route, pageSheetOpen = false))
+    }
+
+    // Red when the bar stays over a page's open sheet, on its buttons.
+    @Test
+    fun theBarHidesOverAPagesOpenSheet() {
+        assertFalse(barShown(playerOpen = false, topRoute = SettingsRoute, pageSheetOpen = true))
+        assertTrue(shell.contains("CompositionLocalProvider(LocalPageSheets provides pageSheets) {\n                        NavDisplay("))
     }
 
     private val shell = File(System.getProperty("octo.mainSources"), "app/winters/octo/ui/nav/MainShell.kt").readText().replace("\r\n", "\n")
@@ -34,7 +41,7 @@ class BarShownTest {
     fun everySignInPageIsInTheSetAndBothSitesReadIt() {
         val drawn = Regex("""entry<(\w+)> \{[^\n]*SignInScreen\(""").findAll(shell).map { it.groupValues[1] }.toSet()
         assertEquals(signInRoutes.keys, drawn)
-        assertEquals(2, Regex(Regex.escape("visible = barShown(playerOpen, stack.lastOrNull()),")).findAll(shell).count())
+        assertEquals(2, Regex(Regex.escape("visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),")).findAll(shell).count())
         assertFalse(shell.contains("visible = !playerOpen,"))
         assertTrue(shell.contains("LaunchedEffect(top) { if (isSignInRoute(top)) playerOpen = false }"))
     }
