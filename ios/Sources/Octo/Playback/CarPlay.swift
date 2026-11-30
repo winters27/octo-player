@@ -17,16 +17,23 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var library: CarLibrary?
     /// Waits for the app's parts while the car is connected.
     private var waitForParts: Task<Void, Never>?
-    /// The empty list that says why the lists are not there yet, once one was needed.
+    /// The empty list shown until the lists come, with the words that say why they are not there.
     private var waiting: CPListTemplate?
+    /// Raised by each connect and disconnect, so words followed for an earlier connection end.
+    private var generation = 0
 
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
         MainActor.assumeIsolated {
             // A car connecting is the app's first active even when the app never comes to the
             // front; it is no unlock, so the lists wait for the parts.
             Launch.shared.carPlayConnected()
+            generation += 1
             self.interfaceController = interfaceController
+            // The car needs a root from the start, whatever there is to say yet.
+            let list = CPListTemplate(title: "Octo", sections: [])
+            waiting = list
             showLaunchLine()
+            interfaceController.setRootTemplate(list, animated: false, completion: nil)
             waitForParts?.cancel()
             waitForParts = Task { [weak self] in
                 guard let player = await Launch.shared.parts()?.player, !Task.isCancelled,
@@ -36,22 +43,19 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
     }
 
-    /// While the parts are not made, the car says why in an empty list's words and follows the
-    /// words as they change, none included; the lists take its place once the parts come.
+    /// While the parts are not made, the car says why in the empty list's words and follows the
+    /// words as they change, none included, for this connection alone; the lists take its place
+    /// once the parts come.
     private func showLaunchLine() {
-        guard library == nil, let interface = interfaceController else { return }
+        guard library == nil, let waiting else { return }
+        let generation = generation
         let line = withObservationTracking { Launch.shared.carLine } onChange: { [weak self] in
-            Task { @MainActor in self?.showLaunchLine() }
+            Task { @MainActor in
+                guard let self, self.generation == generation else { return }
+                self.showLaunchLine()
+            }
         }
-        guard let line else {
-            waiting?.emptyViewTitleVariants = []
-            return
-        }
-        let list = waiting ?? CPListTemplate(title: "Octo", sections: [])
-        list.emptyViewTitleVariants = [line.words]
-        guard waiting == nil else { return }
-        waiting = list
-        interface.setRootTemplate(list, animated: false, completion: nil)
+        waiting.emptyViewTitleVariants = line?.carWords ?? []
     }
 
     private func showLists(_ player: Player, on interfaceController: CPInterfaceController) {
@@ -66,6 +70,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         MainActor.assumeIsolated {
             Launch.shared.carPlayDisconnected()
+            generation += 1
             waitForParts?.cancel()
             waitForParts = nil
             self.interfaceController = nil

@@ -154,6 +154,17 @@ public enum LaunchLine: String, Sendable, CaseIterable {
         }
     }
 
+    /// The car's words for the line, longest first, so a small screen has a short one. They name the
+    /// condition alone: the car never asks for anything to be done on the phone.
+    public var carWords: [String] {
+        switch self {
+        case .newer: ["This library was saved by a newer version of Octo.", "Newer library"]
+        case .cannotOpen: [LaunchWords.cannotOpen, "Library unavailable"]
+        case .outOfSpace: ["This phone is out of space, so Octo can't open its library.", "Phone out of space"]
+        case .notReady: ["Octo can't open its library yet.", "Library not ready"]
+        }
+    }
+
     /// The shell state a drive script's `shell:` step asks for: steps split on `;`, the first
     /// `shell:` step with a known state wins.
     public static func driveShell(_ script: String) -> LaunchLine? {

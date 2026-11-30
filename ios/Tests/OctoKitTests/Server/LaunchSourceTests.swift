@@ -391,17 +391,24 @@ import Testing
         let player = try #require(connect.range(of: "guard let player = await Launch.shared.parts()?.player"))
         #expect(door.lowerBound < player.lowerBound)
         #expect(!connect.contains("CarLink."))
-        // Until the parts come, the car says why, from the launch's own words.
-        let words = try #require(connect.range(of: "showLaunchLine()"))
-        #expect(door.lowerBound < words.lowerBound && words.lowerBound < player.lowerBound)
+        // Every connect has a root before anything is waited for: the empty list, its words first.
+        let connected = SourceText.squashed(connect)
+        let root = "let list = CPListTemplate(title: \"Octo\", sections: []) waiting = list showLaunchLine() interfaceController.setRootTemplate(list, animated: false, completion: nil)"
+        let words = try #require(connected.range(of: root))
+        let wait = try #require(connected.range(of: "waitForParts = Task"))
+        #expect(words.upperBound < wait.lowerBound)
+        // Until the parts come, the car says why in the car's own words, none included.
         let line = try #require(Self.block("private func showLaunchLine()", in: carPlay))
-        #expect(line.contains("guard library == nil"))
+        #expect(line.contains("guard library == nil, let waiting else { return }"))
         #expect(line.contains("Launch.shared.carLine"))
-        #expect(line.contains("emptyViewTitleVariants = [line.words]"))
-        // Words that no longer hold go, and the list is set once.
-        #expect(line.contains("waiting?.emptyViewTitleVariants = []"))
-        #expect(line.contains("guard waiting == nil else { return }"))
+        #expect(line.contains("waiting.emptyViewTitleVariants = line?.carWords ?? []"))
+        #expect(!carPlay.contains("line.words"))
+        #expect(!line.contains("setRootTemplate"))
+        // The words are followed for one connection: an earlier one's chain ends at its next change.
+        #expect(line.contains("guard let self, self.generation == generation else { return }"))
+        #expect(connect.contains("generation += 1"))
         let disconnect = try #require(Self.block("didDisconnectInterfaceController interfaceController: CPInterfaceController)", in: carPlay))
+        #expect(disconnect.contains("generation += 1"))
         #expect(disconnect.contains("waitForParts?.cancel()"))
         #expect(disconnect.contains("Launch.shared.carPlayDisconnected()"))
         #expect(carPlay.contains("let rowImage = CPListItem.maximumImageSize"))

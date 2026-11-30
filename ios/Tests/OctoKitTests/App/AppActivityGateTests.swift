@@ -634,6 +634,32 @@ final class LaunchGateRig {
         #expect(LaunchLine.notReady.words == "Octo can't open its library yet. Close Octo and open it again.")
     }
 
+    /// Red when a car word asks the person to do something, a line has no short form, or its longer
+    /// form does not come first.
+    @Test func theCarsWordsNameOnlyTheConditionLongestFirst() {
+        #expect(LaunchLine.newer.carWords == ["This library was saved by a newer version of Octo.", "Newer library"])
+        #expect(LaunchLine.cannotOpen.carWords == ["Octo can't open its library right now. It will keep trying.", "Library unavailable"])
+        #expect(LaunchLine.outOfSpace.carWords == ["This phone is out of space, so Octo can't open its library.", "Phone out of space"])
+        #expect(LaunchLine.notReady.carWords == ["Octo can't open its library yet.", "Library not ready"])
+        // A sentence about the app or the phone opens with it; one asking for something opens with a verb.
+        let subjects: Set<String> = ["Octo", "This", "It", "Library", "Newer", "Phone"]
+        for line in LaunchLine.allCases {
+            #expect(line.carWords.count >= 2, "\(line)")
+            #expect(line.carWords.map(\.count) == line.carWords.map(\.count).sorted(by: >), "\(line)")
+            #expect((line.carWords.last?.count ?? .max) <= 20, "\(line)")
+            for words in line.carWords {
+                let spoken = words.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init)
+                for asked in ["close", "install", "free", "try", "update", "restart", "unlock", "please"] {
+                    #expect(!spoken.contains(asked), "\(words)")
+                }
+                #expect(!words.lowercased().contains("open it again"), "\(words)")
+                for sentence in words.components(separatedBy: ". ") {
+                    #expect(subjects.contains(sentence.components(separatedBy: " ")[0]), "\(sentence)")
+                }
+            }
+        }
+    }
+
     @Test func theIntentsSayTheShellsWords() {
         #expect(AppReadiness.newerWords == LaunchWords.newerFile)
         #expect(AppReadiness.notReadyWords == LaunchWords.notReady)
