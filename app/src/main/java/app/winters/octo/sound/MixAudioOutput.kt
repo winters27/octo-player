@@ -203,7 +203,10 @@ class MixOutputProvider(
             .build()
     }
 
-    override fun getAudioOutput(config: OutputConfig): AudioOutput = MixAudioOutput(mixer, slot, config, labels, deckClock, line)
+    // The mix thread hears of an output only once it is made whole: it may
+    // read it before this thread runs on.
+    override fun getAudioOutput(config: OutputConfig): AudioOutput =
+        MixAudioOutput(mixer, slot, config, labels, deckClock, line).also(mixer::outputCreated)
 
     override fun addListener(listener: AudioOutputProvider.Listener) {}
 
@@ -274,10 +277,6 @@ class MixAudioOutput internal constructor(
     private var lastMarkEntry: String? = null
     private var lastMarkFlags = -1
     private var nextMarkRing = 0L
-
-    init {
-        mixer.outputCreated(this)
-    }
 
     override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
         val failed = failure

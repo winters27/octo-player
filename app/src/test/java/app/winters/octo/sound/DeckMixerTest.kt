@@ -37,6 +37,19 @@ class DeckMixerTest {
         return d
     }
 
+    // Red when a new output reaches the mix thread before it is made whole:
+    // made on that thread, it is read at once, and its run list is not there.
+    @Test
+    fun theMixThreadHearsOfAnOutputOnceItIsWhole() {
+        val rig = MixRig()
+        val first = playing(rig, 0) { 0.1f }
+        rig.runFor(500.0)
+        var made: Result<MixAudioOutput>? = null
+        rig.mixLoop.post { made = runCatching { first.newOutput() } }
+        rig.runFor(100.0)
+        assertTrue("made on the mix thread: $made", made?.isSuccess == true)
+    }
+
     @Test
     fun anUntouchedSongPassesBitForBit() {
         val rig = MixRig()
