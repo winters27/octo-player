@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -54,12 +55,33 @@ internal fun fadeShare(distance: Float, fade: Float): Float = if (fade <= 0f) 0f
 // bottom melts away over `fade` instead of ending in a hard line. Each end
 // fades only while there is more of the block that way. Goes before the
 // scroll modifier, so the fade stays on the viewport.
-fun Modifier.softScrollEdges(scroll: ScrollState, fade: Dp = 16.dp, bottomFade: Dp = fade): Modifier = this
+fun Modifier.softScrollEdges(scroll: ScrollState, fade: Dp = 16.dp, bottomFade: Dp = fade): Modifier =
+    softEdges(fade, bottomFade, { scroll.value.toFloat() }, { (scroll.maxValue - scroll.value).toFloat() })
+
+// The same on a lazy list. More lines than the one at an edge count as a
+// whole fade's length past it.
+fun Modifier.softScrollEdges(list: LazyListState, fade: Dp = 16.dp): Modifier = softEdges(
+    fade,
+    fade,
+    pastTop = { if (list.firstVisibleItemIndex > 0) Float.MAX_VALUE else list.firstVisibleItemScrollOffset.toFloat() },
+    pastBottom = {
+        val info = list.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()
+        when {
+            last == null -> 0f
+            last.index < info.totalItemsCount - 1 -> Float.MAX_VALUE
+            else -> (last.offset + last.size - info.viewportEndOffset).toFloat()
+        }
+    },
+)
+
+// `pastTop` and `pastBottom`: how many pixels of the content lie past each edge.
+private fun Modifier.softEdges(fade: Dp, bottomFade: Dp, pastTop: () -> Float, pastBottom: () -> Float): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
         val length = minOf(fade.toPx(), size.height / 2f)
-        val above = fadeShare(scroll.value.toFloat(), length)
+        val above = fadeShare(pastTop(), length)
         if (above > 0f) {
             drawRect(
                 Brush.verticalGradient(0f to Shown.copy(alpha = 1f - above), 1f to Shown, startY = 0f, endY = length),
@@ -68,7 +90,7 @@ fun Modifier.softScrollEdges(scroll: ScrollState, fade: Dp = 16.dp, bottomFade: 
             )
         }
         val lengthBelow = minOf(bottomFade.toPx(), size.height / 2f)
-        val below = fadeShare((scroll.maxValue - scroll.value).toFloat(), lengthBelow)
+        val below = fadeShare(pastBottom(), lengthBelow)
         if (below > 0f) {
             drawRect(
                 Brush.verticalGradient(0f to Shown, 1f to Shown.copy(alpha = 1f - below), startY = size.height - lengthBelow, endY = size.height),

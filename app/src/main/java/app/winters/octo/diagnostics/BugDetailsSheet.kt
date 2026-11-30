@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,7 +46,7 @@ import app.winters.octo.design.raisedPanel
 import app.winters.octo.ui.common.FormError
 import app.winters.octo.ui.common.FormNote
 import app.winters.octo.ui.common.octoIcon
-import app.winters.octo.ui.common.softEdges
+import app.winters.octo.ui.common.softScrollEdges
 
 private val GroupShape = RoundedCornerShape(20.dp)
 
@@ -53,8 +54,12 @@ private val GroupShape = RoundedCornerShape(20.dp)
 // words scroll with the rest. Above it they stay in view.
 private const val RoomForWords = 480f
 
-// How tall the whole text stands where the words scroll with the rest.
-private val ShortTextHeight = 320.dp
+// How tall the soft ends of the settings and the text are.
+private val ListFade = 28.dp
+
+// The most of the scrolled room the whole text takes where the words scroll
+// with the rest: there is always somewhere else to drag them by.
+private const val ShortTextShare = 0.6f
 
 // The details before they go: what they hold and never hold, the settings
 // that go with them, and the whole text behind Show everything, in place of
@@ -86,17 +91,17 @@ fun BugDetailsSheet(details: GatheredDetails?, onShare: () -> Unit, onDismiss: (
                 Disclosure(open) { open = !open }
             } else {
                 val scroll = rememberScrollState()
-                Column(
-                    Modifier.weight(1f, fill = false).softEdges(scroll).verticalScroll(scroll),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Words(written, shown.notReady)
-                    if (open) {
-                        Box(Modifier.heightIn(max = ShortTextHeight)) { WholeText(shown.text) }
-                    } else {
-                        SettingsList(shown.settings, scrolls = false)
+                BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                    val textRoom = maxHeight * ShortTextShare
+                    Column(Modifier.softScrollEdges(scroll).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Words(written, shown.notReady)
+                        if (open) {
+                            Box(Modifier.heightIn(max = textRoom)) { WholeText(shown.text) }
+                        } else {
+                            SettingsList(shown.settings, scrolls = false)
+                        }
+                        Disclosure(open) { open = !open }
                     }
-                    Disclosure(open) { open = !open }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -132,7 +137,7 @@ private fun SettingsList(rows: List<Pair<String, String>>, scrolls: Boolean) {
         Modifier
             .fillMaxWidth()
             .raisedPanel(GroupShape)
-            .then(if (scrolls) Modifier.softEdges(scroll).verticalScroll(scroll) else Modifier)
+            .then(if (scrolls) Modifier.softScrollEdges(scroll, fade = ListFade).verticalScroll(scroll) else Modifier)
             .padding(vertical = 4.dp),
     ) {
         rows.forEach { (name, value) ->
@@ -155,7 +160,7 @@ private fun WholeText(text: String) {
     val list = rememberLazyListState()
     SelectionContainer {
         LazyColumn(
-            Modifier.fillMaxWidth().raisedPanel(GroupShape).padding(horizontal = 14.dp, vertical = 10.dp).softEdges(list),
+            Modifier.fillMaxWidth().raisedPanel(GroupShape).padding(horizontal = 14.dp, vertical = 10.dp).softScrollEdges(list, fade = ListFade),
             state = list,
         ) {
             items(lines) { line ->

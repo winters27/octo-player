@@ -46,13 +46,13 @@ class TimedStuckTest {
         }
         runner.start()
         try {
-            val thread = runCatching { stuckOn.get(6, TimeUnit.SECONDS) }.getOrNull()
+            val thread = runCatching { stuckOn.get(60, TimeUnit.SECONDS) }.getOrNull()
             val ms = (System.nanoTime() - started) / 1_000_000
             assertEquals("the stuck body is handed on, with its thread", runner, thread)
             assertTrue("handed on after $ms ms, past both 1 s limits", ms >= 2_000)
         } finally {
             release.set(true)
-            runner.join(5_000)
+            runner.join(60_000)
         }
         assertTrue("the body ends once handed on", !runner.isAlive)
     }

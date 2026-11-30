@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +30,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -62,7 +70,6 @@ import app.winters.octo.ui.common.FormGroupCard
 import app.winters.octo.ui.common.FormNote
 import app.winters.octo.ui.common.QuietButton
 import app.winters.octo.ui.common.QuietButtonInset
-import app.winters.octo.ui.common.softEdges
 import app.winters.octo.ui.menu.SongMenuState
 import app.winters.octo.versions.StreamVersionWords
 import app.winters.octo.versions.StreamVersionsSheetState
@@ -71,6 +78,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val RowShape = RoundedCornerShape(14.dp)
+
+// How tall the soft edges of the list are.
+private val ListFade = 28.dp
+
+// What a fade's mask draws where the list shows: only its alpha counts.
+private val Shown = Color.Black
 
 // The slot at a row's end that the playing row's check and a checked row's
 // spinner share, so their right edges and middles meet.
@@ -293,6 +306,33 @@ private fun Footer(sheet: StreamVersionsSheetState.Shown, model: StreamVersionsV
         }
     }
 }
+
+// Soft edges on the list: what runs past the bottom (or up past the top)
+// fades out over ListFade instead of being cut, only while there is more of
+// the list that way.
+private fun Modifier.softEdges(scroll: ScrollState): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val fade = ListFade.toPx()
+        val above = (scroll.value / fade).coerceIn(0f, 1f)
+        if (above > 0f) {
+            drawRect(
+                Brush.verticalGradient(0f to Shown.copy(alpha = 1f - above), 1f to Shown, endY = fade),
+                size = Size(size.width, fade),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        val below = ((scroll.maxValue - scroll.value) / fade).coerceIn(0f, 1f)
+        if (below > 0f) {
+            drawRect(
+                Brush.verticalGradient(0f to Shown, 1f to Shown.copy(alpha = 1f - below), startY = size.height - fade, endY = size.height),
+                topLeft = Offset(0f, size.height - fade),
+                size = Size(size.width, fade),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }
 
 // A group's name, set as the form groups' titles are, with more room above
 // it than between two rows.

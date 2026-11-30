@@ -8,6 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -148,6 +150,21 @@ class BugDetailsSheetTest {
     fun theButtonsStayInReachOnAShortScreen() {
         show(details())
         assertAllInReach()
+    }
+
+    // Red when the whole text, open on a short screen, covers everything
+    // there is to drag: the way back to Show everything and the words would
+    // then go through every line of it.
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-mdpi")
+    fun aLongTextLeavesSomewhereElseToDrag() {
+        show(GatheredDetails(List(200) { "line $it" }.joinToString("\n"), names.map { it to "value-$it" }, false, File("octo-details.txt")))
+        ui.compose.onNodeWithText(BugDetailsFiles.word("showEverything"), useUnmergedTree = true).performScrollTo().performClick()
+        ui.compose.waitForIdle()
+        val scrolls = ui.compose.onAllNodes(hasScrollAction(), useUnmergedTree = true)
+        val heights = scrolls.fetchSemanticsNodes().indices.map { scrolls[it].getUnclippedBoundsInRoot().height }
+        assertEquals("the words' scroll, and the text's in it: $heights", 2, heights.size)
+        assertTrue("the text takes $heights", heights[1] <= heights[0] * 0.6f + 1.dp)
     }
 
     // Red when large words push the buttons off the screen.

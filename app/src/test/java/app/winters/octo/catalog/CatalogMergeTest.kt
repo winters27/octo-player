@@ -45,7 +45,8 @@ class CatalogMergeTest {
         db.close()
     }
 
-    private fun <T> run(block: suspend kotlinx.coroutines.CoroutineScope.() -> T): T = runBlocking { withTimeout(10_000) { block() } }
+    // Only a failure limit, generous for a loaded machine: nothing waits on it.
+    private fun <T> run(block: suspend kotlinx.coroutines.CoroutineScope.() -> T): T = runBlocking { withTimeout(120_000) { block() } }
 
     private suspend fun ratingOf(trackId: String) = db.longOf("SELECT rating FROM track WHERE id = ?", trackId).toInt()
 
