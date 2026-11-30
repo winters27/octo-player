@@ -61,6 +61,20 @@ struct State {
     titles: VecDeque<(f64, StreamMeta)>,
 }
 
+impl State {
+    fn is_done(&self) -> bool {
+        matches!(self.status, DeckStatus::Ended | DeckStatus::Failed(_))
+    }
+
+    fn is_ready(&self) -> bool {
+        !self.pcm.is_empty() || self.is_done()
+    }
+
+    fn is_filled(&self) -> bool {
+        self.is_done() || (self.capacity > 0 && self.pcm.len() / 2 >= self.capacity)
+    }
+}
+
 struct Shared {
     state: Mutex<State>,
     wake: Condvar,
@@ -173,8 +187,7 @@ impl Deck {
 
     /// Whether the song is open and has sound ready, or has finished.
     pub fn is_ready(&self) -> bool {
-        let state = self.shared.lock();
-        !state.pcm.is_empty() || matches!(state.status, DeckStatus::Ended | DeckStatus::Failed(_))
+        self.shared.lock().is_ready()
     }
 
     /// Whether a read is waiting on the network.
@@ -190,9 +203,7 @@ impl Deck {
     /// Whether as much sound is ready as the deck decodes ahead, or the
     /// song has been decoded to its end (or failed).
     pub fn is_filled(&self) -> bool {
-        let state = self.shared.lock();
-        let done = matches!(state.status, DeckStatus::Ended | DeckStatus::Failed(_));
-        done || (state.capacity > 0 && state.pcm.len() / 2 >= state.capacity)
+        self.shared.lock().is_filled()
     }
 
     /// Takes up to `out.len() / 2` stereo frames.
@@ -549,18 +560,39 @@ mod tests {
     use crate::testing::fixtures::*;
     use std::time::Instant;
 
-    fn wait_ready(deck: &Deck) {
-        let until = Instant::now() + Duration::from_secs(5);
-        while !deck.is_ready() {
-            assert!(Instant::now() < until, "deck never got ready");
-            thread::sleep(Duration::from_millis(2));
+    // How long a test waits on a deck before it counts as stuck. Only a
+    // failure limit: each wait ends as soon as the deck has done the work,
+    // however loaded the machine is.
+    const STUCK: Duration = Duration::from_secs(120);
+
+    // Waits until `done` holds for the deck's state, woken as the deck's
+    // thread opens the song, gives sound, ends or fails. It looks again
+    // every 20 ms too, for the changes that wake no one (a seek that failed).
+    fn wait_for(deck: &Deck, what: &str, done: impl Fn(&State) -> bool) {
+        let until = Instant::now() + STUCK;
+        let mut state = deck.shared.lock();
+        while !done(&state) {
+            let left = until.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "{what}");
+            state = deck
+                .shared
+                .wake
+                .wait_timeout(state, left.min(Duration::from_millis(20)))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
     }
 
+    fn wait_ready(deck: &Deck) {
+        wait_for(deck, "deck never got ready", State::is_ready);
+    }
+
+    // Reads until the song is over, waiting on the deck whenever nothing
+    // is buffered.
     fn read_all(deck: &Deck) -> (Vec<f32>, Option<Failure>) {
         let mut all = Vec::new();
         let mut buf = vec![0.0; 2048];
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + STUCK;
         loop {
             let r = deck.read(&mut buf);
             all.extend_from_slice(&buf[..r.frames * 2]);
@@ -568,9 +600,24 @@ mod tests {
                 return (all, r.failure);
             }
             if r.frames == 0 {
-                assert!(Instant::now() < until);
-                thread::sleep(Duration::from_millis(1));
+                assert!(Instant::now() < until, "the song never finished");
+                wait_for(deck, "the deck stopped giving sound", State::is_ready);
             }
+        }
+    }
+
+    // The first read after a seek that gives sound, as `wanted` says,
+    // waiting on the deck in between.
+    fn read_after_seek(deck: &Deck, buf: &mut [f32], wanted: impl Fn(&DeckRead) -> bool) -> DeckRead {
+        let until = Instant::now() + STUCK;
+        loop {
+            let r = deck.read(buf);
+            if r.frames > 0 && wanted(&r) {
+                return r;
+            }
+            assert!(!r.finished, "nothing after the seek: {r:?}");
+            assert!(Instant::now() < until, "nothing after the seek");
+            wait_for(deck, "nothing after the seek", State::is_ready);
         }
     }
 
@@ -617,21 +664,13 @@ mod tests {
         let path = dir.join("long.wav");
         write_wav(&path, 48_000, 2, &sine(440.0, 48_000, 2, 0, 48_000 * 4, 0.5));
         let deck = Deck::open_ahead(1, path.to_string_lossy().into(), 0.0, HttpOptions::default(), 2.0);
-        let until = Instant::now() + Duration::from_secs(5);
-        while !deck.is_filled() {
-            assert!(Instant::now() < until, "never filled");
-            thread::sleep(Duration::from_millis(2));
-        }
+        wait_for(&deck, "never filled", State::is_filled);
         assert!(deck.buffered() >= 96_000 - 1, "{}", deck.buffered());
         // A song shorter than that is ready once decoded to its end.
         let short = dir.join("short.wav");
         write_wav(&short, 48_000, 2, &sine(440.0, 48_000, 2, 0, 4_800, 0.5));
         let tiny = Deck::open_ahead(2, short.to_string_lossy().into(), 0.0, HttpOptions::default(), 2.0);
-        let until = Instant::now() + Duration::from_secs(5);
-        while !tiny.is_filled() {
-            assert!(Instant::now() < until, "a short song never counted as ready");
-            thread::sleep(Duration::from_millis(2));
-        }
+        wait_for(&tiny, "a short song never counted as ready", State::is_filled);
         assert_eq!(tiny.buffered(), 4_800);
     }
 
@@ -647,16 +686,8 @@ mod tests {
         let deck = Deck::open(1, address, 0.0, HttpOptions::default());
         wait_ready(&deck);
         deck.seek(1.4);
-        let until = Instant::now() + Duration::from_secs(5);
         let mut buf = vec![0.0; 64];
-        let r = loop {
-            let r = deck.read(&mut buf);
-            if r.frames > 0 {
-                break r;
-            }
-            assert!(Instant::now() < until, "nothing after the seek");
-            thread::sleep(Duration::from_millis(2));
-        };
+        let r = read_after_seek(&deck, &mut buf, |_| true);
         assert!((r.start_secs - 1.0).abs() < 1e-9, "{}", r.start_secs);
         // The server's answer starts at its own beginning: what it made from 1 s.
         assert_eq!(buf[0], 0.0);
@@ -683,16 +714,8 @@ mod tests {
         let deck = Deck::open(1, format!("{}?id=1&format=raw", server.url()), 0.0, HttpOptions::default());
         wait_ready(&deck);
         deck.seek(2.0);
-        let until = Instant::now() + Duration::from_secs(5);
         let mut buf = vec![0.0; 64];
-        let r = loop {
-            let r = deck.read(&mut buf);
-            if r.frames > 0 && (r.start_secs - 2.0).abs() < 1e-9 {
-                break r;
-            }
-            assert!(Instant::now() < until, "nothing after the seek");
-            thread::sleep(Duration::from_millis(2));
-        };
+        let r = read_after_seek(&deck, &mut buf, |r| (r.start_secs - 2.0).abs() < 1e-9);
         assert_eq!(buf[0], (96_000 % 20_000) as f32 / 32768.0, "{r:?}");
         assert!(server.targets_asked().iter().all(|t| !t.contains("timeOffset")));
     }
@@ -801,11 +824,11 @@ mod tests {
         let deck = Deck::open(1, server.url("/rest/stream?id=1&format=opus"), 0.0, quick_reopen());
         wait_ready(&deck);
         deck.seek(0.4);
-        let until = Instant::now() + Duration::from_secs(5);
-        while server.asked().len() < 2 {
-            assert!(Instant::now() < until, "the seek asked nothing");
-            thread::sleep(Duration::from_millis(5));
-        }
+        // Sound after the seek comes from what the seek asked for; the
+        // server notes each request before it answers.
+        let mut buf = vec![0.0; 64];
+        read_after_seek(&deck, &mut buf, |_| true);
+        assert!(server.asked().len() >= 2, "the seek asked nothing: {:?}", server.asked());
         assert!(server.asked()[1].target.contains("timeOffset=0"), "{:?}", server.asked());
     }
 
