@@ -23,6 +23,8 @@ import app.winters.octo.desktop.hotkeys.HotkeyAction
 import app.winters.octo.desktop.hotkeys.KeyCombo
 import app.winters.octo.desktop.library.LocalCovers
 import app.winters.octo.desktop.nav.Page
+import app.winters.octo.desktop.a11y.WashFrames
+import app.winters.octo.desktop.player.wash.LocalWashProbe
 import app.winters.octo.desktop.secrets.SessionOnlySecrets
 import app.winters.octo.desktop.server.Accounts
 import app.winters.octo.desktop.server.SignInOutcome
@@ -113,7 +115,11 @@ class MiniPlayerScreenShotsTest {
             }
             val actions = MiniActions(pin = {}, resize = { _, _ -> }, showPanel = {}, close = {})
 
-            fun draw(scene: ImageComposeScene, name: String?, settleMs: Long = 1_500, pointer: Offset? = null) {
+            // Draws for `settleMs`, then, with `wash`, on until a frame drawn
+            // once every wash in it was last drawn at its full strength,
+            // which is the one kept; a wash that never gets there in 15 s
+            // more fails.
+            fun draw(scene: ImageComposeScene, name: String?, settleMs: Long = 1_500, pointer: Offset? = null, wash: WashFrames? = null) {
                 pointer?.let { at -> SwingUtilities.invokeAndWait { scene.sendPointerEvent(PointerEventType.Move, at) } }
                 val begin = System.currentTimeMillis()
                 var t = 0L
@@ -122,14 +128,23 @@ class MiniPlayerScreenShotsTest {
                     Thread.sleep(30)
                     t = (System.currentTimeMillis() - begin) * 1_000_000
                 }
-                val image = scene.render(t)
+                var image = scene.render(t)
+                while (wash != null && !wash.full) {
+                    image.close()
+                    check(System.currentTimeMillis() < begin + settleMs + 15_000) { "the wash behind $name never showed in full: last drawn at alpha ${wash.alpha}" }
+                    Thread.sleep(30)
+                    t = (System.currentTimeMillis() - begin) * 1_000_000
+                    image = scene.render(t)
+                }
                 if (name != null) File(out, "$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             }
-            fun mini(name: String, width: Float, height: Float, panel: MiniPanel? = null, onTop: Boolean = true, settleMs: Long = 2_000, note: String? = null) {
+            fun mini(name: String, width: Float, height: Float, panel: MiniPanel? = null, onTop: Boolean = true, settleMs: Long = 2_000, note: String? = null, wash: WashFrames? = null) {
                 val scene = ImageComposeScene(width.toInt(), height.toInt(), Density(1f)) {
-                    Provided(app, system) { MiniPlayerView(app, panel, onTop, actions, note) {} }
+                    CompositionLocalProvider(LocalWashProbe provides wash) {
+                        Provided(app, system) { MiniPlayerView(app, panel, onTop, actions, note) {} }
+                    }
                 }
-                draw(scene, name, settleMs)
+                draw(scene, name, settleMs, wash = wash)
                 scene.close()
             }
 
@@ -144,7 +159,7 @@ class MiniPlayerScreenShotsTest {
             mini("mini-cover", MINI_SQUARE_WIDTH, MINI_SQUARE_HEIGHT)
             mini("mini-cover-wide", 440f, 600f, onTop = false)
             mini("mini-lyrics", MINI_PANEL_WIDTH, MINI_PANEL_OPEN_HEIGHT, MiniPanel.Lyrics, settleMs = 3_000)
-            mini("mini-queue", MINI_PANEL_WIDTH, MINI_PANEL_OPEN_HEIGHT, MiniPanel.Queue)
+            mini("mini-queue", MINI_PANEL_WIDTH, MINI_PANEL_OPEN_HEIGHT, MiniPanel.Queue, wash = WashFrames())
             // With the window's ambience off: plain dark glass.
             SwingUtilities.invokeAndWait { app.settings.update { it.copy(appearance = it.appearance.copy(ambientGlow = false)) } }
             mini("mini-bar-plain", MINI_WIDTH, MINI_HEIGHT)

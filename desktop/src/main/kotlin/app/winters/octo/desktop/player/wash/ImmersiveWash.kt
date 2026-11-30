@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -40,6 +41,19 @@ import kotlin.math.roundToInt
 private const val FadeInMs = 500
 private const val FirstFrameWaitNanos = 1_500_000_000L
 
+// What a picture-taking test is told of the washes on screen: each one
+// made (`wash` is its identity) and let go, and for each frame one draws,
+// the alpha it was drawn at and whether that is its full strength (faded
+// in, no cover fading into the next, and the opacity it was given no
+// longer easing). Nothing in the app provides one.
+internal interface WashProbe {
+    fun made(wash: Any)
+    fun drew(wash: Any, alpha: Float, full: Boolean)
+    fun gone(wash: Any)
+}
+
+internal val LocalWashProbe = staticCompositionLocalOf<WashProbe?> { null }
+
 // Whether a frame has been drawn yet.
 private class FirstFrame {
     var drawn = false
@@ -65,8 +79,11 @@ fun ImmersiveWash(
     // Makes the wash's renderer, once.
     newRenderer: () -> WashRenderer = { WashRenderer() },
     opacity: () -> Float = { 1f },
+    // Whether `opacity` has reached the value it is easing to.
+    settled: () -> Boolean = { true },
 ) {
     val renderer = remember { newRenderer() }
+    val probe = LocalWashProbe.current
     val covers = remember { CoverSwap<Image>() }
     val first = remember { FirstFrame() }
     // One more for every frame drawn; only the drawing reads it.
@@ -87,7 +104,9 @@ fun ImmersiveWash(
     // blends it made), so the covers can close theirs once let go; each
     // one the fade leaves is closed after the frame that last drew it.
     DisposableEffect(Unit) {
+        probe?.made(renderer)
         onDispose {
+            probe?.gone(renderer)
             LateClose.close(covers.old)
             if (covers.new !== covers.old) LateClose.close(covers.new)
             LateClose.close(renderer)
@@ -139,7 +158,10 @@ fun ImmersiveWash(
                 drawIntoCanvas { canvas ->
                     // Nothing moving and no cover fading.
                     val still = !clock.busy(moving)
-                    if (renderer.draw(canvas.skiaCanvas, size.width, size.height, clock.motion, clock.fade.mix, zoom, alpha, still, software)) first.drawn = true
+                    if (renderer.draw(canvas.skiaCanvas, size.width, size.height, clock.motion, clock.fade.mix, zoom, alpha, still, software)) {
+                        first.drawn = true
+                        probe?.drew(renderer, alpha, shown.value >= 1f && !clock.fade.running && settled())
+                    }
                 }
             },
     )

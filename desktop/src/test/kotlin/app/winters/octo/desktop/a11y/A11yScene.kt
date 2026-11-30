@@ -30,6 +30,7 @@ import app.winters.octo.desktop.system.LocalSystem
 import app.winters.octo.desktop.system.SystemIntegration
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.SilentPlayer
+import app.winters.octo.desktop.player.wash.LocalWashProbe
 import app.winters.octo.desktop.secrets.SessionOnlySecrets
 import app.winters.octo.desktop.server.Accounts
 import app.winters.octo.desktop.server.SignInOutcome
@@ -38,6 +39,7 @@ import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.SettingsStore
 import app.winters.octo.desktop.songJson
+import app.winters.octo.desktop.ui.AmbienceProbe
 import app.winters.octo.desktop.ui.Shell
 import app.winters.octo.desktop.update.DesktopUpdates
 import app.winters.octo.lyrics.OnlineLyrics
@@ -106,6 +108,8 @@ class A11yScene(
     lateinit var app: AppState
     var system: SystemIntegration? = null
         private set
+    // What the washes drawn here tell (see WashFrames).
+    internal val wash = WashFrames()
     val scene: ImageComposeScene
 
     init {
@@ -163,6 +167,7 @@ class A11yScene(
                         LocalTyping provides TypingState(),
                         LocalDensity provides Density(1f, textScale),
                         LocalSystem provides system,
+                        LocalWashProbe provides wash,
                     ) { wrap { Shell(app, null) {} } }
                 }
             }
@@ -216,6 +221,42 @@ class A11yScene(
             val elapsed = (now - begin) / 1_000_000
             val still = stillSince?.let { (now - it) / 1_000_000 >= quiet } ?: false
             if ((elapsed >= ms && still) || elapsed >= most) return image
+            Thread.sleep(30)
+        }
+    }
+
+    // Draws in real time for at least `ms`, then on until a frame drawn once
+    // every wash on screen was last drawn at its full strength, and gives
+    // that frame: for a moving wash, which always has more to draw. One
+    // that never gets there within `most` fails, with the alpha it reached.
+    fun settleWash(ms: Long, most: Long = 15_000): org.jetbrains.skia.Image {
+        val begin = System.nanoTime()
+        while (true) {
+            val image = frameAt(System.nanoTime())
+            val elapsed = (System.nanoTime() - begin) / 1_000_000
+            if (elapsed >= ms && wash.full) return image
+            image.close()
+            check(elapsed < most) { "the wash never showed in full: last drawn at alpha ${wash.alpha}" }
+            Thread.sleep(30)
+        }
+    }
+
+    // Draws in real time for at least `ms`, then on until a frame that is
+    // done: nothing left to redraw (no fade, reveal or scroll still
+    // running), none of Octo's wash covers being made, and every wash on
+    // screen last drawn at its full strength. Gives that frame; one never
+    // done within `most` fails, saying what it still waited on.
+    fun settleDone(ms: Long, most: Long = 20_000): org.jetbrains.skia.Image {
+        val begin = System.nanoTime()
+        while (true) {
+            val image = frameAt(System.nanoTime())
+            var busy = true
+            SwingUtilities.invokeAndWait { busy = scene.hasInvalidations() }
+            val making = AmbienceProbe.preparing.get()
+            val elapsed = (System.nanoTime() - begin) / 1_000_000
+            if (elapsed >= ms && !busy && making == 0 && wash.full) return image
+            image.close()
+            check(elapsed < most) { "the frame was never done: redraws waiting $busy, covers being made $making, washes ${wash.count} in full ${wash.full} (last alpha ${wash.alpha})" }
             Thread.sleep(30)
         }
     }

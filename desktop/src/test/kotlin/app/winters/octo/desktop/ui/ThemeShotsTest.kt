@@ -347,7 +347,7 @@ class ThemeShotsTest {
                     s.app.player.togglePlay()
                     s.app.signOut()
                 }
-                keep(s.settle(1_500), "theme-$tag-7-sign-in")
+                keep(s.settleWash(1_500), "theme-$tag-7-sign-in")
             }
         }
     }

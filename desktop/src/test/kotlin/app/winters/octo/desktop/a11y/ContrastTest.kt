@@ -149,7 +149,7 @@ class ContrastTest {
                 s.app.navigator.go(Page.Songs)
             }
             // Long enough for a new cover to load and the colours to settle.
-            val image = s.settle(3_000)
+            val image = s.settleDone(3_000)
             val label = "$name $style ${(strength * 100).toInt()}%"
             keep(image, "contrast-$name-$style-${(strength * 100).toInt()}")
             val page: (Rect) -> Boolean = { it.left > 240f && it.bottom < 780f }
@@ -219,10 +219,10 @@ class ContrastTest {
                 s.app.openSettings(SettingsKey.Look)
             }
             // Long enough for the cover to load and the wash to settle.
-            s.settle(3_000).close()
+            s.settleDone(3_000).close()
             AccentChoice.entries.flatMap { accent ->
                 s.onUi { s.app.settings.update { it.copy(appearance = it.appearance.copy(accent = accent)) } }
-                val image = s.settle(700)
+                val image = s.settleDone(700)
                 keep(image, "contrast-settings-white-${accent.name.lowercase()}")
                 val label = "white immersive, ${accent.label}"
                 val page: (Rect) -> Boolean = { it.left > 300f && it.bottom < 1_080f }
@@ -255,10 +255,10 @@ class ContrastTest {
                 s.app.player.togglePlay()
                 s.app.openSettings(SettingsKey.Servers)
             }
-            s.settle(3_000).close()
+            s.settleDone(3_000).close()
             AccentChoice.entries.flatMap { accent ->
                 s.onUi { s.app.settings.update { it.copy(appearance = it.appearance.copy(accent = accent)) } }
-                val image = s.settle(700)
+                val image = s.settleDone(700)
                 keep(image, "contrast-settings-pills-white-${accent.name.lowercase()}")
                 s.spots(image, "white immersive, ${accent.label}", listOf(
                     Triple("Add", "Add a server's pill", 4.5),
@@ -282,10 +282,10 @@ class ContrastTest {
                 s.app.offline.keepLiked(true)
                 s.app.openSettings(SettingsKey.Offline)
             }
-            s.settle(1_000).close()
+            s.settleDone(1_000).close()
             fun round(state: String) = AccentChoice.entries.flatMap { accent ->
                 s.onUi { s.app.settings.update { it.copy(appearance = it.appearance.copy(accent = accent)) } }
-                val image = s.settle(500)
+                val image = s.settleDone(500)
                 keep(image, "contrast-settings-danger-$state-${accent.name.lowercase()}")
                 s.spots(image, "$state row, ${accent.label}", listOf(Triple("Remove", "Remove all's pill", 4.5)), { it.left > 300f })
             }
@@ -304,12 +304,12 @@ class ContrastTest {
         val plainPage: (AppSettings) -> AppSettings = { it.copy(appearance = it.appearance.copy(ambientGlow = false)) }
         val pills = A11yScene(folder.newFolder(), height = 1_200, look = plainPage).use { s ->
             s.onUi { s.app.openSettings(SettingsKey.Servers) }
-            s.settle(1_000).close()
+            s.settleDone(1_000).close()
             ThemeChoice.entries.flatMap { theme ->
                 s.onUi { s.app.settings.pickTheme(theme) }
                 AccentChoice.entries.flatMap { accent ->
                     s.onUi { s.app.settings.update { it.copy(appearance = it.appearance.copy(accent = accent)) } }
-                    val image = s.settle(400)
+                    val image = s.settleDone(400)
                     s.spots(image, "${theme.name}, ${accent.label}", listOf(
                         Triple("Add", "Add a server's pill", 4.5),
                         Triple("Read again", "Read the library again's pill", 4.5),
@@ -328,12 +328,12 @@ class ContrastTest {
                 s.app.offline.keepLiked(true)
                 s.app.openSettings(SettingsKey.Offline)
             }
-            s.settle(1_000).close()
+            s.settleDone(1_000).close()
             fun round(state: String) = ThemeChoice.entries.flatMap { theme ->
                 s.onUi { s.app.settings.pickTheme(theme) }
                 AccentChoice.entries.flatMap { accent ->
                     s.onUi { s.app.settings.update { it.copy(appearance = it.appearance.copy(accent = accent)) } }
-                    val image = s.settle(400)
+                    val image = s.settleDone(400)
                     s.spots(image, "$state row, ${theme.name}, ${accent.label}", listOf(Triple("Remove", "Remove all's pill", 4.5)), { it.left > 300f })
                 }
             }
@@ -360,7 +360,7 @@ class ContrastTest {
                     s.app.settings.pickTheme(theme)
                     s.app.navigator.go(Page.Songs)
                 }
-                val page = s.settle(1_000)
+                val page = s.settleDone(1_000)
                 keep(page, "contrast-theme-songs-${theme.name.lowercase()}")
                 val list = s.spots(page, "${theme.label} songs", listOf(
                     Triple("Songs", "title (main)", 7.0),
@@ -377,7 +377,7 @@ class ContrastTest {
                 s.onUi { s.app.popups.showAt(androidx.compose.ui.unit.IntOffset(400, 120)) { close -> SongMenu(s.app, listOf(s.app.library!!.index!!.songs[2]), close) } }
                 // The popups are measured once their fade has ended, however
                 // late a loaded run draws their first frame.
-                val menu = s.settleStill(700, quiet = 150)
+                val menu = s.settleDone(700)
                 keep(menu, "contrast-theme-menu-${theme.name.lowercase()}")
                 val menuBox = s.popup()
                 val inMenu = s.spots(menu, "${theme.label} menu", listOf(
@@ -388,7 +388,7 @@ class ContrastTest {
                     s.app.popups.close()
                     addServer(s.app)
                 }
-                val sheet = s.settleStill(700, quiet = 150)
+                val sheet = s.settleDone(700)
                 keep(sheet, "contrast-theme-sheet-${theme.name.lowercase()}")
                 val sheetBox = s.popup()
                 list + inMenu + s.spots(sheet, "${theme.label} sheet", listOf(
@@ -412,7 +412,7 @@ class ContrastTest {
                     s.app.settings.pickTheme(theme)
                     s.app.openSettings(SettingsKey.Look)
                 }
-                val image = s.settle(1_500)
+                val image = s.settleDone(1_500)
                 keep(image, "contrast-theme-settings-${theme.name.lowercase()}")
                 s.spots(image, "${theme.label} settings", listOf(
                     Triple("How Octo looks: colors, backgrounds and text.", "page line (secondary)", 7.0),
@@ -435,7 +435,7 @@ class ContrastTest {
     fun theSignInPageReadsInEveryTheme() {
         val spots = A11yScene(folder.newFolder(), height = 1_600, reduceMotion = true).use { s ->
             s.onUi { s.app.signOut() }
-            s.settle(1_000).close()
+            s.settleDone(1_000).close()
             val form = { s.app.signInForm }
             val themes = ThemeChoice.entries.flatMap { theme ->
                 s.onUi {
@@ -443,7 +443,7 @@ class ContrastTest {
                     form().advancedOpen = false
                     form().result = null
                 }
-                val closed = s.settle(700)
+                val closed = s.settleDone(700)
                 keep(closed, "contrast-theme-sign-in-${theme.name.lowercase()}")
                 val plain = s.spots(closed, "${theme.label} sign-in", listOf(
                     Triple("Octo", "name (main)", 7.0),
@@ -453,7 +453,7 @@ class ContrastTest {
                     Triple(rememberCaption(true), "switch line (secondary)", 7.0),
                 ))
                 s.onUi { form().advancedOpen = true }
-                val open = s.settle(700)
+                val open = s.settleDone(700)
                 keep(open, "contrast-theme-sign-in-advanced-${theme.name.lowercase()}")
                 val advanced = s.spots(open, "${theme.label} Advanced", listOf(
                     Triple(SignInWords.ADVANCED, "Advanced's head (main)", 7.0),
@@ -467,7 +467,7 @@ class ContrastTest {
                     form().result = false to GatewayWords.failure(Gateway.Authentik, false)
                     form().failed(form().attemptAddress, Gateway.Authentik)
                 }
-                val called = s.settle(700)
+                val called = s.settleDone(700)
                 keep(called, "contrast-theme-sign-in-callout-${theme.name.lowercase()}")
                 val error = s.spots(called, "${theme.label} callout", listOf(
                     Triple(GatewayWords.inGroup(form().result!!.second), "error note (error words)", 4.5),
@@ -484,7 +484,7 @@ class ContrastTest {
                     s.app.settings.update { it.copy(appearance = it.appearance.copy(accent = accent)) }
                     form().advancedOpen = true
                 }
-                val image = s.settle(700)
+                val image = s.settleDone(700)
                 keep(image, "contrast-sign-in-tag-${accent.name.lowercase()}")
                 s.spots(image, "${accent.label} tag", listOf(Triple(SignInWords.OPTIONAL_TAG, "Optional tag on its fill", 4.5)))
             }
@@ -511,7 +511,7 @@ class ContrastTest {
                 s.app.navigator.go(Page.Songs)
                 s.app.popups.showAt(androidx.compose.ui.unit.IntOffset(400, 120)) { close -> SongMenu(s.app, listOf(songs[2]), close) }
             }
-            val image = s.settle()
+            val image = s.settleDone(1_500)
             s.spots(image, "menu", listOf(
                 Triple("Karma Police", "menu title (secondary)", 4.5),
                 Triple("Play next", "row", 4.5),
@@ -528,7 +528,8 @@ class ContrastTest {
                 s.app.player.togglePlay()
                 s.app.fullPlayer = true
             }
-            val image = s.settle(2_500)
+            // The full player always has more to draw: wait on its wash.
+            val image = s.settleWash(2_500)
             keep(image, "contrast-full-player")
             s.spots(image, "full player", listOf(
                 Triple("Airbag", "song", 3.0),

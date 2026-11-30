@@ -46,6 +46,7 @@ import app.winters.octo.theme.contrastOn
 import app.winters.octo.theme.glowMesh
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import app.winters.octo.covers.toLch
 import app.winters.octo.player.immersive.relativeLuminance
 import org.jetbrains.skia.Bitmap
@@ -315,6 +316,9 @@ internal object OctoArt {
 internal object AmbienceProbe {
     @Volatile var composed = false
     @Volatile var covered = false
+
+    // How many of Octo's own wash covers are being made now.
+    val preparing = AtomicInteger()
 }
 
 // Octo's own colors as a slow wash, for when there is no cover to show:
@@ -334,7 +338,12 @@ fun OctoAmbience(app: AppState, moving: Boolean, veil: Float, modifier: Modifier
     val glow = LocalOctoSurfaces.current.glow.map { it.toArgb() }
     val accent = OctoColors.Accent.toArgb()
     val cover by produceState<WashCover?>(null, tuning, theme, glow, look.glowStrength, accent) {
-        value = withContext(Dispatchers.Default) { quietCover(theme, glow, look.glowStrength, tuning, accent) }
+        AmbienceProbe.preparing.incrementAndGet()
+        try {
+            value = withContext(Dispatchers.Default) { quietCover(theme, glow, look.glowStrength, tuning, accent) }
+        } finally {
+            AmbienceProbe.preparing.decrementAndGet()
+        }
     }
     SideEffect {
         AmbienceProbe.composed = true
@@ -488,7 +497,7 @@ internal fun ImmersiveBackdrop(
     val words = currentPageWords()
     val veil by animateFloatAsState(cover?.let { words.veil(it.washPatches, immersiveOpacity(1f)) } ?: 0f, tween(motionScale().ms(CoverFadeMs.toInt())), label = "ambience veil")
     Box(modifier.fillMaxSize().background(page)) {
-        ImmersiveWash(cover, bpm, fps, speed, moving, dolly = { 1f }, opacity = { opacity })
+        ImmersiveWash(cover, bpm, fps, speed, moving, dolly = { 1f }, opacity = { opacity }, settled = { opacity == target })
         if (words.light) Box(Modifier.fillMaxSize().graphicsLayer { alpha = veil }.background(page))
     }
 }
