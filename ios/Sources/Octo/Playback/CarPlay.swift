@@ -1,4 +1,5 @@
 import CarPlay
+import Observation
 import OctoKit
 import UIKit
 
@@ -16,6 +17,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var library: CarLibrary?
     /// Waits for the app's parts while the car is connected.
     private var waitForParts: Task<Void, Never>?
+    /// The empty list that says why the lists are not there yet, once one was needed.
+    private var waiting: CPListTemplate?
 
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
         MainActor.assumeIsolated {
@@ -23,6 +26,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             // front; it is no unlock, so the lists wait for the parts.
             Launch.shared.carPlayConnected()
             self.interfaceController = interfaceController
+            showLaunchLine()
             waitForParts?.cancel()
             waitForParts = Task { [weak self] in
                 guard let player = await Launch.shared.parts()?.player, !Task.isCancelled,
@@ -30,6 +34,24 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 self.showLists(player, on: interface)
             }
         }
+    }
+
+    /// While the parts are not made, the car says why in an empty list's words and follows the
+    /// words as they change, none included; the lists take its place once the parts come.
+    private func showLaunchLine() {
+        guard library == nil, let interface = interfaceController else { return }
+        let line = withObservationTracking { Launch.shared.carLine } onChange: { [weak self] in
+            Task { @MainActor in self?.showLaunchLine() }
+        }
+        guard let line else {
+            waiting?.emptyViewTitleVariants = []
+            return
+        }
+        let list = waiting ?? CPListTemplate(title: "Octo", sections: [])
+        list.emptyViewTitleVariants = [line.words]
+        guard waiting == nil else { return }
+        waiting = list
+        interface.setRootTemplate(list, animated: false, completion: nil)
     }
 
     private func showLists(_ player: Player, on interfaceController: CPInterfaceController) {
@@ -43,9 +65,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         MainActor.assumeIsolated {
+            Launch.shared.carPlayDisconnected()
             waitForParts?.cancel()
             waitForParts = nil
             self.interfaceController = nil
+            waiting = nil
             library = nil
             CarLink.player?.onLibraryChanged = nil
             CarLink.player?.onHeartChange = nil

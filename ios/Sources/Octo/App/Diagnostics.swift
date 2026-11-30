@@ -251,7 +251,9 @@ final class Diagnostics {
 
     /// An event of the launch. The first one starts the launch window; the kind settles on the
     /// first foreground or background event within 10 s of that start, or as unknown after it.
+    /// Once the kind is settled, events are no longer kept.
     func note(_ event: LaunchEvent) {
+        guard kind == nil else { return }
         let now = HealthTime.nowMs()
         events.append(TimedLaunchEvent(event, atMs: now))
         if windowStartMs == nil, let start = LaunchRecord.kind(events: events, nowMs: now).startMs {
@@ -272,6 +274,7 @@ final class Diagnostics {
         let now = HealthTime.nowMs()
         guard let settled = LaunchRecord.kind(events: events, nowMs: now).kind else { return }
         kind = settled
+        events = []
         settling?.cancel()
         writer.launch { $0.settled(kind: settled) }
         writer.launchLine(time: HealthTime.stamp(now), kind: settled, protected: lastAnswer)

@@ -140,6 +140,18 @@ import Testing
         #expect(connect.contains("Diagnostics.shared.note(.scene)"))
     }
 
+    /// Red when the launch's events keep growing once its kind is settled: every button press
+    /// after that would add one for the life of the process.
+    @Test func theLaunchEventsStopOnceTheKindSettles() throws {
+        let diagnostics = try Self.code(Self.diagnostics)
+        let note = try SourceText.slice(diagnostics, from: "func note(_ event: LaunchEvent)", to: "\n    }\n")
+        let guardAt = try #require(note.range(of: "guard kind == nil else { return }"))
+        let appendAt = try #require(note.range(of: "events.append("))
+        #expect(guardAt.lowerBound < appendAt.lowerBound)
+        let settle = try SourceText.slice(diagnostics, from: "private func settle()", to: "\n    }\n")
+        #expect(settle.contains("events = []"))
+    }
+
     /// Red when the Help group leaves its place between Updates and Licenses, its icon or its row.
     @Test func theHelpGroupSitsBetweenUpdatesAndLicenses() throws {
         let about = try Self.code(Self.about)

@@ -37,6 +37,8 @@ final class Launch {
     private(set) var built: AppParts? = nil
     /// The words the launch shell shows under its picture, if any.
     private(set) var line: LaunchLine? = nil
+    /// The words the car's screen shows while the parts are not made, if any.
+    private(set) var carLine: LaunchLine? = nil
 
     private typealias Gate = LaunchGate<LaunchOpened, AppParts>
     @ObservationIgnored private var gate: Gate! = nil
@@ -70,6 +72,7 @@ final class Launch {
             now: { [unowned self] in self.seconds() },
             changed: { [unowned self] in self.mirror() }))
         line = gate.line
+        carLine = gate.carLine
         if let shell {
             // A debug walk's shell state: its words and nothing else, no probe, open or part.
             Self.log.info("drive shell \(shell.rawValue, privacy: .public)")
@@ -166,6 +169,7 @@ final class Launch {
     private func mirror() {
         if built !== gate.built { built = gate.built }
         if line != gate.line { line = gate.line }
+        if carLine != gate.carLine { carLine = gate.carLine }
     }
 
     // MARK: Doors
@@ -201,11 +205,17 @@ final class Launch {
     }
 
     /// The car's screen connected: the first-active door, and a door for the launch gate (a car
-    /// can connect with the phone locked, so it says nothing of the unlock).
+    /// can connect with the phone locked, so it says nothing of the unlock), which probes again
+    /// on its timer while the car stays connected.
     func carPlayConnected() {
         Diagnostics.shared.note(.carplay)
         activity.carPlayConnected()
-        gate.door()
+        gate.carConnected()
+    }
+
+    /// The car's screen went away.
+    func carPlayDisconnected() {
+        gate.carDisconnected()
     }
 
     /// The `active` phase marks the library on screen in an active app, whichever came first.

@@ -348,6 +348,37 @@ final class LaunchGateRig {
         #expect(gate.readiness == .waiting)
     }
 
+    @Test func aCarAloneProbesAgainWhileConnectedAndShowsItsLineAtOnce() {
+        let rig = LaunchGateRig()
+        rig.answers = [UnlockAnswer.locked] + Array(repeating: UnlockAnswer.notReady, count: 8) + [UnlockAnswer.unlocked]
+        let gate = rig.gate()
+        gate.start()
+        #expect(gate.carLine == nil)
+        // The car connects, and the app is never active: the probes still run on their timer.
+        gate.carConnected()
+        #expect(gate.unlock == .notReady)
+        #expect(gate.carLine == .notReady)
+        #expect(gate.line == nil)
+        rig.advance(to: 15)
+        #expect(Array(rig.probeTimes.dropFirst()) == [0, 1, 3, 7, 15])
+        #expect(rig.opens == 0)
+        // The car goes: no timed probe runs.
+        gate.carDisconnected()
+        #expect(rig.waits.isEmpty)
+        rig.advance(to: 60)
+        #expect(rig.probeTimes.last == 15)
+        // It comes back: a door, and the timer again; an unlocked answer opens once.
+        gate.carConnected()
+        #expect(rig.probeTimes.last == 60)
+        #expect(!rig.waits.isEmpty)
+        rig.advance(to: 200)
+        #expect(rig.opens == 1)
+        #expect(gate.carLine == nil)
+        gate.openAnswered(.opened(4))
+        #expect(gate.carLine == nil)
+        #expect(gate.readiness == .ready)
+    }
+
     @Test func theFirstProbeSetsWhetherTheProcessStartedLocked() {
         let rig = LaunchGateRig()
         rig.answers = [.locked, .unlocked]

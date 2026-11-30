@@ -329,6 +329,9 @@ public final class LaunchGate<Opened: Sendable, Parts: AnyObject & Sendable> {
     private var retry: LaunchTimer?
     private var activeWait: LaunchTimer?
     private var active = false
+    /// The car's screen is connected: a not-ready answer probes again on its timer while it is,
+    /// as while the app is active, since a launch for the car alone may never make the app active.
+    private var car = false
     /// The app has been active for `launchLineWaitSeconds` in one stretch, at some time.
     private var longActive = false
     private var waiters: [Int: CheckedContinuation<Parts?, Never>] = [:]
@@ -382,10 +385,34 @@ public final class LaunchGate<Opened: Sendable, Parts: AnyObject & Sendable> {
         active = false
         activeWait?.cancel()
         activeWait = nil
-        if unlock == .notReady {
+        if unlock == .notReady && !car {
             retry?.cancel()
             retry = nil
         }
+    }
+
+    /// The car's screen connected: a door, and the timed probes run while it stays connected.
+    public func carConnected() {
+        car = true
+        door()
+    }
+
+    /// The car's screen went away: the timed probes stop unless the app is active.
+    public func carDisconnected() {
+        car = false
+        if unlock == .notReady && !active {
+            retry?.cancel()
+            retry = nil
+        }
+    }
+
+    /// The words the car's screen shows while the parts are not made: the shell's lines, at once,
+    /// since the car shows no shell and never waits for the app to be active a while.
+    public var carLine: LaunchLine? {
+        if let shell { return shell }
+        if built != nil { return nil }
+        if newer { return .newer }
+        return storeLine
     }
 
     /// The answer of the open the gate started.
@@ -468,8 +495,9 @@ public final class LaunchGate<Opened: Sendable, Parts: AnyObject & Sendable> {
             effects.open()
         case .notReady:
             notReadyAnswers += 1
-            // Not ready probes again while the app is active; a locked phone waits for a door.
-            if active {
+            // Not ready probes again while the app is active or the car is connected; a locked
+            // phone waits for a door.
+            if active || car {
                 retry = effects.after(CatalogOpenPolicy.wait(afterFailures: notReadyAnswers)) { [weak self] in self?.door() }
             }
         case .locked:
@@ -496,6 +524,11 @@ public final class LaunchGate<Opened: Sendable, Parts: AnyObject & Sendable> {
         // A slow open or a locked phone is not a failure: words come only after the app has been
         // active a while, and only for not ready or an open that answered unavailable.
         guard longActive else { return nil }
+        return storeLine
+    }
+
+    /// Why the stores cannot be read now: not ready, or an open that answered unavailable.
+    private var storeLine: LaunchLine? {
         switch unlock {
         case .notReady?:
             return .notReady
