@@ -248,6 +248,13 @@ public static class Display {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string device, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr param);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+
+    // Keeps the display from idling off while this thread lives (or until
+    // released); the monitor power message still turns it off.
+    public static bool KeepAwake(bool on) {
+        return SetThreadExecutionState(on ? 0x80000002u : 0x80000000u) != 0;
+    }
 
     static DEVMODE Blank() {
         DEVMODE dm = new DEVMODE();
@@ -350,6 +357,9 @@ $DisplaySeams = @{
     GetModes = { param([string]$Device) @([OctoSoak.Display]::Modes($Device) | ForEach-Object { ConvertTo-Mode $_ }) }
     SetMode = { param([string]$Device, $Mode) [OctoSoak.Display]::Set($Device, [int]$Mode.Width, [int]$Mode.Height, [int]$Mode.Bits, [int]$Mode.Hz) }
     MonitorPower = { param([bool]$On) [OctoSoak.Display]::MonitorPower($On) }
+    KeepAwake = { param([bool]$On) [OctoSoak.Display]::KeepAwake($On) }
+    # Gives a woken display the time to come on, at most 5 s.
+    SettleDisplay = { Start-Sleep -Seconds 3 }
     SendResetKeys = { [OctoSoak.Display]::SendResetKeys() }
     Answers = { param([IntPtr]$Handle) [OctoSoak.Display]::Answers($Handle, 5000) }
     Screens = { Get-Screens }
@@ -940,6 +950,27 @@ function ConvertFrom-StampText([string]$Text) {
     $null
 }
 
+# One step of the display sleep cycle, written to the display log. Before
+# each sleep the monitors are woken and given time to come on, so the sleep
+# is always a change the system reports (a display that idled off between
+# steps would report nothing); the wake has its own line, which is not a
+# step. The sleep and wake lines are stamped just before their calls.
+function Invoke-SleepStep([bool]$Away, $Seams, [string]$Log) {
+    if (-not $Away) {
+        $stamp = Get-StampText
+        $woke = & $Seams.MonitorPower $true
+        & $Seams.SettleDisplay
+        Add-Content -Path $Log -Value "$stamp wake sent=$woke"
+        $stamp = Get-StampText
+        $rc = & $Seams.MonitorPower $false
+        Add-Content -Path $Log -Value "$stamp sleep off sent=$rc"
+    } else {
+        $stamp = Get-StampText
+        $rc = & $Seams.MonitorPower $true
+        Add-Content -Path $Log -Value "$stamp sleep on sent=$rc"
+    }
+}
+
 # How many display steps display.log holds and how many the app saw: within
 # 10 s of a sleep step the app wrote its display off or on line, of a mode
 # step its mode line with the mode read back after the step, of a hop its
@@ -967,6 +998,8 @@ function Measure-DisplaySeen($DisplayLines, $MemoryLines, [bool]$CrashFile) {
             "hop to" { $pattern = '^event screen main ' }
             "hop back" { $pattern = '^event screen main ' }
             "reset keys" { $pattern = "" }
+            # A wake only readies a sleep step; it is not one.
+            "wake sent" { $pattern = $null }
         }
         if ($null -eq $pattern) { continue }
         $steps++
@@ -1137,6 +1170,13 @@ if ($refused) { throw $refused }
 $restored = Restore-FromMarker $Marker $DisplaySeams
 if ($restored) { Write-Host "Put back what an earlier display run left changed ($restored)." }
 $runFile = Enter-RunLock $runFolder $Label $displayRun
+if ($DisplaySleepEvery -gt 0) {
+    # The display idle timeout never turns the monitors off during the run (only
+    # its own steps do), and they are on when the app starts and reads their state.
+    [void](& $DisplaySeams.KeepAwake $true)
+    [void](& $DisplaySeams.MonitorPower $true)
+    & $DisplaySeams.SettleDisplay
+}
 $sampleEvery = if ($GpuEvery -ge 0) { $GpuEvery } elseif ($Gate -eq "stillgpu") { 5 } else { 0 }
 $soak = Join-Path $root "desktop\build\soak"
 $out = Join-Path $soak $Label
@@ -1225,15 +1265,9 @@ function Invoke-DisplayStep([string]$Name, [bool]$Away) {
     $handle = $process.MainWindowHandle
     switch ($Name) {
         "sleep" {
-            if (-not $Away) {
-                Save-DisplayMarker $Marker @{ kind = "sleep" }
-                $rc = & $DisplaySeams.MonitorPower $false
-                Add-Content -Path $displayLog -Value "$stamp sleep off sent=$rc"
-            } else {
-                $rc = & $DisplaySeams.MonitorPower $true
-                Remove-Item -Force $Marker -ErrorAction SilentlyContinue
-                Add-Content -Path $displayLog -Value "$stamp sleep on sent=$rc"
-            }
+            if (-not $Away) { Save-DisplayMarker $Marker @{ kind = "sleep" } }
+            Invoke-SleepStep $Away $DisplaySeams $displayLog
+            if ($Away) { Remove-Item -Force $Marker -ErrorAction SilentlyContinue }
         }
         "mode" {
             if (-not $Away) {
@@ -1482,6 +1516,7 @@ try {
         [void](Restore-FromMarker $Marker $DisplaySeams)
         if ($DisplaySleepEvery -gt 0) { [void](& $DisplaySeams.MonitorPower $true) }
     }
+    if ($DisplaySleepEvery -gt 0) { [void](& $DisplaySeams.KeepAwake $false) }
     Remove-Item -Force $runFile -ErrorAction SilentlyContinue
     if (-not $Keep) { Remove-Item -Recurse -Force $profileDir -Confirm:$false -ErrorAction SilentlyContinue }
 }

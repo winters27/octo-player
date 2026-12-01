@@ -188,6 +188,24 @@ if (Test-Group "seen") {
     Check "8 sleep steps with 7 lines in time read steps=8 seen=7" ($seen.Text -eq "DISPLAY steps=8 seen=7")
     $gateLine = Get-GateVerdict "full" ([pscustomobject]@{ Ok = $true; Text = "private grew 1 MB/h" }) $true $seen $false $null
     Check "an unseen display step fails the gate" (-not $gateLine.Ok -and $gateLine.Text -match '^GATE FAILED full .*7 of 8 display steps seen')
+    $withWakes = @()
+    foreach ($line in $display) { if ($line -match ' sleep off ') { $withWakes += ($line -replace ' sleep off .*', ' wake sent=True') }; $withWakes += $line }
+    Check "wake lines are not steps and change nothing in the count" ((Measure-DisplaySeen $withWakes $memory $false).Text -eq "DISPLAY steps=8 seen=7")
+    # Every sleep off is preceded by a wake, so the system reports it even
+    # after the display idled off between two steps.
+    $order = New-Object System.Collections.ArrayList
+    $fakeSeams = @{
+        MonitorPower = { param([bool]$On) [void]$order.Add("power $On"); $true }
+        SettleDisplay = { [void]$order.Add("settle") }
+    }
+    $sleepLog = Join-Path $scratch "sleep-step.log"
+    Invoke-SleepStep $false $fakeSeams $sleepLog
+    Check "a sleep off wakes the display and lets it settle first" (($order -join '|') -eq "power True|settle|power False")
+    $logged = @(Get-Content $sleepLog)
+    Check "the display log has the wake, then the sleep off" ($logged.Count -eq 2 -and $logged[0] -match '^\S+ wake sent=True$' -and $logged[1] -match '^\S+ sleep off sent=True$')
+    $order.Clear()
+    Invoke-SleepStep $true $fakeSeams $sleepLog
+    Check "a sleep on only wakes the display" (($order -join '|') -eq "power True" -and @(Get-Content $sleepLog)[2] -match '^\S+ sleep on sent=True$')
     $display = @("$(& $at 0) mode set 2560x1440x32@59 rc=0", "$(& $at 150) mode back 2560x1440x32@144 rc=0")
     $memory = @("$(& $at 1) event display mode 2560x1440x32@59", "$(& $at 151) event display mode 2560x1440x32@144")
     Check "mode steps are seen by their own rate's lines" ((Measure-DisplaySeen $display $memory $false).Text -eq "DISPLAY steps=2 seen=2")
