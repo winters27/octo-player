@@ -41,6 +41,8 @@ class DownloadsRemoveShotsTest {
     @Test
     fun drawTheRemoveStates() {
         assumeTrue(System.getenv("OCTO_SHOTS") == "1")
+        // The scene's shot makes only build/shots; these go a folder down.
+        java.io.File("build/shots/downloads").mkdirs()
         val heldSong = row("deezer:1", "Ticket to Ride", "Help!", "18:30", "AcoustID is off, so Octo cannot check what played", ""","keepAnyway":true,"removable":true""")
         val waitingSong = row("deezer:2", "Yesterday", "Help!", "18:12", "Waiting for YouTube", ""","removable":true""")
         val oneTrack = row("deezer:3", "Abbey Road", "Abbey Road", "18:40", "1 track waits: play it once, or keep it anyway", ""","keepAnyway":true,"heldTracks":1,"removable":true""", kind = "album")
