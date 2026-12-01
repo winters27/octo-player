@@ -300,28 +300,103 @@ struct RowAnswers: LayoutValueKey {
 /// A row's title and value side by side in the room the fixed parts leave. The value takes only
 /// the room its words need, up to 0.8 to the title's 1 (or all the room the title leaves when the title
 /// fits on one line beside it), as the other apps divide it, and the title takes the rest. Each wraps
-/// within its width, so neither is ever cut short.
+/// within its width, so neither is ever cut short. The value and the controls sit on the title's
+/// first line by its cap middle (`rowPartTops`), never on the middle of a title with a helper under
+/// it. `stacked` puts them on a line of their own under the title, at its trailing end.
 struct TitleValueLayout: Layout {
     var spacing: CGFloat = 12
+    var stacked = false
+    /// The space between the title and the line under it, when stacked.
+    private let stackGap: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let widths = widths(proposal.width, subviews)
-        var height: CGFloat = 0
-        for (index, part) in subviews.enumerated() {
-            height = max(height, part.sizeThatFits(ProposedViewSize(width: widths[index], height: nil)).height)
+        if stacked {
+            let widths = stackedWidths(proposal.width, subviews)
+            let (titles, rest) = split(subviews)
+            let titleHeight = height(widths, subviews, titles)
+            let line = line(widths, subviews, rest)
+            let width = proposal.width ?? max(titles.map { widths[$0] }.max() ?? 0, lineWidth(widths, rest))
+            return CGSize(width: width, height: titleHeight + (rest.isEmpty ? 0 : stackGap + line.height))
         }
+        let widths = widths(proposal.width, subviews)
+        let line = line(widths, subviews, Array(subviews.indices))
         let used = widths.reduce(0, +) + spacing * CGFloat(max(subviews.count - 1, 0))
-        return CGSize(width: proposal.width ?? used, height: height)
+        return CGSize(width: proposal.width ?? used, height: line.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        if stacked {
+            let widths = stackedWidths(bounds.width, subviews)
+            let (titles, rest) = split(subviews)
+            let titleHeight = height(widths, subviews, titles)
+            for index in titles {
+                subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
+                                      proposal: ProposedViewSize(width: widths[index], height: nil))
+            }
+            let line = line(widths, subviews, rest)
+            var x = bounds.maxX - lineWidth(widths, rest)
+            for (position, index) in rest.enumerated() {
+                subviews[index].place(at: CGPoint(x: x, y: bounds.minY + titleHeight + stackGap + line.tops[position]), anchor: .topLeading,
+                                      proposal: ProposedViewSize(width: widths[index], height: nil))
+                x += widths[index] + spacing
+            }
+            return
+        }
         let widths = widths(bounds.width, subviews)
+        let line = line(widths, subviews, Array(subviews.indices))
+        let top = bounds.minY + (bounds.height - line.height) / 2
         var x = bounds.minX
         for (index, part) in subviews.enumerated() {
             let size = part.sizeThatFits(ProposedViewSize(width: widths[index], height: nil))
-            part.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: widths[index], height: size.height))
+            part.place(at: CGPoint(x: x, y: top + line.tops[index]), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: widths[index], height: size.height))
             x += widths[index] + spacing
         }
+    }
+
+    /// Where the parts at `indices` start, in their order, and the line's height: each on the first
+    /// title's cap middle, or the first value's when no title is among them.
+    private func line(_ widths: [CGFloat], _ subviews: Subviews, _ indices: [Int]) -> (tops: [CGFloat], height: CGFloat) {
+        let parts = indices.map { index -> RowPart in
+            let size = subviews[index].dimensions(in: ProposedViewSize(width: widths[index], height: nil))
+            guard let cap = Self.capHeight(share: subviews[index][RowShare.self]) else { return RowPart(height: Double(size.height)) }
+            return RowPart(height: Double(size.height), baseline: Double(size[VerticalAlignment.firstTextBaseline]), capHeight: Double(cap))
+        }
+        let anchor = indices.firstIndex { (subviews[$0][RowShare.self] ?? 0) >= 1 }
+            ?? indices.firstIndex { subviews[$0][RowShare.self] != nil } ?? 0
+        let placed = rowPartTops(parts, anchor: anchor)
+        return (placed.tops.map { CGFloat($0) }, CGFloat(placed.height))
+    }
+
+    /// The titles (a share of 1), then the value and the controls.
+    private func split(_ subviews: Subviews) -> (titles: [Int], rest: [Int]) {
+        let titles = subviews.indices.filter { (subviews[$0][RowShare.self] ?? 0) >= 1 }
+        return (titles, subviews.indices.filter { !titles.contains($0) })
+    }
+
+    private func lineWidth(_ widths: [CGFloat], _ indices: [Int]) -> CGFloat {
+        indices.map { widths[$0] }.reduce(0, +) + spacing * CGFloat(max(indices.count - 1, 0))
+    }
+
+    /// Stacked: a title takes the whole width; the value takes what its words need, up to what the
+    /// controls beside it leave.
+    private func stackedWidths(_ total: CGFloat?, _ subviews: Subviews) -> [CGFloat] {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
+        guard let total else { return ideal }
+        let rest = split(subviews).rest
+        let fixed = rest.filter { subviews[$0][RowShare.self] == nil }.reduce(CGFloat(0)) { $0 + ideal[$1] }
+        let room = max(0, total - fixed - spacing * CGFloat(max(rest.count - 1, 0)))
+        return subviews.indices.map { index in
+            guard let share = subviews[index][RowShare.self] else { return ideal[index] }
+            return share >= 1 ? total : min(ideal[index], room)
+        }
+    }
+
+    /// The cap height of a part's words: a title's or a value's font, none for a part with no share
+    /// (a chevron, a switch, a spinner).
+    private static func capHeight(share: CGFloat?) -> CGFloat? {
+        guard let share else { return nil }
+        return share >= 1 ? titleFont.capHeight : readingFont.capHeight
     }
 
     private func widths(_ total: CGFloat?, _ subviews: Subviews) -> [CGFloat] {
@@ -383,6 +458,11 @@ struct TitleValueLayout: Layout {
         UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 14, weight: .regular))
     }
 
+    /// UIKit's twin of `.octoBody`, the font a title is drawn in.
+    private static var titleFont: UIFont {
+        UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16, weight: .medium))
+    }
+
     private static func oneLine(_ text: String, _ font: UIFont) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
     }
@@ -400,13 +480,14 @@ struct TitleValueLayout: Layout {
 /// A row's current value on its right: quieter than the title, kept to the end of the line,
 /// at most two lines, in the width its row gives it. Given `answers`, every one is laid under it
 /// unseen, so the value is as wide as the widest and the row never changes height between them.
+/// The value starts at the top, so its first line is where its row puts it.
 struct Reading: View {
     let value: String
     var answers: [String] = []
     var enabled = true
 
     var body: some View {
-        ZStack(alignment: .trailing) {
+        ZStack(alignment: .topTrailing) {
             ForEach(Array(answers.enumerated()), id: \.offset) { _, answer in
                 Text(answer).font(.octoBodySmall).multilineTextAlignment(.trailing).lineLimit(2).hidden().accessibilityHidden(true)
             }
@@ -429,6 +510,7 @@ struct ToggleRow: View {
     var helper: String?
     var enabled = true
     let onChange: (Bool) -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(_ entry: SettingEntry?, title: String? = nil, isOn: Bool, helper: String? = nil, enabled: Bool = true,
          onChange: @escaping (Bool) -> Void) {
@@ -442,14 +524,16 @@ struct ToggleRow: View {
 
     var body: some View {
         RowFrame(entry: entry) {
-            RowLabel(title: title ?? entry?.title ?? "", below: helper, enabled: enabled)
-            Toggle("", isOn: Binding(get: { isOn }, set: { onChange($0) }))
-                .labelsHidden()
-                .tint(OctoColor.accent)
-                .disabled(!enabled)
-                // The row takes every tap, so one tap flips it once.
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            TitleValueLayout(stacked: rowStacksValue(accessibilitySize: textSize.isAccessibilitySize, hasHelper: helper != nil)) {
+                RowLabel(title: title ?? entry?.title ?? "", below: helper, enabled: enabled).layoutValue(key: RowShare.self, value: 1)
+                Toggle("", isOn: Binding(get: { isOn }, set: { onChange($0) }))
+                    .labelsHidden()
+                    .tint(OctoColor.accent)
+                    .disabled(!enabled)
+                    // The row takes every tap, so one tap flips it once.
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .onTapGesture { if enabled { onChange(!isOn) } }
         .sensoryFeedback(.selection, trigger: isOn)
@@ -473,6 +557,7 @@ struct ChoiceRow: View {
     var values: [String]?
     var enabled = true
     let question: SettingsQuestion
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(_ entry: SettingEntry?, title: String? = nil, value: String, helper: String? = nil, values: [String]? = nil, enabled: Bool = true,
          question: SettingsQuestion) {
@@ -500,7 +585,7 @@ struct ChoiceRow: View {
             QuestionMenuItems(question: question)
         } label: {
             RowFrame(entry: entry) {
-                TitleValueLayout {
+                TitleValueLayout(stacked: rowStacksValue(accessibilitySize: textSize.isAccessibilitySize, hasHelper: helper != nil)) {
                     RowLabel(title: title ?? entry?.title ?? "", below: helper, enabled: enabled, belowAnswers: answerLines).layoutValue(key: RowShare.self, value: 1)
                     Reading(value: value, answers: shownAnswers, enabled: enabled)
                         .layoutValue(key: RowShare.self, value: 0.8)
@@ -569,6 +654,7 @@ struct ActionRow: View {
     var enabled = true
     var destructive = false
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(_ entry: SettingEntry?, title: String? = nil, helper: String? = nil, trailing: String? = nil, chevron: Bool? = nil,
          busy: Bool = false, enabled: Bool = true, destructive: Bool = false, action: @escaping () -> Void) {
@@ -586,7 +672,7 @@ struct ActionRow: View {
     var body: some View {
         Button(action: action) {
             RowFrame(entry: entry) {
-                TitleValueLayout {
+                TitleValueLayout(stacked: rowStacksValue(accessibilitySize: textSize.isAccessibilitySize, hasHelper: helper != nil)) {
                     RowLabel(title: title ?? entry?.title ?? "", below: helper, enabled: enabled,
                              titleColor: destructive ? OctoColor.error : nil)
                         .layoutValue(key: RowShare.self, value: 1)
@@ -627,6 +713,7 @@ struct InfoRow: View {
     var title: String?
     let value: String
     var helper: String?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(_ entry: SettingEntry?, title: String? = nil, value: String, helper: String? = nil) {
         self.entry = entry
@@ -637,7 +724,7 @@ struct InfoRow: View {
 
     var body: some View {
         RowFrame(entry: entry) {
-            TitleValueLayout {
+            TitleValueLayout(stacked: rowStacksValue(accessibilitySize: textSize.isAccessibilitySize, hasHelper: helper != nil)) {
                 RowLabel(title: title ?? entry?.title ?? "", below: helper).layoutValue(key: RowShare.self, value: 1)
                 Reading(value: value).layoutValue(key: RowShare.self, value: 0.8)
             }

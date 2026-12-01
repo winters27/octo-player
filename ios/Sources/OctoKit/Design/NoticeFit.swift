@@ -14,6 +14,54 @@ public func longNoticeStacksAction(long: Bool, accessibilitySize: Bool) -> Bool 
     long && accessibilitySize
 }
 
+/// How long a notice stays once it has come in: 3.5 s, 6 s with an action, 4 s more for a run's
+/// long notice. A long notice also stays at least 2 s plus a quarter second for each of its words
+/// (about 240 words a minute), so a long one is not gone before it can be read.
+public func noticeSeconds(words text: String, action: Bool, long: Bool) -> Double {
+    let base = (action ? 6.0 : 3.5) + (long ? 4 : 0)
+    guard long else { return base }
+    let words = text.split(whereSeparator: { $0.isWhitespace }).count
+    return max(base, 2 + 0.25 * Double(words))
+}
+
+/// A showing notice's clock. It ends at its deadline, never while the person scrolls its words; a
+/// scroll that stops leaves time to read on: 8 s while more of the words lie below, 4 s at their end.
+public struct NoticeHold: Equatable, Sendable {
+    /// Seconds left after a scroll stops with more words below.
+    public static let readOn = 8.0
+    /// Seconds left after a scroll stops at the words' end.
+    public static let readEnd = 4.0
+
+    /// When the notice goes, on the clock `left(at:)` is read with.
+    public private(set) var deadline: Double
+    /// The person is scrolling the words.
+    public private(set) var scrolling = false
+
+    public init(shownAt: Double, seconds: Double) {
+        deadline = shownAt + seconds
+    }
+
+    public mutating func scrollStarted() {
+        scrolling = true
+    }
+
+    public mutating func scrollStopped(at now: Double, moreBelow: Bool) {
+        scrolling = false
+        deadline = max(deadline, now + (moreBelow ? Self.readOn : Self.readEnd))
+    }
+
+    /// Seconds left at `now`, none below zero; nil while a scroll holds it.
+    public func left(at now: Double) -> Double? {
+        scrolling ? nil : max(0, deadline - now)
+    }
+}
+
+/// Whether a sheet's bar shows its buttons as icons instead of words: at the accessibility text
+/// sizes, where the words take the room the title needs between them.
+public func sheetBarShowsIcons(accessibilitySize: Bool) -> Bool {
+    accessibilitySize
+}
+
 /// Whether a health sheet opens at its full height instead of half: at the accessibility text
 /// sizes, where half a screen holds only the sheet's first paragraph.
 public func healthSheetOpensLarge(accessibilitySize: Bool) -> Bool {

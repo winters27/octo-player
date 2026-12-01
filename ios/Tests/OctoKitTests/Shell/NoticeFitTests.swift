@@ -101,4 +101,58 @@ import Testing
         #expect(stackedSubtitle("Wren Alder") == "Wren Alder")
         #expect(!stackedSubtitle("A • B • C").contains("•"))
     }
+
+    /// Fails without the change: the started-over notice with its downloads part, 41 words, went
+    /// after 7.5 s like any long one. Twin: short notices and the shorter long ones keep their time.
+    @Test func aLongNoticeStaysAsLongAsItsWordsTakeToRead() {
+        let downloads = LaunchWords.startedOver(keptServer: true, heldDownloads: true)
+        #expect(noticeSeconds(words: downloads, action: false, long: true) == 12.25)
+        #expect(noticeSeconds(words: LaunchWords.startedOver(keptServer: true, heldDownloads: false), action: false, long: true) == 7.5)
+        #expect(noticeSeconds(words: LaunchWords.startedOver(keptServer: false, heldDownloads: false), action: false, long: true) == 7.5)
+        #expect(noticeSeconds(words: downloads, action: false, long: false) == 3.5)
+        #expect(noticeSeconds(words: "Added to the queue", action: false, long: false) == 3.5)
+        #expect(noticeSeconds(words: "Removed", action: true, long: false) == 6)
+        #expect(noticeSeconds(words: "Two words", action: true, long: true) == 10)
+    }
+
+    /// Fails without the change: the notice went on its timer while its words were being scrolled.
+    /// A scroll holds it; when the scroll stops it stays to be read on, longer with more below.
+    @Test func aNoticeStaysWhileItsWordsAreScrolledAndLeavesTimeToReadOn() {
+        var hold = NoticeHold(shownAt: 10, seconds: 7.5)
+        #expect(hold.left(at: 11) == 6.5)
+        hold.scrollStarted()
+        #expect(hold.left(at: 30) == nil)
+        hold.scrollStopped(at: 30, moreBelow: true)
+        #expect(hold.left(at: 30) == NoticeHold.readOn)
+        hold.scrollStarted()
+        hold.scrollStopped(at: 35, moreBelow: false)
+        #expect(hold.left(at: 35) == NoticeHold.readEnd)
+        #expect(hold.left(at: 39) == 0)
+        var quick = NoticeHold(shownAt: 0, seconds: 12.25)
+        quick.scrollStarted()
+        quick.scrollStopped(at: 1, moreBelow: false)
+        #expect(quick.left(at: 1) == 11.25)
+        #expect(NoticeHold.readOn == 8 && NoticeHold.readEnd == 4)
+    }
+
+    /// Fails without the change: the bar kept its words at the largest text, and its title, held to
+    /// half its size, sat at half the buttons' height.
+    @Test func aSheetsBarShowsIconsOnlyAtTheAccessibilitySizes() {
+        #expect(sheetBarShowsIcons(accessibilitySize: true))
+        #expect(!sheetBarShowsIcons(accessibilitySize: false))
+    }
+
+    /// Fails without the change: the fades were straight ramps, which show both of their ends as
+    /// lines. The stops run from nothing to full, each inner one under the straight line.
+    @Test func softEdgesAreEased() {
+        #expect(softEdgeStops.first == SoftEdgeStop(location: 0, opacity: 0))
+        #expect(softEdgeStops.last == SoftEdgeStop(location: 1, opacity: 1))
+        #expect(softEdgeStops.count == 4)
+        for (a, b) in zip(softEdgeStops, softEdgeStops.dropFirst()) {
+            #expect(a.location < b.location && a.opacity < b.opacity)
+        }
+        for stop in softEdgeStops.dropFirst().dropLast() {
+            #expect(stop.opacity < stop.location, "\(stop)")
+        }
+    }
 }

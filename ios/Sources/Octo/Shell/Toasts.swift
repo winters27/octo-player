@@ -3,8 +3,9 @@ import SwiftUI
 
 /// The message line: a small glass pill just above the bar, in the bar's glass. It grows in
 /// from a little smaller and lower and fades; a newer message swaps its words in at once. It
-/// stays 3.5 s (6 s with an action) once it has come in, then fades away. Tapping a message with
-/// no action puts it away. It keeps its place whether the bar shows or not, and the keyboard
+/// stays `Router.Toast.seconds` once it has come in, never goes while its words are being
+/// scrolled, and leaves time to read on after (`NoticeHold`), then fades away. Tapping a message
+/// with no action puts it away. It keeps its place whether the bar shows or not, and the keyboard
 /// does not move it. It is drawn in a window of its own (see `ToastWindow`), so it shows over
 /// sheets, popovers and menus too.
 struct ToastHost: View {
@@ -13,13 +14,20 @@ struct ToastHost: View {
     @Environment(\.accessibilityReduceMotion) private var calm
     @State private var shown: Router.Toast?
     @State private var progress: Double = 0
+    @State private var timer = NoticeTimer()
 
     var body: some View {
         GeometryReader { box in
             ZStack(alignment: .bottom) {
                 Color.clear
                 if let toast = shown {
-                    ToastPill(toast: toast, screenHeight: box.size.height) { router.dismiss(toast) }
+                    ToastPill(toast: toast, screenHeight: box.size.height, scrolled: { moving, moreBelow in
+                        if moving {
+                            timer.hold.scrollStarted()
+                        } else {
+                            timer.hold.scrollStopped(at: timer.now, moreBelow: moreBelow)
+                        }
+                    }) { router.dismiss(toast) }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { spot?.frame = $0 }
                         .onDisappear {
                             if let frame = spot?.frame { spot?.lateTap.start(at: frame) }
@@ -53,11 +61,33 @@ struct ToastHost: View {
         // Counted from when the entrance has settled.
         do {
             try await Task.sleep(for: .milliseconds(calm ? 120 : 250))
-            try await Task.sleep(for: .seconds(toast.seconds))
+            timer.hold = NoticeHold(shownAt: timer.now, seconds: toast.seconds)
+            while true {
+                guard let left = timer.hold.left(at: timer.now) else {
+                    // Held while its words are scrolled: looked at again a moment later.
+                    try await Task.sleep(for: .milliseconds(250))
+                    continue
+                }
+                if left <= 0 { break }
+                try await Task.sleep(for: .seconds(left))
+            }
         } catch {
             return
         }
         router.dismiss(toast)
+    }
+}
+
+/// The showing notice's clock, shared by the host's wait and the pill's scroll.
+@MainActor
+private final class NoticeTimer {
+    var hold = NoticeHold(shownAt: 0, seconds: 0)
+    private let started = ContinuousClock.now
+
+    /// Seconds since this host was made.
+    var now: Double {
+        let elapsed = ContinuousClock.now - started
+        return Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
     }
 }
 
@@ -66,6 +96,9 @@ private struct ToastPill: View {
     let toast: Router.Toast
     /// The screen's height, which a long notice's words keep under half of.
     let screenHeight: CGFloat
+    /// The person started (true) or stopped (false) scrolling the words, and whether more of them
+    /// lie below.
+    let scrolled: (_ moving: Bool, _ moreBelow: Bool) -> Void
     let dismiss: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
     /// The depth of each cut edge's fade: a line and a half of the words, growing with the text.
@@ -77,10 +110,10 @@ private struct ToastPill: View {
     /// alone, so the words never fade where there is nothing more to read.
     private var fadeMask: some View {
         VStack(spacing: 0) {
-            LinearGradient(colors: [.black.opacity(more.above ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+            LinearGradient(gradient: .softEdge(fades: more.above), startPoint: .top, endPoint: .bottom)
                 .frame(height: fade)
             Rectangle()
-            LinearGradient(colors: [.black, .black.opacity(more.below ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(gradient: .softEdge(fades: more.below), startPoint: .bottom, endPoint: .top)
                 .frame(height: fade)
         }
     }
@@ -145,6 +178,9 @@ private struct ToastPill: View {
                             )
                         } action: { _, beyond in
                             more = beyond
+                        }
+                        .onScrollPhaseChange { _, phase in
+                            scrolled(phase != .idle, more.below)
                         }
                         .mask(fadeMask)
                 }

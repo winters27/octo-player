@@ -232,9 +232,13 @@ private struct BugDetailsPanel: View {
 
     private func everything(_ ready: BugDetailsReady) -> some View {
         DisclosureGroup(isExpanded: $model.showAll) {
+            // On the settings' raised surface, out to the group's edge, its words on the same column.
             DetailsText(text: ready.text)
                 .frame(height: 360)
-                .padding(.top, 4)
+                .padding(.horizontal, 16)
+                .raisedPanel()
+                .padding(.horizontal, -16)
+                .padding(.top, 8)
         } label: {
             Text(BugDetailsWords.showEverything)
                 .font(.octoBody)
@@ -249,22 +253,48 @@ private struct BugDetailsPanel: View {
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
             // The theme's words: the accent falls under 4.5:1 on the bar's glass on a dark theme.
-            Button(BugDetailsWords.cancel) { dismiss() }.tint(OctoColor.textPrimary)
+            Button { dismiss() } label: { barLabel(BugDetailsWords.cancel, icon: "xmark") }.tint(OctoColor.textPrimary)
         }
         ToolbarItem(placement: .principal) {
             // Drawn here so it shrinks to the room between the buttons; the bar's own title is cut.
+            // It shrinks as far as that room needs, with no floor, and never wraps or cuts.
             Text(BugDetailsWords.heading)
                 .font(.headline)
                 .lineLimit(1)
-                .minimumScaleFactor(0.5)
+                .minimumScaleFactor(0.01)
                 .accessibilityAddTraits(.isHeader)
         }
         if let file = model.ready?.file {
             ToolbarItem(placement: .confirmationAction) {
                 ShareLink(item: file, preview: SharePreview(BugDetailsWords.shareTitle)) {
-                    Text(BugDetailsWords.share)
+                    barLabel(BugDetailsWords.share, icon: "square.and.arrow.up")
                 }
                 .tint(OctoColor.textPrimary)
+            }
+        } else {
+            // No Share: an unseen twin of Cancel, with no glass, keeps the title on the bar's middle.
+            ToolbarItem(placement: .confirmationAction) {
+                Button {} label: { barLabel(BugDetailsWords.cancel, icon: "xmark") }
+                    .hidden()
+                    .disabled(true)
+                    .accessibilityHidden(true)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+    }
+
+    /// A bar button's words, as wide as the wider of Cancel and Share so the two buttons match and
+    /// the title sits on the bar's middle; at the accessibility sizes its icon, which leaves the
+    /// title the room the words would take. VoiceOver reads the words either way.
+    @ViewBuilder
+    private func barLabel(_ words: String, icon: String) -> some View {
+        if sheetBarShowsIcons(accessibilitySize: textSize.isAccessibilitySize) {
+            Image(systemName: icon).accessibilityLabel(words)
+        } else {
+            ZStack {
+                Text(BugDetailsWords.cancel).hidden()
+                Text(BugDetailsWords.share).hidden()
+                Text(words)
             }
         }
     }
@@ -275,7 +305,7 @@ private struct BugDetailsPanel: View {
 private struct DetailsText: View {
     let text: String
     /// The depth of each end's fade, which the text's own first and last lines start clear of.
-    private let fade: CGFloat = 14
+    private let fade: CGFloat = 20
 
     var body: some View {
         DetailsTextView(text: text, inset: fade).fadedEnds(top: fade, bottom: fade)

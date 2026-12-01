@@ -249,17 +249,61 @@ import Testing
     @Test func theShellsLineSitsUnderThePictureAndScrolls() throws {
         let launch = try Self.code(at: "Octo/App/Launch.swift", in: Self.sources())
         let shell = SourceText.squashed(try #require(Self.block("struct LaunchShell: View", in: launch)))
-        #expect(shell.contains("ZStack(alignment: .top) { LaunchPage() if let line { ScrollView { words(line)"))
-        #expect(shell.contains(".padding(.top, LaunchPage.pictureEnd(on: proxy.size.height))"))
+        #expect(shell.contains("ZStack(alignment: .top) { LaunchPage() if let line { lineArea(line, bottom: safe.safeAreaInsets.bottom) .padding(.top, LaunchPage.pictureEnd(on: proxy.size.height))"))
+        #expect(shell.contains("ScrollView { words(line) .frame(maxWidth: .infinity) .padding(.horizontal, 16) .padding(.top, pictureGap) .padding(.bottom, endFade) }"))
         #expect(shell.contains(".fadedEnds(top: pictureGap, bottom: endFade)"))
-        #expect(shell.contains(".padding(.top, pictureGap) .padding(.bottom, endFade)"))
         #expect(!shell.contains(".overlay(") && !shell.contains(".alignmentGuide("))
         #expect(shell.contains("Text(line.words.withoutLoneWord)"))
-        let button = try SourceText.slice(shell, from: "Button { showsDetails = true } label: {", to: ".buttonStyle(.plain)")
-        for part in ["Text(BugDetailsWords.rowTitle)", ".fixedSize(horizontal: false, vertical: true)", ".frame(minHeight: 44)",
-                     ".contentShape(Rectangle())"] {
+        let button = try SourceText.slice(shell, from: "Button { showsDetails = true } label: {", to: ".buttonStyle(.glass)")
+        for part in ["Text(BugDetailsWords.rowTitle)", ".fixedSize(horizontal: false, vertical: true)", ".frame(minHeight: 44)"] {
             #expect(button.contains(part), "\(part)")
         }
+    }
+
+    /// Red when the shell's words stay drawn while its sheet is up, where they showed through the
+    /// sheet's glass as gray bars behind its paragraph, or the picture goes with them.
+    @Test func theShellsWordsGoWhileItsSheetIsUp() throws {
+        let launch = try Self.code(at: "Octo/App/Launch.swift", in: Self.sources())
+        let shell = SourceText.squashed(try #require(Self.block("struct LaunchShell: View", in: launch)))
+        #expect(shell.contains("lineArea(line, bottom: safe.safeAreaInsets.bottom) .padding(.top, LaunchPage.pictureEnd(on: proxy.size.height)) .opacity(showsDetails ? 0 : 1) .animation(.easeOut(duration: 0.2), value: showsDetails)"))
+        #expect(SourceText.count("showsDetails ? 0 : 1", in: shell) == 1)
+        #expect(shell.contains("ZStack(alignment: .top) { LaunchPage() if let line {"))
+    }
+
+    /// Red when the way to the details is a line of accent words again, the color of the words above
+    /// it, instead of a quiet glass button in the words' primary color, or its glass follows a light
+    /// phone and draws light under the shell's light words.
+    @Test func theShellsButtonIsAQuietGlassButton() throws {
+        let launch = try Self.code(at: "Octo/App/Launch.swift", in: Self.sources())
+        let shell = SourceText.squashed(try #require(Self.block("struct LaunchShell: View", in: launch)))
+        let button = try SourceText.slice(shell, from: "private var detailsButton: some View {", to: ".buttonStyle(.glass) }")
+        #expect(button.contains(".foregroundStyle(OctoColor.textPrimary)"))
+        #expect(!shell.contains(".buttonStyle(.plain)") && !shell.contains("OctoColor.accent"))
+        #expect(shell.contains(".ignoresSafeArea() } .environment(\\.colorScheme, .dark) .sheet(isPresented: $showsDetails)"))
+    }
+
+    /// Red when, with words too tall for the room under the picture, the button scrolls with them
+    /// below the fold, or the words and button no longer sit together when they fit.
+    @Test func theShellsButtonStaysInReachWhenTheWordsScroll() throws {
+        let launch = try Self.code(at: "Octo/App/Launch.swift", in: Self.sources())
+        let shell = SourceText.squashed(try #require(Self.block("struct LaunchShell: View", in: launch)))
+        #expect(shell.contains("ViewThatFits(in: .vertical) { VStack(spacing: lineGap) { words(line) detailsButton }"))
+        #expect(shell.contains(".fadedEnds(top: pictureGap, bottom: endFade) .safeAreaInset(edge: .bottom, spacing: 0) { detailsButton .padding(.horizontal, 16) .padding(.bottom, bottom + 12) }"))
+        #expect(SourceText.count("detailsButton", in: shell) == 3)
+        // The bottom inset comes from a reader that keeps the safe area; one that ignores it reads 0.
+        #expect(shell.contains("var body: some View { GeometryReader { safe in GeometryReader { proxy in ZStack(alignment: .top) {"))
+        #expect(shell.contains("lineArea(line, bottom: safe.safeAreaInsets.bottom)"))
+        #expect(shell.contains("} .ignoresSafeArea() } .environment("))
+    }
+
+    /// Red when the app reads the launch picture's pixels as sRGB again: the system's launch screen
+    /// reads them as Display P3, and the octopus changed shade at the hand-over.
+    @Test func theLaunchPictureIsReadAsTheLaunchScreenReadsIt() throws {
+        let launch = try Self.code(at: "Octo/App/Launch.swift", in: Self.sources())
+        let page = SourceText.squashed(try #require(Self.block("struct LaunchPage: View", in: launch)))
+        #expect(page.contains("private static let picture = displayP3(UIImage(named: \"LaunchOctopus\") ?? UIImage())"))
+        #expect(page.contains("guard let pixels = image.cgImage, let space = CGColorSpace(name: CGColorSpace.displayP3), let tagged = pixels.copy(colorSpace: space) else { return image }"))
+        #expect(page.contains("return UIImage(cgImage: tagged, scale: image.scale, orientation: image.imageOrientation)"))
     }
 
     /// Red when the launch screen is drawn anywhere but in its one page, its picture is read again at
@@ -273,7 +317,7 @@ import Testing
         }
         let launch = try Self.code(at: "Octo/App/Launch.swift", in: sources)
         let page = try #require(Self.block("struct LaunchPage: View", in: launch))
-        #expect(page.contains("private static let picture = UIImage(named: \"LaunchOctopus\") ?? UIImage()"))
+        #expect(page.contains("private static let picture = displayP3(UIImage(named: \"LaunchOctopus\") ?? UIImage())"))
         #expect(page.contains("private static let color = UIColor(named: \"LaunchBackground\")"))
         #expect(page.contains(".overlay { Image(uiImage: Self.picture) }"))
         #expect(page.contains("CGFloat { (height + picture.size.height) / 2 }"))

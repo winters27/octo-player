@@ -127,8 +127,9 @@ final class Router {
         /// A done line carries the check.
         var done: Bool { icon == .check }
 
-        /// How long it stays once it has come in: longer when it offers an action.
-        var seconds: Double { (action == nil ? 3.5 : 6) + (long ? 4 : 0) }
+        /// How long it stays once it has come in: longer when it offers an action, and a long one
+        /// as long as its words take to read.
+        var seconds: Double { noticeSeconds(words: text, action: action != nil, long: long) }
 
         static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
     }

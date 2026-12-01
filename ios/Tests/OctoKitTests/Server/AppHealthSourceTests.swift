@@ -180,10 +180,84 @@ import Testing
     /// largest text.
     @Test func theSheetsTitleAndValuesAreNeverCut() throws {
         let sheet = SourceText.squashed(try Self.code(Self.sheet))
-        #expect(sheet.contains("ToolbarItem(placement: .principal) { Text(BugDetailsWords.heading) .font(.headline) .lineLimit(1) .minimumScaleFactor(0.5) .accessibilityAddTraits(.isHeader) }"))
+        #expect(sheet.contains("ToolbarItem(placement: .principal) { Text(BugDetailsWords.heading) .font(.headline) .lineLimit(1) .minimumScaleFactor(0.01) .accessibilityAddTraits(.isHeader) }"))
         #expect(sheet.contains(".navigationTitle(BugDetailsWords.heading)"))
         #expect(sheet.contains("if textSize.isAccessibilitySize { RowFrame { VStack(alignment: .leading, spacing: 2) {"))
         #expect(sheet.contains("} else { InfoRow(nil, title: name, value: value) }"))
+    }
+
+    /// Red when the sheet's title is held to half its size again, where at the largest text it sat at
+    /// half the buttons' height, or the buttons keep their words there and take the title's room.
+    @Test func theSheetsBarShowsIconsAtTheLargestTextAndItsTitleHasNoFloor() throws {
+        let sheet = SourceText.squashed(try Self.code(Self.sheet))
+        #expect(SourceText.count(".minimumScaleFactor(", in: sheet) == 1)
+        #expect(sheet.contains(".minimumScaleFactor(0.01)"))
+        #expect(sheet.contains("Button { dismiss() } label: { barLabel(BugDetailsWords.cancel, icon: \"xmark\") }.tint(OctoColor.textPrimary)"))
+        #expect(sheet.contains("barLabel(BugDetailsWords.share, icon: \"square.and.arrow.up\") } .tint(OctoColor.textPrimary)"))
+        #expect(sheet.contains("if sheetBarShowsIcons(accessibilitySize: textSize.isAccessibilitySize) { Image(systemName: icon).accessibilityLabel(words) } else {"))
+        #expect(!sheet.contains(".labelStyle("))
+    }
+
+    /// Red when, with no Share, nothing holds Share's place, and the title sits right of the middle,
+    /// or the place shows an empty glass capsule, or Cancel and Share differ in width and the title
+    /// sits off the middle with both.
+    @Test func theSheetsTitleStaysOnTheMiddleWithoutShare() throws {
+        let sheet = SourceText.squashed(try Self.code(Self.sheet))
+        #expect(sheet.contains("} else { ToolbarItem(placement: .confirmationAction) { Button {} label: { barLabel(BugDetailsWords.cancel, icon: \"xmark\") } .hidden() .disabled(true) .accessibilityHidden(true) } .sharedBackgroundVisibility(.hidden) }"))
+        #expect(sheet.contains("} else { ZStack { Text(BugDetailsWords.cancel).hidden() Text(BugDetailsWords.share).hidden() Text(words) } }"))
+    }
+
+    /// Red when the open text floats under its label with no surface, or its fade sits outside it.
+    @Test func theOpenTextSitsOnTheSettingsSurface() throws {
+        let sheet = SourceText.squashed(try Self.code(Self.sheet))
+        #expect(sheet.contains("DetailsText(text: ready.text) .frame(height: 360) .padding(.horizontal, 16) .raisedPanel() .padding(.horizontal, -16) .padding(.top, 8)"))
+        #expect(sheet.contains("private let fade: CGFloat = 20"))
+    }
+
+    /// Red when a fade is a straight ramp again instead of the eased soft edge, in the scroll fades
+    /// or in a long notice's.
+    @Test func everyFadeIsTheEasedSoftEdge() throws {
+        let fades = SourceText.squashed(try Self.code("Octo/Design/FadedEnds.swift"))
+        #expect(fades.contains("Gradient(stops: softEdgeStops.map { .init(color: .black.opacity(fades ? $0.opacity : 1), location: $0.location) })"))
+        #expect(fades.contains("LinearGradient(gradient: .softEdge(), startPoint: .top, endPoint: .bottom).frame(height: top)"))
+        #expect(fades.contains("LinearGradient(gradient: .softEdge(), startPoint: .bottom, endPoint: .top).frame(height: bottom)"))
+        let toasts = SourceText.squashed(try Self.code("Octo/Shell/Toasts.swift"))
+        #expect(toasts.contains("LinearGradient(gradient: .softEdge(fades: more.above), startPoint: .top, endPoint: .bottom)"))
+        #expect(toasts.contains("LinearGradient(gradient: .softEdge(fades: more.below), startPoint: .bottom, endPoint: .top)"))
+        #expect(!fades.contains("LinearGradient(colors:") && !toasts.contains("LinearGradient(colors:"))
+    }
+
+    /// Red when a notice goes on a fixed time again, whatever its length, or while its words are being
+    /// scrolled.
+    @Test func aNoticeStaysToBeRead() throws {
+        let router = SourceText.squashed(try Self.code("Octo/App/Router.swift"))
+        #expect(router.contains("var seconds: Double { noticeSeconds(words: text, action: action != nil, long: long) }"))
+        let toasts = SourceText.squashed(try Self.code("Octo/Shell/Toasts.swift"))
+        #expect(toasts.contains("timer.hold = NoticeHold(shownAt: timer.now, seconds: toast.seconds)"))
+        #expect(toasts.contains("guard let left = timer.hold.left(at: timer.now) else { try await Task.sleep(for: .milliseconds(250)) continue } if left <= 0 { break } try await Task.sleep(for: .seconds(left))"))
+        #expect(toasts.contains("if moving { timer.hold.scrollStarted() } else { timer.hold.scrollStopped(at: timer.now, moreBelow: moreBelow) }"))
+        #expect(toasts.contains(".onScrollPhaseChange { _, phase in scrolled(phase != .idle, more.below) }"))
+        #expect(!toasts.contains("Task.sleep(for: .seconds(toast.seconds))"))
+    }
+
+    /// Red when a row's value or control is centered on its title and helper again, where Share sat
+    /// 15 pt under its title, or stays beside them at the largest text, five lines under it.
+    @Test func aRowsValueSitsOnItsTitlesLine() throws {
+        let rows = SourceText.squashed(try Self.code("Octo/Settings/SettingsRows.swift"))
+        let layout = try SourceText.slice(rows, from: "struct TitleValueLayout: Layout {", to: "private static var titleFont: UIFont {")
+        #expect(layout.contains("let placed = rowPartTops(parts, anchor: anchor)"))
+        #expect(layout.contains("part.place(at: CGPoint(x: x, y: top + line.tops[index]), anchor: .topLeading,"))
+        #expect(layout.contains("RowPart(height: Double(size.height), baseline: Double(size[VerticalAlignment.firstTextBaseline]), capHeight: Double(cap))"))
+        #expect(layout.contains("return share >= 1 ? titleFont.capHeight : readingFont.capHeight"))
+        #expect(!layout.contains("bounds.midY"))
+        #expect(rows.contains("struct Reading: View { let value: String var answers: [String] = [] var enabled = true var body: some View { ZStack(alignment: .topTrailing) {"))
+        let stacked = "TitleValueLayout(stacked: rowStacksValue(accessibilitySize: textSize.isAccessibilitySize, hasHelper: helper != nil))"
+        #expect(SourceText.count(stacked, in: rows) == 4)
+        #expect(SourceText.count("TitleValueLayout {", in: rows) == 0)
+        let playback = SourceText.squashed(try Self.code("Octo/Settings/PlaybackSettingsPage.swift"))
+        #expect(SourceText.count(stacked, in: playback) == 1)
+        let toggle = try SourceText.slice(rows, from: "struct ToggleRow: View {", to: ".onTapGesture")
+        #expect(toggle.contains("RowLabel(title: title ?? entry?.title ?? \"\", below: helper, enabled: enabled).layoutValue(key: RowShare.self, value: 1)"))
     }
 
     /// Red when the sheet's notes lose their marks, its words the rows' column, its buttons the words'

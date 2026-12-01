@@ -111,6 +111,7 @@ struct PopoverRow<Card: View>: View {
     var enabled = true
     @Binding var isPresented: Bool
     let card: () -> Card
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(_ entry: SettingEntry?, value: String, answers: [String] = [], helpers: [String] = [], helper: String? = nil, enabled: Bool = true, isPresented: Binding<Bool>,
          @ViewBuilder card: @escaping () -> Card) {
@@ -127,7 +128,7 @@ struct PopoverRow<Card: View>: View {
     var body: some View {
         Button { isPresented = true } label: {
             RowFrame(entry: entry) {
-                TitleValueLayout {
+                TitleValueLayout(stacked: rowStacksValue(accessibilitySize: textSize.isAccessibilitySize, hasHelper: helper != nil)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry?.title ?? "")
                             .font(.octoBody)

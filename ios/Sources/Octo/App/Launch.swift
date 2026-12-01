@@ -346,11 +346,11 @@ final class Launch {
 }
 
 /// The launch screen as the system draws it: its color, and its picture centered on the whole
-/// screen, on the same pixels.
+/// screen, on the same pixels and in the same shades.
 struct LaunchPage: View {
     /// The picture and the color, read from the asset catalog once; the color's own value when the
     /// catalog does not hold it.
-    private static let picture = UIImage(named: "LaunchOctopus") ?? UIImage()
+    private static let picture = displayP3(UIImage(named: "LaunchOctopus") ?? UIImage())
     private static let color = UIColor(named: "LaunchBackground") ?? UIColor(red: 12 / 255, green: 12 / 255, blue: 13 / 255, alpha: 1)
 
     var body: some View {
@@ -362,6 +362,14 @@ struct LaunchPage: View {
 
     /// Where the picture ends on a screen `height` points tall.
     static func pictureEnd(on height: CGFloat) -> CGFloat { (height + picture.size.height) / 2 }
+
+    /// The picture with its pixels read as Display P3, as the system's launch screen reads them, so
+    /// the app's picture and the launch screen's are the same shades.
+    private static func displayP3(_ image: UIImage) -> UIImage {
+        guard let pixels = image.cgImage, let space = CGColorSpace(name: CGColorSpace.displayP3),
+              let tagged = pixels.copy(colorSpace: space) else { return image }
+        return UIImage(cgImage: tagged, scale: image.scale, orientation: image.imageOrientation)
+    }
 }
 
 /// The launch screen, drawn until the parts are made, so the first frame is the launch screen and
@@ -376,51 +384,81 @@ struct LaunchShell: View {
     private let pictureGap: CGFloat = 24
     /// The screen's last part, where words that go on past it fade out.
     private let endFade: CGFloat = 48
-    /// How far the button takes a tap above and below its words.
-    private let buttonReach: CGFloat = 12
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .top) {
-                LaunchPage()
-                if let line {
-                    // From the picture to the screen's end; only words too tall for that scroll.
-                    ScrollView {
-                        words(line)
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 16)
-                            .padding(.top, pictureGap)
-                            .padding(.bottom, endFade)
+        // The outer reader keeps the safe area and knows its insets; the inner one spans the screen.
+        GeometryReader { safe in
+            GeometryReader { proxy in
+                ZStack(alignment: .top) {
+                    LaunchPage()
+                    if let line {
+                        // From the picture to the screen's end.
+                        lineArea(line, bottom: safe.safeAreaInsets.bottom)
+                            .padding(.top, LaunchPage.pictureEnd(on: proxy.size.height))
+                            // The sheet's glass shows what lies under it, so the words go while it is
+                            // up; the picture stays, as on the launch screen.
+                            .opacity(showsDetails ? 0 : 1)
+                            .animation(.easeOut(duration: 0.2), value: showsDetails)
                     }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollIndicators(.hidden)
-                    .fadedEnds(top: pictureGap, bottom: endFade)
-                    .padding(.top, LaunchPage.pictureEnd(on: proxy.size.height))
                 }
             }
+            .ignoresSafeArea()
         }
-        .ignoresSafeArea()
+        // Octo's dark colors whatever the phone's look, so the button's glass is the dark glass too.
+        .environment(\.colorScheme, .dark)
         .sheet(isPresented: $showsDetails) { BugDetailsShellSheet() }
     }
 
+    /// The words and, one line under them, the button, when both fit under the picture. Else the
+    /// words scroll with soft ends and the button stays under them, in reach without a scroll, above
+    /// the screen's `bottom` inset.
+    private func lineArea(_ line: LaunchLine, bottom: CGFloat) -> some View {
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: lineGap) {
+                words(line)
+                detailsButton
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.top, pictureGap)
+            .padding(.bottom, endFade)
+            ScrollView {
+                words(line)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, pictureGap)
+                    .padding(.bottom, endFade)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+            .fadedEnds(top: pictureGap, bottom: endFade)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                detailsButton
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, bottom + 12)
+            }
+        }
+    }
+
     private func words(_ line: LaunchLine) -> some View {
-        VStack(spacing: max(0, lineGap - buttonReach)) {
-            Text(line.words.withoutLoneWord)
-                .font(.octoBody)
-                .foregroundStyle(OctoColor.textSecondary)
+        Text(line.words.withoutLoneWord)
+            .font(.octoBody)
+            .foregroundStyle(OctoColor.textSecondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A quiet glass button, as the sheet's Cancel, so it reads as a button and never as a line of
+    /// the words above it.
+    private var detailsButton: some View {
+        Button { showsDetails = true } label: {
+            Text(BugDetailsWords.rowTitle)
+                .font(.octo(16, .semibold))
+                .foregroundStyle(OctoColor.textPrimary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Button { showsDetails = true } label: {
-                Text(BugDetailsWords.rowTitle)
-                    .font(.octo(16, .semibold))
-                    .foregroundStyle(OctoColor.accent)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, buttonReach)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+                .frame(minHeight: 44)
         }
+        .buttonStyle(.glass)
     }
 }
