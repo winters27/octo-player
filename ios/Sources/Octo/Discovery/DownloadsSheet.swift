@@ -321,6 +321,7 @@ private struct DownloadLogPage: View {
     @State private var atEnd = true
     /// The row whose Remove is being asked about.
     @State private var removing: DownloadRow?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let log = model.logWatch.row
@@ -370,8 +371,9 @@ private struct DownloadLogPage: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 10)
         }
-        // The song and where it is stay put; only the steps scroll.
-        if let row { LogHead(row: row, events: events) }
+        // The song and where it is stay put; only the steps scroll. At the accessibility sizes the
+        // song scrolls with them instead, so the steps keep room and its lines are never squeezed.
+        if let row, !textSize.isAccessibilitySize { LogHead(row: row, events: events) }
         if let problem = model.logWatch.problem {
             Text(problem)
                 .font(.octoCaption)
@@ -384,6 +386,12 @@ private struct DownloadLogPage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        if let row, textSize.isAccessibilitySize {
+                            // The head's own side inset, taken back from the list's.
+                            LogHead(row: row, events: events)
+                                .padding(.horizontal, -20)
+                                .padding(.bottom, 14)
+                        }
                         if log == nil && model.logWatch.problem == nil {
                             DownloadProgressRing(fraction: nil, size: 22)
                         }
@@ -432,16 +440,19 @@ private struct DownloadLogPage: View {
 private struct LogHead: View {
     let row: DownloadRow
     let events: [AcquisitionEvent]
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        // Two lines each, except at the accessibility sizes, where they wrap before they would be cut.
+        let lines: Int? = textSize.isAccessibilitySize ? nil : 2
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 Cover(id: row.coverArt, size: 56, radius: 10)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title).font(.octoHeadline).foregroundStyle(OctoColor.textPrimary).lineLimit(2)
+                    Text(row.title).font(.octoHeadline).foregroundStyle(OctoColor.textPrimary).lineLimit(lines)
                     let by = [row.artist, row.album ?? ""].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
                     if !by.isEmpty {
-                        Text(by.joined(separator: " · ")).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary).lineLimit(2)
+                        Text(by.joined(separator: " · ")).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary).lineLimit(lines)
                     }
                 }
             }
@@ -477,38 +488,51 @@ private struct StepsStrip: View {
     let row: DownloadRow
     let at: Int
     @Environment(\.octoReduceMotion) private var calm
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let failed = row.phase == .failed
         let breathes = !row.finished && row.fraction == nil && !waitsForYou(row) && !(calm)
-        TimelineView(.animation(paused: !breathes)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 0.9
-            let pulse = breathes ? 0.45 + 0.55 * (t <= 1 ? t : 2 - t) : 1
-            HStack(spacing: 4) {
-                ForEach(DownloadStep.allCases, id: \.self) { step in
-                    let index = step.rawValue
-                    let target: Double = index < at ? 1 : index > at ? 0 : failed ? 1 : row.phase == .downloading ? (row.fraction ?? 0.5) : 0.5
-                    let fill: AnyShapeStyle = failed && index == at ? AnyShapeStyle(DiscoveryStyle.orange)
-                        : row.phase == .done ? AnyShapeStyle(DiscoveryStyle.green) : AnyShapeStyle(OctoColor.textPrimary)
-                    let alpha = index == at && !row.finished ? pulse : 1
-                    VStack(alignment: .leading, spacing: 5) {
-                        GeometryReader { box in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(track)
-                                Capsule().fill(fill.opacity(alpha)).frame(width: box.size.width * target)
+        // At the accessibility sizes a quarter of the width cannot hold a step's name: the strip
+        // goes without them, and the step it is on is named under it, whole.
+        let named = !textSize.isAccessibilitySize
+        VStack(alignment: .leading, spacing: 6) {
+            TimelineView(.animation(paused: !breathes)) { context in
+                let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 0.9
+                let pulse = breathes ? 0.45 + 0.55 * (t <= 1 ? t : 2 - t) : 1
+                HStack(spacing: 4) {
+                    ForEach(DownloadStep.allCases, id: \.self) { step in
+                        let index = step.rawValue
+                        let target: Double = index < at ? 1 : index > at ? 0 : failed ? 1 : row.phase == .downloading ? (row.fraction ?? 0.5) : 0.5
+                        let fill: AnyShapeStyle = failed && index == at ? AnyShapeStyle(DiscoveryStyle.orange)
+                            : row.phase == .done ? AnyShapeStyle(DiscoveryStyle.green) : AnyShapeStyle(OctoColor.textPrimary)
+                        let alpha = index == at && !row.finished ? pulse : 1
+                        VStack(alignment: .leading, spacing: 5) {
+                            GeometryReader { box in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(track)
+                                    Capsule().fill(fill.opacity(alpha)).frame(width: box.size.width * target)
+                                }
+                            }
+                            .frame(height: 4)
+                            .animation(.easeInOut(duration: 0.3), value: target)
+                            if named {
+                                Text(step.label)
+                                    .font(.octoCaption)
+                                    .lineLimit(1)
+                                    .foregroundStyle(failed && index == at ? AnyShapeStyle(OctoColor.cautionWords)
+                                        : index == at && !row.finished ? AnyShapeStyle(OctoColor.textPrimary)
+                                        : index < at || row.phase == .done ? AnyShapeStyle(OctoColor.textSecondary) : AnyShapeStyle(OctoColor.textMuted))
                             }
                         }
-                        .frame(height: 4)
-                        .animation(.easeInOut(duration: 0.3), value: target)
-                        Text(step.label)
-                            .font(.octoCaption)
-                            .lineLimit(1)
-                            .foregroundStyle(failed && index == at ? AnyShapeStyle(OctoColor.cautionWords)
-                                : index == at && !row.finished ? AnyShapeStyle(OctoColor.textPrimary)
-                                : index < at || row.phase == .done ? AnyShapeStyle(OctoColor.textSecondary) : AnyShapeStyle(OctoColor.textMuted))
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
                 }
+            }
+            if !named {
+                Text(at >= DownloadStep.allCases.count ? "Every step done" : DownloadStep(rawValue: at)?.label ?? "")
+                    .font(.octoCaption)
+                    .foregroundStyle(failed ? AnyShapeStyle(OctoColor.cautionWords) : AnyShapeStyle(OctoColor.textPrimary))
             }
         }
         .accessibilityElement(children: .ignore)
@@ -552,6 +576,8 @@ private struct LogLine: View {
                     Text(logTime(line.at))
                         .font(.octoCaption.monospacedDigit())
                         .foregroundStyle(OctoColor.textMuted)
+                        // Always whole: the line's words give way, never the time.
+                        .fixedSize()
                         .padding(.leading, 8)
                         .padding(.top, 3)
                 }
