@@ -32,6 +32,7 @@ import app.winters.octo.desktop.library.askableSongs
 import app.winters.octo.desktop.library.discHeadings
 import app.winters.octo.desktop.library.formatSummary
 import app.winters.octo.desktop.library.libraryShareOf
+import app.winters.octo.desktop.library.shelfAlbumsOf
 import app.winters.octo.desktop.library.librarySongs
 import app.winters.octo.desktop.library.sortAlbums
 import app.winters.octo.desktop.search.FetchPhase
@@ -101,6 +102,9 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
         // Octo a star would fetch the whole album.
         val inLibrary = app.library?.index?.hasAlbum(album.id) ?: true
         val artistName = album.displayArtist ?: album.artist
+        // "More by" as the artist page's shelves show them: outside albums
+        // marked, and left out with "Library songs only" on.
+        val others = remember(view.others, settings.libraryOnly) { shelfAlbumsOf(view.others, settings.libraryOnly) }
         BoxWithConstraints {
             val columns = cardColumns(maxWidth)
             SongTable(
@@ -120,14 +124,14 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
                     )
                 },
                 footer = {
-                    if (view.others.isNotEmpty()) {
+                    if (others.isNotEmpty()) {
                         val page = PageItems(this, HashMap())
                         page.item("more-title") {
-                            GroupTitle("More by $artistName", action = if (view.others.size > columns) "See all" else null) {
+                            GroupTitle("More by $artistName", action = if (others.size > columns) "See all" else null) {
                                 album.artistId?.let { app.navigator.go(Page.Artist(it, album.artist)) }
                             }
                         }
-                        page.cards("more", view.others.take(columns), columns) { AlbumCard(app, it) }
+                        page.cards("more", others.take(columns), columns) { AlbumCard(app, it, outside = it.isExternal) }
                     }
                 },
             ) {

@@ -74,6 +74,19 @@ fun songsAlbumByAlbum(songs: List<Song>, albums: List<Album>): List<Song> {
     }
 }
 
+// The albums an artist page counts and plays: the library's, or, for an
+// artist found online (none of whose albums is the library's), all the
+// server lists. With "Library songs only" on, only the library's.
+fun artistPlayAlbums(albums: List<Album>, libraryOnly: Boolean): List<Album> {
+    val library = albums.filterNot { it.isExternal }
+    return if (libraryOnly) library else library.ifEmpty { albums }
+}
+
+// The albums an artist page puts on its shelves: all the server lists, or
+// with "Library songs only" on, the library's alone.
+fun shelfAlbumsOf(albums: List<Album>, libraryOnly: Boolean): List<Album> =
+    if (libraryOnly) albums.filterNot { it.isExternal } else albums
+
 // The letter drawn in place of an artist's picture: the first letter or
 // digit of their name.
 fun monogramOf(name: String): String =

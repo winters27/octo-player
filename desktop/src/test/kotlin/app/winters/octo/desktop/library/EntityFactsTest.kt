@@ -9,6 +9,7 @@ import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 // What the album, artist, genre and folder pages work out.
@@ -173,5 +174,39 @@ class EntityFactsTest {
         assertEquals(4, gridColumns(700f, 168f))
         assertEquals(1, gridColumns(100f, 168f))
         assertEquals(1, gridColumns(700f, 0f))
+    }
+
+    private val libraryA = Album("a", "A", songCount = 10, duration = 600)
+    private val libraryB = Album("b", "B", songCount = 5, duration = 300)
+    private val found = Album("x", "X", songCount = 12, duration = 720, isExternal = true)
+
+    // A library artist's page counts and plays their library albums, never
+    // the outside ones on its shelves.
+    @Test
+    fun aLibraryArtistCountsAndPlaysTheirLibraryAlbums() {
+        val albums = listOf(libraryA, found, libraryB)
+        assertEquals(listOf("a", "b"), artistPlayAlbums(albums, libraryOnly = false).map { it.id })
+        val facts = app.winters.octo.desktop.pages.artistFacts(albums, libraryOnly = false).map { it.text }
+        assertEquals("2 albums", facts[0])
+        assertTrue(facts[1], facts[1].startsWith("15 songs"))
+    }
+
+    // An artist found online, none of whose albums is the library's, counts
+    // and plays all the server lists; with "Library songs only" on, none.
+    @Test
+    fun anOnlineArtistCountsAllTheServerListsUnlessLibraryOnly() {
+        val online = listOf(found, found.copy(id = "y"), found.copy(id = "z"))
+        assertEquals(3, artistPlayAlbums(online, libraryOnly = false).size)
+        assertEquals("3 albums", app.winters.octo.desktop.pages.artistFacts(online, libraryOnly = false).first().text)
+        assertEquals(emptyList<Album>(), artistPlayAlbums(online, libraryOnly = true))
+    }
+
+    // The shelves show the outside albums, and leave them out with "Library
+    // songs only" on.
+    @Test
+    fun libraryOnlyDropsOutsideAlbumsFromTheShelves() {
+        val all = listOf(libraryA, found, libraryB)
+        assertEquals(listOf("a", "b"), shelfAlbumsOf(all, libraryOnly = true).map { it.id })
+        assertEquals(all, shelfAlbumsOf(all, libraryOnly = false))
     }
 }

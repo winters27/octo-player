@@ -337,4 +337,42 @@ class SongActionsTest {
         app.removeFromQueue(keys)
         assertEquals(listOf("s1"), queueIds())
     }
+
+    // An artist whose albums are `albums` (id to whether the server found it
+    // online), each album holding one song named after it.
+    private fun artistWith(vararg albums: Pair<String, Boolean>) {
+        val listed = albums.joinToString(",") { (id, outside) -> """{"id":"$id","name":"$id","year":2020,"isExternal":$outside}""" }
+        server.answer("getArtist", """"artist":{"id":"ar1","name":"Artist","album":[$listed]}""")
+        server.answerBy("getAlbum") { request ->
+            val id = request.url.queryParameter("id").orEmpty()
+            server.ok(""""album":{"id":"$id","name":"$id","song":[${songJson("song-$id", id, albumId = id)}]}""")
+        }
+    }
+
+    // Play, Shuffle and the menus' artist songs: a library artist's own
+    // albums only, never the outside albums their page shows beside them.
+    @Test
+    fun aLibraryArtistsSongsAreTheirLibraryAlbumsOnly() {
+        artistWith("lib-a" to false, "lib-b" to false, "found" to true)
+        val songs = runBlocking { app().artistSongs("ar1") }
+        assertEquals(setOf("song-lib-a", "song-lib-b"), songs.map { it.id }.toSet())
+    }
+
+    // An artist found online has no library albums: all the server lists.
+    @Test
+    fun anOnlineArtistsSongsAreAllTheServerLists() {
+        artistWith("found-a" to true, "found-b" to true)
+        val songs = runBlocking { app().artistSongs("ar1") }
+        assertEquals(setOf("song-found-a", "song-found-b"), songs.map { it.id }.toSet())
+    }
+
+    // With "Library songs only" on, an artist found online has none.
+    @Test
+    fun libraryOnlyGivesAnOnlineArtistNoSongs() {
+        artistWith("found-a" to true)
+        val app = app()
+        app.settings.update { it.copy(libraryOnly = true) }
+        val songs = runBlocking { app.artistSongs("ar1") }
+        assertEquals(emptyList<Song>(), songs)
+    }
 }

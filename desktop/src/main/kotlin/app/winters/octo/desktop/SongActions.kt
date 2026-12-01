@@ -1,6 +1,7 @@
 package app.winters.octo.desktop
 
 import app.winters.octo.desktop.library.LibraryIndex
+import app.winters.octo.desktop.library.artistPlayAlbums
 import app.winters.octo.desktop.library.libraryOnlySongs
 import app.winters.octo.desktop.library.sortAlbums
 import app.winters.octo.desktop.queue.radioName
@@ -199,10 +200,11 @@ fun AppState.startAlbumRadio(albumId: String) {
 // Songs of whole collections, for the menus on cards and rows.
 
 // An artist's songs album by album, newest album first, as their page
-// lists them.
+// lists them: from the library's albums (or an online artist's), never an
+// outside album of a library artist.
 suspend fun AppState.artistSongs(id: String): List<Song> {
     val client = connection?.client ?: return emptyList()
-    val albums = sortAlbums(client.artist(id).album, SortList.ArtistAlbums.default)
+    val albums = sortAlbums(artistPlayAlbums(client.artist(id).album, settings.state.value.libraryOnly), SortList.ArtistAlbums.default)
     return coroutineScope { albums.map { async { client.album(it.id).song } }.awaitAll().flatten() }
 }
 
