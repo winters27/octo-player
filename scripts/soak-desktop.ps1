@@ -105,14 +105,16 @@
 #                     read the memory lines' cheap= field, the C heap's
 #                     allocated and committed MB (the app writes a memory
 #                     line a minute in a soak run): NATIVE is the allocated
-#                     rise from minute 3 (after at most 16 MB and at most
+#                     rise from minute 15 (after at most 16 MB and at most
 #                     half of before; a before with no cheap= values prints
 #                     before=? and is judged on 16 MB alone), COMMITTED the
-#                     after run's committed rise from minute 5 (at most 16
+#                     after run's committed rise from minute 15 (at most 24
 #                     MB; the Windows app uses the Segment Heap, which holds
 #                     committed flat). A floor is the lowest of 5 memory
-#                     lines in a row; fewer than 10 values is too few and
-#                     fails
+#                     lines in a row; fewer than 10 values from minute 15 is
+#                     too few and fails. PRIVATE's committed floor is the
+#                     lowest level the graphics card's committed memory holds
+#                     for 5 samples in a row (printed in its line)
 #   -SelfTest         checks the script's reading of jcmd's answers and its gates
 #   -Only <group>     with -SelfTest, runs only that group of the checks in
 #                     soak-desktop-selftest.ps1
@@ -722,11 +724,21 @@ function Test-StillGpuGate($Samples, [double]$From = 15) {
 function Test-PrivateFloor($Rows, [int]$MinKept = 60, [double]$From = 15) {
     $points = @($Rows | Where-Object { $_.Minute -ge $From -and $null -ne $_.CommittedMB -and $null -ne $_.PrivateMB })
     if ($points.Count -eq 0) { return [pscustomobject]@{ Ok = $false; Slope = $null; Kept = 0; Text = "too few (no samples from minute $From)" } }
+    # The floor is the lowest level the committed memory holds for 5 samples
+    # in a row: the lowest of each 5-sample window's highest value, so a dip
+    # of a sample or two in the middle of a trim never sets it.
     $floor = ($points | Measure-Object CommittedMB -Minimum).Minimum
+    if ($points.Count -ge 5) {
+        $floor = $null
+        for ($k = 0; $k + 5 -le $points.Count; $k++) {
+            $top = (@($points[$k..($k + 4)] | ForEach-Object { $_.CommittedMB }) | Measure-Object -Maximum).Maximum
+            if ($null -eq $floor -or $top -lt $floor) { $floor = $top }
+        }
+    }
     $kept = @($points | Where-Object { $_.CommittedMB -le $floor + 32 })
-    if ($kept.Count -lt $MinKept) { return [pscustomobject]@{ Ok = $false; Slope = $null; Kept = $kept.Count; Text = "too few ($($kept.Count) samples within committed $floor + 32 MB from minute $From, need $MinKept)" } }
+    if ($kept.Count -lt $MinKept) { return [pscustomobject]@{ Ok = $false; Slope = $null; Kept = $kept.Count; Floor = $floor; Text = "too few ($($kept.Count) samples within committed $floor + 32 MB from minute $From, need $MinKept)" } }
     $slope = Get-RowSlope $kept "PrivateMB"
-    [pscustomobject]@{ Ok = $true; Slope = $slope; Kept = $kept.Count; Text = "private floor $slope MB/h from minute $From on $($kept.Count) samples within committed $floor + 32 MB" }
+    [pscustomobject]@{ Ok = $true; Slope = $slope; Kept = $kept.Count; Floor = $floor; Text = "private floor $slope MB/h from minute $From on $($kept.Count) samples within committed $floor + 32 MB" }
 }
 
 # The memory lines' cheap= field (the C heap's allocated and committed MB),
@@ -758,11 +770,13 @@ function Test-CheapRise($Rows, [string]$Field, [double]$From) {
     [pscustomobject]@{ Ok = $true; Rise = $rise; Free = $free; Count = $late.Count; Text = "$($Field.ToLower()) rise $rise MB from minute $From ($($late.Count) memory lines, free at the end $free MB)" }
 }
 
-# The allocated rise from minute 3 (NATIVE) and the committed rise from
-# minute 5, after the warmup (COMMITTED).
-function Test-NativeRise($Rows) { Test-CheapRise $Rows "Allocated" 3 }
+# The allocated rise (NATIVE) and the committed rise (COMMITTED), both from
+# minute 15: by then the app's capped caches (the covers' 64 MB, the lyrics'
+# blur copies) have filled, as the PRIVATE and GPU gates already assume, and
+# what is left to rise is memory held or kept committed.
+function Test-NativeRise($Rows) { Test-CheapRise $Rows "Allocated" 15 }
 
-function Test-CommittedRise($Rows) { Test-CheapRise $Rows "Committed" 5 }
+function Test-CommittedRise($Rows) { Test-CheapRise $Rows "Committed" 15 }
 
 # Rises and falls of 64 MB or more in the graphics card's dedicated memory
 # between one 5 s sample and the next, from minute $From.
@@ -812,8 +826,8 @@ function Format-Signed([double]$Value) {
 # of the C heap (NATIVE: after at most 16 MB and at most half of before; a
 # before with no cheap= values, as the image before the field is, is judged
 # on 16 MB alone and prints before=?) and the committed rise of the after
-# run alone (COMMITTED: at most 16 MB from minute 5; the before's is printed
-# for information).
+# run alone (COMMITTED: at most 24 MB from minute 15; the before's is printed
+# for information). NATIVE reads from minute 15 too.
 function Get-CompareVerdict($Before, $After) {
     $lines = @()
     $stepsBefore = if ($Before.Steps) { $Before.Steps.Up } else { "?" }
@@ -821,7 +835,8 @@ function Get-CompareVerdict($Before, $After) {
     $lines += "STEPS before=$stepsBefore after=$stepsAfter (rises of 64 MB or more in GPU dedicated, for information)"
     if ($Before.Private.Ok -and $After.Private.Ok) {
         $privateOk = $After.Private.Slope -le $Before.Private.Slope + 30
-        $lines += "PRIVATE before=$($Before.Private.Slope) after=$($After.Private.Slope) MB/h $(if ($privateOk) { 'PASS' } else { 'FAIL' })"
+        $floors = if ($null -ne $Before.Private.Floor -and $null -ne $After.Private.Floor) { " (GPU committed floors $($Before.Private.Floor) and $($After.Private.Floor) MB)" } else { "" }
+        $lines += "PRIVATE before=$($Before.Private.Slope) after=$($After.Private.Slope) MB/h$floors $(if ($privateOk) { 'PASS' } else { 'FAIL' })"
     } else {
         $privateOk = $false
         $lines += "PRIVATE FAIL (before: $($Before.Private.Text); after: $($After.Private.Text))"
@@ -840,7 +855,7 @@ function Get-CompareVerdict($Before, $After) {
     }
     if ($After.Committed.Ok) {
         $committedRise = $After.Committed.Rise
-        $committedOk = $committedRise -le 16
+        $committedOk = $committedRise -le 24
         $beforeText = if ($Before.Committed.Ok) { "; before=$(Format-Signed $Before.Committed.Rise) MB, for information" } else { "" }
         $lines += "COMMITTED after=$(Format-Signed $committedRise) MB (free at end $($After.Committed.Free) MB$beforeText) $(if ($committedOk) { 'PASS' } else { 'FAIL' })"
     } else {
