@@ -35,6 +35,9 @@ final class ServerDownloads {
     @ObservationIgnored private let session: Session
     @ObservationIgnored private let router: Router
     @ObservationIgnored private var signedInAs: String?
+    /// Told the row once Remove took it off the list, so the app lets
+    /// go of its own ask for the song.
+    @ObservationIgnored var onRemoved: (@MainActor (DownloadRow) -> Void)?
 
     init(session: Session, router: Router) {
         self.session = session
@@ -43,13 +46,17 @@ final class ServerDownloads {
         let keepsAnyway: @Sendable () async -> Bool = {
             await MainActor.run { session.profile?.lists(octoAcquisitions, version: octoKeepAnywayVersion) ?? false }
         }
+        let removes: @Sendable () async -> Bool = {
+            await MainActor.run { session.profile?.lists(octoAcquisitions, version: octoRemoveVersion) ?? false }
+        }
         watch = DownloadsWatch(source: ClientDownloads(client: client, upgradesListed: {
             await MainActor.run { session.profile?.lists(octoLibraryActions, version: 2) ?? false }
-        }, keepsAnyway: keepsAnyway))
+        }, keepsAnyway: keepsAnyway, removes: removes))
         logWatch = DownloadLogWatch(load: { key in
             guard let client = await client() else { throw OctoError.notFound("Not signed in") }
             let keeps = await keepsAnyway()
-            return try await client.acquisition(key: key, keepsAnyway: keeps)
+            let removable = await removes()
+            return try await client.acquisition(key: key, keepsAnyway: keeps, removes: removable)
         })
         findWatch = FindSongsWatch(source: ClientFind(client: client))
         watch.upgradesRead = { [weak self] upgrades in
@@ -199,6 +206,19 @@ final class ServerDownloads {
         Task { await watch.keepAnyway(key) { await self.logWatch.readAgain(key) } }
     }
 
+    /// Takes a download off the person's list on the server, from its row, its swipe or its open
+    /// log (which goes back to the list at once). Once the server took it, or said it is gone
+    /// already, `onRemoved` hears the row.
+    func remove(_ row: DownloadRow) {
+        var open: String?
+        if case .log(let key) = view { open = key }
+        if removeLeavesLog(open: open, row: row) { showList() }
+        Task {
+            guard await watch.remove(row.key) else { return }
+            onRemoved?(row)
+        }
+    }
+
     private func picked(_ search: String, _ result: PickResult) {
         guard result.queued else { return }
         watch.wake()
@@ -244,11 +264,14 @@ private struct ClientDownloads: DownloadsSource {
     let upgradesListed: @Sendable () async -> Bool
     /// Whether the server lists octoAcquisitions at `octoKeepAnywayVersion`.
     let keepsAnyway: @Sendable () async -> Bool
+    /// Whether the server lists octoAcquisitions at `octoRemoveVersion`.
+    let removes: @Sendable () async -> Bool
 
     func acquisitions() async throws -> [Acquisition] {
         guard let client = await client() else { return [] }
         let keeps = await keepsAnyway()
-        return try await client.acquisitions(keepsAnyway: keeps)
+        let removable = await removes()
+        return try await client.acquisitions(keepsAnyway: keeps, removes: removable)
     }
 
     func upgrades() async throws -> [Upgrade] {
@@ -261,6 +284,12 @@ private struct ClientDownloads: DownloadsSource {
     func keepAnyway(_ key: String) async throws {
         guard let client = await client() else { throw OctoError.notFound("Not signed in") }
         try await client.keepAcquisitionAnyway(key: key)
+    }
+
+    // Not notFound when nobody is signed in: that would read as "gone already".
+    func remove(_ key: String) async throws {
+        guard let client = await client() else { throw OctoError.server(code: 0, message: "Not signed in") }
+        try await client.removeAcquisition(key: key)
     }
 }
 

@@ -41,7 +41,13 @@ public protocol DownloadsSource: Sendable {
     func clear(_ key: String?) async throws
     /// Keeps the held download with this key anyway, or throws with the server's reason.
     func keepAnyway(_ key: String) async throws
+    /// Takes the download with this key off the person's list, or throws with the server's reason
+    /// (`OctoError.notFound` when it is gone already).
+    func remove(_ key: String) async throws
 }
+
+/// A Remove whose answer has not come back: no list can end its hiding.
+private let removePending = Int.max
 
 /// A row's Keep anyway once tapped: `sending` until the server answered and the list was asked for
 /// again, then the server's words if it said no.
@@ -71,6 +77,9 @@ public final class DownloadsWatch {
     /// Each tapped Keep anyway by its row's log key, while it is sent and after the server said no.
     /// A refusal stays until the row is tapped again or no longer offers Keep anyway.
     public private(set) var keeping: [String: Keeping] = [:]
+    /// The server's words for each row whose Remove it refused, by the row's key, until the row is
+    /// removed or no longer offers Remove.
+    public private(set) var removeErrors: [String: String] = [:]
 
     /// Whether the sheet is open: it is then asked for every two seconds.
     public var open = false {
@@ -95,6 +104,10 @@ public final class DownloadsWatch {
     /// never lands after a newer one.
     @ObservationIgnored private var looksBegun = 0
     @ObservationIgnored private var looksShown = 0
+    /// Rows asked to be removed, hidden at once, by key: while the call is out `removePending`, then
+    /// the number of the newest look begun when the server answered. A list from a later look ends
+    /// the hiding.
+    @ObservationIgnored private var removing: [String: Int] = [:]
 
     public init(source: DownloadsSource, clock: @escaping @Sendable () -> Int64 = { msSince1970() }, sleep: @escaping Sleeper = realSleep) {
         self.source = source
@@ -126,11 +139,13 @@ public final class DownloadsWatch {
         lastAcquisitions = []
         lastUpgrades = []
         hidden.removeAll()
+        removing.removeAll()
         loaded = false
         listedSince = nil
         rows = []
         upgrades = []
         keeping = [:]
+        removeErrors = [:]
         looksShown = looksBegun
     }
 
@@ -154,6 +169,9 @@ public final class DownloadsWatch {
             let fresh = try? await source.upgrades()
             guard look > looksShown else { return }
             looksShown = look
+            // A list asked for after a Remove was answered says whether the row is still there; an
+            // older one may still name it.
+            removing = removing.filter { $0.value >= look }
             lastAcquisitions = acquisitions
             if let fresh { lastUpgrades = fresh }
             loaded = true
@@ -167,10 +185,19 @@ public final class DownloadsWatch {
     }
 
     private func show() {
-        let next = drawerRows(lastAcquisitions, lastUpgrades, now: clock(), hidden: hidden)
+        let next = drawerRows(lastAcquisitions, lastUpgrades, now: clock(), hidden: hidden.union(removing.keys))
         if next != rows { rows = next }
         let kept = keeping.filter { $0.value.sending || stillOffered($0.key) }
         if kept != keeping { keeping = kept }
+        let errors = removeErrors.filter { stillRemovable($0.key) }
+        if errors != removeErrors { removeErrors = errors }
+    }
+
+    /// Whether a refusal for `key` still has a row to sit under: the row offers Remove, or the list
+    /// does not show it.
+    private func stillRemovable(_ key: String) -> Bool {
+        guard let row = rows.first(where: { $0.key == key }) else { return true }
+        return row.removable
     }
 
     /// Whether a refusal for `key` still has a button to sit under: its row offers Keep anyway, or
@@ -204,7 +231,38 @@ public final class DownloadsWatch {
     /// The key of the newest download of a song by the id it was asked for with, so a song's own
     /// button can open its log.
     public func keyFor(_ id: String) -> String? {
-        lastAcquisitions.filter { $0.id == id || $0.libraryId == id }.max { ($0.startedAt ?? "") < ($1.startedAt ?? "") }?.key
+        lastAcquisitions
+            .filter { ($0.id == id || $0.libraryId == id) && !($0.key.map { removing[$0] != nil } ?? false) }
+            .max { ($0.startedAt ?? "") < ($1.startedAt ?? "") }?.key
+    }
+
+    /// Takes the download with this key off the list. The row is hidden at once; once the server
+    /// answered it stays hidden until a list asked for after the answer comes back (an older one
+    /// may still name it), and then shows only if that list does. Nothing to remove (code 70) means
+    /// it is gone already: no words. Any other refusal brings the row back with the server's words
+    /// in `removeErrors`. The list is asked again either way. Answers whether the download is
+    /// gone; a Remove of a row already out sends nothing and answers false.
+    @discardableResult
+    public func remove(_ key: String) async -> Bool {
+        guard removing[key] == nil else { return false }
+        removing[key] = removePending
+        if removeErrors[key] != nil { removeErrors[key] = nil }
+        show()
+        var refusal: String?
+        do {
+            try await source.remove(key)
+        } catch {
+            if !removeGone(error) { refusal = removeError(error) }
+        }
+        if let refusal {
+            removing[key] = nil
+            removeErrors[key] = refusal
+        } else {
+            removing[key] = looksBegun
+        }
+        show()
+        await poll()
+        return refusal == nil
     }
 
     /// Takes finished rows off the list, or the one with this key. The server forgets its

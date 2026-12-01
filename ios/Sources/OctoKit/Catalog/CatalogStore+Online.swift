@@ -48,6 +48,18 @@ extension CatalogStore {
         changed(.finds)
     }
 
+    /// Takes back the ask for a download the server removed: the find with this id on the server,
+    /// or the finds of an album named in `albumIds` (`removedAlbumIds`), of one server that have not
+    /// reached the library are no longer asked for, so their add comes back.
+    public func forgetAsked(sourceId: String, serverId: String, albumIds: [String]) throws {
+        let albums = albumIds.isEmpty ? "" : " OR albumId IN (\(marks(albumIds.count)))"
+        try db.run("""
+            UPDATE online_song SET requestedAt = 0
+            WHERE sourceId = ? AND requestedAt > 0 AND adoptedId = '' AND (id = ?\(albums))
+            """, ([sourceId, findId(serverId)] as [any SQLBindable]) + (albumIds as [any SQLBindable]))
+        if db.changes > 0 { changed(.finds) }
+    }
+
     /// Links a find to the library song it became.
     public func adopt(_ id: String, trackId: String) throws {
         try db.run("UPDATE online_song SET adoptedId = ? WHERE id = ?", [trackId, id])

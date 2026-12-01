@@ -186,6 +186,15 @@ final class Downloads {
         return true
     }
 
+    /// A download taken off the server's list with Remove: the find it was asked for with (or the
+    /// not yet arrived songs of the album, `removedAlbumIds`) is no longer asked for, so its add
+    /// comes back.
+    func forgetAsked(_ row: DownloadRow) async {
+        guard let source = sourceInUse, let serverId = row.askedId else { return }
+        try? await library.store.forgetAsked(sourceId: source, serverId: serverId, albumIds: removedAlbumIds(row))
+        await reload()
+    }
+
     /// A pull on a page: asks the server how its downloads are going now.
     func refreshProgress() async {
         if following {

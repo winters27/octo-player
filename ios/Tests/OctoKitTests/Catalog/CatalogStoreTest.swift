@@ -143,6 +143,34 @@ import Testing
         #expect(try await store.find(findId("waiting"))?.requestedAt == 5)
     }
 
+    @Test func aTakenBackAskForgetsTheSongsNotYetInTheLibrary() async throws {
+        let store = try store()
+        func find(_ id: String, album: String? = nil, adopted: String = "", source: String? = nil) -> OnlineSong {
+            OnlineSong(id: findId(id), sourceId: source ?? server, nativeId: id, title: "Found", artist: "Someone", album: "Album",
+                       albumId: album, durationMs: 90_000, seenAt: 1, requestedAt: 5, adoptedId: adopted)
+        }
+        try await store.insertFinds([
+            find("a"), find("b", album: "ext-deezer-album-1"), find("c", album: "ext-deezer-album-1"),
+            find("d", album: "ext-deezer-album-1", adopted: "t1"), find("e", album: "ext-deezer-album-2"),
+            find("f", album: "ext-deezer-album-1", source: "server:other"),
+        ])
+
+        // A song's own ask: no album ids.
+        try await store.forgetAsked(sourceId: server, serverId: "a", albumIds: [])
+        #expect(try await store.find(findId("a"))?.requestedAt == 0)
+        #expect(try await store.find(findId("b"))?.requestedAt == 5)
+
+        // An album's, as the server's row names it ("deezer:1"): the songs not yet in the library,
+        // of this server only, kept under the outside id.
+        let row = Acquisition(id: "1", state: "searching", key: "deezer:1", kind: "album", removable: true)
+        try await store.forgetAsked(sourceId: server, serverId: "1", albumIds: removedAlbumIds(rowOf(row)))
+        #expect(try await store.find(findId("b"))?.requestedAt == 0)
+        #expect(try await store.find(findId("c"))?.requestedAt == 0)
+        #expect(try await store.find(findId("d"))?.requestedAt == 5)
+        #expect(try await store.find(findId("e"))?.requestedAt == 5)
+        #expect(try await store.find(findId("f"))?.requestedAt == 5)
+    }
+
     @Test func oldFindsGoUnlessTheSavedQueueHoldsThem() async throws {
         let store = try store()
         let old = [findId("q"), findId("gone")].map {

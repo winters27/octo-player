@@ -3,7 +3,8 @@ import Foundation
 /// The OpenSubsonic extension an Octo server lists when it can say how the downloads it was
 /// asked for are going. Version 2 adds each download's log, clearing finished ones, and Find
 /// songs. Version 3 lets a picked copy that is not better than the library's ask first and
-/// replace it anyway. Version 4 marks the held downloads a person may keep anyway.
+/// replace it anyway. Version 4 marks the held downloads a person may keep anyway. Version 6 marks
+/// the downloads a person may remove.
 public let octoAcquisitions = "octoAcquisitions"
 
 /// The version of octoAcquisitions whose pickFoundSong takes `anyway` and may answer with the
@@ -13,6 +14,9 @@ public let octoReplaceAnywayVersion = 3
 /// The version of octoAcquisitions whose rows carry `keepAnyway` and `heldTracks`, and which takes
 /// keepAcquisitionAnyway.
 public let octoKeepAnywayVersion = 4
+
+/// The version of octoAcquisitions whose rows carry `removable`, and which takes removeAcquisition.
+public let octoRemoveVersion = 6
 
 /// Where one download on the server has got to.
 public enum AcquisitionStage: String, Sendable {
@@ -65,17 +69,20 @@ public struct Acquisition: Decodable, Sendable, Equatable {
     /// From version 4 on, on an album's row: how many of its tracks are held. Read only as
     /// `listed(by:)` leaves it.
     public var heldTracks: Int?
+    /// From version 6 on: the person may remove this download with removeAcquisition and `key`. The
+    /// server sends it only when true. Read only as `listed(by:)` leaves it.
+    public var removable = false
 
     enum CodingKeys: String, CodingKey {
         case id, artist, title, album, state, progress, bytesDone, bytesTotal, source, startedAt, updatedAt, error
-        case libraryId, ahead, note, key, kind, quality, coverArt, peer, logLines, event, keepAnyway, heldTracks
+        case libraryId, ahead, note, key, kind, quality, coverArt, peer, logLines, event, keepAnyway, heldTracks, removable
     }
 
     public init(id: String = "", artist: String = "", title: String = "", album: String? = nil, state: String = "",
                 progress: Double? = nil, bytesDone: Int? = nil, bytesTotal: Int? = nil, source: String? = nil,
                 startedAt: String? = nil, updatedAt: String? = nil, error: String? = nil, libraryId: String? = nil,
                 ahead: Int? = nil, note: String? = nil, key: String? = nil, kind: String? = nil, quality: String? = nil,
-                coverArt: String? = nil, keepAnyway: Bool = false, heldTracks: Int? = nil) {
+                coverArt: String? = nil, keepAnyway: Bool = false, heldTracks: Int? = nil, removable: Bool = false) {
         self.id = id
         self.artist = artist
         self.title = title
@@ -97,6 +104,7 @@ public struct Acquisition: Decodable, Sendable, Equatable {
         self.coverArt = coverArt
         self.keepAnyway = keepAnyway
         self.heldTracks = heldTracks
+        self.removable = removable
     }
 
     public init(from decoder: Decoder) throws {
@@ -125,17 +133,21 @@ public struct Acquisition: Decodable, Sendable, Equatable {
         event = (try? c.decodeIfPresent([AcquisitionEvent].self, forKey: .event)) ?? []
         keepAnyway = c.bool(.keepAnyway) ?? false
         heldTracks = c.int(.heldTracks)
+        removable = c.bool(.removable) ?? false
     }
 
     public var stage: AcquisitionStage { .of(state) }
 
     /// The row as a server means it: `keepAnyway` and `heldTracks` only from one that lists
-    /// octoAcquisitions at `octoKeepAnywayVersion` (`keepsAnyway`).
-    public func listed(by keepsAnyway: Bool) -> Acquisition {
-        guard !keepsAnyway && (keepAnyway || heldTracks != nil) else { return self }
+    /// octoAcquisitions at `octoKeepAnywayVersion` (`keepsAnyway`), `removable` only from one that
+    /// lists it at `octoRemoveVersion` (`removes`).
+    public func listed(by keepsAnyway: Bool, removes: Bool = false) -> Acquisition {
         var older = self
-        older.keepAnyway = false
-        older.heldTracks = nil
+        if !keepsAnyway {
+            older.keepAnyway = false
+            older.heldTracks = nil
+        }
+        if !removes { older.removable = false }
         return older
     }
 
@@ -158,10 +170,11 @@ struct AcquisitionsBody: Decodable {
 extension SubsonicClient {
     /// Every download the server is doing for this person, or did lately. `keepsAnyway` is whether
     /// the server lists `octoKeepAnywayVersion`; only then are a row's `keepAnyway` and
-    /// `heldTracks` read.
-    public func acquisitions(keepsAnyway: Bool = false) async throws -> [Acquisition] {
+    /// `heldTracks` read. `removes` is whether it lists `octoRemoveVersion`; only then is a row's
+    /// `removable` read.
+    public func acquisitions(keepsAnyway: Bool = false, removes: Bool = false) async throws -> [Acquisition] {
         let body: AcquisitionsBody = try await get("getAcquisitions", key: "acquisitions")
-        return body.acquisition.map { $0.listed(by: keepsAnyway) }
+        return body.acquisition.map { $0.listed(by: keepsAnyway, removes: removes) }
     }
 
     /// Keeps a held download anyway, by the key the list gives it: the version the signed-in user
@@ -170,5 +183,14 @@ extension SubsonicClient {
     /// `octoKeepAnywayVersion`.
     public func keepAcquisitionAnyway(key: String) async throws {
         try await call("keepAcquisitionAnyway", [("key", key)])
+    }
+
+    /// Takes a download off the signed-in user's list, by the key the list gives it: the songs Octo
+    /// stops getting for them, or an album's tracks still waiting. Throws with the server's words
+    /// when it says no: code 50 when the person has no username, code 70 (`OctoError.notFound`)
+    /// when there is nothing to remove, which is gone already. Only for servers that list
+    /// octoAcquisitions at `octoRemoveVersion`.
+    public func removeAcquisition(key: String) async throws {
+        try await call("removeAcquisition", [("key", key)])
     }
 }

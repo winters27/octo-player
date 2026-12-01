@@ -27,6 +27,98 @@ private func held(_ key: String, keepAnyway: Bool = true) -> Acquisition {
     return row
 }
 
+/// A held download the server flags removable, or says nothing of it.
+private func removable(_ key: String, removable: Bool = true) -> Acquisition {
+    var row = download(key, "searching", note: "Waiting for YouTube")
+    row.removable = removable
+    return row
+}
+
+/// How Octo's removable downloads read, and the call that removes one, against a server for tests.
+@Suite struct RemoveCallTests {
+    /// A held song flagged removable, one that says nothing, a download on its way flagged false,
+    /// and an album row holding a track.
+    private let rows = #""acquisitions":{"acquisition":[{"id":"dz-1","title":"Help!","state":"searching","key":"deezer:1","kind":"download","keepAnyway":true,"removable":true},{"id":"dz-2","title":"Help!","state":"searching","key":"deezer:2","kind":"download"},{"id":"dz-3","title":"Yesterday","state":"downloading","key":"deezer:3","kind":"download","removable":false},{"id":"dz-4","title":"Rubber Soul","state":"searching","key":"deezer:4","kind":"album","heldTracks":1,"removable":true}]}"#
+
+    @Test func removableIsReadFromAServerListingVersion6() async throws {
+        let server = FakeServer()
+        server.ok(rows)
+        let list = try await server.client().acquisitions(keepsAnyway: true, removes: true)
+        #expect(list.map(\.removable) == [true, false, false, true])
+        #expect(list[0].keepAnyway)
+        #expect(list[3].heldTracks == 1)
+    }
+
+    @Test func removableIsNeverReadBelowVersion6EvenWhenSent() async throws {
+        let server = FakeServer()
+        server.ok(rows)
+        server.ok(rows)
+        server.ok(rows)
+        let client = server.client()
+        let keepOnly = try await client.acquisitions(keepsAnyway: true)
+        #expect(keepOnly.count == 4)
+        #expect(keepOnly.allSatisfy { !$0.removable })
+        // A version 4 server's keep anyway is read all the same.
+        #expect(keepOnly[0].keepAnyway)
+        let plain = try await client.acquisitions()
+        #expect(plain.allSatisfy { !$0.removable })
+        // Version 6 without 4 reads nothing of keep anyway.
+        let removeOnly = try await client.acquisitions(keepsAnyway: false, removes: true)
+        #expect(removeOnly.allSatisfy { !$0.keepAnyway && $0.heldTracks == nil })
+    }
+
+    @Test func oneDownloadReadsRemovableTheSameWay() async throws {
+        let server = FakeServer()
+        let one = #""acquisition":{"id":"dz-4","title":"Rubber Soul","state":"searching","key":"deezer:4","kind":"album","heldTracks":2,"removable":true}"#
+        server.ok(one)
+        server.ok(one)
+        let client = server.client()
+        #expect(try await client.acquisition(key: "deezer:4", keepsAnyway: true, removes: true).removable)
+        #expect(try await client.acquisition(key: "deezer:4", keepsAnyway: true).removable == false)
+    }
+
+    @Test func removeAcquisitionSendsTheRowsKey() async throws {
+        let server = FakeServer()
+        server.ok()
+        try await server.client().removeAcquisition(key: "Track:deezer:1")
+        let request = try #require(server.requests.last)
+        #expect(request.path == "/rest/removeAcquisition")
+        #expect(request.query["key"] == "Track:deezer:1")
+        #expect(request.query["f"] == "json")
+        #expect(request.query["u"] == "winters")
+        // The app removes its own, and never names a user.
+        #expect(request.query["user"] == nil)
+    }
+
+    @Test func removesRefusalsCarryTheServersWords() async {
+        let server = FakeServer()
+        let client = server.client()
+        server.error(70, "Nothing to remove")
+        server.error(50, "Sign in with a username to remove a download")
+        var said: [String] = []
+        var gone: [Bool] = []
+        for _ in 0..<2 {
+            do {
+                try await client.removeAcquisition(key: "deezer:1")
+                Issue.record("a refusal must not look like ok")
+            } catch {
+                said.append(removeError(error))
+                gone.append(removeGone(error))
+            }
+        }
+        #expect(said == ["Nothing to remove", "Sign in with a username to remove a download"])
+        #expect(gone == [true, false])
+        server.close()
+        do {
+            try await client.removeAcquisition(key: "deezer:1")
+            Issue.record("a server out of reach must not look like ok")
+        } catch {
+            #expect(removeError(error) == removeUnreachable)
+            #expect(!removeGone(error))
+        }
+    }
+}
+
 /// How Octo's held downloads read, and the call that keeps one anyway, against a server for tests.
 @Suite struct KeepAnywayCallTests {
     /// A held song the server offers to keep anyway, a held album that says nothing of it, a song
@@ -107,6 +199,50 @@ private func held(_ key: String, keepAnyway: Bool = true) -> Acquisition {
 }
 
 @Suite struct DownloadRowsTests {
+    @Test func onlyARowTheServerFlagsOffersRemove() {
+        let offered = rowOf(removable("s:a"))
+        #expect(offered.removable)
+        #expect(removeLabel(offered) == removeText)
+
+        #expect(removeLabel(rowOf(removable("s:a", removable: false))) == nil)
+        #expect(removeLabel(rowOf(download("s:a", "downloading"))) == nil)
+        var keyless = removable("s:a")
+        keyless.key = nil
+        #expect(removeLabel(rowOf(keyless)) == nil)
+        #expect(removeLabel(rowOf(upgrade("nd-1", "queued"))) == nil)
+    }
+
+    @Test func removeAsksInTheWordsOfTheRowsKind() {
+        var song = removable("s:a")
+        song.title = "Help!"
+        #expect(removeWords(rowOf(song)) == RemoveWords(title: "Remove this download?", body: "Octo stops getting Help! for you."))
+
+        var album = removable("s:b")
+        album.kind = "album"
+        album.title = "Rubber Soul"
+        album.album = "Rubber Soul"
+        #expect(removeWords(rowOf(album)) == RemoveWords(title: "Remove this download?", body: "Octo stops getting Rubber Soul for you."))
+        album.heldTracks = 1
+        #expect(removeWords(rowOf(album)) == RemoveWords(
+            title: "Remove the tracks still waiting?",
+            body: "The track of Rubber Soul that waits is deleted; songs already in your library stay."))
+        album.heldTracks = 3
+        #expect(removeWords(rowOf(album)) == RemoveWords(
+            title: "Remove the tracks still waiting?",
+            body: "The 3 tracks of Rubber Soul that wait are deleted; songs already in your library stay."))
+        // The album's name is its title when no album is named.
+        album.album = nil
+        album.heldTracks = nil
+        #expect(removeWords(rowOf(album)).body == "Octo stops getting Rubber Soul for you.")
+    }
+
+    @Test func removeLeavesOnlyTheLogOfTheRowRemoved() {
+        let row = rowOf(removable("s:a"))
+        #expect(removeLeavesLog(open: "s:a", row: row))
+        #expect(!removeLeavesLog(open: "s:b", row: row))
+        #expect(!removeLeavesLog(open: nil, row: row))
+    }
+
     @Test func onlyARowTheServerMarksOffersKeepAnyway() {
         let offered = rowOf(held("s:a"))
         #expect(offered.keepAnyway)
@@ -587,6 +723,8 @@ private final class FakeDownloads: DownloadsSource, @unchecked Sendable {
     private var _slowNext: Gate?
     private var _kept: [String] = []
     private var _keepAnswer: @Sendable (String) async throws -> Void = { _ in }
+    private var _removed: [String] = []
+    private var _removeAnswer: @Sendable (String) async throws -> Void = { _ in }
 
     var list: [Acquisition] {
         get { lock.withLock { _list } }
@@ -608,6 +746,20 @@ private final class FakeDownloads: DownloadsSource, @unchecked Sendable {
     var keepAnswer: @Sendable (String) async throws -> Void {
         get { lock.withLock { _keepAnswer } }
         set { lock.withLock { _keepAnswer = newValue } }
+    }
+    /// Each Remove sent, and what the server does with one.
+    var removed: [String] { lock.withLock { _removed } }
+    var removeAnswer: @Sendable (String) async throws -> Void {
+        get { lock.withLock { _removeAnswer } }
+        set { lock.withLock { _removeAnswer = newValue } }
+    }
+
+    /// The server removes it: the list then no longer has the row.
+    func removesOnTheServer() {
+        removeAnswer = { [weak self] key in
+            guard let self else { return }
+            self.list = self.list.filter { $0.key != key }
+        }
     }
 
     /// The server keeps it: the list then shows the row in the library.
@@ -649,6 +801,14 @@ private final class FakeDownloads: DownloadsSource, @unchecked Sendable {
         let answer = lock.withLock {
             _kept.append(key)
             return _keepAnswer
+        }
+        try await answer(key)
+    }
+
+    func remove(_ key: String) async throws {
+        let answer = lock.withLock {
+            _removed.append(key)
+            return _removeAnswer
         }
         try await answer(key)
     }
@@ -909,6 +1069,203 @@ private let instant: Sleeper = { _ in await Task.yield() }
         await gate.open()
         await slow.value
         #expect(watch.rows.first?.phase == .done)
+    }
+
+    @Test func removeHidesTheRowAtOnceSendsTheKeyAndAsksForTheListAgain() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a"), download("s:b", "downloading")]
+        let gate = Gate()
+        source.removeAnswer = { [weak source] key in
+            await gate.wait()
+            source?.list = source?.list.filter { $0.key != key } ?? []
+        }
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        #expect(Set(watch.rows.map(\.key)) == ["s:a", "s:b"])
+
+        let removal = Task { await watch.remove("s:a") }
+        while source.removed.isEmpty { await Task.yield() }
+        // Hidden before the server answered.
+        #expect(watch.rows.map(\.key) == ["s:b"])
+        await gate.open()
+        await removal.value
+        // Asked again once it answered.
+        #expect(source.calls == 2)
+        #expect(watch.rows.map(\.key) == ["s:b"])
+        #expect(watch.removeErrors.isEmpty)
+    }
+
+    @Test func aListAskedBeforeTheAnswerNeverBringsTheRowBack() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a"), download("s:b", "downloading")]
+        source.removesOnTheServer()
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        // A look begun now, with the list as it is, is answered only later; the look the Remove
+        // asks for after its answer is held too.
+        let older = Gate()
+        let newer = Gate()
+        source.slowNext = older
+        let olderLook = Task { await watch.poll() }
+        while source.calls < 2 { await Task.yield() }
+        source.slowNext = newer
+        let removal = Task { await watch.remove("s:a") }
+        while source.calls < 3 { await Task.yield() }
+
+        await older.open()
+        await olderLook.value
+        // The older list still names it, and it stays hidden.
+        #expect(watch.rows.map(\.key) == ["s:b"])
+        await newer.open()
+        await removal.value
+        #expect(watch.rows.map(\.key) == ["s:b"])
+    }
+
+    @Test func aRowTheServerStillListsAfterTheAnswerShowsAgain() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a")]
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        // Says ok and changes nothing.
+        let gone = await watch.remove("s:a")
+        #expect(gone)
+        #expect(watch.rows.map(\.key) == ["s:a"])
+    }
+
+    @Test func nothingToRemoveMeansAlreadyGoneNoWords() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a"), download("s:b", "downloading")]
+        source.removeAnswer = { [weak source] key in
+            source?.list = source?.list.filter { $0.key != key } ?? []
+            throw OctoError.notFound("Nothing to remove")
+        }
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        let gone = await watch.remove("s:a")
+        #expect(gone)
+        #expect(watch.rows.map(\.key) == ["s:b"])
+        #expect(watch.removeErrors.isEmpty)
+        #expect(source.calls == 2)
+    }
+
+    @Test func anotherRefusalBringsTheRowBackWithTheServersWords() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a"), removable("s:b")]
+        source.removeAnswer = { _ in throw OctoError.server(code: 50, message: "Sign in with a username to remove a download") }
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+
+        let first = await watch.remove("s:a")
+        #expect(!first)
+        #expect(Set(watch.rows.map(\.key)) == ["s:a", "s:b"])
+        #expect(watch.removeErrors == ["s:a": "Sign in with a username to remove a download"])
+        // The list is asked again all the same.
+        #expect(source.calls == 2)
+
+        // Still offered after the next look: the words stay.
+        await watch.poll()
+        #expect(watch.removeErrors["s:a"] == "Sign in with a username to remove a download")
+
+        // Tried again and removed: the old words go with the row.
+        source.removesOnTheServer()
+        let second = await watch.remove("s:a")
+        #expect(second)
+        #expect(watch.removeErrors.isEmpty)
+        #expect(watch.rows.map(\.key) == ["s:b"])
+    }
+
+    @Test func aRefusalLeavesOnceTheRowNoLongerOffersRemove() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a")]
+        source.removeAnswer = { _ in throw OctoError.server(code: 50, message: "No") }
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        await watch.remove("s:a")
+        #expect(!watch.removeErrors.isEmpty)
+        source.list = [download("s:a", "done")]
+        await watch.poll()
+        #expect(watch.removeErrors.isEmpty)
+    }
+
+    @Test func aServerOutOfReachSaysSoAndTheRowComesBack() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a")]
+        source.removeAnswer = { _ in throw OctoError.http(502) }
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        source.fail = true
+        let gone = await watch.remove("s:a")
+        #expect(!gone)
+        #expect(watch.removeErrors["s:a"] == removeUnreachable)
+        // The row is back even though the list could not be asked.
+        #expect(watch.rows.map(\.key) == ["s:a"])
+    }
+
+    @Test func aSongRemovedAndAskedForAgainShowsAgain() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a")]
+        source.removesOnTheServer()
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        await watch.remove("s:a")
+        #expect(watch.rows.isEmpty)
+        // The same song asked for again in the same session, under the same key.
+        source.list = [removable("s:a")]
+        await watch.poll()
+        #expect(watch.rows.map(\.key) == ["s:a"])
+    }
+
+    @Test func aSecondRemoveWhileOneIsOutSendsNothing() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a")]
+        let gate = Gate()
+        source.removeAnswer = { _ in await gate.wait() }
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        let first = Task { await watch.remove("s:a") }
+        while source.removed.isEmpty { await Task.yield() }
+        let second = await watch.remove("s:a")
+        #expect(!second)
+        #expect(source.removed == ["s:a"])
+        await gate.open()
+        _ = await first.value
+    }
+
+    @Test func aSongsButtonDoesNotOpenTheLogOfARowBeingRemoved() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a")]
+        let gate = Gate()
+        source.removeAnswer = { _ in await gate.wait() }
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        #expect(watch.keyFor("a") == "s:a")
+        let removal = Task { await watch.remove("s:a") }
+        while source.removed.isEmpty { await Task.yield() }
+        #expect(watch.keyFor("a") == nil)
+        await gate.open()
+        _ = await removal.value
+    }
+
+    @Test func aNewSignInForgetsEveryRemove() async {
+        let source = FakeDownloads()
+        source.list = [removable("s:a")]
+        source.removeAnswer = { _ in throw OctoError.server(code: 50, message: "No") }
+        let watch = DownloadsWatch(source: source, clock: { now })
+        await watch.poll()
+        await watch.remove("s:a")
+        #expect(!watch.removeErrors.isEmpty)
+        watch.reset()
+        #expect(watch.removeErrors.isEmpty)
+    }
+
+    @Test func anAlbumRowsFindsAreLookedForUnderBothIds() {
+        var album = removable("deezer:302127")
+        album.kind = "album"
+        album.id = "302127"
+        #expect(removedAlbumIds(rowOf(album)) == ["302127", "ext-deezer-album-302127"])
+        #expect(removedAlbumIds(rowOf(removable("deezer:1"))).isEmpty)
+        album.id = ""
+        #expect(removedAlbumIds(rowOf(album)).isEmpty)
     }
 
     @Test func theSheetIsAskedOftenWhileOpenOrBusyAndSeldomOtherwise() {

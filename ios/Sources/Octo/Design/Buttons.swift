@@ -224,11 +224,14 @@ struct TrailingColumn: Layout {
 struct QuietButton: View {
     let text: String
     var font: Font = .octoLabel
+    /// A softer ink, for an action a step quieter than its neighbor.
+    var muted = false
     let action: () -> Void
 
-    init(_ text: String, font: Font = .octoLabel, action: @escaping () -> Void) {
+    init(_ text: String, font: Font = .octoLabel, muted: Bool = false, action: @escaping () -> Void) {
         self.text = text
         self.font = font
+        self.muted = muted
         self.action = action
     }
 
@@ -236,7 +239,7 @@ struct QuietButton: View {
         Button(action: action) {
             Text(text)
                 .font(font)
-                .foregroundStyle(OctoColor.textSecondary)
+                .foregroundStyle(muted ? OctoColor.textMuted : OctoColor.textSecondary)
                 .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)

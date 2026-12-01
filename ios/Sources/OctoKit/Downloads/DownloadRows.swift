@@ -58,6 +58,8 @@ public struct DownloadRow: Sendable, Equatable, Identifiable {
     /// row how many of its tracks are held.
     public var keepAnyway = false
     public var heldTracks: Int?
+    /// Whether the server offers to remove this download, by `logKey`.
+    public var removable = false
 
     public var id: String { key }
     public var finished: Bool { phase.finished }
@@ -149,7 +151,8 @@ public func rowOf(_ acquisition: Acquisition, upgrade: Upgrade? = nil) -> Downlo
         findId: upgrade?.id ?? acquisition.libraryId ?? (isBlank(acquisition.id) ? nil : acquisition.id),
         askedId: isBlank(acquisition.id) ? nil : acquisition.id,
         keepAnyway: acquisition.keepAnyway && acquisition.key != nil,
-        heldTracks: acquisition.heldTracks)
+        heldTracks: acquisition.heldTracks,
+        removable: acquisition.removable && acquisition.key != nil)
 }
 
 /// What a held higher quality copy says while the server holds on without words of its own: the
@@ -250,6 +253,76 @@ public func keepAnywayLabel(_ row: DownloadRow) -> String? {
 /// reason, otherwise that it could not be asked.
 public func keepAnywayError(_ error: Error) -> String {
     serverWords(error).flatMap(serverSentence) ?? keepAnywayUnreachable
+}
+
+/// A download's Remove, as a quiet button beside Keep anyway under its row's words, in its log's bar
+/// and as the row's swipe action, offered only on a row the server flags `removable`. It asks
+/// first, in the words of `removeWords`, then takes the person's own download off the server's list.
+public let removeText = "Remove"
+public let removeTitle = "Remove this download?"
+public let removeTracksTitle = "Remove the tracks still waiting?"
+
+/// What a row's Remove says when the server could not be asked.
+public let removeUnreachable = "Could not reach the server"
+
+/// The question before a download is removed: its title and what it does.
+public struct RemoveWords: Sendable, Equatable {
+    public var title: String
+    public var body: String
+
+    public init(title: String, body: String) {
+        self.title = title
+        self.body = body
+    }
+}
+
+/// The words on a row's Remove button, or nil when the row offers none.
+public func removeLabel(_ row: DownloadRow) -> String? {
+    row.removable && row.logKey != nil ? removeText : nil
+}
+
+/// The question for a row, by its kind: an album holding tracks says how many are deleted (songs
+/// already in the library stay), an album's row with none held and a song's say what Octo stops
+/// getting.
+public func removeWords(_ row: DownloadRow) -> RemoveWords {
+    let tracks = row.heldTracks ?? 0
+    let album = row.album.flatMap { isBlank($0) ? nil : $0 } ?? row.title
+    if tracks == 1 {
+        return RemoveWords(title: removeTracksTitle, body: "The track of \(album) that waits is deleted; songs already in your library stay.")
+    }
+    if tracks > 1 {
+        return RemoveWords(title: removeTracksTitle, body: "The \(tracks) tracks of \(album) that wait are deleted; songs already in your library stay.")
+    }
+    if row.kind == .album { return RemoveWords(title: removeTitle, body: "Octo stops getting \(album) for you.") }
+    return RemoveWords(title: removeTitle, body: "Octo stops getting \(row.title) for you.")
+}
+
+/// What a row's Remove says when the call failed: the server's own words when it gave a reason,
+/// otherwise that it could not be asked.
+public func removeError(_ error: Error) -> String {
+    serverWords(error).flatMap(serverSentence) ?? removeUnreachable
+}
+
+/// Whether the server said there is nothing to remove (code 70): the download is gone already,
+/// which is what was asked.
+public func removeGone(_ error: Error) -> Bool {
+    if case OctoError.notFound = error { return true }
+    return false
+}
+
+/// Whether Remove on `row` leaves the open log, whose key is `open`: the log of the row removed
+/// goes back to the list.
+public func removeLeavesLog(open: String?, row: DownloadRow) -> Bool {
+    open != nil && open == row.key
+}
+
+/// The album ids the app may hold a removed album row's finds under: the row's own id (the server's
+/// bare tracker id) and the outside id the app stores (`ext-<provider>-album-<id>`, the provider
+/// being the row key's part before the colon). None for a song's row.
+public func removedAlbumIds(_ row: DownloadRow) -> [String] {
+    guard row.kind == .album, let id = row.askedId else { return [] }
+    let provider = row.key.split(separator: ":", maxSplits: 1).first.map(String.init) ?? row.key
+    return [id, "ext-\(provider)-album-\(id)"]
 }
 
 /// Whether a held download waits for the person rather than for Octo or a service it asked: it

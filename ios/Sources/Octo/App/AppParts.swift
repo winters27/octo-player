@@ -53,6 +53,7 @@ final class AppParts {
         let discovery = Discovery(session: session, online: data.discovery, library: data.library)
         let serverDownloads = ServerDownloads(session: session, router: router)
         downloads.onAsk = { serverDownloads.wake() }
+        serverDownloads.onRemoved = { row in Task { await downloads.forgetAsked(row) } }
         let liveLists = LiveListStore(session: session)
         let liveLibrary = LiveLibrary(library: data.library)
         let artistExtras = ArtistExtrasSource(session: session, library: data.library, discovery: discovery)

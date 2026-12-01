@@ -72,6 +72,8 @@ struct ServerDownloadsSheet: View {
 
 private struct DownloadListPage: View {
     @Environment(ServerDownloads.self) private var model
+    /// The row whose Remove is being asked about.
+    @State private var removing: DownloadRow?
 
     var body: some View {
         let rows = model.watch.rows
@@ -99,27 +101,50 @@ private struct DownloadListPage: View {
                 .foregroundStyle(OctoColor.textMuted)
                 .padding(20)
         } else {
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(rows) { row in
-                        let keep = keepAnywayLabel(row)
-                        VStack(alignment: .leading, spacing: 0) {
-                            DownloadLine(row: row, keepBelow: keep != nil) {
-                                // A higher quality copy still waiting its turn has no log yet; a
-                                // finished one without its log can still be looked for again.
-                                if let key = row.logKey {
-                                    model.showLog(key)
-                                } else if row.finished, let id = row.findId {
-                                    model.find(id, title: row.title)
-                                }
+            // A List, so a row can swipe to Remove. Plain, with every row's own inset, background and
+            // separator cleared, it draws as the rows did in a stack; every button in a row has its
+            // own explicit style (the row's squeeze, the quiet button's press), so a tap on Keep
+            // anyway or Remove never reads as a tap on the row.
+            List {
+                ForEach(rows) { row in
+                    let keep = keepAnywayLabel(row)
+                    let remove = removeLabel(row)
+                    VStack(alignment: .leading, spacing: 0) {
+                        DownloadLine(row: row, keepBelow: keep != nil || remove != nil) {
+                            // A higher quality copy still waiting its turn has no log yet; a
+                            // finished one without its log can still be looked for again.
+                            if let key = row.logKey {
+                                model.showLog(key)
+                            } else if row.finished, let id = row.findId {
+                                model.find(id, title: row.title)
                             }
-                            if let keep, let key = row.logKey {
-                                KeepAnywayLine(label: keep, keeping: model.watch.keeping[key]) { model.keepAnyway(key) }
-                            }
+                        }
+                        if keep != nil || remove != nil, let key = row.logKey {
+                            DownloadActionsLine(keep: keep, keeping: model.watch.keeping[key], remove: remove,
+                                                removeError: model.watch.removeErrors[row.key], onKeep: { model.keepAnyway(key) },
+                                                onRemove: { removing = row })
+                        }
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if remove != nil {
+                            Button { removing = row } label: { Label(removeText, systemImage: "trash") }
+                                .tint(.red)
                         }
                     }
                 }
-                .padding(.vertical, 8)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .contentMargins(.vertical, 8, for: .scrollContent)
+            .confirmationDialog(removing.map { removeWords($0).title } ?? removeTitle,
+                                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                                titleVisibility: .visible, presenting: removing) { row in
+                Button(removeText, role: .destructive) { model.remove(row) }
+            } message: { row in
+                Text(removeWords(row).body)
             }
         }
     }
@@ -127,7 +152,7 @@ private struct DownloadListPage: View {
 
 private struct DownloadLine: View {
     let row: DownloadRow
-    /// A Keep anyway line follows, so the row's own bottom edge sits close above it.
+    /// A Keep anyway or Remove line follows, so the row's own bottom edge sits close above it.
     var keepBelow = false
     let open: () -> Void
 
@@ -189,24 +214,36 @@ private let lineMark: CGFloat = 22
 /// How far a QuietButton's words sit inside its edge.
 private let quietInset: CGFloat = 10
 
-/// A held download's Keep anyway, under its row's words and lined up with them, set like the
-/// artist line above it: faint while it is sent, and the server's words under it when it said no,
-/// wrapping where the row's words do, short of the ring. The row above never moves for it.
-private struct KeepAnywayLine: View {
-    let label: String
+/// A download's own ways out, under its row's words and lined up with them, set like the artist
+/// line above it: a held one's Keep anyway (`keep`, faint while it is sent) and, a step quieter
+/// beside it, Remove (`remove`), each with the server's words under them when it said no,
+/// wrapping where the row's words do, short of the ring. The buttons stack at large text. The row
+/// above never moves for it.
+private struct DownloadActionsLine: View {
+    let keep: String?
     let keeping: Keeping?
-    let keep: () -> Void
+    let remove: String?
+    let removeError: String?
+    let onKeep: () -> Void
+    let onRemove: () -> Void
 
     var body: some View {
-        let sending = keeping?.sending == true
         VStack(alignment: .leading, spacing: 0) {
-            QuietButton(label, font: .octoBodySmall, action: keep)
-                .disabled(sending)
-                .opacity(sending ? OctoInkColor.disabled : 1)
-                // The button's own inset pulled back, so its words start where the row's do.
-                .padding(.leading, -quietInset)
+            // The buttons' own inset pulled back, so their words start where the row's do.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) { buttons }
+                VStack(alignment: .leading, spacing: 0) { buttons }
+            }
+            .padding(.leading, -quietInset)
             if let error = keeping?.error {
                 Text(error)
+                    .font(.octoCaption)
+                    .foregroundStyle(DiscoveryStyle.orange)
+                    .lineLimit(2)
+                    .padding(.bottom, 6)
+            }
+            if let removeError {
+                Text(removeError)
                     .font(.octoCaption)
                     .foregroundStyle(DiscoveryStyle.orange)
                     .lineLimit(2)
@@ -217,6 +254,18 @@ private struct KeepAnywayLine: View {
         .padding(.trailing, lineGap + lineMark + lineEdge)
         .padding(.bottom, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if let keep {
+            let sending = keeping?.sending == true
+            QuietButton(keep, font: .octoBodySmall, action: onKeep)
+                .disabled(sending)
+                .opacity(sending ? OctoInkColor.disabled : 1)
+        }
+        if let remove {
+            QuietButton(remove, font: .octoBodySmall, muted: true, action: onRemove)
+        }
     }
 }
 
@@ -269,6 +318,8 @@ private struct DownloadLogPage: View {
     /// Whether the newest line is kept in view: nil until the row is known.
     @State private var follow: Bool?
     @State private var atEnd = true
+    /// The row whose Remove is being asked about.
+    @State private var removing: DownloadRow?
 
     var body: some View {
         let log = model.logWatch.row
@@ -276,6 +327,8 @@ private struct DownloadLogPage: View {
         // Offered while the log's own reading of the download says so.
         let keep = log.flatMap { keepAnywayLabel(rowOf($0)) }
         let keeping = model.watch.keeping[key]
+        // Offered while the log's own reading of the download says so.
+        let removable = log.map { rowOf($0) }.flatMap { removeLabel($0) == nil ? nil : $0 }
         let events = log?.event ?? []
         let running = row?.finished == false
         // Waiting for the person, its newest line is still.
@@ -290,12 +343,22 @@ private struct DownloadLogPage: View {
                     .disabled(sending)
                     .opacity(sending ? OctoInkColor.disabled : 1)
             }
+            if let removable {
+                QuietButton(removeText, muted: true) { removing = removable }
+            }
             if let row, row.finished {
                 QuietButton("Clear") {
                     model.clear(row.key)
                     model.showList()
                 }
             }
+        }
+        .confirmationDialog(removing.map { removeWords($0).title } ?? removeTitle,
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { row in
+            Button(removeText, role: .destructive) { model.remove(row) }
+        } message: { row in
+            Text(removeWords(row).body)
         }
         // The server's words right under the bar whose Keep anyway it said no to.
         if keep != nil, let refusal = keeping?.error {

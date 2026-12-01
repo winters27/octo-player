@@ -465,10 +465,11 @@ struct ClearedBody: Decodable {
 
 extension SubsonicClient {
     /// One download with its whole log, by the key the list gives it. Only for servers that list
-    /// octoAcquisitions at version 2. `keepsAnyway` as for `acquisitions(keepsAnyway:)`.
-    public func acquisition(key: String, keepsAnyway: Bool = false) async throws -> Acquisition {
+    /// octoAcquisitions at version 2. `keepsAnyway` and `removes` as for
+    /// `acquisitions(keepsAnyway:removes:)`.
+    public func acquisition(key: String, keepsAnyway: Bool = false, removes: Bool = false) async throws -> Acquisition {
         let one: Acquisition = try await get("getAcquisition", [("key", key)], key: "acquisition")
-        return one.listed(by: keepsAnyway)
+        return one.listed(by: keepsAnyway, removes: removes)
     }
 
     /// Takes the finished downloads off the signed-in user's list, or only the one with this key,
