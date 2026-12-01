@@ -163,12 +163,18 @@ private struct DownloadLine: View {
     var keepBelow = false
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
+    /// Whether the finger on the row has moved more across than down: a swipe, not a tap.
+    @State private var sideways = false
 
     var body: some View {
         // One line each for the name and the artist, except at the accessibility sizes, where
         // they wrap before they would be cut; the status always shows whole.
         let lines: Int? = textSize.isAccessibilitySize ? nil : 1
-        Button(action: open) {
+        Button {
+            // A swipe that ends on a row with nothing to swipe to is not a tap: it opens nothing.
+            if !sideways { open() }
+            sideways = false
+        } label: {
             HStack(spacing: lineGap) {
                 Cover(id: row.coverArt, size: lineCover, radius: 8)
                 VStack(alignment: .leading, spacing: 2) {
@@ -208,6 +214,18 @@ private struct DownloadLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(SqueezeStyle())
+        // Watches the finger beside the row's own press, so the list still scrolls: a drag that
+        // goes more across than down marks the touch as a swipe. A swipe that ends off the row
+        // never reaches the action, so the mark clears soon after the finger lifts either way.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10)
+                .onChanged { drag in
+                    if abs(drag.translation.width) > abs(drag.translation.height) { sideways = true }
+                }
+                .onEnded { _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { sideways = false }
+                }
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(row.title), \(row.artist)")
         .accessibilityValue(row.status)
