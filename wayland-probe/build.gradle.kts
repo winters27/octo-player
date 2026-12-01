@@ -5,10 +5,9 @@ plugins {
     application
 }
 
-// Kotlin 2.4 can run on JDK 27 but does not emit Java 27 bytecode yet.
-// KDT's FFM API needs a recent JDK; emit 25 bytecode and execute on 27.
+// KDT's FFM API needs a recent JDK; FFM is final since Java 22.
 kotlin {
-    jvmToolchain(27)
+    jvmToolchain(25)
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
 }
 java {
@@ -16,23 +15,15 @@ java {
     targetCompatibility = JavaVersion.VERSION_25
 }
 
-val kdtVersion = libs.versions.kotlinDesktopToolkit.get()
 val kdtNative = configurations.create("kdtNative")
+// The real production renderer comes with the desktop module, rather than a simplified copy.
 dependencies {
+    implementation(project(":desktop"))
     implementation(project(":shared:core"))
     implementation(compose.desktop.currentOs)
-    implementation("org.jetbrains.kotlin-desktop-toolkit:kotlin-desktop-toolkit-common:$kdtVersion")
-    kdtNative("org.jetbrains.kotlin-desktop-toolkit:kotlin-desktop-toolkit-linux-x64:$kdtVersion")
+    implementation(libs.kotlin.desktop.toolkit.common)
+    kdtNative(libs.kotlin.desktop.toolkit.linux.x64)
 }
-
-// Compile the real production renderer, rather than a simplified copy.
-val shareWash = tasks.register<Sync>("shareWash") {
-    from(rootProject.file("desktop/src/main/kotlin/app/winters/octo/desktop/player/wash")) {
-        include("WashRenderer.kt")
-    }
-    into(layout.buildDirectory.dir("generated/wash"))
-}
-kotlin.sourceSets.main { kotlin.srcDir(shareWash) }
 
 val unpackKdt = tasks.register<Sync>("unpackKdt") {
     from(kdtNative.map { zipTree(it) }) { include("**/libdesktop_linux_x64.so") }
@@ -43,7 +34,9 @@ val unpackKdt = tasks.register<Sync>("unpackKdt") {
 
 application {
     mainClass.set("app.winters.octo.wayland.MainKt")
-    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED", "-Djava.awt.headless=true")
+    // The graphics card cache's cap, the same key the desktop app reads.
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED", "-Djava.awt.headless=true",
+        "-Dskiko.gpu.resourceCacheLimit=${providers.gradleProperty("octo.gpuCacheLimit").get()}")
 }
 
 tasks.named<JavaExec>("run") {

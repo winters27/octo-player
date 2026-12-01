@@ -14,29 +14,26 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import app.winters.octo.animated.LoopShelf
 import app.winters.octo.design.*
 import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.KeepDeviceMode
 import app.winters.octo.desktop.Startup
-import app.winters.octo.desktop.animated.LOOP_SHELF_BYTES
+import app.winters.octo.desktop.appCoverLoader
 import app.winters.octo.desktop.audio.CHECK_PLAY
 import app.winters.octo.desktop.audio.checkSound
-import app.winters.octo.desktop.audio.openPlayer
 import app.winters.octo.desktop.library.LocalCovers
-import app.winters.octo.desktop.library.coverLoader
 import app.winters.octo.desktop.library.followCoversAhead
+import app.winters.octo.desktop.makeApp
 import app.winters.octo.desktop.nav.KeyPress
 import app.winters.octo.desktop.nav.shortcutFor
 import app.winters.octo.desktop.settings.*
 import app.winters.octo.desktop.system.*
 import app.winters.octo.desktop.ui.*
-import app.winters.octo.desktop.update.DesktopUpdates
-import app.winters.octo.desktop.update.UpdaterAvailability
 import app.winters.octo.server.NEW_MUSIC_LOOK_MS
-import app.winters.octo.subsonic.OCTO_TRANSITIONS
 import coil3.PlatformContext as CoilContext
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.desktop.linux.*
 import java.io.File
 import java.nio.file.Path
@@ -56,7 +53,7 @@ fun main(args: Array<String>) {
 }
 
 private fun runPlayer(args: Array<String>) {
-    check(Runtime.version().feature() >= 27) { "Octo Wayland needs Java 27 (included in the release)." }
+    check(Runtime.version().feature() >= 25) { "Octo Wayland needs Java 25 or newer." }
     check(!System.getenv("WAYLAND_DISPLAY").isNullOrBlank()) { "Start Octo Wayland in a Wayland desktop session." }
     System.setProperty("java.awt.headless", "true")
     val build = Properties().apply {
@@ -71,8 +68,16 @@ private fun runPlayer(args: Array<String>) {
     val claim = SingleInstance.claim(places.config, args.toList())
     if (claim is SingleInstance.Claim.HandedOver) return
     val instance = (claim as? SingleInstance.Claim.First)?.instance
-    val settings = SettingsStore(File(places.config, SettingsStore.FILE_NAME), SettingsStore.APP_WRITE_DELAY_MS)
+    // Octo never opens on its defaults while the settings file is there: a file another program holds ends the
+    // start, saying which.
+    val settings = when (val opening = SettingsStore.open(File(places.config, SettingsStore.FILE_NAME), SettingsStore.APP_WRITE_DELAY_MS)) {
+        is SettingsOpen.Opened -> opening.store
+        is SettingsOpen.Held -> error("The settings file ${opening.file} is held (${opening.why}). Close what holds it and start Octo again.")
+    }
     val startup = Startup(settings, places, DesktopOs.Linux)
+    // Whether the desktop is dark, from its portal, known before the first window.
+    val portal = PortalWatcher().also { it.start() }
+    val deviceDark = MutableStateFlow(DeviceMode.seed(DesktopOs.Linux, portal, waitForPortal = settings.current.appearance.themeMatch))
     KotlinDesktopToolkit.init()
     println("wayland: java=${Runtime.version()} pid=${ProcessHandle.current().pid()} awt=headless display=${System.getenv("DISPLAY") ?: "unset"} socket=${System.getenv("WAYLAND_DISPLAY")}")
     // KDT 0.0.90 drops its event-loop/Wayland connection before EGLData during
@@ -83,7 +88,7 @@ private fun runPlayer(args: Array<String>) {
     // disposes the audio/player/Compose resources before process teardown.
     val native = Application()
     WaylandDispatcher.application = native
-    NativePlayer(native, startup, places, settings, instance, args.toList()).run()
+    NativePlayer(native, startup, places, settings, instance, args.toList(), portal, deviceDark).run()
 }
 
 private class NativePlayer(
@@ -93,6 +98,8 @@ private class NativePlayer(
     private val settings: SettingsStore,
     private val instance: SingleInstance?,
     private val args: List<String>,
+    private val portal: PortalWatcher,
+    private val deviceDark: MutableStateFlow<Boolean>,
 ) {
     private var failure: Throwable? = null
     private var stopping = false
@@ -164,29 +171,9 @@ private class NativePlayer(
         val parts = startup.parts()
         systemCalm = parts.systemCalm
         systemText = parts.systemText
-        var made: AppState? = null
-        val opened = openPlayer(
-            settings, scope, { made?.connection?.client },
-            { made?.connection?.headers.orEmpty() + parts.accounts.security.deviceHeaders() },
-            { id -> made?.fetches?.landedId(id) },
-            transitions = { made?.connection?.supports(OCTO_TRANSITIONS) == true },
-            params = { made?.streamParams() ?: mapOf("format" to "raw") },
-            kept = { id -> made?.offline?.localFile(id) }, opened = parts.engine,
-        )
-        // A fork's experimental backend must not install an upstream AWT build
-        // over itself. Releases are updated by replacing the portable bundle.
-        val updates = DesktopUpdates(settings,
-            UpdaterAvailability.Off("Wayland preview: download updates from VibeProgramm/octo-player releases."),
-            DesktopOs.Linux, File(places.cache, "updates"), null)
-        val state = AppState(settings, parts.accounts, parts.http, scope, DesktopOs.Linux, opened.player,
-            restored = parts.restored, listeningRoot = places.config, updates = updates, homeShelves = File(places.cache, "home"))
-        made = state
-        opened.problem?.let { state.notice = it }
-        state.playlistArt.folder = File(places.cache, "playlist-art")
-        state.animated.shelf = LoopShelf(File(places.cache, "loops"), LOOP_SHELF_BYTES)
-        SingletonImageLoader.setSafe { context -> coverLoader(context, parts.http, places.cache) }
-        state.coverImages = { SingletonImageLoader.get(CoilContext.INSTANCE) }
-        state.offline.start()
+        // The app made as the desktop makes it; the updates are the build's own (a build from source has none).
+        val state = makeApp(settings, places, DesktopOs.Linux, parts, scope, deviceDark, portal)
+        SingletonImageLoader.setSafe { context -> appCoverLoader(context, parts.http, places.cache, parts.accounts) }
         val integration = SystemIntegration(state, places, DesktopOs.Linux, instance, nativeHost = true)
         system = integration
         state.toggleMiniPlayer = integration::toggleMiniPlayer
@@ -214,7 +201,7 @@ private class NativePlayer(
             windows.values.firstOrNull()?.capture(Path.of(path))
         } }
         System.getProperty("octo.wayland.seconds")?.toLongOrNull()?.let { seconds -> scope.launch { delay(seconds * 1_000); quit() } }
-        println("wayland: player-ready audio=${opened.problem ?: "native"}")
+        println("wayland: player-ready audio=${state.notice ?: "native"}")
         if (System.getProperty("octo.wayland.checkFiles") == "true") scope.launch {
             delay(1_000)
             checkFileDialogs(files)
@@ -228,8 +215,9 @@ private class NativePlayer(
         if (event.key == Key.Tab || event.key == Key.Menu || event.key in WalkKeys) keyboard.keyboard = true
         if (mini && event.key == Key.Escape) { system?.setMiniPlayer(false); return true }
         val press = KeyPress(event.key, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed, event.isMetaPressed)
-        val shortcut = shortcutFor(press, false, typing.active, lists.active, arrows.claimed || app.popups.open) ?: return false
-        return app.perform(shortcut)
+        val shortcut = shortcutFor(press, false, typing.active, lists.active, arrows.claimed || app.popups.open,
+            menuSettings = system?.macSettingsMenu == true) ?: return false
+        return app.perform(shortcut, typing.active)
     }
 
     @Composable
@@ -243,6 +231,8 @@ private class NativePlayer(
         }
         val settings by state.settings.state.collectAsState()
         val density = LocalDensity.current
+        KeepDeviceMode(DesktopOs.Linux, deviceDark, portal)
+        ProvideOctoTheme(state.palette.collectAsState().value) {
         ProvideWindowLook(reduceMotion = settings.appearance.calmMotion || systemCalm, focus = keyboard, arrows = arrows) {
             CompositionLocalProvider(
                 LocalDensity provides Density(density.density, textScale(settings.appearance.textSize, systemText)),
@@ -276,6 +266,7 @@ private class NativePlayer(
                     }
                 }
             }
+        }
         }
     }
 

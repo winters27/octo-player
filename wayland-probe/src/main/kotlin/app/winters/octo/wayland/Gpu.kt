@@ -17,6 +17,21 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
 
+// The property the build sets from gradle.properties' octo.gpuCacheLimit, as
+// the desktop app's skiko reads it.
+internal const val GPU_CACHE_PROPERTY = "skiko.gpu.resourceCacheLimit"
+
+// The cap in bytes from its "64m" form (k, m or g). A start without it, or
+// with a cap that does not read, fails here instead of drawing with no cap.
+internal fun gpuCacheLimitBytes(text: String?): Long {
+    val match = checkNotNull(text?.trim()?.lowercase()?.let { Regex("""(\d+)([kmg]?)""").matchEntire(it) }) {
+        "-D$GPU_CACHE_PROPERTY is missing or unreadable ($text); the build sets it from gradle.properties' octo.gpuCacheLimit"
+    }
+    val (number, unit) = match.destructured
+    val scale = when (unit) { "k" -> 1L shl 10; "m" -> 1L shl 20; "g" -> 1L shl 30; else -> 1L }
+    return number.toLong() * scale
+}
+
 // Called only inside WindowDraw, while KDT has made this window's EGL
 // context current. No AWT surface, X display, or raster fallback is involved.
 internal class Gpu(app: Application, logPrefix: String = "probe", allowSoftwareForTest: Boolean = false) : AutoCloseable {
@@ -36,7 +51,7 @@ internal class Gpu(app: Application, logPrefix: String = "probe", allowSoftwareF
         context = GLAssembledInterface.createFromNativePointers(proc.ctxPtr, proc.fPtr).use {
             DirectContext.makeGLWithInterface(it)
         }
-        context.resourceCacheLimit = 64L * 1024 * 1024
+        context.resourceCacheLimit = gpuCacheLimitBytes(System.getProperty(GPU_CACHE_PROPERTY))
     }
 
     private fun glString(name: Int): String = Arena.ofConfined().use { arena ->

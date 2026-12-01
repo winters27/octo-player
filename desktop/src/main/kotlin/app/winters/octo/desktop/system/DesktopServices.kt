@@ -2,6 +2,8 @@ package app.winters.octo.desktop.system
 
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.currentOs
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.awt.EventQueue
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit
@@ -9,6 +11,7 @@ import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.io.File
 import javax.swing.JFileChooser
+import kotlin.coroutines.resume
 
 // Window-system services used outside composition. A native host installs its
 // implementation before Startup; the regular desktop keeps the AWT services.
@@ -48,7 +51,7 @@ fun interface FilePicker {
     suspend fun choose(request: FileRequest): File?
 }
 
-private object AwtTextClipboard : TextClipboard {
+internal object AwtTextClipboard : TextClipboard {
     override fun text(): String? = runCatching {
         Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as? String
     }.getOrNull()
@@ -58,8 +61,15 @@ private object AwtTextClipboard : TextClipboard {
     }
 }
 
-private object AwtFilePicker : FilePicker {
-    override suspend fun choose(request: FileRequest): File? {
+// The system's file window. It opens in an event of its own on the window
+// thread and the caller resumes once it closes, so a modal window never runs
+// inside the coroutine that asked for it.
+internal object AwtFilePicker : FilePicker {
+    override suspend fun choose(request: FileRequest): File? = suspendCancellableCoroutine { asked ->
+        EventQueue.invokeLater { asked.resume(runCatching { show(request) }.getOrNull()) }
+    }
+
+    private fun show(request: FileRequest): File? {
         if (request.directory) {
             val chooser = JFileChooser(request.folder).apply {
                 fileSelectionMode = JFileChooser.DIRECTORIES_ONLY

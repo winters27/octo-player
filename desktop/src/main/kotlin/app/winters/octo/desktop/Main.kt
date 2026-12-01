@@ -1,7 +1,5 @@
 package app.winters.octo.desktop
 
-import app.winters.octo.animated.LoopShelf
-import app.winters.octo.desktop.animated.LOOP_SHELF_BYTES
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -45,7 +43,6 @@ import app.winters.octo.design.TypingState
 import app.winters.octo.desktop.audio.CHECK_PLAY
 import app.winters.octo.desktop.audio.EnginePlayer
 import app.winters.octo.desktop.audio.checkSound
-import app.winters.octo.desktop.audio.openPlayer
 import app.winters.octo.desktop.library.coverLoader
 import app.winters.octo.desktop.library.followCoversAhead
 import app.winters.octo.desktop.nav.KeyPress
@@ -122,7 +119,6 @@ import app.winters.octo.desktop.window.useTextPixels
 import app.winters.octo.design.TextLook
 import app.winters.octo.desktop.window.screenAreas
 import app.winters.octo.desktop.window.seeThroughMacTitleBar
-import app.winters.octo.subsonic.OCTO_TRANSITIONS
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -168,7 +164,7 @@ private const val OPENING_WAIT_MS = 700L
 
 // The app's image loader: covers through the app's client, and a sign-in
 // page answering in a cover's place refused by the accounts' security.
-internal fun appCoverLoader(context: PlatformContext, http: OkHttpClient, cacheDir: File, accounts: Accounts): ImageLoader =
+fun appCoverLoader(context: PlatformContext, http: OkHttpClient, cacheDir: File, accounts: Accounts): ImageLoader =
     coverLoader(context, http, cacheDir, accounts.security.refuseHtml())
 
 @OptIn(FlowPreview::class)
@@ -271,33 +267,7 @@ fun main(args: Array<String>) {
             systemCalm = parts.systemCalm
             systemText = parts.systemText
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-            var made: AppState? = null
-            // Server songs are signed with whoever is signed in when they
-            // queue, and name this computer to the server; a find fetched
-            // into the library plays from its file.
-            val player = openPlayer(
-                settings,
-                scope,
-                { made?.connection?.client },
-                { made?.connection?.headers.orEmpty() + parts.accounts.security.deviceHeaders() },
-                { id -> made?.fetches?.landedId(id) },
-                transitions = { made?.connection?.supports(OCTO_TRANSITIONS) == true },
-                params = { made?.streamParams() ?: mapOf("format" to "raw") },
-                kept = { id -> made?.offline?.localFile(id) },
-                gatewayOrigins = { made?.connection?.gatewayOrigins.orEmpty() },
-                identity = parts.accounts.engineIdentity,
-                opened = parts.engine,
-                beforeProfile = { song -> made?.versions?.beforeOpening(song) },
-            )
-            val app = AppState(settings, parts.accounts, parts.http, scope, os, player.player, restored = parts.restored, listeningRoot = places.config, updates = parts.updates, homeShelves = File(places.cache, "home"), deviceDark = deviceDark, portal = portal).also {
-                made = it
-                player.problem?.let { problem -> it.notice = problem }
-            }
-            app.playlistArt.folder = File(places.cache, "playlist-art")
-            app.animated.shelf = LoopShelf(File(places.cache, "loops"), LOOP_SHELF_BYTES)
-            app.coverImages = { SingletonImageLoader.get(PlatformContext.INSTANCE) }
-            // Kept songs carry on fetching, and play from this computer.
-            app.offline.start()
+            val app = makeApp(settings, places, os, parts, scope, deviceDark, portal)
             val system = SystemIntegration(app, places, os, instance, inTray).also { app.toggleMiniPlayer = it::toggleMiniPlayer }
             return Opened(app, system, parts.updates)
         }
@@ -542,7 +512,7 @@ fun main(args: Array<String>) {
 // window system's on Windows and macOS, the desktop portal's on Linux.
 // Placed in the main window, which stays composed while it is hidden.
 @Composable
-private fun KeepDeviceMode(os: DesktopOs, deviceDark: MutableStateFlow<Boolean>, portal: PortalWatcher?) {
+fun KeepDeviceMode(os: DesktopOs, deviceDark: MutableStateFlow<Boolean>, portal: PortalWatcher?) {
     if (os == DesktopOs.Linux) {
         LaunchedEffect(portal) { portal?.dark?.collect { deviceDark.value = it } }
     } else {

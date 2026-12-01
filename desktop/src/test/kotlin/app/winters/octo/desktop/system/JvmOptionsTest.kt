@@ -16,4 +16,18 @@ class JvmOptionsTest {
         assertNotNull("the app's jvmArgs block with its heap options", block)
         assertTrue(block, block!!.contains("\"-XX:+ExplicitGCInvokesConcurrent\","))
     }
+
+    // The graphics card cache's cap is one key in gradle.properties, which the
+    // app and the opt-in Wayland build both read.
+    @Test
+    fun theGpuCacheCapComesFromOneKey() {
+        val properties = File("../gradle.properties").readText().replace("\r\n", "\n")
+        assertTrue(properties, Regex("""(?m)^octo\.gpuCacheLimit=\d+[kmg]$""").containsMatchIn(properties))
+        val script = File("build.gradle.kts").readText()
+        assertTrue(script.contains("\"-Dskiko.gpu.resourceCacheLimit=\${providers.gradleProperty(\"octo.gpuCacheLimit\").get()}\""))
+        assertTrue(!script.contains("resourceCacheLimit=64m"))
+        for (wayland in listOf("../desktop-wayland/build.gradle.kts", "../wayland-probe/build.gradle.kts")) {
+            assertTrue(wayland, File(wayland).readText().contains("providers.gradleProperty(\"octo.gpuCacheLimit\")"))
+        }
+    }
 }

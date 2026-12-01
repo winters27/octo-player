@@ -104,7 +104,7 @@ internal class ProbeWindow(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 BasicText(if (mini) "OCTO / MINI PROBE" else "OCTO / WAYLAND + GPU", style = TextStyle(Color.White, 24.sp))
-                BasicText("Java 27 · EGL · Compose · production WashRenderer", style = TextStyle(Color(0xffa8dac8), 14.sp))
+                BasicText("Java ${Runtime.version().feature()} · EGL · Compose · production WashRenderer", style = TextStyle(Color(0xffa8dac8), 14.sp))
                 if (!mini) {
                     BasicText(status, style = TextStyle(Color.White, 14.sp))
                     BasicText(text.ifEmpty { "Native text input inspector" } + preedit,

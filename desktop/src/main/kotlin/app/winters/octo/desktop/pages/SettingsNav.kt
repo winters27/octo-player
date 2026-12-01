@@ -430,6 +430,7 @@ private fun settingsHere(app: AppState): SettingsHere {
         discord = hasDiscord(),
         engine = app.sound != null,
         family = app.connection?.family == true,
+        nativeHost = system?.nativeHost == true,
     )
 }
 

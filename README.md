@@ -105,6 +105,7 @@ cd octo-player
 ./gradlew :desktop:packageDmg                                                    # macOS
 ./gradlew :desktop:packageDeb :desktop:packageRpm :desktop:packagePortableZip    # Linux
 ./gradlew :desktop:packageAppImage :desktop:packagePacman                        # Linux: also curl, and Docker off Arch
+./gradlew -Poctowayland=true :desktop-wayland:packagePortable                    # Linux: the opt-in native Wayland build, see desktop-wayland/README.md
 
 # Tests
 ./gradlew :shared:core:allTests :app:testDebugUnitTest :desktop:test

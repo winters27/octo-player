@@ -12,6 +12,6 @@ unset DISPLAY
 LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/octo/wayland"
 mkdir -p "$LOG_DIR"
 exec "$JAVA" --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true \
-    -Xms64m -Xmx1g -XX:+UseG1GC -XX:+UseStringDeduplication \
+    -Xms64m -Xmx1g -XX:+UseG1GC -XX:+UseStringDeduplication -Dskiko.gpu.resourceCacheLimit=@GPU_CACHE_LIMIT@ \
     "-Dkdt.library.folder.path=$ROOT/lib/kdt" "-Dkdt.native.log.path=$LOG_DIR/native.log" \
     -cp "$ROOT/octo-wayland.jar:$ROOT/lib/*" app.winters.octo.wayland.MainKt "$@"

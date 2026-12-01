@@ -108,7 +108,11 @@ object GpuCacheTrim {
         if (!off()) trimmer.start(scope)
     }
 
+    // How many times a trim was asked for, so the tests can see who asks.
+    val requests = AtomicLong()
+
     fun soon() {
+        requests.incrementAndGet()
         if (!off()) trimmer.soon()
     }
 }

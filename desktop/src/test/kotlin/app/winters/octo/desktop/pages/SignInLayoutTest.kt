@@ -37,6 +37,7 @@ import app.winters.octo.desktop.server.CertificateOpened
 import app.winters.octo.desktop.server.CertificateQuestion
 import app.winters.octo.desktop.server.SavedGateway
 import app.winters.octo.desktop.server.readCapped
+import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.SavedServer
 import app.winters.octo.desktop.settings.name
 import app.winters.octo.subsonic.AuthMode
@@ -97,7 +98,7 @@ class SignInLayoutTest {
 
     // The file window gives `chosen` when there is one.
     private fun choosing(chosen: File?): @Composable (@Composable () -> Unit) -> Unit = { content ->
-        if (chosen == null) content() else CompositionLocalProvider(LocalChooseCertificateFile provides { _ -> chosen }) { content() }
+        if (chosen == null) content() else CompositionLocalProvider(LocalChooseCertificateFile provides { _: DesktopOs -> chosen }) { content() }
     }
 
     // Certificate file reads that wait, once held, until let go, at most 10 s.

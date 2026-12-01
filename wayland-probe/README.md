@@ -1,27 +1,28 @@
-# Java 27 / native Wayland GPU probe
+# Native Wayland GPU probe (opt-in build)
 
 A standalone Linux x86_64 diagnostic using Kotlin Desktop Toolkit 0.0.90,
-Compose Multiplatform 1.12.2 and its matched Skiko. It compiles the **actual**
-`desktop/.../wash/WashRenderer.kt` and uses the shared shaders/motion, with
+Compose Multiplatform 1.12.2 and its matched Skiko. It draws with the desktop module's
+own `WashRenderer` and uses the shared shaders/motion, with
 Compose text and pointer targets above it. The small second window exercises
 the mechanics needed by a mini-player, not the production mini-player UI.
 
-The full player is implemented in [`desktop-wayland`](../desktop-wayland/README.md)
-and has a published prerelease. This module remains useful for isolated renderer
+The full player is implemented in [`desktop-wayland`](../desktop-wayland/README.md).
+This module remains useful for isolated renderer
 and protocol checks. See [historical measurements and current scope](RESULTS.md).
 
 ## Build and run
 
-Install JDK 17 and 27, and the normal Linux desktop build dependencies. Run in
+Install JDK 25 and the normal Linux desktop build dependencies. Run in
 a Wayland session with working EGL/OpenGL drivers. KDT's native library also
-needs the usual Wayland, xkbcommon and D-Bus libraries.
+needs the usual Wayland, xkbcommon and D-Bus libraries. The module is in the
+build only with `-Poctowayland=true`.
 
 ```sh
-./gradlew :wayland-probe:installDist
-JAVA_HOME=/path/to/jdk-27 bash wayland-probe/check-gpu.sh /path/to/results
+./gradlew -Poctowayland=true :wayland-probe:installDist
+bash wayland-probe/check-gpu.sh /path/to/results
 
 # Interactive protocol inspector:
-env -u DISPLAY ./gradlew :wayland-probe:run
+env -u DISPLAY ./gradlew -Poctowayland=true :wayland-probe:run
 ```
 
 The acceptance script requires `strace`, `timeout` and Python 3. It runs for
@@ -30,13 +31,15 @@ reads back a rendered frame and checks actual Wayland/DRM syscalls and the
 absence of X11 connections. Run it with the window visible. `GL_RENDERER` values
 identifying llvmpipe, softpipe, swrast or SwiftShader fail; there is no raster
 window fallback. Creating the small synthetic cover on the CPU is texture input,
-not window rendering. `dependency-checks.yml` only **compiles** this probe;
-the full player's CI and hardware checks are documented in its guide.
+not window rendering. The full player's checks are documented in its guide.
 
 The standalone launcher accepts `--seconds=N`, `--exercise` (at least 20 seconds),
 `--fullscreen`, and `--snapshot=/absolute/file.png`. Set
 `-Dkdt.library.folder.path=<installDist>/lib/kdt` and `-Dkdt.native.log.path=...`
-in `JAVA_OPTS` when running it directly. Unset `DISPLAY`.
+in `JAVA_OPTS` when running it directly. Unset `DISPLAY`. The graphics card
+cache cap (`-Dskiko.gpu.resourceCacheLimit`, from `gradle.properties`'
+`octo.gpuCacheLimit`) is in the launcher's default options; a start without
+it stops and says so.
 
 ## Interactive checks
 

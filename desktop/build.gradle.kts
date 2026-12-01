@@ -314,7 +314,7 @@ compose.desktop {
         // Full screen, the wash and lyrics playing, the app grew to 2.2 GB
         // and on OpenGL kept growing. At 64 MB it stays near 1.27 GB on
         // either, at the same processor use (soaks of 2026-10-20).
-        jvmArgs("-Dskiko.gpu.resourceCacheLimit=64m")
+        jvmArgs("-Dskiko.gpu.resourceCacheLimit=${providers.gradleProperty("octo.gpuCacheLimit").get()}")
         // JNA (the audio engine, the system library) loads its native
         // library through System.load; Java 24 and later warn about that on
         // every start and plan to block it unless the app says it may.

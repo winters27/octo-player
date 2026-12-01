@@ -6,9 +6,9 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
 }
 
-// FFM is provided by Java 27. Kotlin currently emits at most Java 25 bytecode.
+// FFM is final since Java 22.
 kotlin {
-    jvmToolchain(27)
+    jvmToolchain(25)
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
 }
 java {
@@ -17,7 +17,6 @@ java {
 }
 
 val kdtNative = configurations.create("kdtNative")
-val kdtVersion = libs.versions.kotlinDesktopToolkit.get()
 dependencies {
     implementation(project(":desktop"))
     implementation(project(":desktop-design"))
@@ -27,8 +26,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
-    implementation("org.jetbrains.kotlin-desktop-toolkit:kotlin-desktop-toolkit-common:$kdtVersion")
-    kdtNative("org.jetbrains.kotlin-desktop-toolkit:kotlin-desktop-toolkit-linux-x64:$kdtVersion")
+    implementation(libs.kotlin.desktop.toolkit.common)
+    kdtNative(libs.kotlin.desktop.toolkit.linux.x64)
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -46,6 +45,8 @@ val shareGpu = tasks.register<Sync>("shareGpu") {
 }
 sourceSets.main { kotlin.srcDir(shareGpu) }
 val mainClassName = "app.winters.octo.wayland.MainKt"
+// The graphics card cache's cap, the same key the desktop app reads.
+val gpuCacheLimit = providers.gradleProperty("octo.gpuCacheLimit").get()
 val waylandVersion = providers.gradleProperty("octoDesktopVersion").orElse("1.0.0-wayland-dev")
 val buildDetails = tasks.register("buildDetails") {
     val output = layout.buildDirectory.dir("generated/buildDetails")
@@ -63,8 +64,8 @@ tasks.register<JavaExec>("run") {
     dependsOn(unpackKdt)
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set(mainClassName)
-    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(27)) })
-    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djava.awt.headless=true", "-Xms64m", "-Xmx1g")
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djava.awt.headless=true", "-Xms64m", "-Xmx1g", "-Dskiko.gpu.resourceCacheLimit=$gpuCacheLimit")
     environment.remove("DISPLAY")
     systemProperty("kdt.library.folder.path", layout.buildDirectory.dir("kdt").get().asFile.absolutePath)
 }
@@ -83,14 +84,17 @@ val installDist = tasks.register<Sync>("installDist") {
     }
     from(tasks.jar) { rename { "octo-wayland.jar" } }
     from(unpackKdt) { into("lib/kdt") }
-    from("packaging/octo-wayland") { filePermissions { unix("rwxr-xr-x") } }
+    from("packaging/octo-wayland") {
+        filePermissions { unix("rwxr-xr-x") }
+        filter { line -> line.replace("@GPU_CACHE_LIMIT@", gpuCacheLimit) }
+    }
     from(rootProject.file("LICENSE"))
     from("README.md")
     into(layout.buildDirectory.dir("install/Octo-Wayland"))
 }
 
 val runtimeDir = layout.buildDirectory.dir("runtime")
-val runtimeJava = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(27)) }
+val runtimeJava = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) }
 val makeRuntime = tasks.register<Exec>("makeRuntime") {
     val modules = listOf("java.desktop", "java.logging", "java.net.http", "java.management", "java.instrument",
         "java.naming", "java.xml", "java.sql", "jdk.unsupported", "jdk.crypto.ec", "jdk.security.auth", "jdk.charsets", "jdk.localedata")

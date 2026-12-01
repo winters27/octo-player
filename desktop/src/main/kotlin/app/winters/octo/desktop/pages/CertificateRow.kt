@@ -49,8 +49,8 @@ import app.winters.octo.desktop.settings.DesktopOs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
-import java.awt.FileDialog
-import java.awt.Frame
+import app.winters.octo.desktop.system.DesktopServices
+import app.winters.octo.desktop.system.FileRequest
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -92,7 +92,7 @@ internal fun CertificateRow(app: AppState, form: SignInForm, replacingId: String
             GlazeCapsule(
                 null,
                 if (name == null) SignInWords.CERT_CHOOSE else SignInWords.CERT_CHANGE,
-                { choose(app.os)?.let { openChosenCertificate(app, form, it.absolutePath, scope, opener) } },
+                { scope.launch { choose(app.os)?.let { openChosenCertificate(app, form, it.absolutePath, scope, opener) } } },
                 Modifier.focusRequester(form.certificateButton),
                 enabled = !form.certificateOpening,
                 height = ControlHeight.M,
@@ -127,20 +127,15 @@ internal fun certificateDate(at: Instant): String =
 internal fun isCertificateFileName(name: String): Boolean =
     name.endsWith(".p12", ignoreCase = true) || name.endsWith(".pfx", ignoreCase = true)
 
-// The system's file window for a certificate file. On Windows the window
-// lists only those; elsewhere the name filter does.
-internal fun chooseCertificateFile(os: DesktopOs): File? {
-    val dialog = FileDialog(null as Frame?, SignInWords.CERT_TITLE, FileDialog.LOAD)
-    if (os == DesktopOs.Windows) dialog.file = "*.p12;*.pfx"
-    dialog.setFilenameFilter { _, name -> isCertificateFileName(name) }
-    dialog.isVisible = true
-    val name = dialog.file ?: return null
-    return File(dialog.directory, name)
-}
+// The system's file window for a certificate file, through the window host's
+// file picker. On Windows the window lists only those; elsewhere the name
+// filter does.
+internal suspend fun chooseCertificateFile(os: DesktopOs): File? =
+    DesktopServices.files.choose(FileRequest(SignInWords.CERT_TITLE, extensions = setOf("p12", "pfx")))
 
 // The window the row's Choose picks a file in: the system's own, unless a
 // test gives one of its own.
-internal val LocalChooseCertificateFile = staticCompositionLocalOf<(DesktopOs) -> File?> { ::chooseCertificateFile }
+internal val LocalChooseCertificateFile = staticCompositionLocalOf<suspend (DesktopOs) -> File?> { ::chooseCertificateFile }
 
 // Opens a file chosen on the row, with an empty password first; only a
 // file that needs one asks for it, over `opener` (the pop-up the row is

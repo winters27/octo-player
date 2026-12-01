@@ -30,6 +30,8 @@ jna = "5.19.1"
 dbusJava = "5.2.2"
 bouncycastle = "1.86"
 junit = "4.13.2"
+# The opt-in Wayland build's window toolkit (settings.gradle.kts, -Poctowayland=true).
+kotlinDesktopToolkit = "0.0.90"
 androidxTestRunner = "1.7.0"
 androidxTestJunit = "1.3.0"
 robolectric = "4.16"
@@ -98,6 +100,8 @@ bouncycastle-prov = { group = "org.bouncycastle", name = "bcprov-jdk18on", versi
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+kotlin-desktop-toolkit-common = { group = "org.jetbrains.kotlin-desktop-toolkit", name = "kotlin-desktop-toolkit-common", version.ref = "kotlinDesktopToolkit" }
+kotlin-desktop-toolkit-linux-x64 = { group = "org.jetbrains.kotlin-desktop-toolkit", name = "kotlin-desktop-toolkit-linux-x64", version.ref = "kotlinDesktopToolkit" }
 androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
 androidx-test-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestJunit" }
 kotlin-test = { group = "org.jetbrains.kotlin", name = "kotlin-test", version.ref = "kotlin" }

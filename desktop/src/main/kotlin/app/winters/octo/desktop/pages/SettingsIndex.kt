@@ -39,6 +39,9 @@ data class SettingsHere(
     val discord: Boolean = false,
     val engine: Boolean = false,
     val family: Boolean = false,
+    // A window host of the system's own (the opt-in Wayland build), where the
+    // compositor places windows and draws their title bars.
+    val nativeHost: Boolean = false,
 )
 
 // What a setting needs to show.
@@ -50,7 +53,8 @@ enum class SettingsNeed {
     Discord,
     Engine,
     NoEngine,
-    Family;
+    Family,
+    NotNativeHost;
 
     fun metBy(here: SettingsHere): Boolean = when (this) {
         Windows -> here.os == DesktopOs.Windows
@@ -61,6 +65,7 @@ enum class SettingsNeed {
         Engine -> here.engine
         NoEngine -> !here.engine
         Family -> here.family
+        NotNativeHost -> !here.nativeHost
     }
 }
 
@@ -310,7 +315,7 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         card("Window", keywords = listOf("system", "window"), listed = false) {
             row("Keep playing when the window closes", listOf("tray", "menu bar", "close", "background", "minimize", "hide"), "Octo stays in the tray", needs = setOf(SettingsNeed.Tray))
             row("Now playing notifications", listOf("notifications", "notify", "toast", "popup", "song change"), "While Octo's window is behind others", needs = setOf(SettingsNeed.Notifications))
-            row("Use the system title bar", listOf("title bar", "frame", "window border", "native", "decorations"), "Takes effect the next time Octo opens", needs = setOf(SettingsNeed.NotMac))
+            row("Use the system title bar", listOf("title bar", "frame", "window border", "native", "decorations"), "Takes effect the next time Octo opens", needs = setOf(SettingsNeed.NotMac, SettingsNeed.NotNativeHost))
             row("Media keys", listOf("keyboard", "play pause", "media controls", "headset buttons"), "Whether the media keys reach Octo")
             row("NVIDIA overlay", listOf("nvidia", "geforce", "overlay", "share", "instant replay", "memory", "game", "popup"), "Stops NVIDIA's game overlay popping up when Octo opens", needs = setOf(SettingsNeed.Windows))
         }
@@ -320,8 +325,8 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         }
         card("Mini player", listed = false) {
             row("Mini player", listOf("small window", "compact", "miniplayer", "widget", "ctrl+m"), "A small window in place of this one")
-            row("Keep it above other windows", listOf("always on top", "on top", "mini player", "float"), "The mini player stays above other windows")
-            row("Pin it in place", listOf("lock", "pin", "mini player", "move", "position"), "The mini player stays where it is")
+            row("Keep it above other windows", listOf("always on top", "on top", "mini player", "float"), "The mini player stays above other windows", needs = setOf(SettingsNeed.NotNativeHost))
+            row("Pin it in place", listOf("lock", "pin", "mini player", "move", "position"), "The mini player stays where it is", needs = setOf(SettingsNeed.NotNativeHost))
         }
     }
     page(SettingsKey.Keys) {

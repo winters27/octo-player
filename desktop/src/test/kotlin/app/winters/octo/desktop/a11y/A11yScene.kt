@@ -83,6 +83,9 @@ class A11yScene(
     // any app, and Discord in a build with it), made with the app when
     // asked for; keys are claimed from a pretend system.
     withSystem: Boolean = false,
+    // Those ties made for a window host of the system's own (the opt-in
+    // Wayland build), as it makes them.
+    nativeHost: Boolean = false,
     // More answers for the pretend server, given after the usual ones (so
     // they can replace them) and before the app starts.
     serve: (FakeServer) -> Unit = {},
@@ -155,7 +158,7 @@ class A11yScene(
                 updates = updater,
             )
             if (withSystem) {
-                system = SystemIntegration(app, AppPlaces(File(folder, "config").apply { mkdirs() }, File(folder, "cache").apply { mkdirs() }), os, null, hotkeys = FakeHotkeys())
+                system = SystemIntegration(app, AppPlaces(File(folder, "config").apply { mkdirs() }, File(folder, "cache").apply { mkdirs() }), os, null, hotkeys = FakeHotkeys(), nativeHost = nativeHost)
             }
         }
         if (!signedOut) waitFor { app.library?.index != null }

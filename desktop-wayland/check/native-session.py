@@ -368,7 +368,7 @@ try:
     a, b = [str(o['id']) for o in outputs]
     run('kscreen-doctor', f'output.{a}.scale.1', f'output.{a}.position.0,0', f'output.{b}.scale.1.5', f'output.{b}.position.1280,0')
     profile = OUT / f'profile-{time.time_ns()}'
-    env = dict(os.environ, OCTO_PROFILE_DIR=str(profile), JAVA_HOME=os.environ.get('JAVA_HOME', '/usr/lib/jvm/java-27-openjdk'),
+    env = dict(os.environ, OCTO_PROFILE_DIR=str(profile), JAVA_HOME=os.environ.get('JAVA_HOME', '/usr/lib/jvm/java-25-openjdk'),
                JAVA_TOOL_OPTIONS=f'-Docto.wayland.capture={OUT}/frame.png -Docto.wayland.seconds=360', GTK_A11Y='none', NO_AT_BRIDGE='1')
     env.pop('DISPLAY', None)
     if os.environ.get('OCTO_CHECK_WIRE') == '1':

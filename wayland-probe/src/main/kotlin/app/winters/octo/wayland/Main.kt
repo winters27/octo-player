@@ -18,7 +18,7 @@ fun main(args: Array<String>) {
 }
 
 private fun runProbe(args: Array<String>) {
-    check(Runtime.version().feature() == 27) { "Run the probe on Java 27" }
+    check(Runtime.version().feature() >= 25) { "Run the probe on Java 25 or newer" }
     check(System.getenv("DISPLAY").isNullOrEmpty()) { "Unset DISPLAY to rule out XWayland" }
     check(!System.getenv("WAYLAND_DISPLAY").isNullOrEmpty()) { "A Wayland compositor is required" }
     System.setProperty("java.awt.headless", "true")
@@ -193,6 +193,6 @@ private fun runProbe(args: Array<String>) {
         }
         failure?.let { throw it }
         check(seconds == 0L || completed) { "Probe closed before the timed run completed" }
-        println("probe: PASS java=27 native-wayland hardware-gpu")
+        println("probe: PASS java=${Runtime.version().feature()} native-wayland hardware-gpu")
     }
 }
