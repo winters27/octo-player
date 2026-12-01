@@ -172,6 +172,7 @@ internal data class LineExtras(
     val trimmed: Int? = null,
     val wash: WashCounts? = null,
     val eventsDropped: String? = null,
+    val cheap: CheapHeap? = null,
 )
 
 // The still wash's counts since the last memory line: `take` hands them
@@ -198,6 +199,7 @@ internal class LineSources(
     private val queued: () -> EngineQueued? = { null },
     private val trimmed: () -> Int? = { GpuCacheTrim.lastTrimmed },
     private val dropped: () -> String? = { MemoryEvents.app.takeDropped() },
+    private val cheap: () -> CheapHeap? = ::readCheapHeap,
 ) {
     fun extras(context: LineContext): LineExtras {
         val facts = context.facts
@@ -211,6 +213,7 @@ internal class LineSources(
             trimmed = runCatching { trimmed() }.getOrNull(),
             wash = runCatching { wash.take() }.getOrNull(),
             eventsDropped = runCatching { dropped() }.getOrNull(),
+            cheap = runCatching { cheap() }.getOrNull(),
         )
     }
 }
@@ -220,7 +223,7 @@ internal fun extrasText(e: LineExtras): String =
     "render=${e.render ?: "?"} full=${e.full?.let { if (it) "yes" else "no" } ?: "?"} page=${e.page ?: "?"} panel=${e.panel ?: "?"} " +
         "probe=${e.probe?.probe ?: "?"} probesWaiting=${e.probe?.waiting ?: "?"} skiaLive=${e.probe?.live ?: "?"} cleaner=${e.probe?.cleaner ?: "?"} " +
         "queued=${e.queued?.let { "${it.events}/${it.commands}" } ?: "?"} trimmed=${e.trimmed ?: "?"} " +
-        "wash=${e.wash?.let { "${it.live}/${it.kept}/${it.made}" } ?: "?"} eventsDropped=${e.eventsDropped ?: "?"}"
+        "wash=${e.wash?.let { "${it.live}/${it.kept}/${it.made}" } ?: "?"} eventsDropped=${e.eventsDropped ?: "?"} cheap=${cheapText(e.cheap)}"
 
 // One log line for a reading, as the memory log writes it. Every value is
 // one word, so the line splits on spaces. `extras` are the parts after
@@ -448,7 +451,8 @@ private val TimeText: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-d
 internal fun nowText(clock: Clock = Clock.systemDefaultZone()): String = LocalDateTime.now(clock).format(TimeText)
 
 // Writes a start line, then the event and look lines that came before the
-// log was open, then one memory line a minute in and every 10 minutes after,
+// log was open, then one memory line a minute in and every `everyMinutes`
+// (10 for the app; a soak run writes one a minute, to read its floors),
 // and the renderer once it is known. From then on, with each memory line, a
 // hooks line when the modules other programs put into the app change; their
 // names go to modules.log beside it, never into the memory log that bug
@@ -461,6 +465,7 @@ internal fun startMemoryLog(
     sources: LineSources = LineSources(),
     events: MemoryEvents = MemoryEvents.app,
     reopens: () -> Long?,
+    everyMinutes: Long = 10,
 ) {
     scope.launch(Dispatchers.IO) {
         runCatching {
@@ -498,7 +503,7 @@ internal fun startMemoryLog(
                         logHooks(nowText(), runCatching { loadedHooks() }.getOrNull(), hookLines, log, modules)
                     }
                 }
-                delay(10 * 60_000L)
+                delay(everyMinutes * 60_000L)
             }
         }
     }

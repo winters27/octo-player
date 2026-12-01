@@ -241,7 +241,36 @@ class MemoryLogTest {
         queued = { EngineQueued(0, 1) },
         trimmed = { 2 },
         dropped = { "0" },
+        cheap = { CheapHeap(80L * 1024 * 1024, 180_879_360L) },
     )
+
+    @Test
+    fun theCheapFieldIsAllocatedOverCommittedInMegabytesWithOneDecimal() {
+        assertEquals("80.0/172.5", cheapText(CheapHeap(80L * 1024 * 1024, 180_879_360L)))
+        assertEquals("0.0/0.0", cheapText(CheapHeap(0, 0)))
+        assertEquals("?", cheapText(null))
+    }
+
+    @Test
+    fun aCheapReadThatThrowsLeavesTheFieldUnread() {
+        val line = memoryLine(
+            "t", 1, unknown, "tray", false, 0, null, windows = true,
+            extras = LineSources(
+                wash = Counts(WashCounts(0, 0, 0)), probe = { null }, queued = { null }, trimmed = { null }, dropped = { null },
+                cheap = { error("no heap") },
+            ).extras(LineContext("tray", false)),
+        )
+        assertTrue(line, line.endsWith(" eventsDropped=? cheap=?"))
+    }
+
+    @Test
+    fun theCheapHeapReadsSaneNumbersOnWindowsAndLinux() {
+        Assume.assumeTrue(System.getProperty("os.name").let { it.startsWith("Windows") || it == "Linux" })
+        val heap = readCheapHeap()
+        assertNotNull(heap)
+        assertTrue(heap.toString(), heap!!.allocatedBytes > 0)
+        assertTrue(heap.toString(), heap.allocatedBytes <= heap.committedBytes)
+    }
 
     private val facts = WindowFacts(full = true, page = "Album", panel = "lyrics", render = "DIRECT3D,mini:OPENGL")
 
@@ -255,7 +284,7 @@ class MemoryLogTest {
                 "trims=0 trimFreed=5 gpuc=300 swap=50 nonheap=70/80 direct=20/12 mapped=3 other=500 covers=40/210 loops=1 " +
                 "streams=2/0 infos=4 overlays=nvidia-overlay:4600:5,rtss:?:1 window=shown playing=yes " +
                 "render=DIRECT3D,mini:OPENGL full=yes page=Album panel=lyrics probe=freed probesWaiting=0 skiaLive=1234 cleaner=idle " +
-                "queued=0/1 trimmed=2 wash=3/120/1 eventsDropped=0",
+                "queued=0/1 trimmed=2 wash=3/120/1 eventsDropped=0 cheap=80.0/172.5",
             line,
         )
         assertTrue(line.split(' ').drop(1).all { it.count { c -> c == '=' } == 1 })
@@ -264,7 +293,7 @@ class MemoryLogTest {
             unread,
             unread.endsWith(
                 " window=tray playing=no render=? full=? page=? panel=? probe=? probesWaiting=? skiaLive=? cleaner=? " +
-                    "queued=? trimmed=? wash=? eventsDropped=?",
+                    "queued=? trimmed=? wash=? eventsDropped=? cheap=?",
             ),
         )
         // The report's "Memory now" stops before the window's parts, as before.

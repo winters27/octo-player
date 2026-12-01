@@ -100,8 +100,19 @@
 #   -Marker <file>    where a display run notes what it changed (default
 #                     %USERPROFILE%\.octo-soak\display-changed.json)
 #   -Compare <before>,<after> compares two finished runs (labels or folders):
-#                     prints STEPS, PRIVATE and NATIVE and exits 3 unless
-#                     PRIVATE and NATIVE pass
+#                     prints STEPS, PRIVATE, NATIVE and COMMITTED and exits 3
+#                     unless all three of those pass. NATIVE and COMMITTED
+#                     read the memory lines' cheap= field, the C heap's
+#                     allocated and committed MB (the app writes a memory
+#                     line a minute in a soak run): NATIVE is the allocated
+#                     rise from minute 3 (after at most 16 MB and at most
+#                     half of before; a before with no cheap= values prints
+#                     before=? and is judged on 16 MB alone), COMMITTED the
+#                     after run's committed rise from minute 5 (at most 16
+#                     MB; the Windows app uses the Segment Heap, which holds
+#                     committed flat). A floor is the lowest of 5 memory
+#                     lines in a row; fewer than 10 values is too few and
+#                     fails
 #   -SelfTest         checks the script's reading of jcmd's answers and its gates
 #   -Only <group>     with -SelfTest, runs only that group of the checks in
 #                     soak-desktop-selftest.ps1
@@ -718,33 +729,40 @@ function Test-PrivateFloor($Rows, [int]$MinKept = 60, [double]$From = 15) {
     [pscustomobject]@{ Ok = $true; Slope = $slope; Kept = $kept.Count; Text = "private floor $slope MB/h from minute $From on $($kept.Count) samples within committed $floor + 32 MB" }
 }
 
-# The minute samples' memory outside the JVM less the graphics card's
-# committed memory, from minute $From, leaving out a sample whose two
-# committed reads differ by 64 MB or more (a block stepped while it was
-# taken).
-function Get-RegularNative($Samples, [double]$From = 3) {
-    @($Samples | Where-Object { "$($_.Note)" -eq "" } | ForEach-Object {
-        $minute = [double]$_.Minute
-        $outside = ConvertTo-Number $_.OutsideJvmMB
-        $committed = ConvertTo-Number $_.GpuCommittedMB
-        $after = ConvertTo-Number $_.GpuCommittedAfterMB
-        $straddled = $null -ne $after -and $null -ne $committed -and [math]::Abs($after - $committed) -ge 64
-        if ($minute -ge $From -and $null -ne $outside -and $null -ne $committed -and -not $straddled) {
-            [pscustomobject]@{ Minute = $minute; NativeMB = $outside - $committed }
+# The memory lines' cheap= field (the C heap's allocated and committed MB),
+# one row for each line that has a value, oldest first.
+function Get-CheapRows($Lines) {
+    foreach ($line in @($Lines)) {
+        if ($line -match '^\S+ min=(\d+) .* cheap=(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)(?:\s|$)') {
+            [pscustomobject]@{ Minute = [double]$Matches[1]; Allocated = [double]$Matches[2]; Committed = [double]$Matches[3] }
         }
-    })
+    }
 }
 
-# How much native memory rose: the median of each 5 regular samples in a
-# row, the last against the first from minute $From.
-function Test-NativeRise($Samples, [double]$From = 3) {
-    $regular = @(Get-RegularNative $Samples $From)
-    if ($regular.Count -lt 10) { return [pscustomobject]@{ Ok = $false; Rise = $null; Text = "too few ($($regular.Count) regular samples from minute $From, need 10)" } }
+# How much one cheap= value rose ($Field is Allocated or Committed): floors
+# are the lowest of each 5 lines in a row that have a value, and the rise is
+# the last floor less the first floor whose window starts at minute $From.
+# Lowest, not median: between collections the allocated bytes include
+# dropped Skia objects waiting for the cleaner. Fewer than 10 values from
+# minute $From is too few. Free is the committed bytes the last line held
+# without allocating them.
+function Test-CheapRise($Rows, [string]$Field, [double]$From) {
+    $late = @(@($Rows) | Where-Object { $_.Minute -ge $From })
+    if ($late.Count -lt 10) {
+        return [pscustomobject]@{ Ok = $false; Rise = $null; Free = $null; Count = $late.Count; Text = "too few ($($late.Count) memory lines with cheap= from minute $From, need 10)" }
+    }
     $floors = @()
-    for ($k = 0; $k + 5 -le $regular.Count; $k++) { $floors += Get-Median @($regular[$k..($k + 4)] | ForEach-Object { $_.NativeMB }) }
+    for ($k = 0; $k + 5 -le $late.Count; $k++) { $floors += (@($late[$k..($k + 4)] | ForEach-Object { $_.$Field }) | Measure-Object -Minimum).Minimum }
     $rise = [math]::Round($floors[-1] - $floors[0], 1)
-    [pscustomobject]@{ Ok = $true; Rise = $rise; Text = "native rise $rise MB from minute $From ($($regular.Count) regular samples)" }
+    $free = [math]::Round($late[-1].Committed - $late[-1].Allocated)
+    [pscustomobject]@{ Ok = $true; Rise = $rise; Free = $free; Count = $late.Count; Text = "$($Field.ToLower()) rise $rise MB from minute $From ($($late.Count) memory lines, free at the end $free MB)" }
 }
+
+# The allocated rise from minute 3 (NATIVE) and the committed rise from
+# minute 5, after the warmup (COMMITTED).
+function Test-NativeRise($Rows) { Test-CheapRise $Rows "Allocated" 3 }
+
+function Test-CommittedRise($Rows) { Test-CheapRise $Rows "Committed" 5 }
 
 # Rises and falls of 64 MB or more in the graphics card's dedicated memory
 # between one 5 s sample and the next, from minute $From.
@@ -774,13 +792,13 @@ function Get-GateVerdict([string]$Mode, $Verdict, [bool]$LogFound, $Seen, [bool]
 # ---- Comparing two finished runs ----
 
 function Read-RunResults([string]$Folder) {
-    $file = Join-Path $Folder "samples.csv"
-    $samples = if (Test-Path $file) { @(Import-Csv $file) } else { @() }
     $fast = @(Get-FastRows $Folder)
+    $cheap = @(Get-CheapRows (Read-AppLogLines $Folder))
     [pscustomobject]@{
         Steps = $(if ($fast.Count) { Test-StepCount $fast } else { $null })
         Private = Test-PrivateFloor $fast
-        Native = Test-NativeRise $samples
+        Native = Test-NativeRise $cheap
+        Committed = Test-CommittedRise $cheap
     }
 }
 
@@ -790,8 +808,12 @@ function Format-Signed([double]$Value) {
 }
 
 # The before and after runs' lines: the step count for information, the
-# private floor's slope (after at most before + 30 MB/h) and the native rise
-# (after at most 64 MB and at most half of before).
+# private floor's slope (after at most before + 30 MB/h), the allocated rise
+# of the C heap (NATIVE: after at most 16 MB and at most half of before; a
+# before with no cheap= values, as the image before the field is, is judged
+# on 16 MB alone and prints before=?) and the committed rise of the after
+# run alone (COMMITTED: at most 16 MB from minute 5; the before's is printed
+# for information).
 function Get-CompareVerdict($Before, $After) {
     $lines = @()
     $stepsBefore = if ($Before.Steps) { $Before.Steps.Up } else { "?" }
@@ -804,15 +826,28 @@ function Get-CompareVerdict($Before, $After) {
         $privateOk = $false
         $lines += "PRIVATE FAIL (before: $($Before.Private.Text); after: $($After.Private.Text))"
     }
-    if ($Before.Native.Ok -and $After.Native.Ok) {
+    if ($After.Native.Ok -and $Before.Native.Ok) {
         $rise = $After.Native.Rise
-        $nativeOk = ($rise -le 64) -and ($rise -le $Before.Native.Rise / 2)
+        $nativeOk = ($rise -le 16) -and ($rise -le $Before.Native.Rise / 2)
         $lines += "NATIVE before=$(Format-Signed $Before.Native.Rise) after=$(Format-Signed $rise) MB $(if ($nativeOk) { 'PASS' } else { 'FAIL' })"
+    } elseif ($After.Native.Ok -and $Before.Native.Count -eq 0) {
+        $rise = $After.Native.Rise
+        $nativeOk = $rise -le 16
+        $lines += "NATIVE before=? after=$(Format-Signed $rise) MB $(if ($nativeOk) { 'PASS' } else { 'FAIL' }) (the before run has no cheap= values, so judged on after <= 16 alone)"
     } else {
         $nativeOk = $false
         $lines += "NATIVE FAIL (before: $($Before.Native.Text); after: $($After.Native.Text))"
     }
-    [pscustomobject]@{ Ok = ($privateOk -and $nativeOk); Lines = $lines }
+    if ($After.Committed.Ok) {
+        $committedRise = $After.Committed.Rise
+        $committedOk = $committedRise -le 16
+        $beforeText = if ($Before.Committed.Ok) { "; before=$(Format-Signed $Before.Committed.Rise) MB, for information" } else { "" }
+        $lines += "COMMITTED after=$(Format-Signed $committedRise) MB (free at end $($After.Committed.Free) MB$beforeText) $(if ($committedOk) { 'PASS' } else { 'FAIL' })"
+    } else {
+        $committedOk = $false
+        $lines += "COMMITTED FAIL (after: $($After.Committed.Text))"
+    }
+    [pscustomobject]@{ Ok = ($privateOk -and $nativeOk -and $committedOk); Lines = $lines }
 }
 
 # ---- Display options ----
@@ -1392,11 +1427,14 @@ try {
         $summary += (Test-StepCount $fast).Text + " (for information)"
         $summary += "Private floor: $((Test-PrivateFloor $fast).Text)"
     }
-    $summary += "Native: $((Test-NativeRise $samples).Text)"
     if ($Gate -eq "stillgpu") { $summary += "Still slope (for information): $((Test-SlopeGate 'still' $samples).Text)" }
     $washVerdict = $null
     if ($logFound) {
-        $fields = @(Get-MemoryLineFields (Read-AppLogLines $out))
+        $appLines = @(Read-AppLogLines $out)
+        $cheapRows = @(Get-CheapRows $appLines)
+        $summary += "Native: $((Test-NativeRise $cheapRows).Text)"
+        $summary += "Committed: $((Test-CommittedRise $cheapRows).Text)"
+        $fields = @(Get-MemoryLineFields $appLines)
         $summary += "Memory lines: " + (($fields | ForEach-Object { "min=$($_.Minute) wash=$(if ($null -ne $_.Wash) { $_.Wash } else { '-' }) trims=$(if ($null -ne $_.Trims) { $_.Trims } else { '-' })" }) -join "; ")
         $washVerdict = Test-WashEngaged $fields
         $summary += $washVerdict.Text

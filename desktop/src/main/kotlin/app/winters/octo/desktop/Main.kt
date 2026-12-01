@@ -417,6 +417,7 @@ fun main(args: Array<String>) {
                         },
                         sources = LineSources(queued = { (app.player as? EnginePlayer)?.engine?.queued() }),
                         reopens = { (app.player as? EnginePlayer)?.engine?.deviceReopens() },
+                        everyMinutes = if (System.getProperty(SOAK_RUN) != null) 1 else 10,
                     )
                     GpuCacheTrim.start(app.scope)
                     // The sound's output changing, as an event line; the first

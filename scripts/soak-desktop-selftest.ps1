@@ -38,12 +38,6 @@ function ConvertFrom-Levels([string]$Text) {
     $rows
 }
 
-# Minute samples from minute 0 to 39 whose native memory (outside the JVM
-# less GPU committed) is given by minute.
-function New-NativeRows([scriptblock]$Native, [double]$Committed = 228) {
-    @(0..39 | ForEach-Object { [pscustomobject]@{ Minute = [double]$_; Note = ""; GpuCommittedMB = $Committed; OutsideJvmMB = (& $Native $_) + $Committed } })
-}
-
 $scratch = Join-Path ([IO.Path]::GetTempPath()) "octo-soak-selftest-$PID"
 if (Test-Path $scratch) { Remove-Item -Recurse -Force $scratch }
 New-Item -ItemType Directory -Force $scratch | Out-Null
@@ -250,38 +244,56 @@ if (Test-Group "steps") {
     $nativeBefore = [pscustomobject]@{ Ok = $true; Rise = 100; Text = "" }
     $nativeAfter = [pscustomobject]@{ Ok = $true; Rise = 10; Text = "" }
     $private = [pscustomobject]@{ Ok = $true; Slope = 50; Text = "" }
-    $one = Get-CompareVerdict ([pscustomobject]@{ Steps = $trimmed; Private = $private; Native = $nativeBefore }) ([pscustomobject]@{ Steps = $held; Private = $private; Native = $nativeAfter })
-    $two = Get-CompareVerdict ([pscustomobject]@{ Steps = $held; Private = $private; Native = $nativeBefore }) ([pscustomobject]@{ Steps = $trimmed; Private = $private; Native = $nativeAfter })
+    $committed = [pscustomobject]@{ Ok = $true; Rise = 0; Free = 90; Text = "" }
+    $one = Get-CompareVerdict ([pscustomobject]@{ Steps = $trimmed; Private = $private; Native = $nativeBefore; Committed = $committed }) ([pscustomobject]@{ Steps = $held; Private = $private; Native = $nativeAfter; Committed = $committed })
+    $two = Get-CompareVerdict ([pscustomobject]@{ Steps = $held; Private = $private; Native = $nativeBefore; Committed = $committed }) ([pscustomobject]@{ Steps = $trimmed; Private = $private; Native = $nativeAfter; Committed = $committed })
     Check "STEPS before=9 after=1 is printed" ($one.Lines[0] -like "STEPS before=9 after=1 *")
     Check "the step counts never change the verdict" ($one.Ok -eq $two.Ok -and $one.Ok)
 }
 
 if (Test-Group "native") {
-    $traced = Test-NativeRise (ConvertFrom-MinuteRows $TracedRun)
-    Check "the traced run's native rise is about +131 MB ($($traced.Rise))" ($traced.Ok -and [math]::Abs($traced.Rise - 131.4) -le 5)
-    Check "the trimmed run's native rise is about +112 MB" ([math]::Abs((Test-NativeRise (ConvertFrom-MinuteRows $TrimmedRun)).Rise - 112.2) -le 5)
-    Check "the held run's native rise is about +135 MB" ([math]::Abs((Test-NativeRise (ConvertFrom-MinuteRows $HeldRun)).Rise - 135.2) -le 5)
-    $step = { param([double]$rise) New-NativeRows { param($m) if ($m -le 20) { 600 } else { 600 + $rise } }.GetNewClosure() }
-    $run = { param($nativeRise) [pscustomobject]@{ Steps = $null; Private = [pscustomobject]@{ Ok = $true; Slope = 10; Text = "" }; Native = $nativeRise } }
-    $line = { param($verdict) @($verdict.Lines | Where-Object { $_ -like "NATIVE *" })[0] }
-    $flat = Test-NativeRise (& $step 20)
-    Check "a flat run at +20 against the traced run passes" ((& $line (Get-CompareVerdict (& $run $traced) (& $run $flat))) -eq "NATIVE before=+131 after=+20 MB PASS")
-    Check "an after-rise of +80 fails, over 64" ((& $line (Get-CompareVerdict (& $run (Test-NativeRise (& $step 200))) (& $run (Test-NativeRise (& $step 80))))) -match 'FAIL$')
-    Check "an after-rise of +60 against +100 fails, over half" ((& $line (Get-CompareVerdict (& $run (Test-NativeRise (& $step 100))) (& $run (Test-NativeRise (& $step 60))))) -match 'FAIL$')
-    $block = @(0..39 | ForEach-Object { $c = if ($_ -lt 10) { 228 } else { 356 }; [pscustomobject]@{ Minute = [double]$_; Note = ""; GpuCommittedMB = $c; OutsideJvmMB = 600 + $c } })
-    Check "a 128 MB GPU block taken by both counters adds nothing" ((Test-NativeRise $block).Rise -eq 0)
-    $spike = New-NativeRows { param($m) if ($m -eq 20) { 800 } else { 600 } }
-    Check "one spike sample leaves the rise unchanged" ((Test-NativeRise $spike).Rise -eq 0)
-    $straddled = @(0..39 | ForEach-Object {
-        $late = $_ -ge 37
-        [pscustomobject]@{ Minute = [double]$_; Note = ""; GpuCommittedMB = 228; OutsideJvmMB = $(if ($late) { 600 + 228 + 128 } else { 600 + 228 }); GpuCommittedAfterMB = $(if ($late) { 356 } else { 228 }) }
-    })
-    Check "samples whose two committed reads straddle a block step are left out" ((Test-NativeRise $straddled).Rise -eq 0)
-    $unread = @($straddled | ForEach-Object { [pscustomobject]@{ Minute = $_.Minute; Note = ""; GpuCommittedMB = $_.GpuCommittedMB; OutsideJvmMB = $_.OutsideJvmMB } })
-    Check "without the second read the same samples would read +128" ((Test-NativeRise $unread).Rise -eq 128)
-    $short = @(New-NativeRows { param($m) 600 } | Where-Object { $_.Minute -le 11 })
-    $few = Test-NativeRise $short
-    Check "fewer than 10 regular samples from minute 3 is too few" (-not $few.Ok -and $few.Text -match '^too few')
+    # The memory lines' cheap= field, as the app writes it.
+    $text = Get-CheapRows @(
+        "2026-11-30T10:01:00 min=1 private=800 window=shown playing=yes wash=0/0/0 eventsDropped=0 cheap=78.1/193.4",
+        "2026-11-30T10:02:00 min=2 private=800 window=shown playing=yes wash=0/0/0 eventsDropped=0 cheap=?",
+        "2026-11-30T10:03:00 min=3 private=800 window=shown playing=yes wash=0/0/0 eventsDropped=0 cheap=79.0/195.2",
+        "2026-11-30T10:03:00 event display off",
+        "2026-11-30T10:04:00 min=4 private=800 window=shown playing=yes"
+    )
+    Check "only lines with a cheap= value make rows, minute and both values read" (@($text).Count -eq 2 -and $text[1].Minute -eq 3 -and $text[1].Allocated -eq 79.0 -and $text[1].Committed -eq 195.2)
+    $rows = { param($allocated, $committed, [int]$count = 40) @(0..($count - 1) | ForEach-Object { [pscustomobject]@{ Minute = [double]$_; Allocated = [double](& $allocated $_); Committed = [double](& $committed $_) } }) }
+    $run = { param($nativeRise, $committedRise) [pscustomobject]@{ Steps = $null; Private = [pscustomobject]@{ Ok = $true; Slope = 10; Text = "" }; Native = $nativeRise; Committed = $committedRise } }
+    $line = { param($verdict, $name) @($verdict.Lines | Where-Object { $_ -like "$name *" })[0] }
+    $flatCommitted = Test-CommittedRise (& $rows { param($m) 80 } { param($m) 172 })
+    # Allocated flat (it dips and spikes between collections) while committed climbs 35 MB: the NT heap's creep.
+    $creepRows = & $rows { param($m) if ($m % 7 -eq 0) { 140 } else { 80 + ($m % 3) } } { param($m) 190 + [math]::Min(35, [math]::Max(0, $m - 5) * 2) }
+    $creepNative = Test-NativeRise $creepRows
+    $creepCommitted = Test-CommittedRise $creepRows
+    Check "allocated flat under spikes reads about 0 ($($creepNative.Rise))" ($creepNative.Ok -and [math]::Abs($creepNative.Rise) -le 2)
+    Check "committed climbing 35 MB reads +35 ($($creepCommitted.Rise))" ($creepCommitted.Ok -and $creepCommitted.Rise -eq 35)
+    $before = Test-NativeRise (& $rows { param($m) 80 + [math]::Max(0, $m - 3) * 2 } { param($m) 200 })
+    $verdict = Get-CompareVerdict (& $run $before $flatCommitted) (& $run $creepNative $flatCommitted)
+    Check "a flat allocated run with committed climbing passes NATIVE" ((& $line $verdict "NATIVE") -match 'PASS$')
+    Check "committed climbing 35 MB fails COMMITTED and the compare" ((& $line (Get-CompareVerdict (& $run $before $flatCommitted) (& $run $creepNative $creepCommitted)) "COMMITTED") -match 'FAIL$' -and -not (Get-CompareVerdict (& $run $before $flatCommitted) (& $run $creepNative $creepCommitted)).Ok)
+    Check "flat committed passes COMMITTED, with the free bytes at the end" ((& $line $verdict "COMMITTED") -eq "COMMITTED after=+0 MB (free at end 92 MB; before=+0 MB, for information) PASS")
+    Check "the whole compare passes when all three pass" ($verdict.Ok)
+    Check "an allocated rise of +20 fails against a before with values" ((& $line (Get-CompareVerdict (& $run (Test-NativeRise (& $rows { param($m) 80 + [math]::Max(0, $m - 3) * 4 } { param($m) 172 })) $flatCommitted) (& $run (Test-NativeRise (& $rows { param($m) 80 + [math]::Min(20, [math]::Max(0, $m - 3)) } { param($m) 172 })) $flatCommitted)) "NATIVE") -match '^NATIVE before=\+\d+ after=\+20 MB FAIL$')
+    $noValues = Test-NativeRise @()
+    Check "a before with no values is not ok and counts none" (-not $noValues.Ok -and $noValues.Count -eq 0)
+    $passing = Get-CompareVerdict (& $run $noValues $flatCommitted) (& $run (Test-NativeRise (& $rows { param($m) 80 + [math]::Min(12, [math]::Max(0, $m - 3)) } { param($m) 172 })) $flatCommitted)
+    Check "a before with no values prints before=? and passes on after <= 16 alone, saying so" ((& $line $passing "NATIVE") -match '^NATIVE before=\? after=\+12 MB PASS .*after <= 16 alone' -and $passing.Ok)
+    $failing = Get-CompareVerdict (& $run $noValues $flatCommitted) (& $run (Test-NativeRise (& $rows { param($m) 80 + [math]::Min(20, [math]::Max(0, $m - 3)) } { param($m) 172 })) $flatCommitted)
+    Check "a before with no values and an after rise of +20 fails" ((& $line $failing "NATIVE") -match 'before=\? after=\+20 MB FAIL' -and -not $failing.Ok)
+    $half = Get-CompareVerdict (& $run (Test-NativeRise (& $rows { param($m) 80 + [math]::Min(20, [math]::Max(0, $m - 3)) } { param($m) 172 })) $flatCommitted) (& $run (Test-NativeRise (& $rows { param($m) 80 + [math]::Min(12, [math]::Max(0, $m - 3)) } { param($m) 172 })) $flatCommitted)
+    Check "an after rise of +12 against a before of +20 fails, over half" ((& $line $half "NATIVE") -match 'FAIL$')
+    $short = Test-NativeRise (& $rows { param($m) 80 } { param($m) 172 } 11)
+    Check "fewer than 10 values from minute 3 is too few and fails NATIVE" (-not $short.Ok -and $short.Text -match '^too few' -and (& $line (Get-CompareVerdict (& $run $before $flatCommitted) (& $run $short $flatCommitted)) "NATIVE") -match '^NATIVE FAIL')
+    $shortCommitted = Test-CommittedRise (& $rows { param($m) 80 } { param($m) 172 } 14)
+    Check "fewer than 10 values from minute 5 is too few and fails COMMITTED" (-not $shortCommitted.Ok -and $shortCommitted.Text -match '^too few' -and (& $line (Get-CompareVerdict (& $run $before $flatCommitted) (& $run $before $shortCommitted)) "COMMITTED") -match '^COMMITTED FAIL')
+    $both = Get-CompareVerdict (& $run $before (Test-CommittedRise (& $rows { param($m) 80 } { param($m) 172 + [math]::Max(0, $m - 5) * 3 }))) (& $run $before $flatCommitted)
+    Check "a before's committed rise is printed for information and never fails" ((& $line $both "COMMITTED") -match 'before=\+\d+ MB, for information\) PASS$')
+    $floor = Test-NativeRise (& $rows { param($m) if ($m -eq 20) { 300 } else { 80 } } { param($m) 172 })
+    Check "one spike line leaves the allocated rise unchanged (floors are the lowest of 5)" ($floor.Rise -eq 0)
 }
 
 if (Test-Group "log") {

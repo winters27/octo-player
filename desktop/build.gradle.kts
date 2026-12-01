@@ -446,6 +446,78 @@ tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageT
         }
     }
 
+// The Windows build's Octo.exe asks for the Segment Heap. The default process
+// heap keeps the blocks the lyrics view frees committed, so the app's
+// committed memory climbs although nothing allocated is held; the Segment Heap
+// hands them back. The launcher's own manifest gets the heapType setting
+// merged in (mt.exe from the Windows SDK, its other entries kept), after both
+// the plain and the release distributable, so the portable zip, the MSI and
+// the release builds all carry it; then the manifest is read back and the
+// build fails when the setting is not in it. -PsegmentHeap=false skips the
+// step, to build an image on the default heap for a comparison. Other systems
+// are left alone.
+val embedsSegmentHeap = providers.gradleProperty("segmentHeap").orNull != "false"
+val segmentHeapManifest = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+      <asmv3:application>
+        <asmv3:windowsSettings xmlns:heap="http://schemas.microsoft.com/SMI/2020/WindowsSettings">
+          <heap:heapType>SegmentHeap</heap:heapType>
+        </asmv3:windowsSettings>
+      </asmv3:application>
+    </assembly>
+""".trimIndent()
+
+// The newest Windows SDK's mt.exe, or null.
+fun findMtExe(): File? =
+    listOfNotNull(System.getenv("ProgramFiles(x86)"), System.getenv("ProgramFiles"))
+        .map { File(it, "Windows Kits/10/bin") }
+        .filter(File::isDirectory)
+        .flatMap { bin -> bin.listFiles { f -> f.isDirectory }.orEmpty().toList() }
+        .filter { File(it, "x64/mt.exe").isFile }
+        .maxByOrNull { dir -> dir.name.split('.').joinToString(".") { it.padStart(8, '0') } }
+        ?.let { File(it, "x64/mt.exe") }
+
+fun runTool(vararg command: String): String {
+    val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+    val output = process.inputStream.bufferedReader().readText()
+    if (process.waitFor() != 0) throw GradleException("${command.first()} failed (${command.drop(1).joinToString(" ")}): $output")
+    return output
+}
+
+fun embedSegmentHeap(exe: File, mt: File, work: File) {
+    work.mkdirs()
+    // jpackage leaves its launcher read-only.
+    exe.setWritable(true)
+    val extra = File(work, "segment-heap.manifest").apply { writeText(segmentHeapManifest) }
+    runTool(mt.absolutePath, "-nologo", "-inputresource:${exe.absolutePath};#1", "-manifest", extra.absolutePath, "-outputresource:${exe.absolutePath};#1")
+    val back = File(work, "read-back.manifest")
+    back.delete()
+    runTool(mt.absolutePath, "-nologo", "-inputresource:${exe.absolutePath};#1", "-out:${back.absolutePath}")
+    val text = back.readText()
+    if (!Regex("heapType[^>]*>\\s*SegmentHeap\\s*<").containsMatchIn(text)) {
+        throw GradleException("${exe.name} has no heapType SegmentHeap in its manifest after the merge")
+    }
+    if (!text.contains("dpiAware")) throw GradleException("${exe.name} lost its dpiAware entry in the merge")
+    logger.lifecycle("Segment Heap in ${exe.name}'s manifest")
+}
+
+val putsSegmentHeap = embedsSegmentHeap && System.getProperty("os.name").startsWith("Windows")
+tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+    .matching { it.name == "createDistributable" || it.name == "createReleaseDistributable" }
+    .configureEach {
+        // A build with the property flipped runs the step again.
+        inputs.property("segmentHeap", putsSegmentHeap)
+        if (putsSegmentHeap) {
+            doLast {
+                val mt = findMtExe() ?: throw GradleException("mt.exe (Windows SDK, Windows Kits\\10\\bin\\<version>\\x64) is needed to put the Segment Heap into Octo.exe and was not found")
+                val exes = destinationDir.get().asFile.walkTopDown().maxDepth(2).filter { it.name == "Octo.exe" }.toList()
+                if (exes.isEmpty()) throw GradleException("No Octo.exe under ${destinationDir.get().asFile} to put the Segment Heap into")
+                exes.forEach { embedSegmentHeap(it, mt, layout.buildDirectory.dir("segment-heap/$name").get().asFile) }
+            }
+        }
+    }
+
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
     .matching { it.name in setOf("packageDeb", "packageRpm", "packageReleaseDeb", "packageReleaseRpm") }
     .configureEach {

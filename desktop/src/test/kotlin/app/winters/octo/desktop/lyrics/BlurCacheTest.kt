@@ -2,11 +2,10 @@ package app.winters.octo.desktop.lyrics
 
 import app.winters.octo.desktop.animated.TinyCopier
 import app.winters.octo.desktop.animated.edgePaint
+import app.winters.octo.desktop.system.readCheapHeap
 import com.sun.jna.Library
-import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Platform
-import com.sun.jna.Pointer
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
@@ -156,17 +155,10 @@ class BlurCacheTest {
 // the process heap's allocated bytes, on Linux the resident set once glibc has
 // handed its free pages back.
 private object NativeHeap {
-    private interface Kernel32 : Library {
-        fun GetProcessHeap(): Pointer?
-
-        fun HeapSummary(heap: Pointer?, flags: Int, summary: Pointer?): Boolean
-    }
-
     private interface LibC : Library {
         fun malloc_trim(pad: Long): Int
     }
 
-    private val kernel32: Kernel32 by lazy { Native.load("kernel32", Kernel32::class.java) }
     private val libc: LibC by lazy { Native.load("libc.so.6", LibC::class.java) }
 
     // The lowest of three reads, each after a collection and skiko's cleaner
@@ -178,15 +170,7 @@ private object NativeHeap {
 
     private fun bytesNow(): Long = if (Platform.isWindows()) windowsAllocated() else linuxResident()
 
-    // HEAP_SUMMARY on 64-bit Windows: cb (4 bytes and 4 of padding), then
-    // cbAllocated, cbCommitted, cbReserved and cbMaxReserve (8 bytes each).
-    private fun windowsAllocated(): Long {
-        val summary = Memory(40)
-        summary.clear()
-        summary.setInt(0, 40)
-        check(kernel32.HeapSummary(kernel32.GetProcessHeap(), 0, summary)) { "the process heap could not be read" }
-        return summary.getLong(8)
-    }
+    private fun windowsAllocated(): Long = checkNotNull(readCheapHeap()) { "the process heap could not be read" }.allocatedBytes
 
     private fun linuxResident(): Long {
         libc.malloc_trim(0)
