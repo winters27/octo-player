@@ -203,6 +203,16 @@ if (Test-Group "seen") {
     Check "a sleep off wakes the display and lets it settle first" (($order -join '|') -eq "power True|settle|power False")
     $logged = @(Get-Content $sleepLog)
     Check "the display log has the wake, then the sleep off" ($logged.Count -eq 2 -and $logged[0] -match '^\S+ wake sent=True$' -and $logged[1] -match '^\S+ sleep off sent=True$')
+    # The run wakes the monitors once before the app starts and never asks
+    # them to stay on: a seam that would is not called.
+    $order.Clear()
+    $holding = @{
+        MonitorPower = $fakeSeams.MonitorPower
+        SettleDisplay = $fakeSeams.SettleDisplay
+        KeepAwake = { param([bool]$On) [void]$order.Add("keep $On") }
+    }
+    Start-DisplaySleepRun $holding
+    Check "a display sleep run wakes the monitors and holds no display request" (($order -join '|') -eq "power True|settle")
     $order.Clear()
     Invoke-SleepStep $true $fakeSeams $sleepLog
     Check "a sleep on only wakes the display" (($order -join '|') -eq "power True" -and @(Get-Content $sleepLog)[2] -match '^\S+ sleep on sent=True$')

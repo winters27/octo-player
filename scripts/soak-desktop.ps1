@@ -248,14 +248,6 @@ public static class Display {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string device, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr param);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
-    [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
-
-    // Keeps the display from idling off while this thread lives (or until
-    // released); the monitor power message still turns it off.
-    public static bool KeepAwake(bool on) {
-        return SetThreadExecutionState(on ? 0x80000002u : 0x80000000u) != 0;
-    }
-
     static DEVMODE Blank() {
         DEVMODE dm = new DEVMODE();
         dm.dmDeviceName = "";
@@ -357,7 +349,6 @@ $DisplaySeams = @{
     GetModes = { param([string]$Device) @([OctoSoak.Display]::Modes($Device) | ForEach-Object { ConvertTo-Mode $_ }) }
     SetMode = { param([string]$Device, $Mode) [OctoSoak.Display]::Set($Device, [int]$Mode.Width, [int]$Mode.Height, [int]$Mode.Bits, [int]$Mode.Hz) }
     MonitorPower = { param([bool]$On) [OctoSoak.Display]::MonitorPower($On) }
-    KeepAwake = { param([bool]$On) [OctoSoak.Display]::KeepAwake($On) }
     # Gives a woken display the time to come on, at most 5 s.
     SettleDisplay = { Start-Sleep -Seconds 3 }
     SendResetKeys = { [OctoSoak.Display]::SendResetKeys() }
@@ -950,6 +941,16 @@ function ConvertFrom-StampText([string]$Text) {
     $null
 }
 
+# Wakes the monitors before a display sleep run starts the app, so the state
+# it reads is on. The monitors are never asked to stay on afterwards (a
+# display-required request while a step has them off can light them again
+# before the next step); the nudge each wake makes keeps the idle timer far
+# from its timeout.
+function Start-DisplaySleepRun($Seams) {
+    [void](& $Seams.MonitorPower $true)
+    & $Seams.SettleDisplay
+}
+
 # One step of the display sleep cycle, written to the display log. Before
 # each sleep the monitors are woken and given time to come on, so the sleep
 # is always a change the system reports (a display that idled off between
@@ -1170,13 +1171,7 @@ if ($refused) { throw $refused }
 $restored = Restore-FromMarker $Marker $DisplaySeams
 if ($restored) { Write-Host "Put back what an earlier display run left changed ($restored)." }
 $runFile = Enter-RunLock $runFolder $Label $displayRun
-if ($DisplaySleepEvery -gt 0) {
-    # The display idle timeout never turns the monitors off during the run (only
-    # its own steps do), and they are on when the app starts and reads their state.
-    [void](& $DisplaySeams.KeepAwake $true)
-    [void](& $DisplaySeams.MonitorPower $true)
-    & $DisplaySeams.SettleDisplay
-}
+if ($DisplaySleepEvery -gt 0) { Start-DisplaySleepRun $DisplaySeams }
 $sampleEvery = if ($GpuEvery -ge 0) { $GpuEvery } elseif ($Gate -eq "stillgpu") { 5 } else { 0 }
 $soak = Join-Path $root "desktop\build\soak"
 $out = Join-Path $soak $Label
@@ -1516,7 +1511,6 @@ try {
         [void](Restore-FromMarker $Marker $DisplaySeams)
         if ($DisplaySleepEvery -gt 0) { [void](& $DisplaySeams.MonitorPower $true) }
     }
-    if ($DisplaySleepEvery -gt 0) { [void](& $DisplaySeams.KeepAwake $false) }
     Remove-Item -Force $runFile -ErrorAction SilentlyContinue
     if (-not $Keep) { Remove-Item -Recurse -Force $profileDir -Confirm:$false -ErrorAction SilentlyContinue }
 }
