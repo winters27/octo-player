@@ -51,3 +51,13 @@ fun <T> groupReleases(
 // The same for albums as a server lists them.
 fun groupAlbums(albums: List<Album>, own: (Album) -> Boolean = { true }): List<Pair<ReleaseGroup, List<Album>>> =
     groupReleases(albums, { it.releaseTypes }, { it.isCompilation }, own)
+
+// Releases newest first, as an artist page orders them to begin with: by
+// year, those with none last, releases of the same year by title, and those
+// that tie on both in the order they were given.
+fun <T> newestFirst(items: List<T>, year: (T) -> Int?, name: (T) -> String): List<T> =
+    items.sortedWith(
+        compareBy<T> { year(it)?.takeIf { y -> y > 0 } == null }
+            .thenByDescending { year(it) ?: 0 }
+            .thenBy { naturalSortKey(name(it)) },
+    )

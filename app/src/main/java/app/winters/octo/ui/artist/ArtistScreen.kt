@@ -55,6 +55,7 @@ import app.winters.octo.catalog.AlbumEntity
 import app.winters.octo.catalog.ArtistEntity
 import app.winters.octo.catalog.CatalogDao
 import app.winters.octo.catalog.CatalogDatabase
+import app.winters.octo.catalog.ReleaseGroup
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.groupReleases
 import app.winters.octo.playback.ArtistOrder
@@ -78,7 +79,9 @@ import app.winters.octo.discovery.ArtistExtras
 import app.winters.octo.discovery.ArtistExtrasSource
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.discovery.Downloads
+import app.winters.octo.discovery.OnlineAlbum
 import app.winters.octo.discovery.OnlineArtist
+import app.winters.octo.discovery.extrasAsTheyCome
 import app.winters.octo.discovery.OwnedFinds
 import app.winters.octo.discovery.SimilarArtist
 import app.winters.octo.discovery.inLibraryOnly
@@ -137,7 +140,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -180,32 +182,34 @@ class ArtistViewModel @AssistedInject constructor(
         .filterNotNull()
         .distinctUntilChanged { a, b -> a.id == b.id && a.name == b.name }
         .combine(reload) { artist, _ -> artist }
-        .transformLatest { artist ->
-            // Top songs, the biography and similar artists first; the
-            // releases outside the library follow once the server has them.
-            val extras = try {
-                extrasSource.forArtist(artist)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("Octo", "artist extras failed: ${e.javaClass.simpleName}")
-                null
-            }
-            emit(extras)
-            val outside = try {
-                extrasSource.outsideFor(artist)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("Octo", "artist releases failed: ${e.javaClass.simpleName}")
-                null
-            }
-            if (!outside.isNullOrEmpty()) emit((extras ?: ArtistExtras()).copy(outside = outside))
-        }
+        // Top songs, the biography and similar artists first, with the
+        // releases outside the library already kept; the releases follow
+        // once the server has them.
+        .let { artists -> extrasAsTheyCome(artists, ::quickExtras, ::outsideReleases, extrasSource::keptOutside) }
         .combine(player.prefs.map { it.libraryOnly }.distinctUntilChanged()) { extras, libraryOnly ->
             if (libraryOnly) extras?.inLibraryOnly(owned.ids.value) else extras
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private suspend fun quickExtras(artist: ArtistEntity): ArtistExtras? =
+        try {
+            extrasSource.forArtist(artist)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Octo", "artist extras failed: ${e.javaClass.simpleName}")
+            null
+        }
+
+    private suspend fun outsideReleases(artist: ArtistEntity): List<Pair<ReleaseGroup, List<OnlineAlbum>>>? =
+        try {
+            extrasSource.outsideFor(artist)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Octo", "artist releases failed: ${e.javaClass.simpleName}")
+            null
+        }
 
     // Their songs in the library, the most played first once any have been
     // played, otherwise album by album: read in pages, never whole.

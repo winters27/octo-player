@@ -9,6 +9,7 @@ import app.winters.octo.catalog.SourceDao
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.isFind
 import app.winters.octo.catalog.matchKey
+import app.winters.octo.catalog.newestFirst
 import app.winters.octo.catalog.onlineArtwork
 import app.winters.octo.catalog.searchKey
 import app.winters.octo.data.SessionRepository
@@ -19,8 +20,11 @@ import app.winters.octo.subsonic.ArtistInfo
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.transformLatest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -58,9 +62,43 @@ fun ArtistExtras.inLibraryOnly(owned: Set<String> = emptySet()): ArtistExtras =
     )
 
 // The releases a server lists for an artist that are outside the library,
-// on shelves by kind. A server that is not Octo marks none, so has none.
+// on shelves by kind, newest first on each. A server that is not Octo marks
+// none, so has none.
 internal fun outsideAlbumShelves(albums: List<Album>, sourceId: String): List<Pair<ReleaseGroup, List<OnlineAlbum>>> =
-    groupAlbums(albums.filter { it.isExternal }).map { (group, shelf) -> group to shelf.map { onlineAlbumOf(it, sourceId) } }
+    groupAlbums(newestFirst(albums.filter { it.isExternal }, year = { it.year }, name = { it.name }))
+        .map { (group, shelf) -> group to shelf.map { onlineAlbumOf(it, sourceId) } }
+
+// What the server adds to an artist's page as it comes: the quick extras
+// first, already with the releases outside the library that were kept (from
+// an earlier answer, or the ones shown before a pull asked again, on the same
+// server only), then those releases once the server answers. Both are asked
+// for at once. A failed answer changes nothing, so the shelves shown stay.
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun <A> extrasAsTheyCome(
+    artists: Flow<A>,
+    extras: suspend (A) -> ArtistExtras?,
+    outside: suspend (A) -> List<Pair<ReleaseGroup, List<OnlineAlbum>>>?,
+    kept: (A) -> ArtistExtrasSource.Kept?,
+): Flow<ArtistExtras?> {
+    // The shelves last shown, and the server they came from: shown again
+    // only on that server, so another server's albums never stand in.
+    var shown: ArtistExtrasSource.Kept? = null
+    return artists.transformLatest { artist ->
+        coroutineScope {
+            val answer = async { outside(artist) }
+            val now = kept(artist)
+            val before = now?.shelves ?: shown?.takeIf { it.server == now?.server }?.shelves.orEmpty()
+            val quick = extras(artist)
+            emit(withOutside(quick, before))
+            val shelves = answer.await() ?: return@coroutineScope
+            if (now != null) shown = ArtistExtrasSource.Kept(now.server, shelves)
+            emit(withOutside(quick, shelves))
+        }
+    }
+}
+
+private fun withOutside(extras: ArtistExtras?, outside: List<Pair<ReleaseGroup, List<OnlineAlbum>>>): ArtistExtras? =
+    extras?.copy(outside = outside) ?: outside.takeIf { it.isNotEmpty() }?.let { ArtistExtras(outside = it) }
 
 // How many artists' answers a page source keeps: going back to any of the
 // last this many asks the server nothing again.
@@ -74,6 +112,9 @@ internal class PageAnswers<V : Any>(kept: Int, private val count: AtomicInteger)
     private val rows = RecentRows<V>(kept)
     private val lock = Any()
     private var forgets = 0L
+
+    // The kept answer for `key`, read without asking.
+    fun peek(key: String): V? = rows[key]
 
     // The kept answer for `key`, else `ask`'s, kept when there is one.
     suspend fun answer(key: String, ask: suspend () -> V?): V? {
@@ -159,12 +200,26 @@ class ArtistExtrasSource @Inject constructor(
     suspend fun outsideFor(artist: ArtistEntity): List<Pair<ReleaseGroup, List<OnlineAlbum>>>? {
         val client = (sessions.state.value as? SessionState.SignedIn)?.session?.client ?: return null
         val sourceId = serverSourceId(client.baseUrl)
-        return outsideCache.answer("${client.username}@${client.baseUrl}|${artist.id}") {
+        return outsideCache.answer(outsideKey(client, artist)) {
             // No server id is no answer: the shown shelves stay and nothing is kept.
             val serverId = serverArtistId(client, sourceId, artist) ?: return@answer null
             answerOf { client.artist(serverId) }?.let { outsideAlbumShelves(it.album, sourceId) }
         }
     }
+
+    // The releases outside the library kept from the last answer for this
+    // artist on the server signed in now, read without asking, so the page
+    // has them on its first frame. Null when nobody is signed in.
+    fun keptOutside(artist: ArtistEntity): Kept? =
+        currentServer()?.let { server -> Kept(server, outsideCache.peek("$server|${artist.id}")) }
+
+    // Kept outside releases (none when nothing is kept), and the server they are for.
+    data class Kept(val server: String, val shelves: List<Pair<ReleaseGroup, List<OnlineAlbum>>>?)
+
+    private fun currentServer(): String? =
+        (sessions.state.value as? SessionState.SignedIn)?.session?.client?.let { "${it.username}@${it.baseUrl}" }
+
+    private fun outsideKey(client: SubsonicClient, artist: ArtistEntity) = "${client.username}@${client.baseUrl}|${artist.id}"
 
     // The artist's id on the server: the library's own when the artist came
     // from it, the server's artist of the same name when the library merged

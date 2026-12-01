@@ -57,4 +57,14 @@ class ReleaseGroupsTest {
     fun theShelvesHaveThePhonesWords() {
         assertEquals(listOf("Albums", "Singles and EPs", "Compilations", "Live", "Appears on"), ReleaseGroup.entries.map { it.title })
     }
+
+    // Newest first, no year last, a year's releases by title, and a full tie
+    // in the order given; the iPhone's test holds the same data.
+    @Test
+    fun newestFirstBreaksTiesByTitleThenOrder() {
+        val items = listOf("c" to 2020, "b" to null, "a" to 2020, "d" to 2024, "a2" to 2020)
+        val names = mapOf("a2" to "a")
+        val sorted = newestFirst(items, year = { it.second }, name = { names[it.first] ?: it.first })
+        assertEquals(listOf("d", "a", "a2", "c", "b"), sorted.map { it.first })
+    }
 }

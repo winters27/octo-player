@@ -3,6 +3,15 @@ package app.winters.octo.discovery
 import app.winters.octo.catalog.ReleaseGroup
 import app.winters.octo.subsonic.Album
 import app.winters.octo.subsonic.Song
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -42,8 +51,19 @@ class ArtistExtrasTest {
         val extras = File(main, "app/winters/octo/discovery/ArtistExtras.kt").readText()
         val top = File(main, "app/winters/octo/discovery/AlbumHighlight.kt").readText()
         assertTrue(extras.contains("private val cache = PageAnswers<ArtistExtras>(PAGE_ANSWERS_KEPT, kept)"))
-        assertTrue(extras.contains("cache.forget { it.endsWith(\"|\$artistId\") }"))
+        assertTrue(extras.contains("        cache.forget { it.endsWith(\"|\$artistId\") }"))
         assertFalse(extras.contains("ConcurrentHashMap<String, ArtistExtras>"))
+        // The releases outside the library go through a store of their own,
+        // bounded the same way, forgotten with the rest, and a failed id
+        // lookup keeps nothing.
+        assertTrue(
+            extras.contains(
+                "private val outsideCache = PageAnswers<List<Pair<ReleaseGroup, List<OnlineAlbum>>>>(PAGE_ANSWERS_KEPT, outsideKept)",
+            ),
+        )
+        assertTrue(extras.contains("outsideCache.forget { it.endsWith(\"|\$artistId\") }"))
+        assertTrue(extras.contains("?: return@answer null"))
+        assertFalse(extras.contains("ConcurrentHashMap<String, List<Pair<ReleaseGroup"))
         assertTrue(top.contains("private val cache = PageAnswers<List<RankedSong>>(PAGE_ANSWERS_KEPT, kept)"))
         assertFalse(top.contains("ConcurrentHashMap<String, List<RankedSong>>"))
     }
@@ -73,5 +93,104 @@ class ArtistExtrasTest {
     fun libraryOnlyLeavesOutTheOutsideReleases() {
         val extras = ArtistExtras(outside = listOf(ReleaseGroup.Albums to listOf(OnlineAlbum("x1", "Brat", "Charli xcx", null, 2024, 15, null))))
         assertEquals(emptyList<Any>(), extras.inLibraryOnly().outside)
+    }
+
+    @Test
+    fun outsideShelvesAreNewestFirst() {
+        val albums = listOf(
+            Album(id = "old", name = "Old", isExternal = true, releaseTypes = listOf("album"), year = 2019),
+            Album(id = "none", name = "None", isExternal = true, releaseTypes = listOf("album")),
+            Album(id = "new", name = "New", isExternal = true, releaseTypes = listOf("album"), year = 2024),
+        )
+        val shelves = outsideAlbumShelves(albums, "server:music.example")
+        assertEquals(listOf("new", "old", "none"), shelves.single().second.map { it.id })
+    }
+
+    private val shelvesS = listOf(ReleaseGroup.Albums to listOf(OnlineAlbum("x1", "Brat", "Charli xcx", null, 2024, 15, null)))
+    private val shelvesS2 = listOf(ReleaseGroup.Albums to listOf(OnlineAlbum("x2", "Boys", "Charli xcx", null, 2017, 1, null)))
+    private val quick: suspend (String) -> ArtistExtras? = { ArtistExtras(about = "a") }
+
+    @Test
+    fun theFirstValueAlreadyHasTheKeptShelves() = runTest {
+        val first = extrasAsTheyCome(flowOf("x"), quick, { shelvesS }, { ArtistExtrasSource.Kept("s1", shelvesS) }).first()
+        assertEquals(shelvesS, first!!.outside)
+    }
+
+    // Two opens of one artist: the second answer is `second`, and what is
+    // kept for the second open is `keptLater`. The values shown, as they come.
+    private fun TestScope.twoOpens(
+        second: CompletableDeferred<List<Pair<ReleaseGroup, List<OnlineAlbum>>>?>,
+        keptLater: ArtistExtrasSource.Kept?,
+    ): Pair<MutableList<ArtistExtras?>, suspend () -> Unit> {
+        val artists = MutableSharedFlow<String>()
+        var asks = 0
+        var keptNow: ArtistExtrasSource.Kept? = ArtistExtrasSource.Kept("s1", null)
+        val seen = mutableListOf<ArtistExtras?>()
+        backgroundScope.launch {
+            extrasAsTheyCome(artists, quick, { asks++; if (asks == 1) shelvesS else second.await() }, { keptNow }).toList(seen)
+        }
+        runCurrent()
+        val open: suspend () -> Unit = {
+            artists.emit("x")
+            runCurrent()
+        }
+        return seen to suspend {
+            open()
+            assertEquals(shelvesS, seen.last()!!.outside)
+            keptNow = keptLater
+            open()
+        }
+    }
+
+    @Test
+    fun aPullKeepsTheShelvesUntilTheNewAnswer() = runTest {
+        val second = CompletableDeferred<List<Pair<ReleaseGroup, List<OnlineAlbum>>>?>()
+        val (seen, run) = twoOpens(second, ArtistExtrasSource.Kept("s1", null))
+        run()
+        assertEquals(shelvesS, seen.last()!!.outside)
+        second.complete(shelvesS2)
+        runCurrent()
+        assertEquals(shelvesS2, seen.last()!!.outside)
+    }
+
+    @Test
+    fun aFailedAnswerKeepsWhatWasShown() = runTest {
+        val second = CompletableDeferred<List<Pair<ReleaseGroup, List<OnlineAlbum>>>?>()
+        val (seen, run) = twoOpens(second, ArtistExtrasSource.Kept("s1", null))
+        run()
+        second.complete(null)
+        runCurrent()
+        assertEquals(shelvesS, seen.last()!!.outside)
+    }
+
+    @Test
+    fun anotherServerNeverShowsTheOldShelves() = runTest {
+        val (seen, run) = twoOpens(CompletableDeferred(), ArtistExtrasSource.Kept("s2", null))
+        run()
+        assertEquals(emptyList<Any>(), seen.last()!!.outside)
+    }
+
+    @Test
+    fun signedOutShowsNoOldShelves() = runTest {
+        val (seen, run) = twoOpens(CompletableDeferred(), null)
+        run()
+        assertEquals(emptyList<Any>(), seen.last()!!.outside)
+    }
+
+    @Test
+    fun bothAnswersAreAskedAtOnce() = runTest {
+        val extrasDone = CompletableDeferred<Unit>()
+        var outsideStarted = false
+        backgroundScope.launch {
+            extrasAsTheyCome(
+                flowOf("x"),
+                { extrasDone.await(); ArtistExtras() },
+                { outsideStarted = true; shelvesS },
+                { null },
+            ).toList(mutableListOf())
+        }
+        runCurrent()
+        assertTrue("the releases are asked for while the other extras still wait", outsideStarted)
+        extrasDone.complete(Unit)
     }
 }
