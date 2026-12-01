@@ -450,6 +450,10 @@ private val TimeText: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-d
 
 internal fun nowText(clock: Clock = Clock.systemDefaultZone()): String = LocalDateTime.now(clock).format(TimeText)
 
+// Minutes between memory lines: every 10 for the app, every minute while it
+// runs a soak plan, so a 40-minute soak has the 10 values its gates read.
+internal fun memoryLineMinutes(soakRun: Boolean): Long = if (soakRun) 1 else 10
+
 // Writes a start line, then the event and look lines that came before the
 // log was open, then one memory line a minute in and every `everyMinutes`
 // (10 for the app; a soak run writes one a minute, to read its floors),

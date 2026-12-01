@@ -69,6 +69,7 @@ import app.winters.octo.desktop.system.LocalSystem
 import app.winters.octo.desktop.system.PortalWatcher
 import app.winters.octo.desktop.system.MemoryLog
 import app.winters.octo.desktop.system.logFolder
+import app.winters.octo.desktop.system.memoryLineMinutes
 import app.winters.octo.desktop.system.LineContext
 import app.winters.octo.desktop.system.LineSources
 import app.winters.octo.desktop.system.MemoryEvents
@@ -417,7 +418,7 @@ fun main(args: Array<String>) {
                         },
                         sources = LineSources(queued = { (app.player as? EnginePlayer)?.engine?.queued() }),
                         reopens = { (app.player as? EnginePlayer)?.engine?.deviceReopens() },
-                        everyMinutes = if (System.getProperty(SOAK_RUN) != null) 1 else 10,
+                        everyMinutes = memoryLineMinutes(System.getProperty(SOAK_RUN) != null),
                     )
                     GpuCacheTrim.start(app.scope)
                     // The sound's output changing, as an event line; the first

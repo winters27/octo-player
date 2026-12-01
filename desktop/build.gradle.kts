@@ -502,6 +502,28 @@ fun embedSegmentHeap(exe: File, mt: File, work: File) {
     logger.lifecycle("Segment Heap in ${exe.name}'s manifest")
 }
 
+// Unpacks an MSI the way an administrative install does (nothing is
+// installed), reads its Octo.exe's manifest back and fails the build when the
+// heapType setting is not in it.
+fun checkMsiSegmentHeap(msi: File, mt: File, work: File) {
+    val target = File(work, "msi-unpacked")
+    target.deleteRecursively()
+    target.mkdirs()
+    try {
+        runTool("msiexec", "/a", msi.absolutePath, "/qn", "TARGETDIR=${target.absolutePath}")
+        val exe = target.walkTopDown().firstOrNull { it.name == "Octo.exe" } ?: throw GradleException("${msi.name} has no Octo.exe in it")
+        val back = File(work, "msi-read-back.manifest")
+        back.delete()
+        runTool(mt.absolutePath, "-nologo", "-inputresource:${exe.absolutePath};#1", "-out:${back.absolutePath}")
+        if (!Regex("heapType[^>]*>\\s*SegmentHeap\\s*<").containsMatchIn(back.readText())) {
+            throw GradleException("The Octo.exe in ${msi.name} has no heapType SegmentHeap in its manifest")
+        }
+        logger.lifecycle("Segment Heap in the Octo.exe of ${msi.name}")
+    } finally {
+        target.deleteRecursively()
+    }
+}
+
 val putsSegmentHeap = embedsSegmentHeap && System.getProperty("os.name").startsWith("Windows")
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
     .matching { it.name == "createDistributable" || it.name == "createReleaseDistributable" }
@@ -517,6 +539,26 @@ tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageT
             }
         }
     }
+
+// The MSI is packed from the distributable above (jpackage's own image would
+// carry the stock launcher), and its Octo.exe is read back from the MSI.
+if (putsSegmentHeap) {
+    mapOf("packageMsi" to "createDistributable", "packageReleaseMsi" to "createReleaseDistributable").forEach { (packageName, imageName) ->
+        tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+            .matching { it.name == packageName }
+            .configureEach {
+                val image = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>(imageName)
+                dependsOn(image)
+                appImage.set(image.flatMap { it.destinationDir.dir("Octo") })
+                doLast {
+                    val mt = findMtExe() ?: throw GradleException("mt.exe (Windows SDK) is needed to check the MSI's Octo.exe and was not found")
+                    val msis = destinationDir.get().asFile.listFiles { f -> f.extension == "msi" }.orEmpty()
+                    if (msis.isEmpty()) throw GradleException("No MSI under ${destinationDir.get().asFile} to check")
+                    msis.forEach { checkMsiSegmentHeap(it, mt, layout.buildDirectory.dir("segment-heap/$name").get().asFile) }
+                }
+            }
+    }
+}
 
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
     .matching { it.name in setOf("packageDeb", "packageRpm", "packageReleaseDeb", "packageReleaseRpm") }

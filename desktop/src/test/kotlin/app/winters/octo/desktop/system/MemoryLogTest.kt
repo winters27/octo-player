@@ -244,6 +244,13 @@ class MemoryLogTest {
         cheap = { CheapHeap(80L * 1024 * 1024, 180_879_360L) },
     )
 
+    // A soak's gates read 10 values in 40 minutes, so a soak run logs every minute.
+    @Test
+    fun aSoakRunWritesAMemoryLineEveryMinuteAndTheAppEveryTen() {
+        assertEquals(1L, memoryLineMinutes(soakRun = true))
+        assertEquals(10L, memoryLineMinutes(soakRun = false))
+    }
+
     @Test
     fun theCheapFieldIsAllocatedOverCommittedInMegabytesWithOneDecimal() {
         assertEquals("80.0/172.5", cheapText(CheapHeap(80L * 1024 * 1024, 180_879_360L)))
