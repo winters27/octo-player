@@ -1,6 +1,6 @@
 # Builds the desktop installers on each system, since each is only made on
 # its own: the MSI and a portable zip on Windows; a DMG for Apple silicon
-# and one for Intel Macs, signed with the Developer ID and notarized by
+# Macs (no Intel build), signed with the Developer ID and notarized by
 # Apple; and the
 # DEB, RPM, Flatpak bundle, AppImage, pacman package and a portable zip on
 # Linux. Run by hand from the Actions tab, the installers are kept as the
@@ -10,10 +10,10 @@
 # apps find them (publish-player-release.yml). A release goes out with
 # every system's files or not at all.
 #
-# The Mac DMGs are built only while MACOS_DMG (below) is "on", or when a run
-# by hand asks for them (its macos box). While it is "off", a tag's release
+# The Mac DMG is built only while MACOS_DMG (below) is "on", or when a run
+# by hand asks for it (its macos box). While it is "off", a tag's release
 # is Windows and Linux only and needs no Mac secret; the Linux packages are
-# still each required. Both Mac builds need five secrets in this
+# still each required. The Mac build needs five secrets in this
 # repository, and stop without any of them (it never makes an unsigned DMG):
 #   MACOS_SIGNING_CERTIFICATE           the Developer ID Application certificate
 #                                       and its private key, exported as a .p12, in base64
@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       macos:
-        description: Build the signed and notarized Mac DMGs too (needs the five MACOS_* secrets)
+        description: Build the signed and notarized Mac DMG too (Apple silicon; needs the five MACOS_* secrets)
         type: boolean
         default: false
   push:
@@ -37,7 +37,7 @@ permissions:
   contents: read
 
 env:
-  # "on" builds both Mac DMGs on a tag and makes the release wait for them;
+  # "on" builds the Mac DMG on a tag and makes the release wait for it;
   # "off" leaves them out. Set it to "on" once the five MACOS_* secrets
   # above are in the repository.
   MACOS_DMG: "off"
@@ -64,10 +64,10 @@ jobs:
 
       - name: Systems to build
         # The build matrix and the systems the release can't go out
-        # without. Windows and Linux always; the two Macs (Apple silicon
-        # and Intel, each built on its own chip, as jpackage packs only for
-        # the machine it runs on) when MACOS_DMG is "on", or a run by hand
-        # asks for them. Linux is a fixed Ubuntu, so the oldest Linux the
+        # without. Windows and Linux always; the Mac (Apple silicon only,
+        # built on an Apple silicon runner, as jpackage packs only for the
+        # machine it runs on) when MACOS_DMG is "on", or a run by hand asks
+        # for it. Linux is a fixed Ubuntu, so the oldest Linux the
         # packages run on (its glibc, which the audio engine is built
         # against) never moves by itself; each of its packages is built
         # once more if it fails, and a second failure stops the release.
@@ -81,16 +81,16 @@ jobs:
           fi
           windows='{"os":"windows-latest","tasks":":desktop:packageMsi :desktop:packagePortableZip","tries":1}'
           linux='{"os":"ubuntu-24.04","tasks":":desktop:packageDeb :desktop:packageRpm :desktop:packagePortableZip :desktop:packageFlatpak :desktop:packageAppImage :desktop:packagePacman","tries":2}'
-          macs='{"os":"macos-15","tasks":":desktop:packageDmg","tries":1},{"os":"macos-15-intel","tasks":":desktop:packageDmg","tries":1}'
+          macs='{"os":"macos-15","tasks":":desktop:packageDmg","tries":1}'
           case "$mac" in
             on)
               include="[$windows,$macs,$linux]"
-              platforms="windows-x64 macos-arm64 macos-x64 linux-x64"
+              platforms="windows-x64 macos-arm64 linux-x64"
               ;;
             off)
               include="[$windows,$linux]"
               platforms="windows-x64 linux-x64"
-              echo "::notice::The Mac DMGs are left out of this run (MACOS_DMG is off)."
+              echo "::notice::The Mac DMG is left out of this run (MACOS_DMG is off)."
               ;;
             *)
               echo "::error::MACOS_DMG must be on or off, not '$mac'."

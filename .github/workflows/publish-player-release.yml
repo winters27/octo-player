@@ -38,7 +38,7 @@ on:
         description: The desktop systems the release can't go out without (Windows and Linux always)
         required: false
         type: string
-        default: windows-x64 macos-arm64 macos-x64 linux-x64
+        default: windows-x64 macos-arm64 linux-x64
     secrets:
       OCTO_RELEASES_TOKEN:
         required: true

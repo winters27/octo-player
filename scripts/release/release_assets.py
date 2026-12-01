@@ -484,6 +484,13 @@ def self_test() -> None:
             assert refuses(lambda: stage_desktop("1.2.0", artifacts, root / f"no-mac-{chip}", every)), chip
             assert len(stage_desktop("1.2.0", artifacts, root / f"by-hand-{chip}")) == 9, "a build by hand needs no system"
             shutil.move(root / "mac-aside", mac)
+        # The Apple silicon DMG alone is the whole Mac release when only it is required.
+        intel = artifacts / "octo-desktop-macOS-X64"
+        shutil.move(intel, root / "intel-aside")
+        arm_only = stage_desktop("1.2.0", artifacts, root / "arm-only", ["windows-x64", "macos-arm64", "linux-x64"])
+        assert sorted(p.name for p in arm_only if p.name.endswith(".dmg")) == ["Octo-1.2.0-macos-arm64.dmg"], arm_only
+        assert len(arm_only) == 9, arm_only
+        shutil.move(root / "intel-aside", intel)
         linux = artifacts / "octo-desktop-Linux-X64"
         image = linux / "appimage/Octo-1.0.0-linux-x64.AppImage"
         image.rename(root / "aside.AppImage")

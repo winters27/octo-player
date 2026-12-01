@@ -560,6 +560,11 @@ class DesktopUpdatesTest {
         assertEquals("Octo-1.13.0-macos-x64.dmg", picked("x86_64", false))
         assertEquals("Octo-1.13.0-macos-arm64.dmg", picked("x86_64", true))
         assertEquals("the system can't say: Java's word stands", "Octo-1.13.0-macos-x64.dmg", picked("x86_64", null))
+        // A release with only the Apple silicon DMG has nothing for an Intel
+        // Mac, whose check then says the release is not for this computer.
+        val appleSiliconOnly = assets.filterNot { it.os == "macos" && it.arch == "x64" }
+        assertNull(installerFor(appleSiliconOnly, DesktopOs.Mac, macArch("x86_64") { false }, null))
+        assertEquals("Octo-1.13.0-macos-arm64.dmg", installerFor(appleSiliconOnly, DesktopOs.Mac, macArch("x86_64") { true }, null)?.name)
         assertEquals("arm64", macArch("arm64") { null })
     }
 

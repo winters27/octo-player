@@ -39,7 +39,7 @@ With Navidrome or any Subsonic server, every app is a full player for the music 
 
 ## The desktop app
 
-For Windows and Linux (a Mac build is coming). Several servers with one-click switching, a song table you can sort and resize, **Ctrl+K** to search or run a command from anywhere, live lists built from rules, Library health, a mini player, and media keys.
+For Windows and Linux (a Mac build for Apple silicon is coming). Several servers with one-click switching, a song table you can sort and resize, **Ctrl+K** to search or run a command from anywhere, live lists built from rules, Library health, a mini player, and media keys.
 
 <table>
 <tr><td width="50%" valign="top"><img src="docs/images/desktop-album.webp" alt="An album, with the songs you have marked"><br><sub>An album, with the songs you have marked</sub></td><td width="50%" valign="top"><img src="docs/images/desktop-player.webp" alt="The full player"><br><sub>The full player</sub></td></tr>
@@ -78,7 +78,7 @@ Each version is one release on the [Releases page](https://github.com/winters27/
 | Arch Linux | `Octo-<version>-linux-x64.pkg.tar.zst` | `sudo pacman -U Octo-<version>-linux-x64.pkg.tar.zst` |
 | Debian, Ubuntu, Fedora | `.deb` or `.rpm` | Install it with your package manager, or use the portable zip. |
 
-The desktop app carries its own Java 25 runtime, so nothing else needs installing. A Mac build is coming.
+The desktop app carries its own Java 25 runtime, so nothing else needs installing. A Mac build for Apple silicon is coming.
 
 A sideloaded iPhone copy stops opening when its signing ends (every 7 days with a free Apple ID). Refresh it in AltStore or SideStore before then; Settings > About shows the date.
 
