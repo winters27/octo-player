@@ -85,7 +85,26 @@ private interface LibC : Library {
 
 private val libc: LibC by lazy { Native.load("c", LibC::class.java) }
 
-private fun linuxCheapHeap(): CheapHeap {
-    val info = libc.mallinfo2()
-    return CheapHeap(allocatedBytes = info.uordblks + info.hblkhd, committedBytes = info.arena + info.hblkhd)
+// A read that is tried until it fails once and not again: mallinfo2 needs
+// glibc 2.33, and on an older glibc or musl the missing function would
+// otherwise be looked up again at every memory line.
+internal class ReadOnceFailed<T : Any>(private val read: () -> T) {
+    @Volatile private var failed = false
+
+    fun get(): T? {
+        if (failed) return null
+        return try {
+            read()
+        } catch (e: Throwable) {
+            failed = true
+            null
+        }
+    }
 }
+
+private val linuxReader = ReadOnceFailed {
+    val info = libc.mallinfo2()
+    CheapHeap(allocatedBytes = info.uordblks + info.hblkhd, committedBytes = info.arena + info.hblkhd)
+}
+
+private fun linuxCheapHeap(): CheapHeap? = linuxReader.get()

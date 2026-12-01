@@ -4,6 +4,8 @@ import app.winters.octo.audio.HookReport
 import app.winters.octo.desktop.audio.EngineQueued
 import app.winters.octo.desktop.player.wash.WashCounts
 import app.winters.octo.desktop.settings.AppSettings
+import com.sun.jna.Library
+import com.sun.jna.Native
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -270,9 +272,41 @@ class MemoryLogTest {
         assertTrue(line, line.endsWith(" eventsDropped=? cheap=?"))
     }
 
+    // glibc's version, "2.35" for example; null where it cannot be read (musl, or no libc).
+    private fun glibcVersion(): Pair<Int, Int>? = runCatching {
+        val libc = Native.load("c", GlibcVersion::class.java)
+        libc.gnu_get_libc_version().split('.').let { it[0].toInt() to it[1].toInt() }
+    }.getOrNull()
+
+    private interface GlibcVersion : Library {
+        fun gnu_get_libc_version(): String
+    }
+
+    @Test
+    fun aReadThatFailedOnceIsNotTriedAgain() {
+        var tries = 0
+        val reader = ReadOnceFailed<String> {
+            tries++
+            error("no mallinfo2 in this libc")
+        }
+        assertNull(reader.get())
+        assertNull(reader.get())
+        assertNull(reader.get())
+        assertEquals(1, tries)
+        var reads = 0
+        val working = ReadOnceFailed { "read ${++reads}" }
+        assertEquals("read 1", working.get())
+        assertEquals("read 2", working.get())
+    }
+
     @Test
     fun theCheapHeapReadsSaneNumbersOnWindowsAndLinux() {
         Assume.assumeTrue(System.getProperty("os.name").let { it.startsWith("Windows") || it == "Linux" })
+        // mallinfo2 needs glibc 2.33; on an older one, or musl, the field stays "?".
+        if (System.getProperty("os.name") == "Linux") {
+            val glibc = glibcVersion()
+            Assume.assumeTrue("glibc 2.33 or newer", glibc != null && (glibc.first > 2 || glibc.second >= 33))
+        }
         val heap = readCheapHeap()
         assertNotNull(heap)
         assertTrue(heap.toString(), heap!!.allocatedBytes > 0)

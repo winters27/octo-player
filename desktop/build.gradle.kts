@@ -550,11 +550,19 @@ if (putsSegmentHeap) {
                 val image = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>(imageName)
                 dependsOn(image)
                 appImage.set(image.flatMap { it.destinationDir.dir("Octo") })
+                // Only the MSI this run made is checked: an older one left in
+                // the folder (another version, an earlier build) is not this
+                // build's and must not fail it. The file's name is not known
+                // here (it follows the package version the plugin settles on),
+                // so it is the newest MSI written since the task began.
+                var startedAt = 0L
+                doFirst { startedAt = System.currentTimeMillis() - 2000 }
                 doLast {
                     val mt = findMtExe() ?: throw GradleException("mt.exe (Windows SDK) is needed to check the MSI's Octo.exe and was not found")
-                    val msis = destinationDir.get().asFile.listFiles { f -> f.extension == "msi" }.orEmpty()
-                    if (msis.isEmpty()) throw GradleException("No MSI under ${destinationDir.get().asFile} to check")
-                    msis.forEach { checkMsiSegmentHeap(it, mt, layout.buildDirectory.dir("segment-heap/$name").get().asFile) }
+                    val folder = destinationDir.get().asFile
+                    val made = folder.listFiles { f -> f.extension == "msi" && f.lastModified() >= startedAt }.orEmpty().maxByOrNull { it.lastModified() }
+                        ?: throw GradleException("No MSI under $folder was made by this run to check")
+                    checkMsiSegmentHeap(made, mt, layout.buildDirectory.dir("segment-heap/$name").get().asFile)
                 }
             }
     }
