@@ -248,6 +248,50 @@ public static class Display {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string device, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr param);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X; public int Y; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
+
+    // Watches for input of any kind (keys, mouse, touch, injected) twice a
+    // second on its own thread: each time the last-input time moves, the
+    // time (as ticks) and the cursor are queued for DrainInput.
+    static System.Threading.Thread watcher;
+    static volatile bool watching;
+    static readonly Queue<string> seenInputs = new Queue<string>();
+
+    static uint LastInput() {
+        LASTINPUTINFO info = new LASTINPUTINFO();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+        GetLastInputInfo(ref info);
+        return info.dwTime;
+    }
+
+    public static void WatchInput(bool on) {
+        if (!on) { watching = false; return; }
+        if (watching) return;
+        watching = true;
+        watcher = new System.Threading.Thread(() => {
+            uint last = LastInput();
+            while (watching) {
+                System.Threading.Thread.Sleep(500);
+                uint now = LastInput();
+                if (now == last) continue;
+                last = now;
+                POINT point;
+                GetCursorPos(out point);
+                lock (seenInputs) { seenInputs.Enqueue(DateTime.Now.Ticks + "|" + point.X + "," + point.Y); }
+            }
+        });
+        watcher.IsBackground = true;
+        watcher.Start();
+    }
+
+    // The inputs seen since the last call, each as "ticks|x,y".
+    public static string[] DrainInput() {
+        lock (seenInputs) { string[] all = seenInputs.ToArray(); seenInputs.Clear(); return all; }
+    }
+
     static DEVMODE Blank() {
         DEVMODE dm = new DEVMODE();
         dm.dmDeviceName = "";
@@ -349,6 +393,8 @@ $DisplaySeams = @{
     GetModes = { param([string]$Device) @([OctoSoak.Display]::Modes($Device) | ForEach-Object { ConvertTo-Mode $_ }) }
     SetMode = { param([string]$Device, $Mode) [OctoSoak.Display]::Set($Device, [int]$Mode.Width, [int]$Mode.Height, [int]$Mode.Bits, [int]$Mode.Hz) }
     MonitorPower = { param([bool]$On) [OctoSoak.Display]::MonitorPower($On) }
+    WatchInput = { param([bool]$On) [OctoSoak.Display]::WatchInput($On) }
+    DrainInput = { @([OctoSoak.Display]::DrainInput()) }
     # Gives a woken display the time to come on, at most 5 s.
     SettleDisplay = { Start-Sleep -Seconds 3 }
     SendResetKeys = { [OctoSoak.Display]::SendResetKeys() }
@@ -948,7 +994,40 @@ function ConvertFrom-StampText([string]$Text) {
 # from its timeout.
 function Start-DisplaySleepRun($Seams) {
     [void](& $Seams.MonitorPower $true)
+    Add-OwnSend
     & $Seams.SettleDisplay
+    & $Seams.WatchInput $true
+}
+
+# The times the harness itself sent input (a wake's nudge, a monitor power
+# message), so the input it sees that is not near one of them is someone
+# else's.
+$script:OwnSends = New-Object System.Collections.ArrayList
+function Add-OwnSend { [void]$script:OwnSends.Add((Get-Date)) }
+
+# The inputs that are outside ones: not within `$Window` seconds of a send
+# of the harness's own, and at most one in each second, since a person's
+# burst of input is one wake. `$Inputs` are "ticks|x,y" as the watcher
+# queues them, `$Last` holds the time of the last one let through.
+function Select-OutsideInput($Inputs, $Sends, [ref]$Last, [double]$Window = 1.5) {
+    foreach ($input in @($Inputs)) {
+        $parts = "$input" -split '\|'
+        $at = [datetime]::new([long]$parts[0])
+        if (@($Sends | Where-Object { [math]::Abs(($_ - $at).TotalSeconds) -le $Window }).Count) { continue }
+        if ($Last.Value -and ($at - $Last.Value).TotalSeconds -lt 1) { continue }
+        $Last.Value = $at
+        [pscustomobject]@{ At = $at; Cursor = $parts[1] }
+    }
+}
+
+# Writes the outside inputs seen so far to the display log.
+$script:LastOutside = $null
+function Write-OutsideInput($Seams, [string]$Log) {
+    $outside = @(Select-OutsideInput @(& $Seams.DrainInput) $script:OwnSends ([ref]$script:LastOutside))
+    foreach ($input in $outside) {
+        $stamp = $input.At.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
+        Add-Content -Path $Log -Value "$stamp input outside at=$($input.At.ToString('HH:mm:ss')) cursor=$($input.Cursor)"
+    }
 }
 
 # One step of the display sleep cycle, written to the display log. Before
@@ -960,14 +1039,17 @@ function Invoke-SleepStep([bool]$Away, $Seams, [string]$Log) {
     if (-not $Away) {
         $stamp = Get-StampText
         $woke = & $Seams.MonitorPower $true
+        Add-OwnSend
         & $Seams.SettleDisplay
         Add-Content -Path $Log -Value "$stamp wake sent=$woke"
         $stamp = Get-StampText
         $rc = & $Seams.MonitorPower $false
+        Add-OwnSend
         Add-Content -Path $Log -Value "$stamp sleep off sent=$rc"
     } else {
         $stamp = Get-StampText
         $rc = & $Seams.MonitorPower $true
+        Add-OwnSend
         Add-Content -Path $Log -Value "$stamp sleep on sent=$rc"
     }
 }
@@ -977,7 +1059,9 @@ function Invoke-SleepStep([bool]$Away, $Seams, [string]$Log) {
 # step its mode line with the mode read back after the step, of a hop its
 # screen line; a driver restart leaves no line, so it counts as seen when the
 # app was alive and its window answered within 10 s and no crash file is in
-# the run folder (and all eight of its key events went in).
+# the run folder (and all eight of its key events went in). A sleep on that
+# the app saw before its step, with an outside input line in the display log
+# just before it, is seen and counted as early (`early=` in the text).
 function Measure-DisplaySeen($DisplayLines, $MemoryLines, [bool]$CrashFile) {
     $events = @($MemoryLines | Where-Object { $_ -match '^(\S+) event (.+)$' } | ForEach-Object {
         $at = ConvertFrom-StampText (($_ -split ' ', 2)[0])
@@ -987,7 +1071,7 @@ function Measure-DisplaySeen($DisplayLines, $MemoryLines, [bool]$CrashFile) {
         $parts = $_ -split ' ', 4
         [pscustomobject]@{ At = ConvertFrom-StampText $parts[0]; Kind = $parts[1]; What = $parts[2]; Detail = $(if ($parts.Count -gt 3) { $parts[3] } else { "" }) }
     })
-    $steps = 0; $seen = 0
+    $steps = 0; $seen = 0; $earlySteps = 0
     for ($i = 0; $i -lt $entries.Count; $i++) {
         $entry = $entries[$i]
         $pattern = $null
@@ -1010,9 +1094,28 @@ function Measure-DisplaySeen($DisplayLines, $MemoryLines, [bool]$CrashFile) {
             continue
         }
         $match = @($events | Where-Object { $_.Text -match $pattern -and ($_.At - $entry.At).TotalSeconds -ge -1 -and ($_.At - $entry.At).TotalSeconds -le 10 })
-        if ($match.Count) { $seen++ }
+        if ($match.Count) { $seen++; continue }
+        # A sleep on that came before its step: input the harness did not
+        # send lit the monitors, and the app saw it. It counts, as early,
+        # only when the app's display on followed the sleep off before this
+        # step and an outside input line stands within 3 s before it; an
+        # early display on with no outside input stays unseen.
+        if ("$($entry.Kind) $($entry.What)" -eq "sleep on") {
+            $off = $null
+            for ($j = $i - 1; $j -ge 0; $j--) { if ("$($entries[$j].Kind) $($entries[$j].What)" -eq "sleep off") { $off = $entries[$j]; break } }
+            if ($off) {
+                $early = @($events | Where-Object {
+                    $on = $_
+                    $on.Text -match '^event display on\b' -and $on.At -gt $off.At -and $on.At -lt $entry.At -and
+                    @($entries | Where-Object { "$($_.Kind) $($_.What)" -eq "input outside" -and ($on.At - $_.At).TotalSeconds -ge -1 -and ($on.At - $_.At).TotalSeconds -le 3 }).Count
+                })
+                if ($early.Count) { $seen++; $earlySteps++ }
+            }
+        }
     }
-    [pscustomobject]@{ Steps = $steps; Seen = $seen; Text = "DISPLAY steps=$steps seen=$seen" }
+    $text = "DISPLAY steps=$steps seen=$seen"
+    if ($earlySteps) { $text += " early=$earlySteps" }
+    [pscustomobject]@{ Steps = $steps; Seen = $seen; Early = $earlySteps; Text = $text }
 }
 
 # ---- Running alone ----
@@ -1420,6 +1523,7 @@ try {
             }
             $cycles++
         }
+        if ($DisplaySleepEvery -gt 0) { Write-OutsideInput $DisplaySeams $displayLog }
         while ($shotsDue.Count -gt 0 -and $clock.Elapsed.TotalSeconds - $shown -ge $shotsDue[0]) {
             $process.Refresh()
             Save-WindowShot $process.MainWindowHandle (Join-Path $out "shot-$($shotsDue[0]).png")
@@ -1488,6 +1592,7 @@ try {
     $crashFiles = @(Get-ChildItem -Path $out -Filter "hs_err_*.log" -ErrorAction SilentlyContinue)
     $seen = $null
     if ($displayRun) {
+        if ($DisplaySleepEvery -gt 0) { Write-OutsideInput $DisplaySeams $displayLog }
         $seen = Measure-DisplaySeen @(Get-Content $displayLog -ErrorAction SilentlyContinue) @(Read-AppLogLines $out) ($crashFiles.Count -gt 0)
         $summary += $seen.Text
     }
@@ -1511,6 +1616,7 @@ try {
         [void](Restore-FromMarker $Marker $DisplaySeams)
         if ($DisplaySleepEvery -gt 0) { [void](& $DisplaySeams.MonitorPower $true) }
     }
+    if ($DisplaySleepEvery -gt 0) { & $DisplaySeams.WatchInput $false }
     Remove-Item -Force $runFile -ErrorAction SilentlyContinue
     if (-not $Keep) { Remove-Item -Recurse -Force $profileDir -Confirm:$false -ErrorAction SilentlyContinue }
 }

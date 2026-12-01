@@ -210,9 +210,30 @@ if (Test-Group "seen") {
         MonitorPower = $fakeSeams.MonitorPower
         SettleDisplay = $fakeSeams.SettleDisplay
         KeepAwake = { param([bool]$On) [void]$order.Add("keep $On") }
+        WatchInput = { param([bool]$On) }
     }
     Start-DisplaySleepRun $holding
     Check "a display sleep run wakes the monitors and holds no display request" (($order -join '|') -eq "power True|settle")
+    # Outside input: a sleep on the app saw before its step is seen, and
+    # counted early, only when input the harness did not send stands just
+    # before it.
+    $offOn = { param($onAt, $stepAt, $inputAt)
+        $lines = @("$(& $at 0) sleep off sent=True")
+        if ($null -ne $inputAt) { $lines += "$(& $at $inputAt) input outside at=02:48:55 cursor=281,149" }
+        $lines += "$(& $at $stepAt) sleep on sent=True"
+        $mem = @("$(& $at 0) event display off", "$(& $at $onAt) event display on")
+        Measure-DisplaySeen $lines $mem $false
+    }
+    Check "an early on with outside input 1 s before it is seen and counted early" ((& $offOn 137 145 136).Text -eq "DISPLAY steps=2 seen=2 early=1")
+    Check "an early on with no outside input is not seen" ((& $offOn 137 145 $null).Text -eq "DISPLAY steps=2 seen=1")
+    Check "an early on with outside input 10 s before it is not seen" ((& $offOn 137 145 127).Text -eq "DISPLAY steps=2 seen=1")
+    Check "an on in time is seen and not early" ((& $offOn 145 145 $null).Text -eq "DISPLAY steps=2 seen=2")
+    Check "an outside input line is not a step" ((& $offOn 145 145 100).Steps -eq 2)
+    $sends = @($t0.AddSeconds(100))
+    $last = $null
+    $ticks = { param([double]$s) "$($t0.AddSeconds($s).Ticks)|10,20" }
+    $kept = @(Select-OutsideInput @((& $ticks 99.2), (& $ticks 101.4), (& $ticks 103), (& $ticks 103.6), (& $ticks 110)) $sends ([ref]$last))
+    Check "input near the harness's own sends is not outside input, and a burst counts once a second" ($kept.Count -eq 2 -and $kept[0].At -eq $t0.AddSeconds(103) -and $kept[1].At -eq $t0.AddSeconds(110))
     $order.Clear()
     Invoke-SleepStep $true $fakeSeams $sleepLog
     Check "a sleep on only wakes the display" (($order -join '|') -eq "power True" -and @(Get-Content $sleepLog)[2] -match '^\S+ sleep on sent=True$')
