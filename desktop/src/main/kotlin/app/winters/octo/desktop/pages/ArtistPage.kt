@@ -38,7 +38,6 @@ import app.winters.octo.design.Space
 import app.winters.octo.design.TextAction
 import app.winters.octo.design.Txt
 import app.winters.octo.design.artworkRim
-import app.winters.octo.catalog.groupAlbums
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.artistSongs
 import app.winters.octo.desktop.library.LocalCovers
@@ -49,8 +48,9 @@ import app.winters.octo.desktop.library.coverRequest
 import app.winters.octo.desktop.library.librarySongs
 import app.winters.octo.desktop.library.monogramOf
 import app.winters.octo.desktop.library.artistPlayAlbums
+import app.winters.octo.desktop.library.artistShelves
+import app.winters.octo.desktop.library.librarySongsOfArtist
 import app.winters.octo.desktop.library.shelfAlbumsOf
-import app.winters.octo.desktop.library.songsAlbumByAlbum
 import app.winters.octo.desktop.library.sortAlbums
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
@@ -146,21 +146,23 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
     val own = remember(artist) { artist.albums.mapTo(HashSet()) { it.id } }
     // What the page counts and plays (the library's albums, or an online
     // artist's), and what its shelves show (outside albums marked).
-    val playAlbums = remember(artist, settings.libraryOnly) { artistPlayAlbums(artist.albums, settings.libraryOnly) }
+    // The library decides whether it knows the artist, not the albums' marks.
+    val known = index?.hasArtist(id) == true
+    val playAlbums = remember(artist, settings.libraryOnly, known) { artistPlayAlbums(artist.albums, settings.libraryOnly, known) }
     val shelfAlbums = remember(artist, settings.libraryOnly) { shelfAlbumsOf(artist.albums, settings.libraryOnly) }
     // Albums by others they are on, from the library's songs, worked out
     // away from the window's thread.
     val appears by produceState(emptyList<Album>(), index, id) {
         value = index?.let { withContext(Dispatchers.Default) { appearsOn(it, id, own) } }.orEmpty()
     }
-    val groups = remember(shelfAlbums, appears) { groupAlbums(shelfAlbums + appears) { it.id in own } }
+    val groups = remember(shelfAlbums, appears, known) { artistShelves(shelfAlbums, appears, own, known) }
     val scope = rememberCoroutineScope()
     // Every song, read once the foot of the page is reached: from the
     // library when it has been read, else album by album from the server.
     var all by remember(id) { mutableStateOf<Load<List<Song>>?>(null) }
     suspend fun everySong(): List<Song> = when (val ready = all) {
         is Load.Ready -> ready.data
-        else -> index?.let { withContext(Dispatchers.Default) { songsAlbumByAlbum(it.songs, playAlbums) } }?.takeIf { it.isNotEmpty() } ?: app.artistSongs(id)
+        else -> index?.let { withContext(Dispatchers.Default) { librarySongsOfArtist(it, id, playAlbums) } }?.takeIf { it.isNotEmpty() } ?: app.artistSongs(id)
     }
     fun readAll() {
         if (all is Load.Loading || all is Load.Ready) return
@@ -219,13 +221,13 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                 EntityHeader(
                     name,
                     picture = { ArtistPicture(name, artist.coverArt, artist.picture, it) },
-                    facts = artistFacts(artist.albums, settings.libraryOnly),
+                    facts = artistFacts(artist.albums, settings.libraryOnly, known),
                     control = {
                         JumpLinks(
                             app,
                             buildList {
                                 if (top.isNotEmpty()) add("Top songs" to { jump("top-title") })
-                                groups.forEach { (group, _) -> add(group.title to { jump("group-${group.name}") }) }
+                                groups.forEach { shelf -> add(shelf.title to { jump("group-${shelf.key}") }) }
                                 if (artist.similar.isNotEmpty()) add("Similar artists" to { jump("similar-title") })
                                 if (playAlbums.isNotEmpty()) add("All songs" to { jump("all-title") })
                             },
@@ -266,9 +268,9 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                     )
                 }
             }
-            groups.forEach { (group, albums) ->
-                page.item("group-${group.name}") { GroupTitle(group.title, albums.size) }
-                page.cards("group-${group.name}-cards", albums, columns) { AlbumCard(app, it, outside = it.isExternal) }
+            groups.forEach { shelf ->
+                page.item("group-${shelf.key}") { GroupTitle(shelf.title, shelf.albums.size) }
+                page.cards("group-${shelf.key}-cards", shelf.albums, columns) { AlbumCard(app, it, outside = it.isExternal) }
             }
             if (artist.similar.isNotEmpty()) {
                 page.item("similar-title") {
@@ -289,12 +291,13 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
 }
 
 // An artist page's header facts: how many albums it counts and plays, and
-// their songs and time (see [artistPlayAlbums]).
-internal fun artistFacts(albums: List<Album>, libraryOnly: Boolean): List<Fact> {
-    val counted = artistPlayAlbums(albums, libraryOnly)
+// their songs and time (see [artistPlayAlbums]). An artist with no album of
+// their own counted says nothing of albums.
+internal fun artistFacts(albums: List<Album>, libraryOnly: Boolean, known: Boolean = false): List<Fact> {
+    val counted = artistPlayAlbums(albums, libraryOnly, known)
     val songCount = counted.sumOf { it.songCount }
     return listOfNotNull(
-        Fact(if (counted.size == 1) "1 album" else "${counted.size} albums"),
+        counted.size.takeIf { it > 0 }?.let { Fact(if (it == 1) "1 album" else "$it albums") },
         songCount.takeIf { it > 0 }?.let { Fact(songsLine(it, counted.sumOf { album -> album.duration })) },
     )
 }

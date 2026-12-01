@@ -2,6 +2,7 @@ package app.winters.octo.desktop
 
 import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.library.artistPlayAlbums
+import app.winters.octo.desktop.library.creditedSongs
 import app.winters.octo.desktop.library.libraryOnlySongs
 import app.winters.octo.desktop.library.sortAlbums
 import app.winters.octo.desktop.queue.radioName
@@ -204,7 +205,12 @@ fun AppState.startAlbumRadio(albumId: String) {
 // outside album of a library artist.
 suspend fun AppState.artistSongs(id: String): List<Song> {
     val client = connection?.client ?: return emptyList()
-    val albums = sortAlbums(artistPlayAlbums(client.artist(id).album, settings.state.value.libraryOnly), SortList.ArtistAlbums.default)
+    // The library decides whether it knows the artist: one with no album of
+    // their own plays the songs credited to them, never the online ones.
+    val index = library?.index
+    val known = index?.hasArtist(id) == true
+    val albums = sortAlbums(artistPlayAlbums(client.artist(id).album, settings.state.value.libraryOnly, known), SortList.ArtistAlbums.default)
+    if (albums.isEmpty() && index != null && known) return creditedSongs(index, id)
     return coroutineScope { albums.map { async { client.album(it.id).song } }.awaitAll().flatten() }
 }
 

@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.library
 
+import app.winters.octo.catalog.groupAlbums
 import app.winters.octo.desktop.nav.FolderStep
 import app.winters.octo.desktop.player.PlayFormat
 import app.winters.octo.desktop.player.SongFormat
@@ -76,11 +77,49 @@ fun songsAlbumByAlbum(songs: List<Song>, albums: List<Album>): List<Song> {
 
 // The albums an artist page counts and plays: the library's, or, for an
 // artist found online (none of whose albums is the library's), all the
-// server lists. With "Library songs only" on, only the library's.
-fun artistPlayAlbums(albums: List<Album>, libraryOnly: Boolean): List<Album> {
+// server lists. With "Library songs only" on, only the library's. `known`
+// says the library knows the artist: then only the library's albums, even
+// none, since a featured or compilation-only artist owns no album under
+// their own name (their songs are in [creditedSongs]).
+fun artistPlayAlbums(albums: List<Album>, libraryOnly: Boolean, known: Boolean = false): List<Album> {
     val library = albums.filterNot { it.isExternal }
-    return if (libraryOnly) library else library.ifEmpty { albums }
+    return if (libraryOnly || known) library else library.ifEmpty { albums }
 }
+
+// One shelf of an artist page: its jump key, its title and its albums.
+data class ArtistShelf(val key: String, val title: String, val albums: List<Album>)
+
+// An artist page's shelves, by kind: the library's albums and the albums by
+// others they are on, then, for an artist the library knows, the releases
+// found online on shelves of their own after them, each titled as the
+// phones title them ("Albums not in your library"). An artist found online
+// has only those, under the plain titles.
+fun artistShelves(shelfAlbums: List<Album>, appears: List<Album>, own: Set<String>, known: Boolean): List<ArtistShelf> {
+    val library = shelfAlbums.filterNot { it.isExternal } + appears
+    val outside = shelfAlbums.filter { it.isExternal }
+    val mine = groupAlbums(library) { it.id in own }.map { (group, albums) -> ArtistShelf(group.name, group.title, albums) }
+    val apart = known || library.isNotEmpty()
+    val theirs = groupAlbums(outside) { true }.map { (group, albums) ->
+        if (apart) ArtistShelf("outside-${group.name}", "${group.title} not in your library", albums) else ArtistShelf(group.name, group.title, albums)
+    }
+    return mine + theirs
+}
+
+// The library's songs credited to an artist, on any album: album by album in
+// the order their "Appears on" shelf shows, then any on no album of the
+// library's.
+fun creditedSongs(index: LibraryIndex, artistId: String): List<Song> {
+    val credited = index.songs.filter { it.artistId == artistId || it.artists.any { artist -> artist.id == artistId } }
+    val ordered = songsAlbumByAlbum(credited, appearsOn(index, artistId, emptySet()))
+    val placed = ordered.mapTo(HashSet()) { it.id }
+    return ordered + credited.filterNot { it.id in placed }
+}
+
+// What an artist's Play takes from the library: the songs of the albums it
+// plays, or, for a library artist with no album of their own, the songs
+// credited to them. Nothing for an artist the library doesn't know.
+fun librarySongsOfArtist(index: LibraryIndex, artistId: String, playAlbums: List<Album>): List<Song> =
+    songsAlbumByAlbum(index.songs, playAlbums).ifEmpty { if (index.hasArtist(artistId)) creditedSongs(index, artistId) else emptyList() }
 
 // The albums an artist page puts on its shelves: all the server lists, or
 // with "Library songs only" on, the library's alone.

@@ -201,6 +201,53 @@ class EntityFactsTest {
         assertEquals(emptyList<Album>(), artistPlayAlbums(online, libraryOnly = true))
     }
 
+    // A library artist's releases found online are on shelves of their own
+    // after the library's, titled as the phones title them; an artist found
+    // online has only those, under the plain titles.
+    @Test
+    fun outsideReleasesGetShelvesOfTheirOwnAfterTheLibrarys() {
+        val single = Album("s", "S", isExternal = true, releaseTypes = listOf("Single"))
+        val shelves = artistShelves(listOf(libraryA, found, single, libraryB), emptyList(), setOf("a", "x", "s", "b"), known = true)
+        assertEquals(listOf("Albums", "Albums not in your library", "Singles and EPs not in your library"), shelves.map { it.title })
+        assertEquals(listOf(listOf("a", "b"), listOf("x"), listOf("s")), shelves.map { shelf -> shelf.albums.map { it.id } })
+        assertEquals(shelves.map { it.key }.distinct(), shelves.map { it.key })
+        val online = artistShelves(listOf(found, single), emptyList(), setOf("x", "s"), known = false)
+        assertEquals(listOf("Albums", "Singles and EPs"), online.map { it.title })
+    }
+
+    // An album page's "More by" shelf goes through the same rule as the
+    // artist page's shelves.
+    @Test
+    fun moreByFollowsTheShelfRule() {
+        val page = java.io.File("src/main/kotlin/app/winters/octo/desktop/pages/AlbumPage.kt").readText()
+        assertTrue(page.contains("shelfAlbumsOf(view.others, settings.libraryOnly)"))
+    }
+
+    // A library artist with no album of their own (featured, or only on
+    // compilations) whose server answer lists only outside albums: the
+    // library decides, so Play takes the songs credited to them and the
+    // header counts no album, never the online discography.
+    @Test
+    fun aLibraryArtistWithNoAlbumOfTheirOwnPlaysTheirCreditedSongs() {
+        val index = LibraryIndex(
+            songs = listOf(
+                Song("feat", albumId = "duet", artistId = "x", artists = listOf(ArtistRef("x"), ArtistRef("f1"))),
+                Song("comp", albumId = "mix", artistId = "f1"),
+                Song("other", albumId = "mix", artistId = "y"),
+            ),
+            albums = listOf(Album("duet", artistId = "x", year = 2001), Album("mix", artistId = "va", year = 2010)),
+            artists = listOf(Artist("f1", "Featured")),
+        )
+        val online = listOf(found, found.copy(id = "y"))
+        assertEquals(emptyList<Album>(), artistPlayAlbums(online, libraryOnly = false, known = true))
+        assertEquals(emptyList<String>(), app.winters.octo.desktop.pages.artistFacts(online, libraryOnly = false, known = true).map { it.text })
+        assertEquals(listOf("comp", "feat"), librarySongsOfArtist(index, "f1", emptyList()).map { it.id })
+        // An artist the library doesn't know takes nothing from it.
+        assertEquals(emptyList<Song>(), librarySongsOfArtist(index, "nobody", emptyList()))
+        // With albums of their own, those albums' songs, as before.
+        assertEquals(listOf("comp", "other"), librarySongsOfArtist(index, "f1", listOf(Album("mix"))).map { it.id })
+    }
+
     // The shelves show the outside albums, and leave them out with "Library
     // songs only" on.
     @Test
