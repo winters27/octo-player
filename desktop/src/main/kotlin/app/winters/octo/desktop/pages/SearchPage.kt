@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -67,7 +68,10 @@ import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.library.SongColumn
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
+import app.winters.octo.design.PageSize
 import app.winters.octo.desktop.search.SearchFilter
+import app.winters.octo.desktop.search.cardShow
+import app.winters.octo.desktop.ui.PageSide
 import app.winters.octo.desktop.search.SearchFound
 import app.winters.octo.desktop.search.SearchState
 import app.winters.octo.desktop.ui.ChoiceButton
@@ -90,6 +94,19 @@ import app.winters.octo.subsonic.Song
 // a "+" to add each song.
 @Composable
 fun SearchPage(app: AppState, visit: Visit) {
+    // How many cards go across is read from the page's own width.
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val fits = CardFits(
+            line = ((maxWidth - PageSide * 2) / ShelfCardWidth).toInt().coerceAtLeast(1),
+            albums = cardColumns(maxWidth),
+            artists = cardColumns(maxWidth, PageSize.ArtistCard),
+        )
+        SearchBody(app, visit, fits)
+    }
+}
+
+@Composable
+private fun SearchBody(app: AppState, visit: Visit, fits: CardFits) {
     val model = app.search ?: return
     val list = rememberListState(app.navigator, visit)
     val state = model.state
@@ -107,7 +124,7 @@ fun SearchPage(app: AppState, visit: Visit) {
         id = "search",
         marksAlways = app.wantsOnline(),
         note = found?.let { songsNote(app, it, model.filter, online) },
-        footer = { if (found != null) after(app, found, online) },
+        footer = { if (found != null) after(app, found, online, fits) },
     ) {
         // The field itself is at the top of the sidebar, on every page.
         item(key = "filters") {
@@ -131,11 +148,15 @@ fun SearchPage(app: AppState, visit: Visit) {
             is SearchState.Failed -> item(key = "failed") { FailedLine(state.message, model::again) }
             is SearchState.Done -> {
                 if (asksForRadio(model.text)) item(key = "live-radio") { LiveRadioSearchRow(app) }
-                before(app, state.found, state.online)
+                before(app, state.found, state.online, fits)
             }
         }
     }
 }
+
+// How many cards go across: on the "All" line, at the shelf's card width,
+// and in a filter's grid of albums or of artists.
+private class CardFits(val line: Int, val albums: Int, val artists: Int)
 
 // Whether a search looks for radio, which the Live radio page finds.
 fun asksForRadio(text: String): Boolean {
@@ -164,7 +185,7 @@ private fun AppState.wantsOnline(): Boolean = connection?.acquires == true && !s
 
 // Above the songs: nothing found, or the artists (the library's, then
 // those found online, when the library has some) and the songs' heading.
-private fun LazyListScope.before(app: AppState, found: SearchFound, online: OnlinePhase) {
+private fun LazyListScope.before(app: AppState, found: SearchFound, online: OnlinePhase, fits: CardFits) {
     val model = app.search ?: return
     val library = found.library
     val outside = found.outside
@@ -173,11 +194,15 @@ private fun LazyListScope.before(app: AppState, found: SearchFound, online: Onli
         return
     }
     if (library.artists.isNotEmpty()) {
-        item(key = "artists") {
-            SectionTitle("Artists", action = seeAll(app, library.moreArtists)) { model.pick(SearchFilter.Artists) }
-            CardRow(library.artists.size + outside.artists.size) { i ->
-                if (i < library.artists.size) ArtistCard(app, library.artists[i]) else ArtistCard(app, outside.artists[i - library.artists.size], outside = true)
-            }
+        val all = model.filter == SearchFilter.All
+        val waiting = look(online, app.wantsOnline(), outside.artists.size) == OutsideLook.Looking
+        val show = cardShow(library.artists.size, outside.artists.size, fits.line, all, library.moreArtists, waiting)
+        item(key = "artists") { SectionTitle("Artists", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Artists) } }
+        val cards = library.artists.take(show.library).map { it to false } + outside.artists.take(show.outside).map { it to true }
+        if (all) {
+            cardLine("artist-cards", cards, show.holes) { (artist, out) -> ArtistCard(app, artist, outside = out) }
+        } else {
+            cardGrid("artist-cards", cards, fits.artists) { (artist, out) -> ArtistCard(app, artist, outside = out) }
         }
     }
     val songsLook = look(online, app.wantsOnline(), outside.songs.size)
@@ -193,7 +218,7 @@ private fun LazyListScope.before(app: AppState, found: SearchFound, online: Onli
 // asked; then the artist's top songs, the albums (the library's, then those
 // found online), the playlists, and artists found online when the library
 // has none.
-private fun LazyListScope.after(app: AppState, found: SearchFound, online: OnlinePhase) {
+private fun LazyListScope.after(app: AppState, found: SearchFound, online: OnlinePhase, fits: CardFits) {
     val model = app.search ?: return
     val library = found.library
     val outside = found.outside
@@ -206,19 +231,17 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
         SearchFilter.All, SearchFilter.Songs, SearchFilter.Playlists -> Unit
     }
     artistTopSongs(app, model.tops)
-    val albums = library.albums.size + outside.partAlbums.size + outside.albums.size
-    if (albums > 0) {
-        item(key = "albums") {
-            SectionTitle("Albums", action = seeAll(app, library.moreAlbums)) { model.pick(SearchFilter.Albums) }
-            CardRow(albums) { i ->
-                val part = i - library.albums.size
-                val rest = part - outside.partAlbums.size
-                when {
-                    i < library.albums.size -> AlbumCard(app, library.albums[i])
-                    part < outside.partAlbums.size -> AlbumCard(app, outside.partAlbums[part], outside = true)
-                    else -> AlbumCard(app, outside.albums[rest], outside = true)
-                }
-            }
+    val all = model.filter == SearchFilter.All
+    val outsideAlbums = outside.partAlbums + outside.albums
+    if (library.albums.size + outsideAlbums.size > 0) {
+        val waiting = look(online, wanted, outsideAlbums.size) == OutsideLook.Looking
+        val show = cardShow(library.albums.size, outsideAlbums.size, fits.line, all, library.moreAlbums, waiting)
+        item(key = "albums") { SectionTitle("Albums", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Albums) } }
+        val cards = library.albums.take(show.library).map { it to false } + outsideAlbums.take(show.outside).map { it to true }
+        if (all) {
+            cardLine("album-cards", cards, show.holes) { (album, out) -> AlbumCard(app, album, outside = out) }
+        } else {
+            cardGrid("album-cards", cards, fits.albums) { (album, out) -> AlbumCard(app, album, outside = out) }
         }
     }
     if (library.playlists.isNotEmpty()) {
@@ -236,9 +259,13 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
         }
     }
     if (library.artists.isEmpty() && outside.artists.isNotEmpty()) {
-        item(key = "out-artists") {
-            SectionTitle("Artists")
-            CardRow(outside.artists.size) { i -> ArtistCard(app, outside.artists[i], outside = true) }
+        val show = cardShow(0, outside.artists.size, fits.line, all, more = false)
+        item(key = "out-artists") { SectionTitle("Artists", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Artists) } }
+        val cards = outside.artists.take(show.outside)
+        if (all) {
+            cardLine("out-artist-cards", cards, holes = 0) { ArtistCard(app, it, outside = true) }
+        } else {
+            cardGrid("out-artist-cards", cards, fits.artists) { ArtistCard(app, it, outside = true) }
         }
     }
 }
@@ -309,13 +336,28 @@ private fun RowScope.OutsideWords(app: AppState, look: OutsideLook, text: String
     Spacer(Modifier.weight(1f))
 }
 
-// A row of cards, as many as fit on one line.
-@Composable
-private fun CardRow(count: Int, card: @Composable (Int) -> Unit) {
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val fit = (maxWidth / ShelfCardWidth).toInt().coerceAtLeast(1)
+// The "All" line: cards at the shelf's width, then empty places of the
+// same width held for finds still on their way, so nothing moves when they
+// come.
+private fun <T> LazyListScope.cardLine(key: String, cards: List<T>, holes: Int, card: @Composable (T) -> Unit) {
+    item(key = key) {
         Row(Modifier.fillMaxWidth()) {
-            (0 until minOf(fit, count)).forEach { i -> Box(Modifier.width(ShelfCardWidth)) { card(i) } }
+            cards.forEach { Box(Modifier.width(ShelfCardWidth)) { card(it) } }
+            repeat(holes) { Spacer(Modifier.width(ShelfCardWidth)) }
+        }
+    }
+}
+
+// A filter's cards: every one, `columns` to a row filling the width as the
+// Albums page lays them, each row an item of its own.
+private fun <T> LazyListScope.cardGrid(key: String, cards: List<T>, columns: Int, card: @Composable (T) -> Unit) {
+    val across = columns.coerceAtLeast(1)
+    cards.chunked(across).forEachIndexed { index, row ->
+        item(key = "$key:$index") {
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { Box(Modifier.weight(1f)) { card(it) } }
+                repeat(across - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
 }
