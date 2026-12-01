@@ -82,6 +82,9 @@ private struct DownloadListPage: View {
                 Text(serverDownloadsTitle)
                     .font(.octoSection)
                     .foregroundStyle(OctoColor.textPrimary)
+                    // One line at every text size: it shrinks to fit rather than wrap.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.1)
                     .accessibilityAddTraits(.isHeader)
                 let summary = drawerSummary(rows)
                 if !summary.isEmpty {
@@ -134,18 +137,22 @@ private struct DownloadListPage: View {
                                 .tint(.red)
                         }
                     }
+                    // Asked from its own row, so the question sits beside the row it is about and
+                    // never over it.
+                    .confirmationDialog(removeWords(row).title,
+                                        isPresented: Binding(get: { removing?.id == row.id }, set: { if !$0 { removing = nil } }),
+                                        titleVisibility: .visible) {
+                        Button(removeText, role: .destructive) { model.remove(row) }
+                    } message: {
+                        Text(removeWords(row).body)
+                    }
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .contentMargins(.vertical, 8, for: .scrollContent)
-            .confirmationDialog(removing.map { removeWords($0).title } ?? removeTitle,
-                                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                                titleVisibility: .visible, presenting: removing) { row in
-                Button(removeText, role: .destructive) { model.remove(row) }
-            } message: { row in
-                Text(removeWords(row).body)
-            }
+            .contentMargins(.vertical, 16, for: .scrollContent)
+            // Rows going under the title fade out rather than being cut.
+            .fadedEnds(top: 16, bottom: 16)
         }
     }
 }
@@ -235,7 +242,9 @@ private struct DownloadActionsLine: View {
             // The buttons' own inset pulled back, so their words start where the row's do.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) { buttons }
-                VStack(alignment: .leading, spacing: 0) { buttons }
+                // Stacked, their insets overlap, so the two sit closer to each other than to the
+                // next row.
+                VStack(alignment: .leading, spacing: -10) { buttons }
             }
             .padding(.leading, -quietInset)
             if let error = keeping?.error {
@@ -260,15 +269,19 @@ private struct DownloadActionsLine: View {
     @ViewBuilder private var buttons: some View {
         if let keep {
             let sending = keeping?.sending == true
-            QuietButton(keep, font: .octoBodySmall, action: onKeep)
+            QuietButton(keep, font: actionWords, action: onKeep)
                 .disabled(sending)
                 .opacity(sending ? OctoInkColor.disabled : 1)
         }
         if let remove {
-            QuietButton(remove, font: .octoBodySmall, muted: true, action: onRemove)
+            QuietButton(remove, font: actionWords, muted: true, action: onRemove)
         }
     }
 }
+
+/// The action line's words: the artist line's size at a control's weight, so they read as buttons,
+/// not as one more line about the download.
+private let actionWords: Font = .octoBodySmall.weight(.semibold)
 
 private struct KindMark: View {
     let text: String
@@ -288,10 +301,11 @@ private struct KindMark: View {
 struct DownloadProgressRing: View {
     let fraction: Double?
     let size: CGFloat
+    @Environment(\.octoReduceMotion) private var calm
 
     var body: some View {
+        let stroke = size * 0.12
         if let fraction {
-            let stroke = size * 0.12
             ZStack {
                 Circle().stroke(OctoColor.textPrimary.opacity(0.18), lineWidth: stroke)
                 Circle()
@@ -303,10 +317,20 @@ struct DownloadProgressRing: View {
             .frame(width: size, height: size)
             .animation(.easeOut(duration: 0.3), value: fraction)
         } else {
-            ProgressView()
-                .controlSize(.small)
-                .tint(OctoColor.textSecondary)
-                .frame(width: size, height: size)
+            // The same ring with a quarter of it turning once a second, so a download whose size
+            // nobody knows looks like its neighbors; still with reduced motion.
+            TimelineView(.animation(paused: calm)) { context in
+                let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360
+                ZStack {
+                    Circle().stroke(OctoColor.textPrimary.opacity(0.18), lineWidth: stroke)
+                    Circle()
+                        .trim(from: 0, to: 0.25)
+                        .stroke(OctoColor.textSecondary, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                        .rotationEffect(.degrees(calm ? -90 : turn - 90))
+                }
+                .padding(stroke / 2)
+            }
+            .frame(width: size, height: size)
         }
     }
 }
@@ -916,10 +940,8 @@ private struct ReplaceItCard: View {
     }
 }
 
-/// The sheet's top line inside a log or Find songs: back, the view's title, then its actions.
-/// The sheet's top line inside a log or Find songs: back, the page's name and its actions. The
-/// name never gives way: when the actions do not fit beside it, they go on a line of their own
-/// under it, their words lined up with the name's.
+/// The sheet's top inside a log or Find songs: back and the page's name, then its actions on a
+/// line of their own under the name, their words lined up with the name's.
 private struct SheetBar<Actions: View>: View {
     let back: String
     let onBack: () -> Void
@@ -928,12 +950,8 @@ private struct SheetBar<Actions: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) {
-                backButton
-                name
-                Spacer(minLength: 8)
-                actions.fixedSize()
-            }
+            // The actions always on a line of their own under the name, so the page never jumps
+            // when one comes or goes, and set closer to the song below than to the name above.
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
                     backButton
@@ -943,6 +961,8 @@ private struct SheetBar<Actions: View>: View {
                 HStack(spacing: 0) { actions }
                     .fixedSize()
                     .padding(.leading, backSize - quietInset)
+                    .padding(.top, -8)
+                    .padding(.bottom, 12)
             }
             // At the largest text even one line of actions is too wide: they stack, one under
             // the next, still lined up with the name, so nothing runs off the screen.
@@ -954,6 +974,8 @@ private struct SheetBar<Actions: View>: View {
                 }
                 VStack(alignment: .leading, spacing: 0) { actions }
                     .padding(.leading, backSize - quietInset)
+                    .padding(.top, -8)
+                    .padding(.bottom, 12)
             }
         }
         .padding(.leading, 8)
