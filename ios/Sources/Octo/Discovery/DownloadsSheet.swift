@@ -115,7 +115,7 @@ private struct DownloadListPage: View {
                     let keep = keepAnywayLabel(row)
                     let remove = removeLabel(row)
                     VStack(alignment: .leading, spacing: 0) {
-                        DownloadLine(row: row, keepBelow: keep != nil || remove != nil) {
+                        DownloadLine(row: row, keepBelow: keep != nil || remove != nil, swipes: remove != nil) {
                             // A higher quality copy still waiting its turn has no log yet; a
                             // finished one without its log can still be looked for again.
                             if let key = row.logKey {
@@ -164,12 +164,40 @@ private struct DownloadLine: View {
     let row: DownloadRow
     /// A Keep anyway or Remove line follows, so the row's own bottom edge sits close above it.
     var keepBelow = false
+    /// The row has a swipe action (Remove), so the list claims a sideways drag on it.
+    var swipes = false
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
     /// Whether the finger on the row has moved more across than down: a swipe, not a tap.
     @State private var sideways = false
 
     var body: some View {
+        Group {
+            // A row with a swipe action leaves the drag to the list, which swipes it. On one with
+            // none, a drag that goes more across than down marks the touch as a swipe, watched
+            // beside the row's own press so the list still scrolls. A swipe that ends off the row
+            // never reaches the action, so the mark clears soon after the finger lifts either way.
+            if swipes {
+                press
+            } else {
+                press.simultaneousGesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { drag in
+                            if abs(drag.translation.width) > abs(drag.translation.height) { sideways = true }
+                        }
+                        .onEnded { _ in
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { sideways = false }
+                        }
+                )
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(row.title), \(row.artist)")
+        .accessibilityValue(row.status)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    @ViewBuilder private var press: some View {
         // One line each for the name and the artist, except at the accessibility sizes, where
         // they wrap before they would be cut; the status always shows whole.
         let lines: Int? = textSize.isAccessibilitySize ? nil : 1
@@ -217,22 +245,6 @@ private struct DownloadLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(SqueezeStyle())
-        // Watches the finger beside the row's own press, so the list still scrolls: a drag that
-        // goes more across than down marks the touch as a swipe. A swipe that ends off the row
-        // never reaches the action, so the mark clears soon after the finger lifts either way.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 10)
-                .onChanged { drag in
-                    if abs(drag.translation.width) > abs(drag.translation.height) { sideways = true }
-                }
-                .onEnded { _ in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { sideways = false }
-                }
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.title), \(row.artist)")
-        .accessibilityValue(row.status)
-        .accessibilityAddTraits(.isButton)
     }
 }
 
