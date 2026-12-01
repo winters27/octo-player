@@ -10,6 +10,7 @@ import app.winters.octo.subsonic.FoundSongs
 import app.winters.octo.subsonic.OCTO_ACQUISITIONS
 import app.winters.octo.subsonic.OCTO_DOWNLOAD_LOG_VERSION
 import app.winters.octo.subsonic.OCTO_KEEP_ANYWAY_VERSION
+import app.winters.octo.subsonic.OCTO_REMOVE_VERSION
 import app.winters.octo.subsonic.OCTO_REPLACE_ANYWAY_VERSION
 import app.winters.octo.subsonic.PickResult
 import app.winters.octo.subsonic.SubsonicClient
@@ -25,6 +26,7 @@ import app.winters.octo.ui.downloads.PickQuestion
 import app.winters.octo.ui.downloads.ReplaceEnd
 import app.winters.octo.ui.downloads.Replacements
 import app.winters.octo.ui.downloads.Replacing
+import app.winters.octo.ui.downloads.removeLeavesLog
 import app.winters.octo.subsonic.OCTO_LIBRARY_ACTIONS
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -56,19 +58,21 @@ sealed interface DrawerView {
 // server keeps logs is asked live, as "Find higher quality" is, since the
 // extensions saved at sign-in may be older than the server. Made with each
 // connection and closed with it. `ended` hears each replacement of a
-// library song's copy as it ends on the server.
+// library song's copy as it ends on the server, and `removed` the id a
+// download was asked for with once Remove took it off the list.
 @Stable
 class DownloadsModel(
     private val client: SubsonicClient,
     parent: CoroutineScope,
     private val probeRetryMs: Long = PROBE_RETRY_MS,
     private val ended: (ReplaceEnd) -> Unit = {},
+    private val removed: (String) -> Unit = {},
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
 
     private val watch = DownloadsWatch(
         object : DownloadsSource {
-            override suspend fun acquisitions(): List<Acquisition> = client.acquisitions(keepsAnyway)
+            override suspend fun acquisitions(): List<Acquisition> = client.acquisitions(keepsAnyway, removesToo)
 
             override suspend fun upgrades(): List<Upgrade> =
                 if (upgradesToo) client.upgrades() else emptyList()
@@ -78,11 +82,13 @@ class DownloadsModel(
             }
 
             override suspend fun keepAnyway(key: String) = client.keepAcquisitionAnyway(key)
+
+            override suspend fun remove(key: String) = client.removeAcquisition(key)
         },
         scope,
     )
 
-    private val logWatch = DownloadLogWatch({ client.acquisition(it, keepsAnyway) }, scope)
+    private val logWatch = DownloadLogWatch({ client.acquisition(it, keepsAnyway, removesToo) }, scope)
 
     private val findWatch = FindSongsWatch(
         object : FindSource {
@@ -104,6 +110,10 @@ class DownloadsModel(
     @Volatile
     private var keepsAnyway = false
 
+    // Whether the server offers Remove on rows (octoAcquisitions 6).
+    @Volatile
+    private var removesToo = false
+
     // Whether this server keeps a log of its downloads. Null until it said.
     var supported by mutableStateOf<Boolean?>(null)
         private set
@@ -113,6 +123,7 @@ class DownloadsModel(
 
     val rows: StateFlow<List<DownloadRow>> get() = watch.rows
     val keeping: StateFlow<Map<String, Keeping>> get() = watch.keeping
+    val removeErrors: StateFlow<Map<String, String>> get() = watch.removeErrors
     val loaded: StateFlow<Boolean> get() = watch.loaded
     val log: StateFlow<Acquisition?> get() = logWatch.row
     val logProblem: StateFlow<String?> get() = logWatch.problem
@@ -144,9 +155,11 @@ class DownloadsModel(
                 val upgrades = logs?.let { client.supportsIfKnown(OCTO_LIBRARY_ACTIONS, 2) }
                 val asks = if (logs == true && upgrades != null) client.supportsIfKnown(OCTO_ACQUISITIONS, OCTO_REPLACE_ANYWAY_VERSION) else false
                 val keeps = if (logs == true && upgrades != null && asks != null) client.supportsIfKnown(OCTO_ACQUISITIONS, OCTO_KEEP_ANYWAY_VERSION) else false
-                if (logs != null && upgrades != null && asks != null && keeps != null) {
+                val removes = if (logs == true && upgrades != null && asks != null && keeps != null) client.supportsIfKnown(OCTO_ACQUISITIONS, OCTO_REMOVE_VERSION) else false
+                if (logs != null && upgrades != null && asks != null && keeps != null && removes != null) {
                     upgradesToo = upgrades
                     keepsAnyway = keeps
+                    removesToo = removes
                     findWatch.asksFirst = asks
                     asksFirst = asks
                     supported = logs
@@ -253,6 +266,17 @@ class DownloadsModel(
     // open log; both show how it went.
     fun keepAnyway(key: String) {
         scope.launch { watch.keepAnyway(key) { logWatch.readAgain(key) } }
+    }
+
+    // Takes a download off the person's list on the server, from its row or
+    // its open log (which goes back to the list at once). Once the server
+    // took it, or said it is gone already, `removed` hears the id it was
+    // asked for with, so the app lets go of its own ask for the song.
+    fun remove(row: DownloadRow) {
+        if (removeLeavesLog((view as? DrawerView.Log)?.key, row)) showList()
+        scope.launch {
+            if (watch.remove(row.key)) row.askedId?.let(removed)
+        }
     }
 
     // The server is left: nothing more is asked of it.

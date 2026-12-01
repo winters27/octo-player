@@ -261,6 +261,89 @@ class AcquisitionsTest {
         }
     }
 
+    // A held song a server flags removable, one that says nothing, a download
+    // on its way flagged false, and an album row holding a track.
+    private val removableRows = """"acquisitions":{"acquisition":[
+        {"id":"dz-1","title":"Help!","state":"searching","key":"deezer:1","kind":"download","keepAnyway":true,"removable":true},
+        {"id":"dz-2","title":"Help!","state":"searching","key":"deezer:2","kind":"download"},
+        {"id":"dz-3","title":"Yesterday","state":"downloading","key":"deezer:3","kind":"download","removable":false},
+        {"id":"dz-4","title":"Rubber Soul","state":"searching","key":"deezer:4","kind":"album","heldTracks":1,"removable":true}]}"""
+
+    @Test
+    fun removableIsReadFromAServerListingVersion6() = runTest {
+        ok(removableRows)
+        val byKey = client().acquisitions(keepsAnyway = true, removes = true).associateBy { it.key }
+        assertTrue(byKey.getValue("deezer:1").removable)
+        assertFalse("Left out is no", byKey.getValue("deezer:2").removable)
+        assertFalse(byKey.getValue("deezer:3").removable)
+        assertTrue(byKey.getValue("deezer:4").removable)
+        assertTrue("Keep anyway is still read", byKey.getValue("deezer:1").keepAnyway)
+        assertEquals(1, byKey.getValue("deezer:4").heldTracks)
+    }
+
+    @Test
+    fun removableIsNeverReadBelowVersion6_EvenWhenSent() = runTest {
+        ok(removableRows)
+        val list = client().acquisitions(keepsAnyway = true)
+        assertEquals(4, list.size)
+        assertTrue(list.none { it.removable })
+        assertTrue("A version 4 server's keep anyway is read all the same", list.first { it.key == "deezer:1" }.keepAnyway)
+
+        ok(removableRows)
+        assertTrue(client().acquisitions().none { it.removable })
+        ok(removableRows)
+        assertTrue("Version 6 without 4 reads nothing of keep anyway", client().acquisitions(keepsAnyway = false, removes = true).none { it.keepAnyway })
+    }
+
+    @Test
+    fun oneDownloadReadsRemovableTheSameWay() = runTest {
+        val one = """"acquisition":{"id":"dz-4","title":"Rubber Soul","state":"searching","key":"deezer:4","kind":"album","heldTracks":2,"removable":true}"""
+        ok(one)
+        assertTrue(client().acquisition("deezer:4", keepsAnyway = true, removes = true).removable)
+        ok(one)
+        assertFalse(client().acquisition("deezer:4", keepsAnyway = true).removable)
+    }
+
+    @Test
+    fun aServerListingVersion6SaysSo() = runTest {
+        ok(""""openSubsonicExtensions":[{"name":"octoAcquisitions","versions":[1,2,3,4,5,6]}]""")
+        assertTrue(client().supports(OCTO_ACQUISITIONS, OCTO_REMOVE_VERSION))
+        ok(""""openSubsonicExtensions":[{"name":"octoAcquisitions","versions":[1,2,3,4,5]}]""")
+        assertFalse(client().supports(OCTO_ACQUISITIONS, OCTO_REMOVE_VERSION))
+    }
+
+    @Test
+    fun removeAcquisitionSendsTheRowsKey() = runTest {
+        ok()
+        client().removeAcquisition("Track:deezer:1")
+
+        val request = server.takeRequest()
+        assertEquals("/rest/removeAcquisition", request.url.encodedPath)
+        assertEquals("Track:deezer:1", request.url.queryParameter("key"))
+        assertEquals("json", request.url.queryParameter("f"))
+        assertEquals("winters", request.url.queryParameter("u"))
+        assertNull("The app removes its own, never names a user", request.url.queryParameter("user"))
+    }
+
+    @Test
+    fun removeAcquisitionsRefusalsCarryTheServersWords() = runTest {
+        failed(70, "Nothing to remove")
+        try {
+            client().removeAcquisition("deezer:1")
+            fail("a refusal must not look like ok")
+        } catch (e: SubsonicException.NotFound) {
+            assertEquals("Nothing to remove", e.message)
+        }
+        failed(50, "Sign in with a username to remove a download")
+        try {
+            client().removeAcquisition("deezer:1")
+            fail("a refusal must not look like ok")
+        } catch (e: SubsonicException.Server) {
+            assertEquals(50, e.code)
+            assertEquals("Sign in with a username to remove a download", e.message)
+        }
+    }
+
     @Test
     fun readsOneSong() = runTest {
         answer("getSong")

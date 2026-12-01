@@ -52,7 +52,14 @@ interface DownloadsSource {
     // Keeps the held download with this key anyway, or throws with the
     // server's reason.
     suspend fun keepAnyway(key: String)
+
+    // Takes the download with this key off the person's list, or throws with
+    // the server's reason (NotFound when it is gone already).
+    suspend fun remove(key: String)
 }
+
+// A Remove whose answer has not come back: no list can end its hiding.
+private const val REMOVE_PENDING = Long.MAX_VALUE
 
 // A row's Keep anyway once tapped: `sending` until the server answered and
 // the list was asked for again, then the server's words if it said no.
@@ -102,6 +109,21 @@ class DownloadsWatch(
     // again or no longer offers Keep anyway.
     val keeping: StateFlow<Map<String, Keeping>> = _keeping
 
+    private val _removeErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    // The server's words for each row whose Remove it refused, by the row's
+    // key, until the row is removed or no longer offers Remove.
+    val removeErrors: StateFlow<Map<String, String>> = _removeErrors
+
+    // Rows asked to be removed, hidden at once, by key: while the call is out
+    // REMOVE_PENDING, then the number of the newest look begun when the server
+    // answered. A list from a later look ends the hiding. Guarded by `hidden`.
+    private val removing = HashMap<String, Long>()
+
+    // The looks begun so far; each takes the next number as it begins.
+    @Volatile
+    private var looksBegun = 0L
+
     // One look at the server at a time, so an older answer never lands
     // after a newer one.
     private val looking = Mutex()
@@ -139,12 +161,16 @@ class DownloadsWatch(
     fun reset() {
         lastAcquisitions = emptyList()
         lastUpgrades = emptyList()
-        synchronized(hidden) { hidden.clear() }
+        synchronized(hidden) {
+            hidden.clear()
+            removing.clear()
+        }
         _loaded.value = false
         _listedSince.value = null
         _rows.value = emptyList()
         _upgrades.value = emptyList()
         _keeping.value = emptyMap()
+        _removeErrors.value = emptyMap()
     }
 
     // Asks again now, as after a song was asked for.
@@ -165,6 +191,7 @@ class DownloadsWatch(
 
     private suspend fun look() {
         val askedAt = clock()
+        val number = ++looksBegun
         try {
             lastAcquisitions = source.acquisitions()
             lastUpgrades = try {
@@ -174,6 +201,9 @@ class DownloadsWatch(
             }
             _loaded.value = true
             _upgrades.value = lastUpgrades
+            // A list asked for after a Remove was answered says whether the
+            // row is still there; an older one may still name it.
+            synchronized(hidden) { removing.values.removeAll { it < number } }
             show()
             _listedSince.value = askedAt
         } catch (e: SubsonicException) {
@@ -182,9 +212,17 @@ class DownloadsWatch(
     }
 
     private fun show() {
-        val rows = synchronized(hidden) { drawerRows(lastAcquisitions, lastUpgrades, clock(), hidden.toSet()) }
+        val rows = synchronized(hidden) { drawerRows(lastAcquisitions, lastUpgrades, clock(), hidden + removing.keys) }
         _rows.value = rows
         _keeping.update { now -> now.filter { (key, state) -> state.sending || stillOffered(rows, key) } }
+        _removeErrors.update { now -> now.filter { (key, _) -> stillRemovable(rows, key) } }
+    }
+
+    // Whether a refusal for `key` still has a row to sit under: the row
+    // offers Remove, or the list does not show it.
+    private fun stillRemovable(rows: List<DownloadRow>, key: String): Boolean {
+        val row = rows.firstOrNull { it.key == key } ?: return true
+        return row.removable
     }
 
     // Whether a refusal for `key` still has a button to sit under: its row
@@ -217,7 +255,47 @@ class DownloadsWatch(
     // The key of the newest download of a song by the id it was asked for
     // with, so a song's own button can open its log.
     fun keyFor(id: String): String? =
-        lastAcquisitions.filter { it.id == id || it.libraryId == id }.maxByOrNull { it.startedAt.orEmpty() }?.key
+        lastAcquisitions.filter { (it.id == id || it.libraryId == id) && !isRemoving(it.key) }.maxByOrNull { it.startedAt.orEmpty() }?.key
+
+    // Whether the download with this key was asked to be removed and no list
+    // asked for since the answer has shown it.
+    private fun isRemoving(key: String?): Boolean = key != null && synchronized(hidden) { key in removing }
+
+    // Takes the download with this key off the list. The row is hidden at
+    // once; once the server answered it stays hidden until a list asked for
+    // after the answer comes back (an older one may still name it), and then
+    // shows only if that list does. Nothing to remove (70) means it is gone
+    // already: no words. Any other refusal brings the row back with the
+    // server's words in `removeErrors`. The list is asked again either way.
+    // Answers whether the download is gone; a Remove of a row already out
+    // sends nothing and answers false.
+    suspend fun remove(key: String): Boolean {
+        val first = synchronized(hidden) {
+            if (key in removing) {
+                false
+            } else {
+                removing[key] = REMOVE_PENDING
+                true
+            }
+        }
+        if (!first) return false
+        _removeErrors.update { it - key }
+        show()
+        val error = try {
+            source.remove(key)
+            null
+        } catch (e: SubsonicException) {
+            if (removeGone(e)) null else removeError(e)
+        }
+        synchronized(hidden) {
+            removing.remove(key)
+            if (error == null) removing[key] = looksBegun
+        }
+        if (error != null) _removeErrors.update { it + (key to error) }
+        show()
+        poll()
+        return error == null
+    }
 
     // Takes finished rows off the list, or the one with this key. The
     // server forgets its downloads; upgrades stay on it and are hidden here.

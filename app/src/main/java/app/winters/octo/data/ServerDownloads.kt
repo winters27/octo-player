@@ -6,7 +6,9 @@ import android.content.Context
 import android.os.Bundle
 import app.winters.octo.catalog.ArtworkRef
 import app.winters.octo.catalog.FIND_PREFIX
+import app.winters.octo.catalog.OnlineDao
 import app.winters.octo.catalog.SourceDao
+import app.winters.octo.catalog.findId
 import app.winters.octo.catalog.isFind
 import app.winters.octo.subsonic.Acquisition
 import app.winters.octo.subsonic.FoundCandidate
@@ -15,6 +17,7 @@ import app.winters.octo.subsonic.OCTO_ACQUISITIONS
 import app.winters.octo.subsonic.OCTO_DOWNLOAD_LOG_VERSION
 import app.winters.octo.subsonic.OCTO_KEEP_ANYWAY_VERSION
 import app.winters.octo.subsonic.OCTO_LIBRARY_ACTIONS
+import app.winters.octo.subsonic.OCTO_REMOVE_VERSION
 import app.winters.octo.subsonic.OCTO_REPLACE_ANYWAY_VERSION
 import app.winters.octo.subsonic.PickResult
 import app.winters.octo.subsonic.SubsonicException
@@ -31,6 +34,8 @@ import app.winters.octo.ui.downloads.PickQuestion
 import app.winters.octo.ui.downloads.ReplaceEnd
 import app.winters.octo.ui.downloads.Replacements
 import app.winters.octo.ui.downloads.Replacing
+import app.winters.octo.ui.downloads.removeLeavesLog
+import app.winters.octo.ui.downloads.removedAlbumIds
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +74,7 @@ class ServerDownloads @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sessions: SessionRepository,
     private val sources: SourceDao,
+    private val online: OnlineDao,
     private val files: LibraryFiles,
     private val feedback: Feedback,
 ) {
@@ -100,7 +106,7 @@ class ServerDownloads @Inject constructor(
         object : DownloadsSource {
             override suspend fun acquisitions(): List<Acquisition> {
                 val session = session() ?: return emptyList()
-                return session.client.acquisitions(keepsAnyway = KEEPS_ANYWAY in session.extensions)
+                return session.client.acquisitions(keepsAnyway = KEEPS_ANYWAY in session.extensions, removes = REMOVES in session.extensions)
             }
 
             override suspend fun upgrades(): List<Upgrade> {
@@ -115,13 +121,18 @@ class ServerDownloads @Inject constructor(
             override suspend fun keepAnyway(key: String) {
                 client()?.keepAcquisitionAnyway(key) ?: throw SubsonicException.NotFound("Not signed in")
             }
+
+            // Not NotFound when nobody is signed in: that would read as "gone already".
+            override suspend fun remove(key: String) {
+                client()?.removeAcquisition(key) ?: throw SubsonicException.Server(0, "Not signed in")
+            }
         },
         scope,
     )
 
     private val logWatch = DownloadLogWatch({ key ->
         val session = session() ?: throw SubsonicException.NotFound("Not signed in")
-        session.client.acquisition(key, keepsAnyway = KEEPS_ANYWAY in session.extensions)
+        session.client.acquisition(key, keepsAnyway = KEEPS_ANYWAY in session.extensions, removes = REMOVES in session.extensions)
     }, scope)
 
     private val findWatch = FindSongsWatch(
@@ -138,6 +149,7 @@ class ServerDownloads @Inject constructor(
 
     val rows: StateFlow<List<DownloadRow>> get() = watch.rows
     val keeping: StateFlow<Map<String, Keeping>> get() = watch.keeping
+    val removeErrors: StateFlow<Map<String, String>> get() = watch.removeErrors
     val loaded: StateFlow<Boolean> get() = watch.loaded
     val listedSince: StateFlow<Long?> get() = watch.listedSince
     val log: StateFlow<Acquisition?> get() = logWatch.row
@@ -319,6 +331,20 @@ class ServerDownloads @Inject constructor(
         scope.launch { watch.keepAnyway(key) { logWatch.readAgain(key) } }
     }
 
+    // Takes a download off the person's list on the server, from its row or
+    // its open log (which goes back to the list at once). Once the server took
+    // it, or said it is gone already, the app lets go of its own ask for the
+    // song (its find's requestedAt, or an album's finds not yet in the
+    // library), so the song's add comes back.
+    fun remove(row: DownloadRow) {
+        if (removeLeavesLog((_view.value as? SheetView.Log)?.key, row)) showList()
+        scope.launch {
+            if (!watch.remove(row.key)) return@launch
+            val sourceId = session()?.sourceId ?: return@launch
+            forgetRemovedAsks(online, sourceId, row)
+        }
+    }
+
     // Whether any of the app's screens is in front: the list is asked for
     // only at the slow pace while none is, and an open log not at all.
     private inner class ForegroundCallbacks : Application.ActivityLifecycleCallbacks {
@@ -351,3 +377,14 @@ class ServerDownloads @Inject constructor(
 // How a server lists octoAcquisitions when its held downloads may be kept
 // anyway.
 private val KEEPS_ANYWAY = "$OCTO_ACQUISITIONS:$OCTO_KEEP_ANYWAY_VERSION"
+
+// How a server lists octoAcquisitions when its downloads may be removed.
+private val REMOVES = "$OCTO_ACQUISITIONS:$OCTO_REMOVE_VERSION"
+
+// Lets go of the app's own ask for the song or album of a removed row: its
+// find's `requestedAt`, and an album's finds not yet in the library. Nothing
+// for a row that was not asked for with an id.
+internal suspend fun forgetRemovedAsks(online: OnlineDao, sourceId: String, row: DownloadRow) {
+    val serverId = row.askedId ?: return
+    online.forgetAsked(sourceId, findId(serverId), removedAlbumIds(row))
+}

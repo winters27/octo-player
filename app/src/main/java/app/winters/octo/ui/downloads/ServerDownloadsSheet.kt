@@ -124,15 +124,55 @@ class ServerDownloadsViewModel @Inject constructor(val downloads: ServerDownload
 fun ServerDownloadsHost(vm: ServerDownloadsViewModel = hiltViewModel()) {
     val model = vm.downloads
     val view by model.view.collectAsStateWithLifecycle()
+    // The row whose Remove is being asked about, over whichever view asked.
+    var removing by remember { mutableStateOf<DownloadRow?>(null) }
+    LaunchedEffect(view == null) { if (view == null) removing = null }
     Box(Modifier.fillMaxSize()) {
         GlassSheet(visible = view != null, onDismiss = model::close) {
             when (val now = view) {
-                SheetView.List, null -> DownloadList(model)
-                is SheetView.Log -> DownloadLog(model, now.key)
+                SheetView.List, null -> DownloadList(model) { removing = it }
+                is SheetView.Log -> DownloadLog(model, now.key) { removing = it }
                 is SheetView.Find -> FindSongs(model, now)
             }
         }
         ReplaceAnywaySheet(model, (view as? SheetView.Find)?.title)
+        RemoveSheet(model, removing) { removing = null }
+    }
+}
+
+// The question before a download is removed, in a sheet over the list or
+// the log: what it does in the words of removeWords, then "Remove" in the
+// destructive red and "Cancel". Cancel, back, a tap off it or pulling it
+// down removes nothing. The answers stack at large text, so neither is cut.
+@Composable
+private fun RemoveSheet(model: ServerDownloads, asked: DownloadRow?, onDone: () -> Unit) {
+    // The last row asked about stays drawn while its sheet slides away.
+    var shown by remember { mutableStateOf(asked) }
+    LaunchedEffect(asked) { asked?.let { shown = it } }
+    val row = shown
+    GlassSheet(visible = asked != null, onDismiss = onDone, scrolls = false) {
+        if (row != null) RemoveQuestion(removeWords(row), onCancel = onDone) {
+            model.remove(row)
+            onDone()
+        }
+    }
+}
+
+// The sheet's content: the question and its answers.
+@Composable
+internal fun RemoveQuestion(words: RemoveWords, onCancel: () -> Unit, onRemove: () -> Unit) {
+    Column(
+        Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { paneTitle = words.title },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(words.title, style = OctoType.headline, color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
+            Text(words.body, style = OctoType.bodySmall, color = OctoColors.TextSecondary)
+        }
+        AnswerButtons(
+            first = { GlazeButton(REMOVE_CANCEL, onClick = onCancel, size = ButtonSize.Medium, modifier = it) },
+            second = { AccentButton(REMOVE, onClick = onRemove, size = ButtonSize.Medium, fill = OctoColors.Destructive, modifier = it) },
+        )
     }
 }
 
@@ -194,10 +234,11 @@ private fun ReplaceAnywaySheet(model: ServerDownloads, fallbackTitle: String?) {
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun ColumnScope.DownloadList(model: ServerDownloads) {
+private fun ColumnScope.DownloadList(model: ServerDownloads, onRemove: (DownloadRow) -> Unit) {
     val rows by model.rows.collectAsStateWithLifecycle()
     val loaded by model.loaded.collectAsStateWithLifecycle()
     val keeping by model.keeping.collectAsStateWithLifecycle()
+    val removeErrors by model.removeErrors.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(SERVER_DOWNLOADS, style = OctoType.section, color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
@@ -215,19 +256,22 @@ private fun ColumnScope.DownloadList(model: ServerDownloads) {
             // finished one without its log can still be looked for again.
             Column {
                 val keep = keepAnywayLabel(row)
-                DownloadLine(row, model.artwork(row.coverArt), keepBelow = keep != null) {
+                val remove = removeLabel(row)
+                DownloadLine(row, model.artwork(row.coverArt), keepBelow = keep != null || remove != null) {
                     row.logKey?.let(model::showLog) ?: if (row.finished) row.findId?.let { model.find(it, row.title) } else Unit
                 }
-                if (keep != null) row.logKey?.let { key -> KeepAnywayLine(keep, keeping[key]) { model.keepAnyway(key) } }
+                if (keep != null || remove != null) row.logKey?.let { key ->
+                    DownloadActionsLine(keep, keeping[key], remove, removeErrors[row.key], { model.keepAnyway(key) }) { onRemove(row) }
+                }
             }
         }
     }
 }
 
-// `keepBelow`: a Keep anyway line follows, so the row's own bottom edge
-// sits close above it.
+// `keepBelow`: a Keep anyway or Remove line follows, so the row's own
+// bottom edge sits close above it.
 @Composable
-private fun DownloadLine(row: DownloadRow, art: String?, keepBelow: Boolean = false, onOpen: () -> Unit) {
+internal fun DownloadLine(row: DownloadRow, art: String?, keepBelow: Boolean = false, onOpen: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -262,18 +306,30 @@ private fun DownloadLine(row: DownloadRow, art: String?, keepBelow: Boolean = fa
     }
 }
 
-// A held download's Keep anyway, under its row's words and lined up with
-// them, set like the artist line above it: dimmed while it is sent, and the
-// server's words under it when it said no, wrapping where the row's words
-// do, short of the ring. The row above never moves for it.
+// A download's own ways out, under its row's words and lined up with them,
+// set like the artist line above it: a held one's Keep anyway (`keep`,
+// dimmed while it is sent) and, a step quieter beside it, Remove (`remove`),
+// each with the server's words under them when it said no, wrapping where the
+// row's words do, short of the ring. The buttons wrap to a second line at
+// large text. The row above never moves for it.
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeepAnywayLine(label: String, keeping: Keeping?, onKeep: () -> Unit) {
+internal fun DownloadActionsLine(
+    keep: String?,
+    keeping: Keeping?,
+    remove: String?,
+    removeError: String?,
+    onKeep: () -> Unit,
+    onRemove: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth().padding(start = LineText, end = LineTextEnd, bottom = 2.dp)) {
-        // The button's own inset pulled back, so its words start where the row's do.
-        Box(Modifier.offset(x = -QuietInset)) {
-            QuietButton(label, enabled = keeping?.sending != true, style = OctoType.bodySmall, onClick = onKeep)
+        // The buttons' own inset pulled back, so their words start where the row's do.
+        FlowRow(Modifier.offset(x = -QuietInset)) {
+            keep?.let { QuietButton(it, enabled = keeping?.sending != true, style = OctoType.bodySmall, onClick = onKeep) }
+            remove?.let { QuietButton(it, enabled = true, style = OctoType.bodySmall, color = OctoColors.TextMuted, onClick = onRemove) }
         }
         keeping?.error?.let { KeepRefusal(it, Modifier.padding(bottom = 6.dp)) }
+        removeError?.let { KeepRefusal(it, Modifier.padding(bottom = 6.dp)) }
     }
 }
 
@@ -305,7 +361,7 @@ private fun KindMark(text: String) {
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun ColumnScope.DownloadLog(model: ServerDownloads, key: String) {
+private fun ColumnScope.DownloadLog(model: ServerDownloads, key: String, onRemove: (DownloadRow) -> Unit) {
     val rows by model.rows.collectAsStateWithLifecycle()
     val log by model.log.collectAsStateWithLifecycle()
     val problem by model.logProblem.collectAsStateWithLifecycle()
@@ -314,6 +370,8 @@ private fun ColumnScope.DownloadLog(model: ServerDownloads, key: String) {
     // Offered while the log's own reading of the download says so.
     val keep = log?.let { keepAnywayLabel(rowOf(it)) }
     val keepState = keeping[key]
+    // Offered while the log's own reading of the download says so.
+    val removable = log?.let { rowOf(it) }?.takeIf { removeLabel(it) != null }
     val events = log?.event.orEmpty()
     val running = row?.finished == false
     // Waiting for the person, its newest line is still.
@@ -336,6 +394,7 @@ private fun ColumnScope.DownloadLog(model: ServerDownloads, key: String) {
     Bar(LOG_TITLE, back = "Back to $SERVER_DOWNLOADS", onBack = model::showList) {
         row?.let(::logFindId)?.let { id -> QuietButton(FIND_SONGS) { model.find(id, row.title, key) } }
         keep?.let { QuietButton(it, enabled = keepState?.sending != true) { model.keepAnyway(key) } }
+        removable?.let { QuietButton(REMOVE, enabled = true, color = OctoColors.TextMuted) { onRemove(it) } }
         if (row?.finished == true) QuietButton("Clear") {
             model.clear(row.key)
             model.showList()

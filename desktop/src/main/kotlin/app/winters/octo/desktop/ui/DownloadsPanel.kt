@@ -125,6 +125,11 @@ import app.winters.octo.ui.downloads.FIND_DOWNLOADS
 import app.winters.octo.ui.downloads.FIND_PICK_WAIT
 import app.winters.octo.ui.downloads.KEEP_MINE
 import app.winters.octo.ui.downloads.PickQuestion
+import app.winters.octo.desktop.pages.DangerAction
+import app.winters.octo.ui.downloads.REMOVE
+import app.winters.octo.ui.downloads.REMOVE_CANCEL
+import app.winters.octo.ui.downloads.removeLabel
+import app.winters.octo.ui.downloads.removeWords
 import app.winters.octo.ui.downloads.vsYoursSpoken
 import app.winters.octo.ui.downloads.vsYoursTag
 import app.winters.octo.ui.downloads.takeLine
@@ -175,7 +180,7 @@ fun DownloadsPanel(app: AppState, modifier: Modifier = Modifier) {
         onDispose { model.open = false }
     }
     when (val view = model.view) {
-        DrawerView.List -> DownloadList(model, modifier)
+        DrawerView.List -> DownloadList(app, model, modifier)
         is DrawerView.Log -> DownloadLog(app, model, view.key, modifier)
         is DrawerView.Find -> FindSongs(app, model, view, modifier)
     }
@@ -231,10 +236,11 @@ private fun BackTo(words: String, go: () -> Unit) {
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun DownloadList(model: DownloadsModel, modifier: Modifier) {
+private fun DownloadList(app: AppState, model: DownloadsModel, modifier: Modifier) {
     val rows by model.rows.collectAsState()
     val loaded by model.loaded.collectAsState()
     val keeping by model.keeping.collectAsState()
+    val removeErrors by model.removeErrors.collectAsState()
     Column(modifier) {
         Txt(drawerSummary(rows), DesktopType.meta, OctoColors.TextMuted, Modifier.fillMaxWidth().padding(start = Space.L, end = Space.S, top = Space.S))
         if (rows.isEmpty()) {
@@ -252,6 +258,8 @@ private fun DownloadList(model: DownloadsModel, modifier: Modifier) {
                     onClear = { model.clear(row.key) },
                     keeping = row.logKey?.let { keeping[it] },
                     onKeep = { row.logKey?.let(model::keepAnyway) },
+                    removeError = removeErrors[row.key],
+                    onRemove = { askToRemove(app, model, row) },
                 )
             }
         }
@@ -262,9 +270,10 @@ private fun DownloadList(model: DownloadsModel, modifier: Modifier) {
 // ring while it runs, or the accent dot that says something needs you in
 // the ring's place while it waits for the person. Hovered, a finished one offers to leave the list,
 // and any can be looked for again. A held one the server offers to keep
-// anyway has Keep anyway under its words, part of the row; the cover and
-// the ring stay centered on the words alone, so nothing moves as it is sent
-// or refused.
+// anyway has Keep anyway under its words, and one it offers to remove has
+// Remove beside it, a step quieter, part of the row; the cover and the
+// ring stay centered on the words alone, so nothing moves as it is sent or
+// refused.
 @Composable
 private fun DownloadLine(
     row: DownloadRow,
@@ -273,10 +282,13 @@ private fun DownloadLine(
     onClear: () -> Unit,
     keeping: Keeping? = null,
     onKeep: () -> Unit = {},
+    removeError: String? = null,
+    onRemove: () -> Unit = {},
 ) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val keep = keepAnywayLabel(row)
+    val remove = removeLabel(row)
     Column(
         Modifier
             .fillMaxWidth()
@@ -287,8 +299,8 @@ private fun DownloadLine(
                 contentDescription = "${row.title}, ${row.artist}"
                 stateDescription = row.status
             }
-            // The Keep anyway line's own inset is the row's bottom edge.
-            .padding(start = Space.S, end = Space.S, top = Space.S, bottom = if (keep != null) 0.dp else Space.S),
+            // The action line's own inset is the row's bottom edge.
+            .padding(start = Space.S, end = Space.S, top = Space.S, bottom = if (keep != null || remove != null) 0.dp else Space.S),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
             Cover(row.coverArt, Modifier.size(LineCover), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs)
@@ -314,27 +326,72 @@ private fun DownloadLine(
                 else -> Glyph(OctoIcons.Info, size = IconSize.Table, tint = OctoColors.SignalOrange)
             }
         }
-        if (keep != null) KeepAnywayLine(keep, keeping, onKeep)
+        if (keep != null || remove != null) DownloadActionsLine(keep, keeping, remove, removeError, onKeep, onRemove)
     }
 }
 
-// A held download's Keep anyway, lined up with its row's words and set like
-// the artist line above it: dimmed while it is sent, and the server's words
-// under it when it said no, wrapping where the row's words do, short of the
-// ring. Its edge below is the rows' usual gap.
+// A download's own ways out, lined up with its row's words and set like the
+// artist line above it: a held one's Keep anyway (`keep`, dimmed while it is
+// sent) and, a step quieter beside it, Remove (`remove`), each with the
+// server's words under them when it said no, wrapping where the row's words
+// do, short of the ring. Its edge below is the rows' usual gap.
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeepAnywayLine(label: String, keeping: Keeping?, onKeep: () -> Unit) {
+internal fun DownloadActionsLine(
+    keep: String?,
+    keeping: Keeping?,
+    remove: String?,
+    removeError: String?,
+    onKeep: () -> Unit,
+    onRemove: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth().padding(start = LineCover + Space.L, end = IconSize.Transport + Space.L)) {
-        // The action's own inset pulled back, so its words start where the
-        // row's do, and its inset below taken down to a row's edge.
-        TextAction(
-            label,
-            onKeep,
-            Modifier.offset(x = -TextActionInset).trimBottom(TextActionInsetY - Space.S),
-            enabled = keeping?.sending != true,
-            style = DesktopType.meta,
-        )
+        // The actions' own inset pulled back, so their words start where the
+        // row's do, and their inset below taken down to a row's edge.
+        FlowRow(Modifier.offset(x = -TextActionInset).trimBottom(TextActionInsetY - Space.S)) {
+            keep?.let { TextAction(it, onKeep, enabled = keeping?.sending != true, style = DesktopType.meta) }
+            remove?.let { TextAction(it, onRemove, style = DesktopType.meta, tint = OctoColors.TextMuted) }
+        }
         keeping?.error?.let { KeepRefusal(it, Modifier.padding(bottom = Space.S)) }
+        removeError?.let { KeepRefusal(it, Modifier.padding(bottom = Space.S)) }
+    }
+}
+
+// A log's control line: Keep anyway (`keep`) and, a step quieter beside it,
+// Remove (`remove`), with the server's words right under it when Keep
+// anyway was refused. The button's own inset below is kept, so the song
+// keeps its gap.
+@Composable
+internal fun LogActionsLine(keep: String?, keepState: Keeping?, remove: String?, onKeep: () -> Unit, onRemove: () -> Unit) {
+    Column(Modifier.trimTop(ControlLineLift)) {
+        Row(Modifier.padding(start = Space.L - TextActionInset)) {
+            keep?.let { TextAction(it, onKeep, enabled = keepState?.sending != true) }
+            remove?.let { TextAction(it, onRemove, tint = OctoColors.TextMuted) }
+        }
+        keepState?.error?.let { KeepRefusal(it, Modifier.padding(start = Space.L, end = Space.L, bottom = TextActionInsetY)) }
+    }
+}
+
+// The question before a download is removed, in a popup over the drawer:
+// what it does in the words of removeWords, then Cancel, which has the
+// keyboard first so Enter on its own never removes anything, and a lit
+// Remove. Escape or a click off the card is a no.
+internal fun askToRemove(app: AppState, model: DownloadsModel, row: DownloadRow) {
+    val words = removeWords(row)
+    app.popups.showCentred(width = 420.dp, scrim = true) { close ->
+        val cancel = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { cancel.requestFocus() } }
+        DialogTitle(words.title, "")
+        PopupPadding {
+            Txt(words.body, DesktopType.body, OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End)) {
+                GlazeCapsule(null, REMOVE_CANCEL, close, Modifier.focusRequester(cancel))
+                DangerAction(REMOVE, {
+                    close()
+                    model.remove(row)
+                }, icon = OctoIcons.Delete)
+            }
+        }
     }
 }
 
@@ -389,6 +446,7 @@ private fun DownloadLog(app: AppState, model: DownloadsModel, key: String, modif
     // Offered while the log's own reading of the download says so.
     val keep = log?.let { keepAnywayLabel(rowOf(it)) }
     val keepState = keeping[key]
+    val removable = log?.let { rowOf(it) }?.takeIf { removeLabel(it) != null }
     val events = log?.event.orEmpty()
     val running = row?.finished == false
     // Waiting for the person, its newest line is still.
@@ -410,23 +468,15 @@ private fun DownloadLog(app: AppState, model: DownloadsModel, key: String, modif
     }
     Column(modifier) {
         // The heading's line has no room for it beside the page's name, so
-        // Keep anyway is the log's control line, under the heading, with the
-        // server's words right under it when it said no. Like the list's
-        // summary line it sits nearer the heading than the song below it.
-        if (keep != null) {
-            Column(Modifier.trimTop(ControlLineLift)) {
-                TextAction(
-                    keep,
-                    { model.keepAnyway(key) },
-                    Modifier.padding(start = Space.L - TextActionInset),
-                    enabled = keepState?.sending != true,
-                )
-                // The button's own inset below, so the song keeps its gap.
-                keepState?.error?.let { KeepRefusal(it, Modifier.padding(start = Space.L, end = Space.L, bottom = TextActionInsetY)) }
-            }
+        // Keep anyway and Remove are the log's control line, under the
+        // heading, with the server's words right under it when it said no.
+        // Like the list's summary line it sits nearer the heading than the
+        // song below it.
+        if (keep != null || removable != null) {
+            LogActionsLine(keep, keepState, removable?.let(::removeLabel), { model.keepAnyway(key) }) { removable?.let { askToRemove(app, model, it) } }
         }
         // The song and where it is stay put; only the steps scroll.
-        if (row != null) LogHead(row, events, Modifier.padding(horizontal = Space.L).padding(top = if (keep != null) Space.L else 0.dp))
+        if (row != null) LogHead(row, events, Modifier.padding(horizontal = Space.L).padding(top = if (keep != null || removable != null) Space.L else 0.dp))
         problem?.let { Txt(it, DesktopType.meta, OctoColors.SignalOrange, Modifier.padding(horizontal = Space.L, vertical = Space.S), maxLines = 2) }
         Separator(Modifier.padding(top = Space.L))
         Box(Modifier.weight(1f).fillMaxWidth()) {

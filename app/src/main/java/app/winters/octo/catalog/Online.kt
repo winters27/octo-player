@@ -106,6 +106,16 @@ interface OnlineDao {
     )
     suspend fun forgetGone(sourceId: String)
 
+    // A download the server took back (Remove): the finds of server
+    // `sourceId` that are `findId`, or songs of an album named in `albumIds`
+    // (removedAlbumIds), and have not reached the library are no longer
+    // asked for.
+    @Query(
+        "UPDATE online_song SET requestedAt = 0 " +
+            "WHERE sourceId = :sourceId AND requestedAt > 0 AND adoptedId = '' AND (id = :findId OR albumId IN (:albumIds))",
+    )
+    suspend fun forgetAsked(sourceId: String, findId: String, albumIds: List<String>)
+
     // Gives a find the length the player measured, where its listing was
     // missing or wrong. Answers how many rows took it.
     @Query("UPDATE online_song SET durationMs = :durationMs WHERE id = :id")

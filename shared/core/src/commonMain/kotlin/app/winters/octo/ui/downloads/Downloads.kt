@@ -80,6 +80,8 @@ data class DownloadRow(
     // `logKey`, and on an album's row how many of its tracks are held.
     val keepAnyway: Boolean = false,
     val heldTracks: Int? = null,
+    // Whether the server offers to remove this download, by `logKey`.
+    val removable: Boolean = false,
 ) {
     val finished: Boolean get() = phase.finished
 }
@@ -151,6 +153,7 @@ fun rowOf(acquisition: Acquisition, upgrade: Upgrade? = null): DownloadRow {
         askedId = acquisition.id.takeIf(String::isNotBlank),
         keepAnyway = acquisition.keepAnyway && acquisition.key != null,
         heldTracks = acquisition.heldTracks,
+        removable = acquisition.removable && acquisition.key != null,
     )
 }
 
@@ -234,6 +237,63 @@ fun keepAnywayLabel(row: DownloadRow): String? = if (row.keepAnyway && row.logKe
 fun keepAnywayError(e: SubsonicException): String = when (e) {
     is SubsonicException.Unreachable, is SubsonicException.NotSubsonic -> KEEP_ANYWAY_UNREACHABLE
     else -> e.message?.let(::sentence) ?: KEEP_ANYWAY_UNREACHABLE
+}
+
+// A download's Remove, as a quiet button beside Keep anyway under its row's
+// words and in its log's header, offered only on a row the server flags
+// `removable`. It asks first, in the words of removeWords, then takes the
+// person's own download off the server's list.
+const val REMOVE = "Remove"
+const val REMOVE_CANCEL = "Cancel"
+const val REMOVE_TITLE = "Remove this download?"
+const val REMOVE_TRACKS_TITLE = "Remove the tracks still waiting?"
+
+// What a row's Remove says when the server could not be asked.
+const val REMOVE_UNREACHABLE = "Could not reach the server"
+
+// The question before a download is removed: its title and what it does.
+data class RemoveWords(val title: String, val body: String)
+
+// The words on a row's Remove button, or null when the row offers none.
+fun removeLabel(row: DownloadRow): String? = if (row.removable && row.logKey != null) REMOVE else null
+
+// The question for a row, by its kind: an album holding tracks says how many
+// are deleted (songs already in the library stay), an album's row with none
+// held and a song's say what Octo stops getting.
+fun removeWords(row: DownloadRow): RemoveWords {
+    val tracks = row.heldTracks ?: 0
+    val album = row.album?.takeIf(String::isNotBlank) ?: row.title
+    return when {
+        tracks == 1 -> RemoveWords(REMOVE_TRACKS_TITLE, "The track of $album that waits is deleted; songs already in your library stay.")
+        tracks > 1 -> RemoveWords(REMOVE_TRACKS_TITLE, "The $tracks tracks of $album that wait are deleted; songs already in your library stay.")
+        row.kind == RowKind.Album -> RemoveWords(REMOVE_TITLE, "Octo stops getting $album for you.")
+        else -> RemoveWords(REMOVE_TITLE, "Octo stops getting ${row.title} for you.")
+    }
+}
+
+// What a row's Remove says when the call failed: the server's own words
+// when it gave a reason, otherwise that it could not be asked.
+fun removeError(e: SubsonicException): String = when (e) {
+    is SubsonicException.Unreachable, is SubsonicException.NotSubsonic -> REMOVE_UNREACHABLE
+    else -> e.message?.let(::sentence) ?: REMOVE_UNREACHABLE
+}
+
+// Whether the server said there is nothing to remove (code 70): the
+// download is gone already, which is what was asked.
+fun removeGone(e: SubsonicException): Boolean = e is SubsonicException.NotFound
+
+// Whether Remove on `row` leaves the open log, which is `open`'s key: the
+// log of the row removed goes back to the list.
+fun removeLeavesLog(open: String?, row: DownloadRow): Boolean = open != null && open == row.key
+
+// The album ids the phones may hold a removed album row's finds under: the
+// row's own id (the server's bare tracker id) and the outside id the apps
+// store (`ext-<provider>-album-<id>`, the provider being the row key's part
+// before the colon). None for a song's row.
+fun removedAlbumIds(row: DownloadRow): List<String> {
+    if (row.kind != RowKind.Album) return emptyList()
+    val id = row.askedId ?: return emptyList()
+    return listOf(id, "ext-${row.key.substringBefore(':')}-album-$id")
 }
 
 // Whether a held download waits for the person rather than for Octo or a

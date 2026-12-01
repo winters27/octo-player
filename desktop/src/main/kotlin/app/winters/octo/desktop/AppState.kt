@@ -752,8 +752,16 @@ class AppState(
                 null
             },
             // The same for the downloads drawer.
-            if (connection.isOcto) DownloadsModel(connection.client, scope, ended = { replaceEnded(it) }) else null,
+            if (connection.isOcto) DownloadsModel(connection.client, scope, ended = { replaceEnded(it) }, removed = ::downloadRemoved) else null,
         )
+    }
+
+    // A download taken off the drawer with Remove: the song it was asked for
+    // is no longer asked for or on its way here, so its "+" asks for it
+    // again, and its heart is as the server has it now.
+    private fun downloadRemoved(id: String) {
+        fetches?.forgetAsked(listOf(id))
+        starOverrides.remove(id)
     }
 
     // Songs the server took on for a higher quality copy: said in passing,

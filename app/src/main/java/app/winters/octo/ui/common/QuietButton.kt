@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -21,13 +22,14 @@ import app.winters.octo.design.OctoType
 fun QuietButton(text: String, onClick: () -> Unit) = QuietButton(text, enabled = true, onClick = onClick)
 
 // The same, dimmed and out of reach while not `enabled`. `style` sets it in
-// the words beside it instead, as under a list row's own lines.
+// the words beside it instead, as under a list row's own lines, and `color`
+// in a softer ink, for an action a step quieter than its neighbor.
 @Composable
-fun QuietButton(text: String, enabled: Boolean, style: TextStyle = OctoType.label, onClick: () -> Unit) {
+fun QuietButton(text: String, enabled: Boolean, style: TextStyle = OctoType.label, color: Color = OctoColors.TextSecondary, onClick: () -> Unit) {
     Text(
         text,
         style = style,
-        color = OctoColors.TextSecondary,
+        color = color,
         maxLines = 1,
         modifier = Modifier
             .alpha(if (enabled) 1f else OctoInk.DisabledAlpha)

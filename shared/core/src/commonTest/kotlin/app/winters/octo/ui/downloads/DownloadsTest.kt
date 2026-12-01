@@ -245,7 +245,23 @@ class DownloadsTest {
             kept += key
             keepAnswer(key)
         }
+
+        // Each Remove sent, and what the server does with one: takes the row
+        // off its list, or says no.
+        val removed = mutableListOf<String>()
+        var removeAnswer: suspend (String) -> Unit = { key ->
+            list = list.filter { it.key != key }
+        }
+
+        override suspend fun remove(key: String) {
+            removed += key
+            removeAnswer(key)
+        }
     }
+
+    // A held song the server flags removable (or not).
+    private fun removable(key: String, removable: Boolean = true) =
+        download(key, "searching", note = "Waiting for YouTube").copy(removable = removable)
 
     private fun held(key: String, keepAnyway: Boolean = true) =
         download(key, "searching", note = "1 track waits: play it once, or keep it anyway").copy(keepAnyway = keepAnyway)
@@ -443,6 +459,264 @@ class DownloadsTest {
         assertTrue(watch.keeping.value.isNotEmpty())
         watch.reset()
         assertTrue(watch.keeping.value.isEmpty())
+    }
+
+    @Test
+    fun onlyARowTheServerFlagsOffersRemove() {
+        val offered = rowOf(removable("s:a"))
+        assertTrue(offered.removable)
+        assertEquals(REMOVE, removeLabel(offered))
+
+        assertNull("Left out", removeLabel(rowOf(removable("s:a", removable = false))))
+        assertNull("A plain download", removeLabel(rowOf(download("s:a", "downloading"))))
+        assertNull("No key to send back", removeLabel(rowOf(removable("s:a").copy(key = null))))
+        assertNull("A higher quality copy waiting its turn", removeLabel(rowOf(upgrade("nd-1", "queued"))))
+    }
+
+    @Test
+    fun removeAsksInTheWordsOfTheRowsKind() {
+        val song = rowOf(removable("s:a").copy(title = "Help!"))
+        assertEquals(RemoveWords("Remove this download?", "Octo stops getting Help! for you."), removeWords(song))
+
+        val albumRow = removable("s:b").copy(kind = "album", title = "Rubber Soul", album = "Rubber Soul")
+        assertEquals(
+            "An album's row with no tracks held",
+            RemoveWords("Remove this download?", "Octo stops getting Rubber Soul for you."),
+            removeWords(rowOf(albumRow)),
+        )
+        assertEquals(
+            RemoveWords("Remove the tracks still waiting?", "The track of Rubber Soul that waits is deleted; songs already in your library stay."),
+            removeWords(rowOf(albumRow.copy(heldTracks = 1))),
+        )
+        assertEquals(
+            RemoveWords("Remove the tracks still waiting?", "The 3 tracks of Rubber Soul that wait are deleted; songs already in your library stay."),
+            removeWords(rowOf(albumRow.copy(heldTracks = 3))),
+        )
+        assertEquals(
+            "The album's name is its title when no album is named",
+            "Octo stops getting Rubber Soul for you.",
+            removeWords(rowOf(albumRow.copy(album = null))).body,
+        )
+    }
+
+    @Test
+    fun removeLeavesOnlyTheLogOfTheRowRemoved() {
+        val row = rowOf(removable("s:a"))
+        assertTrue(removeLeavesLog("s:a", row))
+        assertFalse("Another log is open", removeLeavesLog("s:b", row))
+        assertFalse("The list is open", removeLeavesLog(null, row))
+    }
+
+    @Test
+    fun theWordsOfARefusal() {
+        assertEquals(REMOVE_UNREACHABLE, removeError(SubsonicException.Unreachable(java.io.IOException("Failed to connect"))))
+        assertEquals(REMOVE_UNREACHABLE, removeError(SubsonicException.NotSubsonic("HTTP 502 from removeAcquisition", 502)))
+        assertEquals(
+            "Sign in with a username to remove a download",
+            removeError(SubsonicException.Server(50, " Sign in with a username to remove a download. ")),
+        )
+        assertTrue(removeGone(SubsonicException.NotFound("Nothing to remove")))
+        assertFalse(removeGone(SubsonicException.Server(50, "No")))
+    }
+
+    @Test
+    fun removeHidesTheRowAtOnce_SendsTheKey_AndAsksForTheListAgain() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a"), download("s:b", "downloading")) }
+        val answer = CompletableDeferred<Unit>()
+        source.removeAnswer = { key ->
+            answer.await()
+            source.list = source.list.filter { it.key != key }
+        }
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val watch = DownloadsWatch(source, scope, clock = { now })
+        watch.poll()
+        assertEquals(setOf("s:a", "s:b"), watch.rows.value.map { it.key }.toSet())
+
+        scope.launch { watch.remove("s:a") }
+        scope.runCurrent()
+        assertEquals("Hidden before the server answered", listOf("s:b"), watch.rows.value.map { it.key })
+        assertEquals(listOf("s:a"), source.removed)
+
+        answer.complete(Unit)
+        scope.runCurrent()
+        assertEquals("Asked again once it answered", 2, source.calls)
+        assertEquals(listOf("s:b"), watch.rows.value.map { it.key })
+        assertTrue(watch.removeErrors.value.isEmpty())
+    }
+
+    @Test
+    fun aListAskedBeforeTheAnswerNeverBringsTheRowBack() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a"), download("s:b", "downloading")) }
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val watch = DownloadsWatch(source, scope, clock = { now })
+        watch.poll()
+        // A look begun now, with the list as it is, is answered only later.
+        val slow = CompletableDeferred<Unit>()
+        source.slowNext = slow
+        scope.launch { watch.poll() }
+        scope.runCurrent()
+        assertEquals(2, source.calls)
+
+        scope.launch { watch.remove("s:a") }
+        scope.runCurrent()
+        assertEquals(listOf("s:a"), source.removed)
+
+        // The look the Remove asks for after its answer is held too, so the
+        // older list lands alone first.
+        val later = CompletableDeferred<Unit>()
+        source.slowNext = later
+        slow.complete(Unit)
+        scope.runCurrent()
+        assertEquals("The older list still names it, and it stays hidden", listOf("s:b"), watch.rows.value.map { it.key })
+        assertEquals("The look after the answer was asked", 3, source.calls)
+
+        later.complete(Unit)
+        scope.runCurrent()
+        assertEquals(listOf("s:b"), watch.rows.value.map { it.key })
+    }
+
+    @Test
+    fun aRowTheServerStillListsAfterTheAnswerShowsAgain() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a")) }
+        // Says ok and changes nothing.
+        source.removeAnswer = {}
+        val watch = DownloadsWatch(source, TestScope(StandardTestDispatcher(testScheduler)), clock = { now })
+        watch.poll()
+        assertTrue(watch.remove("s:a"))
+        assertEquals("The list asked for after the answer is the one that counts", listOf("s:a"), watch.rows.value.map { it.key })
+    }
+
+    @Test
+    fun nothingToRemoveMeansAlreadyGone_NoWords() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a"), download("s:b", "downloading")) }
+        source.removeAnswer = { key ->
+            source.list = source.list.filter { it.key != key }
+            throw SubsonicException.NotFound("Nothing to remove")
+        }
+        val watch = DownloadsWatch(source, TestScope(StandardTestDispatcher(testScheduler)), clock = { now })
+        watch.poll()
+        assertTrue("Gone is what was asked", watch.remove("s:a"))
+        assertEquals(listOf("s:b"), watch.rows.value.map { it.key })
+        assertTrue(watch.removeErrors.value.isEmpty())
+        assertEquals("The list is asked again", 2, source.calls)
+    }
+
+    @Test
+    fun anotherRefusalBringsTheRowBackWithTheServersWords() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a"), removable("s:b")) }
+        source.removeAnswer = { throw SubsonicException.Server(50, "Sign in with a username to remove a download") }
+        val watch = DownloadsWatch(source, TestScope(StandardTestDispatcher(testScheduler)), clock = { now })
+        watch.poll()
+
+        assertFalse(watch.remove("s:a"))
+        assertEquals(setOf("s:a", "s:b"), watch.rows.value.map { it.key }.toSet())
+        assertEquals(mapOf("s:a" to "Sign in with a username to remove a download"), watch.removeErrors.value)
+        assertEquals("The list is asked again all the same", 2, source.calls)
+
+        // Still offered after the next look: the words stay.
+        watch.poll()
+        assertEquals("Sign in with a username to remove a download", watch.removeErrors.value["s:a"])
+
+        // Tried again and removed: the old words go with the row.
+        source.removeAnswer = { key -> source.list = source.list.filter { it.key != key } }
+        assertTrue(watch.remove("s:a"))
+        assertTrue(watch.removeErrors.value.isEmpty())
+        assertEquals(listOf("s:b"), watch.rows.value.map { it.key })
+    }
+
+    @Test
+    fun aRefusalLeavesOnceTheRowNoLongerOffersRemove() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a")) }
+        source.removeAnswer = { throw SubsonicException.Server(50, "Sign in with a username to remove a download") }
+        val watch = DownloadsWatch(source, TestScope(StandardTestDispatcher(testScheduler)), clock = { now })
+        watch.poll()
+        watch.remove("s:a")
+        assertTrue(watch.removeErrors.value.isNotEmpty())
+
+        source.list = listOf(download("s:a", "done"))
+        watch.poll()
+        assertTrue(watch.removeErrors.value.isEmpty())
+    }
+
+    @Test
+    fun aServerOutOfReachSaysSoAndTheRowComesBack() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a")) }
+        source.removeAnswer = { throw SubsonicException.Unreachable(java.io.IOException("Failed to connect to /10.0.0.2:4533")) }
+        val watch = DownloadsWatch(source, TestScope(StandardTestDispatcher(testScheduler)), clock = { now })
+        watch.poll()
+        source.fail = true
+        assertFalse(watch.remove("s:a"))
+        assertEquals(REMOVE_UNREACHABLE, watch.removeErrors.value["s:a"])
+        assertEquals("The row is back even though the list could not be asked", listOf("s:a"), watch.rows.value.map { it.key })
+    }
+
+    @Test
+    fun aSongRemovedAndAskedForAgainShowsAgain() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a")) }
+        val watch = DownloadsWatch(source, TestScope(StandardTestDispatcher(testScheduler)), clock = { now })
+        watch.poll()
+        assertTrue(watch.remove("s:a"))
+        assertTrue(watch.rows.value.isEmpty())
+
+        // The same song asked for again in the same session, under the same key.
+        source.list = listOf(removable("s:a"))
+        watch.poll()
+        assertEquals(listOf("s:a"), watch.rows.value.map { it.key })
+    }
+
+    @Test
+    fun aSecondRemoveWhileOneIsOutSendsNothing() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a")) }
+        val answer = CompletableDeferred<Unit>()
+        source.removeAnswer = { key ->
+            answer.await()
+            source.list = source.list.filter { it.key != key }
+        }
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val watch = DownloadsWatch(source, scope, clock = { now })
+        watch.poll()
+        scope.launch { watch.remove("s:a") }
+        scope.runCurrent()
+        assertFalse(watch.remove("s:a"))
+        assertEquals(listOf("s:a"), source.removed)
+        answer.complete(Unit)
+        scope.runCurrent()
+    }
+
+    @Test
+    fun aSongsButtonDoesNotOpenTheLogOfARowBeingRemoved() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a")) }
+        val answer = CompletableDeferred<Unit>()
+        source.removeAnswer = { answer.await() }
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val watch = DownloadsWatch(source, scope, clock = { now })
+        watch.poll()
+        assertEquals("s:a", watch.keyFor("a"))
+        scope.launch { watch.remove("s:a") }
+        scope.runCurrent()
+        assertNull(watch.keyFor("a"))
+        answer.complete(Unit)
+        scope.runCurrent()
+    }
+
+    @Test
+    fun aNewSignInForgetsEveryRemove() = runTest {
+        val source = FakeDownloads().apply { list = listOf(removable("s:a")) }
+        source.removeAnswer = { throw SubsonicException.Server(50, "No") }
+        val watch = DownloadsWatch(source, TestScope(StandardTestDispatcher(testScheduler)), clock = { now })
+        watch.poll()
+        watch.remove("s:a")
+        assertTrue(watch.removeErrors.value.isNotEmpty())
+        watch.reset()
+        assertTrue(watch.removeErrors.value.isEmpty())
+    }
+
+    @Test
+    fun anAlbumRowsFindsAreLookedForUnderBothIds() {
+        val album = rowOf(removable("deezer:302127").copy(kind = "album", title = "Rubber Soul", id = "302127"))
+        assertEquals(listOf("302127", "ext-deezer-album-302127"), removedAlbumIds(album))
+        assertEquals("A song's row names no album", emptyList<String>(), removedAlbumIds(rowOf(removable("deezer:1"))))
+        assertEquals("No id, no album", emptyList<String>(), removedAlbumIds(rowOf(removable("deezer:9").copy(kind = "album", id = ""))))
     }
 
     @Test

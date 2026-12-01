@@ -221,6 +221,8 @@ fun TextAction(
     icon: ImageVector? = null,
     checked: Boolean? = null,
     style: TextStyle = OctoType.label,
+    // A softer ink for an action a step quieter than its neighbor.
+    tint: Color? = null,
 ) {
     // With `checked` it is a switch, in white while on.
     val press = if (checked == null) {
@@ -228,7 +230,7 @@ fun TextAction(
     } else {
         Modifier.toggleable(checked, interactionSource = null, indication = FocusRing(CircleShape), enabled = enabled, role = Role.Switch, onValueChange = { onClick() })
     }
-    val tint = if (checked == true) OctoColors.TextPrimary else OctoColors.TextSecondary
+    val ink = tint ?: if (checked == true) OctoColors.TextPrimary else OctoColors.TextSecondary
     Row(
         modifier
             .alpha(if (enabled) 1f else 0.5f)
@@ -239,8 +241,8 @@ fun TextAction(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (icon != null) Glyph(icon, size = IconSize.Table, tint = tint)
-        Txt(text, style, tint, control = true)
+        if (icon != null) Glyph(icon, size = IconSize.Table, tint = ink)
+        Txt(text, style, ink, control = true)
     }
 }
 

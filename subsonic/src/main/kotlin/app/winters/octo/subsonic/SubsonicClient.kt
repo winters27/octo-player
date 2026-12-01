@@ -148,16 +148,17 @@ class SubsonicClient(
     // finished lately. Only for servers that list the octoAcquisitions
     // extension; others answer with an error. `keepsAnyway` is whether the
     // server lists OCTO_KEEP_ANYWAY_VERSION; only then are a row's
-    // `keepAnyway` and `heldTracks` read.
-    suspend fun acquisitions(keepsAnyway: Boolean = false): List<Acquisition> =
+    // `keepAnyway` and `heldTracks` read. `removes` is whether the server
+    // lists OCTO_REMOVE_VERSION; only then is a row's `removable` read.
+    suspend fun acquisitions(keepsAnyway: Boolean = false, removes: Boolean = false): List<Acquisition> =
         get("getAcquisitions", key = "acquisitions", serializer = Acquisitions.serializer(), default = Acquisitions())
-            .acquisition.map { it.listedBy(keepsAnyway) }
+            .acquisition.map { it.listedBy(keepsAnyway, removes) }
 
     // One download with its whole log, by the key the list gives it. Only
-    // for servers that list octoAcquisitions at version 2. `keepsAnyway` as
-    // for acquisitions.
-    suspend fun acquisition(key: String, keepsAnyway: Boolean = false): Acquisition =
-        get("getAcquisition", mapOf("key" to key), "acquisition", Acquisition.serializer()).listedBy(keepsAnyway)
+    // for servers that list octoAcquisitions at version 2. `keepsAnyway` and
+    // `removes` as for acquisitions.
+    suspend fun acquisition(key: String, keepsAnyway: Boolean = false, removes: Boolean = false): Acquisition =
+        get("getAcquisition", mapOf("key" to key), "acquisition", Acquisition.serializer()).listedBy(keepsAnyway, removes)
 
     // Keeps a held download anyway, by the key the list gives it: the
     // version the signed-in user heard, or an album's held tracks, though
@@ -165,6 +166,14 @@ class SubsonicClient(
     // words. Only for servers that list octoAcquisitions at
     // OCTO_KEEP_ANYWAY_VERSION.
     suspend fun keepAcquisitionAnyway(key: String) = send("keepAcquisitionAnyway", listOf("key" to key))
+
+    // Takes a download off the signed-in user's list, by the key the list
+    // gives it: the songs Octo stops getting for them, or an album's tracks
+    // still waiting. Answers ok, or an error in the server's words: 50 when
+    // the person has no username, 70 when there is nothing to remove (it is
+    // gone already). Only for servers that list octoAcquisitions at
+    // OCTO_REMOVE_VERSION.
+    suspend fun removeAcquisition(key: String) = send("removeAcquisition", listOf("key" to key))
 
     // Takes the finished downloads off the signed-in user's list, or only
     // the one with this key, and answers how many left it.

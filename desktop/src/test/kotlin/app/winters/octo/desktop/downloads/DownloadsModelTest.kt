@@ -414,6 +414,136 @@ class DownloadsModelTest {
         model.close()
     }
 
+    // A held song a server listing octoAcquisitions 6 flags removable; once
+    // `gone` says so, the list no longer has it.
+    private fun removableSong(flagged: Boolean = true, gone: () -> Boolean = { false }) {
+        server.answerBy("getAcquisitions") {
+            val flag = if (flagged) ""","removable":true""" else ""
+            val row = """{"id":"dz-1","artist":"The Beatles","title":"Help!","album":"Help!","state":"searching","note":"Waiting for YouTube","startedAt":"2026-10-04T18:00:00Z","key":"deezer:1","kind":"download"$flag}"""
+            server.ok(""""acquisitions":{"acquisition":[${if (gone()) "" else row}]}""", type = "octo")
+        }
+        server.answer("getUpgrades", """"upgrades":[]""", type = "octo")
+    }
+
+    private fun removes() = server.calls.filter { it.url.pathSegments.last() == "removeAcquisition" }
+
+    @Test
+    fun removeSendsTheRowsKey_ThenTheListIsAskedAgain() = runBlocking {
+        extensions("[1,2,3,4,5,6]")
+        val gone = java.util.concurrent.atomic.AtomicBoolean(false)
+        removableSong { gone.get() }
+        server.answerBy("removeAcquisition") {
+            gone.set(true)
+            server.ok(type = "octo")
+        }
+        val model = DownloadsModel(server.client(), scope)
+        model.start()
+        until("the removable row was read") { model.rows.value.singleOrNull()?.removable == true }
+
+        model.remove(model.rows.value.single())
+        until("the remove was sent") { removes().isNotEmpty() }
+        val remove = removes().single()
+        assertEquals("/rest/removeAcquisition", remove.url.encodedPath)
+        assertEquals("deezer:1", remove.url.queryParameter("key"))
+        assertEquals("winters", remove.url.queryParameter("u"))
+        assertNull(remove.url.queryParameter("user"))
+        until("the list was asked again") {
+            server.calls.drop(server.calls.indexOf(remove) + 1).any { it.url.pathSegments.last() == "getAcquisitions" }
+        }
+        until("the row is gone") { model.rows.value.isEmpty() }
+        assertTrue(model.removeErrors.value.isEmpty())
+        model.close()
+    }
+
+    @Test
+    fun nothingToRemoveMeansAlreadyGone_NoWords() = runBlocking {
+        extensions("[1,2,3,4,5,6]")
+        val gone = java.util.concurrent.atomic.AtomicBoolean(false)
+        removableSong { gone.get() }
+        server.answerBy("removeAcquisition") {
+            gone.set(true)
+            server.failed(70, "Nothing to remove")
+        }
+        val forgotten = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val model = DownloadsModel(server.client(), scope, removed = { forgotten += it })
+        model.start()
+        until("the removable row was read") { model.rows.value.singleOrNull()?.removable == true }
+
+        model.remove(model.rows.value.single())
+        until("the row is gone") { model.rows.value.isEmpty() && removes().isNotEmpty() }
+        assertTrue(model.removeErrors.value.isEmpty())
+        until("the app let go of its ask") { forgotten.isNotEmpty() }
+        assertEquals(listOf("dz-1"), forgotten.toList())
+        model.close()
+    }
+
+    @Test
+    fun aRefusalBringsTheRowBackWithTheServersWords_AndTheAppKeepsItsAsk() = runBlocking {
+        extensions("[1,2,3,4,5,6]")
+        removableSong()
+        server.fail("removeAcquisition", 50, "Sign in with a username to remove a download")
+        val forgotten = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val model = DownloadsModel(server.client(), scope, removed = { forgotten += it })
+        model.start()
+        until("the removable row was read") { model.rows.value.singleOrNull()?.removable == true }
+
+        model.remove(model.rows.value.single())
+        until("the refusal is on the row") { model.removeErrors.value["deezer:1"] != null }
+        assertEquals("Sign in with a username to remove a download", model.removeErrors.value["deezer:1"])
+        assertEquals(listOf("deezer:1"), model.rows.value.map { it.key })
+        delay(100)
+        assertTrue("Nothing was removed, so nothing is forgotten", forgotten.isEmpty())
+        model.close()
+    }
+
+    @Test
+    fun removeFromTheOpenLogReturnsToTheList() = runBlocking {
+        extensions("[1,2,3,4,5,6]")
+        val gone = java.util.concurrent.atomic.AtomicBoolean(false)
+        removableSong { gone.get() }
+        server.answer(
+            "getAcquisition",
+            """"acquisition":{"id":"dz-1","artist":"The Beatles","title":"Help!","state":"searching","startedAt":"2026-10-04T18:00:00Z","key":"deezer:1","kind":"download","removable":true,"event":[{"at":"2026-10-04T18:00:00Z","kind":"queued","text":"Asked for"}]}""",
+            type = "octo",
+        )
+        server.answerBy("removeAcquisition") {
+            gone.set(true)
+            server.ok(type = "octo")
+        }
+        val model = DownloadsModel(server.client(), scope)
+        model.start()
+        until("the server said") { model.supported == true }
+        until("the removable row was read") { model.rows.value.singleOrNull()?.removable == true }
+        val row = model.rows.value.single()
+        model.showLog("deezer:1")
+        until("the log offers Remove") { model.log.value?.removable == true }
+        assertEquals(DrawerView.Log("deezer:1"), model.view)
+
+        model.remove(row)
+        assertEquals("Back on the list at once", DrawerView.List, model.view)
+        until("the remove was sent") { removes().isNotEmpty() }
+        model.close()
+    }
+
+    @Test
+    fun anOlderServersRemovableIsNeverRead() = runBlocking {
+        extensions("[1,2,3,4,5]")
+        removableSong()
+        server.answer(
+            "getAcquisition",
+            """"acquisition":{"id":"dz-1","title":"Help!","state":"searching","key":"deezer:1","kind":"download","removable":true}""",
+            type = "octo",
+        )
+        val model = DownloadsModel(server.client(), scope)
+        model.start()
+        until("the row was read") { model.rows.value.size == 1 }
+        assertFalse(model.rows.value.single().removable)
+        model.showLog("deezer:1")
+        until("the log was read") { model.log.value != null }
+        assertFalse(model.log.value!!.removable)
+        model.close()
+    }
+
     @Test
     fun anOlderServerIsNeverSentAnyway() = runBlocking {
         val model = pickReady("[1,2]")

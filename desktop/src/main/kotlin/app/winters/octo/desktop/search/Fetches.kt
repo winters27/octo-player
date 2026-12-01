@@ -96,6 +96,16 @@ class Fetches(
         _phases.update { phases -> phases.filterKeys { it !in gone } }
     }
 
+    // Lets go of the songs whose ask the server took back (Remove), by their
+    // ids on the server, so each one's "+" asks for it again. A song already
+    // in the library stays as it is.
+    fun forgetAsked(ids: Collection<String>) {
+        val gone = ids.filter { id -> phases.value[id].let { it != null && it != FetchPhase.Done } }
+        if (gone.isEmpty()) return
+        gone.forEach { askedAt.remove(it) }
+        _phases.update { phases -> phases.filterKeys { it !in gone } }
+    }
+
     // Asks the server to fetch a song. A failed one can be asked again.
     fun request(id: String) {
         val now = phase(id)
