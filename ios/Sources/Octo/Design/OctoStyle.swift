@@ -19,7 +19,7 @@ struct OctoTone: ShapeStyle, Sendable, Hashable {
         case complement, third, offTrack, highlight
         case glazeFilm, glazeSelected
         case inkPrimary, inkSecondary, inkTertiary, inkQuaternary, inkQuinary
-        case errorWords, tagWords, tagFill
+        case errorWords, cautionWords, tagWords, tagFill
     }
 
     let role: Role
@@ -72,6 +72,7 @@ extension ResolvedPalette {
         case .inkQuaternary: inkQuaternary
         case .inkQuinary: inkQuinary
         case .errorWords: errorWords
+        case .cautionWords: cautionWords
         case .tagWords: tagWords
         case .tagFill: tagFill
         }
@@ -146,6 +147,9 @@ enum OctoColor {
     /// An error note's words and glyph: one red for light themes and one for dark, each reading at
     /// 4.5:1 on every surface of its themes.
     static let errorWords = OctoTone(.errorWords)
+    /// Words that warn (a failed download, a server's no): the signal orange on dark themes and a
+    /// deeper orange on light ones, each reading on every surface of its themes.
+    static let cautionWords = OctoTone(.cautionWords)
     /// The quiet Optional tag after a field's name: the accent's words on the accent's tonal fill.
     static let tagWords = OctoTone(.tagWords)
     static let tagFill = OctoTone(.tagFill)

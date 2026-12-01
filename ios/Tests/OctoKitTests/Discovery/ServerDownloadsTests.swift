@@ -117,6 +117,13 @@ private func removable(_ key: String, removable: Bool = true) -> Acquisition {
             #expect(!removeGone(error))
         }
     }
+
+    /// A refusal never wraps its last word onto a line of its own.
+    @Test func aRefusalsLastTwoWordsStayOnOneLine() {
+        #expect(keptTogether("Sign in with a username to remove a download") == "Sign in with a username to remove a\u{00A0}download")
+        #expect(keptTogether("Nothing here") == "Nothing\u{00A0}here")
+        #expect(keptTogether("Gone") == "Gone")
+    }
 }
 
 /// How Octo's held downloads read, and the call that keeps one anyway, against a server for tests.

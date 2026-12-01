@@ -227,6 +227,7 @@ struct QuietButton: View {
     /// A softer ink, for an action a step quieter than its neighbor.
     var muted = false
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(_ text: String, font: Font = .octoLabel, muted: Bool = false, action: @escaping () -> Void) {
         self.text = text
@@ -240,7 +241,9 @@ struct QuietButton: View {
             Text(text)
                 .font(font)
                 .foregroundStyle(muted ? OctoColor.textMuted : OctoColor.textSecondary)
-                .lineLimit(1)
+                // One line, except at the accessibility sizes, where the words wrap before
+                // they would be cut.
+                .lineLimit(textSize.isAccessibilitySize ? nil : 1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .contentShape(Capsule())

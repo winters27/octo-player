@@ -79,6 +79,23 @@ import Testing
         }
     }
 
+    /// Red when a warning's words fall under 4.5:1 on any page, card, raised or sheet surface of
+    /// any theme, accent, cover or glass setting.
+    @Test func cautionWordsReadOnEveryPageCardRaisedAndSheet() throws {
+        for row in try Self.rows() {
+            let words = cautionWordsFor(light: row.light)
+            #expect(try Self.palette(row.head).cautionWords == words, "\(row.head)")
+            let page = try row.color("page")
+            var surfaces: [(String, UInt32)] = [("page", page), ("card", try row.color("card")), ("raised", try row.color("raised"))]
+            let sheet = try row.color("sheet")
+            surfaces.append(("sheet over page", overArgb(sheet, page)))
+            for (i, scrim) in Self.scrims.enumerated() { surfaces.append(("sheet over scrim \(i)", overArgb(sheet, scrim))) }
+            for (name, surface) in surfaces {
+                #expect(contrastRatio(words, surface) >= 4.5, "\(row.head) caution words on \(name)")
+            }
+        }
+    }
+
     /// The darkest a glow may leave a light theme's page, or the lightest it may leave a dark one's,
     /// as luminance: where text or secondary words would fall to 7:1, or the theme's accent,
     /// complement or third to 4.5:1, whichever comes first.

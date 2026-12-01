@@ -265,6 +265,13 @@ public let removeTracksTitle = "Remove the tracks still waiting?"
 /// What a row's Remove says when the server could not be asked.
 public let removeUnreachable = "Could not reach the server"
 
+/// Words with their last two joined by a no-break space, so a wrap never leaves the last word
+/// alone on its line.
+public func keptTogether(_ words: String) -> String {
+    guard let space = words.lastIndex(of: " "), space != words.startIndex else { return words }
+    return words.replacingCharacters(in: space...space, with: "\u{00A0}")
+}
+
 /// The question before a download is removed: its title and what it does.
 public struct RemoveWords: Sendable, Equatable {
     public var title: String

@@ -155,8 +155,12 @@ private struct DownloadLine: View {
     /// A Keep anyway or Remove line follows, so the row's own bottom edge sits close above it.
     var keepBelow = false
     let open: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        // One line each for the name and the artist, except at the accessibility sizes, where
+        // they wrap before they would be cut; the status always shows whole.
+        let lines: Int? = textSize.isAccessibilitySize ? nil : 1
         Button(action: open) {
             HStack(spacing: lineGap) {
                 Cover(id: row.coverArt, size: lineCover, radius: 8)
@@ -165,16 +169,15 @@ private struct DownloadLine: View {
                         Text(row.title)
                             .font(.octoBody)
                             .foregroundStyle(OctoColor.textPrimary)
-                            .lineLimit(1)
+                            .lineLimit(lines)
                         if let label = kindLabel(row.kind) { KindMark(text: label) }
                     }
                     if !row.artist.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Text(row.artist).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary).lineLimit(1)
+                        Text(row.artist).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary).lineLimit(lines)
                     }
-                    Text(row.status)
+                    Text(keptTogether(row.status))
                         .font(.octoCaption)
-                        .foregroundStyle(row.phase == .failed ? AnyShapeStyle(DiscoveryStyle.orange) : AnyShapeStyle(OctoColor.textMuted))
-                        .lineLimit(2)
+                        .foregroundStyle(row.phase == .failed ? AnyShapeStyle(OctoColor.cautionWords) : AnyShapeStyle(OctoColor.textMuted))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if waitsForYou(row) {
@@ -236,17 +239,15 @@ private struct DownloadActionsLine: View {
             }
             .padding(.leading, -quietInset)
             if let error = keeping?.error {
-                Text(error)
+                Text(keptTogether(error))
                     .font(.octoCaption)
-                    .foregroundStyle(DiscoveryStyle.orange)
-                    .lineLimit(2)
+                    .foregroundStyle(OctoColor.cautionWords)
                     .padding(.bottom, 6)
             }
             if let removeError {
-                Text(removeError)
+                Text(keptTogether(removeError))
                     .font(.octoCaption)
-                    .foregroundStyle(DiscoveryStyle.orange)
-                    .lineLimit(2)
+                    .foregroundStyle(OctoColor.cautionWords)
                     .padding(.bottom, 6)
             }
         }
@@ -362,10 +363,9 @@ private struct DownloadLogPage: View {
         }
         // The server's words right under the bar whose Keep anyway it said no to.
         if keep != nil, let refusal = keeping?.error {
-            Text(refusal)
+            Text(keptTogether(refusal))
                 .font(.octoCaption)
-                .foregroundStyle(DiscoveryStyle.orange)
-                .lineLimit(2)
+                .foregroundStyle(OctoColor.cautionWords)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 10)
@@ -375,7 +375,7 @@ private struct DownloadLogPage: View {
         if let problem = model.logWatch.problem {
             Text(problem)
                 .font(.octoCaption)
-                .foregroundStyle(DiscoveryStyle.orange)
+                .foregroundStyle(OctoColor.cautionWords)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 6)
         }
@@ -449,7 +449,7 @@ private struct LogHead: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(row.status)
                     .font(.octoBodySmall)
-                    .foregroundStyle(row.phase == .failed ? AnyShapeStyle(DiscoveryStyle.orange) : AnyShapeStyle(OctoColor.textPrimary))
+                    .foregroundStyle(row.phase == .failed ? AnyShapeStyle(OctoColor.cautionWords) : AnyShapeStyle(OctoColor.textPrimary))
                 let facts = [row.quality, row.source, kindLabel(row.kind)].compactMap { $0 }
                 if !facts.isEmpty {
                     HStack(spacing: 6) {
@@ -503,7 +503,7 @@ private struct StepsStrip: View {
                         Text(step.label)
                             .font(.octoCaption)
                             .lineLimit(1)
-                            .foregroundStyle(failed && index == at ? AnyShapeStyle(DiscoveryStyle.orange)
+                            .foregroundStyle(failed && index == at ? AnyShapeStyle(OctoColor.cautionWords)
                                 : index == at && !row.finished ? AnyShapeStyle(OctoColor.textPrimary)
                                 : index < at || row.phase == .done ? AnyShapeStyle(OctoColor.textSecondary) : AnyShapeStyle(OctoColor.textMuted))
                     }
@@ -546,7 +546,7 @@ private struct LogLine: View {
                 HStack(alignment: .top, spacing: 0) {
                     Text(line.text)
                         .font(.system(size: 14, weight: live ? .semibold : .regular))
-                        .foregroundStyle(mark == .failed ? AnyShapeStyle(DiscoveryStyle.orange) : AnyShapeStyle(OctoColor.textPrimary))
+                        .foregroundStyle(mark == .failed ? AnyShapeStyle(OctoColor.cautionWords) : AnyShapeStyle(OctoColor.textPrimary))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 2)
                     Text(logTime(line.at))
@@ -652,7 +652,7 @@ private struct FindSongsPage: View {
                 if let sources = found?.source, !sources.isEmpty { FindSources(sources: sources) }
                 ForEach(Array([watch.problem, found?.error, watch.picked.flatMap { $0.queued ? nil : $0.detail }].compactMap { $0 }.enumerated()),
                         id: \.offset) { _, words in
-                    Text(words).font(.octoCaption).foregroundStyle(DiscoveryStyle.orange).padding(.vertical, 6)
+                    Text(words).font(.octoCaption).foregroundStyle(OctoColor.cautionWords).padding(.vertical, 6)
                 }
                 // The usual question for a better copy: asked here on an older server, or as the
                 // server answered on one that asks first.
@@ -916,6 +916,17 @@ private struct SheetBar<Actions: View>: View {
                 }
                 HStack(spacing: 0) { actions }
                     .fixedSize()
+                    .padding(.leading, backSize - quietInset)
+            }
+            // At the largest text even one line of actions is too wide: they stack, one under
+            // the next, still lined up with the name, so nothing runs off the screen.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 0) {
+                    backButton
+                    name
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 0) { actions }
                     .padding(.leading, backSize - quietInset)
             }
         }
