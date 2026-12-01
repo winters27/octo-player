@@ -20,6 +20,7 @@ import app.winters.octo.desktop.discord.DiscordMark
 import app.winters.octo.desktop.pages.ActionRow
 import app.winters.octo.desktop.pages.ChoiceRow
 import app.winters.octo.desktop.pages.HiddenRow
+import app.winters.octo.desktop.pages.InfoRow
 import app.winters.octo.desktop.pages.SettingRow
 import app.winters.octo.desktop.pages.SettingsCard
 import app.winters.octo.desktop.pages.SwitchRow
@@ -36,11 +37,15 @@ fun MiniPlayerGroup(app: AppState) {
     val command = if (app.os == DesktopOs.Mac) "Cmd+M" else "Ctrl+M"
     SettingsCard("Mini player", OctoIcons.PictureInPicture) {
         SwitchRow("Mini player", "A small window in place of this one. $command opens it too.", system.miniPlayerOpen) { on -> system.setMiniPlayer(on) }
-        SwitchRow("Keep it above other windows", null, settings.system.miniPlayerOnTop) { on ->
-            app.settings.update { it.copy(system = it.system.copy(miniPlayerOnTop = on)) }
-        }
-        SwitchRow("Pin it in place", "It stays where it is. The pin in the mini player does this too.", settings.system.miniPlayerPinned) { on ->
-            app.settings.update { it.copy(system = it.system.copy(miniPlayerPinned = on)) }
+        if (system.nativeHost) {
+            InfoRow("Keep above / position", "Use your compositor's window menu or window rules.", "Managed by Wayland")
+        } else {
+            SwitchRow("Keep it above other windows", null, settings.system.miniPlayerOnTop) { on ->
+                app.settings.update { it.copy(system = it.system.copy(miniPlayerOnTop = on)) }
+            }
+            SwitchRow("Pin it in place", "It stays where it is. The pin in the mini player does this too.", settings.system.miniPlayerPinned) { on ->
+                app.settings.update { it.copy(system = it.system.copy(miniPlayerPinned = on)) }
+            }
         }
     }
 }
