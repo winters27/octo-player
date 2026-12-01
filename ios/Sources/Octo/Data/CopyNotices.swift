@@ -1,6 +1,7 @@
 import BackgroundTasks
 import Foundation
 import OctoKit
+import OctoSystem
 import UIKit
 import UserNotifications
 
@@ -14,6 +15,8 @@ enum CopyNotices {
     static let closingId = "library-copy"
     /// Where a copy's own task id starts; the rest is the copy's token.
     static let taskPrefix = "app.winters.octo.copy."
+    /// The background task ids the app's Info.plist permits.
+    private static let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
 
     /// The system's task keeping the copy `token` going, once the system started it, and how far
     /// it showed the copy last.
@@ -26,6 +29,8 @@ enum CopyNotices {
     /// asked for, since a task id must be known before it can start.
     static func keepGoing(_ token: Int, sync: ServerSync) {
         let id = taskPrefix + String(token)
+        // An id the app's Info.plist does not permit is never registered: the copy keeps going in the app.
+        guard permitsTask(id, patterns: permitted) else { return }
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             MainActor.assumeIsolated {
                 guard let task = task as? BGContinuedProcessingTask else { return }

@@ -90,12 +90,25 @@ public enum ProvisioningProfile {
     /// The entitlements a profile's bytes grant (those set to false left out), or none when
     /// there is no profile.
     public static func grants(_ data: Data?) -> Set<String> {
-        guard let data, let start = data.range(of: Data("<?xml".utf8)),
-              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
-              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
-              let entitlements = plist["Entitlements"] as? [String: Any]
-        else { return [] }
+        guard let entitlements = plist(data)?["Entitlements"] as? [String: Any] else { return [] }
         return Set(entitlements.compactMap { key, value in (value as? Bool) == false ? nil : key })
+    }
+
+    /// When a profile's bytes stop being valid, or nil without a profile or an end in it.
+    public static func expiry(_ data: Data?) -> Date? { plist(data)?["ExpirationDate"] as? Date }
+
+    /// When this build's own profile ends. Nil for a TestFlight or App Store build, which carries none.
+    public static func expiry(bundle: Bundle = .main) -> Date? {
+        guard let url = bundle.url(forResource: "embedded", withExtension: "mobileprovision") else { return nil }
+        return expiry(try? Data(contentsOf: url))
+    }
+
+    /// The property list inside a profile's signed bytes.
+    private static func plist(_ data: Data?) -> [String: Any]? {
+        guard let data, let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex)
+        else { return nil }
+        return try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any]
     }
 
     /// The entitlements this build's own profile grants. A build from TestFlight or the App Store

@@ -80,6 +80,8 @@ Each version is one release on the [Releases page](https://github.com/winters27/
 
 The desktop app carries its own Java 25 runtime, so nothing else needs installing. A Mac build is coming.
 
+A sideloaded iPhone copy stops opening when its signing ends (every 7 days with a free Apple ID). Refresh it in AltStore or SideStore before then; Settings > About shows the date.
+
 ## Build from source
 
 You need JDK 25 (the desktop app runs on it; the shared code and the Android app are built with it but keep Java 17 classes, which Android needs). The Android app also needs the Android SDK (platform 37). The desktop app plays through its own audio engine, written in Rust, so it needs Rust 1.88 or newer and:

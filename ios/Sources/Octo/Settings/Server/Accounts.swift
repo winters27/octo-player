@@ -10,6 +10,8 @@ enum AccountRoute: Hashable, Codable {
     case family
     case admin
     case imports
+    /// The About page, opened from outside (a signing notice tapped).
+    case about
 
     /// What kind of page this is, as the glow sees it: each is a Settings page.
     var ambientPage: AmbientPage {
@@ -19,26 +21,32 @@ enum AccountRoute: Hashable, Codable {
         case .family: .family
         case .admin: .octoAdmin
         case .imports: .importList
+        case .about: .settingsPage
         }
     }
 }
 
 extension View {
     /// The account pages a tab can open, each under the system bar, on the glow of the
-    /// Settings pages.
+    /// Settings pages. About is a Settings page and brings its own bar and glow.
     func accountRoutes() -> some View {
         navigationDestination(for: AccountRoute.self) { route in
-            Group {
-                switch route {
-                case .shares: SharesScreen()
-                case .radioStations: RadioStationsScreen()
-                case .family: FamilyScreen()
-                case .admin: OctoAdminScreen()
-                case .imports: ImportScreen()
+            if route == .about {
+                SettingsDestination(route: SettingsRoute(.about))
+            } else {
+                Group {
+                    switch route {
+                    case .shares: SharesScreen()
+                    case .radioStations: RadioStationsScreen()
+                    case .family: FamilyScreen()
+                    case .admin: OctoAdminScreen()
+                    case .imports: ImportScreen()
+                    case .about: EmptyView()
+                    }
                 }
+                .detailPage(ownBack: true)
+                .background { PageBackdrop(page: route.ambientPage, route: nil) }
             }
-            .detailPage(ownBack: true)
-            .background { PageBackdrop(page: route.ambientPage, route: nil) }
         }
     }
 }

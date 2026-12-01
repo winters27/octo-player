@@ -1,9 +1,12 @@
 import OctoKit
+import OctoSystem
 import SwiftUI
 
-/// Which Octo this is, what's new in it, and looking for a newer one.
+/// Which Octo this is, until when a sideloaded copy is signed, what's new in it, and looking for a newer one.
 struct AboutSettingsPage: View {
     var highlight: String?
+    /// When this copy's signing ends; nil for a TestFlight or App Store copy.
+    private static let signingEnd = ProvisioningProfile.expiry()
     @Environment(\.openURL) private var openURL
     @State private var settings = AppSettings.shared
     @State private var updates = AppUpdates.shared
@@ -23,6 +26,12 @@ struct AboutSettingsPage: View {
         SettingsPageFrame(title: SettingsPage.about.title, highlight: highlight) {
             SettingsGroup {
                 InfoRow(SettingsIndex.version, value: Session.appVersion)
+                if let end = Self.signingEnd, let until = signedUntilText(end, now: .now) {
+                    InfoRow(nil, title: "Signed until", value: until,
+                            helper: signingEndsSoon(end, now: .now)
+                                ? "Ends within a day. Refresh Octo in the app you installed it with, or it stops opening."
+                                : "Refresh Octo in the app you installed it with before then.")
+                }
                 if let ready = state.ready {
                     ActionRow(nil, title: "Update ready: \(ready.version)", helper: "Install it the way you put Octo on this iPhone.",
                               trailing: "Open", enabled: ready.page != nil) {

@@ -51,6 +51,14 @@ final class SystemEntries {
         }
     }
 
+    /// A tapped notice opens the page it is about, on the Settings tab.
+    func openNotice(_ to: NoticeDestination) {
+        switch to {
+        case .family: family.open(.family)
+        case .about: router.openInSettings(.about)
+        }
+    }
+
     /// A list "Share to Octo" left in the inbox goes to Import, once.
     func takeShared() {
         guard let inbox = OctoAppGroup.inbox(), inbox.waiting, let (drop, bytes) = inbox.take(),
@@ -249,6 +257,7 @@ enum QueueItemStreams {
 final class OctoAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        MainActor.assumeIsolated { SigningNotice.schedule() }
         return true
     }
 
@@ -305,11 +314,14 @@ final class OctoAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         completionHandler([.banner, .list, .sound])
     }
 
-    /// A family notice tapped opens the Family screen, once the app's parts exist.
+    /// A notice tapped opens the page it names once the library is on screen: a family notice the
+    /// Family screen, the signing notice About. One that names nothing just brings Octo forward.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
+        let to = noticeDestination(response.notification.request.content.userInfo)
         completionHandler()
-        Task { @MainActor in await Launch.shared.parts()?.entries.family.open(.family) }
+        guard let to else { return }
+        Task { @MainActor in Launch.shared.noticeTapped(to) }
     }
 }
 

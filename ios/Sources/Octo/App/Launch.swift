@@ -46,6 +46,8 @@ final class Launch {
     @ObservationIgnored private var pendingShortcut: LauncherShortcut? = nil
     /// Links opened before the library was on screen, in order.
     @ObservationIgnored private var inbox: [URL] = []
+    /// Notices tapped before the library was on screen, in order.
+    @ObservationIgnored private var noticesTapped: [NoticeDestination] = []
     /// The system's handlers for the downloads' background events, called once they are handled.
     @ObservationIgnored private var downloadHandlers: [() -> Void] = []
     /// The buttons held until the player takes them, by the token each target was given.
@@ -236,7 +238,17 @@ final class Launch {
         }
     }
 
-    /// The library's first frame: the links that came before it, in order.
+    /// A notice tapped: held until the library is on screen, so the page it opens is never lost
+    /// to a screen that is not up yet.
+    func noticeTapped(_ to: NoticeDestination) {
+        if let built, libraryOnScreen {
+            built.entries.openNotice(to)
+        } else {
+            noticesTapped.append(to)
+        }
+    }
+
+    /// The library's first frame: the links and tapped notices that came before it, in order.
     func libraryShown() {
         guard let built, !libraryOnScreen else { return }
         libraryOnScreen = true
@@ -245,6 +257,9 @@ final class Launch {
         let waiting = inbox
         inbox = []
         for url in waiting { built.entries.open(url) }
+        let tapped = noticesTapped
+        noticesTapped = []
+        for to in tapped { built.entries.openNotice(to) }
     }
 
     /// A quick action the app was opened with.
