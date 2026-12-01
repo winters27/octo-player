@@ -177,6 +177,9 @@ public struct Album: Codable, Sendable, Hashable, Identifiable {
     /// Octo: an album found online, and how many of its songs the library has.
     public var isExternal: Bool
     public var ownedCount: Int?
+    /// OpenSubsonic: what kind of release it is ("album", "single", "ep", "live", ...), which puts it on
+    /// an artist page's shelves.
+    public var releaseTypes: [String] = []
     /// Only on `getAlbum`.
     public var song: [Song]
     /// Octo, only on `getAlbum`: the album's animated art, when the server already knows it.
@@ -185,7 +188,7 @@ public struct Album: Codable, Sendable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, artist, artistId, displayArtist, coverArt, songCount, duration, year, genre, starred
-        case isCompilation, explicitStatus, isExternal, ownedCount, song, animatedArt
+        case isCompilation, explicitStatus, isExternal, ownedCount, releaseTypes, song, animatedArt
     }
 
     public init(from decoder: Decoder) throws {
@@ -205,6 +208,7 @@ public struct Album: Codable, Sendable, Hashable, Identifiable {
         explicitStatus = c.string(.explicitStatus)
         isExternal = c.bool(.isExternal) ?? false
         ownedCount = c.int(.ownedCount)
+        releaseTypes = c.looseStrings(.releaseTypes)
         song = (try? c.decodeIfPresent([Song].self, forKey: .song)) ?? []
         animatedArt = (try? c.decodeIfPresent(AnimatedArt.self, forKey: .animatedArt)) ?? nil
     }

@@ -371,6 +371,9 @@ struct ArtistView: View {
     @State private var read = false
     /// The order the albums shown are in.
     @State private var albumsOrder: ListOrder?
+    /// Their releases outside the library, and the server that listed them.
+    @State private var outside: OutsideShelves?
+    @State private var width: CGFloat = 390
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
 
@@ -382,6 +385,7 @@ struct ArtistView: View {
                 if !songs.isEmpty { songsSection }
                 if !top.isEmpty { topSection }
                 shelves
+                outsideShelves
                 if let biography { aboutSection(biography) }
                 if !similar.isEmpty { similarSection }
                 Color.clear.frame(height: 20)
@@ -389,6 +393,7 @@ struct ArtistView: View {
             .topOnNewOrder(albumsOrder) { proxy.scrollTo("albums", anchor: .top) }
         }
         .barClearance()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .inlineTitle(artist?.name ?? name)
         .pageArtwork(.artist(id: id, name: name), artist.flatMap { coverId(of: $0.artwork) })
         .libraryRefreshable { await askAgain() }
@@ -422,22 +427,27 @@ struct ArtistView: View {
         await readExtras()
     }
 
-    /// Top songs, the biography and similar artists, from the server.
+    /// Top songs, the biography and similar artists, from the server, and beside them their releases outside
+    /// the library, which the server answers more slowly. A missing answer keeps the shelves shown.
     private func readExtras() async {
-        guard let artist, var extras = await extrasSource.forArtist(artist) else { return }
-        if AppSettings.shared.player.libraryOnly { extras = extras.inLibraryOnly() }
-        top = extras.topSongs
-        // Once offered, kept while the page is open, so lengths do not shift when the last find
-        // turns into a library song.
-        offersAdd = offersAdd || top.contains(where: \.isFound)
-        biography = extras.about
-        var people: [(id: String, name: String, coverArt: String?, library: LibraryArtist?)] = []
-        for other in extras.similar {
-            var mine: LibraryArtist?
-            if let id = other.libraryId { mine = await library.artist(id) }
-            people.append((mine?.id ?? other.serverId, mine?.name ?? other.name, coverId(of: mine?.artwork ?? other.artwork), mine))
+        guard let artist else { return }
+        async let shelves = extrasSource.outsideFor(artist)
+        if var extras = await extrasSource.forArtist(artist) {
+            if AppSettings.shared.player.libraryOnly { extras = extras.inLibraryOnly() }
+            top = extras.topSongs
+            // Once offered, kept while the page is open, so lengths do not shift when the last find
+            // turns into a library song.
+            offersAdd = offersAdd || top.contains(where: \.isFound)
+            biography = extras.about
+            var people: [(id: String, name: String, coverArt: String?, library: LibraryArtist?)] = []
+            for other in extras.similar {
+                var mine: LibraryArtist?
+                if let id = other.libraryId { mine = await library.artist(id) }
+                people.append((mine?.id ?? other.serverId, mine?.name ?? other.name, coverId(of: mine?.artwork ?? other.artwork), mine))
+            }
+            similar = people
         }
-        similar = people
+        outside = outsideShown(current: outside, answer: await shelves, server: extrasSource.currentServer)
     }
 
     private var header: some View {
@@ -520,6 +530,31 @@ struct ArtistView: View {
             .padding(.horizontal, 20)
             .animation(.easeOut(duration: 0.25), value: shelf.items.map(\.id))
         }
+    }
+
+    /// The rest of their releases as the server lists them, outside the library, on shelves after the library's,
+    /// each saying so in its name and opening as the server has it. None with "Library songs only" on, which
+    /// applies at once.
+    @ViewBuilder
+    private var outsideShelves: some View {
+        let shown: [(group: ReleaseGroup, items: [OctoKit.OnlineAlbum])] =
+            AppSettings.shared.player.libraryOnly ? [] : (outside?.shelves ?? [])
+        let count: Int = max(1, Int((width - 40 + 14) / (150 + 14)))
+        let cell: CGFloat = (width - 40 - 14 * CGFloat(count - 1)) / CGFloat(count)
+        ForEach(shown.indices, id: \.self) { index in
+            outsideShelf(shown[index].group, shown[index].items, count: count, cell: cell)
+        }
+    }
+
+    /// One shelf of releases outside the library, in cards of one width so the rows line up.
+    @ViewBuilder
+    private func outsideShelf(_ group: ReleaseGroup, _ items: [OctoKit.OnlineAlbum], count: Int, cell: CGFloat) -> some View {
+        let columns = Array(repeating: GridItem(.fixed(cell), spacing: 14, alignment: .top), count: count)
+        SectionTitle(outsideShelfTitle(group)).padding(.top, 8)
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+            ForEach(items) { album in OnlineAlbumCard(album: album, width: cell) }
+        }
+        .padding(.horizontal, 20)
     }
 
     /// The biography, four lines at first; "More", shown only when it is cut short, shows the rest.

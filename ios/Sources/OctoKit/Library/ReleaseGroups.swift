@@ -41,3 +41,19 @@ public func groupReleases<T>(_ items: [T], types: (T) -> [String], compilation: 
     }
     return ReleaseGroup.allCases.compactMap { group in byGroup[group].map { (group, $0) } }
 }
+
+/// Releases newest first, as an artist page orders them to begin with: by year, those with none last,
+/// releases of the same year by title, and those that tie on both in the order they were given.
+public func newestFirst<T>(_ items: [T], year: (T) -> Int?, name: (T) -> String) -> [T] {
+    items.enumerated().sorted { a, b in
+        let ya = year(a.element).flatMap { $0 > 0 ? $0 : nil }, yb = year(b.element).flatMap { $0 > 0 ? $0 : nil }
+        switch (ya, yb) {
+        case let (x?, y?) where x != y: return x > y
+        case (nil, _?): return false
+        case (_?, nil): return true
+        default:
+            let na = naturalSortKey(name(a.element)), nb = naturalSortKey(name(b.element))
+            return na != nb ? na < nb : a.offset < b.offset
+        }
+    }.map(\.element)
+}

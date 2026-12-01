@@ -136,6 +136,8 @@ import Testing
             ("Octo/Animated/AnimatedArtStore.swift", "lookedUp.removeAll()"),
             ("Octo/Library/PlaylistArt.swift", "private var palettes = CappedMap<String, CoverPalette>(capacity: PictureBudget.palettesKept)"),
             ("Octo/Discovery/ArtistExtras.swift", "private var cache = CappedMap<String, ArtistExtras>(capacity: 200)"),
+            ("Octo/Discovery/ArtistExtras.swift",
+             "private var outsideCache = CappedMap<String, [(group: ReleaseGroup, items: [OnlineAlbum])]>(capacity: 200)"),
             ("Octo/Discovery/Discovery.swift", "private var albumTops = CappedMap<String, [TopSongRef]>(capacity: 200)"),
             ("Octo/Discovery/StationLogo.swift", "failed = failed.filter { now.timeIntervalSince($0.value) < Self.retryAfter }"),
         ]
@@ -156,6 +158,12 @@ import Testing
         #expect(try SourceText.at("let asked = forgets.count(artist.id)", in: ask) < SourceText.at("await serverArtistId(", in: ask))
         #expect(ask.contains(#"if forgets.stillCurrent(artist.id, since: asked) { cache["\(server)|\(artist.id)"] = extras }"#))
         #expect(SourceText.count(#"cache["\(server)|\(artist.id)"] = extras"#, in: ask) == 1)
+        // The releases outside the library: forgotten with the rest, and kept only when no forget overtook them.
+        #expect(forget.contains(#"for key in outsideCache.keys where key.hasSuffix("|\(artistId)") { outsideCache[key] = nil }"#))
+        let outside = try SourceText.slice(code, from: "    func outsideFor(_ artist: LibraryArtist) async -> OutsideShelves? {", to: "\n    }\n")
+        #expect(try SourceText.at("let asked = forgets.count(artist.id)", in: outside) < SourceText.at("await serverArtistId(", in: outside))
+        #expect(outside.contains(#"if forgets.stillCurrent(artist.id, since: asked) { outsideCache["\(server)|\(artist.id)"] = shelves }"#))
+        #expect(SourceText.count(#"outsideCache["\(server)|\(artist.id)"] = shelves"#, in: outside) == 1)
     }
 
     /// Red when a picture cache is left out of the memory warning's clearing.

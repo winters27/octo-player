@@ -36,6 +36,7 @@ final class ArtistExtrasSource {
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let discovery: Discovery
     @ObservationIgnored private var cache = CappedMap<String, ArtistExtras>(capacity: 200)
+    @ObservationIgnored private var outsideCache = CappedMap<String, [(group: ReleaseGroup, items: [OnlineAlbum])]>(capacity: 200)
     /// Each artist's forgets, so an answer a forget overtook is shown but not kept.
     @ObservationIgnored private var forgets = ForgetCounts<String>()
     @ObservationIgnored private var extensions: [String: Set<String>] = [:]
@@ -50,11 +51,31 @@ final class ArtistExtrasSource {
     func forget(_ artistId: String) {
         forgets.forget(artistId)
         for key in cache.keys where key.hasSuffix("|\(artistId)") { cache[key] = nil }
+        for key in outsideCache.keys where key.hasSuffix("|\(artistId)") { outsideCache[key] = nil }
+    }
+
+    /// The server signed in now, as `user@address`, which every kept answer is filed under.
+    var currentServer: String? {
+        session.client.map { "\($0.credentials.username)@\($0.baseURL.absoluteString)" }
+    }
+
+    /// The rest of the artist's releases, outside the library, on shelves by kind, with the server they came
+    /// from. Asked for apart from the other extras, since Octo looks the whole discography up and answers more
+    /// slowly. Kept like them; nothing when the server could not be reached or the artist's id could not be
+    /// found, so it is asked again next time.
+    func outsideFor(_ artist: LibraryArtist) async -> OutsideShelves? {
+        guard let client = session.client, let sourceId = session.active?.sourceId, let server = currentServer else { return nil }
+        if let kept = outsideCache["\(server)|\(artist.id)"] { return (server, kept) }
+        let asked = forgets.count(artist.id)
+        guard let serverId = await serverArtistId(client, sourceId: sourceId, artist: artist) else { return nil }
+        guard let answer = try? await client.artist(serverId) else { return nil }
+        let shelves = outsideAlbumShelves(answer.album, sourceId: sourceId)
+        if forgets.stillCurrent(artist.id, since: asked) { outsideCache["\(server)|\(artist.id)"] = shelves }
+        return (server, shelves)
     }
 
     func forArtist(_ artist: LibraryArtist) async -> ArtistExtras? {
-        guard let client = session.client, let sourceId = session.active?.sourceId else { return nil }
-        let server = "\(client.credentials.username)@\(client.baseURL.absoluteString)"
+        guard let client = session.client, let sourceId = session.active?.sourceId, let server = currentServer else { return nil }
         if let kept = cache["\(server)|\(artist.id)"] { return kept }
         let asked = forgets.count(artist.id)
         let serverId = await serverArtistId(client, sourceId: sourceId, artist: artist)
