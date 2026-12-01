@@ -68,11 +68,22 @@ class BlurCacheTest {
             }
             repeat(200) { next() }
             Graphics.purgeResourceCache()
-            val before = NativeHeap.settledBytes()
-            repeat(20_000) { next() }
-            val grown = NativeHeap.settledBytes() - before
+            // The native heap read is the whole process's, so another thread's
+            // allocation inside a pass counts as growth. A leak grows the heap on
+            // every pass and noise does not repeat: the test fails only when the
+            // smallest of three passes is over the limit.
+            val growths = (1..3).map {
+                val before = NativeHeap.settledBytes()
+                repeat(20_000) { next() }
+                NativeHeap.settledBytes() - before
+            }
             val allowed = if (Platform.isWindows()) 4 * mb else 12 * mb
-            assertTrue("20,000 tiny frames grew the native heap by ${grown / mb} MB, more than ${allowed / mb}", grown <= allowed)
+            val text = growths.joinToString(", ") { "%.1f".format(java.util.Locale.ROOT, it.toDouble() / mb) }
+            println("tiny loop: three passes of 20,000 frames grew the native heap by $text MB (limit ${allowed / mb} MB, judged on the smallest)")
+            assertTrue(
+                "20,000 tiny frames three times grew the native heap by $text MB, every pass more than ${allowed / mb}",
+                growths.min() <= allowed,
+            )
         }
         paint.close()
         tiny.close()
