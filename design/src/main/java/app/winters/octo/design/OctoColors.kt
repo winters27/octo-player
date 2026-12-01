@@ -3,6 +3,7 @@ package app.winters.octo.design
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
+import app.winters.octo.theme.cautionWordsFor
 import app.winters.octo.theme.errorWordsFor
 
 // Mixes two colors channel by channel, the way a stylesheet does.
@@ -88,7 +89,7 @@ object OctoColors {
     // Words that warn (a failed download, a server's no): the signal orange on
     // dark themes, and a deeper orange on light ones, where the signal orange
     // reads under 2:1 and is kept for glyphs.
-    val CautionWords: Color @Composable @ReadOnlyComposable get() = if (LocalOctoSurfaces.current.light) Color(0xFF9A4A00) else SignalOrange
+    val CautionWords: Color @Composable @ReadOnlyComposable get() = Color(cautionWordsFor(LocalOctoSurfaces.current.light))
 
     // A destructive button's fill, under white words at 4.5:1 or more: the
     // soft red on dark themes, and the light themes' error red on light ones.

@@ -1,8 +1,11 @@
 package app.winters.octo.desktop.ui
 
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import app.winters.octo.desktop.SidePanel
 import app.winters.octo.desktop.a11y.A11yScene
+import app.winters.octo.desktop.a11y.name
 import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.desktop.settings.themes
 import app.winters.octo.theme.ThemeChoice
@@ -80,6 +83,11 @@ class DownloadsRemoveShotsTest {
                     return@use
                 }
                 s.shot("downloads/remove-$name-1-list", 1_500)
+                // The first Remove under the pointer: its hover pill clear of the status line above it.
+                val remove = s.nodes().first { it.name() == "Remove" }
+                s.onUi { s.scene.sendPointerEvent(PointerEventType.Move, remove.boundsInRoot.center) }
+                s.shot("downloads/remove-$name-9-hover", 800)
+                s.onUi { s.scene.sendPointerEvent(PointerEventType.Move, Offset(1f, 1f)) }
                 val rows = s.app.downloads!!.rows.value
                 fun asking(key: String, shot: String) {
                     s.onUi { askToRemove(s.app, s.app.downloads!!, rows.first { it.key == key }) }

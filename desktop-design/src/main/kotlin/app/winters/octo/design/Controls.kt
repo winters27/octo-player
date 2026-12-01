@@ -221,8 +221,12 @@ fun TextAction(
     icon: ImageVector? = null,
     checked: Boolean? = null,
     style: TextStyle = OctoType.label,
-    // A softer ink for an action a step quieter than its neighbor.
+    // A softer ink for an action a step quieter than its neighbor. Under the
+    // pointer it takes the page's words, so it still reads on its lifted pill.
     tint: Color? = null,
+    // The inset above and below the words, which the pill under the pointer
+    // fills; a tighter one keeps the pill clear of lines set close above.
+    insetY: Dp = 8.dp,
 ) {
     // With `checked` it is a switch, in white while on.
     val press = if (checked == null) {
@@ -230,14 +234,22 @@ fun TextAction(
     } else {
         Modifier.toggleable(checked, interactionSource = null, indication = FocusRing(CircleShape), enabled = enabled, role = Role.Switch, onValueChange = { onClick() })
     }
-    val ink = tint ?: if (checked == true) OctoColors.TextPrimary else OctoColors.TextSecondary
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val ink = when {
+        tint != null && hovered && enabled -> OctoColors.TextPrimary
+        tint != null -> tint
+        checked == true -> OctoColors.TextPrimary
+        else -> OctoColors.TextSecondary
+    }
     Row(
         modifier
             .alpha(if (enabled) 1f else 0.5f)
+            .hoverable(hover, enabled)
             .hoverLift(CircleShape, clickable = enabled)
             .tabStop(LocalTabStops.current)
             .then(press)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = insetY),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

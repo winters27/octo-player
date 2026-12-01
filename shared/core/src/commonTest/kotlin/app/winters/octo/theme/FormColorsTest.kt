@@ -72,6 +72,24 @@ class FormColorsTest {
         }
     }
 
+    // Red when a warning's words fall under 4.5:1 on any page, card, raised
+    // or sheet surface of any theme, accent, cover or glass setting.
+    @Test
+    fun cautionWordsReadOnEveryPageCardRaisedAndSheet() {
+        for (row in rows) {
+            val words = cautionWordsFor(row.light)
+            val page = row.color("page")
+            val sheet = row.color("sheet")
+            val surfaces = mapOf(
+                "page" to page,
+                "card" to row.color("card"),
+                "raised" to row.color("raised"),
+                "sheet over page" to overArgb(sheet, page),
+            ) + scrims.mapIndexed { i, scrim -> "sheet over scrim $i" to overArgb(sheet, scrim) }
+            for ((name, surface) in surfaces) check("${row.head} caution words on $name", contrastRatio(words, surface), 4.5)
+        }
+    }
+
     // The darkest a glow may leave a light theme's page, or the lightest it
     // may leave a dark one's, as luminance: where text or secondary words
     // would fall to 7:1, or the theme's accent, complement or third to 4.5:1,

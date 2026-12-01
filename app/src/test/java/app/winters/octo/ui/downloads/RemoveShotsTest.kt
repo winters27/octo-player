@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 // an album holding one track and one holding several, in every theme.
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
+@Config(sdk = [35], qualifiers = "w360dp-h2000dp-mdpi")
 class RemoveShotsTest {
     @get:Rule
     val ui = RobolectricComposeRule()

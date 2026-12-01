@@ -311,7 +311,7 @@ private fun DownloadLine(
                     kindLabel(row.kind)?.let { KindMark(it) }
                 }
                 if (row.artist.isNotBlank()) Txt(row.artist, DesktopType.meta, OctoColors.TextSecondary)
-                Txt(row.status, DesktopType.meta, if (row.phase == RowPhase.Failed) OctoColors.CautionWords else OctoColors.TextMuted, maxLines = 2)
+                Txt(keptTogether(row.status), DesktopType.meta, if (row.phase == RowPhase.Failed) OctoColors.CautionWords else OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
             }
             when {
                 hovered && onFind != null && row.finished -> Row {
@@ -346,18 +346,19 @@ internal fun DownloadActionsLine(
     onKeep: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(start = LineCover + Space.L, end = IconSize.Transport + Space.L, bottom = Space.Xs)) {
+    Column(Modifier.fillMaxWidth().padding(start = LineCover + Space.L, end = IconSize.Transport + Space.L, top = Space.Xxs, bottom = Space.S - Space.Xxs)) {
         // The actions' own inset pulled back, so their words start where the
-        // row's do and sit closer under them than the next row does, and
-        // their inset below taken down to a row's edge. Wrapped at large
-        // text, the second line's inset overlaps the first's, so the two
-        // lines sit as close as the row's own.
+        // row's do. Their inset above and below is tight, so the words sit
+        // closer under the row's than the next row does and the pill under
+        // the pointer stays clear of the line above. Wrapped at large text,
+        // the second line's inset overlaps the first's, so the two lines sit
+        // as close as the row's own.
         FlowRow(
-            Modifier.offset(x = -TextActionInset).trimTop(Space.Xs).trimBottom(TextActionInsetY - Space.S),
-            verticalArrangement = Arrangement.spacedBy(-(TextActionInsetY * 2 - Space.Xs)),
+            Modifier.offset(x = -TextActionInset),
+            verticalArrangement = Arrangement.spacedBy(-Space.Xs),
         ) {
-            keep?.let { TextAction(it, onKeep, enabled = keeping?.sending != true, style = ActionWords) }
-            remove?.let { TextAction(it, onRemove, style = ActionWords, tint = OctoColors.TextMuted) }
+            keep?.let { TextAction(it, onKeep, enabled = keeping?.sending != true, style = ActionWords, insetY = Space.Xs) }
+            remove?.let { TextAction(it, onRemove, style = ActionWords, tint = OctoColors.TextMuted, insetY = Space.Xs) }
         }
         keeping?.error?.let { KeepRefusal(it, Modifier.padding(bottom = Space.S)) }
         removeError?.let { KeepRefusal(it, Modifier.padding(bottom = Space.S)) }
@@ -393,15 +394,16 @@ internal fun askToRemove(app: AppState, model: DownloadsModel, row: DownloadRow)
         DialogTitle(words.title, "")
         Txt(words.body, DesktopType.body, OctoColors.TextPrimary, Modifier.fillMaxWidth().padding(horizontal = Space.L), maxLines = Int.MAX_VALUE)
         Row(
-            Modifier.fillMaxWidth().padding(start = Space.L, end = Space.L, top = Space.Xl, bottom = Space.L),
+            Modifier.fillMaxWidth().padding(start = Space.L, end = Space.L, top = Space.Xl + Space.Xs, bottom = Space.L),
             horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlazeCapsule(null, REMOVE_CANCEL, close, Modifier.focusRequester(cancel))
+            // An even pair, so the lit answer never reads as the lesser one.
+            GlazeCapsule(null, REMOVE_CANCEL, close, Modifier.focusRequester(cancel).widthIn(min = AnswerWidth))
             AccentButton(REMOVE, {
                 close()
                 model.remove(row)
-            }, size = ButtonSize.Medium, fill = OctoColors.DestructiveFill)
+            }, Modifier.widthIn(min = AnswerWidth), size = ButtonSize.Medium, fill = OctoColors.DestructiveFill)
         }
     }
 }
@@ -416,12 +418,6 @@ private fun KeepRefusal(words: String, modifier: Modifier = Modifier) {
         modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         maxLines = 2,
     )
-}
-
-// Lays out `by` shorter at the bottom, drawing the same.
-private fun Modifier.trimBottom(by: Dp) = layout { measurable, constraints ->
-    val placeable = measurable.measure(constraints)
-    layout(placeable.width, (placeable.height - by.roundToPx()).coerceAtLeast(0)) { placeable.place(0, 0) }
 }
 
 // Lays out `by` shorter at the top, drawing the same that much higher.
@@ -1015,6 +1011,9 @@ private val HeadCover = FrameSize.PlayerCover + Space.Xs
 // How far a TextAction's words sit inside its edge, beside and below.
 private val TextActionInset = 12.dp
 private val TextActionInsetY = 8.dp
+
+// A question's answer at its narrowest.
+private val AnswerWidth = 112.dp
 
 // The action line's words: the row's meta size at a control's weight, so they
 // read as buttons, not as one more line about the download.

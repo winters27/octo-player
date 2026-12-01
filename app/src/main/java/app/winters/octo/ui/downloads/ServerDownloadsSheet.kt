@@ -291,7 +291,7 @@ internal fun DownloadLine(row: DownloadRow, art: String?, keepBelow: Boolean = f
                 kindLabel(row.kind)?.let { KindMark(it) }
             }
             if (row.artist.isNotBlank()) Text(row.artist, style = OctoType.bodySmall, color = OctoColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(row.status, style = OctoType.caption, color = if (row.phase == RowPhase.Failed) OctoColors.CautionWords else OctoColors.TextMuted, maxLines = 2)
+            Text(keptTogether(row.status), style = OctoType.caption, color = if (row.phase == RowPhase.Failed) OctoColors.CautionWords else OctoColors.TextMuted)
         }
         when {
             // Waiting for the person: the accent dot that says something
