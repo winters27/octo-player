@@ -100,8 +100,10 @@ import app.winters.octo.ui.sound.withMode
 import app.winters.octo.ui.sound.withNewFilter
 import app.winters.octo.ui.sound.withPreset
 import app.winters.octo.ui.sound.withoutFilter
-import java.awt.FileDialog
-import java.awt.Frame
+import app.winters.octo.desktop.system.DesktopServices
+import app.winters.octo.desktop.system.FileRequest
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -572,6 +574,7 @@ private fun SpeedRows(playback: PlaybackPrefs, change: ((PlaybackPrefs) -> Playb
 // file, and the whole curve written out as one.
 @Composable
 private fun CorrectionRows(sound: SoundController) {
+    val scope = rememberCoroutineScope()
     val settings by sound.current.collectAsState()
     // Why the last import or export did not work, shown on its row.
     var importProblem by remember { mutableStateOf<String?>(null) }
@@ -591,28 +594,27 @@ private fun CorrectionRows(sound: SoundController) {
         val importTitle = if (correction == null) "Import a correction" else "Import another"
         SettingRow(importTitle, importProblem ?: "From a ParametricEQ.txt file made for your headphones.", id = "import") {
             RowAction("Import", {
-                val file = chooseFile("Choose a ParametricEQ.txt file", save = false) ?: return@RowAction
-                val read = runCatching { ParametricEqFile.correction(file.name, file.readText()) }.getOrNull()
-                importProblem = if (read == null) "That file has no filters Octo can read." else null
-                if (read != null) sound.update { it.copy(eqEnabled = true, correction = read) }
+                scope.launch {
+                    val file = chooseFile("Choose a ParametricEQ.txt file", save = false) ?: return@launch
+                    val read = runCatching { ParametricEqFile.correction(file.name, file.readText()) }.getOrNull()
+                    importProblem = if (read == null) "That file has no filters Octo can read." else null
+                    if (read != null) sound.update { it.copy(eqEnabled = true, correction = read) }
+                }
             })
         }
         ActionRow("Export my curve", exportProblem ?: "Saves the equalizer as a ParametricEQ.txt file.", "Export", {
-            val file = chooseFile("Save the curve", save = true, suggested = "Octo ParametricEQ.txt") ?: return@ActionRow
-            val on = settings.copy(eqEnabled = true)
-            exportProblem = if (runCatching { file.writeText(ParametricEqFile.write(on.effectivePreampDb(), on.activeFilters())) }.isSuccess) null else "The file could not be saved."
+            scope.launch {
+                val file = chooseFile("Save the curve", save = true, suggested = "Octo ParametricEQ.txt") ?: return@launch
+                val on = settings.copy(eqEnabled = true)
+                exportProblem = if (runCatching { file.writeText(ParametricEqFile.write(on.effectivePreampDb(), on.activeFilters())) }.isSuccess) null else "The file could not be saved."
+            }
         })
     }
 }
 
 // The system's own file window, for one file to open or save.
-private fun chooseFile(title: String, save: Boolean, suggested: String? = null): File? {
-    val dialog = FileDialog(null as Frame?, title, if (save) FileDialog.SAVE else FileDialog.LOAD)
-    suggested?.let { dialog.file = it }
-    dialog.isVisible = true
-    val name = dialog.file ?: return null
-    return File(dialog.directory, name)
-}
+private suspend fun chooseFile(title: String, save: Boolean, suggested: String? = null): File? =
+    DesktopServices.files.choose(FileRequest(title, save = save, suggested = suggested))
 
 // The shape of Crossfade's fade, picked from a menu that draws each one.
 @Composable

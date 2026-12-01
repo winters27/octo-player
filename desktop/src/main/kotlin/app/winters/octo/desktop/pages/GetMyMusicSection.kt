@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,7 +93,7 @@ internal fun GetMyMusicSection(model: ImportModel, services: ImportServices) {
     val scope = rememberCoroutineScope()
     val popups = LocalPopups.current
     val step = model.step
-    val pickFile = { chooseImportFile()?.let { sendImportFile(scope, model, it) } ?: Unit }
+    val pickFile: () -> Unit = { scope.launch { chooseImportFile()?.let { sendImportFile(scope, model, it) } } }
     val paste = { askToPaste(popups, model) }
     val grid = @Composable {
         Txt(GET_MY_MUSIC_LINE, DesktopType.meta, OctoColors.TextMuted, Modifier.padding(horizontal = RowInset), maxLines = 3)
