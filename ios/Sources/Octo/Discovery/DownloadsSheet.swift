@@ -72,8 +72,10 @@ struct ServerDownloadsSheet: View {
 
 private struct DownloadListPage: View {
     @Environment(ServerDownloads.self) private var model
-    /// The row whose Remove is being asked about.
+    /// The row whose Remove button is being asked about.
     @State private var removing: DownloadRow?
+    /// The row whose swipe Remove is being asked about.
+    @State private var swiped: DownloadRow?
 
     var body: some View {
         let rows = model.watch.rows
@@ -125,7 +127,9 @@ private struct DownloadListPage: View {
                         if keep != nil || remove != nil, let key = row.logKey {
                             DownloadActionsLine(keep: keep, keeping: model.watch.keeping[key], remove: remove,
                                                 removeError: model.watch.removeErrors[row.key], onKeep: { model.keepAnyway(key) },
-                                                onRemove: { removing = row })
+                                                onRemove: { removing = row },
+                                                asking: Binding(get: { removing?.id == row.id }, set: { if !$0 { removing = nil } }),
+                                                question: removeWords(row), onConfirm: { model.remove(row) })
                         }
                     }
                     .listRowInsets(EdgeInsets())
@@ -133,14 +137,13 @@ private struct DownloadListPage: View {
                     .listRowSeparator(.hidden)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if remove != nil {
-                            Button { removing = row } label: { Label(removeText, systemImage: "trash") }
+                            Button { swiped = row } label: { Label(removeText, systemImage: "trash") }
                                 .tint(.red)
                         }
                     }
-                    // Asked from its own row, so the question sits beside the row it is about and
-                    // never over it.
+                    // A swipe's question is asked from its own row.
                     .confirmationDialog(removeWords(row).title,
-                                        isPresented: Binding(get: { removing?.id == row.id }, set: { if !$0 { removing = nil } }),
+                                        isPresented: Binding(get: { swiped?.id == row.id }, set: { if !$0 { swiped = nil } }),
                                         titleVisibility: .visible) {
                         Button(removeText, role: .destructive) { model.remove(row) }
                     } message: {
@@ -254,6 +257,11 @@ private struct DownloadActionsLine: View {
     let removeError: String?
     let onKeep: () -> Void
     let onRemove: () -> Void
+    /// Whether Remove's question is showing, what it asks, and what a yes does. It is asked from
+    /// this line, so iOS can set it by the button rather than over the row.
+    @Binding var asking: Bool
+    let question: RemoveWords
+    let onConfirm: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -282,6 +290,11 @@ private struct DownloadActionsLine: View {
         .padding(.trailing, lineGap + lineMark + lineEdge)
         .padding(.bottom, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .confirmationDialog(question.title, isPresented: $asking, titleVisibility: .visible) {
+            Button(removeText, role: .destructive, action: onConfirm)
+        } message: {
+            Text(question.body)
+        }
     }
 
     @ViewBuilder private var buttons: some View {
@@ -443,9 +456,11 @@ private struct DownloadLogPage: View {
                         }
                     }
                     .padding(.horizontal, 20)
-                    .padding(.top, 14)
+                    .padding(.top, 16)
                     .padding(.bottom, 16)
                 }
+                // Lines going under the hairline above fade out rather than being cut.
+                .fadedEnds(top: 16, bottom: 16)
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 4
                 } action: { _, end in
@@ -589,6 +604,7 @@ private struct LogLine: View {
     let line: AcquisitionEvent
     let last: Bool
     let live: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let mark = markOf(line.logKind)
@@ -609,19 +625,27 @@ private struct LogLine: View {
             }
             .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .top, spacing: 0) {
-                    Text(line.text)
-                        .font(.system(size: 14, weight: live ? .semibold : .regular))
-                        .foregroundStyle(mark == .failed ? AnyShapeStyle(OctoColor.cautionWords) : AnyShapeStyle(OctoColor.textPrimary))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 2)
-                    Text(logTime(line.at))
-                        .font(.octoCaption.monospacedDigit())
-                        .foregroundStyle(OctoColor.textMuted)
+                let words = Text(line.text)
+                    .font(live ? .octoBodySmall.weight(.semibold) : .octoBodySmall)
+                    .foregroundStyle(mark == .failed ? AnyShapeStyle(OctoColor.cautionWords) : AnyShapeStyle(OctoColor.textPrimary))
+                let time = Text(logTime(line.at))
+                    .font(.octoCaption.monospacedDigit())
+                    .foregroundStyle(OctoColor.textMuted)
+                if textSize.isAccessibilitySize {
+                    // The time under the words at the largest sizes, never beside them.
+                    words.padding(.top, 2)
+                    time
+                } else {
+                    HStack(alignment: .top, spacing: 0) {
+                        words
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 2)
                         // Always whole: the line's words give way, never the time.
-                        .fixedSize()
-                        .padding(.leading, 8)
-                        .padding(.top, 3)
+                        time
+                            .fixedSize()
+                            .padding(.leading, 8)
+                            .padding(.top, 3)
+                    }
                 }
                 if let detail = line.detail {
                     Text(detail).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
