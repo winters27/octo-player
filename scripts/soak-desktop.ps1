@@ -890,7 +890,9 @@ function Get-CompareVerdict($Before, $After) {
     }
     if ($After.Native.Ok -and $Before.Native.Ok) {
         $rise = $After.Native.Rise
-        $nativeOk = ($rise -le 16) -and ($rise -le $Before.Native.Rise / 2)
+        # Half of before applies only when before is itself over the limit: a
+        # flat pair (before +5, after +8) or a before at or under 0 is fine.
+        $nativeOk = ($rise -le 16) -and (($Before.Native.Rise -le 16) -or ($rise -le $Before.Native.Rise / 2))
         $lines += "NATIVE before=$(Format-Signed $Before.Native.Rise) after=$(Format-Signed $rise) MB $(if ($nativeOk) { 'PASS' } else { 'FAIL' })"
     } elseif ($After.Native.Ok -and $Before.Native.Count -eq 0) {
         $rise = $After.Native.Rise
@@ -1004,6 +1006,14 @@ function Start-DisplaySleepRun($Seams) {
 # else's.
 $script:OwnSends = New-Object System.Collections.ArrayList
 function Add-OwnSend { [void]$script:OwnSends.Add((Get-Date)) }
+
+# Sends the keys that restart the graphics driver and notes the send as the
+# harness's own, so the input they make is never logged as outside input.
+function Send-ResetKeys($Seams) {
+    $sent = & $Seams.SendResetKeys
+    Add-OwnSend
+    $sent
+}
 
 # The inputs that are outside ones: not within `$Window` seconds of a send
 # of the harness's own, and at most one in each second, since a person's
@@ -1402,7 +1412,7 @@ function Invoke-DisplayStep([string]$Name, [bool]$Away) {
             }
         }
         "reset" {
-            $sent = & $DisplaySeams.SendResetKeys
+            $sent = Send-ResetKeys $DisplaySeams
             Add-Content -Path $displayLog -Value "$stamp reset keys sent=$sent"
             # The restart stalls the screens for a moment a few seconds in;
             # within 10 s the app must be alive and its window answering.

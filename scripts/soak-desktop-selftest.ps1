@@ -204,16 +204,20 @@ if (Test-Group "seen") {
     $logged = @(Get-Content $sleepLog)
     Check "the display log has the wake, then the sleep off" ($logged.Count -eq 2 -and $logged[0] -match '^\S+ wake sent=True$' -and $logged[1] -match '^\S+ sleep off sent=True$')
     # The run wakes the monitors once before the app starts and never asks
-    # them to stay on: a seam that would is not called.
+    # them to stay on: its order is checked with fakes, and the harness's own
+    # source (the Display type, the run's start and every other line) is
+    # checked for the call that would hold a display request.
     $order.Clear()
-    $holding = @{
+    $starting = @{
         MonitorPower = $fakeSeams.MonitorPower
         SettleDisplay = $fakeSeams.SettleDisplay
-        KeepAwake = { param([bool]$On) [void]$order.Add("keep $On") }
         WatchInput = { param([bool]$On) }
     }
-    Start-DisplaySleepRun $holding
-    Check "a display sleep run wakes the monitors and holds no display request" (($order -join '|') -eq "power True|settle")
+    Start-DisplaySleepRun $starting
+    Check "a display sleep run wakes the monitors and then settles" (($order -join '|') -eq "power True|settle")
+    $harness = Get-Content -Raw (Join-Path $PSScriptRoot "soak-desktop.ps1")
+    $runStart = (Get-Command Start-DisplaySleepRun).ScriptBlock.ToString()
+    Check "the harness holds no display request: no SetThreadExecutionState in its source or the run's start" ($harness -notmatch 'SetThreadExecutionState|ES_DISPLAY_REQUIRED' -and $runStart -notmatch 'KeepAwake|ExecutionState')
     # Outside input: a sleep on the app saw before its step is seen, and
     # counted early, only when input the harness did not send stands just
     # before it.
@@ -234,6 +238,16 @@ if (Test-Group "seen") {
     $ticks = { param([double]$s) "$($t0.AddSeconds($s).Ticks)|10,20" }
     $kept = @(Select-OutsideInput @((& $ticks 99.2), (& $ticks 101.4), (& $ticks 103), (& $ticks 103.6), (& $ticks 110)) $sends ([ref]$last))
     Check "input near the harness's own sends is not outside input, and a burst counts once a second" ($kept.Count -eq 2 -and $kept[0].At -eq $t0.AddSeconds(103) -and $kept[1].At -eq $t0.AddSeconds(110))
+    # The reset keys are input the harness sends: the input they make is not outside input.
+    $script:OwnSends.Clear()
+    $resetSeams = @{ SendResetKeys = { 8 } }
+    $resetSent = Send-ResetKeys $resetSeams
+    $resetInput = "$((Get-Date).Ticks)|10,20"
+    $lastReset = $null
+    $seenOutside = @(Select-OutsideInput @($resetInput) $script:OwnSends ([ref]$lastReset))
+    Check "the reset keys are sent through the seam and noted as the harness's own ($resetSent sent)" ($resetSent -eq 8 -and $script:OwnSends.Count -eq 1)
+    Check "input the reset keys make does not log as outside input" ($seenOutside.Count -eq 0)
+    $script:OwnSends.Clear()
     $order.Clear()
     Invoke-SleepStep $true $fakeSeams $sleepLog
     Check "a sleep on only wakes the display" (($order -join '|') -eq "power True" -and @(Get-Content $sleepLog)[2] -match '^\S+ sleep on sent=True$')
@@ -344,6 +358,17 @@ if (Test-Group "native") {
     Check "a before with no values and an after rise of +20 fails" ((& $line $failing "NATIVE") -match 'before=\? after=\+20 MB FAIL' -and -not $failing.Ok)
     $half = Get-CompareVerdict (& $run (Test-NativeRise (& $rows { param($m) 80 + [math]::Min(20, [math]::Max(0, $m - 15)) } { param($m) 172 })) $flatCommitted) (& $run (Test-NativeRise (& $rows { param($m) 80 + [math]::Min(12, [math]::Max(0, $m - 15)) } { param($m) 172 })) $flatCommitted)
     Check "an after rise of +12 against a before of +20 fails, over half" ((& $line $half "NATIVE") -match 'FAIL$')
+    # Half of before applies only when before is itself over 16: two flat runs pass.
+    $flatPair = { param($beforeRise, $afterRise)
+        $rise = { param($by) Test-NativeRise (& $rows { param($m) if ($m -lt 25) { 80 } else { 80 + $by } }.GetNewClosure() { param($m) 172 }) }
+        & $line (Get-CompareVerdict (& $run (& $rise $beforeRise) $flatCommitted) (& $run (& $rise $afterRise) $flatCommitted)) "NATIVE"
+    }
+    $pair85 = & $flatPair 5 8
+    Check "an after rise of +8 against a before of +5 passes ($pair85)" ($pair85 -match '^NATIVE before=\+5 after=\+8 MB PASS$')
+    $pairNeg = & $flatPair -2 3
+    Check "an after rise of +3 against a before of -2 passes ($pairNeg)" ($pairNeg -match '^NATIVE before=-2 after=\+3 MB PASS$')
+    $pairOver = & $flatPair 5 20
+    Check "an after rise of +20 against a before of +5 still fails, over 16" ($pairOver -match 'FAIL$')
     $short = Test-NativeRise (& $rows { param($m) 80 } { param($m) 172 } 11)
     Check "fewer than 10 values from minute 15 is too few and fails NATIVE" (-not $short.Ok -and $short.Text -match '^too few' -and (& $line (Get-CompareVerdict (& $run $before $flatCommitted) (& $run $short $flatCommitted)) "NATIVE") -match '^NATIVE FAIL')
     $shortCommitted = Test-CommittedRise (& $rows { param($m) 80 } { param($m) 172 } 24)
