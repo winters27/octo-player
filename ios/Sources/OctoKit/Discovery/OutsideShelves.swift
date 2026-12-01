@@ -14,10 +14,11 @@ public func outsideShelfTitle(_ group: ReleaseGroup) -> String { "\(group.title)
 /// An artist's outside shelves and the server (`user@address`) they came from.
 public typealias OutsideShelves = (server: String, shelves: [(group: ReleaseGroup, items: [OnlineAlbum])])
 
-/// The outside shelves an artist page shows after an answer: a real answer replaces them; a missing one (the server
-/// could not be reached) keeps what was shown, but only from the server signed in now.
+/// The outside shelves an artist page shows after an answer: a real answer from the server signed in now replaces
+/// them; a missing one (the server could not be reached), or one from a server left while it was asked, keeps what
+/// was shown, but only from the server signed in now.
 public func outsideShown(current: OutsideShelves?, answer: OutsideShelves?, server: String?) -> OutsideShelves? {
-    if let answer { return answer }
+    if let answer, answer.server == server { return answer }
     guard let current, current.server == server else { return nil }
     return current
 }

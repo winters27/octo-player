@@ -43,5 +43,7 @@ import Testing
         #expect(outsideShown(current: shown, answer: nil, server: "s1")?.shelves.count == 1)
         #expect(outsideShown(current: shown, answer: nil, server: "s2") == nil, "another server's albums never stand in")
         #expect(outsideShown(current: shown, answer: nil, server: nil) == nil, "signed out")
+        #expect(outsideShown(current: nil, answer: ("s1", shelf), server: "s2") == nil, "an answer from the server left behind")
+        #expect(outsideShown(current: shown, answer: ("s1", shelf), server: nil) == nil, "an answer that lands after signing out")
     }
 }
