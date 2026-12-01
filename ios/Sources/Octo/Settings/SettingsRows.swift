@@ -334,7 +334,7 @@ struct TitleValueLayout: Layout {
                                       proposal: ProposedViewSize(width: widths[index], height: nil))
             }
             let line = line(widths, subviews, rest)
-            var x = bounds.maxX - lineWidth(widths, rest)
+            var x = bounds.minX + stackedLine(bounds.width, subviews).lineStart
             for (position, index) in rest.enumerated() {
                 subviews[index].place(at: CGPoint(x: x, y: bounds.minY + titleHeight + stackGap + line.tops[position]), anchor: .topLeading,
                                       proposal: ProposedViewSize(width: widths[index], height: nil))
@@ -378,18 +378,17 @@ struct TitleValueLayout: Layout {
         indices.map { widths[$0] }.reduce(0, +) + spacing * CGFloat(max(indices.count - 1, 0))
     }
 
-    /// Stacked: a title takes the whole width; the value takes what its words need, up to what the
-    /// controls beside it leave.
+    /// Stacked: each part's width and where the line under the title starts (`rowStackedLine`).
+    private func stackedLine(_ total: CGFloat, _ subviews: Subviews) -> (widths: [CGFloat], lineStart: CGFloat) {
+        let ideal = subviews.map { Double($0.sizeThatFits(.unspecified).width) }
+        let shares = subviews.map { $0[RowShare.self].map(Double.init) }
+        let line = rowStackedLine(total: Double(total), ideal: ideal, shares: shares, spacing: Double(spacing))
+        return (line.widths.map { CGFloat($0) }, CGFloat(line.lineStart))
+    }
+
     private func stackedWidths(_ total: CGFloat?, _ subviews: Subviews) -> [CGFloat] {
-        let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
-        guard let total else { return ideal }
-        let rest = split(subviews).rest
-        let fixed = rest.filter { subviews[$0][RowShare.self] == nil }.reduce(CGFloat(0)) { $0 + ideal[$1] }
-        let room = max(0, total - fixed - spacing * CGFloat(max(rest.count - 1, 0)))
-        return subviews.indices.map { index in
-            guard let share = subviews[index][RowShare.self] else { return ideal[index] }
-            return share >= 1 ? total : min(ideal[index], room)
-        }
+        guard let total else { return subviews.map { $0.sizeThatFits(.unspecified).width } }
+        return stackedLine(total, subviews).widths
     }
 
     /// The cap height of a part's words: a title's or a value's font, none for a part with no share
@@ -454,7 +453,7 @@ struct TitleValueLayout: Layout {
     }
 
     /// UIKit's twin of `.octoBodySmall`, the font a value is drawn in.
-    private static var readingFont: UIFont {
+    static var readingFont: UIFont {
         UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 14, weight: .regular))
     }
 
@@ -678,10 +677,19 @@ struct ActionRow: View {
                         .layoutValue(key: RowShare.self, value: 1)
                     if let trailing {
                         // The word keeps its room while the row is busy, so the title and helper never
-                        // rewrap; it and the spinner swap at once, never one through the other.
+                        // rewrap; it and the spinner swap at once, never one through the other. The
+                        // spinner's middle sits on the word's first line's cap middle, the title's line.
                         Reading(value: trailing, enabled: enabled)
                             .opacity(busy ? 0 : 1)
-                            .overlay(alignment: .trailing) { if busy { spinner } }
+                            .accessibilityHidden(busy)
+                            .overlay(alignment: Alignment(horizontal: .trailing, vertical: .firstTextBaseline)) {
+                                if busy {
+                                    spinner.alignmentGuide(.firstTextBaseline) { size in
+                                        CGFloat(rowControlGuide(height: Double(size.height),
+                                                                capHeight: Double(TitleValueLayout.readingFont.capHeight)))
+                                    }
+                                }
+                            }
                             .animation(nil, value: busy)
                             .layoutValue(key: RowShare.self, value: 0.8)
                     } else if busy {

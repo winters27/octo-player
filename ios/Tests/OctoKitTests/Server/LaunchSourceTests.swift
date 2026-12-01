@@ -288,7 +288,7 @@ import Testing
         let launch = try Self.code(at: "Octo/App/Launch.swift", in: Self.sources())
         let shell = SourceText.squashed(try #require(Self.block("struct LaunchShell: View", in: launch)))
         #expect(shell.contains("ViewThatFits(in: .vertical) { VStack(spacing: lineGap) { words(line) detailsButton }"))
-        #expect(shell.contains(".fadedEnds(top: pictureGap, bottom: endFade) .safeAreaInset(edge: .bottom, spacing: 0) { detailsButton .padding(.horizontal, 16) .padding(.bottom, bottom + 12) }"))
+        #expect(shell.contains(".fadedEnds(top: pictureGap, bottom: endFade) .safeAreaInset(edge: .bottom, spacing: 0) { detailsButton .padding(.horizontal, 16) .padding(.bottom, CGFloat(launchButtonBottom(safeBottom: Double(bottom)))) }"))
         #expect(SourceText.count("detailsButton", in: shell) == 3)
         // The bottom inset comes from a reader that keeps the safe area; one that ignores it reads 0.
         #expect(shell.contains("var body: some View { GeometryReader { safe in GeometryReader { proxy in ZStack(alignment: .top) {"))
@@ -320,7 +320,7 @@ import Testing
         #expect(page.contains("private static let picture = displayP3(UIImage(named: \"LaunchOctopus\") ?? UIImage())"))
         #expect(page.contains("private static let color = UIColor(named: \"LaunchBackground\")"))
         #expect(page.contains(".overlay { Image(uiImage: Self.picture) }"))
-        #expect(page.contains("CGFloat { (height + picture.size.height) / 2 }"))
+        #expect(SourceText.squashed(page).contains("CGFloat(launchPictureEnd(screen: Double(height), picture: Double(picture.size.height)))"))
         let theme = try Self.code(at: "Octo/Design/ThemeState.swift", in: sources)
         let take = try #require(Self.block("func takeLaunchCover()", in: theme))
         #expect(Self.inside(take) == ["guard !launchCovered else { return false }", "launchCovered = true", "return true"])

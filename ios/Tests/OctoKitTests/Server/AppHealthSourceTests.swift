@@ -273,11 +273,16 @@ import Testing
         #expect(SourceText.count(".preferredColorScheme(", in: sheet) == 1)
     }
 
-    /// Red when a busy row gives up its word's room, so its title and helper wrap anew and back.
+    /// Red when a busy row gives up its word's room, so its title and helper wrap anew and back, its
+    /// spinner leaves the title's line (centered on a two-line word), or VoiceOver still reads the
+    /// hidden word. Where the spinner lands is `RowPartsTests.aSpinnerOnItsWordsBaselineSitsOnTheTitlesLine`.
     @Test func aBusyRowKeepsItsWordsPlace() throws {
         let rows = SourceText.squashed(try Self.code("Octo/Settings/SettingsRows.swift"))
         #expect(rows.contains(
-            "if let trailing { Reading(value: trailing, enabled: enabled) .opacity(busy ? 0 : 1) .overlay(alignment: .trailing) { if busy { spinner } } .animation(nil, value: busy) .layoutValue(key: RowShare.self, value: 0.8) } else if busy { spinner }"))
+            "if let trailing { Reading(value: trailing, enabled: enabled) .opacity(busy ? 0 : 1) .accessibilityHidden(busy) .overlay(alignment: Alignment(horizontal: .trailing, vertical: .firstTextBaseline)) { if busy { spinner.alignmentGuide(.firstTextBaseline) { size in CGFloat(rowControlGuide(height: Double(size.height), capHeight: Double(TitleValueLayout.readingFont.capHeight))) } } } .animation(nil, value: busy) .layoutValue(key: RowShare.self, value: 0.8) } else if busy { spinner }"))
+        // The stacked line's widths and start come from the tested rule.
+        #expect(rows.contains("let line = rowStackedLine(total: Double(total), ideal: ideal, shares: shares, spacing: Double(spacing))"))
+        #expect(rows.contains("var x = bounds.minX + stackedLine(bounds.width, subviews).lineStart"))
     }
 
     /// Red when the started-over words go back to a line of two, which cut the part that says the

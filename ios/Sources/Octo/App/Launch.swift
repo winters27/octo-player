@@ -361,7 +361,9 @@ struct LaunchPage: View {
     }
 
     /// Where the picture ends on a screen `height` points tall.
-    static func pictureEnd(on height: CGFloat) -> CGFloat { (height + picture.size.height) / 2 }
+    static func pictureEnd(on height: CGFloat) -> CGFloat {
+        CGFloat(launchPictureEnd(screen: Double(height), picture: Double(picture.size.height)))
+    }
 
     /// The picture with its pixels read as Display P3, as the system's launch screen reads them, so
     /// the app's picture and the launch screen's are the same shades.
@@ -435,7 +437,7 @@ struct LaunchShell: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 detailsButton
                     .padding(.horizontal, 16)
-                    .padding(.bottom, bottom + 12)
+                    .padding(.bottom, CGFloat(launchButtonBottom(safeBottom: Double(bottom))))
             }
         }
     }
