@@ -377,7 +377,7 @@ internal fun ConfirmDeleteFolder(name: String, parentName: String?, onCancel: ()
         // The answers as every question's: side by side while they fit,
         // stacked at large text, so neither is cut.
         AnswerRow(
-            main = { AccentButton(PlaylistFolderWords.DELETE_FOLDER, onClick = onDelete, fill = OctoColors.Destructive) },
+            main = { AccentButton(PlaylistFolderWords.DELETE_FOLDER, onClick = onDelete, fill = OctoColors.DestructiveFill) },
             other = { GlazeButton(PlaylistFolderWords.CANCEL, onClick = onCancel) },
             modifier = Modifier.padding(top = 18.dp),
         )

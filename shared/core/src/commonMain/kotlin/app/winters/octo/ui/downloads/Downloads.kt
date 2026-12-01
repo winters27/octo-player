@@ -251,6 +251,13 @@ const val REMOVE_TRACKS_TITLE = "Remove the tracks still waiting?"
 // What a row's Remove says when the server could not be asked.
 const val REMOVE_UNREACHABLE = "Could not reach the server"
 
+// Words with their last two joined by a no-break space, so a wrap never
+// leaves the last word alone on its line.
+fun keptTogether(words: String): String {
+    val at = words.lastIndexOf(' ')
+    return if (at <= 0) words else words.substring(0, at) + ' ' + words.substring(at + 1)
+}
+
 // The question before a download is removed: its title and what it does.
 data class RemoveWords(val title: String, val body: String)
 

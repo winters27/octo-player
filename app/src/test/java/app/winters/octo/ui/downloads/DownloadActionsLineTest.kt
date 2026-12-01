@@ -66,7 +66,8 @@ class DownloadActionsLineTest {
         draw(keep = null, remove = REMOVE, removeError = "Sign in with a username to remove a download")
         ui.compose.onNodeWithText(REMOVE).assertExists().assertIsEnabled()
         ui.compose.onNodeWithText(KEEP_ANYWAY).assertDoesNotExist()
-        ui.compose.onNodeWithText("Sign in with a username to remove a download").assertExists()
+        // Its last two words kept together, so the last never wraps alone.
+        ui.compose.onNodeWithText("Sign in with a username to remove a download").assertExists()
     }
 
     @Test

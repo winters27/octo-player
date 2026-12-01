@@ -519,6 +519,14 @@ class DownloadsTest {
         assertFalse(removeGone(SubsonicException.Server(50, "No")))
     }
 
+    // A refusal never wraps its last word onto a line of its own.
+    @Test
+    fun aRefusalsLastTwoWordsStayOnOneLine() {
+        assertEquals("Sign in with a username to remove a download", keptTogether("Sign in with a username to remove a download"))
+        assertEquals("Nothing here", keptTogether("Nothing here"))
+        assertEquals("Gone", keptTogether("Gone"))
+    }
+
     @Test
     fun removeHidesTheRowAtOnce_SendsTheKey_AndAsksForTheListAgain() = runTest {
         val source = FakeDownloads().apply { list = listOf(removable("s:a"), download("s:b", "downloading")) }

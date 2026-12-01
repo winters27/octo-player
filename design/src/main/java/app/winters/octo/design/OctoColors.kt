@@ -85,6 +85,15 @@ object OctoColors {
     // dark, each reading at 4.5:1 on every surface of its themes.
     val ErrorWords: Color @Composable @ReadOnlyComposable get() = Color(errorWordsFor(LocalOctoSurfaces.current.light))
 
+    // Words that warn (a failed download, a server's no): the signal orange on
+    // dark themes, and a deeper orange on light ones, where the signal orange
+    // reads under 2:1 and is kept for glyphs.
+    val CautionWords: Color @Composable @ReadOnlyComposable get() = if (LocalOctoSurfaces.current.light) Color(0xFF9A4A00) else SignalOrange
+
+    // A destructive button's fill, under white words at 4.5:1 or more: the
+    // soft red on dark themes, and the light themes' error red on light ones.
+    val DestructiveFill: Color @Composable @ReadOnlyComposable get() = if (LocalOctoSurfaces.current.light) Color(errorWordsFor(true)) else Destructive
+
     // The accent's family, each derived from the accent by the theme:
 
     // A standard button's resting fill.

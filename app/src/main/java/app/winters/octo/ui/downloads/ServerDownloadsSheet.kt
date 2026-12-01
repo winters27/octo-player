@@ -163,7 +163,7 @@ private fun RemoveSheet(model: ServerDownloads, asked: DownloadRow?, onDone: () 
 internal fun RemoveQuestion(words: RemoveWords, onCancel: () -> Unit, onRemove: () -> Unit) {
     Column(
         Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { paneTitle = words.title },
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(words.title, style = OctoType.headline, color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
@@ -171,7 +171,7 @@ internal fun RemoveQuestion(words: RemoveWords, onCancel: () -> Unit, onRemove: 
         }
         AnswerButtons(
             first = { GlazeButton(REMOVE_CANCEL, onClick = onCancel, size = ButtonSize.Medium, modifier = it) },
-            second = { AccentButton(REMOVE, onClick = onRemove, size = ButtonSize.Medium, fill = OctoColors.Destructive, modifier = it) },
+            second = { AccentButton(REMOVE, onClick = onRemove, size = ButtonSize.Medium, fill = OctoColors.DestructiveFill, modifier = it) },
         )
     }
 }
@@ -291,7 +291,7 @@ internal fun DownloadLine(row: DownloadRow, art: String?, keepBelow: Boolean = f
                 kindLabel(row.kind)?.let { KindMark(it) }
             }
             if (row.artist.isNotBlank()) Text(row.artist, style = OctoType.bodySmall, color = OctoColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(row.status, style = OctoType.caption, color = if (row.phase == RowPhase.Failed) OctoColors.SignalOrange else OctoColors.TextMuted, maxLines = 2)
+            Text(row.status, style = OctoType.caption, color = if (row.phase == RowPhase.Failed) OctoColors.CautionWords else OctoColors.TextMuted, maxLines = 2)
         }
         when {
             // Waiting for the person: the accent dot that says something
@@ -325,21 +325,25 @@ internal fun DownloadActionsLine(
     Column(Modifier.fillMaxWidth().padding(start = LineText, end = LineTextEnd, bottom = 2.dp)) {
         // The buttons' own inset pulled back, so their words start where the row's do.
         FlowRow(Modifier.offset(x = -QuietInset)) {
-            keep?.let { QuietButton(it, enabled = keeping?.sending != true, style = OctoType.bodySmall, onClick = onKeep) }
-            remove?.let { QuietButton(it, enabled = true, style = OctoType.bodySmall, color = OctoColors.TextMuted, onClick = onRemove) }
+            keep?.let { QuietButton(it, enabled = keeping?.sending != true, style = ActionWords, onClick = onKeep) }
+            remove?.let { QuietButton(it, enabled = true, style = ActionWords, color = OctoColors.TextMuted, onClick = onRemove) }
         }
         keeping?.error?.let { KeepRefusal(it, Modifier.padding(bottom = 6.dp)) }
         removeError?.let { KeepRefusal(it, Modifier.padding(bottom = 6.dp)) }
     }
 }
 
+// The action line's words: the row's artist size at a control's weight, so
+// they read as buttons, not as one more line about the download.
+private val ActionWords = OctoType.bodySmall.copy(fontWeight = OctoType.label.fontWeight)
+
 // The server's words when it would not keep a download anyway.
 @Composable
 private fun KeepRefusal(words: String, modifier: Modifier = Modifier) {
     Text(
-        words,
+        keptTogether(words),
         style = OctoType.caption,
-        color = OctoColors.SignalOrange,
+        color = OctoColors.CautionWords,
         maxLines = 2,
         modifier = modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
     )
@@ -404,7 +408,7 @@ private fun ColumnScope.DownloadLog(model: ServerDownloads, key: String, onRemov
     if (keep != null) keepState?.error?.let { KeepRefusal(it, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)) }
     // The song and where it is stay put; only the steps scroll.
     if (row != null) LogHead(row, events, model.artwork(row.coverArt))
-    problem?.let { Text(it, style = OctoType.caption, color = OctoColors.SignalOrange, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
+    problem?.let { Text(it, style = OctoType.caption, color = OctoColors.CautionWords, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
     Rule(Modifier.padding(top = 14.dp))
     Box(Modifier.weight(1f, fill = false)) {
         LazyColumn(state = list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp)) {
@@ -440,7 +444,7 @@ private fun LogHead(row: DownloadRow, events: List<AcquisitionEvent>, art: Strin
         }
         Steps(row, stepOf(row, events))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(row.status, style = OctoType.bodySmall, color = if (row.phase == RowPhase.Failed) OctoColors.SignalOrange else OctoColors.TextPrimary)
+            Text(row.status, style = OctoType.bodySmall, color = if (row.phase == RowPhase.Failed) OctoColors.CautionWords else OctoColors.TextPrimary)
             val facts = listOfNotNull(row.quality, row.source, kindLabel(row.kind))
             if (facts.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { facts.forEach { Tag(it) } }
         }
@@ -537,7 +541,7 @@ private fun LogLine(line: AcquisitionEvent, last: Boolean, live: Boolean) {
                     line.text,
                     style = OctoType.bodySmall,
                     fontWeight = if (live) FontWeight.SemiBold else null,
-                    color = if (mark == LogMark.Failed) OctoColors.SignalOrange else OctoColors.TextPrimary,
+                    color = if (mark == LogMark.Failed) OctoColors.CautionWords else OctoColors.TextPrimary,
                     modifier = Modifier.weight(1f).padding(top = 2.dp),
                 )
                 Text(logTime(line.at), style = OctoType.caption, color = OctoColors.TextMuted, modifier = Modifier.padding(start = 8.dp, top = 3.dp))
@@ -627,7 +631,7 @@ private fun ColumnScope.FindSongs(model: ServerDownloads, view: SheetView.Find) 
         item(key = "head") { FindHead(view, found, asksFirst, model::artwork) }
         found?.source?.let { sources -> item(key = "sources") { Sources(sources) } }
         listOfNotNull(problem, found?.error, picked?.takeIf { !it.queued }?.detail).forEachIndexed { index, words ->
-            item(key = "problem$index") { Text(words, style = OctoType.caption, color = OctoColors.SignalOrange, modifier = Modifier.padding(vertical = 6.dp)) }
+            item(key = "problem$index") { Text(words, style = OctoType.caption, color = OctoColors.CautionWords, modifier = Modifier.padding(vertical = 6.dp)) }
         }
         // The usual question for a better copy: asked here on an older
         // server, or as the server answered on one that asks first.
@@ -735,7 +739,7 @@ private fun Sources(sources: List<FindSourceState>) {
                     else -> Mark(OctoIcons.Check, OctoColors.TextSecondary, 12.dp)
                 }
                 Text(name, style = OctoType.caption, color = if (source.state == FIND_OFF) OctoColors.TextMuted else OctoColors.TextPrimary, maxLines = 1)
-                word?.let { Text(it, style = OctoType.caption, color = if (source.state == FIND_FAILED) OctoColors.SignalOrange else OctoColors.TextMuted) }
+                word?.let { Text(it, style = OctoType.caption, color = if (source.state == FIND_FAILED) OctoColors.CautionWords else OctoColors.TextMuted) }
             }
         }
     }

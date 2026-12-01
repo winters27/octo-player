@@ -90,7 +90,8 @@ class DownloadsRemoveTest {
         draw { DownloadActionsLine(null, null, "Remove", "Sign in with a username to remove a download", { kept++ }, { removed++ }) }
         assertTrue(has("Remove"))
         assertFalse(has("Keep anyway"))
-        assertTrue(has("Sign in with a username to remove a download"))
+        // Its last two words kept together, so the last never wraps alone.
+        assertTrue(has("Sign in with a username to remove a download"))
     }
 
     @Test
@@ -98,7 +99,7 @@ class DownloadsRemoveTest {
         draw { LogActionsLine("Keep these anyway", Keeping(error = "Only someone who hearted this can keep it"), "Remove", { kept++ }, { removed++ }) }
         assertTrue(has("Keep these anyway"))
         assertTrue(has("Remove"))
-        assertTrue(has("Only someone who hearted this can keep it"))
+        assertTrue(has("Only someone who hearted this can keep it"))
         click("Remove")
         assertEquals(1, removed)
     }

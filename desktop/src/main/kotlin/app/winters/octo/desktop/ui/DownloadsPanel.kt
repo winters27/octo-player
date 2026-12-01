@@ -73,6 +73,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.AccentButton
@@ -125,9 +126,9 @@ import app.winters.octo.ui.downloads.FIND_DOWNLOADS
 import app.winters.octo.ui.downloads.FIND_PICK_WAIT
 import app.winters.octo.ui.downloads.KEEP_MINE
 import app.winters.octo.ui.downloads.PickQuestion
-import app.winters.octo.desktop.pages.DangerAction
 import app.winters.octo.ui.downloads.REMOVE
 import app.winters.octo.ui.downloads.REMOVE_CANCEL
+import app.winters.octo.ui.downloads.keptTogether
 import app.winters.octo.ui.downloads.removeLabel
 import app.winters.octo.ui.downloads.removeWords
 import app.winters.octo.ui.downloads.vsYoursSpoken
@@ -310,7 +311,7 @@ private fun DownloadLine(
                     kindLabel(row.kind)?.let { KindMark(it) }
                 }
                 if (row.artist.isNotBlank()) Txt(row.artist, DesktopType.meta, OctoColors.TextSecondary)
-                Txt(row.status, DesktopType.meta, if (row.phase == RowPhase.Failed) OctoColors.SignalOrange else OctoColors.TextMuted, maxLines = 2)
+                Txt(row.status, DesktopType.meta, if (row.phase == RowPhase.Failed) OctoColors.CautionWords else OctoColors.TextMuted, maxLines = 2)
             }
             when {
                 hovered && onFind != null && row.finished -> Row {
@@ -345,12 +346,18 @@ internal fun DownloadActionsLine(
     onKeep: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(start = LineCover + Space.L, end = IconSize.Transport + Space.L)) {
+    Column(Modifier.fillMaxWidth().padding(start = LineCover + Space.L, end = IconSize.Transport + Space.L, bottom = Space.Xs)) {
         // The actions' own inset pulled back, so their words start where the
-        // row's do, and their inset below taken down to a row's edge.
-        FlowRow(Modifier.offset(x = -TextActionInset).trimBottom(TextActionInsetY - Space.S)) {
-            keep?.let { TextAction(it, onKeep, enabled = keeping?.sending != true, style = DesktopType.meta) }
-            remove?.let { TextAction(it, onRemove, style = DesktopType.meta, tint = OctoColors.TextMuted) }
+        // row's do and sit closer under them than the next row does, and
+        // their inset below taken down to a row's edge. Wrapped at large
+        // text, the second line's inset overlaps the first's, so the two
+        // lines sit as close as the row's own.
+        FlowRow(
+            Modifier.offset(x = -TextActionInset).trimTop(Space.Xs).trimBottom(TextActionInsetY - Space.S),
+            verticalArrangement = Arrangement.spacedBy(-(TextActionInsetY * 2 - Space.Xs)),
+        ) {
+            keep?.let { TextAction(it, onKeep, enabled = keeping?.sending != true, style = ActionWords) }
+            remove?.let { TextAction(it, onRemove, style = ActionWords, tint = OctoColors.TextMuted) }
         }
         keeping?.error?.let { KeepRefusal(it, Modifier.padding(bottom = Space.S)) }
         removeError?.let { KeepRefusal(it, Modifier.padding(bottom = Space.S)) }
@@ -374,23 +381,27 @@ internal fun LogActionsLine(keep: String?, keepState: Keeping?, remove: String?,
 
 // The question before a download is removed, in a popup over the drawer:
 // what it does in the words of removeWords, then Cancel, which has the
-// keyboard first so Enter on its own never removes anything, and a lit
-// Remove. Escape or a click off the card is a no.
+// keyboard first so Enter on its own never removes anything, and Remove lit
+// in the destructive fill, both on one line. The words sit close under the
+// title and the answers a step further down, all on the title's left edge.
+// Escape or a click off the card is a no.
 internal fun askToRemove(app: AppState, model: DownloadsModel, row: DownloadRow) {
     val words = removeWords(row)
     app.popups.showCentred(width = 420.dp, scrim = true) { close ->
         val cancel = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { cancel.requestFocus() } }
         DialogTitle(words.title, "")
-        PopupPadding {
-            Txt(words.body, DesktopType.body, OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End)) {
-                GlazeCapsule(null, REMOVE_CANCEL, close, Modifier.focusRequester(cancel))
-                DangerAction(REMOVE, {
-                    close()
-                    model.remove(row)
-                }, icon = OctoIcons.Delete)
-            }
+        Txt(words.body, DesktopType.body, OctoColors.TextPrimary, Modifier.fillMaxWidth().padding(horizontal = Space.L), maxLines = Int.MAX_VALUE)
+        Row(
+            Modifier.fillMaxWidth().padding(start = Space.L, end = Space.L, top = Space.Xl, bottom = Space.L),
+            horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlazeCapsule(null, REMOVE_CANCEL, close, Modifier.focusRequester(cancel))
+            AccentButton(REMOVE, {
+                close()
+                model.remove(row)
+            }, size = ButtonSize.Medium, fill = OctoColors.DestructiveFill)
         }
     }
 }
@@ -399,9 +410,9 @@ internal fun askToRemove(app: AppState, model: DownloadsModel, row: DownloadRow)
 @Composable
 private fun KeepRefusal(words: String, modifier: Modifier = Modifier) {
     Txt(
-        words,
+        keptTogether(words),
         DesktopType.meta,
-        OctoColors.SignalOrange,
+        OctoColors.CautionWords,
         modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         maxLines = 2,
     )
@@ -477,7 +488,7 @@ private fun DownloadLog(app: AppState, model: DownloadsModel, key: String, modif
         }
         // The song and where it is stay put; only the steps scroll.
         if (row != null) LogHead(row, events, Modifier.padding(horizontal = Space.L).padding(top = if (keep != null || removable != null) Space.L else 0.dp))
-        problem?.let { Txt(it, DesktopType.meta, OctoColors.SignalOrange, Modifier.padding(horizontal = Space.L, vertical = Space.S), maxLines = 2) }
+        problem?.let { Txt(it, DesktopType.meta, OctoColors.CautionWords, Modifier.padding(horizontal = Space.L, vertical = Space.S), maxLines = 2) }
         Separator(Modifier.padding(top = Space.L))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize().topFade(Space.Xl).scrollbar(list), state = list, contentPadding = PaddingValues(start = Space.L, end = Space.L, top = Space.L, bottom = Space.Xl)) {
@@ -508,7 +519,7 @@ private fun LogHead(row: DownloadRow, events: List<AcquisitionEvent>, modifier: 
         }
         Steps(row, stepOf(row, events))
         Column(verticalArrangement = Arrangement.spacedBy(Space.S)) {
-            Txt(row.status, DesktopType.table, if (row.phase == RowPhase.Failed) OctoColors.SignalOrange else OctoColors.TextPrimary, maxLines = 3)
+            Txt(row.status, DesktopType.table, if (row.phase == RowPhase.Failed) OctoColors.CautionWords else OctoColors.TextPrimary, maxLines = 3)
             val facts = listOfNotNull(row.quality, row.source, kindLabel(row.kind))
             if (facts.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(Space.Xs)) { facts.forEach { Tag(it) } }
         }
@@ -604,7 +615,7 @@ private fun LogLine(line: AcquisitionEvent, last: Boolean, live: Boolean) {
                 Txt(
                     line.text,
                     if (live) DesktopType.tableTitle else DesktopType.table,
-                    if (mark == LogMark.Failed) OctoColors.SignalOrange else OctoColors.TextPrimary,
+                    if (mark == LogMark.Failed) OctoColors.CautionWords else OctoColors.TextPrimary,
                     Modifier.weight(1f).padding(top = Space.Xxs),
                     maxLines = 3,
                 )
@@ -690,9 +701,9 @@ private fun FindSongs(app: AppState, model: DownloadsModel, view: DrawerView.Fin
     LazyColumn(modifier.scrollbar(list), list, contentPadding = PaddingValues(start = Space.L, end = Space.L, top = Space.S, bottom = Space.Xl)) {
         item(key = "head") { FindHead(view, found, model.asksFirst) }
         found?.source?.let { sources -> item(key = "sources") { Sources(sources) } }
-        problem?.let { item(key = "problem") { Txt(it, DesktopType.meta, OctoColors.SignalOrange, Modifier.padding(vertical = Space.S), maxLines = 3) } }
-        found?.error?.let { item(key = "error") { Txt(it, DesktopType.meta, OctoColors.SignalOrange, Modifier.padding(vertical = Space.S), maxLines = 3) } }
-        picked?.takeIf { !it.queued }?.detail?.let { item(key = "picked") { Txt(it, DesktopType.meta, OctoColors.SignalOrange, Modifier.padding(vertical = Space.S), maxLines = 3) } }
+        problem?.let { item(key = "problem") { Txt(it, DesktopType.meta, OctoColors.CautionWords, Modifier.padding(vertical = Space.S), maxLines = 3) } }
+        found?.error?.let { item(key = "error") { Txt(it, DesktopType.meta, OctoColors.CautionWords, Modifier.padding(vertical = Space.S), maxLines = 3) } }
+        picked?.takeIf { !it.queued }?.detail?.let { item(key = "picked") { Txt(it, DesktopType.meta, OctoColors.CautionWords, Modifier.padding(vertical = Space.S), maxLines = 3) } }
         item(key = "rule") { Separator(Modifier.padding(vertical = Space.M)) }
         // The library's copy looks like another take: said over the copies.
         takeLine(found?.song?.take)?.let { line ->
@@ -911,7 +922,7 @@ private fun DialogTitle(question: String, song: String) {
         Modifier.fillMaxWidth().padding(start = Space.L, end = Space.L, top = Space.M, bottom = Space.S),
         verticalArrangement = Arrangement.spacedBy(Space.Xxs),
     ) {
-        Txt(question, DesktopType.emphasis, OctoColors.TextPrimary, Modifier.semantics { heading() }, maxLines = Int.MAX_VALUE)
+        Txt(question, DesktopType.section, OctoColors.TextPrimary, Modifier.semantics { heading() }, maxLines = Int.MAX_VALUE)
         if (song.isNotBlank()) Txt(song, DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
     }
 }
@@ -1004,6 +1015,10 @@ private val HeadCover = FrameSize.PlayerCover + Space.Xs
 // How far a TextAction's words sit inside its edge, beside and below.
 private val TextActionInset = 12.dp
 private val TextActionInsetY = 8.dp
+
+// The action line's words: the row's meta size at a control's weight, so they
+// read as buttons, not as one more line about the download.
+private val ActionWords = DesktopType.meta.copy(fontWeight = FontWeight.SemiBold)
 
 // How far a log's control line is drawn up into its action's own inset,
 // toward the heading.
