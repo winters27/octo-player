@@ -425,7 +425,7 @@ class SystemIntegration(
 
     // Hides the window in the tray where there is one, and to the taskbar
     // where there is not, so it can always be found again.
-    private fun putWindowAway() {
+    internal fun putWindowAway() {
         if (trayShowing) {
             hideWindow()
         } else {

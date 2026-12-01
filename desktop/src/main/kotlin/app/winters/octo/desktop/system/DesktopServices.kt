@@ -61,13 +61,17 @@ internal object AwtTextClipboard : TextClipboard {
     }
 }
 
+// Runs `work` in an event of its own on the window thread and resumes the
+// caller once it ends; what fails gives null.
+internal suspend fun <T> inOwnWindowEvent(work: () -> T?): T? = suspendCancellableCoroutine { asked ->
+    EventQueue.invokeLater { asked.resume(runCatching(work).getOrNull()) }
+}
+
 // The system's file window. It opens in an event of its own on the window
 // thread and the caller resumes once it closes, so a modal window never runs
 // inside the coroutine that asked for it.
 internal object AwtFilePicker : FilePicker {
-    override suspend fun choose(request: FileRequest): File? = suspendCancellableCoroutine { asked ->
-        EventQueue.invokeLater { asked.resume(runCatching { show(request) }.getOrNull()) }
-    }
+    override suspend fun choose(request: FileRequest): File? = inOwnWindowEvent { show(request) }
 
     private fun show(request: FileRequest): File? {
         if (request.directory) {

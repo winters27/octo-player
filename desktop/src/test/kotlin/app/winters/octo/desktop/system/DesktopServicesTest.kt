@@ -3,7 +3,10 @@ package app.winters.octo.desktop.system
 import app.winters.octo.desktop.family.clipboardText
 import app.winters.octo.desktop.family.copyText
 import app.winters.octo.desktop.playlists.choosePlaylistFile
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import java.awt.EventQueue
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -55,6 +58,17 @@ class DesktopServicesTest {
         val file = choosePlaylistFile(save = true, windows = true, suggested = "Late night.m3u")
         assertEquals(listOf(FileRequest("Export playlist", save = true, suggested = "Late night.m3u", extensions = setOf("m3u", "m3u8"))), asked)
         assertEquals("a file saved without an ending gets .m3u", "Late night.m3u", file?.name)
+    }
+
+    // Asked from the window's own thread, as Compose asks, the file window
+    // opens in a later event of its own, never inside the asking one.
+    @Test
+    fun theFileWindowOpensInAnEventOfItsOwn() = runBlocking {
+        val seen = withContext(Dispatchers.Main) {
+            val asking = EventQueue.getCurrentEvent()
+            inOwnWindowEvent { EventQueue.isDispatchThread() to (EventQueue.getCurrentEvent() !== asking) }
+        }
+        assertEquals(true to true, seen)
     }
 
     @Test

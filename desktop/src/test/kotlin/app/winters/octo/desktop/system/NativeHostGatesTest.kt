@@ -62,6 +62,23 @@ class NativeHostGatesTest {
         }
     }
 
+    // With no tray, putting the window away minimizes it: a native host
+    // through its own window's hook, the desktop through AWT.
+    @Test
+    fun aNativeHostMinimizesThroughItsOwnWindow() {
+        for (native in listOf(true, false)) {
+            A11yScene(folder.newFolder(), reduceMotion = true, os = DesktopOs.Linux, withSystem = true, nativeHost = native).use { s ->
+                val system = s.system!!
+                var minimized = 0
+                s.onUi {
+                    system.minimizeWindow = { minimized++ }
+                    if (!system.trayAvailable) system.putWindowAway()
+                }
+                assertEquals("native host $native", if (native) 1 else 0, minimized)
+            }
+        }
+    }
+
     @Test
     fun onlyTheDesktopWindowTrimsTheGraphicsCacheOnHide() {
         A11yScene(folder.newFolder(), reduceMotion = true, os = DesktopOs.Linux, withSystem = true).use { s ->
