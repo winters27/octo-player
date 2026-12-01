@@ -104,6 +104,9 @@ internal class QueueRig(
     // Whether the window moves the player through a gate that can hold the
     // app's own upkeep back, as a blend under way does.
     gated: Boolean = false,
+    // The most a run block takes before it fails, in ms; null for a rig in
+    // a timed body, whose one limit covers the whole test instead.
+    private val runLimitMs: Long? = 20_000,
 ) {
     val context: Context = ApplicationProvider.getApplicationContext()
     val scope = MainScope()
@@ -154,7 +157,10 @@ internal class QueueRig(
     fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     // Runs `block` on the test's thread, the main looper turning meanwhile.
-    fun <T> run(block: suspend () -> T): T = runBlocking { withTimeout(20_000) { block() } }
+    fun <T> run(block: suspend () -> T): T = runBlocking {
+        val limit = runLimitMs
+        if (limit != null) withTimeout(limit) { block() } else block()
+    }
 
     // Lets the worker and the main thread settle: every job posted so far
     // has run, and the main looper has nothing left.

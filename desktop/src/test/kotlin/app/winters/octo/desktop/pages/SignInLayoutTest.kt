@@ -71,6 +71,11 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+// The most frames a wait here draws for work that lands in a few (a glide
+// ends within two or three). Counted in frames, never time: a slow PC draws
+// them slower and the wait still ends on the work.
+private const val MOST_FRAMES = 600
+
 // The sign-in page and its sheets as drawn: Advanced opening glides the
 // card up to sit balanced, a failure that met a sign-in page brings its group under the
 // top (or ends a tall group's last note 8 above the bottom), picking API key
@@ -113,12 +118,13 @@ class SignInLayoutTest {
         }
     }
 
-    // Draws until `what` holds, for at most 10 s.
+    // Draws until `what` holds, for at most MOST_FRAMES frames.
     private fun A11yScene.until(what: () -> Boolean) {
-        val end = System.currentTimeMillis() + 10_000
+        var drawn = 0
         while (!what()) {
-            check(System.currentTimeMillis() < end) { "waited too long" }
+            check(drawn < MOST_FRAMES) { "waited too long" }
             render(2)
+            drawn += 2
         }
     }
 
@@ -195,9 +201,9 @@ class SignInLayoutTest {
         val goal = range.value() + by
         onUi { scroll.config[SemanticsActions.ScrollBy].action?.invoke(0f, by) }
         render(1)
-        val end = System.currentTimeMillis() + 10_000
+        var drawn = 0
         do {
-            check(System.currentTimeMillis() < end) { "waited too long" }
+            check(drawn++ < MOST_FRAMES) { "waited too long" }
             frameAt(System.nanoTime()).close()
         } while (abs(range.value() - goal) > 0.5f)
     }
@@ -780,9 +786,9 @@ class SignInLayoutTest {
         assertTrue("the scroll reaches $goal of ${range.maxValue()}", goal >= 0f && goal <= range.maxValue())
         onUi { scroll.config[SemanticsActions.ScrollBy].action?.invoke(0f, by) }
         render(1)
-        val end = System.currentTimeMillis() + 10_000
+        var drawn = 0
         do {
-            check(System.currentTimeMillis() < end) { "waited too long" }
+            check(drawn++ < MOST_FRAMES) { "waited too long" }
             frameAt(System.nanoTime()).close()
         } while (abs(range.value() - goal) > 0.5f)
         assertEquals(top, node.positionInRoot.y, 1f)
@@ -1945,9 +1951,9 @@ class SignInLayoutTest {
         val goal = range.maxValue()
         onUi { scroll.config[SemanticsActions.ScrollBy].action?.invoke(0f, goal - range.value()) }
         render(1)
-        val end = System.currentTimeMillis() + 10_000
+        var drawn = 0
         do {
-            check(System.currentTimeMillis() < end) { "waited too long" }
+            check(drawn++ < MOST_FRAMES) { "waited too long" }
             frameAt(System.nanoTime()).close()
         } while (abs(range.value() - goal) > 0.5f)
         return goal
@@ -1960,9 +1966,9 @@ class SignInLayoutTest {
         val range = scroll.config[SemanticsProperties.VerticalScrollAxisRange]
         onUi { scroll.config[SemanticsActions.ScrollBy].action?.invoke(0f, -range.value()) }
         render(1)
-        val end = System.currentTimeMillis() + 10_000
+        var drawn = 0
         do {
-            check(System.currentTimeMillis() < end) { "waited too long" }
+            check(drawn++ < MOST_FRAMES) { "waited too long" }
             frameAt(System.nanoTime()).close()
         } while (range.value() > 0.5f)
     }
@@ -2061,8 +2067,9 @@ class SignInLayoutTest {
         val begin = System.currentTimeMillis()
         var last = range.value()
         var still = 0
+        var drawn = 0
         while (still < 4 || System.currentTimeMillis() - begin < 150) {
-            check(System.currentTimeMillis() - begin < 10_000) { "waited too long" }
+            check(drawn++ < MOST_FRAMES) { "waited too long" }
             frameAt(System.nanoTime()).close()
             Thread.sleep(16)
             val now = range.value()
@@ -2283,12 +2290,14 @@ class SignInLayoutTest {
             s.settle(300).close()
             val tops = mutableListOf(s.cardTop())
             s.onUi { s.app.signInForm.advancedOpen = false }
-            val end = System.currentTimeMillis() + 1_500
-            while (System.currentTimeMillis() < end) {
-                s.frameAt(System.nanoTime()).close()
+            // On until a frame drawn 1.5 s in, however slowly each one draws.
+            val begin = System.nanoTime()
+            do {
+                val now = System.nanoTime()
+                s.frameAt(now).close()
                 tops += s.cardTop()
                 Thread.sleep(15)
-            }
+            } while (now - begin < 1_500_000_000L)
             val rises = tops.zipWithNext().filter { (a, b) -> b < a - 0.5f }
             assertTrue("the card's top rose ${rises.take(3)} on its way from ${tops.first()} to ${tops.last()}", rises.isEmpty())
             assertEquals("back at its pin", pin, tops.last(), 1f)

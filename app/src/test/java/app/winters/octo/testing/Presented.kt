@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Executors
 
 // A screen's hold on a paged list, without Compose: its pages collected
@@ -49,8 +48,9 @@ class Presented<T : Any>(pages: Flow<PagingData<T>>, scope: CoroutineScope) : Au
     suspend fun loaded(): List<T> = snapshot().items
 
     // Waits until no page is loading and none has landed for a few polls,
-    // and `until` holds, `seconds` at most.
-    suspend fun settle(seconds: Long = 10, until: suspend () -> Boolean = { true }) = withTimeout(seconds * 1_000) {
+    // and `until` holds. It keeps no clock of its own: a loaded PC slows the
+    // pages, not the verdict, and the test's timed body ends one that hangs.
+    suspend fun settle(until: suspend () -> Boolean = { true }) {
         var quiet = 0
         var seen = -1L
         while (quiet < 4) {

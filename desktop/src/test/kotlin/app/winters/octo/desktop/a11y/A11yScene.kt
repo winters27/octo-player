@@ -192,16 +192,17 @@ class A11yScene(
     fun onUi(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
 
     // Draws for a while in real time, so covers load and fades finish, and
-    // gives the last frame.
+    // gives the last frame, which is drawn `ms` or more in: a slow PC draws
+    // fewer frames, never an earlier last one.
     fun settle(ms: Long = 1_500): org.jetbrains.skia.Image {
         val begin = System.nanoTime()
-        var image: org.jetbrains.skia.Image? = null
-        while (System.nanoTime() - begin < ms * 1_000_000) {
-            image?.close()
-            image = frameAt(System.nanoTime())
+        while (true) {
+            val now = System.nanoTime()
+            val image = frameAt(now)
+            if (now - begin >= ms * 1_000_000) return image
+            image.close()
             Thread.sleep(30)
         }
-        return image!!
     }
 
     // Draws in real time for at least `ms`, then on until nothing has been

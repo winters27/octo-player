@@ -12,6 +12,7 @@ import app.winters.octo.listening.TotalsRig
 import app.winters.octo.listening.fillPlays
 import app.winters.octo.listening.longOf
 import app.winters.octo.listening.playOn
+import app.winters.octo.listening.timed
 import app.winters.octo.sort.SongScope
 import app.winters.octo.sort.SongSort
 import app.winters.octo.sort.SortOrder
@@ -65,44 +66,48 @@ class ListeningBuildFrozenTest {
         val db = openTestCatalog()
         db.fillPlays(seed = 61, songs = 20_000, albums = 2_000)
         val listening = TotalsRig(db, db.testMerge(HOME))
-        val rig = QueueRig(db, page = 500, listening = listening)
+        // The totals of 20,000 songs take as long as a loaded PC needs, so no
+        // step has a clock of its own; the timed body below ends a hang.
+        val rig = QueueRig(db, page = 500, listening = listening, runLimitMs = null)
         try {
-            rig.run { listening.started() }
-            val atPlay = shown(rig)
-            val song = atPlay[10_000]
-            val before = db.longOf("SELECT plays FROM play_total WHERE trackId = ?", song)
-            val reached = CompletableDeferred<Unit>()
-            val gate = CompletableDeferred<Unit>()
-            rig.builds.buildHooks = object : BuildHooks() {
-                override suspend fun beforePage(listId: Long, page: Int) {
-                    if (page == 3) {
-                        reached.complete(Unit)
-                        gate.await()
+            timed(240) {
+                rig.run { listening.started() }
+                val atPlay = shown(rig)
+                val song = atPlay[10_000]
+                val before = db.longOf("SELECT plays FROM play_total WHERE trackId = ?", song)
+                val reached = CompletableDeferred<Unit>()
+                val gate = CompletableDeferred<Unit>()
+                rig.builds.buildHooks = object : BuildHooks() {
+                    override suspend fun beforePage(listId: Long, page: Int) {
+                        if (page == 3) {
+                            reached.complete(Unit)
+                            gate.await()
+                        }
                     }
                 }
-            }
-            rig.play(PlayRequest(mostPlayed, ListStart.Row(atPlay.first(), null), shownOverWindow = true))
-            rig.run {
-                reached.await()
-                // A play lands and the totals ask to write it: the write waits
-                // for the walk's hold, and so does a reader asked for after it.
-                val waits = CompletableDeferred<Unit>()
-                listening.totals.holds.writeWaits = { waits.complete(Unit) }
-                db.playOn(song, NOW + 1)
-                listening.totals.refresh(listOf(song))
-                waits.await()
-                val reader = kotlinx.coroutines.coroutineScope {
-                    val next = async(Dispatchers.IO) { listening.totals.withReadHold { db.longOf("SELECT plays FROM play_total WHERE trackId = ?", song) } }
-                    assertNull(withTimeoutOrNull(300) { next.await() })
-                    assertEquals(before, db.longOf("SELECT plays FROM play_total WHERE trackId = ?", song))
-                    gate.complete(Unit)
-                    next.await()
+                rig.play(PlayRequest(mostPlayed, ListStart.Row(atPlay.first(), null), shownOverWindow = true))
+                rig.run {
+                    reached.await()
+                    // A play lands and the totals ask to write it: the write waits
+                    // for the walk's hold, and so does a reader asked for after it.
+                    val waits = CompletableDeferred<Unit>()
+                    listening.totals.holds.writeWaits = { waits.complete(Unit) }
+                    db.playOn(song, NOW + 1)
+                    listening.totals.refresh(listOf(song))
+                    waits.await()
+                    val reader = kotlinx.coroutines.coroutineScope {
+                        val next = async(Dispatchers.IO) { listening.totals.withReadHold { db.longOf("SELECT plays FROM play_total WHERE trackId = ?", song) } }
+                        assertNull(withTimeoutOrNull(300) { next.await() })
+                        assertEquals(before, db.longOf("SELECT plays FROM play_total WHERE trackId = ?", song))
+                        gate.complete(Unit)
+                        next.await()
+                    }
+                    assertEquals(before + 1, reader)
                 }
-                assertEquals(before + 1, reader)
+                rig.joined()
+                assertEquals(before + 1, db.longOf("SELECT plays FROM play_total WHERE trackId = ?", song))
+                assertEquals(atPlay, rig.songs())
             }
-            rig.joined()
-            assertEquals(before + 1, db.longOf("SELECT plays FROM play_total WHERE trackId = ?", song))
-            assertEquals(atPlay, rig.songs())
         } finally {
             rig.close()
         }
