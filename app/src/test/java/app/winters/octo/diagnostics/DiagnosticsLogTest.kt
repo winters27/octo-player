@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config
 private val MEMORY_KEYS = listOf(
     "min", "footprint", "available", "app", "playing", "tap",
     "rss", "java", "native", "graphics", "code", "stack", "heap", "heapMax", "threads", "fds",
-    "covers", "playlistArt", "standIns", "artistPages", "topSongs", "lengths", "fenced", "carGrants", "services",
+    "covers", "playlistArt", "standIns", "artistPages", "artistOutside", "topSongs", "lengths", "fenced", "carGrants", "services",
 )
 
 // Android's memory log on the test's clock: the start line, a reading every
@@ -69,6 +69,8 @@ class DiagnosticsLogTest {
         importance = { 100 },
     )
 
+    private val started = mutableListOf<DiagnosticsLog>()
+
     private fun TestScope.log(reader: MemoryReader = reader(), exits: () -> List<ExitRecord> = { emptyList() }) = DiagnosticsLog(
         folder.root,
         reader,
@@ -77,7 +79,18 @@ class DiagnosticsLogTest {
         sinceStart = { testScheduler.currentTime },
         exitRecords = exits,
         launchKind = { KIND_FOREGROUND },
-    )
+    ).also { started += it }
+
+    // A test whose every log is stopped however it ends: a failed check
+    // leaves no log reading every five minutes, which would keep the test's
+    // clock from ever going idle.
+    private fun logTest(body: suspend TestScope.() -> Unit) = runTest {
+        try {
+            body()
+        } finally {
+            started.forEach { it.stop() }
+        }
+    }
 
     private fun lines() = RollingLog(folder.root).lastLines(1_000)
 
@@ -86,7 +99,7 @@ class DiagnosticsLogTest {
     private fun keys(line: String) = line.split(' ').drop(1).map { it.substringBefore('=') }
 
     @Test
-    fun theStartLinesNameTheApiLevelTheLaunchAndItsFirstPhase() = runTest {
+    fun theStartLinesNameTheApiLevelTheLaunchAndItsFirstPhase() = logTest {
         val log = log()
         log.start(initMs = 120)
         runCurrent()
@@ -97,7 +110,7 @@ class DiagnosticsLogTest {
     }
 
     @Test
-    fun aMemoryLineEveryFiveMinutesWithEveryFieldInOrder() = runTest {
+    fun aMemoryLineEveryFiveMinutesWithEveryFieldInOrder() = logTest {
         val log = log()
         log.start(initMs = 0)
         runCurrent()
@@ -119,7 +132,7 @@ class DiagnosticsLogTest {
     }
 
     @Test
-    fun aFailedReadLeavesOnlyItsOwnFieldsUnknown() = runTest {
+    fun aFailedReadLeavesOnlyItsOwnFieldsUnknown() = logTest {
         val log = log(reader = reader(status = { throw IOException("no proc") }))
         log.memoryNow()
         val line = memoryLines().single()
@@ -131,7 +144,7 @@ class DiagnosticsLogTest {
     }
 
     @Test
-    fun playingIsTheServicesOwnValue() = runTest {
+    fun playingIsTheServicesOwnValue() = logTest {
         val log = log()
         OctoPlaybackService.playingNow = false
         log.memoryNow()
@@ -144,7 +157,7 @@ class DiagnosticsLogTest {
     }
 
     @Test
-    fun aLineBuildsNothing() = runTest {
+    fun aLineBuildsNothing() = logTest {
         val log = log()
         LiveTapFeed.lastHops = 37
         log.memoryNow()
@@ -157,7 +170,7 @@ class DiagnosticsLogTest {
     }
 
     @Test
-    fun aMemoryWarningReadsAgainTwoSecondsLater() = runTest {
+    fun aMemoryWarningReadsAgainTwoSecondsLater() = logTest {
         val log = log()
         log.trimmed(15)
         runCurrent()
@@ -182,7 +195,7 @@ class DiagnosticsLogTest {
     }
 
     @Test
-    fun exitsAreLoggedOncePerStart() = runTest {
+    fun exitsAreLoggedOncePerStart() = logTest {
         val records = mutableListOf(ExitRecord(3, 0, 400, 1_000, null), ExitRecord(6, 0, 100, 2_000, null))
         repeat(2) {
             val log = log(exits = { records })

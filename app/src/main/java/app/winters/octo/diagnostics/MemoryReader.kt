@@ -76,6 +76,7 @@ class MemoryReader(
                 "playlistArt" to PlaylistArt.pictureKb.get().toString(),
                 "standIns" to PlaylistArt.standInKb.get().toString(),
                 "artistPages" to ArtistExtrasSource.kept.get().toString(),
+                "artistOutside" to ArtistExtrasSource.outsideKept.get().toString(),
                 "topSongs" to TopSongsSource.kept.get().toString(),
                 "lengths" to RealLengths.kept.get().toString(),
                 "fenced" to SongWriters.held.get().toString(),

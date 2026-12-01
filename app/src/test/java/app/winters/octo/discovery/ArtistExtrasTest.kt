@@ -68,6 +68,17 @@ class ArtistExtrasTest {
         assertFalse(top.contains("ConcurrentHashMap<String, List<RankedSong>>"))
     }
 
+    // The artist page's ViewModel takes its extras through extrasAsTheyCome,
+    // so the kept shelves are on its first frame and the outside answer is
+    // asked beside the other extras.
+    @Test
+    fun theArtistPageTakesItsExtrasAsTheyCome() {
+        val main = System.getProperty("octo.mainSources")!!
+        val screen = File(main, "app/winters/octo/ui/artist/ArtistScreen.kt").readText().replace("\r\n", "\n")
+        assertTrue(screen.contains(".let { artists -> extrasAsTheyCome(artists, ::quickExtras, ::outsideReleases, extrasSource::keptOutside) }"))
+        assertFalse(screen.contains(".transformLatest"))
+    }
+
     @Test
     fun outsideReleasesAreTheOnesTheServerMarksOnShelvesByKind() {
         val albums = listOf(
