@@ -573,7 +573,7 @@ private fun ArtistRow(artwork: String?, name: String, albumCount: Int?, onClick:
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Artwork(artwork, 48.dp, shape = CircleShape, outside = outside)
+        Artwork(artwork, 48.dp, shape = CircleShape, outside = outside, mark = false)
         Column(Modifier.weight(1f)) {
             Text(name, style = OctoType.bodySmall, color = OctoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (albumCount != null) Text(albums(albumCount), style = OctoType.caption, color = OctoColors.TextMuted)
@@ -590,7 +590,8 @@ fun ArtistCircle(artist: ArtistEntity, onClick: () -> Unit) {
 }
 
 // An artist on the server, drawn the same way. Not in the library unless
-// said otherwise (`outside`), so with the not-in-library mark.
+// said otherwise (`outside`), which TalkBack hears; no plus is drawn, since
+// an artist is never added, only their music.
 @Composable
 fun ArtistCircle(artist: OnlineArtist, outside: Boolean = true, onClick: () -> Unit) =
     ArtistCircle(artist.artwork, artist.name, onClick, null, outside = outside)
@@ -601,7 +602,7 @@ private fun ArtistCircle(artwork: String?, name: String, onClick: () -> Unit, on
         Modifier.width(96.dp).pressOrHold(LocalHapticFeedback.current, LocalPressSpot.current, onClick, onLongClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Artwork(artwork, 96.dp, shape = CircleShape, outside = outside)
+        Artwork(artwork, 96.dp, shape = CircleShape, outside = outside, mark = false)
         Spacer(Modifier.height(8.dp))
         Text(
             name,

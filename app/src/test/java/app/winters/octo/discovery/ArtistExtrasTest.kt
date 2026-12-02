@@ -68,6 +68,24 @@ class ArtistExtrasTest {
         assertFalse(top.contains("ConcurrentHashMap<String, List<RankedSong>>"))
     }
 
+    // The plus on artwork says it can be added, so an artist's picture never
+    // has one (TalkBack still hears it is not in the library), nor does an
+    // online artist's tile in the car.
+    @Test
+    fun anArtistsPictureHasNoPlus() {
+        val main = System.getProperty("octo.mainSources")!!
+        val items = File(main, "app/winters/octo/ui/common/Items.kt").readText()
+        assertEquals(2, Regex("""shape = CircleShape, outside = outside, mark = false""").findAll(items).count())
+        val artwork = File(main, "app/winters/octo/ui/common/Artwork.kt").readText()
+        assertTrue(artwork.contains("if (mark) NotInLibraryMark(size, round = shape == CircleShape)"))
+        val car = File(main, "app/winters/octo/playback/CarItems.kt").readText()
+        assertTrue(car.contains(".setArtworkUri(cover(artist.artwork, round = true))"))
+        // Search marks where its finds begin with a divider, not a plus.
+        val search = File(main, "app/winters/octo/ui/search/SearchScreen.kt").readText()
+        assertFalse(search.contains("OctoIcons.NotInLibrary"))
+        assertTrue(search.contains("if (look == OutsideLook.Found) {"))
+    }
+
     // The artist page's ViewModel takes its extras through extrasAsTheyCome,
     // so the kept shelves are on its first frame and the outside answer is
     // asked beside the other extras.

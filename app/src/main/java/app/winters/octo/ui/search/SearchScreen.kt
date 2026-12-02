@@ -66,6 +66,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -538,10 +539,23 @@ private fun LazyListScope.outsideRows(shown: Shown, look: OutsideLook, kind: Str
 // The line between the library's results and the server's, on the rows'
 // lines: its mark centred where their covers are, its words where their
 // titles start. A small spinner while the server looks, a warning mark
-// when it could not be asked, with why, the plus over the finds.
+// when it could not be asked, with why. Once the finds are in, a divider
+// where they begin: their name in quiet small words and a hairline, no plus
+// (it marks where they start; it adds nothing).
 @Composable
 private fun OutsideLine(look: OutsideLook, query: String, kind: String, onRetry: (() -> Unit)? = null, why: String? = null) {
     val text = (outsideLine(look, query, kind) ?: return) + (why?.let { ". $it" } ?: "")
+    if (look == OutsideLook.Found) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = ListRowSide, end = ListRowSide, top = 16.dp, bottom = 6.dp).semantics { heading() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(text, style = OctoType.caption, color = OctoColors.TextMuted)
+            Box(Modifier.weight(1f).height(1.dp).background(OctoColors.TextPrimary.copy(alpha = 0.08f)))
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = ListRowSide, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -551,7 +565,6 @@ private fun OutsideLine(look: OutsideLook, query: String, kind: String, onRetry:
             when (look) {
                 OutsideLook.Looking -> CircularProgressIndicator(color = OctoColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 OutsideLook.Failed -> Icon(painterResource(OctoIcons.Info), contentDescription = null, tint = OctoColors.SignalOrange, modifier = Modifier.size(18.dp))
-                OutsideLook.Found -> Icon(painterResource(OctoIcons.NotInLibrary), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(18.dp))
                 else -> Icon(painterResource(OctoIcons.Search), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(18.dp))
             }
         }

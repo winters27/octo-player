@@ -41,9 +41,10 @@ private val RimMinSize = 96.dp
 // it arrives. Music with no artwork, or whose cover cannot be had (the
 // server has none, or no connection), keeps the tile: a failed picture
 // draws nothing and is not asked for again until it is shown again.
-// `outside` is for a song, album or artist not in the library: it gets a
-// small mark in the corner, and says so to TalkBack. Large covers at the
-// top of a page leave it off and say it in words instead.
+// `outside` is for a song, album or artist not in the library: it says so to
+// TalkBack, and a song or album gets a small plus in the corner (`mark`); an
+// artist gets none, since an artist is never added, only their music. Large
+// covers at the top of a page leave it off and say it in words instead.
 //
 // A smaller copy of the cover already in memory shows at once while the
 // sharp one loads. With `keptFirst` (the player's card), a smaller copy
@@ -58,6 +59,7 @@ fun Artwork(
     outside: Boolean = false,
     keptFirst: Boolean = false,
     rim: Boolean = true,
+    mark: Boolean = outside,
 ) {
     // A live station draws its own layered cover.
     stationArtOf(ref)?.let {
@@ -97,7 +99,7 @@ fun Artwork(
         // The rim sits on top of the picture, so it is drawn last. Small
         // covers go without: on a thumbnail it reads as a frame cutting in.
         if (rim && size >= RimMinSize) Box(Modifier.matchParentSize().artworkRim(shape))
-        if (outside) NotInLibraryMark(size, round = shape == CircleShape)
+        if (mark) NotInLibraryMark(size, round = shape == CircleShape)
     }
 }
 

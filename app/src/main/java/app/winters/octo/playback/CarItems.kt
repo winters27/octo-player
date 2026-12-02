@@ -160,7 +160,8 @@ class CarLook(private val context: Context, private val coverStyle: () -> Playli
         CarNode.OnlineArtist(artist.id),
         MediaMetadata.Builder()
             .setTitle(carText(artist.name))
-            .setArtworkUri(cover(artist.artwork, outside = true, round = true))
+            // No plus on an artist's picture: an artist is never added, only their music.
+            .setArtworkUri(cover(artist.artwork, round = true))
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(MediaMetadata.MEDIA_TYPE_ARTIST)
