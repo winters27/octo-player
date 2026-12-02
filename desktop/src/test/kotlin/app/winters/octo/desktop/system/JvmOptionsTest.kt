@@ -17,6 +17,16 @@ class JvmOptionsTest {
         assertTrue(block, block!!.contains("\"-XX:+ExplicitGCInvokesConcurrent\","))
     }
 
+    // The Mac's disk image opens straight to its window: the license page is
+    // only for the Windows installer and the Linux packages (on a Mac,
+    // jpackage makes it an Agree/Disagree sheet the GPL does not ask for).
+    @Test
+    fun theMacDiskImageHasNoLicenseSheet() {
+        val script = File("build.gradle.kts").readText()
+        assertTrue(script.contains("if (!System.getProperty(\"os.name\").startsWith(\"Mac\")) licenseFile = rootProject.file(\"LICENSE\")"))
+        assertTrue(!Regex("""(?m)^\s*licenseFile = """).containsMatchIn(script))
+    }
+
     // The graphics card cache's cap is one key in gradle.properties, which the
     // app and the opt-in Wayland build both read.
     @Test

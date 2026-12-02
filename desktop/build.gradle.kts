@@ -340,7 +340,11 @@ compose.desktop {
             description = "A music player for Subsonic, Navidrome and Octo servers"
             vendor = "Winters"
             copyright = "Copyright Winters. Licensed under the GPL, version 3 or later."
-            licenseFile = rootProject.file("LICENSE")
+            // The license page of the Windows installer and the Linux
+            // packages. The Mac's disk image has none: jpackage would make it
+            // an Agree/Disagree sheet before the window opens, and the GPL
+            // asks no one to accept it to use the app.
+            if (!System.getProperty("os.name").startsWith("Mac")) licenseFile = rootProject.file("LICENSE")
             // Only the parts of the Java runtime the app uses: what the
             // suggestRuntimeModules task lists (java.instrument,
             // jdk.security.auth, jdk.unsupported), plus what it cannot see
