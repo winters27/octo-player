@@ -387,7 +387,7 @@ private fun AccountCard(app: AppState, onOpen: () -> Unit) {
                         else -> Box(Modifier.size(FrameSize.NavMark).background(if (trouble != null) OctoColors.SignalOrange else OctoColors.SignalGreen, CircleShape))
                     }
                 }
-                Txt(server.name, DesktopType.meta, OctoColors.TextSecondary, Modifier.weight(1f, fill = false), maxLines = 2)
+                Txt(breaksAtDots(server.name), DesktopType.meta, OctoColors.TextSecondary, Modifier.weight(1f, fill = false), maxLines = 2)
             }
             // On its own line, as a sign-in page's words are too long to sit
             // beside the name on this narrow card.
@@ -395,6 +395,12 @@ private fun AccountCard(app: AppState, onOpen: () -> Unit) {
         }
     }
 }
+
+// A server's name as the narrow card shows it: one that is an address (no
+// spaces, like "navidrome.winters.app") may break only after its dots, so a
+// line never ends inside a word. A name of words wraps as words do.
+internal fun breaksAtDots(name: String): String =
+    if (name.any(Char::isWhitespace)) name else name.replace(".", ".​")
 
 // Four covers in a square, two by two; empty glass where there are fewer
 // (on a light theme a faint fill of the main word color, as the card
