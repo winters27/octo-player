@@ -626,10 +626,8 @@ struct MemoryStore {
         #expect(playbackHighlight(nil, .automix) == nil)
     }
 
-    @Test func whatsNewNamesAutomixAndTheOtherChoices() {
-        let notes = WhatsNew.notes
-        #expect(notes.contains("- **Automix** blends each song into the next where they meet best, or pick Gapless or Crossfade under Between songs."))
-        #expect(!notes.contains("Smart transitions"))
+    @Test func whatsNewNeverNamesTheOldSwitch() {
+        #expect(!WhatsNew.notes.contains("Smart transitions"))
     }
 
     @Test func eachChoiceSaysWhatItDoes() {

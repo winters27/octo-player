@@ -4,7 +4,7 @@ import Foundation
 /// as markdown. Both are rewritten with each update.
 public enum WhatsNew {
     /// The one line the card on Home shows. Kept short.
-    public static let summary = "Octo comes to iPhone, with Liquid Glass, widgets, Siri and Shortcuts"
+    public static let summary = "Remove waiting downloads, artists' other releases, clearer health"
 
     /// Whether the card about what is new should show: once after each new version, not again
     /// for a later build of the same version (TestFlight raises the build on every upload), and
@@ -26,57 +26,44 @@ public enum WhatsNew {
     }
 
     public static let notes = """
-    Octo is here on iPhone: your music server and the music on your phone, in one player made with Apple's **Liquid Glass**.
+    **Remove** for downloads that wait, **an artist's other releases** on their page, **Library health** that says who can fix it, and a lighter, steadier app.
 
     ## Playing
 
-    - **Automix** blends each song into the next where they meet best, or pick Gapless or Crossfade under Between songs.
-    - The full player has lyrics, the queue, and AirPlay in its More menu.
-    - **Lock screen** controls, and music that keeps playing in the background.
-    - Play next and Add to queue on every song, and a swipe to the right plays it next.
-    - A **sleep timer**, and speed and pitch.
-    - **Try another version** when a song found online plays the wrong take: your Octo server keeps the one you pick for everyone, and a heart downloads it.
+    - **Octo opens steadier.** It reads nothing from the phone before its first unlock, and a press, a link or a Siri request that starts Octo waits for your library to open.
 
     ## Your server
 
-    - Works with **Navidrome** and any Subsonic-compatible server, and with everything an **Octo** server adds.
-    - **Servers behind a sign-in page work:** Octo signs in through Authentik, Authelia or Cloudflare Access.
-    - **Search** finds your own music first, then beyond your library when your Octo server offers it.
-    - **A heart gets the version you heard:** an Octo server from this update downloads the same recording, checked by its sound, and a download that needs you says why.
-    - Stations, **Made for you**, mixes, and **charts** from any country.
-    - Playlists stay the same on your phone and your server, both ways.
-    - **Playlist folders** up to 4 deep, kept by your Octo server so every Octo app shows the same ones, and songs found online keep their place in your playlists.
-    - **Family**: join by link or QR code, and add to family playlists.
-    - Pick up the queue where another device left off.
+    - **Remove a download that waits.** A song you hearted that is still waiting has Remove in its row, in its swipe and in its log. It asks first and takes your heart back. Needs Octo server 2026.12.02.
+    - **An artist's other releases.** A library artist's page lists the rest of their releases from your Octo server, on shelves of their own after your library's, newest first. With Library songs only on, they stay hidden.
+    - **Search marks what you don't have.** Songs and albums found outside your library start under a quiet "Not in your library" divider, and artists never carry a plus.
+    - **Library health says who can fix each check**, what to do by hand, and what a join left apart and why. Needs Octo server 2026.12.02.
+    - The sign-in page's Advanced line reads "Sign-in page, home address and more", on one line.
 
     ## Your phone
 
-    - Songs from the **Music app** and the Files app play beside your server's.
-    - **Download** songs, albums and playlists to play with no connection.
-    - A **Download format** of your own: Opus, AAC or MP3 for songs saved at a smaller quality.
-    - Songs you stream are kept for a while, so they play again offline.
-    - **Copying your server's library** shows how far it is, and a long copy keeps going after you leave the app.
+    - **Memory stays flat on long listening:** covers decode at the size they show, and the library keeps only what it needs.
+    - A damaged library file is opened fresh, and Octo says so.
+    - A launch in the background never starts a library copy.
 
     ## Lyrics
 
-    - **Lyrics** that follow the song and light up as they are sung.
-    - Tap a line to play from there, or move the lyrics earlier or later.
+    - Lyrics work as before.
 
     ## Sound
 
-    - An **equalizer** with presets, **loudness**, and headphone correction.
-    - **Crossfeed** for headphones, and a choice of crossfade curves.
+    - Sound works as before.
 
     ## Look
 
-    - **Themes**: Octo, Moss, Dusk, Daylight or Paper, or match the phone's light and dark.
-    - **Animated album art**, square or full screen.
+    - At the largest text sizes, health pages, download logs and buttons wrap their words instead of running off the screen.
+    - Warning words read clearly on the light themes.
 
     ## iPhone
 
-    - **Home Screen widgets** for what is playing and quick play.
-    - Ask **Siri** or **Shortcuts** to play an album, Liked songs or an album mix, start a radio, or resume.
-    - **Share to Octo** from other apps to bring in a playlist.
-    - **Live radio** from stations near you.
+    - **Signed until.** When Octo was sideloaded, Settings > About shows the date its signing ends, and a notice comes the day before, so you know when to refresh it in AltStore or SideStore.
+    - Octo asks for Siri only when its signing allows Siri.
+    - **CarPlay** says why its lists are not there yet, and tries again while the car stays connected.
+    - **Details for a bug report** in Settings > About > Help: one text file you can read before it leaves the phone, with addresses, names and tokens taken out.
     """
 }
