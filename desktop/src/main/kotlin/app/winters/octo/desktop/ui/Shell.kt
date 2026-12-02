@@ -683,7 +683,7 @@ private fun TitleBar(app: AppState, frame: Frame?, onClose: () -> Unit) {
     // by a button out of full screen, so the way out is always on screen.
     val window = LocalAwtWindow.current
     val macFull = if (app.mac) rememberMacFullScreen(window) else false
-    TitleStrip(lift = if (app.mac && !macFull) MacLightsLift else 0.dp) {
+    TitleStrip(lift = if (app.mac && !macFull) MacLightsLift else Space.None) {
         if (app.mac) Spacer(Modifier.width(macTitleRoom(macFull))) else Spacer(Modifier.width(Space.M))
         if (macFull && window != null) {
             IconAction(OctoIcons.Restore, EXIT_FULL_SCREEN, { toggleMacFullScreen(window) }, size = ControlHeight.S, iconSize = IconSize.Toolbar, tint = ink ?: OctoColors.TextPrimary)
