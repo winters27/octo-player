@@ -447,7 +447,7 @@ mod tests {
 
     // The frequency of a stereo signal from its upward zero crossings.
     fn frequency(samples: &[f32], rate: u32) -> f32 {
-        let left: Vec<f32> = samples.chunks_exact(2).map(|f| f[0]).collect();
+        let left: Vec<f32> = samples.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
         let crossings: Vec<usize> =
             (1..left.len()).filter(|&i| left[i - 1] < 0.0 && left[i] >= 0.0).collect();
         let span = (crossings[crossings.len() - 1] - crossings[0]) as f32;
@@ -523,7 +523,7 @@ mod tests {
         let input = sine(220.0, rate, rate as usize);
         let out = run(Pace { speed: 1.3, pitch: 1.0 }, &input);
         let biggest = 0.5 * 2.0 * PI * 220.0 / rate as f32;
-        for w in out.chunks_exact(2).collect::<Vec<_>>().windows(2) {
+        for w in out.as_chunks::<2>().0.iter().collect::<Vec<_>>().windows(2) {
             assert!((w[1][0] - w[0][0]).abs() < biggest * 1.5, "jump {} -> {}", w[0][0], w[1][0]);
         }
     }

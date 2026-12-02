@@ -142,7 +142,7 @@ fn with_vorbis_comments(bytes: Vec<u8>, tags: &[(&str, &str)]) -> Vec<u8> {
 /// Frequency of the left channel of interleaved stereo, from its upward
 /// zero crossings.
 pub fn frequency(stereo: &[f32], rate: u32) -> f64 {
-    let left: Vec<f32> = stereo.chunks_exact(2).map(|f| f[0]).collect();
+    let left: Vec<f32> = stereo.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
     let crossings: Vec<usize> = (1..left.len()).filter(|&i| left[i - 1] < 0.0 && left[i] >= 0.0).collect();
     let span = (crossings[crossings.len() - 1] - crossings[0]) as f64;
     (crossings.len() - 1) as f64 * rate as f64 / span

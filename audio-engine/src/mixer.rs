@@ -379,7 +379,7 @@ impl LiveTap {
         }
         let undo = if gain > 0.0 { 0.5 / gain } else { 0.5 };
         self.mono.clear();
-        self.mono.extend(stereo.chunks_exact(2).map(|f| (f[0] + f[1]) * undo));
+        self.mono.extend(stereo.as_chunks::<2>().0.iter().map(|f| (f[0] + f[1]) * undo));
         self.analyzer.pcm(&self.mono);
     }
 }

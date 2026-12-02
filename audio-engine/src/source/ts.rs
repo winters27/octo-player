@@ -138,7 +138,7 @@ impl TsDemuxer {
     fn read_pat(&mut self, payload: &[u8]) {
         let Some(section) = section(payload, 0x00) else { return };
         // After the 5 bytes of stream id, version and numbers, 4 a program.
-        for program in section.get(5..).unwrap_or(&[]).chunks_exact(4) {
+        for program in section.get(5..).unwrap_or(&[]).as_chunks::<4>().0.iter() {
             let number = u16::from_be_bytes([program[0], program[1]]);
             if number != 0 {
                 self.pmt_pid = Some(u16::from(program[2] & 0x1f) << 8 | u16::from(program[3]));

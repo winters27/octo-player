@@ -978,11 +978,11 @@ fn a_smart_plan_starts_early_enters_late_and_cuts_the_outgoing_song() {
     let out = capture.lock().unwrap().clone();
     // A is heard for its first 9 s and the half second of the blend, then
     // stops although it had 2.5 s left.
-    let heard = out.chunks_exact(2).filter(|f| f[0] != 0.0).count();
+    let heard = out.as_chunks::<2>().0.iter().filter(|f| f[0] != 0.0).count();
     assert_eq!(heard, RATE as usize * 19 / 2, "A heard for {heard} frames");
     // From there on B plays alone, from 0.5 s in plus the blend's half second.
-    let last = out.chunks_exact(2).rposition(|f| f[0] != 0.0).unwrap();
-    let next = out.chunks_exact(2).skip(last + 1).find(|f| f[1] != 0.0).unwrap();
+    let last = out.as_chunks::<2>().0.iter().rposition(|f| f[0] != 0.0).unwrap();
+    let next = out.as_chunks::<2>().0.iter().skip(last + 1).find(|f| f[1] != 0.0).unwrap();
     assert_eq!((next[1] * 32768.0).round() as usize, RATE as usize % 15_000);
 }
 
@@ -1026,7 +1026,7 @@ fn a_matched_blend_plays_its_rate_however_soon_the_next_song_ends() {
     // B's 4 s go by faster than 4 s: 1.03 times through the blend, then
     // easing back, so B is heard for about 3.89 s.
     let out = capture.lock().unwrap().clone();
-    let b_heard = out.chunks_exact(2).filter(|f| f[1] != 0.0).count();
+    let b_heard = out.as_chunks::<2>().0.iter().filter(|f| f[1] != 0.0).count();
     assert!((182_000..189_000).contains(&b_heard), "B heard for {b_heard} frames: {reason}");
     // Decided in time to line B up, so the plan kept its rate.
     assert!(!reason.contains("late"), "{reason}");
@@ -1081,7 +1081,7 @@ fn heard_when_slowed(planner: crate::automix::Planner) -> usize {
     events.wait_for("queue end", Duration::from_secs(20), |e| matches!(e, EngineEvent::QueueEnded));
     engine.shutdown();
     let out = capture.lock().unwrap().clone();
-    out.chunks_exact(2).filter(|f| f[0] != 0.0).count()
+    out.as_chunks::<2>().0.iter().filter(|f| f[0] != 0.0).count()
 }
 
 #[test]

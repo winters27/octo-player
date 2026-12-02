@@ -196,7 +196,9 @@ mod windows_impl {
 
     fn name_at(buffer: &[u8], at: usize) -> String {
         let units: Vec<u16> = buffer[at..at + NAME_UNITS * 2]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .take_while(|&unit| unit != 0)
             .collect();

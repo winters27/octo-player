@@ -339,7 +339,7 @@ impl Renderer {
         let ch = self.channels;
         let (mut gain, mut pause_gain, step) = (self.gain, self.pause_gain, self.step);
         let mut frame = at;
-        for pair in first.chunks_exact(2).chain(second.chunks_exact(2)) {
+        for pair in first.as_chunks::<2>().0.iter().chain(second.as_chunks::<2>().0.iter()) {
             // Volume and pause each move at most one ramp step per frame.
             gain += (volume - gain).clamp(-step, step);
             pause_gain += (want - pause_gain).clamp(-step, step);

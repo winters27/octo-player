@@ -521,7 +521,7 @@ fn to_stereo(src: &[f32], channels: usize, out: &mut Vec<f32>) {
         6 => {
             const C: f32 = std::f32::consts::FRAC_1_SQRT_2;
             let norm = 1.0 / (1.0 + 2.0 * C);
-            for f in src.chunks_exact(6) {
+            for f in src.as_chunks::<6>().0.iter() {
                 out.push((f[0] + C * f[2] + C * f[4]) * norm);
                 out.push((f[1] + C * f[2] + C * f[5]) * norm);
             }

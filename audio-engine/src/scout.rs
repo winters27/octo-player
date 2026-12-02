@@ -80,7 +80,7 @@ pub fn scout_section(
         }
         let frames = (block.len() / 2).min(wanted - done);
         mono.clear();
-        mono.extend(block[..frames * 2].chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5));
+        mono.extend(block[..frames * 2].as_chunks::<2>().0.iter().map(|f| (f[0] + f[1]) * 0.5));
         sink.pcm(&mono);
         done += frames;
     }

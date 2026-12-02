@@ -594,7 +594,7 @@ pub(crate) fn copy_rows(
         let Some(line) = from.get(start..start + row) else { break };
         let out = &mut into[y * row..y * row + row];
         out.copy_from_slice(line);
-        for pixel in out.chunks_exact_mut(4) {
+        for pixel in out.as_chunks_mut::<4>().0.iter_mut() {
             pixel[3] = 255;
         }
     }

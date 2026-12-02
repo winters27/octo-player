@@ -324,7 +324,7 @@ impl Lane {
                         joined,
                     });
                 }
-                for frame in self.scratch[..read.frames * 2].chunks_exact_mut(2) {
+                for frame in self.scratch[..read.frames * 2].as_chunks_mut::<2>().0.iter_mut() {
                     let g = self.current.gain.advance();
                     frame[0] *= g;
                     frame[1] *= g;

@@ -286,7 +286,9 @@ fn hls_in_mpeg_ts_with_audio_the_engine_cannot_play_fails_clearly() {
     let (mut segments, _) = ts_segments("tone-440-44k-stereo-aac.ts", 1_000);
     // Every PMT (PID 0x1000) made to call the AAC stream AC-3.
     let pmts = segments[0]
-        .chunks_exact_mut(188)
+        .as_chunks_mut::<188>()
+        .0
+        .iter_mut()
         .filter(|p| (u16::from(p[1] & 0x1f) << 8 | u16::from(p[2])) == 0x1000);
     for packet in pmts {
         let section = 4 + 1 + packet[4] as usize;

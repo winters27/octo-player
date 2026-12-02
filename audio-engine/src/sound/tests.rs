@@ -228,7 +228,7 @@ fn levels_of(limiter: &mut Limiter, input: &[f32], off_at: Option<usize>) -> (Ve
     let mut levels = Vec::with_capacity(input.len() / 2);
     let mut out = vec![0.0; input.len()];
     let mut written = 0;
-    for (i, frame) in input.chunks_exact(2).enumerate() {
+    for (i, frame) in input.as_chunks::<2>().0.iter().enumerate() {
         if off_at == Some(i) {
             limiter.enabled = false;
         }
