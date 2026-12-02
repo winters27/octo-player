@@ -518,13 +518,31 @@ private enum AlbumItem: Identifiable {
 
 /// The line between the library's results and the server's, on the rows' lines: its mark centered
 /// where their covers are, its words where their titles start. A small spinner while the server
-/// looks, a warning mark and Try again when it could not be asked, the plus over the finds.
+/// looks, a warning mark and Try again when it could not be asked. Once the finds are in, a divider
+/// where they begin: their name in quiet small words and a hairline, no plus (it marks where they
+/// start; it adds nothing).
 private struct OutsideLine: View {
     let look: OutsideLook
     let text: String
     var retry: (() -> Void)?
 
     var body: some View {
+        if look == .found {
+            HStack(spacing: 10) {
+                Text(text).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+                Rectangle().fill(OctoColor.hairline).frame(height: 1)
+            }
+            .padding(.top, 16)
+            .padding(.bottom, 6)
+            .padding(.horizontal, ListRow.side)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        } else {
+            line
+        }
+    }
+
+    private var line: some View {
         HStack(spacing: 12) {
             Group {
                 switch look {
@@ -532,8 +550,6 @@ private struct OutsideLine: View {
                     ProgressView().controlSize(.small).tint(OctoColor.accent)
                 case .failed:
                     Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-                case .found:
-                    Image(systemName: "plus").foregroundStyle(OctoColor.textMuted)
                 default:
                     Image(systemName: "magnifyingglass").foregroundStyle(OctoColor.textMuted)
                 }

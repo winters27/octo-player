@@ -22,18 +22,25 @@ struct NotInLibraryMark: View {
     }
 }
 
-/// A cover with the not-in-library mark when the item is not in the library.
+/// A cover with the not-in-library mark when the item is not in the library. `mark` off (an
+/// artist: never added, only their music) draws no plus and only says it to VoiceOver.
 struct BadgedCover: View {
     let id: String?
     var size: CGFloat
     var radius: CGFloat = OctoRadius.artM
     var external = false
+    var mark = true
 
     var body: some View {
-        Cover(id: id, size: size, radius: radius, online: external)
+        let cover = Cover(id: id, size: size, radius: radius, online: external)
             .overlay(alignment: .bottomTrailing) {
-                if external { NotInLibraryMark(artSize: size, round: radius >= size / 2) }
+                if external && mark { NotInLibraryMark(artSize: size, round: radius >= size / 2) }
             }
+        if external && !mark {
+            cover.accessibilityElement().accessibilityLabel(notInLibraryText)
+        } else {
+            cover
+        }
     }
 }
 
@@ -730,7 +737,7 @@ struct StationCard: View {
 }
 
 /// An artist as a circle with the name under it. A library artist opens its menu on a long
-/// press; one only on the server carries the not-in-library mark and opens as the server has it.
+/// press; one only on the server opens as the server has it, with no plus (never added itself).
 struct ArtistCircle: View {
     let id: String
     let name: String
@@ -743,7 +750,7 @@ struct ArtistCircle: View {
     var body: some View {
         NavigationLink(value: external ? Route.onlineArtist(id: id, name: name) : Route.artist(id: id, name: name)) {
             VStack(spacing: 8) {
-                BadgedCover(id: coverArt, size: size, radius: size / 2, external: external)
+                BadgedCover(id: coverArt, size: size, radius: size / 2, external: external, mark: false)
                 Text(name).font(.octoCaption).foregroundStyle(OctoColor.textPrimary).lineLimit(1).frame(width: size)
             }
         }

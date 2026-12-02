@@ -69,6 +69,21 @@ import Testing
         #expect(noticeDestination(["open": 3]) == nil)
     }
 
+    /// The plus on artwork says it can be added, so an artist's picture never has one; VoiceOver still
+    /// hears that it is not in the library.
+    @Test func anArtistsPictureHasNoPlus() throws {
+        let sources = try LaunchSourceTests.sources()
+        let parts = try LaunchSourceTests.code(at: "Octo/Discovery/DiscoveryParts.swift", in: sources)
+        #expect(LaunchSourceTests.count(#"outside: outside, mark: false\)"#, in: parts) == 2)
+        let components = try LaunchSourceTests.code(at: "Octo/Screens/Components.swift", in: sources)
+        #expect(components.contains("BadgedCover(id: coverArt, size: size, radius: size / 2, external: external, mark: false)"))
+        #expect(components.contains("if external && mark { NotInLibraryMark("))
+        // Search marks where its finds begin with a divider, not a plus.
+        let search = try LaunchSourceTests.code(at: "Octo/Screens/SearchView.swift", in: sources)
+        #expect(!search.contains(#"systemName: "plus""#))
+        #expect(search.contains("if look == .found {"))
+    }
+
     /// The app's wiring, which no unit test reaches.
     @Test func theAppAsksSiriSchedulesTheNoticeAndRoutesTapsThroughLaunch() throws {
         let sources = try LaunchSourceTests.sources()

@@ -119,15 +119,17 @@ struct SideScroller<Content: View>: View {
     }
 }
 
-/// A cover with the not-in-library mark when the thing is not in the library.
+/// A cover with the not-in-library mark when the thing is not in the library; `mark` off for an
+/// artist, which is never added, only their music.
 struct OutsideCover: View {
     let id: String?
     let size: CGFloat
     var radius: CGFloat = OctoRadius.artM
     var outside = false
+    var mark = true
 
     var body: some View {
-        BadgedCover(id: id, size: size, radius: radius, external: outside)
+        BadgedCover(id: id, size: size, radius: radius, external: outside, mark: mark)
             .accessibilityElement()
             .accessibilityLabel(artworkDescription(nil, outside: outside) ?? "")
             .accessibilityHidden(!outside)
@@ -170,8 +172,8 @@ struct OnlineAlbumCard: View {
     }
 }
 
-/// An artist on the server, as a round picture with the name under it and the not-in-library
-/// mark. No menu; a tap opens the artist's page from the server.
+/// An artist on the server, as a round picture with the name under it (no plus: an artist is never
+/// added, only their music). No menu; a tap opens the artist's page from the server.
 struct OnlineArtistCircle: View {
     let id: String
     let name: String
@@ -182,7 +184,7 @@ struct OnlineArtistCircle: View {
     var body: some View {
         NavigationLink(value: Route.onlineArtist(id: id, name: name)) {
             VStack(spacing: 8) {
-                OutsideCover(id: coverArt, size: 96, radius: 48, outside: outside)
+                OutsideCover(id: coverArt, size: 96, radius: 48, outside: outside, mark: false)
                 Text(name)
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textPrimary)
@@ -206,8 +208,8 @@ struct ArtistListRow: View {
     let coverArt: String?
     let albumCount: Int
     var library: LibraryArtist?
-    /// An artist the server found online, not in the library: its page is the server's, its picture
-    /// has the not-in-library mark, and its album count shows only when known.
+    /// An artist the server found online, not in the library: its page is the server's, VoiceOver
+    /// says it is not in the library, and its album count shows only when known.
     var outside = false
     var opened: () -> Void = {}
     @Environment(Router.self) private var router
@@ -219,7 +221,7 @@ struct ArtistListRow: View {
             router.go(outside ? .onlineArtist(id: id, name: name) : .artist(id: id, name: name))
         } label: {
             HStack(spacing: 12) {
-                OutsideCover(id: coverArt, size: 48, radius: 24, outside: outside)
+                OutsideCover(id: coverArt, size: 48, radius: 24, outside: outside, mark: false)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(.octoBodySmall).foregroundStyle(OctoColor.textPrimary).lineLimit(1)
                     if !outside || albumCount > 0 {
