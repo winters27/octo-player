@@ -319,6 +319,10 @@ compose.desktop {
         // library through System.load; Java 24 and later warn about that on
         // every start and plan to block it unless the app says it may.
         jvmArgs("--enable-native-access=ALL-UNNAMED")
+        // On a Mac, the app asks macOS to leave full screen through
+        // com.apple.eawt (the title bar's Exit full screen, Control-Command-F),
+        // which Java keeps to itself unless the app is given it.
+        if (System.getProperty("os.name").startsWith("Mac")) jvmArgs("--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED")
         // `-Pocto.checkPlay=build/check/tone.wav` plays a made-up tone once
         // the window opens and prints what the engine says (audio/SoundCheck.kt).
         providers.gradleProperty("octo.checkPlay").orNull?.let { jvmArgs("-Docto.checkPlay=${file(it).absolutePath}") }

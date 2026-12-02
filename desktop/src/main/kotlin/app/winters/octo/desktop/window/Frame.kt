@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +66,41 @@ val TitleBarHeight = 40.dp
 
 // Room left of the title bar's controls for the macOS traffic lights.
 val MacLightsRoom = 76.dp
+
+// macOS centres its traffic lights in its own 28 pt title bar, 14 pt from
+// the window's top; the strip's buttons are raised to that line by keeping
+// this much of the strip's height below them.
+val MacLightsLift = TitleBarHeight - 28.dp
+
+// Room before the strip's first button on a Mac: the lights' room, except in
+// macOS's own full screen, where the system hides the lights until the
+// pointer reaches the top.
+fun macTitleRoom(fullScreen: Boolean): Dp = if (fullScreen) 12.dp else MacLightsRoom
+
+// The words on the button out of macOS's full screen.
+const val EXIT_FULL_SCREEN = "Exit full screen"
+
+// Whether a key press is macOS's own full-screen shortcut, Control-Command-F.
+fun isMacFullScreenKey(key: androidx.compose.ui.input.key.Key, ctrl: Boolean, meta: Boolean, alt: Boolean, shift: Boolean): Boolean =
+    key == androidx.compose.ui.input.key.Key.F && ctrl && meta && !alt && !shift
+
+// Leaves or enters macOS's own full screen, as the green button does. The
+// Mac app is given com.apple.eawt for this (desktop/build.gradle.kts);
+// anywhere else, or without it, nothing happens.
+fun toggleMacFullScreen(window: Window) {
+    runCatching {
+        val type = Class.forName("com.apple.eawt.Application")
+        val app = type.getMethod("getApplication").invoke(null)
+        type.getMethod("requestToggleFullScreen", Window::class.java).invoke(app, window)
+    }
+}
+
+// Whether a window fills its whole screen, as macOS's own full screen makes
+// it (a zoomed window leaves the menu bar).
+fun fillsScreen(window: Window): Boolean {
+    val screen = window.graphicsConfiguration?.bounds ?: return false
+    return window.width == screen.width && window.height == screen.height
+}
 
 // The window drawn by the app, for Windows and Linux: its own title bar,
 // dragging, edges to resize by, and a maximize of its own. A window
@@ -334,6 +372,27 @@ fun BoxScope.ResizeEdges(frame: Frame, thickness: Dp = 5.dp) {
 
 // A bar of the title bar's height.
 @Composable
-fun TitleStrip(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    Row(modifier.fillMaxWidth().height(TitleBarHeight), verticalAlignment = Alignment.CenterVertically, content = content)
+fun TitleStrip(modifier: Modifier = Modifier, lift: Dp = 0.dp, content: @Composable RowScope.() -> Unit) {
+    Row(modifier.fillMaxWidth().height(TitleBarHeight).padding(bottom = lift), verticalAlignment = Alignment.CenterVertically, content = content)
+}
+
+// The system window the app is drawn in, where it has one (none in the
+// screenshots and in a window host of its own).
+val LocalAwtWindow = staticCompositionLocalOf<Window?> { null }
+
+// Whether this window is in macOS's own full screen, followed as it changes.
+@Composable
+fun rememberMacFullScreen(window: Window?): Boolean {
+    if (window == null) return false
+    var full by remember(window) { mutableStateOf(fillsScreen(window)) }
+    DisposableEffect(window) {
+        val listener = object : ComponentAdapter() {
+            override fun componentResized(e: ComponentEvent?) {
+                full = fillsScreen(window)
+            }
+        }
+        window.addComponentListener(listener)
+        onDispose { window.removeComponentListener(listener) }
+    }
+    return full
 }

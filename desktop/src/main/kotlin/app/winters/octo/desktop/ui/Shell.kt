@@ -156,7 +156,12 @@ import app.winters.octo.desktop.pages.SongsPage
 import app.winters.octo.desktop.search.omniPanelPlace
 import app.winters.octo.desktop.search.railFieldPlace
 import app.winters.octo.desktop.window.Frame
-import app.winters.octo.desktop.window.MacLightsRoom
+import app.winters.octo.desktop.window.MacLightsLift
+import app.winters.octo.desktop.window.macTitleRoom
+import app.winters.octo.desktop.window.rememberMacFullScreen
+import app.winters.octo.desktop.window.toggleMacFullScreen
+import app.winters.octo.desktop.window.EXIT_FULL_SCREEN
+import app.winters.octo.desktop.window.LocalAwtWindow
 import app.winters.octo.desktop.window.ResizeEdges
 import app.winters.octo.desktop.window.TitleBarHeight
 import app.winters.octo.desktop.window.TitleStrip
@@ -673,8 +678,16 @@ private fun OmniboxOver(app: AppState, backdrop: HazeState) {
 private fun TitleBar(app: AppState, frame: Frame?, onClose: () -> Unit) {
     // Over the full player, its ink, so they read on a light loop too.
     val ink = app.playerInk.takeIf { app.fullPlayer }
-    TitleStrip {
-        if (app.mac) Spacer(Modifier.width(MacLightsRoom)) else Spacer(Modifier.width(Space.M))
+    // On a Mac the buttons sit on the traffic lights' line, after their room.
+    // In full screen, where macOS hides the lights, they are centred and led
+    // by a button out of full screen, so the way out is always on screen.
+    val window = LocalAwtWindow.current
+    val macFull = if (app.mac) rememberMacFullScreen(window) else false
+    TitleStrip(lift = if (app.mac && !macFull) MacLightsLift else 0.dp) {
+        if (app.mac) Spacer(Modifier.width(macTitleRoom(macFull))) else Spacer(Modifier.width(Space.M))
+        if (macFull && window != null) {
+            IconAction(OctoIcons.Restore, EXIT_FULL_SCREEN, { toggleMacFullScreen(window) }, size = ControlHeight.S, iconSize = IconSize.Toolbar, tint = ink ?: OctoColors.TextPrimary)
+        }
         if (app.connection != null) {
             // In Settings it is always the way out, to Home when Settings
             // was the first page shown.

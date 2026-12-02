@@ -62,6 +62,9 @@ import app.winters.octo.desktop.settings.systemTextScale
 import app.winters.octo.desktop.settings.textScale
 import app.winters.octo.desktop.system.AudioDropZone
 import app.winters.octo.desktop.system.DeviceMode
+import app.winters.octo.desktop.window.LocalAwtWindow
+import app.winters.octo.desktop.window.isMacFullScreenKey
+import app.winters.octo.desktop.window.toggleMacFullScreen
 import app.winters.octo.desktop.system.LocalSystem
 import app.winters.octo.desktop.system.PortalWatcher
 import app.winters.octo.desktop.system.MemoryLog
@@ -237,6 +240,8 @@ fun main(args: Array<String>) {
         val keyboard = remember { FocusVisibility() }
         val arrows = remember { ArrowKeys() }
         var frame by remember { mutableStateOf<Frame?>(null) }
+        // The system window, once made, for the keys that act on it.
+        var awtWindow by remember { mutableStateOf<java.awt.Window?>(null) }
         // Where the window last was at its own size, for the next run.
         var floating by remember { mutableStateOf(spot.copy(maximized = false)) }
         fun maximizedNow() = frame?.maximized ?: (windowState.placement == WindowPlacement.Maximized)
@@ -316,6 +321,11 @@ fun main(args: Array<String>) {
                 if (system.shortcuts.recording != null) {
                     return@Window system.shortcuts.pressed((event.nativeKeyEvent as? java.awt.event.KeyEvent)?.keyCode ?: 0, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed, event.isMetaPressed)
                 }
+                // Control-Command-F in or out of full screen, as every Mac app does.
+                if (app.mac && isMacFullScreenKey(event.key, event.isCtrlPressed, event.isMetaPressed, event.isAltPressed, event.isShiftPressed)) {
+                    awtWindow?.let(::toggleMacFullScreen)
+                    return@Window true
+                }
                 val press = KeyPress(event.key, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed, event.isMetaPressed)
                 val shortcut = shortcutFor(press, app.mac, typing.active, lists.active, arrows = arrows.claimed || app.popups.open, menuSettings = system.macSettingsMenu) ?: return@Window false
                 app.perform(shortcut, typing.active)
@@ -323,6 +333,7 @@ fun main(args: Array<String>) {
         ) {
             // Before the window first draws, so its surfaces know their pixels.
             remember { useTextPixels(window, appTextPixels) }
+            remember(window) { awtWindow = window }
             // What the drawing let go of closes as this window draws.
             FollowLateCloses()
             WarmCrispIcons()
@@ -492,6 +503,7 @@ fun main(args: Array<String>) {
                         LocalListFocus provides lists,
                         LocalWindowShown provides (system.windowVisible && !windowState.isMinimized),
                         LocalSoftwareDrawing provides software,
+                        LocalAwtWindow provides window,
                     ) {
                         AudioDropZone(system::openFiles) { Shell(app, own, ::closeWindow) }
                     }
