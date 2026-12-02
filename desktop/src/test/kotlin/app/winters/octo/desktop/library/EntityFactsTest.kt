@@ -211,6 +211,7 @@ class EntityFactsTest {
         assertEquals(listOf("Albums", "Albums not in your library", "Singles and EPs not in your library"), shelves.map { it.title })
         assertEquals(listOf(listOf("a", "b"), listOf("x"), listOf("s")), shelves.map { shelf -> shelf.albums.map { it.id } })
         assertEquals(shelves.map { it.key }.distinct(), shelves.map { it.key })
+        assertEquals(listOf(false, true, true), shelves.map { it.outside })
         val online = artistShelves(listOf(found, single), emptyList(), setOf("x", "s"), known = false)
         assertEquals(listOf("Albums", "Singles and EPs"), online.map { it.title })
     }

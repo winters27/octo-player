@@ -227,7 +227,9 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                             app,
                             buildList {
                                 if (top.isNotEmpty()) add("Top songs" to { jump("top-title") })
-                                groups.forEach { shelf -> add(shelf.title to { jump("group-${shelf.key}") }) }
+                                // The shelves found online share one link, to the first of them.
+                                groups.filterNot { it.outside }.forEach { shelf -> add(shelf.title to { jump("group-${shelf.key}") }) }
+                                groups.firstOrNull { it.outside }?.let { first -> add("Not in your library" to { jump("group-${first.key}") }) }
                                 if (artist.similar.isNotEmpty()) add("Similar artists" to { jump("similar-title") })
                                 if (playAlbums.isNotEmpty()) add("All songs" to { jump("all-title") })
                             },

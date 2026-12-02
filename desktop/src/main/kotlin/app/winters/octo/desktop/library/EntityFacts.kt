@@ -86,8 +86,9 @@ fun artistPlayAlbums(albums: List<Album>, libraryOnly: Boolean, known: Boolean =
     return if (libraryOnly || known) library else library.ifEmpty { albums }
 }
 
-// One shelf of an artist page: its jump key, its title and its albums.
-data class ArtistShelf(val key: String, val title: String, val albums: List<Album>)
+// One shelf of an artist page: its jump key, its title, its albums, and
+// whether it is one of a library artist's shelves of releases found online.
+data class ArtistShelf(val key: String, val title: String, val albums: List<Album>, val outside: Boolean = false)
 
 // An artist page's shelves, by kind: the library's albums and the albums by
 // others they are on, then, for an artist the library knows, the releases
@@ -100,7 +101,7 @@ fun artistShelves(shelfAlbums: List<Album>, appears: List<Album>, own: Set<Strin
     val mine = groupAlbums(library) { it.id in own }.map { (group, albums) -> ArtistShelf(group.name, group.title, albums) }
     val apart = known || library.isNotEmpty()
     val theirs = groupAlbums(outside) { true }.map { (group, albums) ->
-        if (apart) ArtistShelf("outside-${group.name}", "${group.title} not in your library", albums) else ArtistShelf(group.name, group.title, albums)
+        if (apart) ArtistShelf("outside-${group.name}", "${group.title} not in your library", albums, outside = true) else ArtistShelf(group.name, group.title, albums)
     }
     return mine + theirs
 }

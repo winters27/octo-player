@@ -37,6 +37,9 @@ desktop/src/main/kotlin/app/winters/octo/desktop/sound/EqCurve.kt | Color.Black 
 desktop/src/main/kotlin/app/winters/octo/desktop/system/MiniPlayer.kt | Color.Black | over-art
 desktop/src/main/kotlin/app/winters/octo/desktop/ui/Ambience.kt | Color(0xFF9061FA) | token
 desktop/src/main/kotlin/app/winters/octo/desktop/ui/Ambience.kt | Color.White | token
+desktop/src/main/kotlin/app/winters/octo/desktop/ui/Common.kt | Color.Black | over-art
+desktop/src/main/kotlin/app/winters/octo/desktop/ui/Common.kt | Color.White | over-art
+desktop/src/main/kotlin/app/winters/octo/desktop/ui/Common.kt | Color.White | over-art
 desktop/src/main/kotlin/app/winters/octo/desktop/ui/FullPlayer.kt | Color.White | over-art
 desktop/src/main/kotlin/app/winters/octo/desktop/ui/FullPlayer.kt | Color.Black | over-art
 desktop/src/main/kotlin/app/winters/octo/desktop/ui/FullPlayer.kt | Color.Black | over-art

@@ -38,6 +38,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
+import app.winters.octo.design.Glyph
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -411,6 +418,8 @@ fun MediaCard(
                     placeholder = if (round) OctoIcons.Artist else OctoIcons.Album,
                 )
             }
+            // The plus says it can be added: albums and songs, never an artist.
+            if (online && !round && badge == null) NotInLibraryMark(round = false)
             if (badge != null) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) { badge() }
         }
         Column(Modifier.fillMaxWidth(), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
@@ -418,6 +427,42 @@ fun MediaCard(
             CompositionLocalProvider(LocalKeyboardHere provides (here && keyboard)) { CutTxt(title, OctoType.label) }
             if (subtitle != null) CutTxt(subtitle, OctoType.caption, OctoColors.TextMuted)
             if (note != null) CutTxt(note, OctoType.caption, OctoColors.TextMuted)
+        }
+    }
+}
+
+// The phones' sign on an album or song found online, not in the library: a
+// small dark glass disc in the bottom right of the cover holding a thin plus,
+// at its largest on a card's cover. Only a sign; the card opens as before.
+// An artist carries none: an artist is never added, only their music.
+private val NotInLibraryMarkSize = 20.dp
+private val NotInLibraryMarkFilm = Color.Black.copy(alpha = 0.42f)
+
+// How far in the mark sits: just clear of a square cover's rounded corner, or
+// along a round picture's diagonal far enough in to stay inside the circle.
+// The phones' rule (notInLibraryMarkInset), for a card's cover.
+internal fun notInLibraryMarkInset(art: Dp, mark: Dp, round: Boolean): Dp {
+    val margin = (art * 0.04f).coerceAtLeast(3.dp)
+    if (!round) return margin
+    val radius = art / 2
+    val centre = radius - (radius - margin - mark / 2) / kotlin.math.sqrt(2f)
+    return centre - mark / 2
+}
+
+@Composable
+private fun BoxScope.NotInLibraryMark(round: Boolean) {
+    BoxWithConstraints(Modifier.matchParentSize()) {
+        val inset = notInLibraryMarkInset(maxWidth, NotInLibraryMarkSize, round)
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = inset, bottom = inset)
+                .size(NotInLibraryMarkSize)
+                .background(NotInLibraryMarkFilm, CircleShape)
+                .border(FrameSize.Hairline, Color.White.copy(alpha = 0.22f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Glyph(OctoIcons.NotInLibrary, size = NotInLibraryMarkSize * 0.68f, tint = Color.White.copy(alpha = 0.9f), exact = true)
         }
     }
 }

@@ -14,6 +14,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import app.winters.octo.design.SeparatorColor
+import app.winters.octo.ui.search.FOUND_OUTSIDE
 import app.winters.octo.desktop.search.OnlinePhase
 import app.winters.octo.desktop.ui.rowHeightFor
 import app.winters.octo.ui.family.TRY_AGAIN
@@ -52,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.FitOrElse
 import app.winters.octo.design.GlassField
@@ -68,7 +72,6 @@ import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.library.SongColumn
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
-import app.winters.octo.design.PageSize
 import app.winters.octo.desktop.search.SearchFilter
 import app.winters.octo.desktop.search.cardShow
 import app.winters.octo.desktop.ui.PageSide
@@ -97,9 +100,10 @@ fun SearchPage(app: AppState, visit: Visit) {
     // How many cards go across is read from the page's own width.
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val fits = CardFits(
-            line = ((maxWidth - PageSide * 2) / ShelfCardWidth).toInt().coerceAtLeast(1),
+            line = cardLineFit(maxWidth),
             albums = cardColumns(maxWidth),
-            artists = cardColumns(maxWidth, PageSize.ArtistCard),
+            // The Artists filter's circles are the library Artists page's size.
+            artists = cardColumns(maxWidth),
         )
         SearchBody(app, visit, fits)
     }
@@ -158,6 +162,14 @@ private fun SearchBody(app: AppState, visit: Visit, fits: CardFits) {
 // and in a filter's grid of albums or of artists.
 private class CardFits(val line: Int, val albums: Int, val artists: Int)
 
+// The space a card keeps around its cover on each side (MediaCard's padding).
+private val CardInset = 8.dp
+
+// How many cards All's line holds on a page `width` wide. A card's own inset
+// after its cover may sit in the page's margin, so the line counts the covers
+// that fit, not their padded boxes.
+internal fun cardLineFit(width: Dp): Int = ((width - PageSide * 2 + CardInset) / ShelfCardWidth).toInt().coerceAtLeast(1)
+
 // Whether a search looks for radio, which the Live radio page finds.
 fun asksForRadio(text: String): Boolean {
     val words = text.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
@@ -198,11 +210,12 @@ private fun LazyListScope.before(app: AppState, found: SearchFound, online: Onli
         val waiting = look(online, app.wantsOnline(), outside.artists.size) == OutsideLook.Looking
         val show = cardShow(library.artists.size, outside.artists.size, fits.line, all, library.moreArtists, waiting)
         item(key = "artists") { SectionTitle("Artists", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Artists) } }
-        val cards = library.artists.take(show.library).map { it to false } + outside.artists.take(show.outside).map { it to true }
         if (all) {
+            val cards = library.artists.take(show.library).map { it to false } + outside.artists.take(show.outside).map { it to true }
             cardLine("artist-cards", cards, show.holes) { (artist, out) -> ArtistCard(app, artist, outside = out) }
         } else {
-            cardGrid("artist-cards", cards, fits.artists) { (artist, out) -> ArtistCard(app, artist, outside = out) }
+            val look = look(online, app.wantsOnline(), outside.artists.size)
+            splitGrid(app, "artist-cards", library.artists, outside.artists, fits.artists, look, "artists", online) { artist, out -> ArtistCard(app, artist, outside = out) }
         }
     }
     val songsLook = look(online, app.wantsOnline(), outside.songs.size)
@@ -225,23 +238,28 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
     val wanted = app.wantsOnline()
     // A page that found nothing anywhere says so once, above.
     if (library.isEmpty && outside.isEmpty && online == OnlinePhase.Done) return
+    // A filter that found nothing of its kind still says where the server stands.
     when (model.filter) {
-        SearchFilter.Albums -> outsideLine(app, look(online, wanted, outside.albums.size + outside.partAlbums.size), "albums", online)
-        SearchFilter.Artists -> outsideLine(app, look(online, wanted, outside.artists.size), "artists", online)
+        SearchFilter.Albums -> if (library.albums.isEmpty() && outside.albums.isEmpty() && outside.partAlbums.isEmpty()) {
+            outsideLine(app, look(online, wanted, 0), "albums", online, "albums-line")
+        }
+        SearchFilter.Artists -> if (library.artists.isEmpty() && outside.artists.isEmpty()) {
+            outsideLine(app, look(online, wanted, 0), "artists", online, "artists-line")
+        }
         SearchFilter.All, SearchFilter.Songs, SearchFilter.Playlists -> Unit
     }
     artistTopSongs(app, model.tops)
     val all = model.filter == SearchFilter.All
     val outsideAlbums = outside.partAlbums + outside.albums
     if (library.albums.size + outsideAlbums.size > 0) {
-        val waiting = look(online, wanted, outsideAlbums.size) == OutsideLook.Looking
-        val show = cardShow(library.albums.size, outsideAlbums.size, fits.line, all, library.moreAlbums, waiting)
+        val albumsLook = look(online, wanted, outsideAlbums.size)
+        val show = cardShow(library.albums.size, outsideAlbums.size, fits.line, all, library.moreAlbums, albumsLook == OutsideLook.Looking)
         item(key = "albums") { SectionTitle("Albums", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Albums) } }
-        val cards = library.albums.take(show.library).map { it to false } + outsideAlbums.take(show.outside).map { it to true }
         if (all) {
+            val cards = library.albums.take(show.library).map { it to false } + outsideAlbums.take(show.outside).map { it to true }
             cardLine("album-cards", cards, show.holes) { (album, out) -> AlbumCard(app, album, outside = out) }
         } else {
-            cardGrid("album-cards", cards, fits.albums) { (album, out) -> AlbumCard(app, album, outside = out) }
+            splitGrid(app, "album-cards", library.albums, outsideAlbums, fits.albums, albumsLook, "albums", online) { album, out -> AlbumCard(app, album, outside = out) }
         }
     }
     if (library.playlists.isNotEmpty()) {
@@ -265,7 +283,7 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
         if (all) {
             cardLine("out-artist-cards", cards, holes = 0) { ArtistCard(app, it, outside = true) }
         } else {
-            cardGrid("out-artist-cards", cards, fits.artists) { ArtistCard(app, it, outside = true) }
+            splitGrid(app, "out-artist-cards", emptyList(), cards, fits.artists, OutsideLook.Found, "artists", online) { artist, _ -> ArtistCard(app, artist, outside = true) }
         }
     }
 }
@@ -281,18 +299,61 @@ private fun songsNote(app: AppState, found: SearchFound, filter: SearchFilter, o
     val look = look(online, app.wantsOnline(), found.outside.songs.size)
     val text = outsideLine(look, app.search?.text.orEmpty(), "songs") ?: return null
     val library = if (filter == SearchFilter.All) found.library.songs.take(LIBRARY_SONGS_SHOWN).size else found.library.songs.size
+    // Once the finds are in, the note is the divider where they begin.
     return TableNote(
         at = library,
-        icon = { OutsideMark(look) },
+        icon = { if (look != OutsideLook.Found) OutsideMark(look) },
         waiting = if (look == OutsideLook.Looking) WAITING_ROWS else 0,
-    ) { OutsideWords(app, look, text, online) }
+    ) { if (look == OutsideLook.Found) OutsideDividerWords() else OutsideWords(app, look, text, online) }
 }
 
-// Under the albums or artists of a filter: the same line, on its own.
-private fun LazyListScope.outsideLine(app: AppState, look: OutsideLook, kind: String, online: OnlinePhase) {
+// A filter's cards in two parts: the library's, then where the finds begin,
+// a divider naming them once they are in (no plus: it marks where they
+// start, it adds nothing), or the server's state while it looks, could not
+// be asked or found none; then the finds.
+private fun <T> LazyListScope.splitGrid(
+    app: AppState,
+    key: String,
+    library: List<T>,
+    outside: List<T>,
+    columns: Int,
+    look: OutsideLook,
+    kind: String,
+    online: OnlinePhase,
+    card: @Composable (T, Boolean) -> Unit,
+) {
+    cardGrid("$key-library", library, columns) { card(it, false) }
+    if (look == OutsideLook.Found) {
+        if (outside.isNotEmpty()) item(key = "$key-divider") { OutsideDivider(Modifier.padding(start = CardInset, end = CardInset)) }
+    } else {
+        outsideLine(app, look, kind, online, "$key-line")
+    }
+    cardGrid("$key-outside", outside, columns) { card(it, true) }
+}
+
+// Where the results not in the library begin: their name in quiet small
+// words, then a hairline to the end of the row.
+@Composable
+private fun OutsideDivider(modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(top = Space.L, bottom = Space.S),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.M),
+    ) { OutsideDividerWords() }
+}
+
+@Composable
+private fun RowScope.OutsideDividerWords() {
+    Txt(FOUND_OUTSIDE, OctoType.caption, OctoColors.TextMuted, Modifier.semantics { heading() })
+    Box(Modifier.weight(1f).height(FrameSize.Hairline).background(SeparatorColor))
+}
+
+// Where a filter's finds would begin, while the server looks, could not be
+// asked or found none: the state's line, on its own.
+private fun LazyListScope.outsideLine(app: AppState, look: OutsideLook, kind: String, online: OnlinePhase, key: String) {
     val model = app.search ?: return
     val text = outsideLine(look, model.text, kind) ?: return
-    item(key = "outside-line") {
+    item(key = key) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = RowHeight.Regular).padding(horizontal = Space.M),
             verticalAlignment = Alignment.CenterVertically,
@@ -305,14 +366,14 @@ private fun LazyListScope.outsideLine(app: AppState, look: OutsideLook, kind: St
 }
 
 // The line's mark: a spinner in the key colour while the server looks, an
-// orange sign when it could not be asked, a plus over the finds, and the
-// search glass when it found none.
+// orange sign when it could not be asked, and the search glass when it found
+// none. Found finds have the divider instead.
 @Composable
 private fun OutsideMark(look: OutsideLook) {
     when (look) {
         OutsideLook.Looking -> Spinner(size = 18.dp, color = LocalKeyColour.current)
         OutsideLook.Failed -> Glyph(OctoIcons.Info, size = IconSize.Toolbar, tint = OctoColors.SignalOrange)
-        OutsideLook.Found -> Glyph(OctoIcons.Add, size = IconSize.Toolbar, tint = OctoColors.TextMuted)
+        OutsideLook.Found -> Unit
         else -> Glyph(OctoIcons.Search, size = IconSize.Toolbar, tint = OctoColors.TextMuted)
     }
 }
