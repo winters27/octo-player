@@ -344,8 +344,9 @@ private fun UtilityZone(app: AppState, state: PlayerState, compact: Boolean = fa
 }
 
 // What is used now and then: the full player, where the sound goes, the
-// sleep timer, stopping after this song, a radio from it, the song's
-// details (with its format) and the mini player. Lit while a timer is set.
+// sleep timer, stopping after this song, adding it to a playlist, a radio
+// from it, its details (with its format) and the mini player. Lit while a
+// timer is set.
 @Composable
 private fun MoreButton(app: AppState, state: PlayerState, compact: Boolean) {
     var anchor by remember { mutableStateOf(IntRect.Zero) }
@@ -358,11 +359,13 @@ private fun MoreButton(app: AppState, state: PlayerState, compact: Boolean) {
     }
 }
 
-private enum class MorePage { Main, Output, Sleep }
+private enum class MorePage { Main, Output, Sleep, Playlists }
 
 @Composable
 private fun ColumnScope.MoreMenu(app: AppState, close: () -> Unit, compact: Boolean) {
     var page by remember { mutableStateOf(MorePage.Main) }
+    // Keep the chosen song if playback advances while its playlist is picked.
+    var playlistSong by remember { mutableStateOf<Song?>(null) }
     val now by app.player.state.collectAsState()
     val sleep by app.sleep.state.collectAsState()
     when (page) {
@@ -391,9 +394,15 @@ private fun ColumnScope.MoreMenu(app: AppState, close: () -> Unit, compact: Bool
                 enabled = now.current != null,
             )
             MenuSeparator()
+            val song = now.current?.song
+            if (song != null && (!song.isExternal || app.playlistSongs)) {
+                MenuRow("Add to playlist", {
+                    playlistSong = song
+                    page = MorePage.Playlists
+                }, OctoIcons.AddToPlaylist, more = true, enabled = app.connection != null)
+            }
             // Songs like this one after it, as the song menu's Start radio.
             // A file opened from this computer has none on the server.
-            val song = now.current?.song
             MenuRow("Start radio", { song?.let(app::startRadio); close() }, OctoIcons.Radio, enabled = song != null && app.connection != null && !isOpenedFile(song.id))
             MenuRow("Song details", { app.showInfo(null); close() }, OctoIcons.Info, enabled = now.current != null, detail = formatLabel(now.format))
             // Another YouTube video for a song found online, on a server that
@@ -410,6 +419,10 @@ private fun ColumnScope.MoreMenu(app: AppState, close: () -> Unit, compact: Bool
         }
         MorePage.Output -> OutputMenu(app, back = { page = MorePage.Main }, close = close)
         MorePage.Sleep -> SleepMenu(app, sleep, back = { page = MorePage.Main }, close = close)
+        MorePage.Playlists -> {
+            val song = playlistSong ?: return
+            PlaylistChooser(app, { listOf(song) }, close, forFind = app.playlistSongs && song.isExternal) { page = MorePage.Main }
+        }
     }
 }
 
