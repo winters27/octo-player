@@ -41,6 +41,8 @@ With Navidrome or any Subsonic server, every app is a full player for the music 
 
 For Windows and Linux (a Mac build for Apple silicon is coming). Several servers with one-click switching, a song table you can sort and resize, **Ctrl+K** to search or run a command from anywhere, live lists built from rules, Library health, a mini player, and media keys.
 
+To add the playing song to a playlist, open **…** in the bottom player, choose **Add to playlist**, then pick a playlist or create a new one.
+
 <table>
 <tr><td width="50%" valign="top"><img src="docs/images/desktop-album.webp" alt="An album, with the songs you have marked"><br><sub>An album, with the songs you have marked</sub></td><td width="50%" valign="top"><img src="docs/images/desktop-player.webp" alt="The full player"><br><sub>The full player</sub></td></tr>
 <tr><td width="50%" valign="top"><img src="docs/images/desktop-search.webp" alt="Search: your music, then what Octo found"><br><sub>Search: your music, then what Octo found</sub></td><td width="50%" valign="top"><img src="docs/images/desktop-artist.webp" alt="An artist"><br><sub>An artist</sub></td></tr>
