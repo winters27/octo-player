@@ -27,7 +27,7 @@ class MacTitleStripTest {
     @Test
     fun theShellsStripUsesThem() {
         val shell = File("src/main/kotlin/app/winters/octo/desktop/ui/Shell.kt").readText()
-        assertTrue(shell.contains("TitleStrip(lift = if (app.mac && !macFull) MacLightsLift else 0.dp) {"))
+        assertTrue(shell.contains("TitleStrip(lift = if (app.mac && !macFull) MacLightsLift else Space.None) {"))
         assertTrue(shell.contains("Spacer(Modifier.width(macTitleRoom(macFull)))"))
         assertFalse(shell.contains("Spacer(Modifier.width(MacLightsRoom))"))
         // In full screen the way out is a button on the strip.
