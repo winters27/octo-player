@@ -1,5 +1,8 @@
 package app.winters.octo.diagnostics
 
+import app.winters.octo.diagnostics.crash.NeedleCandidates
+import app.winters.octo.diagnostics.crash.Needles
+
 // One launch as the launch record keeps it. The time comes in already
 // formatted (yyyy-MM-dd'T'HH:mm:ss, local time); nothing here formats or
 // parses a time.
@@ -16,13 +19,34 @@ data class LaunchFacts(
 data class ExitCount(val side: String, val kind: String, val count: Int)
 
 // The known values the scrub replaces in the memory log and the crash text:
-// server hosts and labels, user names, and the app's package name, whose
-// dot-separated parts are never replaced.
-data class ScrubNeedles(val servers: List<String>, val users: List<String>, val packageName: String)
+// server hosts and labels, user names, device and computer names, and the
+// app's package name, whose dot-separated parts are never replaced. `folders`
+// are the device's own folders (home, temp, install, kept songs), path
+// prefixes and never known values. `model` and `osReleaseId` feed the filter
+// in Needles.from.
+data class ScrubNeedles(
+    val servers: List<String>,
+    val users: List<String>,
+    val packageName: String,
+    val folders: List<String> = emptyList(),
+    val devices: List<String> = emptyList(),
+    val computers: List<String> = emptyList(),
+    val model: String = "",
+    val osReleaseId: String? = null,
+) {
+    // The filtered values, each `server:<value>` or `user:<value>`.
+    val entries: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val parts = packageName.split('.').filter { it.isNotEmpty() }
+        Needles.from(NeedleCandidates(servers, users, devices, computers), model, osReleaseId)
+            .filterNot { entry -> parts.any { Needles.asciiEquals(it, Needles.valueOf(entry)) } }
+    }
+
+    fun config(): ScrubConfig = ScrubConfig(needles = entries, folders = folders, headings = DetailsHeading.lines)
+}
 
 // The report's sections after its first lines. A section left out is not
 // written at all, its heading included.
-enum class BugDetailsSection { Launches, Exits, MemoryLog, Crash }
+enum class BugDetailsSection { UpTime, MemoryNow, Settings, Launches, Exits, MemoryLog, Crash }
 
 // Everything a bug report is made from. A null value is one that was not
 // read; a section whose part was not read in time is left out.
@@ -110,52 +134,64 @@ object BugDetails {
         return SIDES.flatMap { side -> EXIT_KINDS.mapNotNull { kind -> sums[side to kind]?.let { Triple(side, kind, it) } } }
     }
 
-    // The whole file: LF line ends and one final LF. Every line is scrubbed;
-    // the known values are replaced only in the memory log and the crash text.
-    // A section left out is not written, its heading included.
+    // The whole file: LF line ends and one final LF. Every line is scrubbed
+    // through DetailsScrub.text; the known values are replaced only in the
+    // memory log and the crash text. A section left out is not written, its
+    // heading included.
     fun text(input: BugDetailsInput): String {
         val values = input.settings.toMap()
         val out = input.leftOut
+        val config = input.needles.config()
+        val patternsOnly = ScrubConfig(folders = config.folders, headings = config.headings)
         val fixed = buildList {
             add("Octo ${input.version.orUnknown()} (${input.build.orUnknown()})")
             add(input.system.orUnknown())
-            add(input.upMinutes?.let { "Up for ${it / 60} h ${it % 60} min" } ?: "Up for $UNKNOWN")
-            add("Memory now: " + input.memoryNow.joinToString(" ") { (name, value) -> "$name=${value.orAsk()}" }.ifEmpty { "?" })
-            add("Settings: " + SETTINGS_NAMES.joinToString(", ") { name -> "$name=${values[name].orUnknown()}" })
+            if (BugDetailsSection.UpTime !in out) add(input.upMinutes?.let { "Up for ${it / 60} h ${it % 60} min" } ?: "Up for $UNKNOWN")
+            if (BugDetailsSection.MemoryNow !in out) {
+                add("Memory now: " + input.memoryNow.joinToString(" ") { (name, value) -> "$name=${value.orAsk()}" }.ifEmpty { "?" })
+            }
+            if (BugDetailsSection.Settings !in out) {
+                add("Settings: " + SETTINGS_NAMES.joinToString(", ") { name -> "$name=${values[name].orUnknown()}" })
+            }
             if (BugDetailsSection.Launches !in out) {
                 add("")
-                add("Last launches (newest last):")
+                add(DetailsHeading.Launches.line)
                 addAll(input.launches.takeLast(LAUNCHES_KEPT).map { "${it.time} kind=${it.kind} ended=${verdict(it)}" }.ifEmpty { listOf(NONE) })
             }
             if (BugDetailsSection.Exits !in out) {
                 add("")
-                add("Exits (last report):")
+                add(DetailsHeading.Exits.line)
                 addAll(exitLines(input.exits))
             }
             if (BugDetailsSection.MemoryLog !in out) {
                 add("")
-                add("Memory log (newest last):")
+                add(DetailsHeading.MemoryLog.line)
             }
-        }.map { DetailsScrub.line(it, null) }
+        }.let { DetailsScrub.text(it.joinToString("\n"), patternsOnly).split('\n') }
         val log = if (BugDetailsSection.MemoryLog in out) {
             emptyList()
+        } else if (input.logLines.isEmpty()) {
+            listOf(NONE)
         } else {
-            input.logLines.takeLast(LOG_LINES_KEPT).map { DetailsScrub.line(it, input.needles) }.ifEmpty { listOf(NONE) }
+            DetailsScrub.text(input.logLines.takeLast(LOG_LINES_KEPT).joinToString("\n"), config).split('\n')
         }
-        val crash = if (BugDetailsSection.Crash in out) emptyList() else listOf("", "Last crash (raw):") + crashLines(input.crash, input.needles)
+        val crash = if (BugDetailsSection.Crash in out) {
+            emptyList()
+        } else {
+            listOf("", DetailsHeading.LastCrash.line) + crashLines(input.crash, config)
+        }
         return (fixed + log + crash).joinToString("\n", postfix = "\n")
     }
 
-    // The crash text scrubbed line by line, then cut to whole lines within
-    // CRASH_CAP_BYTES (a first line longer than that is cut inside it),
-    // ending with the cut line when anything was left out.
-    private fun crashLines(crash: String?, needles: ScrubNeedles): List<String> {
+    // The crash text scrubbed through DetailsScrub.text, then cut to whole
+    // lines within CRASH_CAP_BYTES (a first line longer than that is cut
+    // inside it), ending with the cut line when anything was left out.
+    private fun crashLines(crash: String?, config: ScrubConfig): List<String> {
         if (crash.isNullOrBlank()) return listOf(NONE)
-        val lines = crash.replace("\r\n", "\n").replace('\r', '\n').removeSuffix("\n").split('\n')
+        val lines = DetailsScrub.text(crash, config).removeSuffix("\n").split('\n')
         val kept = ArrayList<String>()
         var bytes = 0
-        for (raw in lines) {
-            val line = DetailsScrub.line(raw, needles)
+        for (line in lines) {
             val size = utf8Size(line) + 1
             if (bytes + size > CRASH_CAP_BYTES) {
                 if (kept.isEmpty()) kept.add(cutToBytes(line, CRASH_CAP_BYTES - 1))

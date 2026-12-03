@@ -1,64 +1,155 @@
 package app.winters.octo.diagnostics
 
+import app.winters.octo.diagnostics.crash.NeedleCandidates
+import app.winters.octo.diagnostics.crash.Needles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.MessageDigest
 
 class DetailsScrubTest {
-    // The first block of scrub-cases.txt: the known values every case uses.
-    private fun needles(block: List<String>): ScrubNeedles {
+    private class Profile(
+        val mode: String,
+        val servers: List<String>,
+        val users: List<String>,
+        val folders: List<String>,
+        val headings: Set<String>,
+    ) {
+        fun config() = ScrubConfig(
+            needles = servers.map { "server:$it" } + users.map { "user:$it" },
+            folders = folders,
+            headings = headings,
+        )
+    }
+
+    private fun readProfile(block: List<String>): Profile {
         val servers = ArrayList<String>()
         val users = ArrayList<String>()
-        var packageName: String? = null
-        for (line in block) {
+        val folders = ArrayList<String>()
+        val headings = LinkedHashSet<String>()
+        var mode = "app"
+        for (line in block.drop(1)) {
             when (line.substringBefore(": ")) {
                 "server" -> servers.add(BugDetailsFiles.value(line, "server"))
                 "user" -> users.add(BugDetailsFiles.value(line, "user"))
-                "package" -> packageName = BugDetailsFiles.value(line, "package")
-                else -> error("unknown needle line: $line")
+                "folder" -> folders.add(BugDetailsFiles.value(line, "folder"))
+                "heading" -> headings.add(BugDetailsFiles.value(line, "heading"))
+                "mode" -> mode = BugDetailsFiles.value(line, "mode")
+                else -> error("unknown profile line: $line")
             }
         }
-        return ScrubNeedles(servers, users, checkNotNull(packageName) { "the needles block names no package" })
+        return Profile(mode, servers, users, folders, headings)
     }
 
-    // Every case of the shared file, each failure listed.
+    private fun filterCase(block: List<String>): String? {
+        fun all(label: String) = block.filter { it.startsWith("$label: ") }.map { BugDetailsFiles.value(it, label) }
+        val model = all("filter-model").firstOrNull() ?: ""
+        val osId = all("filter-os-id").firstOrNull()
+        val entries = Needles.from(
+            NeedleCandidates(all("filter-server"), all("filter-user"), all("filter-device"), all("filter-computer")),
+            model,
+            osId,
+        )
+        val servers = entries.filter { it.startsWith("server:") }.map { it.removePrefix("server:") }
+        val users = entries.filter { it.startsWith("user:") }.map { it.removePrefix("user:") }
+        val wantServers = all("keep-server")
+        val wantUsers = all("keep-user")
+        return if (servers == wantServers && users == wantUsers) null else "filter $block\n  got servers $servers users $users"
+    }
+
     @Test
-    fun everySharedCaseScrubsAsWritten() {
-        val blocks = BugDetailsFiles.blocks("scrub-cases.txt")
-        val needles = needles(blocks.first())
-        val cases = blocks.drop(1)
-        assertTrue("cases: ${cases.size}", cases.size >= 30)
-        val failures = cases.mapNotNull { case ->
-            assertEquals("a case is two lines: $case", 2, case.size)
-            val input = BugDetailsFiles.value(case[0], "in")
-            val expected = BugDetailsFiles.value(case[1], "out")
-            val actual = DetailsScrub.line(input, needles)
-            if (actual == expected) null else "in: $input\n  want: $expected\n  got:  $actual"
+    fun everySharedAppCaseScrubsAsWritten() {
+        val failures = ArrayList<String>()
+        var profile = Profile("app", emptyList(), emptyList(), emptyList(), emptySet())
+        var ran = 0
+        for (block in BugDetailsFiles.blocks("scrub-cases.txt")) {
+            val head = block.first().substringBefore(": ")
+            when {
+                head == "profile" -> profile = readProfile(block)
+                head.startsWith("filter-") -> filterCase(block)?.let { failures.add(it) }.also { ran++ }
+                profile.mode != "app" -> Unit
+                head == "in" -> {
+                    check(block.size == 2) { "a case is two lines: $block" }
+                    val input = BugDetailsFiles.value(block[0], "in")
+                    val want = BugDetailsFiles.value(block[1], "out")
+                    val got = DetailsScrub.text(input, profile.config())
+                    if (got != want) failures.add("in: $input\n  want: $want\n  got:  $got")
+                    ran++
+                }
+                head == "in-lines" -> {
+                    check(block.size == 2) { "a case is two lines: $block" }
+                    val input = BugDetailsFiles.decode(BugDetailsFiles.value(block[0], "in-lines"))
+                    val want = BugDetailsFiles.decode(BugDetailsFiles.value(block[1], "out-lines"))
+                    val got = DetailsScrub.text(input, profile.config())
+                    if (got != want) failures.add("in-lines: ${block[0]}\n  want: $want\n  got:  $got")
+                    ran++
+                }
+                head.startsWith("keep-") -> Unit
+                else -> error("unknown block: $block")
+            }
         }
+        assertTrue("app cases run: $ran", ran >= 100)
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
-    // Without known values a user name stays: the fixed sections run this way.
     @Test
-    fun noNeedlesLeaveKnownValuesAlone() {
-        assertEquals("signed in as brandon_w", DetailsScrub.line("signed in as brandon_w", null))
-        assertEquals("<address> as brandon_w", DetailsScrub.line("https://music.example.com/x as brandon_w", null))
+    fun theSharedCaseFileIsThePinnedOne() {
+        val text = BugDetailsFiles.text("scrub-cases.txt")
+        val hex = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        assertEquals(BugDetailsFiles.text("scrub-cases.txt.sha256").trim().substringBefore(' '), hex)
+        assertEquals("69e1beb945965e6ad467f0167afb83ba0164ef561cfe36d25a725c1d70605a9f", hex)
+        assertTrue(!text.contains('\r'))
     }
 
-    // A known value equal to a mark's word leaves the mark whole.
+    @Test
+    fun noNeedlesLeaveKnownValuesAlone() {
+        assertEquals("signed in as brandon_w", DetailsScrub.text("signed in as brandon_w"))
+        assertEquals("<address> as brandon_w", DetailsScrub.text("https://music.example.com/x as brandon_w"))
+    }
+
     @Test
     fun aKnownValueEqualToAMarkWordLeavesTheMarkAlone() {
         val needles = ScrubNeedles(servers = emptyList(), users = listOf("email"), packageName = "app.winters.octo")
-        assertEquals("mail <email> and <user>", DetailsScrub.line("mail name@example.com and email", needles))
+        assertEquals("mail <email> and <user>", DetailsScrub.text("mail name@example.com and email", needles))
     }
 
-    // Changed known values take effect on the next line.
     @Test
     fun newNeedlesAreUsedAtOnce() {
         val first = ScrubNeedles(listOf("music.example.com"), emptyList(), "app.winters.octo")
         val second = ScrubNeedles(listOf("den.example.net"), emptyList(), "app.winters.octo")
-        assertEquals("host <server>", DetailsScrub.line("host music.example.com", first))
-        assertEquals("host music.example.com", DetailsScrub.line("host music.example.com", second))
-        assertEquals("host <server>", DetailsScrub.line("host den.example.net", second))
+        assertEquals("host <server>", DetailsScrub.text("host music.example.com", first))
+        assertEquals("host music.example.com", DetailsScrub.text("host music.example.com", second))
+        assertEquals("host <server>", DetailsScrub.text("host den.example.net", second))
+        assertEquals("host <server>", DetailsScrub.text("host music.example.com", first))
+    }
+
+    @Test
+    fun aPackagePartIsNeverAKnownValue() {
+        val needles = ScrubNeedles(servers = emptyList(), users = listOf("musicbox", "brandon_w"), packageName = "app.musicbox.octo")
+        assertEquals(listOf("user:brandon_w"), needles.entries)
+        assertEquals("app.musicbox.octo.Main by <user>", DetailsScrub.text("app.musicbox.octo.Main by brandon_w", needles))
+    }
+
+    @Test
+    fun aLineTheRegexEngineCannotFinishBecomesTheRemovedLine() {
+        assertEquals(DetailsScrub.REMOVED, DetailsScrub.guarded { throw StackOverflowError() })
+        assertEquals("kept", DetailsScrub.guarded { "kept" })
+    }
+
+    @Test
+    fun everyLineBreakKindEndsALineAndTheResultUsesLf() {
+        val text = "a\r\nb\rc\u0085d e f\ng"
+        assertEquals("a\nb\nc\nd\ne\nf\ng", DetailsScrub.text(text))
+        assertEquals("a\u000Cb", DetailsScrub.text("a\u000Cb"))
+    }
+
+    @Test
+    fun aVeryLongLineOfPathsFinishesInSeconds() {
+        val line = "/home/a /home/b ".repeat(4_000)
+        val started = System.nanoTime()
+        val out = DetailsScrub.text(line)
+        val seconds = (System.nanoTime() - started) / 1e9
+        assertTrue("took $seconds s", seconds < 8.0)
+        assertTrue(out.isNotEmpty())
     }
 }

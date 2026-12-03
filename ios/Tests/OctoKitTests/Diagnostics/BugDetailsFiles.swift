@@ -68,6 +68,43 @@ enum BugDetailsFiles {
         return String(line[colon.upperBound...])
     }
 
+    /// `\n` and `\r` are line ends, `\\` is a backslash and `\u{XXXX}` is one character.
+    static func decode(_ text: String) throws -> String {
+        let scalars = Array(text.unicodeScalars)
+        var out = String.UnicodeScalarView()
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            guard scalar == "\\", index + 1 < scalars.count else {
+                out.append(scalar)
+                index += 1
+                continue
+            }
+            switch scalars[index + 1] {
+            case "n":
+                out.append("\n")
+                index += 2
+            case "r":
+                out.append("\r")
+                index += 2
+            case "\\":
+                out.append("\\")
+                index += 2
+            case "u":
+                guard index + 2 < scalars.count, scalars[index + 2] == "{",
+                      let close = scalars[(index + 3)...].firstIndex(of: "}"),
+                      let value = UInt32(String(String.UnicodeScalarView(scalars[(index + 3)..<close])), radix: 16),
+                      let decoded = Unicode.Scalar(value)
+                else { throw Problem(description: "bad \\u escape in: \(text)") }
+                out.append(decoded)
+                index = close + 1
+            default:
+                throw Problem(description: "unknown escape in: \(text)")
+            }
+        }
+        return String(out)
+    }
+
     /// A key the case must carry; a missing one fails by its name.
     static func need<T>(_ value: T?, _ key: String) throws -> T {
         guard let value else { throw Problem(description: "missing \"\(key)\"") }

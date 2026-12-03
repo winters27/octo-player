@@ -108,4 +108,6 @@ tasks.named<ProcessResources>("desktopProcessResources") {
 tasks.withType<Test>().configureEach {
     inputs.dir(rootProject.file("fixtures/gateway"))
     inputs.file(rootProject.file("fixtures/stream-versions-words.json"))
+    // The crash report draft and log cut read the fixtures shared with the server and the iPhone app.
+    inputs.dir(rootProject.file("fixtures/crash-issue"))
 }

@@ -51,18 +51,41 @@ public struct ScrubNeedles: Sendable, Equatable {
     public let servers: [String]
     public let users: [String]
     public let packageName: String
+    /// The device's own folders (home, temp, kept songs): path prefixes, never known values.
+    public let folders: [String]
+    public let devices: [String]
+    public let computers: [String]
+    public let model: String
+    public let osReleaseId: String?
 
-    public init(servers: [String], users: [String], packageName: String) {
+    public init(servers: [String], users: [String], packageName: String, folders: [String] = [], devices: [String] = [],
+                computers: [String] = [], model: String = "", osReleaseId: String? = nil) {
         self.servers = servers
         self.users = users
         self.packageName = packageName
+        self.folders = folders
+        self.devices = devices
+        self.computers = computers
+        self.model = model
+        self.osReleaseId = osReleaseId
     }
+
+    /// The filtered known values, each `server:<value>` or `user:<value>`; a value equal to a
+    /// dot-separated part of the bundle id is dropped.
+    public var entries: [String] {
+        let parts = packageName.split(separator: ".").map(String.init)
+        return NeedleFilter.needles(servers: servers, users: users, devices: devices, computers: computers, model: model,
+                                    osReleaseId: osReleaseId)
+            .filter { entry in !parts.contains { NeedleFilter.asciiEquals($0, NeedleFilter.valueOf(entry)) } }
+    }
+
+    public var config: ScrubConfig { ScrubConfig(needles: entries, folders: folders, headings: DetailsHeading.lines) }
 }
 
 /// The report's sections after its first lines. A section left out is not written at all, its
 /// heading included.
 public enum BugDetailsSection: Sendable, Hashable {
-    case launches, exits, memoryLog, crash
+    case upTime, memoryNow, settings, launches, exits, memoryLog, crash
 }
 
 /// Everything a bug report is made from. A nil value is one that was not read.
@@ -207,36 +230,49 @@ public enum BugDetails {
         return out
     }
 
-    /// The whole file: LF line ends and one final LF. Every line is scrubbed; the known values are
-    /// replaced only in the memory log and the crash text.
+    /// The whole file: LF line ends and one final LF. Every line is scrubbed through
+    /// `DetailsScrub.text`; the known values are replaced only in the memory log and the crash
+    /// text. A section left out is not written, its heading included.
     public static func text(_ input: BugDetailsInput) -> String {
         var values: [String: String?] = [:]
         for field in input.settings { values[field.name] = .some(field.value) }
-        let now = input.memoryNow.map { "\($0.name)=\(orAsk($0.value))" }.joined(separator: " ")
+        let config = input.needles.config
+        let patternsOnly = ScrubConfig(folders: config.folders, headings: config.headings)
         var fixed: [String] = [
             "Octo \(orUnknown(input.version)) (\(orUnknown(input.build)))",
             orUnknown(input.system),
-            input.upMinutes.map { "Up for \($0 / 60) h \($0 % 60) min" } ?? "Up for \(unknown)",
-            "Memory now: " + (now.isEmpty ? "?" : now),
-            "Settings: " + settingsNames.map { "\($0)=\(orUnknown(values[$0] ?? nil))" }.joined(separator: ", "),
         ]
+        if !input.leftOut.contains(.upTime) {
+            fixed.append(input.upMinutes.map { "Up for \($0 / 60) h \($0 % 60) min" } ?? "Up for \(unknown)")
+        }
+        if !input.leftOut.contains(.memoryNow) {
+            let now = input.memoryNow.map { "\($0.name)=\(orAsk($0.value))" }.joined(separator: " ")
+            fixed.append("Memory now: " + (now.isEmpty ? "?" : now))
+        }
+        if !input.leftOut.contains(.settings) {
+            fixed.append("Settings: " + settingsNames.map { "\($0)=\(orUnknown(values[$0] ?? nil))" }.joined(separator: ", "))
+        }
         if !input.leftOut.contains(.launches) {
             let launches = input.launches.suffix(launchesKept).map { "\($0.time) kind=\($0.kind) ended=\(verdict($0))" }
-            fixed += ["", "Last launches (newest last):"] + (launches.isEmpty ? [noneReported] : Array(launches))
+            fixed += ["", DetailsHeading.launches.line] + (launches.isEmpty ? [noneReported] : Array(launches))
         }
         if !input.leftOut.contains(.exits) {
-            fixed += ["", "Exits (last report):"] + exitLines(input.exits)
+            fixed += ["", DetailsHeading.exits.line] + exitLines(input.exits)
         }
         if !input.leftOut.contains(.memoryLog) {
-            fixed += ["", "Memory log (newest last):"]
+            fixed += ["", DetailsHeading.memoryLog.line]
         }
-        var lines = fixed.map { DetailsScrub.line($0, needles: nil) }
+        var lines = DetailsScrub.text(fixed.joined(separator: "\n"), config: patternsOnly).components(separatedBy: "\n")
         if !input.leftOut.contains(.memoryLog) {
-            let log = input.logLines.suffix(logLinesKept).map { DetailsScrub.line($0, needles: input.needles) }
-            lines += log.isEmpty ? [noneReported] : Array(log)
+            if input.logLines.isEmpty {
+                lines.append(noneReported)
+            } else {
+                lines += DetailsScrub.text(input.logLines.suffix(logLinesKept).joined(separator: "\n"), config: config)
+                    .components(separatedBy: "\n")
+            }
         }
         if !input.leftOut.contains(.crash) {
-            lines += ["", "Last crash (raw):"] + crashLines(input.crash, input.needles)
+            lines += ["", DetailsHeading.lastCrash.line] + crashLines(input.crash, config)
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -244,14 +280,13 @@ public enum BugDetails {
     /// The crash text scrubbed line by line, then cut to whole lines within `crashCapBytes` (a
     /// first line longer than that is cut inside it), ending with the cut line when anything was
     /// left out. CRLF and a lone CR become LF first.
-    static func crashLines(_ crash: String?, _ needles: ScrubNeedles) -> [String] {
+    static func crashLines(_ crash: String?, _ config: ScrubConfig) -> [String] {
         guard let crash, !crash.allSatisfy(\.isWhitespace) else { return [noneReported] }
-        var text = lfOnly(crash)
+        var text = DetailsScrub.text(lfOnly(crash), config: config)
         if text.unicodeScalars.last == "\n" { text.unicodeScalars.removeLast() }
         var kept: [String] = []
         var bytes = 0
-        for raw in splitOnLF(text) {
-            let line = DetailsScrub.line(raw, needles: needles)
+        for line in splitOnLF(text) {
             let size = line.utf8.count + 1
             if bytes + size > crashCapBytes {
                 if kept.isEmpty { kept.append(cutToBytes(line, crashCapBytes - 1)) }
@@ -426,214 +461,5 @@ public enum DetailsWait {
                 answer.answer(nil)
             })
         }
-    }
-}
-
-// MARK: The scrub
-
-private func scrubRegex(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {
-    try! NSRegularExpression(pattern: pattern, options: options)
-}
-
-/// `word` with each ASCII letter as a class of both its cases: case-blind for ASCII only, the same
-/// as the Android scrub's words.
-private func caseBlind(_ word: String) -> String {
-    word.map { character -> String in
-        guard character.isASCII, character.isLetter else { return NSRegularExpression.escapedPattern(for: String(character)) }
-        return "[\(character.uppercased())\(character.lowercased())]"
-    }.joined()
-}
-
-/// A slash, plain, JSON-escaped or percent-encoded.
-private let scrubSlash = #"(?:/|\\/|%2[Ff])"#
-/// Any character but a line end (LF, CR, NEL, LS, PS), as the Android scrub's `.` reads it.
-private let scrubAnyButLineEnd = #"[^\n\r\x{85}\x{2028}\x{2029}]"#
-/// The end of the text, or just before a line end that ends it (never between a final CRLF's two
-/// characters), as the Android scrub's `$` reads it.
-private let scrubTextEnd = #"(?:\z|(?=\r\n\z)|(?=[\r\x{85}\x{2028}\x{2029}]\z)|(?<!\r)(?=\n\z))"#
-
-/// A scheme and ://, also percent-encoded or with JSON-escaped slashes, up to just before an
-/// ASCII space, a quote, < or >.
-private let scrubAddress = scrubRegex([
-    "(?:", caseBlind("http"), "[Ss]?|", caseBlind("ws"), "[Ss]?|", caseBlind("content"), "|", caseBlind("file"), ")",
-    #"(?:://|%3[Aa]%2[Ff]%2[Ff]|:\\/\\/)[^ \t\n\x0B\f\r"'<>]*"#,
-].joined())
-
-private let scrubEmail = scrubRegex(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"#)
-
-/// A path under a folder that holds the person's files, up to just before a quote, the line end,
-/// or a ), , or ] followed by a space or the line end; spaces inside it go with it.
-private let scrubPath = scrubRegex([
-    scrubSlash, "(?:", caseBlind("storage"), "|", caseBlind("sdcard"), "|", caseBlind("data"), scrubSlash, caseBlind("user"), "|",
-    caseBlind("data"), scrubSlash, caseBlind("data"), "|", caseBlind("mnt"), "|", caseBlind("var"), scrubSlash, caseBlind("mobile"),
-    "|", caseBlind("private"), scrubSlash, caseBlind("var"), ")", scrubSlash, scrubAnyButLineEnd, #"*?(?=["']|[),\]](?: |"#,
-    scrubTextEnd, ")|", scrubTextEnd, ")",
-].joined())
-
-private let scrubIPv4 = scrubRegex(#"(?<![A-Za-z0-9_.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![A-Za-z0-9_]|\.[0-9])"#)
-
-private let scrubHex = "[0-9A-Fa-f]{1,4}"
-
-/// Eight groups, or groups around one :: with at least one group.
-private let scrubIPv6 = "(?:(?:\(scrubHex):){7}\(scrubHex)|(?:\(scrubHex)(?::\(scrubHex))*)?::\(scrubHex)(?::\(scrubHex))*|\(scrubHex)(?::\(scrubHex))*::)"
-
-private let scrubIPv6InBrackets = scrubRegex(#"\["# + scrubIPv6 + #"(?:%[A-Za-z0-9_]+)?\]"#)
-
-private let scrubIPv6Bare = scrubRegex(#"(?<![A-Za-z0-9_:])"# + scrubIPv6 + #"(?:%[A-Za-z0-9_]+)?(?![A-Za-z0-9_:])"#)
-
-private let scrubJWT = scrubRegex(#"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"#)
-
-/// A run of 32 or more ASCII letters, digits and _.
-private let scrubRun = scrubRegex("[A-Za-z0-9_]{32,}")
-
-/// The known values compiled once for the last set of them.
-private struct KnownNeedles: Sendable {
-    let needles: ScrubNeedles
-    let regex: NSRegularExpression?
-    let marks: [String: String]
-}
-
-private final class KnownNeedlesCache: @unchecked Sendable {
-    let lock = NSLock()
-    var known: KnownNeedles?
-}
-
-private let knownNeedlesCache = KnownNeedlesCache()
-
-/// Takes out of a bug report line anything that could name the person, their server or their
-/// music, in this order: addresses, emails, the known values (when given), paths, IP numbers,
-/// JWTs, then any long token. Both phones run these steps; the cases are in the shared
-/// bug-details/scrub-cases.txt.
-public enum DetailsScrub {
-    /// A run is a token when one of its pieces between _ is this long (and it holds a digit).
-    static let pieceMin = 16
-    /// A known value shorter than this is never replaced: it would hit ordinary words.
-    static let needleMin = 3
-    /// The words inside the scrub's own <...> marks, which a known value equal to one of them
-    /// leaves alone.
-    static let marks: Set<String> = ["address", "email", "server", "user", "path", "ip", "token"]
-
-    public static func line(_ text: String, needles: ScrubNeedles?) -> String {
-        var out = replacing(scrubAddress, in: text, with: "<address>")
-        out = replacing(scrubEmail, in: out, with: "<email>")
-        if let needles { out = replacingKnown(out, needles) }
-        out = replacing(scrubPath, in: out, with: "<path>")
-        out = replacing(scrubIPv4, in: out, with: "<ip>")
-        out = replacing(scrubIPv6InBrackets, in: out, with: "<ip>")
-        out = replacing(scrubIPv6Bare, in: out, with: "<ip>")
-        out = replacing(scrubJWT, in: out, with: "<token>")
-        return replacingEach(scrubRun, in: out) { run in isToken(run) ? "<token>" : run }
-    }
-
-    /// Words joined by _, such as a launch verdict, and long class names are not tokens: a token
-    /// holds a digit and one unbroken piece of `pieceMin` or more.
-    private static func isToken(_ run: String) -> Bool {
-        run.unicodeScalars.contains { $0.value >= 0x30 && $0.value <= 0x39 }
-            && run.split(separator: "_", omittingEmptySubsequences: false).contains { $0.utf16.count >= pieceMin }
-    }
-
-    private static func replacing(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
-        regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: template)
-    }
-
-    private static func replacingEach(_ regex: NSRegularExpression, in text: String, _ make: (String) -> String) -> String {
-        let source = text as NSString
-        var out = ""
-        var last = 0
-        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
-            out += source.substring(with: NSRange(location: last, length: match.range.location - last))
-            out += make(source.substring(with: match.range))
-            last = match.range.location + match.range.length
-        }
-        return out + source.substring(from: last)
-    }
-
-    /// Each known value of `needleMin` or more UTF-16 units, longest first, case-blind, plain,
-    /// percent-encoded and JSON-escaped, only where the character before and after it is not a
-    /// letter or digit. A value equal to a part of the bundle id is skipped. One pass: a
-    /// replacement is never scanned again.
-    private static func replacingKnown(_ text: String, _ needles: ScrubNeedles) -> String {
-        let known = compiled(needles)
-        guard let regex = known.regex else { return text }
-        let source = text as NSString
-        var out = ""
-        var last = 0
-        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
-            let range = match.range
-            let end = range.location + range.length
-            let value = source.substring(with: range)
-            out += source.substring(with: NSRange(location: last, length: range.location - last))
-            let inMark = range.location > 0 && end < source.length && source.character(at: range.location - 1) == 0x3C
-                && source.character(at: end) == 0x3E && marks.contains(value.lowercased())
-            out += inMark ? value : (known.marks[value.lowercased()] ?? value)
-            last = end
-        }
-        return out + source.substring(from: last)
-    }
-
-    private static func compiled(_ needles: ScrubNeedles) -> KnownNeedles {
-        knownNeedlesCache.lock.withLock {
-            if let known = knownNeedlesCache.known, known.needles == needles { return known }
-            let parts = needles.packageName.split(separator: ".").map { String($0).lowercased() }
-            var forms: [(form: String, mark: String)] = []
-            var seen: Set<String> = []
-            for (values, mark) in [(needles.servers, "<server>"), (needles.users, "<user>")] {
-                for raw in values {
-                    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard value.utf16.count >= needleMin, !parts.contains(value.lowercased()) else { continue }
-                    for form in [value, percent(value), jsonEscaped(value)] where seen.insert(form.lowercased()).inserted {
-                        forms.append((form: form, mark: mark))
-                    }
-                }
-            }
-            let ordered = forms.enumerated().sorted { a, b in
-                let left = a.element.form.utf16.count
-                let right = b.element.form.utf16.count
-                return left != right ? left > right : a.offset < b.offset
-            }.map(\.element)
-            var regex: NSRegularExpression?
-            if !ordered.isEmpty {
-                let alternatives = ordered.map { NSRegularExpression.escapedPattern(for: $0.form) }.joined(separator: "|")
-                regex = try? NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])(?:"# + alternatives + #")(?![\p{L}\p{N}])"#,
-                                                 options: [.caseInsensitive])
-            }
-            var marks: [String: String] = [:]
-            for item in ordered where marks[item.form.lowercased()] == nil { marks[item.form.lowercased()] = item.mark }
-            let known = KnownNeedles(needles: needles, regex: regex, marks: marks)
-            knownNeedlesCache.known = known
-            return known
-        }
-    }
-
-    /// Every UTF-8 byte outside A-Z a-z 0-9 - . _ ~ as %XX.
-    private static func percent(_ value: String) -> String {
-        let digits = Array("0123456789ABCDEF")
-        var out = ""
-        for byte in value.utf8 {
-            let unreserved = (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39)
-                || byte == 0x2D || byte == 0x2E || byte == 0x5F || byte == 0x7E
-            if unreserved {
-                out.append(Character(Unicode.Scalar(byte)))
-            } else {
-                out.append("%")
-                out.append(digits[Int(byte >> 4)])
-                out.append(digits[Int(byte & 0x0F)])
-            }
-        }
-        return out
-    }
-
-    /// The value as it sits inside a JSON string: \ as \\, " as \" and / as \/.
-    private static func jsonEscaped(_ value: String) -> String {
-        var out = String.UnicodeScalarView()
-        for scalar in value.unicodeScalars {
-            switch scalar {
-            case "\\": out.append(contentsOf: #"\\"#.unicodeScalars)
-            case "\"": out.append(contentsOf: #"\""#.unicodeScalars)
-            case "/": out.append(contentsOf: #"\/"#.unicodeScalars)
-            default: out.append(scalar)
-            }
-        }
-        return String(out)
     }
 }

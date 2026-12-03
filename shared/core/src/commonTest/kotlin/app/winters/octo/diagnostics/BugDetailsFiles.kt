@@ -48,6 +48,32 @@ internal object BugDetailsFiles {
         return line.substringAfter(": ")
     }
 
+    fun decode(text: String): String = buildString {
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c != '\\' || i + 1 >= text.length) {
+                append(c)
+                i++
+                continue
+            }
+            when (val next = text[i + 1]) {
+                'n' -> append('\n')
+                'r' -> append('\r')
+                '\\' -> append('\\')
+                'u' -> {
+                    check(text.getOrNull(i + 2) == '{') { "a \\u escape needs braces in: $text" }
+                    val close = text.indexOf('}', i + 3)
+                    check(close > 0) { "an unclosed \\u{ in: $text" }
+                    appendCodePoint(text.substring(i + 3, close).toInt(16))
+                    i = close - 1
+                }
+                else -> error("unknown escape \\$next in: $text")
+            }
+            i += 2
+        }
+    }
+
     fun JsonObject.str(key: String): String? = get(key)?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
 
     // A key the case must carry; a missing one fails by its name.

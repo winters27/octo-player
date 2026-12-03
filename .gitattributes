@@ -24,3 +24,5 @@ shared/core/src/commonTest/resources/library-health-words.json text eol=lf
 # The bug report's shared test files, which the Android, desktop and iPhone tests read as they are.
 shared/core/src/commonTest/resources/bug-details/** text eol=lf
 *.sha256 text eol=lf
+# The crash report fixtures the Rust server and the three apps read byte for byte (pinned by sha256).
+fixtures/crash-issue/** text eol=lf
