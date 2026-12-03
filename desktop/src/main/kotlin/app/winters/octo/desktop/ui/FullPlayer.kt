@@ -432,7 +432,14 @@ private fun PlayerColumn(
         }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            IconAction(OctoIcons.Shuffle, "Shuffle", { app.player.setShuffle(!state.shuffle) }, size = 40.dp, iconSize = IconSize.Prominent, active = state.shuffle, tint = ink, toggled = state.shuffle)
+            IconAction(
+                OctoIcons.Shuffle, "Shuffle", { app.player.setShuffle(!state.shuffle) },
+                size = 40.dp,
+                iconSize = IconSize.Prominent,
+                tint = ink,
+                toggled = state.shuffle,
+                filledWhenOn = true,
+            )
             IconAction(OctoIcons.Previous, "Previous", app.player::previous, size = 48.dp, iconSize = IconSize.Lead, tint = ink)
             PlayButton(state.playing, enabled = true, size = 68.dp, glyph = 30.dp * PlayScale, tint = ink, exact = true) { app.player.togglePlay() }
             IconAction(OctoIcons.Next, "Next", app.player::next, size = 48.dp, iconSize = IconSize.Lead, tint = ink)
@@ -447,9 +454,9 @@ private fun PlayerColumn(
                 { app.player.setRepeat(RepeatMode.entries[(repeat.ordinal + 1) % RepeatMode.entries.size]) },
                 size = 40.dp,
                 iconSize = IconSize.Prominent,
-                active = repeat != RepeatMode.Off,
                 tint = ink,
                 toggled = repeat != RepeatMode.Off,
+                filledWhenOn = true,
             )
         }
         Spacer(Modifier.height(10.dp))

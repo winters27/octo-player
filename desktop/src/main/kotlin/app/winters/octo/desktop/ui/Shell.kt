@@ -701,9 +701,9 @@ private fun TitleBar(app: AppState, frame: Frame?, onClose: () -> Unit) {
                 { app.setLibraryOnly(!settings.libraryOnly) },
                 size = ControlHeight.S,
                 iconSize = IconSize.Toolbar,
-                active = settings.libraryOnly,
                 tint = ink ?: OctoColors.TextPrimary,
                 toggled = settings.libraryOnly,
+                filledWhenOn = true,
             )
         }
         Box(Modifier.weight(1f).fillMaxHeight().then(if (frame != null) Modifier.dragsWindow(frame) else Modifier))

@@ -167,19 +167,22 @@ class FocusRingTest {
     }
 
     @Test
-    fun aToggleSaysWhetherItIsOn() {
+    fun theFilledToggleSaysAndShowsWhetherItIsOn() {
         val scene = scene(FocusVisibility(keyboard = true)) {
             Row {
-                IconAction(OctoIcons.Shuffle, "Shuffle", {}, toggled = true)
-                IconAction(OctoIcons.Repeat, "Repeat", {}, toggled = false)
+                IconAction(OctoIcons.Shuffle, "Shuffle", {}, tint = Color.White, toggled = true, filledWhenOn = true)
+                IconAction(OctoIcons.Repeat, "Repeat", {}, tint = Color.White, toggled = false, filledWhenOn = true)
             }
         }
         try {
-            scene.render()
+            val image = scene.render()
             val shuffle = scene.semanticsOwners.firstNotNullOf { find(it.unmergedRootSemanticsNode, "Shuffle") }
             val repeat = scene.semanticsOwners.firstNotNullOf { find(it.unmergedRootSemanticsNode, "Repeat") }
             assertEquals(androidx.compose.ui.state.ToggleableState.On, shuffle.config.getOrNull(SemanticsProperties.ToggleableState))
             assertEquals(androidx.compose.ui.state.ToggleableState.Off, repeat.config.getOrNull(SemanticsProperties.ToggleableState))
+            // Sample just above the glyph, inside the enabled button's fill.
+            assertEquals(Color.White, image.pixel(38, 25).color())
+            assertEquals(dark, image.pixel(74, 25).color())
         } finally {
             scene.close()
         }
