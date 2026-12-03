@@ -34,15 +34,16 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
-// Brandon: start a radio from the More menu of the bar at the bottom.
+// Actions on the playing song from the More menu of the bar at the bottom.
 @OptIn(ExperimentalComposeUiApi::class)
-class NowPlayingRadioTest {
+class NowPlayingMenuTest {
     @get:Rule val temp = TemporaryFolder()
 
     private val server = FakeServer()
@@ -89,16 +90,14 @@ class NowPlayingRadioTest {
         repeat(3) { render() }
     }
 
-    @Test
-    fun startRadioPlaysTheSongThenSongsLikeIt() {
+    private fun app(playlists: String = """"playlists":{"playlist":[]}"""): AppState {
         server.answer("getAlbumList2", """"albumList2":{"album":[]}""")
         server.answer("getArtists", """"artists":{"index":[]}""")
-        server.answer("getPlaylists", """"playlists":{"playlist":[]}""")
+        server.answer("getPlaylists", playlists)
         server.answer("search3", """"searchResult3":{"song":[]}""")
-        server.answer("getSimilarSongs2", """"similarSongs2":{"song":[${songJson("b", "Odd Look")},${songJson("c", "Roadgame")}]}""")
         val settings = SettingsStore(File(temp.root, "settings.json"), 0)
         val http = OkHttpClient()
-        val app = AppState(
+        return AppState(
             settings,
             Accounts(settings, SessionOnlySecrets(), http),
             http,
@@ -108,25 +107,77 @@ class NowPlayingRadioTest {
             OnlineLyrics(http, server.address.toHttpUrl()),
             restored = server.connection(),
         )
-        silent.play(listOf(Song("a", "Nightcall", artist = "Kavinsky")), 0, false, QueueSource.You)
-        val scene = ImageComposeScene(1200, 900, Density(1f)) {
-            val haze = rememberHazeState()
-            Box(Modifier.fillMaxSize()) {
-                PlayerBar(app, haze)
-                PopupLayer(app.popups, haze)
-            }
+    }
+
+    private fun scene(app: AppState) = ImageComposeScene(1200, 900, Density(1f)) {
+        val haze = rememberHazeState()
+        Box(Modifier.fillMaxSize()) {
+            PlayerBar(app, haze)
+            PopupLayer(app.popups, haze)
         }
+    }
+
+    private fun ImageComposeScene.more() {
+        repeat(3) { render() }
+        val more = node { it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() == "More" }!!
+        click(more.boundsInRoot.center)
+    }
+
+    private fun ImageComposeScene.row(label: String) =
+        node { it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } == label }
+
+    @Test
+    fun startRadioPlaysTheSongThenSongsLikeIt() {
+        server.answer("getSimilarSongs2", """"similarSongs2":{"song":[${songJson("b", "Odd Look")},${songJson("c", "Roadgame")}]}""")
+        val app = app()
+        silent.play(listOf(Song("a", "Nightcall", artist = "Kavinsky")), 0, false, QueueSource.You)
+        val scene = scene(app)
         try {
-            repeat(3) { scene.render() }
-            val more = scene.node { it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() == "More" }!!
-            scene.click(more.boundsInRoot.center)
-            val radio = scene.node { it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } == "Start radio" }!!
-            scene.click(radio.boundsInRoot.center)
+            scene.more()
+            scene.click(scene.row("Start radio")!!.boundsInRoot.center)
         } finally {
             scene.close()
         }
         assertEquals(listOf(listOf("a")), plays)
         waitFor { queued.isNotEmpty() }
         assertEquals(listOf(listOf("b", "c")), queued)
+    }
+
+    @Test
+    fun playlistPickerAddsTheChosenSongEvenIfPlaybackAdvances() {
+        server.answer("getPlaylist", """"playlist":{"id":"p1","name":"Late night","owner":"winters","entry":[]}""")
+        server.answer("updatePlaylist")
+        val app = app(""""playlists":{"playlist":[{"id":"p1","name":"Late night","owner":"winters","songCount":0},{"id":"p2","name":"Theirs","owner":"someone","songCount":1}]}""")
+        waitFor { app.playlists.size == 2 }
+        silent.play(listOf(Song("a", "Nightcall"), Song("b", "Odd Look")), 0, false, QueueSource.You)
+        val scene = scene(app)
+        try {
+            scene.more()
+            scene.click(scene.row("Add to playlist")!!.boundsInRoot.center)
+            assertTrue(scene.row("New playlist") != null)
+            assertFalse(scene.row("Theirs") != null)
+            silent.next()
+            repeat(3) { scene.render() }
+            scene.click(scene.row("Late night")!!.boundsInRoot.center)
+            waitFor { "updatePlaylist" in server.endpoints() }
+            val added = server.calls.single { it.url.pathSegments.last() == "updatePlaylist" }.url
+            assertEquals("p1", added.queryParameter("playlistId"))
+            assertEquals(listOf("a"), added.queryParameterValues("songIdToAdd"))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun outsideSongNeedsServerSupportToOfferAddToPlaylist() {
+        val app = app()
+        silent.play(listOf(Song("found", "Found online", isExternal = true)), 0, false, QueueSource.You)
+        val scene = scene(app)
+        try {
+            scene.more()
+            assertFalse(scene.row("Add to playlist") != null)
+        } finally {
+            scene.close()
+        }
     }
 }
