@@ -152,4 +152,16 @@ class DetailsScrubTest {
         assertTrue("took $seconds s", seconds < 8.0)
         assertTrue(out.isNotEmpty())
     }
+
+    @Test
+    fun eachPathRuleSearchesAgainOnlyAfterTheScanPassesItsMatch() {
+        // 4,000 fixed paths, each ending at its comma, then one folder path at
+        // the very end: the folder rule's one match is kept, not searched for
+        // again at every path.
+        val line = "/home/a, ".repeat(4_000) + "/mnt/storage/Music Library/x"
+        val searches = DetailsScrub.pathScanSearches(line, ScrubConfig(folders = listOf("/mnt/storage/Music Library")))
+        // About one search per path; a scan that searched every rule at every
+        // path would run about twice that.
+        assertTrue("searched $searches times", searches in 4_001..4_100)
+    }
 }

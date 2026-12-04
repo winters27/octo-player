@@ -237,7 +237,15 @@ object DetailsScrub {
 
     private fun maskEmails(line: String): String = if (line.indexOf('@') < 0) line else EMAIL.replace(line, "<email>")
 
-    private fun scanPaths(line: String, compiled: Compiled): String {
+    // The path scan alone and how many rule searches it ran: each rule keeps
+    // its next match, so it searches again only once the scan has passed it.
+    internal fun pathScanSearches(line: String, config: ScrubConfig): Int {
+        val searched = IntArray(1)
+        scanPaths(line, compiled(config), searched)
+        return searched[0]
+    }
+
+    private fun scanPaths(line: String, compiled: Compiled, searched: IntArray? = null): String {
         if (!PATH_HINT.containsMatchIn(line)) return line
         val rules = compiled.folders + FIXED_PATH
         val next = arrayOfNulls<MatchResult>(rules.size)
@@ -253,6 +261,7 @@ object DetailsScrub {
                 var found = next[index]
                 if (found == null || found.range.first < pos) {
                     found = rules[index].find(line, pos)
+                    if (searched != null) searched[0]++
                     next[index] = found
                     if (found == null) {
                         done[index] = true

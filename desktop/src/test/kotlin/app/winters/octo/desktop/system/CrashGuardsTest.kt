@@ -34,7 +34,7 @@ class CrashGuardsTest {
         val bad = ArrayList<String>()
         for (f in mainSources().filter { it.name != "CrashNote.kt" }) {
             val text = f.readText()
-            Regex("""set(Default)?UncaughtExceptionHandler\(([^;]{0,200})""").findAll(text).forEach { m ->
+            Regex("""set(Default)?UncaughtExceptionHandler\s*[({]([^;]{0,200})""").findAll(text).forEach { m ->
                 if ("CrashNote.chain" !in m.groupValues[2]) bad += f.name
             }
         }
