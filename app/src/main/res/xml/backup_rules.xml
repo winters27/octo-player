@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The same for Android 11 and older: everything Android's backup copied
-     before, less the Live radio file with the last place. -->
+     before, less the Live radio file with the last place and the device id file. -->
 <full-backup-content>
     <exclude domain="file" path="datastore/live_radio.preferences_pb" />
+    <exclude domain="file" path="datastore/device.preferences_pb" />
     <exclude domain="file" path="logs/" />
 </full-backup-content>

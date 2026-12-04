@@ -495,6 +495,7 @@ private fun pagesFor(stack: NavBackStack<NavKey>): (NavKey) -> NavEntry<NavKey> 
         entry<FamilyJoinRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }, join = parseFamilyLink(route.link), joinOpened = route.opened) }
         entry<ChartsRoute> { app.winters.octo.ui.charts.ChartsScreen(back) }
         entry<SoundRoute> { SoundScreen(back) }
+        entry<CrashReportsRoute> { app.winters.octo.ui.settings.CrashReportsScreen(back) }
         entry<HomeSectionsRoute> { app.winters.octo.ui.settings.HomeSectionsPage(back) }
         entry<SharesRoute> { SharesScreen(back) }
         entry<RadioStationsRoute> { RadioStationsScreen(back, open) }

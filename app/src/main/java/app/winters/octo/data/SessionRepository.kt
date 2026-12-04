@@ -264,6 +264,7 @@ class SessionRepository @Inject constructor(
     private val chooser: ConnectionChooser,
     private val clients: ServerClients,
     private val handoff: SessionHandoff,
+    private val signInHook: SignInHook = SignInHook(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
@@ -457,6 +458,7 @@ class SessionRepository @Inject constructor(
                 val list = if (before == null) now.servers + saved else now.servers.map { if (it.id == before.id) saved else it }
                 now.copy(servers = list)
             }
+            signInHook.signedIn()
             return null
         }
         // Another account in use puts its things away first.
@@ -466,6 +468,7 @@ class SessionRepository @Inject constructor(
             now.copy(servers = list, active = id)
         }
         _state.value = SessionState.SignedIn(activate(main, settings, creds, saved))
+        signInHook.signedIn()
         return null
     }
 
@@ -509,6 +512,7 @@ class SessionRepository @Inject constructor(
         _servers.value = store.update { it.replacing(fresh).copy(active = id) }
         val session = activate(main, settings, creds, fresh)
         _state.value = SessionState.SignedIn(session)
+        signInHook.signedIn()
         SwitchResult.Done(session, from)
     }
 

@@ -71,6 +71,10 @@ class DiagnosticsLog(
     val log = RollingLog(dir)
     val launches = LaunchRecord(File(dir, LAUNCHES_FILE), wallClock)
 
+    // Called once, on the writer thread, when the first frame is drawn.
+    @Volatile
+    var onFirstFrame: (() -> Unit)? = null
+
     // The start, launch and exits lines, the first phase, then a memory
     // reading every `paceMs`. The launch's kind is read now, as the process
     // starts.
@@ -88,7 +92,7 @@ class DiagnosticsLog(
                     listOf("api" to Build.VERSION.SDK_INT.toString()),
                 ),
             )
-            log.append(HealthLines.launch(time, kind, launches.begin(time, kind)))
+            log.append(HealthLines.launch(time, kind, launches.begin(time, kind, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toString())))
             logNewExits(time)
         }
         phase(PHASE_INIT, initMs)
@@ -104,6 +108,7 @@ class DiagnosticsLog(
     // first time counts.
     fun phase(name: String, ms: Long = sinceStart()) {
         synchronized(reached) { if (!reached.add(name)) return }
+        if (name == PHASE_FIRST_FRAME) runCatching { onFirstFrame?.invoke() }
         scope.launch {
             log.append(HealthLines.phase(localTime(wallClock()), name, ms))
             launches.phase(name)
@@ -142,6 +147,11 @@ class DiagnosticsLog(
         }
     }
 
+    // A line from the crash collector: a fixed word and a count.
+    fun collector(event: CollectorEvent, count: Int) {
+        log.append(CollectorLines.line(localTime(wallClock()), event, count))
+    }
+
     // Deletes the details files shared more than an hour ago.
     fun sweepDetails(folder: File) {
         scope.launch { BugDetailsShare.sweep(folder, wallClock()) }
@@ -156,7 +166,7 @@ class DiagnosticsLog(
         val seen = runCatching { seenFile.readText().trim().toLong() }.getOrDefault(0L)
         val fresh = exitRecords().filter { it.timestamp > seen }
         if (fresh.isEmpty()) return
-        HealthLines.exits(time, ExitKinds.counts(fresh, CrashNote.oomAt(File(dir, CRASH_FILE))))?.let(log::append)
+        HealthLines.exits(time, ExitKinds.counts(fresh, CrashNotes.oomAts(dir)))?.let(log::append)
         runCatching {
             dir.mkdirs()
             seenFile.writeText(fresh.maxOf { it.timestamp }.toString())

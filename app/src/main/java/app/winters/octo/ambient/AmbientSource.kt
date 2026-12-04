@@ -33,6 +33,7 @@ import app.winters.octo.ui.nav.SharesRoute
 import app.winters.octo.ui.nav.ServerFormRoute
 import app.winters.octo.ui.nav.SignInRoute
 import app.winters.octo.ui.nav.SongsRoute
+import app.winters.octo.ui.nav.CrashReportsRoute
 import app.winters.octo.ui.nav.SoundRoute
 
 // Which colours a page glows with.
@@ -59,7 +60,7 @@ fun areaOf(route: NavKey?): AmbientArea? = when (route) {
     is GenreRoute, is PlaylistRoute,
     -> AmbientArea.Library
     SettingsRoute, SoundRoute, SignInRoute, EditConnectionRoute, is ServerFormRoute, OctoAdminRoute, ImportRoute, FamilyRoute, is FamilyJoinRoute,
-    SharesRoute, RadioStationsRoute, is SettingsPageRoute, HomeSectionsRoute,
+    SharesRoute, RadioStationsRoute, is SettingsPageRoute, HomeSectionsRoute, CrashReportsRoute,
     -> AmbientArea.Settings
     else -> null
 }

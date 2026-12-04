@@ -578,7 +578,22 @@ object SettingsIndex {
         BugDetailsWords.KEYWORDS, section = BugDetailsWords.GROUP,
     )
 
+    // The Crash reports row is always searchable; the switch only when the
+    // server in use takes reports (see searchable).
+    val CrashReports = add(
+        CrashReportsWords.ROW_ID, SettingsPage.About, CrashReportsWords.ROW_TITLE, CrashReportsWords.ROW_SUMMARY,
+        CrashReportsWords.ROW_KEYWORDS, section = BugDetailsWords.GROUP,
+    )
+    val SendCrashReports = add(
+        CrashReportsWords.SWITCH_ID, SettingsPage.About, CrashReportsWords.SWITCH_TITLE, CrashReportsWords.SWITCH_SUMMARY,
+        CrashReportsWords.SWITCH_KEYWORDS, section = BugDetailsWords.GROUP,
+    )
+
     val all: List<SettingEntry> get() = registered
+
+    // What search may find: everything, but the crash switch only while the
+    // server in use is an Octo server that takes reports.
+    fun searchable(octoServer: Boolean): List<SettingEntry> = registered.filter { octoServer || it !== SendCrashReports }
 
     fun byId(id: String): SettingEntry? = registered.firstOrNull { it.id == id }
 }

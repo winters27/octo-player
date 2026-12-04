@@ -198,6 +198,19 @@ fun needlesOf(servers: List<StoredServer>, packageName: String): ScrubNeedles {
     return ScrubNeedles(hosts.distinct(), users.distinct(), packageName)
 }
 
+// The known values for a report made later: the kept servers, the values of
+// servers removed or edited in the last 30 days, and this phone's name and
+// model (the model only filters the name).
+fun needlesOf(servers: List<StoredServer>, packageName: String, removed: RemovedValues, device: String, model: String): ScrubNeedles {
+    val base = needlesOf(servers, packageName)
+    return base.copy(
+        servers = (base.servers + removed.servers).distinct(),
+        users = (base.users + removed.users).distinct(),
+        devices = listOf(device),
+        model = model,
+    )
+}
+
 // The fifteen settings in the shared order: choices by their stored names,
 // switches as true or false, counts as numbers, and null for what was not read.
 fun settingsValues(snapshot: SettingsSnapshot?, librarySongs: Int?, downloads: Int?, savedSongs: Int?): List<Pair<String, String?>> {
@@ -283,10 +296,10 @@ class AppDetailsParts @Inject constructor(
         (DiagnosticsLog.current?.launches ?: LaunchRecord(File(dir, LAUNCHES_FILE))).facts()
 
     override suspend fun exits(): List<ExitCount> =
-        ExitKinds.counts(ExitKinds.read(context, System.currentTimeMillis() - EXITS_COUNTED_MS), CrashNote.oomAt(File(dir, CRASH_FILE)))
+        ExitKinds.counts(ExitKinds.read(context, System.currentTimeMillis() - EXITS_COUNTED_MS), CrashNotes.oomAts(dir))
 
     override suspend fun crash(): String? = newestCrash(
-        CrashNote.read(File(dir, CRASH_FILE)),
+        CrashNotes.newestRendered(dir),
         ExitKinds.newestAnrTrace(context, 0L, BugDetails.CRASH_CAP_BYTES),
         ExitKinds.newestNative(ExitKinds.read(context, 0L)),
     )

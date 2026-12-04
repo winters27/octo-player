@@ -67,6 +67,7 @@ import app.winters.octo.sound.SoundSettings
 import app.winters.octo.theme.LocalActiveTheme
 import app.winters.octo.ui.common.ScreenTitle
 import app.winters.octo.ui.common.screenPadding
+import app.winters.octo.diagnostics.crashSwitchShown
 import app.winters.octo.ui.nav.SettingsPageRoute
 import app.winters.octo.ui.nav.SignInRoute
 import app.winters.octo.ui.nav.SoundRoute
@@ -133,6 +134,7 @@ private fun routeFor(page: SettingsPage, highlight: String? = null): NavKey =
 @Composable
 fun SettingsScreen(onOpen: (NavKey) -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     var query by rememberSaveable { mutableStateOf("") }
+    val kept by vm.servers.collectAsStateWithLifecycle()
     val padding = screenPadding()
 
     Column(
@@ -146,7 +148,7 @@ fun SettingsScreen(onOpen: (NavKey) -> Unit, vm: SettingsViewModel = hiltViewMod
         AccountCard(onOpen, vm)
         SearchField(query, onChange = { query = it })
         if (query.isNotBlank()) {
-            Results(searchSettings(query), onOpen)
+            Results(searchSettings(query, SettingsIndex.searchable(crashSwitchShown(kept))), onOpen)
         } else {
             Categories(onOpen, vm)
         }
@@ -365,6 +367,6 @@ fun SettingsPageScreen(page: SettingsPage, highlight: String?, onOpen: (NavKey) 
         SettingsPage.Lyrics -> LyricsPage(onBack, highlight)
         SettingsPage.Scrobbling -> ScrobblingPage(onBack, highlight)
         SettingsPage.Backup -> BackupPage(onBack, highlight)
-        SettingsPage.About -> AboutPage(onBack, highlight)
+        SettingsPage.About -> AboutPage(onOpen, onBack, highlight)
     }
 }

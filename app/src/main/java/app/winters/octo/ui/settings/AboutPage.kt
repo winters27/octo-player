@@ -33,7 +33,9 @@ import app.winters.octo.design.OctoType
 import app.winters.octo.diagnostics.BugDetailsSheet
 import app.winters.octo.diagnostics.BugDetailsViewModel
 import app.winters.octo.diagnostics.BugDetailsWords
+import androidx.navigation3.runtime.NavKey
 import app.winters.octo.ui.common.Choice
+import app.winters.octo.ui.nav.CrashReportsRoute
 import app.winters.octo.ui.common.ChoiceRequest
 import app.winters.octo.ui.common.LocalChoiceSheet
 import app.winters.octo.ui.settings.rows.ActionRow
@@ -88,7 +90,7 @@ class UpdatesViewModel @Inject constructor(
 // The app's version, a ready update, how Octo looks for new versions, what
 // is new, and who made it.
 @Composable
-fun AboutPage(onBack: () -> Unit, highlight: String?) {
+fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) {
     var reading by rememberSaveable { mutableStateOf(false) }
     val vm = hiltViewModel<UpdatesViewModel>()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -96,10 +98,13 @@ fun AboutPage(onBack: () -> Unit, highlight: String?) {
     val context = LocalContext.current
     val sheet = LocalChoiceSheet.current
     val details = hiltViewModel<BugDetailsViewModel>()
+    val crash = hiltViewModel<CrashEntryViewModel>()
+    val crashState by crash.state.collectAsStateWithLifecycle()
     // Coming back from the system's settings, where installs may now be allowed.
     var mayInstall by rememberSaveable { mutableStateOf(vm.mayInstall()) }
     LifecycleResumeEffect(Unit) {
         mayInstall = vm.mayInstall()
+        crash.refresh()
         onPauseOrDispose { }
     }
 
@@ -176,6 +181,15 @@ fun AboutPage(onBack: () -> Unit, highlight: String?) {
                 busy = details.gathering,
                 chevron = false,
             )
+            ActionRow(SettingsIndex.CrashReports, onClick = { onOpen(CrashReportsRoute) }, helper = crashState.subtitle)
+            if (crashState.switchShown) {
+                SwitchRow(
+                    SettingsIndex.SendCrashReports,
+                    checked = crashState.switchOn,
+                    onChange = crash::setSwitch,
+                    helper = CrashReportsWords.switchHelper(crashState.label),
+                )
+            }
         }
         Credit()
     }

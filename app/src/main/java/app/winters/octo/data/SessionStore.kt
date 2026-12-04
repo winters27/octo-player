@@ -13,7 +13,11 @@ import app.winters.octo.livelists.accountKey
 import app.winters.octo.server.serverName
 import app.winters.octo.server.settleServers
 import dagger.hilt.android.qualifiers.ApplicationContext
+import app.winters.octo.diagnostics.RemovedNeedles
+import app.winters.octo.diagnostics.logsDir
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -79,18 +83,23 @@ private val serverList = ListSerializer(StoredServer.serializer())
 // becomes a list of one, still in use: nothing is signed out and nothing
 // is lost. The change is written with the next change.
 @Singleton
-class SessionStore internal constructor(private val data: DataStore<Preferences>) {
-    @Inject constructor(@ApplicationContext context: Context) : this(context.sessionData)
+class SessionStore internal constructor(private val data: DataStore<Preferences>, private val removed: RemovedNeedles? = null) {
+    @Inject constructor(@ApplicationContext context: Context) : this(context.sessionData, RemovedNeedles.at(logsDir(context)))
 
     suspend fun read(): KeptServers = settle(data.data.first())
 
     // Changes the kept servers in one step, and answers them as written.
     suspend fun update(change: (KeptServers) -> KeptServers): KeptServers {
+        var before = KeptServers()
         var written = KeptServers()
         data.edit { p ->
-            written = change(settle(p))
+            before = settle(p)
+            written = change(before)
             write(p, written)
         }
+        // A removed server's or an edited address's values stay known to the
+        // scrub for 30 days; a write that fails never fails the update.
+        removed?.let { notes -> withContext(Dispatchers.IO) { notes.record(before.servers, written.servers) } }
         return written
     }
 

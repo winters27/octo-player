@@ -5,7 +5,6 @@ import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -14,9 +13,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-// The crash note: classes and frames, never a message, the handler before it
-// still called, the memory log's crash line, and the note read back as the
-// memory limit for a crash exit a few seconds later.
+// The crash note: the shared text in a file of its own, the handler before
+// it still called, the memory log's crash line with a class and no message,
+// and the note read back as the memory limit for a crash exit a few seconds
+// later.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class CrashNoteTest {
@@ -32,40 +32,77 @@ class CrashNoteTest {
 
     private fun installed(dir: File): Thread.UncaughtExceptionHandler {
         Thread.setDefaultUncaughtExceptionHandler { thread, error -> handed += thread to error }
-        CrashNote(dir, RollingLog(dir), clock = { at }).install()
+        CrashNote(dir, RollingLog(dir), "1.13.0", "113", "Android 16, Pixel 9", clock = { at }).install()
         return Thread.getDefaultUncaughtExceptionHandler()!!
     }
 
+    private fun notes(dir: File) = CrashNotes.list(dir)
+
     @Test
-    fun aCrashLeavesClassesAndFramesNeverItsMessage() {
+    fun aCrashLeavesAHeaderClassesFramesAndItsMessageEscaped() {
         val dir = folder.newFolder("logs")
-        val error = OutOfMemoryError("Failed to allocate for /storage/emulated/0/Music/Song Title.flac")
+        val error = OutOfMemoryError("Failed to allocate\nfor Song Title.flac")
         error.initCause(IllegalStateException("decoding Song Title.flac"))
         val main = Thread.currentThread()
         installed(dir).uncaughtException(main, error)
 
-        val note = File(dir, CRASH_FILE).readText()
-        assertTrue(note.lines().first(), note.lines().first().contains("thread=main"))
-        assertTrue(note.contains("\njava.lang.OutOfMemoryError\n"))
-        assertTrue(note.contains("\nCaused by: java.lang.IllegalStateException\n"))
-        assertTrue(note.contains("\tat app.winters.octo.diagnostics.CrashNoteTest."))
-        listOf("/storage", "Song Title", "Failed to allocate", "decoding").forEach { assertFalse(it, it in note) }
+        val text = notes(dir).single().file.readText()
+        val header = text.lines().first()
+        assertTrue(header, "thread=main" in header)
+        assertTrue(header, "at=$at" in header)
+        assertTrue(header, "version=1.13.0" in header)
+        assertTrue(header, "build=113" in header)
+        assertTrue(header, "system=Android 16, Pixel 9" in header)
+        assertTrue(text.contains("\njava.lang.OutOfMemoryError\n"))
+        assertTrue(text.contains("message=Failed to allocate\\nfor Song Title.flac"))
+        assertTrue(text.contains("\nCaused by: java.lang.IllegalStateException\n"))
+        assertTrue(text.contains("\tat app.winters.octo.diagnostics.CrashNoteTest."))
         assertEquals(listOf(main to error), handed)
-        assertTrue(RollingLog(dir).lastLines(1).single().endsWith(" crash thread=main class=java.lang.OutOfMemoryError"))
-
-        val oomAt = CrashNote.oomAt(File(dir, CRASH_FILE))
-        assertEquals(at, oomAt)
-        assertEquals("memory limit", ExitKinds.kind(ExitRecord(4, 0, 100, at + 3_000, null), oomAt))
+        assertEquals(listOf(at), CrashNotes.oomAts(dir))
+        assertEquals("memory limit", ExitKinds.kind(ExitRecord(4, 0, 100, at + 3_000, null), CrashNotes.oomAts(dir)))
     }
 
     @Test
-    fun anotherThreadAndAnotherErrorAreNoMemoryLimit() {
+    fun theMemoryLogGetsAClassAndNoMessage() {
         val dir = folder.newFolder("logs")
-        val worker = Thread("worker")
-        installed(dir).uncaughtException(worker, IOException("open failed: /storage/emulated/0/Music/A B.flac"))
-        assertTrue(File(dir, CRASH_FILE).readText().lines().first().contains("thread=other"))
-        assertNull(CrashNote.oomAt(File(dir, CRASH_FILE)))
-        assertEquals("abnormal", ExitKinds.kind(ExitRecord(4, 0, 100, at + 3_000, null), null))
+        installed(dir).uncaughtException(Thread.currentThread(), OutOfMemoryError("Failed to allocate for Song Title.flac"))
+        val line = RollingLog(dir).lastLines(1).single()
+        assertTrue(line, line.endsWith(" crash thread=main class=java.lang.OutOfMemoryError"))
+        assertFalse(line, "Song Title" in line)
+    }
+
+    @Test
+    fun anotherThreadIsOtherAndNeverNamed() {
+        val dir = folder.newFolder("logs")
+        val worker = Thread("Song Title worker")
+        installed(dir).uncaughtException(worker, IOException("open failed"))
+        val text = notes(dir).single().file.readText()
+        assertTrue(text.lines().first(), "thread=other" in text.lines().first())
+        assertFalse(text, "Song Title worker" in text)
+        assertTrue(CrashNotes.oomAts(dir).isEmpty())
+        assertEquals("abnormal", ExitKinds.kind(ExitRecord(4, 0, 100, at + 3_000, null), CrashNotes.oomAts(dir)))
+    }
+
+    @Test
+    fun aSecondCrashDoesNotReplaceTheFirst() {
+        val dir = folder.newFolder("logs")
+        val handler = installed(dir)
+        handler.uncaughtException(Thread.currentThread(), IllegalStateException("one"))
+        handler.uncaughtException(Thread.currentThread(), IllegalStateException("two"))
+        assertEquals(2, notes(dir).size)
+    }
+
+    @Test
+    fun aThreeLevelChainStaysWithinTheNoteCap() {
+        val dir = folder.newFolder("logs")
+        val deep = Array(5_000) { StackTraceElement("app.winters.octo.Deep", "call", "Deep.kt", it) }
+        val inner = IllegalStateException("c".repeat(30_000)).apply { stackTrace = deep }
+        val middle = IllegalStateException("b".repeat(30_000), inner).apply { stackTrace = deep }
+        val outer = IllegalStateException("a".repeat(30_000), middle).apply { stackTrace = deep }
+        installed(dir).uncaughtException(Thread.currentThread(), outer)
+        val note = notes(dir).single().file
+        assertTrue("${note.length()}", note.length() <= 65_536)
+        assertTrue(note.readText().contains("java.lang.IllegalStateException"))
     }
 
     @Test
@@ -75,7 +112,7 @@ class CrashNoteTest {
             stackTrace = Array(5_000) { StackTraceElement("app.winters.octo.Deep", "call", "Deep.kt", it) }
         }
         installed(dir).uncaughtException(Thread.currentThread(), error)
-        assertTrue(File(dir, CRASH_FILE).length() <= CRASH_NOTE_MAX_BYTES)
+        assertTrue(notes(dir).single().file.length() <= 65_536)
     }
 
     @Test
@@ -87,8 +124,11 @@ class CrashNoteTest {
     }
 
     @Test
-    fun noNoteIsNoTime() {
-        assertNull(CrashNote.read(File(folder.root, CRASH_FILE)))
-        assertNull(CrashNote.oomAt(File(folder.root, CRASH_FILE)))
+    fun installingMovesTheOldCrashFileToANoteFirst() {
+        val dir = folder.newFolder("logs")
+        File(dir, CRASH_FILE).writeText(noteText(5_000))
+        installed(dir)
+        assertFalse(File(dir, CRASH_FILE).exists())
+        assertEquals(listOf(5_000L), notes(dir).map { it.at })
     }
 }

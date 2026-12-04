@@ -14,6 +14,7 @@ import app.winters.octo.device.DeviceArtworkFetcher
 import app.winters.octo.device.DeviceArtworkKeyer
 import app.winters.octo.device.DeviceLibrary
 import app.winters.octo.diagnostics.CrashNote
+import app.winters.octo.diagnostics.CrashReporting
 import app.winters.octo.diagnostics.DiagnosticsLog
 import app.winters.octo.diagnostics.PHASE_INIT_END
 import app.winters.octo.diagnostics.sinceProcessStart
@@ -89,6 +90,7 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var totals: PlayTotals
     @Inject lateinit var playlistSync: PlaylistSync
     @Inject lateinit var versionFeed: StreamVersionFeed
+    @Inject lateinit var crashReporting: CrashReporting
     private var allStarted = false
 
     // Whether a main screen has been created in this process yet, for the
@@ -113,6 +115,9 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
         // The memory log runs from the start, also while an upgrade waits
         // for space.
         DiagnosticsLog.begin(this, initMs)
+        // Crashes and freezes found since last time become reports and go out
+        // (when allowed), also while an upgrade waits for space.
+        crashReporting.start()
         // The system's night mode follows the theme, now and on every change.
         ThemeApplier.applyNightMode(this, themes.settings.value)
         scope.launch { themes.settings.collect { ThemeApplier.applyNightMode(this@OctoApp, it) } }

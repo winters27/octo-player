@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- What Android's own cloud backup and device-to-device transfer copy
      (Android 12 and newer): everything as before, less the Live radio file,
-     which holds the last place stations were found around. Octo's own
+     which holds the last place stations were found around, and the device
+     id file, so a restored phone gets an id of its own. Octo's own
      backups still carry the kept stations. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="datastore/live_radio.preferences_pb" />
+        <exclude domain="file" path="datastore/device.preferences_pb" />
         <exclude domain="file" path="logs/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore/live_radio.preferences_pb" />
+        <exclude domain="file" path="datastore/device.preferences_pb" />
         <exclude domain="file" path="logs/" />
     </device-transfer>
 </data-extraction-rules>

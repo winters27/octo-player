@@ -149,5 +149,8 @@ fun MutableList<NavKey>.reselect(anyOpen: Boolean) {
 // The order of Home's shelves, and which ones show.
 @Serializable data object HomeSectionsRoute : NavKey
 
+// The crash reports kept on this phone.
+@Serializable data object CrashReportsRoute : NavKey
+
 // What was played: the latest plays by day, or the most played songs.
 @Serializable data class HistoryRoute(val mostPlayed: Boolean = false) : NavKey

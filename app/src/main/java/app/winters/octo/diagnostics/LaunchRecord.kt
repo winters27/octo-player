@@ -40,6 +40,8 @@ private data class StoredLaunch(
     val startedAt: Long,
     val lastAliveAt: Long,
     val footprintMb: Long? = null,
+    val version: String? = null,
+    val build: String? = null,
 )
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -55,10 +57,10 @@ class LaunchRecord(private val file: File, private val clock: () -> Long = Syste
 
     // Adds this process's launch and answers the launch before it, or null.
     @Synchronized
-    fun begin(time: String, kind: String): LaunchFacts? {
+    fun begin(time: String, kind: String, version: String? = null, build: String? = null): LaunchFacts? {
         val before = load()
         val now = clock()
-        save((before + StoredLaunch(time, kind, PHASE_INIT, now, now)).takeLast(BugDetails.LAUNCHES_KEPT))
+        save((before + StoredLaunch(time, kind, PHASE_INIT, now, now, version = version, build = build)).takeLast(BugDetails.LAUNCHES_KEPT))
         began = true
         return before.lastOrNull()?.let { facts(it, current = false) }
     }
@@ -81,6 +83,16 @@ class LaunchRecord(private val file: File, private val clock: () -> Long = Syste
     fun facts(): List<LaunchFacts> {
         val all = load()
         return all.mapIndexed { i, launch -> facts(launch, current = began && i == all.lastIndex) }
+    }
+
+    // Every kept launch with when it started, its version and build, oldest
+    // first; the last is this process's when `current`.
+    @Synchronized
+    fun entries(): List<LaunchEntry> {
+        val all = load()
+        return all.mapIndexed { i, l ->
+            LaunchEntry(l.time, l.kind, l.phase, l.startedAt, l.lastAliveAt, l.footprintMb, l.version, l.build, current = began && i == all.lastIndex)
+        }
     }
 
     private fun update(change: (StoredLaunch) -> StoredLaunch) {
@@ -111,6 +123,39 @@ class LaunchRecord(private val file: File, private val clock: () -> Long = Syste
             Files.move(next.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
+}
+
+// One kept launch as the collector reads it.
+data class LaunchEntry(
+    val time: String,
+    val kind: String,
+    val phase: String,
+    val startedAt: Long,
+    val lastAliveAt: Long,
+    val footprintMb: Long?,
+    val version: String?,
+    val build: String?,
+    val current: Boolean,
+) {
+    // A foreground launch that never drew its first frame.
+    val endedDuringLaunch: Boolean get() = kind == KIND_FOREGROUND && phase != PHASE_FIRST_FRAME && phase != PHASE_ACTIVE
+
+    fun facts(): LaunchFacts = LaunchFacts(time, kind, phase, (lastAliveAt - startedAt).coerceAtLeast(0L) / MINUTE_MS, footprintMb, current)
+}
+
+// Which launch a time belongs to: a launch's span runs from its start to the
+// next launch's start, the newest one's without an end. A time before the
+// first kept launch belongs to none.
+object LaunchSpans {
+    fun holding(entries: List<LaunchEntry>, at: Long): LaunchEntry? = entries.sortedBy { it.startedAt }.lastOrNull { it.startedAt <= at }
+
+    // When the launch's span ends: the next launch's start, else the end of time.
+    fun end(entries: List<LaunchEntry>, entry: LaunchEntry): Long =
+        entries.sortedBy { it.startedAt }.firstOrNull { it.startedAt > entry.startedAt }?.startedAt ?: Long.MAX_VALUE
+
+    // The launches up to and including `entry`, oldest first.
+    fun upTo(entries: List<LaunchEntry>, entry: LaunchEntry): List<LaunchEntry> =
+        entries.sortedBy { it.startedAt }.filter { it.startedAt <= entry.startedAt }
 }
 
 // How this process was started: by Android's own reason on Android 15 and

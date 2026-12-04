@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import kotlin.math.abs
 
@@ -18,7 +19,13 @@ const val EXITS_COUNTED_MS = 24 * 60 * 60_000L
 // One exit Android recorded for this app: why, its signal or exit status,
 // how visible the app was, and when. The description is read only to tell a
 // kill by the low memory killer, and is never written anywhere.
-data class ExitRecord(val reason: Int, val status: Int, val importance: Int, val timestamp: Long, val description: String?)
+data class ExitRecord(val reason: Int, val status: Int, val importance: Int, val timestamp: Long, val description: String?, val pid: Int = 0)
+
+// One exit record with the way to open its trace (a text trace, or a
+// tombstone on Android 12 and later), read on demand and never kept.
+class ExitItem(val record: ExitRecord, private val open: () -> InputStream?) {
+    fun trace(capBytes: Int): ByteArray? = runCatching { open()?.use { readBytesUpTo(it, capBytes) } }.getOrNull()
+}
 
 // Android's exit records in the kinds and sides the iPhone's report uses,
 // by the reasons' numbers so nothing newer than the phones Octo runs on is
@@ -61,7 +68,11 @@ object ExitKinds {
     fun side(importance: Int): String =
         if (importance == IMPORTANCE_FOREGROUND || importance == IMPORTANCE_VISIBLE) FRONT else BACK
 
-    // `oomNoteAt` is when the crash note last named an OutOfMemoryError, or null.
+    // `oomNotes` are the times crash notes named an OutOfMemoryError: the
+    // nearest one to the exit counts.
+    fun kind(record: ExitRecord, oomNotes: List<Long>): String = kind(record, oomNotes.minByOrNull { abs(record.timestamp - it) })
+
+    // `oomNoteAt` is when a crash note named an OutOfMemoryError, or null.
     fun kind(record: ExitRecord, oomNoteAt: Long?): String = when (record.reason) {
         EXIT_SELF, USER_REQUESTED, USER_STOPPED, PERMISSION_CHANGE, PACKAGE_STATE_CHANGE, PACKAGE_UPDATED -> NORMAL
         LOW_MEMORY -> MEMORY_PRESSURE
@@ -77,6 +88,12 @@ object ExitKinds {
         else -> ABNORMAL
     }
 
+    // The exits counted by side and kind, with every note that named an
+    // OutOfMemoryError considered.
+    fun counts(records: List<ExitRecord>, oomNotes: List<Long>): List<ExitCount> =
+        records.groupingBy { side(it.importance) to kind(it, oomNotes) }.eachCount()
+            .map { (key, count) -> ExitCount(key.first, key.second, count) }
+
     // The exits counted by side and kind.
     fun counts(records: List<ExitRecord>, oomNoteAt: Long?): List<ExitCount> =
         records.groupingBy { side(it.importance) to kind(it, oomNoteAt) }.eachCount()
@@ -87,7 +104,7 @@ object ExitKinds {
     fun read(context: Context, sinceMs: Long): List<ExitRecord> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
         return infos(context).filter { it.timestamp >= sinceMs }
-            .map { ExitRecord(it.reason, it.status, it.importance, it.timestamp, it.description) }
+            .map { ExitRecord(it.reason, it.status, it.importance, it.timestamp, it.description, it.pid) }
     }
 
     // The newest ANR at or after `sinceMs` with its text trace, at most
@@ -103,6 +120,48 @@ object ExitKinds {
     fun newestNative(records: List<ExitRecord>): ExitRecord? =
         records.filter { it.reason == CRASH_NATIVE }.maxByOrNull { it.timestamp }
 
+    // Whether Android keeps exit records at all (Android 11 and later).
+    fun recordsAvailable(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= Build.VERSION_CODES.R
+
+    fun isNativeCrash(record: ExitRecord): Boolean = record.reason == CRASH_NATIVE
+
+    fun isCrash(record: ExitRecord): Boolean = record.reason == CRASH
+
+    fun isAnr(record: ExitRecord): Boolean = record.reason == ANR
+
+    // An exit that explains a death by itself, so an item open at the time was
+    // not what killed the process: a native crash, an ANR or a kill for memory.
+    fun explainsDeath(record: ExitRecord, oomNotes: List<Long>): Boolean =
+        record.reason == CRASH_NATIVE || record.reason == ANR || kind(record, oomNotes) == MEMORY_PRESSURE
+
+    // Crash-like for the launch loop: neither a normal exit nor memory pressure.
+    fun crashLike(record: ExitRecord, oomNotes: List<Long>): Boolean =
+        kind(record, oomNotes).let { it != NORMAL && it != MEMORY_PRESSURE }
+
+    // The signal's name from the exit's status.
+    fun signalName(status: Int): String = when (status) {
+        4 -> "SIGILL"
+        5 -> "SIGTRAP"
+        6 -> "SIGABRT"
+        7 -> "SIGBUS"
+        8 -> "SIGFPE"
+        9 -> "SIGKILL"
+        11 -> "SIGSEGV"
+        13 -> "SIGPIPE"
+        else -> "SIG$status"
+    }
+
+    // The exits recorded at or after `sinceMs`, each with the way to open its
+    // trace; none before Android 11.
+    fun items(context: Context, sinceMs: Long): List<ExitItem> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return infos(context).filter { it.timestamp >= sinceMs }.map(::itemOf)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun itemOf(info: ApplicationExitInfo): ExitItem =
+        ExitItem(ExitRecord(info.reason, info.status, info.importance, info.timestamp, info.description, info.pid)) { info.traceInputStream }
+
     private fun lowMemoryKiller(description: String?): Boolean =
         description != null && (description.contains("lmk", ignoreCase = true) || description.contains("low memory", ignoreCase = true))
 
@@ -113,13 +172,16 @@ object ExitKinds {
 }
 
 // At most `capBytes` of a stream, as UTF-8 text.
-internal fun readUpTo(input: InputStream, capBytes: Int): String {
-    val buffer = ByteArray(capBytes)
-    var total = 0
-    while (total < capBytes) {
-        val count = input.read(buffer, total, capBytes - total)
+internal fun readUpTo(input: InputStream, capBytes: Int): String = String(readBytesUpTo(input, capBytes), Charsets.UTF_8)
+
+// At most `capBytes` of a stream.
+internal fun readBytesUpTo(input: InputStream, capBytes: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val chunk = ByteArray(8192)
+    while (out.size() < capBytes) {
+        val count = input.read(chunk, 0, minOf(chunk.size, capBytes - out.size()))
         if (count < 0) break
-        total += count
+        out.write(chunk, 0, count)
     }
-    return String(buffer, 0, total, Charsets.UTF_8)
+    return out.toByteArray()
 }
