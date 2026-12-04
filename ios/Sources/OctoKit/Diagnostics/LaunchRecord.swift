@@ -52,9 +52,15 @@ public struct StoredLaunch: Codable, Sendable, Equatable {
     public var current: Bool
     public var startedAtMs: Int64
     public var lastAliveAtMs: Int64
+    /// The process id of this launch; nil in a record an older version wrote.
+    public var pid: Int32?
+    /// The launch screen's line (`LaunchLine`'s raw value) this launch showed, when it showed one.
+    public var line: String?
 
     public init(time: String, kind: String, phase: String, minutes: Int64, footprintMb: Int64?, current: Bool, startedAtMs: Int64,
-                lastAliveAtMs: Int64) {
+                lastAliveAtMs: Int64, pid: Int32? = nil, line: String? = nil) {
+        self.pid = pid
+        self.line = line
         self.time = time
         self.kind = kind
         self.phase = phase
@@ -100,13 +106,13 @@ public final class LaunchRecord: @unchecked Sendable {
     /// Adds this process's launch, begun at `atMs` with `kind` until its window settles it, and
     /// answers the launch before it as the report reads it, or nil.
     @discardableResult
-    public func begin(time: String, kind: String, atMs: Int64) -> LaunchFacts? {
+    public func begin(time: String, kind: String, atMs: Int64, pid: Int32? = nil) -> LaunchFacts? {
         lock.withLock {
             var all = Self.read(file) ?? []
             let before = all.last
             for index in all.indices { all[index].current = false }
             all.append(StoredLaunch(time: time, kind: kind, phase: LaunchPhase.`init`.rawValue, minutes: 0, footprintMb: nil, current: true,
-                                    startedAtMs: atMs, lastAliveAtMs: atMs))
+                                    startedAtMs: atMs, lastAliveAtMs: atMs, pid: pid))
             save(Array(all.suffix(Self.kept)))
             began = true
             guard var previous = before else { return nil }
@@ -127,6 +133,11 @@ public final class LaunchRecord: @unchecked Sendable {
     /// The window settled the launch's kind.
     public func settled(kind: String) {
         update { $0.kind = kind }
+    }
+
+    /// This launch showed a launch screen line (`LaunchLine`'s raw value).
+    public func screenLine(_ line: String) {
+        update { $0.line = line }
     }
 
     /// This launch reached `phase` at `atMs`; a phase earlier than the one reached is never written back.

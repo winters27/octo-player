@@ -70,9 +70,9 @@ final class Session {
     /// was not signed in to again, with why. Taken once (`takeStartAsk`).
     @ObservationIgnored private var startAsk: SwitchResult?
 
-    private static let serversKey = "servers"
-    private static let activeKey = "servers.active"
-    private static let deviceKey = "device.id"
+    private nonisolated static let serversKey = "servers"
+    private nonisolated static let activeKey = "servers.active"
+    private nonisolated static let deviceKey = "device.id"
     private static let qualityKey = "stream.quality"
     private static let sharedCookiesKey = "cookies.shared.cleared"
 
@@ -747,7 +747,7 @@ final class Session {
         return json["octo"] != nil
     }
 
-    private static func savedCertificate(_ id: String) -> (data: Data, password: String)? {
+    nonisolated static func savedCertificate(_ id: String) -> (data: Data, password: String)? {
         guard let data = Keychain.readData(for: certificateAccount(id)) else { return nil }
         return (data, Keychain.read(for: certificatePasswordAccount(id)) ?? "")
     }
@@ -831,10 +831,10 @@ final class Session {
         }
     }
 
-    private static func secretAccount(_ id: String) -> String { "server.\(id).secret" }
-    private static func headersAccount(_ id: String) -> String { "server.\(id).headers" }
-    private static func certificateAccount(_ id: String) -> String { "server.\(id).certificate" }
-    private static func certificatePasswordAccount(_ id: String) -> String { "server.\(id).certificate.password" }
+    nonisolated static func secretAccount(_ id: String) -> String { "server.\(id).secret" }
+    private nonisolated static func headersAccount(_ id: String) -> String { "server.\(id).headers" }
+    private nonisolated static func certificateAccount(_ id: String) -> String { "server.\(id).certificate" }
+    private nonisolated static func certificatePasswordAccount(_ id: String) -> String { "server.\(id).certificate.password" }
     private static func secretNames(_ id: String) -> ServerSecretNames {
         ServerSecretNames(secret: secretAccount(id), headers: headersAccount(id), certificate: certificateAccount(id),
                           certificatePassword: certificatePasswordAccount(id))
@@ -846,7 +846,7 @@ final class Session {
     }
 
     /// A kept server's saved headers; nil when it has some and they can no longer be read.
-    private static func savedHeaders(of server: StoredServer) -> [String: String]? {
+    nonisolated static func savedHeaders(of server: StoredServer) -> [String: String]? {
         let read = Keychain.readData(for: headersAccount(server.id)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
         if read == nil, !server.headerNames.isEmpty { return nil }
         return read ?? [:]
@@ -856,13 +856,40 @@ final class Session {
     /// restored to another phone never brings it along. An id kept in the defaults by an
     /// earlier version moves there unchanged.
     private static let installId: String = {
-        if let kept = Keychain.read(for: deviceKey), !kept.isEmpty { return kept }
-        let defaults = UserDefaults.standard
-        let made = defaults.string(forKey: deviceKey).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString.lowercased()
-        Keychain.save(made, for: deviceKey)
-        if Keychain.read(for: deviceKey) == made { defaults.removeObject(forKey: deviceKey) }
-        return made
+        if case .id(let kept) = installIdRead() { return kept }
+        return UUID().uuidString.lowercased()
     }()
+
+    /// What reading this install's id found. A read that failed is never taken for no id: nothing is minted over it.
+    enum InstallIdRead: Equatable {
+        case id(String)
+        case failed
+    }
+
+    /// This install's id for the crash collector: the keychain's; on `.missing` one minted and saved as above (an id an earlier version
+    /// kept in the defaults moves unchanged); `.failed` on a read that failed.
+    nonisolated static func installIdRead() -> InstallIdRead {
+        switch Keychain.lookup(for: deviceKey) {
+        case .failed:
+            return .failed
+        case .found(let data):
+            guard let kept = String(data: data, encoding: .utf8), !kept.isEmpty else { return .failed }
+            return .id(kept)
+        case .missing:
+            let defaults = UserDefaults.standard
+            let made = defaults.string(forKey: deviceKey).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString.lowercased()
+            Keychain.save(made, for: deviceKey)
+            if Keychain.read(for: deviceKey) == made { defaults.removeObject(forKey: deviceKey) }
+            return .id(made)
+        }
+    }
+
+    /// The stored servers and the one in use, from the defaults alone: no session, no keychain.
+    nonisolated static func storedList() -> (servers: [StoredServer], activeId: String?) {
+        let prefs = UserDefaults.standard
+        let kept = prefs.data(forKey: serversKey).flatMap { try? JSONDecoder().decode([StoredServer].self, from: $0) } ?? []
+        return (kept, prefs.string(forKey: activeKey))
+    }
 
     /// This install, as the server knows it: an id made once, and the phone's name.
     static func device() -> DeviceIdentity {

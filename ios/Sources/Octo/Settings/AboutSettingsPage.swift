@@ -15,6 +15,9 @@ struct AboutSettingsPage: View {
     @State private var opusLicenseOpen = false
     @State private var details: BugDetailsModel?
     @State private var gatheringDetails = false
+    @State private var crashSwitch = CrashSwitch.isOn
+    @State private var crashRecords: [CrashRecord] = []
+    @State private var crashOpen = false
     @Environment(Session.self) private var session
     @Environment(SoundStore.self) private var sound
     @Environment(Accounts.self) private var accounts
@@ -56,6 +59,15 @@ struct AboutSettingsPage: View {
             SettingsGroup(title: BugDetailsWords.group, icon: SettingsIcon.help) {
                 ActionRow(SettingsIndex.bugDetails, helper: BugDetailsWords.rowHelper, trailing: BugDetailsWords.share, chevron: false,
                           busy: gatheringDetails) { openDetails() }
+                if let server = CrashServers.inUse(), server.facts.octo {
+                    ToggleRow(SettingsIndex.crashSend, isOn: crashSwitch, helper: CrashWords.switchHelper(server: server.facts.label)) { on in
+                        CrashSwitch.set(on)
+                        crashSwitch = on
+                        if on { CrashCollectorHost.shared.requestRun() }
+                    }
+                }
+                ActionRow(SettingsIndex.crashReports, helper: CrashWords.summary(newest: crashRecords.first, count: crashRecords.count),
+                          chevron: true) { crashOpen = true }
             }
             SettingsGroup(title: "Licenses", icon: SettingsIcon.info) {
                 ActionRow(nil, title: "Opus audio decoder",
@@ -68,6 +80,11 @@ struct AboutSettingsPage: View {
         .sheet(isPresented: $opusLicenseOpen) { LicenseSheet(title: "Opus license", text: Self.opusLicense) }
         .sheet(isPresented: detailsOpen) {
             if let details { BugDetailsSheet(model: details) }
+        }
+        .sheet(isPresented: $crashOpen, onDismiss: { crashRecords = CrashCollectorHost.shared.store.list() }) { CrashReportsView() }
+        .onAppear {
+            crashSwitch = CrashSwitch.isOn
+            crashRecords = CrashCollectorHost.shared.store.list()
         }
         .onChange(of: navigator.whatsNewOpen, initial: true) { _, open in
             if open {

@@ -43,6 +43,7 @@ rm -f "$src/ios/xtool/Octo.ipa"
   || { tail -40 "$log"; die "the release build failed (or StreamNook's build lock stayed busy)"; }
 [ -f "$src/ios/xtool/Octo.ipa" ] || die "xtool wrote no Octo.ipa"
 cp "$src/ios/xtool/Octo.ipa" "$work/unsigned.ipa"
+release_symbol_check_ipa "$work/unsigned.ipa" "the unsigned ipa" || die "the unsigned ipa failed the symbol check"
 echo "$ref $tree" > "$work/unsigned.from"
 
 asc="python3 -I $src/ios/scripts/release/octo_asc.py"
@@ -53,6 +54,7 @@ side=$dist/Octo-$version-iPhone.ipa
 find "$dist" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 $asc sideload --tree "$src" --unsigned "$work/unsigned.ipa" --out "$side" --build "$build"
 $asc validate --tree "$src" --ipa "$side" --sideload
+release_symbol_check_ipa "$side" "the sideload ipa" || die "the sideload ipa failed the symbol check"
 echo "ready: $version build $build of $ref"
 echo "  $side"
 echo "ipa-sha256: $(sha256sum "$side" | cut -d' ' -f1)"

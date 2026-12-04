@@ -64,11 +64,15 @@ find "$work/dist" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 symbols=$work/dist/symbols-$build
 mkdir -p "$symbols"
 unzip -q -o -j "$work/unsigned.ipa" 'Payload/Octo.app/Octo' 'Payload/Octo.app/PlugIns/*.appex/Octo*' -x '*.plist' -d "$symbols"
+release_symbol_check "$symbols/Octo" "the unsigned binary" || die "the unsigned binary failed the symbol check"
+release_table_check "$symbols/Octo" "$src/ios" || die "the table build over the unsigned binary failed"
 
 $asc prepare --tree "$src" --unsigned "$work/unsigned.ipa" --out "$signed"
 $asc sideload --tree "$src" --unsigned "$work/unsigned.ipa" --out "$side"
 $asc validate --tree "$src" --ipa "$signed"
 $asc validate --tree "$src" --ipa "$side" --sideload
+release_symbol_check_ipa "$signed" "the signed ipa" || die "the signed ipa failed the symbol check"
+release_symbol_check_ipa "$side" "the sideload ipa" || die "the sideload ipa failed the symbol check"
 $asc record-built --signed "$signed" --sideload "$side" --nonce "$nonce"
 echo "ready: build $build of $ref"
 echo "  $signed"

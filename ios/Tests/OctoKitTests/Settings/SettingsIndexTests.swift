@@ -18,9 +18,9 @@ private let longDashes: [Character] = ["\u{2014}", "\u{2013}"]
     }
 
     @Test func searchLeavesOutTheUpdaterWhileItIsOff() {
-        let off = searchSettings("update", in: SettingsIndex.searchable(updaterOn: false)).map(\.id)
+        let off = searchSettings("update", in: SettingsIndex.searchable(updaterOn: false, octoServer: true)).map(\.id)
         #expect(off.allSatisfy { !SettingsIndex.updaterRows.contains($0) }, "\(off)")
-        let on = searchSettings("update", in: SettingsIndex.searchable(updaterOn: true)).map(\.id)
+        let on = searchSettings("update", in: SettingsIndex.searchable(updaterOn: true, octoServer: true)).map(\.id)
         #expect(SettingsIndex.updaterRows.isSubset(of: Set(on)), "\(on)")
         #expect(SettingsIndex.updaterRows == ["check_updates", "early_versions", "check_now"])
     }
@@ -149,7 +149,7 @@ private let longDashes: [Character] = ["\u{2014}", "\u{2013}"]
         for words in ["bug report", "diagnostics", "crash", "logs", "support"] {
             #expect(titles(words).contains("Details for a bug report"), "\(words)")
         }
-        #expect(SettingsIndex.searchable(updaterOn: false).contains(entry))
+        #expect(SettingsIndex.searchable(updaterOn: false, octoServer: true).contains(entry))
         let ids = SettingsIndex.all.map(\.id)
         #expect(ids.firstIndex(of: "bug_details") == ids.firstIndex(of: "check_now").map { $0 + 1 })
     }

@@ -36,3 +36,46 @@ cr_files() { # DIR
   grep -rlI $'\r' --include='*.swift' --include='*.plist' --include='*.yml' --include='*.json' \
     --include='*.entitlements' "$1" 2>/dev/null | grep -v '/Resources/StoreAssets/' || true
 }
+
+# release_symbol_check BINARY LABEL: fails (return 1, a line on stderr) when the Mach-O at BINARY has fewer than 10000 text symbols or
+# no MetricKitInbox didReceive symbol. The tools are llvm-nm and swift-demangle by full path (WSL root's PATH lacks them); both can be
+# replaced by LLVM_NM and SWIFT_DEMANGLE (the stub-tool test does).
+release_symbol_check() {
+  local bin=$1 label=$2
+  local nm=${LLVM_NM:-/root/.local/share/swiftly/bin/llvm-nm}
+  local dem=${SWIFT_DEMANGLE:-/root/.local/share/swiftly/bin/swift-demangle}
+  [ -f "$bin" ] || { echo "release check: $label has no binary at $bin" >&2; return 1; }
+  local symbols text hit
+  symbols=$("$nm" --defined-only "$bin") || { echo "release check: llvm-nm failed on $label" >&2; return 1; }
+  text=$(printf '%s\n' "$symbols" | awk '$2 == "t" || $2 == "T"' | wc -l)
+  if [ "$text" -lt 10000 ]; then
+    echo "release check: $label has $text text symbols (at least 10000 wanted); its symbols were stripped" >&2
+    return 1
+  fi
+  hit=$(printf '%s\n' "$symbols" | rg 'MetricKitInbox' | "$dem" | rg -c 'MetricKitInbox.*didReceive' || true)
+  if [ "${hit:-0}" -lt 1 ]; then
+    echo "release check: $label has no MetricKitInbox didReceive symbol" >&2
+    return 1
+  fi
+}
+
+# release_symbol_check_ipa IPA LABEL: the same for the app binary inside an ipa.
+release_symbol_check_ipa() {
+  local ipa=$1 label=$2 scratch rc
+  [ -f "$ipa" ] || { echo "release check: $label is not at $ipa" >&2; return 1; }
+  scratch=$(mktemp -d)
+  unzip -q -o -j "$ipa" 'Payload/Octo.app/Octo' -d "$scratch" || { rm -rf "$scratch"; echo "release check: $label has no Payload/Octo.app/Octo" >&2; return 1; }
+  rc=0
+  release_symbol_check "$scratch/Octo" "$label" || rc=$?
+  rm -rf "$scratch"
+  return $rc
+}
+
+# release_table_check BINARY IOS_TREE: the Linux-built table build over BINARY. Runs the env-gated ReleaseBinaryTests, which parses the
+# Mach-O, builds the name table with the runtime demangler and fails unless a MetricKitInbox.didReceive name comes out.
+release_table_check() {
+  local bin=$1 tree=$2
+  [ -f "$bin" ] || { echo "release check: no binary at $bin for the table build" >&2; return 1; }
+  ( cd "$tree" && export PATH=/root/.local/share/swiftly/bin:$PATH && OCTO_KIT_ONLY=1 OCTO_RELEASE_BINARY="$bin" swift test --filter ReleaseBinaryTests ) \
+    || { echo "release check: the table build over $bin failed" >&2; return 1; }
+}

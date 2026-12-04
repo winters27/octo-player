@@ -68,7 +68,9 @@ enum DiagnosticsFiles {
     static let crashes = logs.appending(path: "metrickit", directoryHint: .isDirectory)
     /// The report files made for sharing start with this, in the temporary folder.
     static let detailsPrefix = "octo-details-"
-    static let crashesKept = 5
+    /// The crash page's shared text files, in the temporary folder, swept like the report files.
+    static let crashPrefix = "octo-crash-"
+    static let crashesKept = CrashFiles.crashesKept
 
     /// Makes logs/ and metrickit/ with no file protection and keeps logs/ out of backups.
     static func prepare() {
@@ -88,7 +90,9 @@ enum DiagnosticsFiles {
         let files = FileManager.default
         let folder = files.temporaryDirectory
         guard let names = try? files.contentsOfDirectory(atPath: folder.path) else { return }
-        for name in names where name.hasPrefix(detailsPrefix) { try? files.removeItem(at: folder.appending(path: name)) }
+        for name in names where name.hasPrefix(detailsPrefix) || name.hasPrefix(crashPrefix) {
+            try? files.removeItem(at: folder.appending(path: name))
+        }
     }
 
     /// The newest report's exit counts; none when there is no report yet.
@@ -104,39 +108,11 @@ enum DiagnosticsFiles {
         try? data.write(to: exits, options: [.atomic, .noFileProtection])
     }
 
-    /// The kept crash files, newest first.
-    static func crashFiles() -> [URL] {
-        let found = (try? FileManager.default.contentsOfDirectory(at: crashes, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        func modified(_ url: URL) -> Date {
-            (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        }
-        return found.filter { $0.lastPathComponent.hasPrefix("crash-") && $0.pathExtension == "json" }.sorted { a, b in
-            let left = modified(a)
-            let right = modified(b)
-            return left != right ? left > right : a.lastPathComponent > b.lastPathComponent
-        }
-    }
+    /// The machine copies and readable crash files of `logs/metrickit`.
+    static var crashFolder: CrashFiles { CrashFiles(folder: crashes) }
 
-    /// The newest crash file's text, already cleaned when it was stored.
-    static func newestCrash() -> String? {
-        guard let file = crashFiles().first, let data = try? Data(contentsOf: file) else { return nil }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// Stores one cleaned crash as its own file and keeps the newest `crashesKept`.
-    static func saveCrash(_ text: String, endedAt: Date) {
-        let files = FileManager.default
-        try? files.createDirectory(at: crashes, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.none])
-        let stamp = HealthTime.crashStamp(endedAt)
-        var file = crashes.appending(path: "crash-\(stamp).json")
-        var next = 2
-        while files.fileExists(atPath: file.path) {
-            file = crashes.appending(path: "crash-\(stamp)-\(next).json")
-            next += 1
-        }
-        try? Data(text.utf8).write(to: file, options: [.atomic, .noFileProtection])
-        for old in crashFiles().dropFirst(crashesKept) { try? files.removeItem(at: old) }
-    }
+    /// The newest readable crash file's text, as it was stored.
+    static func newestCrash() -> String? { crashFolder.newestCrash() }
 }
 
 /// Writes the health log and the launch record on one serial utility queue, in the order they are
@@ -156,7 +132,7 @@ final class HealthWriter: @unchecked Sendable {
 
     /// Adds this process's launch to the record and keeps the one before it for the launch line.
     func begin(time: String, kind: String, atMs: Int64) {
-        queue.async { self.previous = self.record.begin(time: time, kind: kind, atMs: atMs) }
+        queue.async { self.previous = self.record.begin(time: time, kind: kind, atMs: atMs, pid: ProcessInfo.processInfo.processIdentifier) }
     }
 
     func launch(_ change: @escaping @Sendable (LaunchRecord) -> Void) {
@@ -176,10 +152,28 @@ final class HealthWriter: @unchecked Sendable {
         }
     }
 
-    func crash(_ text: String, endedAt: Date, line: String) {
+    /// The launch screen showed a line: this launch's record keeps it.
+    func screenLine(_ line: String) {
+        queue.async { self.record.screenLine(line) }
+    }
+
+    /// One crash delivery: its machine copy and readable file first, then the crash line, then `done`.
+    func crash(_ payload: Data, endedAt: Date, pid: Int32?, line: String, then done: @escaping @Sendable () -> Void) {
         queue.async {
-            DiagnosticsFiles.saveCrash(text, endedAt: endedAt)
+            DiagnosticsFiles.crashFolder.save(payload: payload, kind: .crash, endedAt: endedAt, nowMs: HealthTime.nowMs(), pid: pid)
             self.write(line)
+            done()
+        }
+    }
+
+    /// One hang delivery: a machine copy only for a hang of 3,000 ms or more; the line always.
+    func hang(_ payload: Data, endedAt: Date, pid: Int32?, ms: Int64, line: String, then done: @escaping @Sendable () -> Void) {
+        queue.async {
+            if HangFilter.counts(ms: ms) {
+                DiagnosticsFiles.crashFolder.save(payload: payload, kind: .hang, endedAt: endedAt, nowMs: HealthTime.nowMs(), pid: pid)
+            }
+            self.write(line)
+            done()
         }
     }
 
@@ -247,6 +241,13 @@ final class Diagnostics {
                                       osVersion: facts.systemVersion, model: facts.model))
         phase(.`init`)
         MXMetricManager.shared.add(inbox)
+        CrashCollectorHost.shared.requestRun()
+    }
+
+    /// The launch screen shows `line` (`LaunchLine`'s raw value): this launch's record keeps it, so a launch the person saw explained is
+    /// never counted in a launch loop.
+    func launchScreen(_ line: String) {
+        writer.screenLine(line)
     }
 
     /// An event of the launch. The first one starts the launch window; the kind settles on the
@@ -303,6 +304,7 @@ final class Diagnostics {
         guard answer != lastAnswer else { return }
         lastAnswer = answer
         writer.line(HealthLines.unlock(time: HealthTime.stamp(HealthTime.nowMs()), answer: answer))
+        CrashCollectorHost.shared.unlock(answer)
     }
 
     /// A catalog open's result; a line only when the result or the code differs from the last try's.
@@ -376,15 +378,25 @@ final class MetricKitInbox: NSObject, MXMetricManagerSubscriber, @unchecked Send
                 let line = HealthLines.crash(time: time, extra: HealthLines.crashExtra(type: crash.exceptionType?.intValue,
                                                                                          code: crash.exceptionCode?.intValue,
                                                                                          signal: crash.signal?.intValue))
-                writer.crash(CrashText.cleaned(crash.jsonRepresentation()), endedAt: payload.timeStampEnd, line: line)
+                writer.crash(crash.jsonRepresentation(), endedAt: payload.timeStampEnd, pid: Self.pid(of: crash.metaData), line: line) {
+                    CrashCollectorHost.shared.requestRun()
+                }
             }
             for hang in payload.hangDiagnostics ?? [] {
-                writer.line(HealthLines.hang(time: time, ms: Int64(hang.hangDuration.converted(to: .milliseconds).value.rounded())))
+                let ms = Int64(hang.hangDuration.converted(to: .milliseconds).value.rounded())
+                writer.hang(hang.jsonRepresentation(), endedAt: payload.timeStampEnd, pid: Self.pid(of: hang.metaData), ms: ms,
+                            line: HealthLines.hang(time: time, ms: ms)) { CrashCollectorHost.shared.requestRun() }
             }
             for writes in payload.diskWriteExceptionDiagnostics ?? [] {
                 writer.line(HealthLines.diskWrites(time: time, mb: Int64(writes.totalWritesCaused.converted(to: .megabytes).value.rounded())))
             }
         }
+    }
+
+    /// The process id MetricKit typed for the report (iOS 17 and later), which the JSON may lack.
+    static func pid(of meta: MXMetaData) -> Int32? {
+        if #available(iOS 17.0, *) { return meta.pid }
+        return nil
     }
 
     /// The report's exit counts by side and kind, in the report's words.

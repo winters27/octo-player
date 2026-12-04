@@ -170,7 +170,10 @@ final class Launch {
 
     private func mirror() {
         if built !== gate.built { built = gate.built }
-        if line != gate.line { line = gate.line }
+        if line != gate.line {
+            line = gate.line
+            if let shown = gate.line { Diagnostics.shared.launchScreen(shown.rawValue) }
+        }
         if carLine != gate.carLine { carLine = gate.carLine }
     }
 

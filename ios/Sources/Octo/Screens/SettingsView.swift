@@ -25,7 +25,8 @@ struct SettingsView: View {
                 accountCard
                 searchField
                 if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    results(searchSettings(query, in: SettingsIndex.searchable(updaterOn: AppUpdates.shared.state.off == nil)))
+                    results(searchSettings(query, in: SettingsIndex.searchable(updaterOn: AppUpdates.shared.state.off == nil,
+                                                           octoServer: CrashServers.inUse()?.facts.octo == true)))
                 } else {
                     categories
                 }

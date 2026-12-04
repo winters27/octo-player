@@ -314,7 +314,7 @@ private struct DetailsText: View {
 
 /// A text view keeps a report of a few hundred kilobytes smooth, where one SwiftUI text would lay it
 /// all out at once.
-private struct DetailsTextView: UIViewRepresentable {
+struct DetailsTextView: UIViewRepresentable {
     let text: String
     let inset: CGFloat
 

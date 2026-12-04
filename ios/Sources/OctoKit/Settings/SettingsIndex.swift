@@ -335,6 +335,10 @@ public enum SettingsIndex {
                                               section: "Updates")
     public static let bugDetails = SettingEntry(BugDetailsWords.searchId, .about, BugDetailsWords.rowTitle, BugDetailsWords.searchHelper,
                                                 BugDetailsWords.keywords, section: BugDetailsWords.group)
+    public static let crashSend = SettingEntry(CrashWords.switchSearchId, .about, CrashWords.switchTitle, "Sends crashes and freezes to your Octo server",
+                                               CrashWords.keywords, section: BugDetailsWords.group)
+    public static let crashReports = SettingEntry(CrashWords.rowSearchId, .about, CrashWords.rowTitle, CrashWords.rowHelper, CrashWords.keywords,
+                                                  section: BugDetailsWords.group)
 
     /// Every setting, in the order written.
     public static let all: [SettingEntry] = [
@@ -355,7 +359,7 @@ public enum SettingsIndex {
         lyricsFade, lyricsCascade, lyricsKeepCompleted, lyricsArc, lyricsBloomFast, lyricsOutputTiming,
         listenBrainz, sendPlays, nowPlaying, scrobblingDisconnect,
         saveBackup, restoreBackup,
-        version, whatsNew, checkUpdates, earlyVersions, checkNow, bugDetails,
+        version, whatsNew, checkUpdates, earlyVersions, checkNow, bugDetails, crashSend, crashReports,
     ]
 
     public static func byId(_ id: String) -> SettingEntry? { all.first { $0.id == id } }
@@ -364,9 +368,9 @@ public enum SettingsIndex {
     public static let updaterRows: Set<String> = [checkUpdates.id, earlyVersions.id, checkNow.id]
 
     /// What Settings search looks through: every setting, less the updater's rows while the
-    /// updater is off.
-    public static func searchable(updaterOn: Bool) -> [SettingEntry] {
-        updaterOn ? all : all.filter { !updaterRows.contains($0.id) }
+    /// updater is off and the crash switch while the server in use is not Octo.
+    public static func searchable(updaterOn: Bool, octoServer: Bool) -> [SettingEntry] {
+        all.filter { (updaterOn || !updaterRows.contains($0.id)) && (octoServer || $0.id != crashSend.id) }
     }
 }
 

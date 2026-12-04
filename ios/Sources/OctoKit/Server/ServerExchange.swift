@@ -28,9 +28,9 @@ public struct ServerAnswer: Sendable {
 /// front of the server. A failure to reach the server comes out as URLSession gave it.
 public enum ServerExchange {
     /// The answer as it came, whatever its status, with the sign-in page that gave it named.
-    public static func answer(for request: URLRequest, client: SubsonicClient) async throws -> ServerAnswer {
+    public static func answer(for request: URLRequest, client: SubsonicClient, redirects: RedirectPolicy = .follow) async throws -> ServerAnswer {
         let sent = client.prepared(request)
-        let (data, response, hops) = try await send(sent, client: client)
+        let (data, response, hops) = try await send(sent, client: client, policy: redirects)
         return try read(data, response, hops: hops, sent: sent, client: client)
     }
 
@@ -140,9 +140,9 @@ public enum ServerExchange {
     }
     #endif
 
-    static func send(_ request: URLRequest, client: SubsonicClient) async throws -> (Data, URLResponse, [AnswerHop]) {
+    static func send(_ request: URLRequest, client: SubsonicClient, policy: RedirectPolicy = .follow) async throws -> (Data, URLResponse, [AnswerHop]) {
         #if canImport(Darwin)
-        let hops = ExchangeHops(client: client, first: request.url)
+        let hops = ExchangeHops(client: client, first: request.url, policy: policy)
         let (data, response) = try await client.session.data(for: request, delegate: hops)
         return (data, response, hops.recorded)
         #else
@@ -217,6 +217,18 @@ public func backgroundDownloadRequest(_ landed: URL, client: SubsonicClient, ser
     return request
 }
 
+/// What a call does with a redirect: `follow` goes through `hop` as every call does; `refuse` never follows, so the 3xx is the answer.
+public enum RedirectPolicy: Sendable { case follow, refuse }
+
+/// The one decision for a redirect, pure so it runs on Linux: nil under `refuse`, `hop(...)` under `follow`.
+public func redirectHop(policy: RedirectPolicy, response: HTTPURLResponse, newRequest: URLRequest, first: URL?, cookies: ServerCookies,
+                        scope: ServerScope, headers: (URL) -> [String: String]) -> URLRequest? {
+    switch policy {
+    case .refuse: return nil
+    case .follow: return hop(response: response, newRequest: newRequest, first: first, cookies: cookies, scope: scope, headers: headers)
+    }
+}
+
 /// One redirect hop of a request to the server: the hop's sign-in page cookies are kept, the
 /// next request loses what may not go where it leads (every header but the plain ones once it
 /// leaves the server and where it was first sent, a sign-in page's headers anywhere but its
@@ -251,12 +263,14 @@ public func hop(response: HTTPURLResponse, newRequest: URLRequest, first: URL?, 
 final class ExchangeHops: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let client: SubsonicClient
     private let first: URL?
+    private let policy: RedirectPolicy
     private let lock = NSLock()
     private var hops: [AnswerHop] = []
 
-    init(client: SubsonicClient, first: URL?) {
+    init(client: SubsonicClient, first: URL?, policy: RedirectPolicy = .follow) {
         self.client = client
         self.first = first
+        self.policy = policy
         super.init()
     }
 
@@ -265,8 +279,8 @@ final class ExchangeHops: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
         lock.withLock { hops.append(AnswerHop(response)) }
-        return hop(response: response, newRequest: request, first: first, cookies: client.cookies, scope: client.scope,
-                   headers: client.headers(for:))
+        return redirectHop(policy: policy, response: response, newRequest: request, first: first, cookies: client.cookies, scope: client.scope,
+                           headers: client.headers(for:))
     }
 }
 #endif

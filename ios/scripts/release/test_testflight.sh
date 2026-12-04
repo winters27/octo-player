@@ -79,5 +79,34 @@ export_tree "$work/repo" "$sha" "$work/out"
 [ -z "$(cr_files "$work/out")" ] || fail "export wrote carriage returns"
 ok "the export takes ios and the workflow file, with Linux line endings"
 
-[ "$passed" = 8 ] || fail "only $passed of 8 checks passed"
-echo "release-lib self-test passed (8 checks)"
+# The symbol check, with stub tools that print what llvm-nm and swift-demangle print.
+stubs=$work/stubs
+mkdir -p "$stubs"
+many() { awk -v n="$1" 'BEGIN { for (i = 0; i < n; i++) printf "%016x t _sym%d\n", i, i }'; }
+printf '%s\n' '#!/usr/bin/env bash' 'cat "$STUB_SYMBOLS"' > "$stubs/nm"
+printf '%s\n' '#!/usr/bin/env bash' 'cat' > "$stubs/demangle"
+chmod +x "$stubs/nm" "$stubs/demangle"
+touch "$work/Octo"
+check_symbols() { STUB_SYMBOLS=$1 LLVM_NM=$stubs/nm SWIFT_DEMANGLE=$stubs/demangle release_symbol_check "$work/Octo" stub 2> "$work/err"; }
+
+{ many 12000; echo '0000000000100000 t Octo.MetricKitInbox.didReceive(_: [MXDiagnosticPayload]) -> ()'; } > "$work/good.txt"
+check_symbols "$work/good.txt" || fail "a binary with 12000 text symbols and the inbox failed"
+ok "a binary with enough text symbols and the MetricKitInbox symbol passes"
+
+many 12000 > "$work/noinbox.txt"
+if check_symbols "$work/noinbox.txt"; then fail "a binary without the inbox passed"; fi
+rg -q 'no MetricKitInbox didReceive symbol' "$work/err" || fail "the missing-inbox message was not printed"
+ok "a binary without the MetricKitInbox symbol fails with its reason"
+
+{ many 500; echo '0000000000100000 t Octo.MetricKitInbox.didReceive(_: [MXDiagnosticPayload]) -> ()'; } > "$work/few.txt"
+if check_symbols "$work/few.txt"; then fail "a stripped binary passed"; fi
+rg -q 'text symbols' "$work/err" || fail "the stripped-binary message was not printed"
+ok "a binary with fewer than 10000 text symbols fails with its reason"
+
+( cd "$work" && mkdir -p Payload/Octo.app && cp Octo Payload/Octo.app/Octo && zip -q -r app.ipa Payload )
+if STUB_SYMBOLS="$work/noinbox.txt" LLVM_NM=$stubs/nm SWIFT_DEMANGLE=$stubs/demangle release_symbol_check_ipa "$work/app.ipa" stub 2> "$work/err"; then fail "an ipa without the inbox passed"; fi
+STUB_SYMBOLS="$work/good.txt" LLVM_NM=$stubs/nm SWIFT_DEMANGLE=$stubs/demangle release_symbol_check_ipa "$work/app.ipa" stub || fail "a good ipa failed"
+ok "an ipa is unzipped and its binary checked the same way"
+
+[ "$passed" = 12 ] || fail "only $passed of 12 checks passed"
+echo "release-lib self-test passed (12 checks)"

@@ -17,8 +17,9 @@ import Testing
         {"callStackTree": {"callStackPerThread": true, "callStacks": [{"threadAttributed": true, "callStackRootFrames": \
         [{"binaryName": "Octo", "offsetIntoBinaryTextSegment": 123456, "sampleCount": 1}]}]}, \
         "diagnosticMetaData": {"appVersion": "1.13.0", "exceptionType": 1, "signal": 6, \
-        "exceptionReason": {"className": "brandon_w.Session", "exceptionName": "NSRangeException", "formatString": "index %@ beyond bounds"}, \
-        "extra": {"deeper": {"kept": "yes"}, "list": [{"stays": true}]}}, "version": "1.0.0"}
+        "exceptionReason": {"composedMessage": "index 3 beyond bounds for brandon_w", \
+        "className": "brandon_w.Session", "exceptionName": "NSRangeException", "formatString": "index %@ beyond bounds"}, \
+        "extra": {"deeper": {"composedMessage": "signed in on Den Server", "kept": "yes"}, "list": [{"stays": true}]}}, "version": "1.0.0"}
         """
 
     private func canonical(_ text: String) throws -> String {
@@ -29,7 +30,7 @@ import Testing
     /// Red when a free-text key is left at any depth, or another key is lost.
     @Test func theFreeTextKeysGoAtEveryDepthAndEverythingElseStays() throws {
         let cleaned = CrashText.cleaned(Data(crash.utf8))
-        #expect(!cleaned.contains("composedMessage"))
+        #expect(cleaned.contains("composedMessage"))
         #expect(!cleaned.contains("\"arguments\""))
         let got = try canonical(cleaned)
         let want = try canonical(kept)
