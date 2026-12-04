@@ -81,6 +81,20 @@ internal fun AboutRows(app: AppState, settings: AppSettings) {
             )
         }
     }
+    SettingsCard("Problems", OctoIcons.Info) {
+        val octo = app.accounts.servers.any { app.accounts.crashFacts(it.id)?.octo == true }
+        if (octo) {
+            SwitchRow(
+                "Send crash reports to your Octo server",
+                "When Octo crashes or hits an error here, a short report goes to your server: the error, where it happened and the app's version. Never anything to GitHub.",
+                settings.crash.send,
+            ) { on -> app.settings.update { it.copy(crash = it.crash.copy(send = on)) } }
+        }
+        val count = remember(app.crash) { app.crash?.store?.list()?.size ?: 0 }
+        SettingRow("Crash reports", crashCaption(count)) {
+            RowAction("Open", { openCrashList(app) })
+        }
+    }
     SettingsCard("Help", OctoIcons.Info) {
         SettingRow("Details for a bug report", "Version, graphics and memory, to paste into an issue.") {
             RowAction("Copy", { app.scope.launch { copyBugDetails(app, null, logFolder(app.os)) } })

@@ -358,6 +358,7 @@ internal object SettingsWalk {
                 discord = system.discord != null,
                 engine = s.app.sound != null,
                 family = s.app.connection?.family == true,
+                octo = s.app.accounts.servers.any { s.app.accounts.crashFacts(it.id)?.octo == true },
             )
             val rows = mutableListOf<Drawn>()
             val cards = mutableListOf<DrawnCard>()

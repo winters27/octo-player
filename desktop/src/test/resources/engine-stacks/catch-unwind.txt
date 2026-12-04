@@ -1,0 +1,6 @@
+   0: octo_audio::panic_note::on_panic
+   1: std::panicking::panic_with_hook
+   2: std::sys::backtrace::__rust_end_short_backtrace
+   3: <octo_audio::source::hls::PeriodReader>::fetch
+   4: std::panicking::catch_unwind::do_call::<octo_audio::source::hls::PeriodReader, ()>
+   5: std::panicking::catch_unwind

@@ -1,6 +1,7 @@
 package app.winters.octo.diagnostics.crash
 
 import app.winters.octo.subsonic.CrashAnswer
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -82,6 +83,8 @@ class CrashSend(
     private val facts: (String) -> ServerFacts?,
     private val switchOn: () -> Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
+    // Where the post's network call runs; a test passes its own scheduler.
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val running = Mutex()
     private val tooOldTried = HashSet<String>()
@@ -176,7 +179,7 @@ class CrashSend(
         var resent = false
         while (true) {
             val answer = try {
-                withContext(Dispatchers.IO) { poster.post(client, CrashJson.encode(report)) }
+                withContext(io) { poster.post(client, CrashJson.encode(report)) }
             } catch (e: IOException) {
                 val tls = CrashTransport.isTls(e)
                 markFailed(record, counted = tls)

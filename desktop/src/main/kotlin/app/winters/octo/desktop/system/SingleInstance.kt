@@ -325,8 +325,13 @@ class SingleInstance private constructor(
 // the player's threads keep the process, and the instance lock with it, so
 // every later launch would hand over to an Octo with no window.
 fun endProcessOnFailure(thread: Thread, exit: (Int) -> Unit = { exitProcess(it) }) {
-    thread.setUncaughtExceptionHandler { _, failure ->
-        runCatching { failure.printStackTrace() }
-        exit(1)
-    }
+    thread.setUncaughtExceptionHandler(
+        CrashNote.chain(
+            { _, failure ->
+                runCatching { failure.printStackTrace() }
+                exit(1)
+            },
+            NoteKind.Crash,
+        ),
+    )
 }

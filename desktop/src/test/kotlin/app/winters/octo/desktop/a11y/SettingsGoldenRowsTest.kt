@@ -122,6 +122,8 @@ class SettingsGoldenRowsTest {
             THEME_CHOICE to "Appearance's Theme card offers the five themes",
             MATCH_THE_SYSTEM to "the Theme card's switch for day and night themes that follow the computer",
             DOWNLOAD_FORMAT_TITLE to "the Kept on this computer card's choice of what smaller downloads are saved as",
+            "Send crash reports to your Octo server" to "About's Problems card: the switch for sending crash reports to an Octo server, drawn only with one",
+            "Crash reports" to "About's Problems card: the list of crash reports kept on this computer",
         )
     }
 }

@@ -44,6 +44,7 @@ import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.desktop.settings.HeldAtStart
 import app.winters.octo.desktop.settings.SettingsOpen
 import app.winters.octo.desktop.settings.SettingsStore
+import app.winters.octo.desktop.system.CrashWindowRoot
 import app.winters.octo.desktop.system.OctopusArt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -88,6 +89,7 @@ internal const val LOCKED_RETRY_MS = 1_000L
 fun waitForSettings(held: SettingsOpen.Held): SettingsStore? {
     var opened: SettingsStore? = null
     application(exitProcessOnExit = false) {
+      CrashWindowRoot {
         val state = rememberWindowState(size = DpSize(LockedWidth, Dp.Unspecified), position = WindowPosition(Alignment.Center))
         Window(onCloseRequest = ::exitApplication, state = state, title = "Octo", resizable = false) {
             LaunchedEffect(Unit) {
@@ -105,6 +107,7 @@ fun waitForSettings(held: SettingsOpen.Held): SettingsStore? {
                 }
             }
         }
+      }
     }
     return opened
 }

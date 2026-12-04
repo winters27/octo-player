@@ -437,6 +437,7 @@ private fun settingsHere(app: AppState): SettingsHere {
         engine = app.sound != null,
         family = app.connection?.family == true,
         nativeHost = system?.nativeHost == true,
+        octo = app.accounts.servers.any { app.accounts.crashFacts(it.id)?.octo == true },
     )
 }
 

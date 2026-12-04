@@ -42,6 +42,8 @@ data class SettingsHere(
     // A window host of the system's own (the opt-in Wayland build), where the
     // compositor places windows and draws their title bars.
     val nativeHost: Boolean = false,
+    // A saved server is an Octo server, so crash reports can go to it.
+    val octo: Boolean = false,
 )
 
 // What a setting needs to show.
@@ -54,7 +56,8 @@ enum class SettingsNeed {
     Engine,
     NoEngine,
     Family,
-    NotNativeHost;
+    NotNativeHost,
+    OctoServer;
 
     fun metBy(here: SettingsHere): Boolean = when (this) {
         Windows -> here.os == DesktopOs.Windows
@@ -66,6 +69,7 @@ enum class SettingsNeed {
         NoEngine -> !here.engine
         Family -> here.family
         NotNativeHost -> !here.nativeHost
+        OctoServer -> here.octo
     }
 }
 
@@ -365,6 +369,10 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
             row("Check for updates automatically", listOf("update", "new version", "upgrade", "auto update"), "Looks every few hours and downloads in the background")
             row("Install updates", listOf("update", "install", "automatic", "upgrade"), "Ask me, or when I leave Octo", needs = setOf(SettingsNeed.Windows))
             row("Try early versions", listOf("beta", "pre-release", "prerelease", "update"), "New versions before they're finished")
+        }
+        card("Problems", keywords = listOf("crash", "error", "freeze", "report"), listed = false) {
+            row("Send crash reports to your Octo server", listOf("crash", "report", "send", "error", "freeze", "server"), "Short reports of problems go to your own server", needs = setOf(SettingsNeed.OctoServer))
+            row("Crash reports", listOf("crash", "report", "github", "problem", "error", "freeze"), "What went wrong here, and a link to report it on GitHub")
         }
         card("Help", listed = false) {
             row("Details for a bug report", listOf("bug", "issue", "report", "logs", "version", "copy", "support"), "Version, graphics and memory, to paste into an issue")

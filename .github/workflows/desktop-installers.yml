@@ -303,6 +303,42 @@ jobs:
             desktop/build/compose/binaries/main/zip/*.zip
           if-no-files-found: error
 
+  crash-test-mac:
+    needs: [version, package]
+    if: ${{ !cancelled() && contains(needs.version.outputs.platforms, 'macos-arm64') }}
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - name: Download the Mac installer
+        uses: actions/download-artifact@v4
+        with:
+          name: octo-desktop-macOS-ARM64
+          path: installer
+      - name: Open the disk image
+        run: |
+          dmg="$(find installer -name '*.dmg' | head -1)"
+          test -n "$dmg"
+          hdiutil attach "$dmg" -mountpoint /Volumes/OctoCrashTest -nobrowse -quiet
+      - name: The packed engine is signed
+        run: |
+          lib="$(find /Volumes/OctoCrashTest/Octo.app -name 'libocto_audio.dylib' -not -path '*.jar' | head -1)"
+          test -n "$lib"
+          codesign --verify --strict "$lib"
+      - name: The engine's panic names its own frames
+        run: |
+          out="$RUNNER_TEMP/engine-panic.txt"
+          /Volumes/OctoCrashTest/Octo.app/Contents/MacOS/Octo --crash-test engine-panic > "$out" 2>&1 &
+          pid=$!
+          for i in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid"; echo "crash test ran past 60 seconds"; exit 1; fi
+          note="$(sed -n 's/^note=//p' "$out" | head -1)"
+          test -n "$note"
+          test -f "$note"
+          grep -E '^\s*[0-9]+: .*octo_audio::' "$note"
+      - name: Close the disk image
+        if: ${{ always() }}
+        run: hdiutil detach /Volumes/OctoCrashTest -quiet || true
+
   publish:
     needs: [version, package]
     if: startsWith(github.ref, 'refs/tags/desktop-v')

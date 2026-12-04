@@ -24,6 +24,9 @@ import app.winters.octo.desktop.settings.SavedServer
 import app.winters.octo.desktop.settings.SettingsStore
 import app.winters.octo.desktop.settings.currentOs
 import app.winters.octo.desktop.settings.name
+import app.winters.octo.diagnostics.crash.ClientOpen
+import app.winters.octo.diagnostics.crash.CrashClient
+import app.winters.octo.diagnostics.crash.isOctoServer
 import app.winters.octo.server.PasswordChange
 import app.winters.octo.server.Reach
 import app.winters.octo.server.changeOwnPassword
@@ -100,7 +103,7 @@ class Connection(
 
     // Octo lists its own extensions; anything else is a plain Subsonic
     // server, and the app uses nothing beyond the standard calls there.
-    val isOcto: Boolean get() = server.extensions.any { it.startsWith("octo") }
+    val isOcto: Boolean get() = isOctoServer(false, server.serverType, server.extensions.toSet())
 
     // Whether the server can fetch songs found online into the library and
     // say how that is going.
@@ -398,7 +401,12 @@ class Accounts(
         writer.withLock {
             val old = find(id) ?: return@withLock SignInOutcome.Failed("That server isn't in your list any more.")
             val filled = filled(old, request) ?: return@withLock missingSecret(request)
-            keep(filled, use = id == settings.current.activeServer, generation, replacing = old, label = label)
+            val outcome = keep(filled, use = id == settings.current.activeServer, generation, replacing = old, label = label)
+            val after = find(id)
+            if (after == null || after.address != old.address || after.username != old.username) {
+                runCatching { onNeedlesRemoved(listOf(old.address, old.username) + listOfNotNull(old.home)) }
+            }
+            outcome
         }
 
     // Signs in again to a kept server and makes it the one in use: the same
@@ -697,6 +705,53 @@ class Accounts(
         }
         return activate(saved, password, headers, ticket(), certificate)
     }
+
+    // A client for one kept server to send a crash report with: its own
+    // security (the active connection's is not touched), the saved headers,
+    // the certificate when the server takes one, and the saved sign-in.
+    suspend fun crashClient(id: String): ClientOpen {
+        val saved = find(id) ?: return ClientOpen.NoPassword
+        val secret = savedSecret(saved) ?: return ClientOpen.NoPassword
+        val headers = memoryHeaders[saved.id] ?: readHeaders(saved) ?: return ClientOpen.NoPassword
+        val main = saved.address.toHttpUrlOrNull() ?: normalizeServerUrl(saved.address) ?: return ClientOpen.NoPassword
+        if (needsHttps(main, headers)) return ClientOpen.NeedsHttps
+        val home = saved.home?.toHttpUrlOrNull()?.takeIf { it != main }
+        val file = saved.certificate?.takeIf { sendsCertificate(saved, main, home) }
+        val certificate = when (val load = file?.let { loadSaved(saved.id, it) }) {
+            null -> null
+            is CertificateLoad.Found -> load.certificate
+            is CertificateLoad.Unreadable -> return ClientOpen.NoPassword
+        }
+        val own = checkClient(listOfNotNull(main, home), headers, certificate)
+        val client = SubsonicClient(main, Credentials(saved.username, secret, saved.authMode), own.http, clientName = "Octo", route = { main })
+        val mainUrl = main
+        val homeUrl = home
+        return ClientOpen.Ready(
+            object : CrashClient {
+                override val main: HttpUrl = mainUrl
+                override val home: HttpUrl? = homeUrl
+                override val http: OkHttpClient = own.http
+                override fun sign(url: HttpUrl): HttpUrl = client.signed(url)
+                override fun letGo() = own.close()
+            },
+        )
+    }
+
+    // What the keep-or-send rule reads about a kept server.
+    fun crashFacts(id: String): app.winters.octo.diagnostics.crash.ServerFacts? {
+        val saved = find(id) ?: return null
+        val signedIn = !saved.signedOut && (memory.containsKey(saved.id) || saved.rememberSignIn)
+        return app.winters.octo.diagnostics.crash.ServerFacts(
+            label = saved.label,
+            signedIn = signedIn,
+            apiKey = saved.authMode == AuthMode.ApiKey,
+            octo = isOctoServer(false, saved.serverType, saved.extensions.toSet()),
+        )
+    }
+
+    // Told the old address and user name of a kept server when an edit changes
+    // them, so a report made later still scrubs them.
+    var onNeedlesRemoved: (List<String>) -> Unit = {}
 
     // What the server in use offers is saved at sign-in, and a server gains
     // extensions over time (an Octo updated since). So it is asked again:

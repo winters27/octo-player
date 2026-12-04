@@ -13,7 +13,14 @@ import app.winters.octo.audio.QueueItem
 import app.winters.octo.audio.ReplayGainSettings
 import app.winters.octo.audio.SongProfile
 import app.winters.octo.audio.TrustedCertificate
+import app.winters.octo.audio.PanicHeader
+import app.winters.octo.audio.enginePanicCounts
+import app.winters.octo.audio.panicNotesWritten
+import app.winters.octo.audio.setPanicNoteFolder
+import app.winters.octo.desktop.system.CrashNote
+import app.winters.octo.desktop.system.NoteKind
 import com.sun.jna.Native
+import java.io.File
 import app.winters.octo.audio.OutputDevice as EngineDevice
 import app.winters.octo.audio.OutputFormat as EngineFormat
 import app.winters.octo.audio.RepeatMode as EngineRepeat
@@ -149,7 +156,12 @@ class NativeAudioEngine(private val engine: Engine) : AudioEngine {
                         Native.detach(false)
                         attached.set(true)
                     }
-                    listener(event)
+                    try {
+                        listener(event)
+                    } catch (e: Throwable) {
+                        // The engine's thread must never see a throw from the app's listener.
+                        runCatching { CrashNote.record(Thread.currentThread(), e, NoteKind.Error) }
+                    }
                 }
             },
         )
@@ -238,6 +250,44 @@ class NativeAudioEngine(private val engine: Engine) : AudioEngine {
     companion object {
         // The engine playing to the system's devices, or a silent one for
         // tests and machines with no sound.
-        fun open(silent: Boolean = false): NativeAudioEngine = NativeAudioEngine(if (silent) Engine.newSilent() else Engine())
+        fun open(silent: Boolean = false): NativeAudioEngine {
+            EnginePanic.setup()
+            val engine = if (silent) Engine.newSilent() else Engine()
+            EnginePanic.opened = true
+            return NativeAudioEngine(engine)
+        }
     }
+}
+
+// Where the engine writes its panic notes, set once before the first engine
+// opens. `config` is null in tests and in a build run from source with no
+// logs folder, and then nothing is installed.
+object EnginePanic {
+    class Config(val folder: File, val version: String, val build: String, val os: String, val processStartMs: Long, val zone: String)
+
+    @Volatile var config: Config? = null
+
+    // True once an engine has been made; the watchdog's reader waits for it.
+    @Volatile var opened: Boolean = false
+    private var done = false
+
+    @Synchronized
+    fun setup() {
+        val c = config ?: return
+        if (done) return
+        done = true
+        runCatching {
+            setPanicNoteFolder(
+                c.folder.path,
+                PanicHeader(c.version, c.build, c.os, ProcessHandle.current().pid().toUInt(), c.processStartMs.toULong(), c.zone),
+            )
+        }
+    }
+
+    // The engine's panic notes written so far; 0 before an engine exists.
+    fun written(): Long = if (opened) runCatching { panicNotesWritten().toLong() }.getOrDefault(0L) else 0L
+
+    // The count of panics per location, for the report's "Happened n times".
+    fun counts(): Map<String, Int> =
+        if (opened) runCatching { enginePanicCounts().associate { it.location to it.count.toInt() } }.getOrDefault(emptyMap()) else emptyMap()
 }

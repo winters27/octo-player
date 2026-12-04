@@ -2,6 +2,7 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.util.Properties
+import java.util.zip.ZipFile
 
 // The desktop app for Windows, macOS and Linux: a client of any Subsonic,
 // Navidrome or Octo server, on the shared core and the desktop design.
@@ -132,13 +133,22 @@ val prebuiltEngine = providers.gradleProperty("octo.audioLib")
 // administrator from Settings (audio-engine/src/bin/octo-nvidia.rs).
 val nvidiaHelper = if (hostOs.startsWith("windows")) "octo-nvidia.exe" else "octo-nvidia"
 
+val enginePdb = "octo_audio.pdb"
 val buildAudioEngine = tasks.register<Exec>("buildAudioEngine") {
     description = "Builds the Rust audio engine for this machine, and its NVIDIA helper."
     workingDir = engineDir
+    // Paths in the engine's panic text name the crate, never this machine's folders.
+    environment("RUSTFLAGS", listOfNotNull(
+        System.getenv("RUSTFLAGS")?.takeIf(String::isNotBlank),
+        "--remap-path-prefix=${engineDir.absolutePath}=audio-engine",
+        "--remap-path-prefix=${System.getProperty("user.home")}=~",
+    ).joinToString(" "))
     commandLine("cargo", "build", "--release", "--lib", "--bin", "octo-nvidia")
     inputs.files(fileTree(engineDir) { include("src/**", "Cargo.toml", "Cargo.lock", "uniffi.toml") })
+    inputs.property("rustflags", environment["RUSTFLAGS"].toString())
     outputs.file(File(engineDir, "target/release/$engineLibrary"))
     outputs.file(File(engineDir, "target/release/$nvidiaHelper"))
+    if (hostOs.startsWith("windows")) outputs.file(File(engineDir, "target/release/$enginePdb"))
 }
 
 val shareAudioEngine = tasks.register<Sync>("shareAudioEngine") {
@@ -165,18 +175,23 @@ val shareAudioEngine = tasks.register<Sync>("shareAudioEngine") {
 // find them on the class path.
 val packsNatives = hostName.startsWith("windows")
 val shareAppNatives by tasks.registering(Sync::class) {
+    // Every OS keeps the engine as a file beside the jars; only Windows also
+    // keeps the system library, JNA's own and the helper there.
+    from(shareAudioEngine) { include("$jnaFolder/*") }
     if (packsNatives) {
-        from(shareAudioEngine) { include("$jnaFolder/*") }
-        // Not with a prebuilt engine: that build has no helper, and Settings
-        // then leaves the NVIDIA row out.
-        if (!prebuiltEngine.isPresent) from(buildAudioEngine) { include(nvidiaHelper) }
+        if (!prebuiltEngine.isPresent) {
+            from(buildAudioEngine) { include(nvidiaHelper) }
+            from(File(engineDir, "target/release")) { include(enginePdb) }
+        }
         from(shareSystemShim) { include("$jnaFolder/*") }
         from(configurations.runtimeClasspath.map { jars -> jars.filter { it.name.startsWith("jna-") }.map { zipTree(it) } }) { include("com/sun/jna/$jnaFolder/*") }
-        eachFile { path = "common/$name" }
-        includeEmptyDirs = false
     }
+    eachFile { path = "common/$name" }
+    includeEmptyDirs = false
     into(layout.buildDirectory.dir("generated/appNatives"))
 }
+// Windows moves its natives out of the jar. Linux and Mac keep the engine in
+// the jar as the fallback beside the loose copy.
 if (packsNatives) {
     tasks.jar { exclude("$jnaFolder/**") }
 }
@@ -282,6 +297,7 @@ compose.desktop {
     application {
         mainClass = "app.winters.octo.desktop.MainKt"
         jvmArgs("-Docto.version=$desktopVersion")
+        jvmArgs("-Docto.build=${octoBuild ?: 0}")
         // The heap, for `run` and the installers alike. Left to itself the
         // JVM takes a quarter of the machine's memory as its limit and a
         // 64th as its start (8 GB and 512 MB on 32 GB), never gives it back
@@ -574,6 +590,44 @@ if (putsSegmentHeap) {
                 }
             }
     }
+}
+
+// What the packed image must hold: the engine as a file in the resources
+// folder (and, on Windows, its PDB), and on Linux and Mac the engine still in
+// the jar. Run after each image task, reading the task's own output folder.
+fun packedResources(image: File): File = when {
+    hostOs.startsWith("windows") -> File(image, "Octo/app/resources")
+    hostOs.startsWith("mac") -> File(image, "Octo.app/Contents/app/resources")
+    else -> File(image, "Octo/lib/app/resources")
+}
+
+fun checkPackedImage(image: File) {
+    val resources = packedResources(image)
+    val common = File(resources, "common").takeIf { it.isDirectory } ?: resources
+    val loose = File(common, engineLibrary)
+    if (!loose.isFile) throw GradleException("The packed image has no $engineLibrary at $loose")
+    if (hostOs.startsWith("windows") && !prebuiltEngine.isPresent && !File(common, enginePdb).isFile) {
+        throw GradleException("The packed image has no $enginePdb beside the engine at $common")
+    }
+    if (!packsNatives) {
+        val jars = resources.parentFile.listFiles { f -> f.extension == "jar" }.orEmpty()
+        val entry = "$jnaFolder/$engineLibrary"
+        val kept = jars.any { jar -> ZipFile(jar).use { it.getEntry(entry) != null } }
+        if (!kept) throw GradleException("No jar beside $resources keeps $entry, the fallback when the loose engine cannot load")
+    }
+}
+
+mapOf("checkPackagedNatives" to "createDistributable", "checkPackagedNativesRelease" to "createReleaseDistributable").forEach { (checkName, imageName) ->
+    val check = tasks.register(checkName) {
+        description = "Checks the image $imageName made holds the engine as designed."
+        doLast {
+            val image = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>(imageName).get()
+            checkPackedImage(image.destinationDir.get().asFile)
+        }
+    }
+    tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+        .matching { it.name == imageName }
+        .configureEach { finalizedBy(check) }
 }
 
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()

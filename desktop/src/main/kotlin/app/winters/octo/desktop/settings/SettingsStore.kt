@@ -48,6 +48,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
+// Sending crash reports to the person's own Octo server.
+@Serializable
+data class CrashPrefs(val send: Boolean = true)
+
 // Everything the desktop app remembers between runs, as one JSON file in
 // the settings folder. Every field has a default, so a file from an older
 // or newer version still reads. Passwords are never in here; they live in
@@ -106,6 +110,8 @@ data class AppSettings(
     // Only songs in the library: albums, search, artists and radio leave
     // out songs found online.
     val libraryOnly: Boolean = false,
+    // Crash reports go to the person's own Octo server unless this is off.
+    val crash: CrashPrefs = CrashPrefs(),
     // This install's id, made once, which its own server tells it apart
     // by. Empty until first needed.
     val deviceId: String = "",

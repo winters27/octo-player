@@ -159,6 +159,17 @@ class DesktopSettingsIndexTest {
         assertEquals("Playback · Between songs", searchDesktopSettings("crossfade length", everything).first { it.entry.title == "Length" }.place)
     }
 
+    // Red when the crash rows are missing from the index, or the switch shows with no Octo server.
+    @Test
+    fun theCrashRowsAreInTheIndexAndTheSwitchNeedsAnOctoServer() {
+        val octo = everything.copy(octo = true)
+        assertTrue(shown(octo).containsAll(listOf("Crash reports", "Send crash reports to your Octo server")))
+        assertTrue("Crash reports" in shown(everything))
+        assertFalse("Send crash reports to your Octo server" in shown(everything))
+        assertTrue("Crash reports" in titles("crash", octo))
+        assertTrue("Send crash reports to your Octo server" in titles("freeze", octo))
+    }
+
     private companion object {
         const val START_WITH = "Start with Windows"
     }

@@ -314,6 +314,16 @@ class MemoryLog(internal val dir: File, private val capBytes: Long = 512L * 1024
         (listOf(older, current).filter { it.isFile }.flatMap { it.readLines(Charsets.UTF_8) }).takeLast(n)
     }.getOrDefault(emptyList())
 
+    // The lines whose stamp lies from `fromStamp` to `toStamp`, both in the
+    // log's own `yyyy-MM-ddTHH:mm:ss` form, compared as text, at most `limit`
+    // lines, newest last. Neither the asynchronous `start` line nor a zone
+    // change matters: only stamps are compared.
+    fun lines(fromStamp: String, toStamp: String, limit: Int = 200): List<String> =
+        lastLines(2000).filter { line ->
+            val stamp = line.take(19)
+            stamp.length == 19 && stamp >= fromStamp && stamp <= toStamp
+        }.takeLast(limit)
+
     // The lines a bug report quotes: the last `memory` memory lines and,
     // among them, at most the last `others` other lines (events, looks, the
     // renderer, hooks), in file order, so other lines never push memory
@@ -399,7 +409,7 @@ internal fun bugDetails(
         runCatching { wash.peek() }.getOrNull()?.let { appendLine("Wash now: ${it.live} live, ${it.kept} kept, ${it.made} made") }
         appendLine("Settings: ${settings.joinToString(", ") { (name, value) -> "$name=$value" }}")
         appendLine()
-        appendLine("Memory log (newest last):")
+        appendLine(app.winters.octo.diagnostics.DetailsHeading.MemoryLog.line)
         logLines.forEach(::appendLine)
     }
 }

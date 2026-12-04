@@ -59,6 +59,9 @@ import app.winters.octo.desktop.search.COMMAND_MARK
 import app.winters.octo.playback.QueueSource
 import app.winters.octo.playback.queueAddWords
 import app.winters.octo.desktop.system.PortalWatcher
+import app.winters.octo.desktop.system.DesktopCrashRuntime
+import app.winters.octo.desktop.system.CrashNeedles
+import app.winters.octo.desktop.system.logFolder
 import app.winters.octo.desktop.ui.ThemeState
 import app.winters.octo.desktop.ui.coverSeed
 import app.winters.octo.theme.ResolvedPalette
@@ -196,6 +199,9 @@ class AppState(
 ) {
     // Opens a web page in the listener's browser.
     val openUrl: (String) -> Unit = browse
+
+    // Crash reports: made once the app is, null in the tests and screenshots.
+    var crash: DesktopCrashRuntime? = null
 
     // The Sound page's settings, kept on the engine; none for the silent player.
     val sound: SoundController? = (player as? SoundTarget)?.let { SoundController(it, settings, scope) }
@@ -705,6 +711,7 @@ class AppState(
         oldDownloads?.close()
         startReading(views)
         startListening(connection)
+        crash?.signedIn()
     }
 
     // The pages' view of the server, read afresh through this connection.
@@ -1041,6 +1048,7 @@ class AppState(
     // for it are deleted too, otherwise they stay in case it is added again.
     fun removeServer(id: String, forgetHere: Boolean) {
         val server = accounts.find(id) ?: return
+        CrashNeedles.record(logFolder(os), listOf(server.address, server.username) + listOfNotNull(server.home), System.currentTimeMillis())
         val inUse = id == connection?.server?.id
         if (inUse) leaveServer()
         // Taken now, as a sign-out takes its own.

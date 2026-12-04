@@ -697,6 +697,14 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_octo_audio_checksum_func_crash_test_panic(
+    ): Int
+    external fun uniffi_octo_audio_checksum_func_engine_panic_counts(
+    ): Int
+    external fun uniffi_octo_audio_checksum_func_panic_notes_written(
+    ): Int
+    external fun uniffi_octo_audio_checksum_func_set_panic_note_folder(
+    ): Int
     external fun uniffi_octo_audio_checksum_func_client_identity_problem(
     ): Int
     external fun uniffi_octo_audio_checksum_func_equalizer_presets(
@@ -972,6 +980,14 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_octo_audio_fn_method_httpheader_uniffi_trait_debug(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_octo_audio_fn_func_crash_test_panic(uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_octo_audio_fn_func_engine_panic_counts(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_octo_audio_fn_func_panic_notes_written(uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    external fun uniffi_octo_audio_fn_func_set_panic_note_folder(`path`: RustBuffer.ByValue,`header`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_octo_audio_fn_func_client_identity_problem(`chain`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_octo_audio_fn_func_equalizer_presets(uniffi_out_err: UniffiRustCallStatus, 
@@ -1111,6 +1127,18 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_octo_audio_checksum_func_crash_test_panic() and 0xFFFF) != 44326) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_octo_audio_checksum_func_engine_panic_counts() and 0xFFFF) != 3189) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_octo_audio_checksum_func_panic_notes_written() and 0xFFFF) != 65508) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_octo_audio_checksum_func_set_panic_note_folder() and 0xFFFF) != 14105) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_octo_audio_checksum_func_client_identity_problem() and 0xFFFF) != 14732) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -4544,6 +4572,102 @@ public object FfiConverterTypeOverlayProcess: FfiConverterRustBuffer<OverlayProc
 
 
 
+data class PanicCount (
+    val `location`: kotlin.String
+    , 
+    val `count`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePanicCount: FfiConverterRustBuffer<PanicCount> {
+    override fun read(buf: ByteBuffer): PanicCount {
+        return PanicCount(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PanicCount) = (
+            FfiConverterString.allocationSize(value.`location`) +
+            FfiConverterUInt.allocationSize(value.`count`)
+    )
+
+    override fun write(value: PanicCount, buf: ByteBuffer) {
+            FfiConverterString.write(value.`location`, buf)
+            FfiConverterUInt.write(value.`count`, buf)
+    }
+}
+
+
+
+data class PanicHeader (
+    val `version`: kotlin.String
+    , 
+    val `build`: kotlin.String
+    , 
+    val `os`: kotlin.String
+    , 
+    val `pid`: kotlin.UInt
+    , 
+    val `processStartMs`: kotlin.ULong
+    , 
+    val `zone`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePanicHeader: FfiConverterRustBuffer<PanicHeader> {
+    override fun read(buf: ByteBuffer): PanicHeader {
+        return PanicHeader(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PanicHeader) = (
+            FfiConverterString.allocationSize(value.`version`) +
+            FfiConverterString.allocationSize(value.`build`) +
+            FfiConverterString.allocationSize(value.`os`) +
+            FfiConverterUInt.allocationSize(value.`pid`) +
+            FfiConverterULong.allocationSize(value.`processStartMs`) +
+            FfiConverterString.allocationSize(value.`zone`)
+    )
+
+    override fun write(value: PanicHeader, buf: ByteBuffer) {
+            FfiConverterString.write(value.`version`, buf)
+            FfiConverterString.write(value.`build`, buf)
+            FfiConverterString.write(value.`os`, buf)
+            FfiConverterUInt.write(value.`pid`, buf)
+            FfiConverterULong.write(value.`processStartMs`, buf)
+            FfiConverterString.write(value.`zone`, buf)
+    }
+}
+
+
+
 /**
  * Where playback is, from the audio clock.
  */
@@ -7199,6 +7323,34 @@ public object FfiConverterSequenceTypeOverlayProcess: FfiConverterRustBuffer<Lis
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypePanicCount: FfiConverterRustBuffer<List<PanicCount>> {
+    override fun read(buf: ByteBuffer): List<PanicCount> {
+        val len = buf.getInt()
+        return List<PanicCount>(len) {
+            FfiConverterTypePanicCount.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PanicCount>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePanicCount.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PanicCount>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePanicCount.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeQueueItem: FfiConverterRustBuffer<List<QueueItem>> {
     override fun read(buf: ByteBuffer): List<QueueItem> {
         val len = buf.getInt()
@@ -7247,7 +7399,47 @@ public object FfiConverterSequenceTypeTrustedCertificate: FfiConverterRustBuffer
             FfiConverterTypeTrustedCertificate.write(it, buf)
         }
     }
+} fun `crashTestPanic`()
+        = 
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_octo_audio_fn_func_crash_test_panic(
+    
+        _status)
 }
+    
+    
+ fun `enginePanicCounts`(): List<PanicCount> {
+            return FfiConverterSequenceTypePanicCount.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_octo_audio_fn_func_engine_panic_counts(
+    
+        _status)
+}
+    )
+    }
+    
+ fun `panicNotesWritten`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_octo_audio_fn_func_panic_notes_written(
+    
+        _status)
+}
+    )
+    }
+    
+ fun `setPanicNoteFolder`(`path`: kotlin.String, `header`: PanicHeader)
+        = 
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_octo_audio_fn_func_set_panic_note_folder(
+    
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterTypePanicHeader.lower(`header`),_status)
+}
+    
+    
+
         /**
          * Why the engine could not present a client certificate with this chain
          * (each in DER, the client's own first) and this PKCS#8 DER key, or `None`

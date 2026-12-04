@@ -98,3 +98,5 @@ cpal ={ path = "vendor/cpal" }
 [profile.release]
 lto = "thin"
 codegen-units = 4
+debug = "line-tables-only"
+strip = "none"

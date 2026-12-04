@@ -95,6 +95,17 @@ import app.winters.octo.desktop.ui.GpuCacheTrim
 import app.winters.octo.desktop.system.soakRun
 import app.winters.octo.desktop.system.startsInTray
 import app.winters.octo.desktop.system.useAppNatives
+import app.winters.octo.audio.crashTestPanic
+import app.winters.octo.desktop.audio.EnginePanic
+import app.winters.octo.desktop.server.osName
+import app.winters.octo.desktop.system.CrashHooks
+import app.winters.octo.desktop.system.CrashNeedles
+import app.winters.octo.desktop.system.CrashNote
+import app.winters.octo.desktop.system.CrashTrigger
+import app.winters.octo.desktop.system.CrashWindowRoot
+import app.winters.octo.desktop.system.NoteKind
+import app.winters.octo.desktop.system.TriggerContext
+import app.winters.octo.desktop.system.desktopCrashRuntime
 import app.winters.octo.desktop.ui.FollowLateCloses
 import app.winters.octo.desktop.ui.ListFocus
 import app.winters.octo.desktop.ui.LocalListFocus
@@ -174,9 +185,23 @@ fun appCoverLoader(context: PlatformContext, http: OkHttpClient, cacheDir: File,
 fun main(args: Array<String>) {
     // Before anything touches JNA.
     useAppNatives()
+    // A headless crash test, before the instance claim, so a running Octo never takes the arguments.
+    if (args.firstOrNull() == "--crash-test") {
+        exitProcess(runHeadlessCrashTest(args.toList()))
+    }
     // The start's classes, read ahead beside everything below.
     preloadStartClasses()
     val places = AppPlaces.forSystem()
+    // Crash notes: the recorder, the engine's panic folder and the default
+    // handler for every other thread.
+    val logs = logFolder(currentOs(), places)
+    val processStartMs = ProcessHandle.current().info().startInstant().map { it.toEpochMilli() }.orElse(System.currentTimeMillis())
+    CrashNote.install(File(logs, CrashNote.FOLDER), processStartMs = processStartMs, onNote = { CrashHooks.runtime?.noteArrived() })
+    Thread.setDefaultUncaughtExceptionHandler(CrashNote.chain(Thread.getDefaultUncaughtExceptionHandler(), NoteKind.Error))
+    EnginePanic.config = EnginePanic.Config(
+        File(logs, CrashNote.FOLDER), System.getProperty("octo.version") ?: "unknown", System.getProperty("octo.build") ?: "0",
+        osName(currentOs()), processStartMs, java.time.ZoneId.systemDefault().id,
+    )
     // One Octo at a time: launching it again hands the files and links to
     // the running one, which comes forward, and ends here.
     val claim = SingleInstance.claim(places.config, args.toList(), beforeHandover = ::letRunningOctoComeForward)
@@ -190,6 +215,7 @@ fun main(args: Array<String>) {
         is SettingsOpen.Held -> waitForSettings(opening) ?: exitProcess(0)
     }
     val os = currentOs()
+    val trigger = if (instance != null) CrashTrigger.read(logs) else null
     // Text smoothed as the system smooths its own, decided before any text
     // style is first read.
     appTextPixels = systemTextPixels(os)
@@ -218,6 +244,14 @@ fun main(args: Array<String>) {
     endProcessOnFailure(Thread.currentThread())
 
     application {
+      CrashWindowRoot {
+        if (CrashProbe.main) error("crash test: application composition")
+        LaunchedEffect(trigger) {
+            if (trigger != null) {
+                kotlinx.coroutines.delay(1500)
+                CrashTrigger.fire(trigger, crashTriggerContext())
+            }
+        }
         // The app, once made; until then the window shows its first frame.
         var opened by remember { mutableStateOf<Opened?>(null) }
         val ready = opened
@@ -273,6 +307,12 @@ fun main(args: Array<String>) {
             systemText = parts.systemText
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
             val app = makeApp(settings, places, os, parts, scope, deviceDark, portal)
+            val crash = desktopCrashRuntime(settings, app.accounts, os, scope, logs)
+            app.crash = crash
+            CrashHooks.runtime = crash
+            app.accounts.onNeedlesRemoved = { CrashNeedles.record(logs, it, System.currentTimeMillis()) }
+            crash.start()
+            crash.startWatchdog()
             val system = SystemIntegration(app, places, os, instance, inTray).also { app.toggleMiniPlayer = it::toggleMiniPlayer }
             return Opened(app, system, parts.updates)
         }
@@ -331,6 +371,7 @@ fun main(args: Array<String>) {
                 app.perform(shortcut, typing.active)
             },
         ) {
+            if (CrashProbe.window) error("crash test: window composition")
             // Before the window first draws, so its surfaces know their pixels.
             remember { useTextPixels(window, appTextPixels) }
             remember(window) { awtWindow = window }
@@ -517,6 +558,7 @@ fun main(args: Array<String>) {
             }
         }
         if (ready != null) with(ready.system) { Surfaces(null) }
+      }
     }
 }
 
@@ -551,3 +593,47 @@ private fun KeepChrome(window: ComposeWindow, os: DesktopOs, ownFrame: Boolean, 
 
 // The keys that walk a list or a menu.
 private val WalkKeys = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd)
+
+// What a crash test flips, read by the compositions above.
+object CrashProbe {
+    var main by mutableStateOf(false)
+    var window by mutableStateOf(false)
+}
+
+private fun crashTriggerContext() = TriggerContext(
+    window = { CrashProbe.window = true },
+    main = { CrashProbe.main = true },
+    engine = { crashTestPanic() },
+    freeze = { javax.swing.SwingUtilities.invokeLater { Thread.sleep(8_000) } },
+    error = { Thread({ error("crash test: background thread") }, "crash-test").start() },
+    native = { com.sun.jna.Pointer(0).setInt(0, 1) },
+)
+
+// `--crash-test engine-panic`: loads the engine, sets the note folder, panics
+// on purpose inside it, prints `note=<path>` and ends. It opens no window and
+// starts no audio. Returns the exit code.
+internal fun runHeadlessCrashTest(args: List<String>, out: (String) -> Unit = ::println): Int {
+    if (args.getOrNull(1) != "engine-panic") {
+        out("unknown crash test")
+        return 2
+    }
+    val os = currentOs()
+    val folder = File(logFolder(os), CrashNote.FOLDER)
+    folder.mkdirs()
+    EnginePanic.config = EnginePanic.Config(
+        folder, System.getProperty("octo.version") ?: "unknown", System.getProperty("octo.build") ?: "0",
+        osName(os), System.currentTimeMillis(), java.time.ZoneId.systemDefault().id,
+    )
+    EnginePanic.setup()
+    try {
+        crashTestPanic()
+    } catch (_: app.winters.octo.audio.InternalException) {
+    }
+    val note = folder.listFiles { f -> f.name.startsWith("engine-panic-") && f.name.endsWith(".txt") }.orEmpty().maxByOrNull { it.lastModified() }
+    if (note == null) {
+        out("no note was written")
+        return 1
+    }
+    out("note=${note.absolutePath}")
+    return 0
+}

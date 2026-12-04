@@ -1,0 +1,9 @@
+   0: octo_audio::panic_note::on_panic
+   1: core::ops::function::FnOnce::call_once
+   2: std::panicking::panic_with_hook
+   3: std::panicking::panic_handler::{{closure}}
+   4: std::sys::backtrace::__rust_end_short_backtrace
+   5: octo_audio::deck::Worker::parse
+   6: octo_audio::deck::spawn_bare::{closure#0}
+   7: std::sys::backtrace::__rust_begin_short_backtrace::<octo_audio::deck::spawn_bare::{closure#0}, ()>
+   8: core::ops::function::FnOnce::call_once{{vtable.shim}}

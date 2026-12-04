@@ -13,11 +13,19 @@ const val APP_RESOURCES_PROPERTY = "compose.application.resources.dir"
 // source, the tests) finds them on the class path as before.
 fun useAppNatives(resources: String? = System.getProperty(APP_RESOURCES_PROPERTY)) {
     val folder = appNativesFolder(resources) ?: return
-    System.setProperty("jna.boot.library.path", folder.path)
+    if (File(folder, System.mapLibraryName("jnidispatch")).isFile) {
+        System.setProperty("jna.boot.library.path", folder.path)
+    }
     val before = System.getProperty("jna.library.path")?.takeIf(String::isNotBlank)
     System.setProperty("jna.library.path", listOfNotNull(folder.path, before).joinToString(File.pathSeparator))
 }
 
-// The resources folder, when it holds JNA's own library.
-fun appNativesFolder(resources: String?): File? =
-    resources?.takeIf(String::isNotBlank)?.let(::File)?.takeIf { File(it, System.mapLibraryName("jnidispatch")).isFile }
+// The folder that holds JNA's own library or the engine's: the resources
+// folder, or its `common` folder where the packed app puts them.
+fun appNativesFolder(resources: String?): File? {
+    val root = resources?.takeIf(String::isNotBlank)?.let(::File) ?: return null
+    val engine = System.mapLibraryName("octo_audio")
+    return listOf(root, File(root, "common")).firstOrNull { dir ->
+        File(dir, System.mapLibraryName("jnidispatch")).isFile || File(dir, engine).isFile
+    }
+}
