@@ -71,7 +71,7 @@ class CrashSendTest {
         val store = newStore()
         val client = FakeClient()
         val clients = FakeClients { open(client) }
-        return Rig(store, poster, client, clients, CrashSend(store, clients, poster, facts, switchOn) { now })
+        return Rig(store, poster, client, clients, CrashSend(store, clients, poster, facts, switchOn, clock = { now }))
     }
 
     private fun waiting(rig: Rig, vararg ids: String) = ids.forEach { rig.store.put(report(it), CrashState.Waiting, "s1") }
