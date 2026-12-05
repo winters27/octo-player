@@ -3,8 +3,6 @@ package app.winters.octo.player
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.winters.octo.animated.AnimatedArtSetting
-import app.winters.octo.animated.AnimatedArts
 import app.winters.octo.animated.FULL_SCREEN_BACKGROUND_GAIN
 import app.winters.octo.catalog.CatalogDao
 import app.winters.octo.catalog.OnlineDao
@@ -29,10 +27,12 @@ import app.winters.octo.playback.SleepState
 import app.winters.octo.playback.SleepTimer
 import app.winters.octo.playback.isRadio
 import app.winters.octo.player.immersive.BackgroundMode
+import app.winters.octo.player.immersive.LoopPosters
 import app.winters.octo.player.immersive.WashArtwork
 import app.winters.octo.player.immersive.drawnMode
 import app.winters.octo.player.immersive.drawnRange
 import app.winters.octo.player.immersive.over
+import app.winters.octo.player.immersive.washSource
 import app.winters.octo.subsonic.AnimatedArt
 import app.winters.octo.ui.common.Feedback
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -78,9 +78,9 @@ class PlayerViewModel @Inject constructor(
     private val playlists: PlaylistStore,
     private val feedback: Feedback,
     private val artwork: WashArtwork,
-    animatedArts: AnimatedArts,
     // Finds a start plays before their rows are written.
     finds: FindMap,
+    private val loopPosters: LoopPosters,
 ) : ViewModel() {
     val now: StateFlow<NowPlaying> = playback.now
     val upNext: StateFlow<List<QueueEntry>> = playback.upNext
@@ -214,14 +214,16 @@ class PlayerViewModel @Inject constructor(
     // color and dimming for that, the same way.
     private val drawn = combine(
         playback.now.map { it.artwork }.distinctUntilChanged(),
+        loopPosters.shown,
         settings.prefs.map { it.background to it.liveBackground }.distinctUntilChanged(),
-    ) { ref, prefs -> ref to prefs }
-        .mapLatest { (ref, prefs) ->
+    ) { ref, poster, prefs -> washSource(ref, poster) to prefs }
+        .distinctUntilChanged()
+        .mapLatest { (source, prefs) ->
             val (background, live) = prefs
-            val colors = palette.colorsFor(ref)
+            val colors = palette.colorsFor(source)
             val mode = drawnMode(background.mode, Build.VERSION.SDK_INT)
             val cover = if (mode == BackgroundMode.Default || mode == BackgroundMode.Artwork) {
-                runCatching { artwork.prepare(ref, colors, background.tuning).range }.getOrNull()
+                runCatching { artwork.prepare(source, colors, background.tuning).range }.getOrNull()
             } else {
                 null
             }
@@ -239,23 +241,10 @@ class PlayerViewModel @Inject constructor(
 
     // The animated art of the song's album, from its server, while the
     // setting has it on; none for a live station.
-    val animatedArt: StateFlow<AnimatedArt?> = settings.prefs
-        .map { it.animatedArt != AnimatedArtSetting.Off }
-        .distinctUntilChanged()
-        .flatMapLatest { on ->
-            if (!on) {
-                flowOf(null)
-            } else {
-                playback.now
-                    .map { now -> now.trackId.takeIf { now.live == null } }
-                    .distinctUntilChanged()
-                    // The song's album, or null with no song on.
-                    .mapLatest { id -> id?.let { AlbumOnServer(animatedArts.serverAlbumOf(it)) } }
-                    .distinctUntilChanged()
-                    .flatMapLatest { album -> if (album == null) flowOf(null) else animatedArts.artOf(album.id) }
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val animatedArt: StateFlow<AnimatedArt?> = loopPosters.art
+
+    // Tells the poster which way the screen stands.
+    fun setUpright(value: Boolean) = loopPosters.setUpright(value)
 
     fun positionMs() = playback.positionMs()
     fun seekTo(positionMs: Long) = playback.seekTo(positionMs)
@@ -413,9 +402,6 @@ class PlayerViewModel @Inject constructor(
         }
     }
 }
-
-// A song's album by its id on the server; null when the server has none.
-private data class AlbumOnServer(val id: String?)
 
 // How long the lyrics view may be gone before it counts as off screen.
 // How many of the queue's songs past the player's window Up next reads at a time.

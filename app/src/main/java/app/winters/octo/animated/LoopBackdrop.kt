@@ -68,15 +68,18 @@ fun LoopBackdrop(clip: AnimatedClip, play: LoopPlay, base: Color, cover: @Compos
 // The player's background drawn over the tall loop (of shape `shape`, as
 // LoopBackdrop shows it): clear where the loop shows fully, solid where it
 // is gone, along fullScreenLoopAlpha, so the loop melts into it with no
-// line; drawn FULL_SCREEN_BACKGROUND_GAIN times brighter. With `veil()` at
-// 1 (lyrics showing) the background covers the loop altogether. `veil` is
-// read only while drawing.
-fun Modifier.meltMask(shape: Float, veil: () -> Float): Modifier = this
+// line; drawn FULL_SCREEN_BACKGROUND_GAIN times brighter. The background
+// is drawn over `base` inside the melt, so where the melt is solid nothing
+// of the loop shows through a dimmed background. With `veil()` at 1 (lyrics
+// showing) the background covers the loop altogether. `veil` is read only
+// while drawing.
+fun Modifier.meltMask(shape: Float, base: Color, veil: () -> Float): Modifier = this
     .graphicsLayer {
         compositingStrategy = CompositingStrategy.Offscreen
         renderEffect = BrighterEffect
     }
     .drawWithContent {
+        drawRect(meltBase(base, brightened = BrighterEffect != null))
         drawContent()
         val end = fullScreenMeltEnd(shape, size.width / size.height)
         val shown = veil().coerceIn(0f, 1f)
@@ -103,6 +106,14 @@ private val BrighterEffect: RenderEffect? =
     } else {
         null
     }
+
+// The base drawn inside the melt: where the layer is drawn brighter, the
+// base is first made that much darker, so it comes out as itself.
+fun meltBase(base: Color, brightened: Boolean): Color {
+    if (!brightened) return base
+    val gain = FULL_SCREEN_BACKGROUND_GAIN
+    return Color(base.red / gain, base.green / gain, base.blue / gain, base.alpha)
+}
 
 // Whether a tall loop's top is light, from its poster, so the status icons
 // and the album's name go dark over it; kept for the clips seen lately.

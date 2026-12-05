@@ -87,6 +87,7 @@ class BackgroundViewModel @Inject constructor(
     palette: ArtworkPalette,
     sources: SourceDao,
     artwork: WashArtwork,
+    loopPosters: LoopPosters,
 ) : ViewModel() {
     // The song's beats a minute, from its files' tags or its server, when
     // any copy has one.
@@ -97,12 +98,15 @@ class BackgroundViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // The song's cover made ready, following the artwork (not the song, so
-    // an album plays through without a fade) and the adjustments.
+    // an album plays through without a fade) and the adjustments; while a
+    // tall loop plays full screen, its first frame instead (washSource).
     val cover: StateFlow<WashCover?> = combine(
         playback.now.map { it.artwork }.distinctUntilChanged(),
+        loopPosters.shown,
         settings.prefs.map { it.background.tuning }.distinctUntilChanged(),
-    ) { ref, tuning -> ref to tuning }
-        .mapLatest { (ref, tuning) -> runCatching { artwork.prepare(ref, palette.colorsFor(ref), tuning) }.getOrNull() }
+    ) { ref, poster, tuning -> washSource(ref, poster) to tuning }
+        .distinctUntilChanged()
+        .mapLatest { (source, tuning) -> runCatching { artwork.prepare(source, palette.colorsFor(source), tuning) }.getOrNull() }
         .filterNotNull()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 }

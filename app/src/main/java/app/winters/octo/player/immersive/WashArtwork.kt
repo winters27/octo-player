@@ -23,6 +23,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
 
 // A cover made ready for the background: the 512 square the wash and the
 // blurred artwork draw from, and on phones older than Android 12, which
@@ -48,6 +53,28 @@ class WashArtwork @Inject constructor(@ApplicationContext private val context: C
         val source = ref?.let { withContext(Dispatchers.IO) { artworkBitmap(context, it, WashSize) } }
         val cover = withContext(Dispatchers.Default) {
             val square = processed(source ?: blend(colors), tuning)
+            val pixels = IntArray(WashSize * WashSize)
+            square.getPixels(pixels, 0, WashSize, 0, 0, WashSize, WashSize)
+            WashCover(key, square, if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) stillBlur(square) else null, washRange(pixels, WashSize))
+        }
+        cache.put(key, cover)
+        cover
+    }
+
+    // The same for what the wash follows: a loop's poster, loaded the way
+    // the loop shows it, or the cover when the poster cannot be had.
+    suspend fun prepare(source: WashSource, colors: PlayerColors, tuning: WashTuning): WashCover = when (source) {
+        is WashSource.Cover -> prepare(source.ref, colors, tuning)
+        is WashSource.Poster -> posterCover(source.address, tuning) ?: prepare(source.cover, colors, tuning)
+    }
+
+    private suspend fun posterCover(address: String, tuning: WashTuning): WashCover? = making.withLock {
+        val key = "poster:$address|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
+        cache.get(key)?.let { return@withLock it }
+        val request = ImageRequest.Builder(context).data(address).allowHardware(false).size(WashSize).build()
+        val source = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap() ?: return@withLock null
+        val cover = withContext(Dispatchers.Default) {
+            val square = processed(source, tuning)
             val pixels = IntArray(WashSize * WashSize)
             square.getPixels(pixels, 0, WashSize, 0, 0, WashSize, WashSize)
             WashCover(key, square, if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) stillBlur(square) else null, washRange(pixels, WashSize))

@@ -215,6 +215,9 @@ fun AnimatedVisibilityScope.PlayerOverlay(
     val lyricsWanted by model.lyricsOpen.collectAsStateWithLifecycle()
     val configuration = LocalConfiguration.current
     val upright = configuration.screenHeightDp >= configuration.screenWidthDp
+    // The tall loop's poster, which the background and the words follow,
+    // depends on which way the screen stands.
+    SideEffect { model.setUpright(upright) }
     val loop = playerLoop(prefs.animatedArt, animated, upright, live = now.live != null)
     val tall = (loop as? PlayerLoop.Backdrop)?.clip
     // Under a tall loop the background is drawn brighter, and the words'
@@ -352,7 +355,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
                     // The tall loop at the top, melting into the background
                     // drawn over its lower part.
                     LoopBackdrop(tall, tallPlay, base = base, cover = { CoverFill(now.artwork) })
-                    Box(Modifier.fillMaxSize().meltMask(tall.shape(), veil = { veil }).hazeSource(backdrop)) {
+                    Box(Modifier.fillMaxSize().meltMask(tall.shape(), base = base, veil = { veil }).hazeSource(backdrop)) {
                         PlayerBackground(prefs, colors, now, dolly = { dolly.value }, glass = glass)
                     }
                 } else {
