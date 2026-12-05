@@ -8,19 +8,24 @@ public enum CrashSignature {
     }
 
     public static func foldDigits(_ text: String) -> String {
+        let chars = Array(text)
         var out = ""
         var inRun = false
-        for char in text {
+        var i = 0
+        while i < chars.count {
+            let char = chars[i]
             if char.isASCII && char.isNumber {
                 if !inRun { out.append("#") }
                 inRun = true
-            } else if char == "-" {
-                out.append(char)
-                inRun = false
+            } else if char == "-", i + 1 < chars.count, chars[i + 1].isASCII && chars[i + 1].isNumber {
+                out.append("#")
+                inRun = true
+                i += 1
             } else {
                 out.append(char)
                 inRun = false
             }
+            i += 1
         }
         return out
     }

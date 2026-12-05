@@ -167,10 +167,10 @@ final class HealthWriter: @unchecked Sendable {
     }
 
     /// One hang delivery: a machine copy only for a hang of 3,000 ms or more; the line always.
-    func hang(_ payload: Data, endedAt: Date, pid: Int32?, ms: Int64, line: String, then done: @escaping @Sendable () -> Void) {
+    func hang(_ payload: Data, endedAt: Date, nowMs: Int64, pid: Int32?, ms: Int64, line: String, then done: @escaping @Sendable () -> Void) {
         queue.async {
             if HangFilter.counts(ms: ms) {
-                DiagnosticsFiles.crashFolder.save(payload: payload, kind: .hang, endedAt: endedAt, nowMs: HealthTime.nowMs(), pid: pid)
+                DiagnosticsFiles.crashFolder.save(payload: payload, kind: .hang, endedAt: endedAt, nowMs: nowMs, pid: pid)
             }
             self.write(line)
             done()
@@ -180,6 +180,11 @@ final class HealthWriter: @unchecked Sendable {
     /// The parts exist: from now on a line that cannot be written is let go.
     func stopHolding() {
         queue.async { self.log.stopHolding() }
+    }
+
+    /// Runs `done` after every queued write ahead of it finishes.
+    func afterWrites(_ done: @escaping @Sendable () -> Void) {
+        queue.async { done() }
     }
 
     /// Waits until everything handed in so far is written.
@@ -373,22 +378,27 @@ final class MetricKitInbox: NSObject, MXMetricManagerSubscriber, @unchecked Send
 
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
         for payload in payloads {
-            let time = HealthTime.stamp(HealthTime.nowMs())
+            let deliveryMs = HealthTime.nowMs()
+            let time = HealthTime.stamp(deliveryMs)
+            var sawDiagnostic = false
             for crash in payload.crashDiagnostics ?? [] {
+                sawDiagnostic = true
                 let line = HealthLines.crash(time: time, extra: HealthLines.crashExtra(type: crash.exceptionType?.intValue,
                                                                                          code: crash.exceptionCode?.intValue,
                                                                                          signal: crash.signal?.intValue))
-                writer.crash(crash.jsonRepresentation(), endedAt: payload.timeStampEnd, pid: Self.pid(of: crash.metaData), line: line) {
-                    CrashCollectorHost.shared.requestRun()
-                }
+                writer.crash(crash.jsonRepresentation(), endedAt: payload.timeStampEnd, pid: Self.pid(of: crash.metaData), line: line) {}
             }
             for hang in payload.hangDiagnostics ?? [] {
+                sawDiagnostic = true
                 let ms = Int64(hang.hangDuration.converted(to: .milliseconds).value.rounded())
-                writer.hang(hang.jsonRepresentation(), endedAt: payload.timeStampEnd, pid: Self.pid(of: hang.metaData), ms: ms,
-                            line: HealthLines.hang(time: time, ms: ms)) { CrashCollectorHost.shared.requestRun() }
+                writer.hang(hang.jsonRepresentation(), endedAt: payload.timeStampEnd, nowMs: deliveryMs, pid: Self.pid(of: hang.metaData), ms: ms,
+                            line: HealthLines.hang(time: time, ms: ms)) {}
             }
             for writes in payload.diskWriteExceptionDiagnostics ?? [] {
                 writer.line(HealthLines.diskWrites(time: time, mb: Int64(writes.totalWritesCaused.converted(to: .megabytes).value.rounded())))
+            }
+            if sawDiagnostic {
+                writer.afterWrites { CrashCollectorHost.shared.requestRun() }
             }
         }
     }

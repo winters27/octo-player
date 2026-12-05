@@ -59,14 +59,17 @@ struct AboutSettingsPage: View {
             SettingsGroup(title: BugDetailsWords.group, icon: SettingsIcon.help) {
                 ActionRow(SettingsIndex.bugDetails, helper: BugDetailsWords.rowHelper, trailing: BugDetailsWords.share, chevron: false,
                           busy: gatheringDetails) { openDetails() }
-                if let server = CrashServers.inUse(), server.facts.octo {
+                if let server = CrashServers.inUse(), !CrashRules.kept(server.facts, switchOn: true) {
                     ToggleRow(SettingsIndex.crashSend, isOn: crashSwitch, helper: CrashWords.switchHelper(server: server.facts.label)) { on in
                         CrashSwitch.set(on)
                         crashSwitch = on
                         if on { CrashCollectorHost.shared.requestRun() }
                     }
                 }
-                ActionRow(SettingsIndex.crashReports, helper: CrashWords.summary(newest: crashRecords.first, count: crashRecords.count),
+                let newest = crashRecords.first
+                let newestLabel = newest?.serverId.flatMap { CrashServers.facts(forId: $0)?.label } ?? ""
+                let sentCount = crashRecords.filter { $0.state == .sent }.count
+                ActionRow(SettingsIndex.crashReports, helper: CrashWords.summary(newest: newest, count: sentCount, label: newestLabel),
                           chevron: true) { crashOpen = true }
             }
             SettingsGroup(title: "Licenses", icon: SettingsIcon.info) {

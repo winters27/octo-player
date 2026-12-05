@@ -204,6 +204,7 @@ public struct CollectorDeps: @unchecked Sendable {
     public var installRetrySeconds: Double = 30
     public var expired: ExpiryFlag = ExpiryFlag()
     public var write: CrashWriter = CrashFiles.systemWrite
+    public var appInfo: @Sendable () -> (version: String, build: String, system: String) = { ("unknown", "", "") }
 
     public init(logs: URL, files: CrashFiles, launchFile: URL, own: OwnSymbols, ownBinary: String, pid: Int32, clock: @escaping @Sendable () -> Int64,
                 installId: @escaping @Sendable () -> String?, server: @escaping @Sendable () -> (id: String, facts: ServerFacts)?,
@@ -321,9 +322,11 @@ public final class CrashCollector: @unchecked Sendable {
     }
 
     private func writeState(_ state: CollectorState) -> Bool {
+        var bounded = state
+        if bounded.reported.count > 200 { bounded.reported = Array(bounded.reported.suffix(200)) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(state) else { return false }
+        guard let data = try? encoder.encode(bounded) else { return false }
         try? FileManager.default.createDirectory(at: deps.logs, withIntermediateDirectories: true)
         return (try? data.write(to: stateURL, options: LogFiles.writeOptions)) != nil
     }
@@ -490,7 +493,10 @@ public final class CrashCollector: @unchecked Sendable {
             let report = CrashReports.make(facts, config: deps.scrub())
             let server = serverFields()
             let put = store.put(report, state: server.state, serverId: server.id)
-            guard place(put, file.key, &state, keys: [file.key], pid: payload.pid) else { return }
+            guard place(put, file.key, &state, keys: [file.key], pid: payload.pid) else {
+                _ = markers.clear(file.key)
+                return
+            }
             guard markers.clear(file.key) else { return }
         }
     }
@@ -531,7 +537,10 @@ public final class CrashCollector: @unchecked Sendable {
             let server = serverFields()
             let put = store.put(report, state: server.state, serverId: server.id)
             let keys = group.files.map(\.key)
-            guard place(put, lowest.key, &state, keys: keys, pid: payload.pid) else { return }
+            guard place(put, lowest.key, &state, keys: keys, pid: payload.pid) else {
+                _ = markers.clear(lowest.key)
+                return
+            }
             for file in group.files { deps.files.remove(file.url) }
             guard markers.clear(lowest.key) else { return }
         }
@@ -554,7 +563,7 @@ public final class CrashCollector: @unchecked Sendable {
     /// screen line neither count nor break a run; the current launch is never read.
     private func launchLoop(_ state: inout CollectorState, install: String, now: Int64) {
         guard let launches = LaunchRecord.read(deps.launchFile) else { return }
-        let candidates = launches.filter { !$0.current && $0.startedAtMs > state.launchesAfter }
+        let candidates = launches.filter { $0.pid != deps.pid && $0.startedAtMs > state.launchesAfter }
         guard !candidates.isEmpty else { return }
         var run: [StoredLaunch] = []
         var best: [StoredLaunch] = []
@@ -568,20 +577,25 @@ public final class CrashCollector: @unchecked Sendable {
             }
         }
         if run.count >= 2 { best = run }
-        state.launchesAfter = max(state.launchesAfter, candidates.map(\.startedAtMs).max() ?? 0)
+        if run.count == 1, let lone = run.first {
+            state.launchesAfter = max(state.launchesAfter, lone.startedAtMs - 1)
+        } else {
+            state.launchesAfter = max(state.launchesAfter, candidates.map(\.startedAtMs).max() ?? 0)
+        }
         guard let last = best.last else { return }
         let pids = best.compactMap(\.pid)
         let covered = Set(state.coveredPids).union(diskPids())
         guard covered.isDisjoint(with: pids) else { return }
         let key = "launch-\(last.startedAtMs)"
         let place = last.phase
-        let facts = CrashFacts(kind: "launch", installId: install, itemKey: key, appVersion: "", build: "", system: "", happenedAtMs: now,
+        let info = deps.appInfo()
+        let top = best.suffix(CrashReports.topLines).map { "\($0.phase) (\($0.kind))" }
+        let facts = CrashFacts(kind: "launch", installId: install, itemKey: key, appVersion: info.version.isEmpty ? "unknown" : info.version,
+                               build: info.build, system: info.system, happenedAtMs: last.startedAtMs,
                                signature: CrashSignature.hash(platform: "iphone", kind: "launch", keyLines: [place]),
-                               problem: Self.launchProblem, place: place, message: nil, top: [], details: deps.details(.launch(launches: best)))
+                               problem: Self.launchProblem, place: place, message: nil, top: top, details: deps.details(.launch(launches: best)))
         let server = serverFields()
-        var shaped = facts
-        shaped.appVersion = "unknown"
-        let report = CrashReports.make(shaped, config: deps.scrub())
+        let report = CrashReports.make(facts, config: deps.scrub())
         let releaseAt = now + Int64(deps.holdSeconds * 1_000)
         if case .stored = store.put(report, state: .held, serverId: server.id, releaseAt: releaseAt) {
             state.heldLaunches[report.id] = pids

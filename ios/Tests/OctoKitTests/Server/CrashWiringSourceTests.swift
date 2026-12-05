@@ -41,11 +41,11 @@ import Testing
 
     @Test func theSettingsSearchFiltersOnTheServerInUse() throws {
         let code = try Self.code("Octo/Screens/SettingsView.swift")
-        #expect(code.contains("octoServer: CrashServers.inUse()?.facts.octo == true"))
+        #expect(code.contains("octoServer: CrashServers.inUse().map { !CrashRules.kept($0.facts, switchOn: true) } ?? false"))
         let about = try Self.code("Octo/Settings/AboutSettingsPage.swift")
         #expect(about.contains("SettingsIndex.crashSend"))
         #expect(about.contains("SettingsIndex.crashReports"))
-        #expect(about.contains("if let server = CrashServers.inUse(), server.facts.octo"))
+        #expect(about.contains("if let server = CrashServers.inUse(), !CrashRules.kept(server.facts, switchOn: true)"))
     }
 
     @Test func theInstallIdAccessorWaitsOnAFailedReadAndMintsOnMissing() throws {

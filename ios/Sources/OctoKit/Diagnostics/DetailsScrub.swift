@@ -397,7 +397,20 @@ public enum DetailsScrub {
         text.contains("@") ? replacing(scrubEmail, in: text, with: "<email>") : text
     }
 
+    /// The path scan alone and how many rule searches it ran: each rule keeps its next match, so
+    /// it searches again only once the scan has passed it.
+    static func pathScanSearches(_ text: String, config: ScrubConfig) -> Int {
+        var searched = 0
+        _ = scanPaths(text, Compiled.of(config), searched: &searched)
+        return searched
+    }
+
     private static func scanPaths(_ text: String, _ compiled: Compiled) -> String {
+        var ignored = 0
+        return scanPaths(text, compiled, searched: &ignored)
+    }
+
+    private static func scanPaths(_ text: String, _ compiled: Compiled, searched: inout Int) -> String {
         guard hinted(scrubPathHint, text) else { return text }
         let ns = text as NSString
         let u = Array(text.utf16)
@@ -414,6 +427,7 @@ public enum DetailsScrub {
                 var found = next[index]
                 if found == nil || found!.range.location < pos {
                     found = rules[index].firstMatch(in: text, options: scanOptions, range: range(pos, u.count))
+                    searched += 1
                     next[index] = found
                     if found == nil {
                         done[index] = true

@@ -127,8 +127,8 @@ public final class CrashReportStore: @unchecked Sendable {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         for name in names where name.hasSuffix(".part") { try? FileManager.default.removeItem(at: folder.appending(path: name)) }
         for name in names where name.hasSuffix(".json") {
-            let readable = (try? Data(contentsOf: folder.appending(path: name))).flatMap(CrashJson.decodeRecord) != nil
-            if !readable { try? FileManager.default.removeItem(at: folder.appending(path: name)) }
+            guard let data = try? Data(contentsOf: folder.appending(path: name)) else { continue }
+            if CrashJson.decodeRecord(data) == nil { try? FileManager.default.removeItem(at: folder.appending(path: name)) }
         }
         let records = readAll()
         guard records.count > Self.kept else { return }

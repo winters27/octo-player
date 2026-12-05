@@ -14,6 +14,7 @@ public final class ExpiryFlag: @unchecked Sendable {
 
     public var isSet: Bool { lock.withLock { value } }
     public func set() { lock.withLock { value = true } }
+    public func clear() { lock.withLock { value = false } }
 }
 
 public struct MachOImage: Sendable {

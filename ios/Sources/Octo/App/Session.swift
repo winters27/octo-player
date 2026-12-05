@@ -255,6 +255,9 @@ final class Session {
         }
         let addressChanged = before.map { $0.address != main } ?? false
         if addressChanged { prefs.removeObject(forKey: Self.folderKey(id)) }
+        if let before, before.address != main || before.homeAddress != home || before.label != label || before.username != credentials.username {
+            CrashCollectorHost.shared.recordRemoved(before)
+        }
 
         guard use else {
             restoreSecurity()
@@ -274,7 +277,9 @@ final class Session {
     /// Gives a kept server a name of its own; an empty one shows its host.
     func rename(_ id: String, label: String) {
         guard let index = servers.firstIndex(where: { $0.id == id }) else { return }
-        servers[index].label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if servers[index].label != trimmed { CrashCollectorHost.shared.recordRemoved(servers[index]) }
+        servers[index].label = trimmed
         save()
     }
 
@@ -403,6 +408,7 @@ final class Session {
     @discardableResult
     func remove(_ id: String) -> StoredServer? {
         guard let server = servers.first(where: { $0.id == id }) else { return nil }
+        CrashCollectorHost.shared.recordRemoved(server)
         servers.removeAll { $0.id == id }
         forgetSecrets(id)
         prefs.removeObject(forKey: Self.folderKey(id))
@@ -590,6 +596,8 @@ final class Session {
         generation += 1
         save()
         recheck()
+        CrashCollectorHost.shared.send.onSignIn()
+        CrashCollectorHost.shared.requestRun()
     }
 
     // MARK: Home or away

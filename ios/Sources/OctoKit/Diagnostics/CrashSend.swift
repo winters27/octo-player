@@ -193,7 +193,7 @@ public final class CrashSend: @unchecked Sendable {
         }
     }
 
-    private enum Step { case sent, went, stop }
+    private enum Step { case sent, went, tooOld, waitServer(Int64), stop }
 
     /// One pass: `launch` reports first, then oldest first, grouped by server; the pass stops at the first network failure.
     public func pass() async -> PassResult {
@@ -239,12 +239,24 @@ public final class CrashSend: @unchecked Sendable {
                 break
             case .ready(let client):
                 defer { client.letGo() }
-                for record in records {
+                var stopServer = false
+                for (index, record) in records.enumerated() {
                     switch await sendOne(record, client, serverFacts?.label) {
                     case .sent: sent += 1
                     case .went: break
+                    case .tooOld:
+                        for rest in records.dropFirst(index + 1) {
+                            store.update(rest.report.id) { var next = $0; next.state = .serverTooOld; return next }
+                        }
+                        stopServer = true
+                    case .waitServer(let until):
+                        for rest in records.dropFirst(index + 1) {
+                            store.update(rest.report.id) { var next = $0; next.state = .waiting; next.retryAfter = until; return next }
+                        }
+                        stopServer = true
                     case .stop: return PassResult(sent: sent, stoppedByNetwork: true)
                     }
+                    if stopServer { break }
                 }
             }
         }
@@ -303,18 +315,19 @@ public final class CrashSend: @unchecked Sendable {
             case .tooOld:
                 lock.withLock { if let id = record.serverId { tooOldTried.insert(id) } }
                 store.update(record.report.id) { var next = $0; next.state = .serverTooOld; return next }
-                return .went
+                return .tooOld
             case .wait(let until, let counted):
+                let now = clock()
                 if counted || until == 0 { lock.withLock { _ = failedHere.insert(record.report.id) } }
                 store.update(record.report.id) { current in
                     var next = current
                     next.tries += counted ? 1 : 0
-                    let gaveUp = next.tries >= Self.maxTries || self.clock() - current.storedAt > Self.giveUpMs
+                    let gaveUp = next.tries >= Self.maxTries || now - current.storedAt > Self.giveUpMs
                     next.state = gaveUp ? .gaveUp : .waiting
                     next.retryAfter = until
                     return next
                 }
-                return .went
+                return (!counted && (until == Int64.max || until > now)) ? .waitServer(until) : .went
             }
         }
     }

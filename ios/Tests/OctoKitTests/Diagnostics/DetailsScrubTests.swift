@@ -139,6 +139,13 @@ import Testing
         #expect(!out.isEmpty)
     }
 
+    /// Red when a path rule searches again before the scan passes its kept match.
+    @Test func eachPathRuleSearchesAgainOnlyAfterTheScanPassesItsMatch() {
+        let line = String(repeating: "/home/a, ", count: 4_000) + "/mnt/storage/Music Library/x"
+        let searches = DetailsScrub.pathScanSearches(line, config: ScrubConfig(folders: ["/mnt/storage/Music Library"]))
+        #expect((4_001...4_100).contains(searches), "searched \(searches) times")
+    }
+
     /// Red when the frame regex reads `$` or `.` differently from the Rust and Kotlin ports, so a
     /// frame line with a known value inside keeps it only where the case file says.
     @Test func aFrameLineKeepsAKnownValueInsideIt() {
