@@ -104,6 +104,7 @@ import app.winters.octo.desktop.player.LiveNow
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.RepeatMode
 import app.winters.octo.desktop.player.formatLabel
+import app.winters.octo.desktop.search.FetchPhase
 import app.winters.octo.desktop.startRadio
 import app.winters.octo.desktop.versions.offersStreamVersions
 import app.winters.octo.versions.StreamVersionWords
@@ -118,6 +119,7 @@ import app.winters.octo.subsonic.Song
 import dev.chrisbanes.haze.HazeState
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 
 // Where the song is, for the time and a progress line `lengthPx` long (0
 // for a time alone): read on each whole second for the time and, for the
@@ -230,8 +232,16 @@ private fun SongZone(app: AppState, song: Song?) {
         }
         // A song found online can't be a favorite; its "+" adds it to the
         // library instead.
-        if (song != null && isOutside(app, song)) {
+        val fetches = app.fetches
+        val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
+        val landed = song?.let { fetches?.landedId(it.id) }
+        val face = song?.let { rememberSlotFace(it.id, phases[it.id] ?: FetchPhase.None, landed != null) }
+        if (song != null && isOutside(app, song) && face != SlotFace.Settled) {
             FetchButton(app, song, ControlHeight.M, IconSize.Toolbar, tint = OctoColors.TextPrimary)
+        } else if (song != null && landed != null && isOutside(app, song)) {
+            val copy = song.copy(id = landed)
+            val starred = app.isStarred(copy)
+            IconAction(if (starred) OctoIcons.Liked else OctoIcons.Like, if (starred) "Remove from favorites" else "Add to favorites", { app.setStarred(listOf(copy), !starred) }, size = ControlHeight.M, iconSize = IconSize.Toolbar, tint = if (starred) OctoColors.Highlight else OctoColors.TextPrimary)
         } else if (song != null) {
             val starred = app.isStarred(song)
             IconAction(if (starred) OctoIcons.Liked else OctoIcons.Like, if (starred) "Remove from favorites" else "Add to favorites", { app.setStarred(listOf(song), !starred) }, size = ControlHeight.M, iconSize = IconSize.Toolbar, tint = if (starred) OctoColors.Highlight else OctoColors.TextPrimary)

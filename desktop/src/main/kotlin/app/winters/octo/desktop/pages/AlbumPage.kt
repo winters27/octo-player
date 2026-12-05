@@ -28,7 +28,6 @@ import app.winters.octo.desktop.SidePanel
 import app.winters.octo.desktop.library.Cover
 import app.winters.octo.desktop.library.LibraryShare
 import app.winters.octo.desktop.library.SongColumn
-import app.winters.octo.desktop.library.askableSongs
 import app.winters.octo.desktop.library.discHeadings
 import app.winters.octo.desktop.library.formatSummary
 import app.winters.octo.desktop.library.libraryShareOf
@@ -36,6 +35,7 @@ import app.winters.octo.desktop.library.shelfAlbumsOf
 import app.winters.octo.desktop.library.librarySongs
 import app.winters.octo.desktop.library.sortAlbums
 import app.winters.octo.desktop.search.FetchPhase
+import app.winters.octo.desktop.search.inFlight
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.ui.AlbumMenu
@@ -151,7 +151,7 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
                                     onlyMine = if (settings.libraryOnly || outside.isEmpty()) null else onlyMine,
                                     onOnlyMine = { onlyMine = !onlyMine },
                                 ) {
-                                    askableSongs(whole, outside, phases).forEach { song -> fetches?.request(song.id) }
+                                    fetches?.requestAlbum(id, whole, outside)
                                 }
                             }
                         },
@@ -211,7 +211,7 @@ private fun LibraryNote(
 
 // Whether any of the album's songs found online is being fetched now.
 private fun onTheWay(songs: List<Song>, outside: Set<String>, phases: Map<String, FetchPhase>): Boolean =
-    songs.any { it.id in outside && phases[it.id].let { phase -> phase == FetchPhase.Queued || phase is FetchPhase.Downloading || phase == FetchPhase.Adding } }
+    songs.any { it.id in outside && phases[it.id]?.inFlight == true }
 
 // The line under an album's name: year, genre (opening the genre), how
 // many songs and how long, and the format.

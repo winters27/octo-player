@@ -33,6 +33,7 @@ import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.library.LibraryState
 import app.winters.octo.desktop.library.totalLengthText
 import app.winters.octo.desktop.nav.Page
+import app.winters.octo.desktop.ui.AlbumAddButton
 import app.winters.octo.desktop.ui.AlbumMenu
 import app.winters.octo.desktop.ui.EmptyLine
 import app.winters.octo.desktop.ui.LibraryReadFailed
@@ -102,7 +103,8 @@ fun AlbumCard(app: AppState, album: Album, modifier: Modifier = Modifier, outsid
         modifier = modifier,
         online = outside,
         onMenu = { app.popups.showAt(pointer.point) { close -> AlbumMenu(app, album, close, outside) } },
-        badge = badge,
+        // An album found online carries the add button where a badge goes.
+        badge = badge ?: if (outside) ({ AlbumAddButton(app, album) }) else null,
         note = albumShareLine(album),
     )
 }

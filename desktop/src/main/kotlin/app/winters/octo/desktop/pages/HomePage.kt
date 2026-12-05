@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.home.AlbumShelf
 import app.winters.octo.desktop.home.SHELF_SIZE
@@ -292,7 +293,7 @@ private fun StationCard(app: AppState, station: RadioStation, starting: Boolean,
         "Station",
         station.coverArt ?: station.id,
         onOpen = { app.navigator.go(Page.Playlist(station.id)) },
-        badge = { if (starting) Spinner(size = IconSize.Transport) else PlayBadge(ControlHeight.L, "Play ${station.name}", onPlay) },
+        badge = { Box(Modifier.padding(6.dp)) { if (starting) Spinner(size = IconSize.Transport) else PlayBadge(ControlHeight.L, "Play ${station.name}", onPlay) } },
         picture = { modifier, shape -> StationPicture(app, station, modifier, shape) },
     )
 }
@@ -322,7 +323,7 @@ private fun LiveShelfCard(app: AppState, station: ShelfStation, shelf: List<Shel
         null,
         onOpen = play,
         onMenu = kept?.let { liveStationMenu(app, it, kept = true, play = play) },
-        badge = { PlayBadge(ControlHeight.L, "Play ${station.name}", play) },
+        badge = { Box(Modifier.padding(6.dp)) { PlayBadge(ControlHeight.L, "Play ${station.name}", play) } },
         picture = { modifier, shape -> StationArt(app, station.logo, station.name, station.streamUrl, modifier, shape, station.coverArt) },
     )
 }

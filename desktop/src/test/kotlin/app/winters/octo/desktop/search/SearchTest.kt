@@ -3,6 +3,7 @@ package app.winters.octo.desktop.search
 import app.winters.octo.desktop.FakeServer
 import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.songJson
+import app.winters.octo.desktop.ui.ringGlyph
 import app.winters.octo.discovery.albumShareLine
 import app.winters.octo.subsonic.Acquisition
 import app.winters.octo.subsonic.OCTO_ACQUISITIONS
@@ -304,6 +305,16 @@ class SearchTest {
         assertEquals(listOf("a", "c"), inShownOrder(listOf("x", "a"), listOf("a", "c")) { it })
         assertEquals(listOf("a", "c"), inShownOrder(emptyList(), listOf("a", "c")) { it })
     }
+
+    @Test
+    fun eachStepHasItsOwnGlyphAndWords() {
+        val steps = listOf(FetchPhase.Waiting, FetchPhase.Searching, FetchPhase.Downloading(0.5f), FetchPhase.Checking, FetchPhase.Adding, FetchPhase.Done, FetchPhase.Failed("x"))
+        assertEquals(steps.size, steps.map(::ringGlyph).toSet().size)
+        assertEquals(steps.size, steps.map(::phaseText).toSet().size)
+        assertEquals("Searching for a source", phaseText(FetchPhase.Searching))
+        assertEquals("Checking it's the right song", phaseText(FetchPhase.Checking))
+        assertEquals("Waiting its turn", phaseText(FetchPhase.Waiting))
+    }
 }
 
 class FetchesTest {
@@ -313,12 +324,14 @@ class FetchesTest {
 
     @Test
     fun theServersWordsBecomeTheButtonsPhases() {
-        assertEquals(FetchPhase.Queued, phaseOf(Acquisition(state = "searching")))
+        assertEquals(FetchPhase.Searching, phaseOf(Acquisition(state = "searching")))
+        assertEquals(FetchPhase.Waiting, phaseOf(Acquisition(state = "queued")))
         assertEquals(FetchPhase.Downloading(0.5f), phaseOf(Acquisition(state = "downloading", progress = 0.5f)))
+        assertEquals(FetchPhase.Checking, phaseOf(Acquisition(state = "verifying")))
         assertEquals(FetchPhase.Adding, phaseOf(Acquisition(state = "importing")))
         assertEquals(FetchPhase.Done, phaseOf(Acquisition(state = "done")))
         assertEquals(FetchPhase.Failed("no source"), phaseOf(Acquisition(state = "failed", error = "no source")))
-        assertEquals(FetchPhase.Queued, phaseOf(Acquisition(state = "something new")))
+        assertEquals(FetchPhase.Waiting, phaseOf(Acquisition(state = "something new")))
     }
 
     @Test
@@ -329,7 +342,7 @@ class FetchesTest {
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, onArrived = { arrived++ }, pollMs = 50)
         fetches.request("ext1")
-        assertEquals(FetchPhase.Queued, fetches.phase("ext1"))
+        assertEquals(FetchPhase.Waiting, fetches.phase("ext1"))
         withTimeout(5_000) { fetches.phases.first { it["ext1"] is FetchPhase.Downloading } }
         assertEquals(FetchPhase.Downloading(0.4f), fetches.phase("ext1"))
         assertEquals("ext1", server.calls.first { it.url.pathSegments.last() == "star" }.url.queryParameter("id"))
@@ -394,7 +407,7 @@ class FetchesTest {
         val fetches = Fetches(server.client(), scope, pollMs = 50, clock = ticking())
         fetches.request("ext1")
         withTimeout(5_000) { while (server.calls.count { it.url.pathSegments.last() == "getAcquisitions" } < 3) kotlinx.coroutines.delay(20) }
-        assertEquals(FetchPhase.Queued, fetches.phase("ext1"))
+        assertEquals(FetchPhase.Waiting, fetches.phase("ext1"))
         scope.cancel()
     }
 }

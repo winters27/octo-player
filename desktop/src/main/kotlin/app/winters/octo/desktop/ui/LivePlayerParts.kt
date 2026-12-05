@@ -85,7 +85,6 @@ import app.winters.octo.desktop.search.phaseText
 import app.winters.octo.liveradio.LiveSongButton
 import app.winters.octo.liveradio.liveSongButtonLabel
 import app.winters.octo.design.OctoTooltip
-import app.winters.octo.design.ProgressRing
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.MutableStateFlow
 import app.winters.octo.desktop.liveradio.streamKey
@@ -274,10 +273,9 @@ fun OnAirButton(app: AppState, live: LiveNow, size: Dp, iconSize: Dp, tint: Colo
                     contentAlignment = Alignment.Center,
                 ) {
                     when (fetch) {
-                        is FetchPhase.Downloading -> ProgressRing(fetch.progress, size = iconSize)
-                        FetchPhase.Adding -> ProgressRing(1f, size = iconSize)
                         is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = iconSize, tint = OctoColors.Error)
-                        else -> ProgressRing(null, size = iconSize)
+                        FetchPhase.None -> FetchRing(FetchPhase.Waiting, iconSize, OctoColors.TextPrimary)
+                        else -> FetchRing(fetch, iconSize, OctoColors.TextPrimary)
                     }
                 }
             }

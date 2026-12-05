@@ -1,7 +1,11 @@
 package app.winters.octo.desktop.search
 
+import app.winters.octo.desktop.library.LibraryIndex
+import app.winters.octo.desktop.library.askableSongs
+import app.winters.octo.desktop.library.outsideIds
 import app.winters.octo.subsonic.Acquisition
 import app.winters.octo.subsonic.AcquisitionStage
+import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.ui.downloads.AskedSong
@@ -11,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -20,8 +25,10 @@ import java.util.concurrent.ConcurrentHashMap
 // shows it: the plus, a ring filling, a check, or an alert.
 sealed interface FetchPhase {
     data object None : FetchPhase
-    data object Queued : FetchPhase
+    data object Waiting : FetchPhase
+    data object Searching : FetchPhase
     data class Downloading(val progress: Float?) : FetchPhase
+    data object Checking : FetchPhase
     data object Adding : FetchPhase
     data object Done : FetchPhase
     data class Failed(val reason: String) : FetchPhase
@@ -30,9 +37,11 @@ sealed interface FetchPhase {
 // What the server's word for a download means, as on the phone. A finished
 // download is "adding" until the server has taken it into the library.
 fun phaseOf(acquisition: Acquisition): FetchPhase = when (acquisition.stage) {
-    AcquisitionStage.Queued, AcquisitionStage.Searching, AcquisitionStage.Unknown -> FetchPhase.Queued
+    AcquisitionStage.Queued, AcquisitionStage.Unknown -> FetchPhase.Waiting
+    AcquisitionStage.Searching -> FetchPhase.Searching
     AcquisitionStage.Downloading -> FetchPhase.Downloading(acquisition.fraction)
-    AcquisitionStage.Verifying, AcquisitionStage.Importing -> FetchPhase.Adding
+    AcquisitionStage.Verifying -> FetchPhase.Checking
+    AcquisitionStage.Importing -> FetchPhase.Adding
     AcquisitionStage.Done -> FetchPhase.Done
     AcquisitionStage.Failed -> FetchPhase.Failed(acquisition.error?.trim()?.takeIf(String::isNotEmpty) ?: "the server did not say why")
 }
@@ -40,12 +49,19 @@ fun phaseOf(acquisition: Acquisition): FetchPhase = when (acquisition.stage) {
 // The words a screen reader says for a phase.
 fun phaseText(phase: FetchPhase): String = when (phase) {
     FetchPhase.None -> "Not in your library"
-    FetchPhase.Queued -> "Queued"
+    FetchPhase.Waiting -> "Waiting its turn"
+    FetchPhase.Searching -> "Searching for a source"
     is FetchPhase.Downloading -> phase.progress?.let { "Downloading, ${(it * 100).toInt()} percent" } ?: "Downloading"
+    FetchPhase.Checking -> "Checking it's the right song"
     FetchPhase.Adding -> "Adding to your library"
     FetchPhase.Done -> "In your library"
     is FetchPhase.Failed -> "Could not add it: ${phase.reason}"
 }
+
+// Whether a song is on its way: asked for and not yet in the library or failed.
+val FetchPhase.inFlight: Boolean
+    get() = this == FetchPhase.Waiting || this == FetchPhase.Searching || this is FetchPhase.Downloading ||
+        this == FetchPhase.Checking || this == FetchPhase.Adding
 
 // How often to ask how the downloads are going while any is on its way.
 const val FETCH_POLL_MS = 2_000L
@@ -77,6 +93,84 @@ class Fetches(
 
     // When each song was asked for, once the server took the ask.
     private val askedAt = ConcurrentHashMap<String, Long>()
+
+    private val _albums = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+
+    // Each album asked for here, with the ids of its songs that were outside
+    // the library when it was last asked: what its card counts as missing.
+    // An empty set is an album whose songs were all in the library already.
+    val albums: StateFlow<Map<String, Set<String>>> = _albums
+
+    private val _askingAlbums = MutableStateFlow<Set<String>>(emptySet())
+
+    // Albums being read before their songs are asked for.
+    val askingAlbums: StateFlow<Set<String>> = _askingAlbums
+
+    private val _albumFailures = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    // Albums that could not even be read, with why.
+    val albumFailures: StateFlow<Map<String, String>> = _albumFailures
+
+    private val _listedAlbums = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+
+    // From the server's list when this run began (resume): the songs still on
+    // their way, by album name (albumKey), two or more to an album. What a
+    // card whose album was not asked for in this run counts as its ask.
+    val listedAlbums: StateFlow<Map<String, Set<String>>> = _listedAlbums
+
+    // Takes up, once, the downloads the server lists from before this run:
+    // each one still on its way joins `phases` and is followed, and its
+    // album is remembered by name.
+    fun resume() {
+        scope.launch {
+            val list = try {
+                client.acquisitions()
+            } catch (e: SubsonicException) {
+                return@launch
+            }
+            val now = clock()
+            val open = list.groupBy { it.id }.values
+                .map { rows -> rows.maxBy { it.startedAt.orEmpty() } }
+                .filter { phaseOf(it).inFlight }
+            open.forEach { askedAt.putIfAbsent(it.id, now) }
+            _phases.update { phases -> phases + open.filter { it.id !in phases }.associate { it.id to phaseOf(it) } }
+            _listedAlbums.value = listedAlbums(open)
+            follow()
+        }
+    }
+
+    // Asks for an album's songs the library lacks (`outside`), each as a
+    // song, as the album page does, and remembers them under the album. Each
+    // song is asked (its phase set) before the album lists it, so a card that
+    // sees the album's songs sees them on their way, never a plus between.
+    // A song neither done nor on its way is asked; one on its way is left.
+    fun requestAlbum(albumId: String, songs: List<Song>, outside: Set<String>) {
+        _albumFailures.update { it - albumId }
+        askableSongs(songs, outside, phases.value).forEach { request(it.id) }
+        _albums.update { it + (albumId to songs.filter { song -> song.id in outside }.map { song -> song.id }.toSet()) }
+    }
+
+    // The same from a card, which holds none of its songs: reads the album
+    // first, the library telling which songs it lacks (`index`). A second
+    // press while it reads does nothing. An album that cannot be read, or
+    // lists no songs, fails before anything is starred.
+    fun requestAlbum(albumId: String, index: LibraryIndex?) {
+        if (albumId in _askingAlbums.getAndUpdate { it + albumId }) return
+        scope.launch {
+            try {
+                val songs = client.album(albumId).song
+                if (songs.isEmpty()) {
+                    _albumFailures.update { it + (albumId to "the server listed no songs for it") }
+                } else {
+                    requestAlbum(albumId, songs, outsideIds(songs, index, canFetch = true))
+                }
+            } catch (e: SubsonicException) {
+                _albumFailures.update { it + (albumId to "the server could not be asked") }
+            } finally {
+                _askingAlbums.update { it - albumId }
+            }
+        }
+    }
 
     fun phase(id: String): FetchPhase = phases.value[id] ?: FetchPhase.None
 
@@ -111,7 +205,7 @@ class Fetches(
         val now = phase(id)
         if (now != FetchPhase.None && now !is FetchPhase.Failed) return
         askedAt.remove(id)
-        _phases.update { it + (id to FetchPhase.Queued) }
+        _phases.update { it + (id to FetchPhase.Waiting) }
         scope.launch {
             try {
                 client.star(listOf(id))
@@ -162,7 +256,18 @@ class Fetches(
         }
         if (arrived) onArrived()
     }
-
-    private val FetchPhase.inFlight: Boolean
-        get() = this == FetchPhase.Queued || this is FetchPhase.Downloading || this == FetchPhase.Adding
 }
+
+// The songs still on their way in the server's list, by album name
+// (albumKey), for albums with two or more of them: one song asked alone is
+// that song's ask, not its album's.
+fun listedAlbums(open: Collection<Acquisition>): Map<String, Set<String>> =
+    open.filter { !it.album.isNullOrBlank() }
+        .groupBy { albumKey(it.album!!, it.artist) }
+        .mapValues { (_, rows) -> rows.map { it.id }.toSet() }
+        .filterValues { it.size >= 2 }
+
+// An album's name and artist as the server's list and a card both give
+// them, for matching the two: two albums of one name by different artists
+// stay apart.
+fun albumKey(name: String, artist: String): String = name.trim().lowercase() + "\u0000" + artist.trim().lowercase()

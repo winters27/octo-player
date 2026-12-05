@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.heightIn
 import app.winters.octo.design.Focus
 import app.winters.octo.desktop.nav.SEEK_STEP_MS
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +14,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,9 +43,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import java.io.File
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -74,6 +79,9 @@ import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.RepeatMode
 import app.winters.octo.desktop.player.wash.ImmersiveWash
 import app.winters.octo.desktop.player.wash.WashCover
+import app.winters.octo.desktop.player.wash.WashSource
+import app.winters.octo.desktop.player.wash.washSource
+import app.winters.octo.desktop.search.FetchPhase
 import app.winters.octo.design.IconAction
 import app.winters.octo.design.IconSize
 import app.winters.octo.design.FrameSize
@@ -98,6 +106,7 @@ import app.winters.octo.animated.LOOP_FADE_MS
 import app.winters.octo.animated.PlayerLoop
 import app.winters.octo.animated.inPlayer
 import app.winters.octo.desktop.animated.AnimatedCover
+import app.winters.octo.desktop.animated.LoopShape
 import app.winters.octo.desktop.animated.TallBackdrop
 import app.winters.octo.desktop.animated.backdropColor
 import app.winters.octo.desktop.animated.inkOn
@@ -180,9 +189,6 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
     var cover by remember { mutableStateOf<WashCover?>(null) }
     // A station's song on air colors it once Octo has found the song.
     val washId = state.live?.let { app.liveSongCover(song.title, it.shown.onAir.artist) } ?: song.coverArt
-    LaunchedEffect(washId, tuning, app.connection) {
-        app.washCovers.follow(app.connection?.client, washId, tuning).collect { cover = it }
-    }
     // The album's animated art, as the setting has it: the square loop in
     // place of the cover, or the tall one behind everything.
     val setting = look.animatedArtSetting
@@ -190,6 +196,19 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
     val art = if (setting == AnimatedArtSetting.Off || albumId == null) null else app.animated.artOf(albumId).value
     val loop = setting.inPlayer(art)
     val tall = (loop as? PlayerLoop.Backdrop)?.clip
+    // While the tall loop shows, the wash is made from its first frame.
+    val poster by produceState<File?>(null, tall, albumId) {
+        // The last loop's poster never stands in while this one's is read.
+        value = null
+        value = if (tall != null && albumId != null) app.animated.posterFile(albumId, LoopShape.Tall, tall) else null
+    }
+    LaunchedEffect(washId, poster, tuning, app.connection) {
+        val client = app.connection?.client
+        when (val source = washSource(washId, poster)) {
+            is WashSource.Poster -> app.washCovers.followPoster(client, source.file, source.coverId, tuning)
+            is WashSource.Cover -> app.washCovers.follow(client, source.coverId, tuning)
+        }.collect { cover = it }
+    }
     val seen = LocalWindowShown.current && app.fullPlayer
     val base = tall?.let { backdropColor(it, cover?.main) }
     // The words' color over the tall loop's fill once it shows, else over the wash.
@@ -398,18 +417,36 @@ private fun PlayerColumn(
                 )
             }
             OnTitleCapitals(OctoType.headline) {
-                if (isOutside(app, song)) {
-                    FetchButton(app, song, 40.dp, IconSize.Prominent, tint = ink.copy(alpha = quiet))
-                } else {
-                    val starred = app.isStarred(song)
-                    IconAction(
-                        if (starred) OctoIcons.Liked else OctoIcons.Like,
-                        if (starred) "Remove from favorites" else "Add to favorites",
-                        { app.setStarred(listOf(song), !starred) },
-                        size = 40.dp,
-                        iconSize = IconSize.Prominent,
-                        tint = if (starred) ink else ink.copy(alpha = quiet),
-                    )
+                val fetches = app.fetches
+                val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
+                val landed = fetches?.landedId(song.id)
+                val face = rememberSlotFace(song.id, phases[song.id] ?: FetchPhase.None, landed != null)
+                Crossfade(face, animationSpec = if (motionScale().still) snap() else tween(300), label = "title slot") { shown ->
+                    if (isOutside(app, song) && shown != SlotFace.Settled) {
+                        FetchButton(app, song, 40.dp, IconSize.Prominent, tint = ink.copy(alpha = quiet))
+                    } else if (landed != null && shown == SlotFace.Settled && isOutside(app, song)) {
+                        // A song found online, now in the library: its library copy's heart.
+                        val copy = song.copy(id = landed)
+                        val starred = app.isStarred(copy)
+                        IconAction(
+                            if (starred) OctoIcons.Liked else OctoIcons.Like,
+                            if (starred) "Remove from favorites" else "Add to favorites",
+                            { app.setStarred(listOf(copy), !starred) },
+                            size = 40.dp,
+                            iconSize = IconSize.Prominent,
+                            tint = if (starred) ink else ink.copy(alpha = quiet),
+                        )
+                    } else {
+                        val starred = app.isStarred(song)
+                        IconAction(
+                            if (starred) OctoIcons.Liked else OctoIcons.Like,
+                            if (starred) "Remove from favorites" else "Add to favorites",
+                            { app.setStarred(listOf(song), !starred) },
+                            size = 40.dp,
+                            iconSize = IconSize.Prominent,
+                            tint = if (starred) ink else ink.copy(alpha = quiet),
+                        )
+                    }
                 }
             }
         }

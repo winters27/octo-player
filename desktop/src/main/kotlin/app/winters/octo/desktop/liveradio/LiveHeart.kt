@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.winters.octo.desktop.search.FetchPhase
+import app.winters.octo.desktop.search.inFlight
 import app.winters.octo.liveradio.HeartCandidate
 import app.winters.octo.liveradio.LiveSongButton
 import app.winters.octo.liveradio.liveSongButton
@@ -159,7 +160,7 @@ class LiveHeart(
     fun button(fetch: FetchPhase, starredNow: Boolean): LiveSongButton {
         val found = match
         val asked = phase is HeartPhase.Starred
-        val inFlight = fetch == FetchPhase.Queued || fetch is FetchPhase.Downloading || fetch == FetchPhase.Adding
+        val inFlight = fetch.inFlight
         return liveSongButton(
             onAir,
             found?.let { HeartCandidate(it.song.id, it.song.title, (it.song.displayArtist ?: it.song.artist).orEmpty(), it.inLibrary) },

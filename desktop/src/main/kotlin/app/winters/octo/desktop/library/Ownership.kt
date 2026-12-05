@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.library
 
 import app.winters.octo.desktop.search.FetchPhase
+import app.winters.octo.desktop.search.inFlight
 import app.winters.octo.desktop.system.isOpenedFile
 import app.winters.octo.discovery.librarySongsOnly
 import app.winters.octo.subsonic.Song
@@ -63,7 +64,7 @@ fun libraryShare(total: Int, owned: Int, coming: Int = 0, askable: Int = total -
 fun libraryShareOf(songs: List<Song>, outside: Set<String>, phases: Map<String, FetchPhase>, canFetch: Boolean): LibraryShare? {
     val out = songs.filter { it.id in outside }
     val done = out.count { phases[it.id] == FetchPhase.Done }
-    val coming = out.count { phases[it.id].let { phase -> phase == FetchPhase.Queued || phase is FetchPhase.Downloading || phase == FetchPhase.Adding } }
+    val coming = out.count { phases[it.id]?.inFlight == true }
     val askable = if (canFetch) out.size - done - coming else 0
     return libraryShare(songs.size, songs.size - out.size + done, coming, askable)
 }

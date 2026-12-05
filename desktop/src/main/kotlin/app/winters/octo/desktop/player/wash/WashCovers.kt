@@ -19,10 +19,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jetbrains.skia.Bitmap
@@ -149,6 +151,26 @@ class WashCovers(
             made = make(client, coverId, tuning)
             if (made.real) emit(made.cover)
         }
+    }
+
+    // A loop's first frame made ready, kept like a cover. When the file
+    // cannot be read, the song's still cover stands in, followed as `follow`
+    // follows it, never the blend.
+    fun followPoster(client: SubsonicClient?, poster: File, coverId: String?, tuning: WashTuning): Flow<WashCover> = flow {
+        val key = "poster|${poster.path}|${poster.lastModified()}|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
+        synchronized(kept) { kept[key] }?.let { emit(it); return@flow }
+        val image = withContext(Dispatchers.IO) { runCatching { Image.makeFromEncoded(poster.readBytes()) }.getOrNull() }
+        if (image == null) {
+            emitAll(follow(client, coverId, tuning))
+            return@flow
+        }
+        val cover = try {
+            withContext(Dispatchers.Default) { prepared(key, image, tuning) }
+        } finally {
+            image.close()
+        }
+        synchronized(kept) { kept.put(key, cover)?.takeIf { it !== cover }?.retire() }
+        emit(cover)
     }
 
     private suspend fun make(client: SubsonicClient?, coverId: String?, tuning: WashTuning): Made {

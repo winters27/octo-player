@@ -37,7 +37,7 @@ class FetchesRemovedTest {
         assertEquals(FetchPhase.None, fetches.phase("never-asked"))
 
         fetches.request("ext1")
-        assertEquals(FetchPhase.Queued, fetches.phase("ext1"))
+        assertEquals(FetchPhase.Waiting, fetches.phase("ext1"))
         withTimeout(5_000) { while (server.calls.count { it.url.pathSegments.last() == "star" } < 2) kotlinx.coroutines.delay(20) }
     }
 

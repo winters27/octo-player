@@ -23,7 +23,6 @@ import app.winters.octo.design.IconSize
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoTooltip
-import app.winters.octo.design.ProgressRing
 import app.winters.octo.design.hoverLift
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.library.LibraryIndex
@@ -120,11 +119,8 @@ fun FetchButton(
         ) {
             when (phase) {
                 FetchPhase.None -> Glyph(OctoIcons.AddToLibrary, size = iconSize, tint = tint)
-                FetchPhase.Queued -> ProgressRing(null, size = iconSize)
-                is FetchPhase.Downloading -> ProgressRing(phase.progress, size = iconSize)
-                FetchPhase.Adding -> ProgressRing(1f, size = iconSize)
-                FetchPhase.Done -> Glyph(OctoIcons.Check, size = iconSize, tint = OctoColors.Accent)
                 is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = iconSize, tint = OctoColors.Error)
+                else -> FetchRing(phase, iconSize, OctoColors.TextPrimary)
             }
         }
     }
@@ -161,7 +157,8 @@ private fun SaveHeart(app: AppState, song: Song, size: Dp, iconSize: Dp, tint: C
 fun LibraryMark(app: AppState, song: Song, outside: Boolean) {
     val fetches = app.fetches
     val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
-    if (outside && phases[song.id] != FetchPhase.Done) {
+    val face = rememberSlotFace(song.id, phases[song.id] ?: FetchPhase.None, landed = true)
+    if (outside && face != SlotFace.Settled) {
         FetchButton(app, song, ControlHeight.S, IconSize.Table, tint = OctoColors.TextMuted)
     } else {
         OctoTooltip("In your library") {

@@ -1,5 +1,9 @@
 package app.winters.octo.desktop.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,10 +18,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.winters.octo.design.ControlHeight
 import androidx.compose.foundation.lazy.rememberLazyListState
+import app.winters.octo.design.motionScale
 import app.winters.octo.design.scrollbar
 import app.winters.octo.design.Corner
 import app.winters.octo.design.DesktopType
@@ -35,9 +41,11 @@ import app.winters.octo.desktop.library.songFacts
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.player.outputSentence
 import app.winters.octo.desktop.player.songFormatWords
+import app.winters.octo.desktop.search.FetchPhase
 import app.winters.octo.desktop.versions.offersStreamVersions
 import app.winters.octo.versions.StreamVersionWords
 import app.winters.octo.subsonic.Song
+import kotlinx.coroutines.flow.MutableStateFlow
 
 // The song's details: the one playing, or one picked with Song details,
 // with a way back to the one playing. Its cover and names (as links), how
@@ -109,7 +117,10 @@ private fun Head(app: AppState, song: Song, outside: Boolean) {
             MarkedTitle(song, DesktopType.emphasis) { Txt(song.title, DesktopType.emphasis, modifier = it, maxLines = 2) }
             LinkText(song.displayArtist ?: song.artist.orEmpty(), song.artistId) { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
             LinkText(song.album.orEmpty(), song.albumId) { app.navigator.go(Page.Album(it)) }
-            if (outside) {
+            val phases by remember(app.fetches) { app.fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
+            val face = rememberSlotFace(song.id, phases[song.id] ?: FetchPhase.None, landed = true)
+            // A library song has no such line, so once in, it fades out after the check.
+            AnimatedVisibility(outside && face != SlotFace.Settled, exit = if (motionScale().still) ExitTransition.None else fadeOut(tween(300))) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
                     Txt("Not in your library", DesktopType.meta, OctoColors.TextMuted)
                     FetchButton(app, song, ControlHeight.S, IconSize.Table, tint = OctoColors.TextSecondary)
