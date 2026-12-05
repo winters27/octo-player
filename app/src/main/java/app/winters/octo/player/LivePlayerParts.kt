@@ -164,7 +164,7 @@ internal fun LiveSongButtons(live: LiveNow, vm: LivePlayerViewModel, calm: Boole
                 // On its way into the library: the ring the app's other add
                 // buttons show.
                 is LiveSongButton.Add -> if (shown.adding) {
-                    DownloadRing(if (phase == DownloadPhase.None) DownloadPhase.Queued else phase, calm, Modifier.size(titleIcons().size))
+                    DownloadRing(if (phase == DownloadPhase.None) DownloadPhase.Waiting else phase, calm, Modifier.size(titleIcons().size))
                 } else {
                     TitlePlus()
                 }

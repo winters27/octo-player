@@ -1,13 +1,11 @@
 package app.winters.octo.ui.common
 
-import androidx.compose.ui.unit.dp
 import app.winters.octo.discovery.DownloadPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.sqrt
 
 // The quiet mark on artwork of what is not in the library.
 class NotInLibraryTest {
@@ -34,7 +32,7 @@ class NotInLibraryTest {
     fun onlyFinishedDownloadsCountAsInTheLibrary() {
         val phases = mapOf(
             "find:a" to DownloadPhase.Done,
-            "find:b" to DownloadPhase.Queued,
+            "find:b" to DownloadPhase.Waiting,
             "find:c" to DownloadPhase.Downloading(0.5f),
             "find:d" to DownloadPhase.Adding,
             "find:e" to DownloadPhase.Failed("gone"),
@@ -56,7 +54,7 @@ class NotInLibraryTest {
 
     @Test
     fun aRowElsewhereShowsTheMarkUntilTheSongIsAdded() {
-        assertEquals(AddSign.Mark, rowAddSign("find:e1", emptySet(), offersAdd = false))
+        assertEquals(AddSign.Spoken, rowAddSign("find:e1", emptySet(), offersAdd = false))
         assertEquals(AddSign.None, rowAddSign("find:e1", setOf("find:e1"), offersAdd = false))
         assertEquals(AddSign.None, rowAddSign("t-42", emptySet(), offersAdd = false))
         assertEquals(AddSign.None, rowAddSign("server:x:mf-1", emptySet(), offersAdd = false))
@@ -69,7 +67,7 @@ class NotInLibraryTest {
         assertEquals(AddSign.None, rowAddSign("find:s2", owned, offersAdd = false, owned = owned))
         assertFalse(isOutsideLibrary("find:s2", owned))
         // A find beside it keeps its own.
-        assertEquals(AddSign.Mark, rowAddSign("find:e1", owned, offersAdd = false, owned = owned))
+        assertEquals(AddSign.Spoken, rowAddSign("find:e1", owned, offersAdd = false, owned = owned))
     }
 
     @Test
@@ -80,7 +78,7 @@ class NotInLibraryTest {
         assertFalse(rowKeepsAddSpace(AddSign.Button, librarySpace = true))
         // Elsewhere nothing is kept.
         assertFalse(rowKeepsAddSpace(AddSign.None, librarySpace = false))
-        assertFalse(rowKeepsAddSpace(AddSign.Mark, librarySpace = false))
+        assertFalse(rowKeepsAddSpace(AddSign.Spoken, librarySpace = false))
     }
 
     // How a row for this song ends in a list, as the row draws it.
@@ -107,37 +105,13 @@ class NotInLibraryTest {
         assertEquals(RowEnd.Trailing, end("t-42", offersAdd = true, hasTrailing = true))
     }
 
+    // No artwork draws a mark any more; a find is only said to be outside.
     @Test
-    fun theMarkScalesWithTheArtworkWithinItsBounds() {
-        // About 19dp on a 150dp card.
-        assertEquals(18.75f, notInLibraryMarkSize(150.dp).value, 0.01f)
-        assertEquals(15f, notInLibraryMarkSize(120.dp).value, 0.01f)
-        // Never too small to read on a row or the mini player.
-        assertEquals(12f, notInLibraryMarkSize(44.dp).value, 0.01f)
-        assertEquals(12f, notInLibraryMarkSize(36.dp).value, 0.01f)
-        // Nor large on a big cover.
-        assertEquals(20f, notInLibraryMarkSize(240.dp).value, 0.01f)
-        assertEquals(20f, notInLibraryMarkSize(400.dp).value, 0.01f)
-    }
-
-    @Test
-    fun onASquareCoverTheMarkSitsJustInFromTheCorner() {
-        assertEquals(6f, notInLibraryMarkInset(150.dp, 18.75.dp, round = false).value, 0.01f)
-        assertEquals(3f, notInLibraryMarkInset(44.dp, 12.dp, round = false).value, 0.01f)
-    }
-
-    @Test
-    fun onARoundPictureTheWholeMarkStaysInsideTheCircle() {
-        for (art in listOf(36.dp, 48.dp, 96.dp, 160.dp)) {
-            val mark = notInLibraryMarkSize(art)
-            val inset = notInLibraryMarkInset(art, mark, round = true)
-            val radius = art.value / 2
-            val centre = art.value - inset.value - mark.value / 2
-            val fromMiddle = sqrt(2f) * (centre - radius)
-            assertTrue("$art: the mark crosses the edge", fromMiddle + mark.value / 2 <= radius)
-            assertTrue("$art: the mark is in the lower right", centre > radius)
-            assertTrue(inset > 0.dp)
-        }
+    fun noArtworkDrawsTheMark() {
+        val src = java.io.File("src/main/java/app/winters/octo/ui/common")
+        val all = src.walk().filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
+        assertFalse(all.contains("NotInLibraryMark"))
+        assertFalse(all.contains("notInLibraryMarkSize"))
     }
 
     @Test

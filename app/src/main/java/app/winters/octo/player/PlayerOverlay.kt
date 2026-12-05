@@ -167,10 +167,12 @@ import app.winters.octo.ui.common.SwipeSkip
 import app.winters.octo.ui.common.detectAxisDrags
 import app.winters.octo.ui.common.swipeSkip
 import app.winters.octo.ui.common.AddToLibraryButton
+import app.winters.octo.ui.common.FindSlotFace
 import app.winters.octo.ui.common.LocalChoiceSheet
 import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.LocalOwnedFinds
 import app.winters.octo.ui.common.LocalPressSpot
+import app.winters.octo.ui.common.LocalReduceMotion
 import app.winters.octo.ui.common.pressSpot
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.common.RatingStars
@@ -1089,17 +1091,17 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, onOpenArtist: (String) ->
 // Beside the song: a heart for Liked songs, glowing while it is in them,
 // or the add button for a song not in the library, and the song's menu. A
 // song the server owns that the phone's copy has not brought in yet has the
-// heart, as any library song does.
+// heart, as any library song does. A find that lands while shown keeps its
+// check for the check's moment, then turns in place into its library song's
+// heart; one already in the library shows the heart at once.
 @Composable
 private fun SongButtons(now: NowPlaying, model: PlayerViewModel) {
     val menu = LocalSongMenu.current
     if (now.trackId != null && isFind(now.trackId) && now.trackId !in LocalOwnedFinds.current) {
-        val find by model.find.collectAsStateWithLifecycle()
-        // Held back until the find for this song has loaded, not the last one.
-        find?.takeIf { it.id == now.trackId }?.let { AddToLibraryButton(it, size = TitleButtonSize, iconSize = titleIcons().size) }
-            ?: Spacer(Modifier.size(TitleButtonSize))
+        FindSlotButton(now.trackId, model)
     } else {
-        LikeButton(model)
+        val liked by model.liked.collectAsStateWithLifecycle()
+        LikeButton(liked, model::toggleLike)
     }
     Box(
         Modifier
@@ -1116,9 +1118,29 @@ private fun SongButtons(now: NowPlaying, model: PlayerViewModel) {
     }
 }
 
+// A find's slot: its add button, then the heart of the library song it
+// became, faded and scaled in place in the same size (FindSlotFace).
 @Composable
-private fun LikeButton(model: PlayerViewModel) {
-    val liked by model.liked.collectAsStateWithLifecycle()
+private fun FindSlotButton(findId: String, model: PlayerViewModel) {
+    val find by model.find.collectAsStateWithLifecycle()
+    FindSlotFace(
+        findId = findId,
+        calm = LocalReduceMotion.current,
+        size = TitleButtonSize,
+        add = {
+            // Held back until the find for this song has loaded, not the last one.
+            find?.takeIf { it.id == findId }?.let { AddToLibraryButton(it, size = TitleButtonSize, iconSize = titleIcons().size) }
+                ?: Spacer(Modifier.size(TitleButtonSize))
+        },
+        heart = { libraryId ->
+            val liked by remember(libraryId) { model.likedFlow(libraryId) }.collectAsStateWithLifecycle(false)
+            LikeButton(liked) { model.toggleLike(libraryId) }
+        },
+    )
+}
+
+@Composable
+private fun LikeButton(liked: Boolean, onToggle: () -> Unit) {
     // The heart beats once as a song is liked.
     val pulse = rememberIconAccent(IconAccent.Pulse)
     Box(
@@ -1126,7 +1148,7 @@ private fun LikeButton(model: PlayerViewModel) {
             .size(TitleButtonSize)
             .clickable(interactionSource = null, indication = null, role = Role.Button) {
                 if (!liked) pulse.play()
-                model.toggleLike()
+                onToggle()
             }
             .semantics {
                 contentDescription = "Like"

@@ -75,11 +75,17 @@ class ArtistExtrasTest {
     fun anArtistsPictureHasNoPlus() {
         val main = System.getProperty("octo.mainSources")!!
         val items = File(main, "app/winters/octo/ui/common/Items.kt").readText()
-        assertEquals(2, Regex("""shape = CircleShape, outside = outside, mark = false""").findAll(items).count())
+        assertEquals(2, Regex("""shape = CircleShape, outside = outside\)""").findAll(items).count())
+        // Only an online album's card carries the add button; no artist does.
+        assertEquals(1, Regex("""AlbumAddButton\(album\)""").findAll(items).count())
         val artwork = File(main, "app/winters/octo/ui/common/Artwork.kt").readText()
-        assertTrue(artwork.contains("if (mark) NotInLibraryMark(size, round = shape == CircleShape)"))
+        assertFalse(artwork.contains("NotInLibraryMark"))
         val car = File(main, "app/winters/octo/playback/CarItems.kt").readText()
-        assertTrue(car.contains(".setArtworkUri(cover(artist.artwork, round = true))"))
+        // The car's online artist: its own glyph for no picture, and no mark.
+        val artist = car.substringAfter("fun onlineArtist(").substringBefore("\n    fun ")
+        assertTrue(artist.contains(".setArtworkUri(coverOr(artist.artwork, CarGlyph.Artist))"))
+        assertFalse(artist.contains("outside"))
+        assertFalse(artist.contains("round = true"))
         // Search marks where its finds begin with a divider, not a plus.
         val search = File(main, "app/winters/octo/ui/search/SearchScreen.kt").readText()
         assertFalse(search.contains("OctoIcons.NotInLibrary"))

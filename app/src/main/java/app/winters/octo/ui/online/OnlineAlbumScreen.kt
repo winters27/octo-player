@@ -17,6 +17,7 @@ import app.winters.octo.ambient.PageArtwork
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.discovery.AlbumAdds
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.ServerListKind
@@ -74,6 +75,7 @@ private const val WALK_PAGE = 500
 class OnlineAlbumViewModel @AssistedInject constructor(
     @Assisted private val id: String,
     private val downloads: Downloads,
+    private val adds: AlbumAdds,
     private val playback: PlaybackConnection,
     private val topSongs: TopSongsSource,
     lists: ServerReads,
@@ -94,7 +96,7 @@ class OnlineAlbumViewModel @AssistedInject constructor(
     // Whether the album is on its way: asked for here, or every song from it
     // that is not in the library already asked for, its finds walked a page
     // at a time.
-    val downloading: StateFlow<Boolean> = combine(page.state, asked, downloads.states) { state, asked, _ -> state to asked }
+    val downloading: StateFlow<Boolean> = combine(page.state, asked, downloads.states, adds.asking) { state, asked, _, asking -> state to (asked || id in asking) }
         .map { (state, asked) ->
             val finds = (state as? LoadState.Ready)?.data?.facts?.finds ?: 0
             asked || (finds > 0 && !page.anyFind { downloads.state(it) == DownloadState.None })
@@ -152,7 +154,7 @@ class OnlineAlbumViewModel @AssistedInject constructor(
         val head = (page.state.value as? LoadState.Ready)?.data?.head ?: return
         asked.value = true
         viewModelScope.launch {
-            if (!downloads.requestAlbumPaged(id, head.title) { emit -> page.findPages(emit) }) asked.value = false
+            if (!adds.add(id, head.title) { emit -> page.findPages(emit) }) asked.value = false
         }
     }
 

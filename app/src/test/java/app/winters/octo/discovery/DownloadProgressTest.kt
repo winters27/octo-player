@@ -78,24 +78,24 @@ class DownloadProgressTest {
 
     @Test
     fun serverStagesMapOntoWhatTheButtonShows() {
-        assertEquals(DownloadPhase.Queued, phaseOf(entry("a", "queued")))
-        assertEquals(DownloadPhase.Queued, phaseOf(entry("a", "searching")))
+        assertEquals(DownloadPhase.Waiting, phaseOf(entry("a", "queued")))
+        assertEquals(DownloadPhase.Searching, phaseOf(entry("a", "searching")))
         assertEquals(DownloadPhase.Downloading(0.42f), phaseOf(entry("a", "downloading", 0.42f)))
         assertEquals(DownloadPhase.Downloading(null), phaseOf(entry("a", "downloading")))
-        assertEquals(DownloadPhase.Adding, phaseOf(entry("a", "verifying")))
+        assertEquals(DownloadPhase.Checking, phaseOf(entry("a", "verifying")))
         assertEquals(DownloadPhase.Adding, phaseOf(entry("a", "importing")))
         // Finished on the server is still being added until the library has it.
         assertEquals(DownloadPhase.Adding, phaseOf(entry("a", "done")))
         assertEquals(DownloadPhase.Failed("No source had this song"), phaseOf(entry("a", "failed", error = "No source had this song")))
         assertEquals(DownloadPhase.Failed("the server did not say why"), phaseOf(entry("a", "failed", error = " ")))
         // A stage from a newer server waits like a queued one.
-        assertEquals(DownloadPhase.Queued, phaseOf(entry("a", "teleporting")))
+        assertEquals(DownloadPhase.Waiting, phaseOf(entry("a", "teleporting")))
     }
 
     @Test
     fun theLibraryHasTheLastWord() {
         val asked = find("a", "Nightcall")
-        assertEquals(DownloadPhase.Queued, phaseFor(asked, null, NOW))
+        assertEquals(DownloadPhase.Waiting, phaseFor(asked, null, NOW))
         assertEquals(DownloadPhase.Downloading(0.5f), phaseFor(asked, DownloadPhase.Downloading(0.5f), NOW))
         assertEquals(DownloadPhase.Done, phaseFor(asked.copy(adoptedId = "t1"), DownloadPhase.Adding, NOW))
         assertEquals(DownloadPhase.None, phaseFor(asked.copy(requestedAt = 0), DownloadPhase.Adding, NOW))
@@ -113,8 +113,10 @@ class DownloadProgressTest {
     @Test
     fun thePlainStateKeepsAFailureAskable() {
         assertEquals(DownloadState.None, DownloadPhase.None.state)
-        assertEquals(DownloadState.Requested, DownloadPhase.Queued.state)
+        assertEquals(DownloadState.Requested, DownloadPhase.Waiting.state)
+        assertEquals(DownloadState.Requested, DownloadPhase.Searching.state)
         assertEquals(DownloadState.Requested, DownloadPhase.Downloading(0.1f).state)
+        assertEquals(DownloadState.Requested, DownloadPhase.Checking.state)
         assertEquals(DownloadState.Requested, DownloadPhase.Adding.state)
         assertEquals(DownloadState.Done, DownloadPhase.Done.state)
         assertEquals(DownloadState.None, DownloadPhase.Failed("x").state)
@@ -322,7 +324,7 @@ class DownloadProgressTest {
         list = listOf(old, entry("a", "searching", startedAt = "2026-09-26T17:05:00Z"))
         advanceTimeBy(POLL_MS)
         runCurrent()
-        assertEquals(DownloadPhase.Queued, watch.live.value["find:a"])
+        assertEquals(DownloadPhase.Searching, watch.live.value["find:a"])
         run.cancel()
     }
 
@@ -333,9 +335,9 @@ class DownloadProgressTest {
     fun aDownloadTheServersListDoesNotShowIsNotQueued() {
         val asked = find("a", "Nightcall")
         val later = NOW + 1_000
-        assertEquals("No list since the ask", DownloadPhase.Queued, phaseFor(asked, null, later, listedSince = NOW - 1))
+        assertEquals("No list since the ask", DownloadPhase.Waiting, phaseFor(asked, null, later, listedSince = NOW - 1))
         assertEquals("A list asked for after the ask, without it", DownloadPhase.None, phaseFor(asked, null, later, listedSince = NOW + 500))
-        assertEquals("No list coming back, within two minutes", DownloadPhase.Queued, phaseFor(asked, null, NOW + 60_000))
+        assertEquals("No list coming back, within two minutes", DownloadPhase.Waiting, phaseFor(asked, null, NOW + 60_000))
         assertEquals("No list coming back, after two minutes", DownloadPhase.None, phaseFor(asked, null, NOW + 2 * 60_000))
         assertEquals("The reporter's: an hour on, after a restart", DownloadPhase.None, phaseFor(asked, null, NOW + 60 * 60_000))
         assertEquals("The server's news still wins", DownloadPhase.Downloading(0.3f), phaseFor(asked, DownloadPhase.Downloading(0.3f), later, listedSince = NOW + 500))
@@ -345,14 +347,14 @@ class DownloadProgressTest {
     @Test
     fun aSongAskedWithItsAlbumWaitsForTheAlbum() {
         val asked = find("a", "Nightcall")
-        assertEquals(DownloadPhase.Queued, phaseFor(asked, null, NOW + 10 * 60_000, listedSince = NOW + 9 * 60_000, album = true))
+        assertEquals(DownloadPhase.Waiting, phaseFor(asked, null, NOW + 10 * 60_000, listedSince = NOW + 9 * 60_000, album = true))
         assertEquals(DownloadPhase.None, phaseFor(asked, null, NOW + 30 * 60_000, listedSince = NOW + 29 * 60_000, album = true))
     }
 
     @Test
     fun aServerThatListsNothingKeepsItsDownloadsQueuedUntilGivenUp() {
         val asked = find("a", "Nightcall")
-        assertEquals(DownloadPhase.Queued, phaseFor(asked, null, NOW + 3 * 60 * 60_000, lists = false))
+        assertEquals(DownloadPhase.Waiting, phaseFor(asked, null, NOW + 3 * 60 * 60_000, lists = false))
         assertEquals(DownloadPhase.None, phaseFor(asked, null, NOW + 25 * 60 * 60_000, lists = false))
     }
 
@@ -373,7 +375,7 @@ class DownloadProgressTest {
         val inputs = PhaseInputs(listOf(here, there), emptyMap(), listedSince = NOW + 500, lists = true, sourceId = "server:octo")
         val phases = phasesOf(inputs, NOW + 1_000)
         assertEquals(DownloadPhase.None, phases["find:a"])
-        assertEquals("Still within two minutes of its ask", DownloadPhase.Queued, phases["find:b"])
+        assertEquals("Still within two minutes of its ask", DownloadPhase.Waiting, phases["find:b"])
         assertEquals(2 * 60_000L - 1_000, recheckMs(inputs, NOW + 1_000))
         assertNull(recheckMs(PhaseInputs(listOf(here), emptyMap(), NOW + 500, true, "server:octo"), NOW + 1_000))
     }

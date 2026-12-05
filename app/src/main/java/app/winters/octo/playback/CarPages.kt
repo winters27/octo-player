@@ -16,7 +16,6 @@ import app.winters.octo.query.LibraryQuery
 import app.winters.octo.sort.SongScope
 import app.winters.octo.sort.SortList
 import app.winters.octo.sort.SortOrder
-import app.winters.octo.ui.common.isOutsideLibrary
 import app.winters.octo.ui.home.songCountLine
 import app.winters.octo.ui.paging.ListLoader
 import app.winters.octo.ui.paging.ListLoaders
@@ -77,8 +76,6 @@ internal class CarPages(
     private val look: CarLook,
     // Which of these songs are downloaded.
     private val doneAmong: suspend (List<String>) -> Set<String>,
-    // The finds the library has taken in.
-    private val adopted: () -> Set<String>,
     private val order: suspend (SortList) -> SortOrder,
     // Whether a library album shows the songs it lacks, from the server's
     // listing: an Octo server signed in, and Library songs only off.
@@ -131,11 +128,10 @@ internal class CarPages(
     // A page of songs as a car shows them in `list`, marked as on the phone;
     // a row with no song shows nothing.
     private suspend fun songRows(tracks: List<TrackEntity?>, list: CarNode, group: String? = null, covers: Boolean = true): List<CarRow?> {
-        val taken = adopted()
         val done = doneAmong(tracks.mapNotNull { it?.id })
         return tracks.map { track ->
             track?.let {
-                val item = look.song(it, list, isOutsideLibrary(it.id, taken), it.id in done)
+                val item = look.song(it, list, it.id in done)
                 CarRow(group?.let { title -> look.grouped(item, title) } ?: item, it.artwork.takeIf { covers })
             }
         }

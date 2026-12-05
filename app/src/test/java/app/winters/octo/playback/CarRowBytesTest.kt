@@ -60,7 +60,7 @@ class CarRowBytesTest {
             assertTrue("a long reference goes by its handle: $address", address.length < 200)
             if (i % 2 == 0) assertTrue(address, "/$HANDLE_FLAG/" in address)
             // The size counted is the item's as built again: one handle for one reference.
-            val again = rig.look.song(songs[i], CarNode.Songs, outside = false, downloaded = false)
+            val again = rig.look.song(songs[i], CarNode.Songs, downloaded = false)
             assertEquals(carBytes(again), carBytes(item))
             assertTrue((item.mediaMetadata.title?.length ?: 0) <= CAR_TEXT_MAX)
         }

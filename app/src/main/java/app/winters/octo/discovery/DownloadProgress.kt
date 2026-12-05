@@ -37,13 +37,19 @@ const val UNSEEN_MS = 10 * 60_000L
 sealed interface DownloadPhase {
     data object None : DownloadPhase
 
-    // Asked for: waiting its turn on the server, or looking for a source.
-    data object Queued : DownloadPhase
+    // Asked for, waiting its turn on the server.
+    data object Waiting : DownloadPhase
+
+    // The server is looking for a source.
+    data object Searching : DownloadPhase
 
     // On its way, with how far from 0 to 1, or null when not known.
     data class Downloading(val progress: Float?) : DownloadPhase
 
-    // Downloaded, and being checked and put into the library.
+    // Downloaded, and being checked that it is the right song.
+    data object Checking : DownloadPhase
+
+    // Checked, and being put into the library.
     data object Adding : DownloadPhase
 
     data object Done : DownloadPhase
@@ -54,20 +60,22 @@ sealed interface DownloadPhase {
 // What the server's word for a download means here. A finished download
 // is still being added until the song really is in the library.
 fun phaseOf(acquisition: Acquisition): DownloadPhase = when (acquisition.stage) {
-    AcquisitionStage.Queued, AcquisitionStage.Searching, AcquisitionStage.Unknown -> DownloadPhase.Queued
+    AcquisitionStage.Queued, AcquisitionStage.Unknown -> DownloadPhase.Waiting
+    AcquisitionStage.Searching -> DownloadPhase.Searching
     AcquisitionStage.Downloading -> DownloadPhase.Downloading(acquisition.fraction)
-    AcquisitionStage.Verifying, AcquisitionStage.Importing, AcquisitionStage.Done -> DownloadPhase.Adding
+    AcquisitionStage.Verifying -> DownloadPhase.Checking
+    AcquisitionStage.Importing, AcquisitionStage.Done -> DownloadPhase.Adding
     AcquisitionStage.Failed -> DownloadPhase.Failed(acquisition.error?.trim()?.takeIf(String::isNotEmpty) ?: "the server did not say why")
 }
 
 // What one find shows: the library has the last word, then the server's
-// news. A download the server's newest list does not show is queued only
+// news. A download the server's newest list does not show waits only
 // while it is still taken as asked for (stillAsked), and otherwise not on
 // its way, so it can be asked for again. `listedSince` is when that list
 // was asked for, `album` whether the song was asked for with its album,
 // and `lists` whether the server lists its downloads at all: one that does
-// not is only ever asked about through the library, so its downloads stay
-// queued until they arrive or are given up.
+// not is only ever asked about through the library, so its downloads wait
+// until they arrive or are given up.
 fun phaseFor(
     row: OnlineSongEntity,
     live: DownloadPhase?,
@@ -78,7 +86,7 @@ fun phaseFor(
 ): DownloadPhase = when (stateOf(row, now)) {
     DownloadState.Done -> DownloadPhase.Done
     DownloadState.None -> DownloadPhase.None
-    DownloadState.Requested -> live ?: if (!lists || stillAsked(askOf(row, album), listedSince, now)) DownloadPhase.Queued else DownloadPhase.None
+    DownloadState.Requested -> live ?: if (!lists || stillAsked(askOf(row, album), listedSince, now)) DownloadPhase.Waiting else DownloadPhase.None
 }
 
 // A find asked for, as the shared rule reads it.

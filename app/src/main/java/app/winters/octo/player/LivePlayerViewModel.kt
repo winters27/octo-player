@@ -88,7 +88,7 @@ class LivePlayerViewModel @Inject constructor(
     // ring: Queued until the server's own word on it comes.
     val songPhase: StateFlow<DownloadPhase> = combine(song.state, library) { state, now ->
         val id = state.lookup?.match?.id ?: return@combine DownloadPhase.None
-        now.phases[id] ?: if (id in state.requested) DownloadPhase.Queued else DownloadPhase.None
+        now.phases[id] ?: if (id in state.requested) DownloadPhase.Waiting else DownloadPhase.None
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadPhase.None)
 
     init {

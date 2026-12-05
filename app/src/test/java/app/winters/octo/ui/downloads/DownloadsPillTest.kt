@@ -53,10 +53,10 @@ class DownloadsPillTest {
     fun theRingFollowsTheServersStep() {
         fun row(state: String, progress: Float? = null) =
             rowOf(Acquisition(id = "a", title = "Da Funk", artist = "Daft Punk", state = state, progress = progress, key = "s:a", kind = "download"))
-        assertEquals(DownloadPhase.Queued, ringPhase(row("queued")))
-        assertEquals(DownloadPhase.Queued, ringPhase(row("searching")))
+        assertEquals(DownloadPhase.Waiting, ringPhase(row("queued")))
+        assertEquals(DownloadPhase.Searching, ringPhase(row("searching")))
         assertEquals(DownloadPhase.Downloading(0.4f), ringPhase(row("downloading", 0.4f)))
-        assertEquals(DownloadPhase.Adding, ringPhase(row("verifying")))
+        assertEquals(DownloadPhase.Checking, ringPhase(row("verifying")))
         assertEquals(DownloadPhase.Adding, ringPhase(row("importing")))
     }
 }

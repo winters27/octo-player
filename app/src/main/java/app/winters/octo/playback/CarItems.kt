@@ -67,8 +67,7 @@ enum class CarStyle(val value: Int) {
     Category(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_LIST_ITEM),
 }
 
-// How things look in a car: the phone's words, covers a car can read (with
-// the "Not in your library" mark on what the library lacks), lists as rows
+// How things look in a car: the phone's words, covers a car can read, lists as rows
 // or grids, and the explicit and downloaded marks. Every text is cut to what
 // a car shows (carText).
 class CarLook(private val context: Context, private val coverStyle: () -> PlaylistCoverStyle = { PlaylistCoverStyle.Designed }) {
@@ -80,11 +79,7 @@ class CarLook(private val context: Context, private val coverStyle: () -> Playli
         .appendPath(context.resources.getResourceEntryName(id))
         .build()
 
-    fun cover(ref: String?, outside: Boolean = false, round: Boolean = false): Uri? = when {
-        ref != null -> ArtworkProvider.carUriFor(context, ref, outside, round)
-        outside -> ArtworkProvider.carMarkOnlyUri(round)
-        else -> null
-    }
+    fun cover(ref: String?): Uri? = ref?.let { ArtworkProvider.carUriFor(context, it) }
 
     // A cover, or `glyph`'s tile when there is none: what can show as a tile
     // always has a picture, as a tile with none shows the car's broken-picture
@@ -130,7 +125,7 @@ class CarLook(private val context: Context, private val coverStyle: () -> Playli
             .setMediaType(MediaMetadata.MEDIA_TYPE_ALBUM),
     )
 
-    // An album the server has beyond the library, with the mark; one the
+    // An album the server has beyond the library; one the
     // library holds some of says how much. It sets no artist: a car's
     // second line shows the artist ahead of the subtitle when one is set.
     fun onlineAlbum(album: OnlineAlbum): MediaItem = item(
@@ -138,7 +133,7 @@ class CarLook(private val context: Context, private val coverStyle: () -> Playli
         MediaMetadata.Builder()
             .setTitle(carText(album.title))
             .setSubtitle(carText(albumShareLine(album.ownedCount, album.songCount) ?: album.artist))
-            .setArtworkUri(cover(album.artwork, outside = true))
+            .setArtworkUri(coverOr(album.artwork, CarGlyph.Album))
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(MediaMetadata.MEDIA_TYPE_ALBUM),
@@ -160,18 +155,16 @@ class CarLook(private val context: Context, private val coverStyle: () -> Playli
         CarNode.OnlineArtist(artist.id),
         MediaMetadata.Builder()
             .setTitle(carText(artist.name))
-            // No plus on an artist's picture: an artist is never added, only their music.
-            .setArtworkUri(cover(artist.artwork, round = true))
+            .setArtworkUri(coverOr(artist.artwork, CarGlyph.Artist))
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(MediaMetadata.MEDIA_TYPE_ARTIST)
             .setExtras(styles(CarStyle.Grid, null)),
     )
 
-    // A song, carrying the list it was found in. `outside` marks one found
-    // beyond the library and not downloaded since; `downloaded` one with a
-    // copy kept on the phone.
-    fun song(track: TrackEntity, list: CarNode?, outside: Boolean, downloaded: Boolean): MediaItem = item(
+    // A song, carrying the list it was found in. `downloaded` marks one with
+    // a copy kept on the phone.
+    fun song(track: TrackEntity, list: CarNode?, downloaded: Boolean): MediaItem = item(
         CarNode.Song(track.id, list),
         MediaMetadata.Builder()
             .setTitle(carText(track.title))
@@ -179,7 +172,7 @@ class CarLook(private val context: Context, private val coverStyle: () -> Playli
             .setSubtitle(carText(track.artist))
             .setAlbumTitle(carText(track.album))
             .setDurationMs(track.durationMs.takeIf { it > 0 })
-            .setArtworkUri(cover(track.artwork, outside))
+            .setArtworkUri(cover(track.artwork))
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)

@@ -101,10 +101,12 @@ internal fun comingText(count: Int): String = if (count == 1) "1 downloading" el
 // The ring for the server's step: turning while it looks, filling as it
 // downloads, full while it is checked and added.
 internal fun ringPhase(row: DownloadRow): DownloadPhase = when (row.phase) {
+    RowPhase.Searching -> DownloadPhase.Searching
     RowPhase.Downloading -> DownloadPhase.Downloading(row.fraction)
-    RowPhase.Checking, RowPhase.Adding -> DownloadPhase.Adding
+    RowPhase.Checking -> DownloadPhase.Checking
+    RowPhase.Adding -> DownloadPhase.Adding
     RowPhase.Done -> DownloadPhase.Done
-    else -> DownloadPhase.Queued
+    else -> DownloadPhase.Waiting
 }
 
 // While songs are on their way into the library, a small glazed pill with
@@ -139,7 +141,7 @@ fun DownloadsPill(haze: HazeState, modifier: Modifier = Modifier, vm: DownloadsP
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            DownloadRing(lead?.let(::ringPhase) ?: DownloadPhase.Queued, calm, Modifier.size(20.dp))
+            DownloadRing(lead?.let(::ringPhase) ?: DownloadPhase.Waiting, calm, Modifier.size(20.dp))
             AnimatedContent(
                 lead?.let(::stepWords) ?: comingText(coming),
                 transitionSpec = { fadeIn(octoTween(motion, OctoDuration.Swap)) togetherWith fadeOut(octoTween(motion, OctoDuration.Swap)) },

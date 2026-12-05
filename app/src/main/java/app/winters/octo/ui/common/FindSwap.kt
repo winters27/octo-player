@@ -1,5 +1,16 @@
 package app.winters.octo.ui.common
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -7,6 +18,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.catalog.TrackEntity
 import kotlinx.coroutines.delay
@@ -48,7 +62,7 @@ class FindSwap(val face: FindFace?, val library: TrackEntity?, val fadeMs: Int)
 // Follows a find's row from the find to the library song it became. The
 // library song is only looked up once the find is in the library.
 @Composable
-internal fun rememberFindSwap(findId: String, offersAdd: Boolean, calm: Boolean): FindSwap {
+internal fun rememberFindSwap(findId: String, offersAdd: Boolean, calm: Boolean, holdMs: Long = CHECK_HOLD_MS): FindSwap {
     val adoptions = LocalAdoptions.current
     val libraryId = adoptions?.get(findId)
     var face by remember(findId) { mutableStateOf<FindFace?>(null) }
@@ -60,7 +74,7 @@ internal fun rememberFindSwap(findId: String, offersAdd: Boolean, calm: Boolean)
     }
     if (next == FindFace.Check) {
         LaunchedEffect(findId) {
-            delay(CHECK_HOLD_MS)
+            delay(holdMs)
             face = afterCheck(face)
         }
     }
@@ -76,4 +90,53 @@ private fun rememberLibrarySong(id: String?): TrackEntity? {
     val flow = remember(id, songs) { songs.song(id) }
     val song by flow.collectAsStateWithLifecycle(songs.lastSeen(id))
     return song
+}
+
+// What a slot that holds a find's add button shows, by the find's face:
+// nothing while it is not yet known whether the song is in the library, the
+// add button (with its check) until the check's moment is over, then what a
+// library song shows there.
+enum class FindSlot { Empty, Add, Library }
+
+fun findSlot(face: FindFace?): FindSlot = when (face) {
+    null -> FindSlot.Empty
+    FindFace.Find, FindFace.Check -> FindSlot.Add
+    FindFace.Library -> FindSlot.Library
+}
+
+// The full player's slot for a find, as drawn: `add` (the add button with
+// its ring and check) until the check's moment is over, then `heart` for
+// the library song it became, faded and scaled in place in `size`; nothing
+// while it is not known whether the song is in the library. The heart gets
+// the library song's id, never the find's.
+@Composable
+fun FindSlotFace(
+    findId: String,
+    calm: Boolean,
+    size: Dp,
+    add: @Composable () -> Unit,
+    heart: @Composable (libraryId: String) -> Unit,
+) {
+    val swap = rememberFindSwap(findId, offersAdd = true, calm = calm, holdMs = CHECK_MOMENT_MS)
+    val libraryId = LocalAdoptions.current?.get(findId)
+    AnimatedContent(
+        findSlot(swap.face),
+        modifier = Modifier.size(size),
+        transitionSpec = {
+            if (swap.fadeMs == 0) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                (fadeIn(tween(swap.fadeMs)) + scaleIn(tween(swap.fadeMs), initialScale = 0.85f)) togetherWith
+                    (fadeOut(tween(swap.fadeMs)) + scaleOut(tween(swap.fadeMs), targetScale = 0.85f))
+            }
+        },
+        contentAlignment = Alignment.Center,
+        label = "find slot",
+    ) { slot ->
+        when (slot) {
+            FindSlot.Add -> add()
+            FindSlot.Library -> if (libraryId != null) heart(libraryId) else Spacer(Modifier.size(size))
+            FindSlot.Empty -> Spacer(Modifier.size(size))
+        }
+    }
 }

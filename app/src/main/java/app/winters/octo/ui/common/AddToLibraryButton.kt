@@ -78,8 +78,10 @@ const val AddToLibraryText = "Add to your library"
 // What TalkBack says the add button is doing.
 fun downloadStateText(phase: DownloadPhase): String = when (phase) {
     DownloadPhase.None -> "Not in your library"
-    DownloadPhase.Queued -> "Queued"
+    DownloadPhase.Waiting -> "Waiting its turn"
+    DownloadPhase.Searching -> "Searching for a source"
     is DownloadPhase.Downloading -> phase.progress?.let { "Downloading, ${(it * 100).roundToInt()} percent" } ?: "Downloading"
+    DownloadPhase.Checking -> "Checking it's the right song"
     DownloadPhase.Adding -> "Adding to your library"
     DownloadPhase.Done -> "In your library"
     is DownloadPhase.Failed -> "Could not download"

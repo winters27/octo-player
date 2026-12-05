@@ -185,6 +185,12 @@ class PlayerViewModel @Inject constructor(
         playback.now.value.trackId?.let(likes::toggle)
     }
 
+    // Whether a library song is in Liked songs, and liking it: for the heart
+    // a find's slot turns into once the find is in the library.
+    fun likedFlow(trackId: String): Flow<Boolean> = likes.likedFlow(trackId)
+
+    fun toggleLike(trackId: String) = likes.toggle(trackId)
+
     // The song on now when it was found online, for the download button
     // that stands where the heart would be.
     val find: StateFlow<TrackEntity?> = playback.now

@@ -1,28 +1,15 @@
 package app.winters.octo.ui.common
 
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.winters.octo.catalog.isFind
-import app.winters.octo.design.Glaze
-import app.winters.octo.design.OctoIcons
 import app.winters.octo.discovery.AdoptedSongs
 import app.winters.octo.discovery.DownloadPhase
 import app.winters.octo.discovery.Downloads
@@ -37,7 +24,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import kotlin.math.sqrt
 
 // What TalkBack adds for artwork of something not in the library.
 const val NotInLibraryText = "Not in your library"
@@ -128,19 +114,18 @@ fun isOutsideLibrary(trackId: String?, adopted: Set<String>): Boolean =
 fun isOutsideLibrary(trackId: String?): Boolean = isOutsideLibrary(trackId, LocalAdoptedFinds.current)
 
 // How a song row says a song is not in the library: the add button at its
-// end, the small plus on its artwork, or nothing. A row says it once, so a
-// row with the button has no mark.
-enum class AddSign { Button, Mark, None }
+// end, only in words to TalkBack on its artwork, or not at all.
+enum class AddSign { Button, Spoken, None }
 
 // In a list that offers the button, a find keeps it after it is added, so
 // the check has its moment before the row turns into the library song.
-// Elsewhere a find gets the mark until it is in the library. A song the
-// server owns already (`owned`) has neither.
+// Elsewhere a find is said to be outside the library until it is in it. A
+// song the server owns already (`owned`) has neither.
 fun rowAddSign(trackId: String, adopted: Set<String>, offersAdd: Boolean, owned: Set<String> = emptySet()): AddSign = when {
     !isFind(trackId) || trackId in owned -> AddSign.None
     offersAdd -> AddSign.Button
     trackId in adopted -> AddSign.None
-    else -> AddSign.Mark
+    else -> AddSign.Spoken
 }
 
 // Whether a row keeps an empty space where the add button would be, so its
@@ -167,7 +152,7 @@ fun artworkDescription(description: String?, outside: Boolean): String? = when {
 }
 
 // The quiet line on an album page from the server, beside its add button,
-// where the big cover carries no mark. Only for an album partly in the
+// where the big cover says nothing. Only for an album partly in the
 // library: the button already says the rest is not.
 fun albumLibraryNote(songs: Int, outside: Int): String? = when {
     outside <= 0 || outside >= songs -> null
@@ -177,47 +162,3 @@ fun albumLibraryNote(songs: Int, outside: Int): String? = when {
 // The words for adding the songs of an album the library lacks, as the
 // desktop says them.
 fun addMissingLabel(count: Int): String = if (count == 1) "Add the missing song" else "Add the $count missing songs"
-
-// How big the mark is for artwork of a given side: an eighth of it, never
-// so small the plus blurs, nor big enough to crowd a large cover.
-private const val MarkShare = 0.125f
-private val MarkMin = 12.dp
-private val MarkMax = 20.dp
-
-fun notInLibraryMarkSize(art: Dp): Dp = (art * MarkShare).coerceIn(MarkMin, MarkMax)
-
-// How far the mark sits in from the bottom and right edges. On a square
-// cover, just clear of the rounded corner. On a round picture, along the
-// diagonal, far enough in that the whole disc stays inside the circle.
-fun notInLibraryMarkInset(art: Dp, mark: Dp, round: Boolean): Dp {
-    val margin = (art * 0.04f).coerceAtLeast(3.dp)
-    if (!round) return margin
-    val radius = art / 2
-    val centre = radius - (radius - margin - mark / 2) / sqrt(2f)
-    return centre - mark / 2
-}
-
-// Dark enough under the plus to read on a white cover; the glass edge is
-// what shows it on a dark one.
-private val MarkFilm = Color.Black.copy(alpha = 0.42f)
-
-// A small glass disc in the bottom right of the artwork, holding a thin
-// plus: the same plus as the add button, quieter. It is only a sign; the
-// card opens where the button is.
-@Composable
-internal fun BoxScope.NotInLibraryMark(art: Dp, round: Boolean) {
-    val mark = notInLibraryMarkSize(art)
-    val inset = notInLibraryMarkInset(art, mark, round)
-    Glaze(
-        Modifier.align(Alignment.BottomEnd).padding(end = inset, bottom = inset).size(mark),
-        shape = CircleShape,
-        film = MarkFilm,
-    ) {
-        Icon(
-            painterResource(OctoIcons.NotInLibrary),
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.9f),
-            modifier = Modifier.size(mark * 0.68f),
-        )
-    }
-}

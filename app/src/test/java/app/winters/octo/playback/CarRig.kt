@@ -79,7 +79,6 @@ internal class CarRig(
         catalog = db.dao(),
         look = look,
         doneAmong = { emptySet() },
-        adopted = { emptySet() },
         order = { list -> orders[list] ?: list.default },
         albumWithFinds = { session != null && !libraryOnly },
         libraryOnly = { libraryOnly },

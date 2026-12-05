@@ -35,12 +35,12 @@ import kotlin.math.roundToInt
 // own threads and then written in whole.
 //
 //   /512/<ref>               a cover, its reference written out
-//   /512/x/<flags>/<value>   flags: m the "Not in your library" mark,
-//                            r an artist's picture: the mark placed for a
-//                              round picture, the artist glyph for no cover,
+//   /512/x/<flags>/<value>   flags: r an artist's picture: the artist glyph
+//                              for no cover,
 //                            h a handle in place of the reference,
 //                            g a glyph tile, the value naming its glyph
 //                              and the size it is drawn at
+//                            (an older address's m flag is read as nothing)
 class ArtworkProvider : ContentProvider() {
     // The kinds' glyph tiles are made once, off the binder threads: the
     // provider can run in a process the player never started.
@@ -65,13 +65,13 @@ class ArtworkProvider : ContentProvider() {
         }
         val asked = askedOf(segments) ?: throw FileNotFoundException("No artwork")
         if (asked.handle == null && playlistArtOf(asked.ref) == null) {
-            val file = keptFile(ctx, AskedCover(asked.ref, asked.marked, asked.artist))
+            val file = keptFile(ctx, AskedCover(asked.ref, asked.artist))
             if (isWhole(file)) return open(file)
         }
         return piped {
             // The handle's reference is a disk read, so it is looked up here.
             val ref = asked.handle?.let { refs(ctx).refFor(it) } ?: asked.ref
-            if (ref.isEmpty()) null else coverBytes(ctx, AskedCover(ref, asked.marked, asked.artist))
+            if (ref.isEmpty()) null else coverBytes(ctx, AskedCover(ref, asked.artist))
         }
     }
 
@@ -107,11 +107,7 @@ class ArtworkProvider : ContentProvider() {
         val noCover = asked.ref == NO_COVER
         val loaded = if (noCover) null else loadCover(ctx, asked.ref, ART_SIZE)
         val bitmap = when {
-            loaded != null && asked.marked -> marked(shrink(loaded), asked.artist)
             loaded != null -> shrink(loaded)
-            // The mark for something with no cover sits on its kind's tile,
-            // its glyph drawn smaller to stay clear of the mark.
-            noCover && asked.marked -> marked(glyphTile(ctx, asked.glyph, MARKED_GLYPH_SHARE), asked.artist)
             else -> return glyphFile(ctx, asked.glyph).readBytes()
         }
         val bytes = jpeg(bitmap)
@@ -127,15 +123,6 @@ class ArtworkProvider : ContentProvider() {
         if (longest <= ART_SIZE) return bitmap
         val scale = ART_SIZE.toFloat() / longest
         return bitmap.scale((bitmap.width * scale).toInt(), (bitmap.height * scale).toInt())
-    }
-
-    private fun marked(bitmap: Bitmap, round: Boolean): Bitmap {
-        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, true)
-        val pixels = IntArray(copy.width * copy.height)
-        copy.getPixels(pixels, 0, copy.width, 0, 0, copy.width, copy.height)
-        drawOutsideMark(pixels, copy.width, copy.height, round)
-        copy.setPixels(pixels, 0, copy.width, 0, 0, copy.width, copy.height)
-        return copy
     }
 
     private fun glyphPath(ctx: Context, glyph: CarGlyph): File =
@@ -176,12 +163,11 @@ class ArtworkProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
 
-    // A cover asked for: its reference, whether it carries the mark, whether
-    // it is an artist's, and the cache file it is kept in. A plain cover
-    // keeps the file name it always had.
-    private class AskedCover(val ref: String, val marked: Boolean, val artist: Boolean) {
+    // A cover asked for: its reference, whether it is an artist's, and the
+    // cache file it is kept in.
+    private class AskedCover(val ref: String, val artist: Boolean) {
         val fileName: String
-            get() = if (!marked) carSha1(ref) + ".jpg" else carSha1((if (artist) "mr|" else "m|") + ref) + ".jpg"
+            get() = carSha1(ref) + ".jpg"
 
         // The glyph standing in when there is no picture.
         val glyph: CarGlyph
@@ -194,15 +180,15 @@ class ArtworkProvider : ContentProvider() {
 
     // An address read without touching the disk: a handle is looked up
     // later, off the binder thread.
-    private class Asked(val ref: String, val handle: String?, val marked: Boolean, val artist: Boolean)
+    private class Asked(val ref: String, val handle: String?, val artist: Boolean)
 
     private fun askedOf(segments: List<String>): Asked? {
-        if (segments.size == 2) return Asked(segments[1], null, marked = false, artist = false)
+        if (segments.size == 2) return Asked(segments[1], null, artist = false)
         if (segments.size != 4 || segments[1] != "x") return null
         val flags = segments[2]
         val value = segments[3]
         val handle = if (HANDLE_FLAG in flags) value else null
-        return Asked(if (handle != null) "" else value, handle, marked = MARK_FLAG in flags, artist = ARTIST_FLAG in flags)
+        return Asked(if (handle != null) "" else value, handle, artist = ARTIST_FLAG in flags)
     }
 
     companion object {
@@ -237,9 +223,7 @@ class ArtworkProvider : ContentProvider() {
         }
 
         // A glyph tile: lighter than a car's list (#242529), its glyph white
-        // at 60%. Under the mark, which an artist's picture places in from
-        // the corner for a round picture, the glyph is 30% of the tile, so
-        // the two never touch.
+        // at 60%. MARKED_GLYPH_SHARE only names the older no-cover address.
         private const val TILE_COLOR = 0xFF34363B.toInt()
         private const val GLYPH_COLOR = 0x99FFFFFF.toInt()
         private const val MARKED_GLYPH_SHARE = 0.3f
@@ -272,25 +256,11 @@ class ArtworkProvider : ContentProvider() {
             Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(ART_SIZE.toString()).appendPath(ref).build()
 
         // The address of a cover a car is sent: a short reference written
-        // out, a long one by its handle, and either with the "Not in your
-        // library" mark when `outside`, placed for a round picture when
-        // `round`.
-        fun carUriFor(context: Context, ref: String, outside: Boolean = false, round: Boolean = false): Uri {
-            val long = Uri.encode(ref).length > INLINE_REF_MAX
-            if (!long && !outside) return uriFor(ref)
-            val flags = buildString {
-                if (outside) append(MARK_FLAG)
-                if (outside && round) append(ARTIST_FLAG)
-                if (long) append(HANDLE_FLAG)
-            }
-            val value = if (long) refs(context).handleFor(ref) else ref
-            return marked(flags, value)
+        // out, a long one by its handle.
+        fun carUriFor(context: Context, ref: String): Uri {
+            if (Uri.encode(ref).length <= INLINE_REF_MAX) return uriFor(ref)
+            return marked(HANDLE_FLAG.toString(), refs(context).handleFor(ref))
         }
-
-        // The address of the mark alone on its kind's tile, for something
-        // outside the library with no cover; `round` for an artist.
-        fun carMarkOnlyUri(round: Boolean = false): Uri =
-            marked(if (round) "$MARK_FLAG$ARTIST_FLAG" else MARK_FLAG.toString(), NO_COVER)
 
         // The address of a glyph tile.
         fun carGlyphUri(glyph: CarGlyph): Uri = marked(GLYPH_FLAG.toString(), glyph.address)
@@ -299,8 +269,8 @@ class ArtworkProvider : ContentProvider() {
             Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(ART_SIZE.toString())
                 .appendPath("x").appendPath(flags).appendPath(value).build()
 
-        // Stands for "no cover" in a marked address, with the size its glyph
-        // is drawn at, so a car asks again when that changes.
+        // Stood for "no cover" in an older marked address; such an address now
+        // answers with its kind's tile.
         val NO_COVER = "-" + (MARKED_GLYPH_SHARE * 100).roundToInt()
     }
 }

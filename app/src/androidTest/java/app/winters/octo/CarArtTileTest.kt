@@ -42,13 +42,13 @@ class CarArtTileTest {
     }
 
     @Test
-    fun anArtistWithNoPictureHasTheArtistGlyphAndTheMark() {
-        val tile = picture(ArtworkProvider.carMarkOnlyUri(round = true))
+    fun anArtistWithNoPictureHasTheArtistGlyphAndNoMark() {
+        val tile = picture(ArtworkProvider.carGlyphUri(CarGlyph.Artist))
         assertTrue("corner", isTileColor(tile.getPixel(4, 4)))
         assertTrue("glyph ${glyphLight(tile)}", glyphLight(tile) > 0x34 + 0x50)
-        // The mark's plus, in the bottom right quarter: lighter than the tile.
+        // No plus in the bottom right quarter: nothing there as light as the mark was.
         val side = tile.width
         val corner = (side * 3 / 4 until side).maxOf { y -> (side * 3 / 4 until side).maxOf { x -> brightness(tile.getPixel(x, y)) } }
-        assertTrue("mark $corner", corner > 0x34 + 0x60)
+        assertTrue("no mark $corner", corner <= 0x34 + 0x60)
     }
 }

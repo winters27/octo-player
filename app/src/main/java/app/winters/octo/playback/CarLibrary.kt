@@ -160,10 +160,6 @@ class CarLibrary @Inject constructor(
     // Where a list fetched behind another says it changed.
     private val listChanges: CarListChanges,
 ) {
-    // Finds downloaded into the library, and songs the server owns already:
-    // neither is marked as outside the library.
-    private fun inLibraryFinds(): Set<String> = adoptedFinds(downloads.phases.value) + owned.ids.value
-
     // The cover style the listener chose for playlists, as the phone draws them.
     @Volatile private var coverStyle = PlaylistCoverStyle.Designed
     private val look = CarLook(context) { coverStyle }
@@ -177,7 +173,6 @@ class CarLibrary @Inject constructor(
         catalog = catalog,
         look = look,
         doneAmong = { ids -> offline.doneAmong(ids) },
-        adopted = ::inLibraryFinds,
         order = ::order,
         albumWithFinds = ::albumWithFinds,
         libraryOnly = ::libraryOnly,
@@ -327,10 +322,9 @@ class CarLibrary @Inject constructor(
     // the phone files them under when it is sorted by name. Every list here
     // is album-, artist- or answer-sized.
     private suspend fun listed(node: CarNode, ownAccord: Boolean): CarListing? {
-        val adopted = inLibraryFinds()
         suspend fun songs(tracks: List<TrackEntity>, list: CarNode): List<MediaItem> {
             val done = offline.doneAmong(tracks.map { it.id })
-            return tracks.map { look.song(it, list, isOutsideLibrary(it.id, adopted), it.id in done) }
+            return tracks.map { look.song(it, list, it.id in done) }
         }
         fun of(items: List<MediaItem>, style: CarStyle? = null) = CarListing.of(items, style)
         return when (node) {
@@ -345,9 +339,9 @@ class CarLibrary @Inject constructor(
             CarNode.FavoriteArtists -> of(favoriteArtists().map(look::artist))
             CarNode.MostPlayed -> of(songs(playShelves().mostPlayed, node))
             CarNode.Chart -> of(songs(shelves.current().chart, node))
-            is CarNode.Artist -> of(artistPage(node, adopted))
+            is CarNode.Artist -> of(artistPage(node))
             is CarNode.ChartList -> of(songs(chartSongs(node), node))
-            is CarNode.OnlineArtist -> of(onlineArtistPage(node, adopted))
+            is CarNode.OnlineArtist -> of(onlineArtistPage(node))
             is CarNode.Found -> of(search.kept(node.token)?.let { foundAll(it, node.kind) }.orEmpty())
             is CarNode.Top -> of(songs(search.kept(node.token)?.top?.songs.orEmpty().map { it.track }, node))
             // The server is asked again only when the car opens the row
@@ -378,7 +372,7 @@ class CarLibrary @Inject constructor(
             is CarNode.Playlist -> playlists.playlists.first().firstOrNull { it.id == node.id }?.let(look::playlist)
             is CarNode.PlaylistFolder -> folderRow(node.id)
             is CarNode.LiveList -> liveLists.lists.first().firstOrNull { it.id == node.id }?.let { look.liveList(it, liveSongs.covers(it.id, it.query)) }
-            is CarNode.Song -> trackOf(node.trackId)?.let { look.song(it, node.list, isOutsideLibrary(it.id, inLibraryFinds()), offline.isDone(it.id)) }
+            is CarNode.Song -> trackOf(node.trackId)?.let { look.song(it, node.list, offline.isDone(it.id)) }
             is CarNode.OctoList -> look.folder(node, node.name)
             is CarNode.Station -> look.radio(node)
             is CarNode.ChartList -> look.folder(node, node.name)
@@ -422,7 +416,6 @@ class CarLibrary @Inject constructor(
     // playlists, and the server's artists last when the library has none.
     // Each kind with more than shown ends with "See all".
     suspend fun searchItems(answer: CarSearchAnswer): List<MediaItem> {
-        val adopted = inLibraryFinds()
         val rows = carSearchRows(answer)
         val done = offline.doneAmong(rows.flatMap { row -> row.entries.mapNotNull { (it as? SearchEntry.Song)?.track?.id } })
         return rows.flatMap { row ->
@@ -430,7 +423,7 @@ class CarLibrary @Inject constructor(
                 when (entry) {
                     is SearchEntry.LibraryArtist -> look.artist(entry.artist)
                     is SearchEntry.OutsideArtist -> look.onlineArtist(entry.artist)
-                    is SearchEntry.Song -> look.song(entry.track, entry.list, isOutsideLibrary(entry.track.id, adopted), entry.track.id in done)
+                    is SearchEntry.Song -> look.song(entry.track, entry.list, entry.track.id in done)
                     is SearchEntry.LibraryAlbum -> look.album(entry.album)
                     is SearchEntry.OutsideAlbum -> look.onlineAlbum(entry.album)
                     is SearchEntry.Playlist -> look.playlist(entry.playlist)
@@ -445,12 +438,11 @@ class CarLibrary @Inject constructor(
 
     // A kind of a search whole, for its "See all".
     private suspend fun foundAll(answer: CarSearchAnswer, kind: FoundKind): List<MediaItem> {
-        val adopted = inLibraryFinds()
         val done = if (kind == FoundKind.Songs) offline.doneAmong(foundSongs(answer).map { it.id }) else emptySet()
         val list = CarNode.Found(answer.token, FoundKind.Songs)
         return when (kind) {
             FoundKind.Artists -> answer.library.artists.map(look::artist) + answer.outside?.artists.orEmpty().map(look::onlineArtist)
-            FoundKind.Songs -> foundSongs(answer).map { look.song(it, list, isOutsideLibrary(it.id, adopted), it.id in done) }
+            FoundKind.Songs -> foundSongs(answer).map { look.song(it, list, it.id in done) }
             FoundKind.Albums -> answer.library.albums.map(look::album) +
                 answer.outside?.let { it.partAlbums + it.albums }.orEmpty().map(look::onlineAlbum)
             FoundKind.Playlists -> answer.library.playlists.map(look::playlist)
@@ -460,11 +452,10 @@ class CarLibrary @Inject constructor(
     // What the server found outside the library, after a search tried again.
     private fun outsideRows(answer: CarSearchAnswer): List<MediaItem> {
         if (answer.outsideFailed) return listOf(look.retry(answer.token))
-        val adopted = inLibraryFinds()
         val found = answer.outside ?: return emptyList()
         val list = CarNode.Found(answer.token, FoundKind.Songs)
         return found.artists.map { look.grouped(look.onlineArtist(it), "Artists") } +
-            found.songs.map { look.grouped(look.song(it, list, isOutsideLibrary(it.id, adopted), false), "Songs") } +
+            found.songs.map { look.grouped(look.song(it, list, false), "Songs") } +
             (found.partAlbums + found.albums).map { look.grouped(look.onlineAlbum(it), "Albums") }
     }
 
@@ -539,21 +530,21 @@ class CarLibrary @Inject constructor(
         OnlineArtistView(page.artist.name, top, page.albums)
     }
 
-    private suspend fun onlineArtistPage(node: CarNode.OnlineArtist, adopted: Set<String>): List<MediaItem> {
+    private suspend fun onlineArtistPage(node: CarNode.OnlineArtist): List<MediaItem> {
         val view = onlineArtistView(node)
         val only = libraryOnly()
         val top = view.top.filter { !only || !isOutsideLibrary(it.id, owned.ids.value) }.take(ARTIST_TOP_SHOWN)
         val done = offline.doneAmong(top.map { it.id })
-        return top.map { look.grouped(look.song(it, node, isOutsideLibrary(it.id, adopted), it.id in done), "Top songs") } +
+        return top.map { look.grouped(look.song(it, node, it.id in done), "Top songs") } +
             view.albums.map { look.grouped(look.onlineAlbum(it), "Albums") }
     }
 
     // An artist's page: their top songs from the server when it ranks them,
     // then their albums in the order the phone's artist page uses.
-    private suspend fun artistPage(node: CarNode.Artist, adopted: Set<String>): List<MediaItem> {
+    private suspend fun artistPage(node: CarNode.Artist): List<MediaItem> {
         val shown = artistTop(node, fetchBehind = true).orEmpty().take(ARTIST_TOP_SHOWN)
         val done = offline.doneAmong(shown.map { it.id })
-        val top = shown.map { look.grouped(look.song(it, node, isOutsideLibrary(it.id, adopted), it.id in done), "Top songs") }
+        val top = shown.map { look.grouped(look.song(it, node, it.id in done), "Top songs") }
         val albums = sorted.albums(SortList.ArtistAlbums, artistId = node.id).first().items.map { look.grouped(look.album(it), "Albums") }
         return top + albums
     }
@@ -618,10 +609,9 @@ class CarLibrary @Inject constructor(
     // car hears when they are back.
     private suspend fun homeShelves(wanted: Set<HomeSection>): Map<HomeSection, List<MediaItem>> {
         val server = shelves.current()
-        val adopted = inLibraryFinds()
         val played = if (wanted.any { it in PLAYED }) playedShelves() else null
         val done = offline.doneAmong(played?.mostPlayed.orEmpty().map { it.id } + server.chart.take(CHARTS_ROW).map { it.id })
-        fun song(track: TrackEntity, list: CarNode) = look.song(track, list, isOutsideLibrary(track.id, adopted), track.id in done)
+        fun song(track: TrackEntity, list: CarNode) = look.song(track, list, track.id in done)
         val rediscovered = played?.rediscovery
         val out = LinkedHashMap<HomeSection, List<MediaItem>>()
         for (section in wanted) {

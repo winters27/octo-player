@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,9 +41,7 @@ private val RimMinSize = 96.dp
 // server has none, or no connection), keeps the tile: a failed picture
 // draws nothing and is not asked for again until it is shown again.
 // `outside` is for a song, album or artist not in the library: it says so to
-// TalkBack, and a song or album gets a small plus in the corner (`mark`); an
-// artist gets none, since an artist is never added, only their music. Large
-// covers at the top of a page leave it off and say it in words instead.
+// TalkBack. Nothing is drawn for it; an album card adds its own button.
 //
 // A smaller copy of the cover already in memory shows at once while the
 // sharp one loads. With `keptFirst` (the player's card), a smaller copy
@@ -59,7 +56,6 @@ fun Artwork(
     outside: Boolean = false,
     keptFirst: Boolean = false,
     rim: Boolean = true,
-    mark: Boolean = outside,
 ) {
     // A live station draws its own layered cover.
     stationArtOf(ref)?.let {
@@ -99,7 +95,6 @@ fun Artwork(
         // The rim sits on top of the picture, so it is drawn last. Small
         // covers go without: on a thumbnail it reads as a frame cutting in.
         if (rim && size >= RimMinSize) Box(Modifier.matchParentSize().artworkRim(shape))
-        if (mark) NotInLibraryMark(size, round = shape == CircleShape)
     }
 }
 

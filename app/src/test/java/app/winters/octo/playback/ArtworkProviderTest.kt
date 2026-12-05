@@ -5,11 +5,10 @@ import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import app.winters.octo.covers.PlaylistCoverStyle
-import app.winters.octo.ui.common.isOutsideLibrary
+import app.winters.octo.discovery.OnlineArtist
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -79,7 +78,8 @@ class ArtworkProviderTest {
             loads++
             if (fails) null else Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
         }
-        val uri = ArtworkProvider.carUriFor(context, "online:cover-1", outside = true)
+        val uri = ArtworkProvider.carUriFor(context, "online:cover-1")
+        assertEquals(ArtworkProvider.uriFor("online:cover-1"), uri)
         assertArrayEquals(glyphBytes(CarGlyph.Album), read(provider.openFile(uri, "r")))
         assertTrue(kept().isEmpty())
         fails = false
@@ -89,12 +89,9 @@ class ArtworkProviderTest {
     }
 
     @Test
-    fun anArtistWithNoPictureGetsTheArtistTileAndTheMark() {
-        ArtworkProvider.loadCover = { _, _, _ -> error("nothing is loaded for no cover") }
-        val uri = ArtworkProvider.carMarkOnlyUri(round = true)
-        assertEquals(listOf("512", "x", "mr", ArtworkProvider.NO_COVER), uri.pathSegments)
-        assertTrue(read(provider.openFile(uri, "r")).isNotEmpty())
-        assertEquals(listOf(CarGlyph.Artist.drawable), drawn)
+    fun anArtistWithNoPictureGetsTheArtistTile() {
+        val item = CarLook(context).onlineArtist(OnlineArtist("ar-1", "Artist", 0, null))
+        assertEquals(ArtworkProvider.carGlyphUri(CarGlyph.Artist), item.mediaMetadata.artworkUri)
     }
 
     @Test
@@ -166,9 +163,11 @@ class ArtworkProviderTest {
     }
 
     @Test
-    fun theMarkOnSomethingWithNoCoverSitsOnThePlainTile() {
-        ArtworkProvider.loadCover = { _, _, _ -> error("nothing is loaded for no cover") }
-        assertTrue(read(provider.openFile(ArtworkProvider.carMarkOnlyUri(), "r")).isNotEmpty())
+    fun anOlderMarkedAddressAnswersWithThePlainCover() {
+        ArtworkProvider.loadCover = { _, _, _ -> Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888) }
+        val plain = ArtworkProvider.uriFor("online:cover-3")
+        val old = plain.buildUpon().path("/512/x/m/online:cover-3").build()
+        assertArrayEquals(read(provider.openFile(plain, "r")), read(provider.openFile(old, "r")))
     }
 
     @Test
@@ -178,16 +177,6 @@ class ArtworkProviderTest {
         val uri = ArtworkProvider.carUriFor(context, ref)
         assertEquals(listOf("512", "x", "h"), uri.pathSegments.take(3))
         assertEquals(ref, ArtworkProvider.refs(context).refFor(uri.pathSegments[3]))
-    }
-
-    @Test
-    fun aFindDownloadedIntoTheLibraryHasNoMark() {
-        val look = CarLook(context)
-        val find = track("find:9")
-        val adopted = look.song(find, CarNode.Liked, isOutsideLibrary(find.id, setOf(find.id)), downloaded = true)
-        assertFalse(adopted.mediaMetadata.artworkUri.toString().contains("/x/m"))
-        val outside = look.song(find, CarNode.Liked, isOutsideLibrary(find.id, emptySet()), downloaded = false)
-        assertTrue(outside.mediaMetadata.artworkUri.toString().contains("/x/m"))
     }
 
     // No ask waits on a fetch: the binder thread gets its answer while the

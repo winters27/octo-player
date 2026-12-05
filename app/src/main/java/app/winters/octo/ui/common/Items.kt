@@ -12,6 +12,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -124,12 +125,14 @@ fun AlbumCard(album: AlbumEntity, onClick: () -> Unit, modifier: Modifier = Modi
     AlbumCard(album.artwork, album.title, album.artist, onClick, { menus.open(CollectionTarget.Album(album.id)) }, modifier, width, outside = false, note = null)
 }
 
-// An album on the server, not in the library, drawn the same way with the
-// not-in-library mark on its cover, and, when the library holds some of
-// its songs, how many.
+// An album on the server, not in the library, drawn the same way with an
+// add button on its cover (AlbumAddButton), and, when the library holds
+// some of its songs, how many.
 @Composable
 fun AlbumCard(album: OnlineAlbum, onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp? = 150.dp) =
-    AlbumCard(album.artwork, album.title, album.artist, onClick, null, modifier, width, outside = true, note = albumShareLine(album.ownedCount, album.songCount))
+    AlbumCard(album.artwork, album.title, album.artist, onClick, null, modifier, width, outside = true, note = albumShareLine(album.ownedCount, album.songCount)) {
+        AlbumAddButton(album)
+    }
 
 @Composable
 private fun AlbumCard(
@@ -142,12 +145,16 @@ private fun AlbumCard(
     width: Dp?,
     outside: Boolean,
     note: String?,
+    add: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     Column(
         (if (width != null) modifier.width(width) else modifier.fillMaxWidth())
             .pressOrHold(LocalHapticFeedback.current, LocalPressSpot.current, onClick, onLongClick),
     ) {
-        ArtworkFill(artwork, outside = outside)
+        Box {
+            ArtworkFill(artwork, outside = outside)
+            add?.invoke(this)
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             title,
@@ -177,8 +184,8 @@ private fun AlbumCard(
 
 // A song as a picture with its title and artist under it, for rows of
 // songs. A tap plays; a long press opens the song's menu. A song found
-// online carries the not-in-library mark on its picture, and nothing more
-// by its artist.
+// online says so to TalkBack on its picture, and nothing more by its
+// artist.
 @Composable
 fun SongCard(track: TrackEntity, onClick: () -> Unit) {
     val menu = LocalSongMenu.current
@@ -438,7 +445,7 @@ private fun SongFace(
     ) {
         val artwork: @Composable () -> Unit = {
             Box(contentAlignment = Alignment.Center) {
-                Artwork(track.artwork, SongRowCover, shape = RoundedCornerShape(SongRowCoverCorner), outside = sign == AddSign.Mark)
+                Artwork(track.artwork, SongRowCover, shape = RoundedCornerShape(SongRowCoverCorner), outside = sign == AddSign.Spoken)
                 when {
                     picked -> LeadMark { PickedMark() }
                     isNow -> LeadMark { NowPlayingBars(playing, Modifier.size(16.dp)) }
@@ -573,7 +580,7 @@ private fun ArtistRow(artwork: String?, name: String, albumCount: Int?, onClick:
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Artwork(artwork, 48.dp, shape = CircleShape, outside = outside, mark = false)
+        Artwork(artwork, 48.dp, shape = CircleShape, outside = outside)
         Column(Modifier.weight(1f)) {
             Text(name, style = OctoType.bodySmall, color = OctoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (albumCount != null) Text(albums(albumCount), style = OctoType.caption, color = OctoColors.TextMuted)
@@ -602,7 +609,7 @@ private fun ArtistCircle(artwork: String?, name: String, onClick: () -> Unit, on
         Modifier.width(96.dp).pressOrHold(LocalHapticFeedback.current, LocalPressSpot.current, onClick, onLongClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Artwork(artwork, 96.dp, shape = CircleShape, outside = outside, mark = false)
+        Artwork(artwork, 96.dp, shape = CircleShape, outside = outside)
         Spacer(Modifier.height(8.dp))
         Text(
             name,

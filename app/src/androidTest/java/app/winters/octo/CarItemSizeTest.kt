@@ -82,10 +82,10 @@ class CarItemSizeTest {
         val station = Station("or" + long(120), long(400), ref, songCount = 99)
         val listNode = CarNode.OctoList("og" + long(120), long(400))
         return listOf(
-            look.grouped(look.song(track, listNode, outside = true, downloaded = true), long(400)),
+            look.grouped(look.song(track, listNode, downloaded = true), long(400)),
             look.grouped(look.album(album), long(400)),
             look.grouped(look.station(station), long(400)),
-            look.shownAs(look.grouped(look.song(track, CarNode.Part(12, CarNode.Heading(long(80), CarNode.Songs)), outside = false, downloaded = false), long(400)), app.winters.octo.playback.CarStyle.Grid),
+            look.shownAs(look.grouped(look.song(track, CarNode.Part(12, CarNode.Heading(long(80), CarNode.Songs)), downloaded = false), long(400)), app.winters.octo.playback.CarStyle.Grid),
         )
     }
 
@@ -116,7 +116,7 @@ class CarItemSizeTest {
         val station = Station("or" + long(120), long(400), ref, songCount = 99)
         fun itemsFor(section: HomeSection): List<MediaItem> = List(20) {
             when (section) {
-                HomeSection.MostPlayed, HomeSection.Charts -> look.song(track, CarNode.MostPlayed, outside = true, downloaded = true)
+                HomeSection.MostPlayed, HomeSection.Charts -> look.song(track, CarNode.MostPlayed, downloaded = true)
                 HomeSection.MadeForYou, HomeSection.Stations, HomeSection.YearMixes, HomeSection.GenreMixes,
                 HomeSection.ArtistMixes, HomeSection.CountryMixes, HomeSection.InternetRadio,
                 -> look.homeStation(station)

@@ -70,7 +70,7 @@ class CarRowWordsTest {
             artist = "Some Artist", artistId = "", album = "Album Title", albumId = "", trackNo = 1, discNo = 1, year = 2020,
             durationMs = 1_000, addedAt = 0, mimeType = null, sizeBytes = null, artwork = null, uri = null,
         )
-        assertEquals("Song Title" to "Some Artist", shown(look.song(track, CarNode.Liked, outside = false, downloaded = false)))
+        assertEquals("Song Title" to "Some Artist", shown(look.song(track, CarNode.Liked, downloaded = false)))
         val album = AlbumEntity(
             id = "device:a1", sourceId = "device", nativeId = "a1", title = "Album Title", searchKey = "", sortKey = "",
             artist = "Some Artist", artistId = "", year = 2020, songCount = 1, durationMs = 1, addedAt = 0, artwork = null,
