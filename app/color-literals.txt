@@ -35,12 +35,14 @@ app/src/main/java/app/winters/octo/player/TitleButtons.kt | Color.White | over-a
 app/src/main/java/app/winters/octo/player/immersive/BackgroundPrefs.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/ui/admin/OctoAdminScreen.kt | Color(0xFF8FBFA0) | signal
 app/src/main/java/app/winters/octo/ui/admin/OctoAdminScreen.kt | Color(0xFFE3B35B) | signal
+app/src/main/java/app/winters/octo/ui/common/AlbumAddButton.kt | Color.Black | over-art
+app/src/main/java/app/winters/octo/ui/common/AlbumAddButton.kt | Color.White | over-art
+app/src/main/java/app/winters/octo/ui/common/AlbumAddButton.kt | Color.White | over-art
+app/src/main/java/app/winters/octo/ui/common/AlbumAddButton.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/ui/common/FadingMarquee.kt | Color.Black | mask
 app/src/main/java/app/winters/octo/ui/common/FadingMarquee.kt | Color.Black | mask
 app/src/main/java/app/winters/octo/ui/common/Items.kt | Color.Black | over-art
 app/src/main/java/app/winters/octo/ui/common/ListEdits.kt | Color.Black | mask
-app/src/main/java/app/winters/octo/ui/common/NotInLibrary.kt | Color.Black | over-art
-app/src/main/java/app/winters/octo/ui/common/NotInLibrary.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/ui/common/PageHeader.kt | Color.Black | mask
 app/src/main/java/app/winters/octo/ui/common/PageHeader.kt | Color.Black | mask
 app/src/main/java/app/winters/octo/ui/common/ScrollFades.kt | Color.Black | mask

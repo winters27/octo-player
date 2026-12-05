@@ -1,5 +1,7 @@
 package app.winters.octo.diagnostics
 
+import app.winters.octo.connection.letGo
+import app.winters.octo.connection.phoneTls
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,18 +57,31 @@ object GitHubIssues {
         return IssueLookup.None
     }
 
-    // The search through a plain client (never the app's, whose headers belong
-    // to the person's server), cut off at three seconds.
-    suspend fun lookup(signature: String, repo: String, http: OkHttpClient = OkHttpClient()): IssueLookup = withContext(Dispatchers.IO) {
-        runCatching {
-            val url = "https://api.github.com/search/issues".toHttpUrl().newBuilder()
-                .addQueryParameter("q", "$signature repo:$repo is:issue")
+    // The search through a plain client with the phone's trust (never the app's,
+    // whose headers belong to the person's server), cut off at three seconds.
+    suspend fun lookup(signature: String, repo: String, http: OkHttpClient? = null): IssueLookup = withContext(Dispatchers.IO) {
+        val own = if (http == null) {
+            OkHttpClient.Builder()
+                .phoneTls()
+                .callTimeout(LIMIT_SECONDS, TimeUnit.SECONDS)
+                .followRedirects(false)
                 .build()
-            val request = Request.Builder().url(url).header("Accept", "application/vnd.github+json").header("User-Agent", "Octo").build()
-            val client = http.newBuilder().callTimeout(LIMIT_SECONDS, TimeUnit.SECONDS).followRedirects(false).build()
-            client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) decide(parse(response.body.string(), repo)) else IssueLookup.None
-            }
-        }.getOrDefault(IssueLookup.None)
+        } else {
+            null
+        }
+        try {
+            runCatching {
+                val url = "https://api.github.com/search/issues".toHttpUrl().newBuilder()
+                    .addQueryParameter("q", "$signature repo:$repo is:issue")
+                    .build()
+                val request = Request.Builder().url(url).header("Accept", "application/vnd.github+json").header("User-Agent", "Octo").build()
+                val client = own ?: http!!.newBuilder().callTimeout(LIMIT_SECONDS, TimeUnit.SECONDS).followRedirects(false).build()
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) decide(parse(response.body.string(), repo)) else IssueLookup.None
+                }
+            }.getOrDefault(IssueLookup.None)
+        } finally {
+            own?.letGo()
+        }
     }
 }

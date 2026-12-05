@@ -83,7 +83,7 @@ internal fun AboutRows(app: AppState, settings: AppSettings) {
             )
         }
     }
-    SettingsCard("Problems", OctoIcons.Info) {
+    SettingsCard("Problems", OctoIcons.Error) {
         val octo = app.accounts.servers.any {
             !CrashRules.kept(app.accounts.crashFacts(it.id), switchOn = true)
         }

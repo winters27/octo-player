@@ -38,12 +38,13 @@ class CheckClientsTest {
 
     // Every place that makes a check client lets it go. Red when a
     // call site (ConnectionCheck.look, SessionRepository.switchTo or check,
-    // SignInViewModel.receive or join) stops letting its client go.
+    // SignInViewModel.receive or join, AndroidCrashClients.open) stops
+    // letting its client go.
     @Test
     fun everyCheckClientIsLetGoWhereItIsMade() {
         val sites = File("src/main/java").walkTopDown().filter { it.extension == "kt" }.map { it to it.readText() }
             .filter { (_, text) -> "clients.forJoin(" in text || "clients.forServer(" in text }.toList()
-        assertEquals(3, sites.size)
+        assertEquals(4, sites.size)
         for ((file, text) in sites) {
             val made = Regex("""clients\.for(Join|Server)\(""").findAll(text).count()
             val letGo = Regex("""\.letGo\(\)""").findAll(text).count()

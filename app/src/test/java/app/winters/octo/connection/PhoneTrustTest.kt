@@ -31,6 +31,7 @@ class PhoneTrustTest {
         "connection/ConnectionSecurity.kt" to "DistrustingTrustManager(",
         "connection/PhoneTrust.kt" to "DistrustingTrustManager(",
         // Clients of their own, with the phone's trust.
+        "diagnostics/GitHubIssues.kt" to ".phoneTls()",
         "update/AppUpdates.kt" to ".phoneTls()",
         "di/LiveRadioModule.kt" to ".phoneTls()",
         // Plays kept files only.

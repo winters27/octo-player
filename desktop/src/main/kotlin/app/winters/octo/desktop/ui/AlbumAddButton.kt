@@ -136,8 +136,8 @@ fun AlbumAddButton(app: AppState, album: Album) {
             ) {
                 androidx.compose.runtime.key(album.id) {
                     when (phase) {
-                        FetchPhase.None -> Glyph(OctoIcons.AddToLibrary, size = AlbumAddGlyph, tint = Color.White)
-                        is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = AlbumAddRing, tint = Color.White)
+                        FetchPhase.None -> Glyph(OctoIcons.AddToLibrary, size = AlbumAddGlyph, tint = Color.White, exact = true)
+                        is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = AlbumAddRing, tint = Color.White, exact = true)
                         else -> FetchRing(phase, AlbumAddRing, Color.White)
                     }
                 }

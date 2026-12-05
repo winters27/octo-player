@@ -119,15 +119,15 @@ fun FetchRing(phase: FetchPhase, size: Dp, ink: Color) {
         }
         Crossfade(ringGlyph(phase), animationSpec = if (still) snap() else tween(GLYPH_FADE_MS), label = "fetch glyph") { glyph ->
             when (glyph) {
-                RingGlyph.Plus -> Glyph(OctoIcons.AddToLibrary, size = size * 0.5f, tint = ink.copy(alpha = 0.6f))
-                RingGlyph.Search -> Glyph(OctoIcons.Search, size = size * 0.5f, tint = ink)
-                RingGlyph.Arrow -> Glyph(OctoIcons.Descending, size = size * 0.5f, tint = ink)
-                RingGlyph.Wave -> Glyph(OctoIcons.Lossless, size = size * 0.5f, tint = ink)
-                RingGlyph.Library -> Glyph(OctoIcons.Library, size = size * 0.5f, tint = ink)
+                RingGlyph.Plus -> Glyph(OctoIcons.AddToLibrary, size = size * 0.5f, tint = ink.copy(alpha = 0.6f), exact = true)
+                RingGlyph.Search -> Glyph(OctoIcons.Search, size = size * 0.5f, tint = ink, exact = true)
+                RingGlyph.Arrow -> Glyph(OctoIcons.Descending, size = size * 0.5f, tint = ink, exact = true)
+                RingGlyph.Wave -> Glyph(OctoIcons.Lossless, size = size * 0.5f, tint = ink, exact = true)
+                RingGlyph.Library -> Glyph(OctoIcons.Library, size = size * 0.5f, tint = ink, exact = true)
                 RingGlyph.Check -> Box(Modifier.alpha(checkIn.value).scale(0.8f + 0.2f * checkIn.value)) {
-                    Glyph(OctoIcons.Check, size = size, tint = OctoColors.Accent)
+                    Glyph(OctoIcons.Check, size = size, tint = OctoColors.Accent, exact = true)
                 }
-                RingGlyph.Alert -> Glyph(OctoIcons.Info, size = size, tint = OctoColors.Error)
+                RingGlyph.Alert -> Glyph(OctoIcons.Info, size = size, tint = OctoColors.Error, exact = true)
             }
         }
     }
