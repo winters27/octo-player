@@ -320,7 +320,7 @@ struct LiveSongButtonView: View {
         case .add(let adding):
             let phase = found.map { downloads.phase($0.song.id) } ?? .none
             if adding && phase != .none {
-                DownloadRing(phase: phase, calm: calm).frame(width: 24, height: 24)
+                DownloadRing(phase: phase, calm: calm, ink: ink).frame(width: 24, height: 24)
             } else if adding {
                 Image(systemName: "checkmark").font(.system(size: 20, weight: .semibold)).foregroundStyle(ink)
             } else {

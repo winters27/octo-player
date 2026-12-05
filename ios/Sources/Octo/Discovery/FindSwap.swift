@@ -10,6 +10,8 @@ struct FindSwap<Item, Content: View>: View {
     /// The find's id on the server, which the downloads know it by.
     let serverId: String
     let offersAdd: Bool
+    /// How long the check holds before the turn.
+    var holdMs = checkHoldMs
     /// The library song a find became, by its library id, as last read; nil until read.
     let libraryItem: @MainActor (Downloads, String) -> Item?
     let key: (Item) -> String
@@ -40,7 +42,7 @@ struct FindSwap<Item, Content: View>: View {
         }
         .task(id: next == .check) {
             guard next == .check else { return }
-            try? await Task.sleep(for: .milliseconds(checkHoldMs))
+            try? await Task.sleep(for: .milliseconds(holdMs))
             guard !Task.isCancelled else { return }
             face = afterCheck(face)
         }
@@ -49,8 +51,9 @@ struct FindSwap<Item, Content: View>: View {
 
 extension FindSwap where Item == Song {
     /// A find as the server lists it.
-    init(find: Song, offersAdd: Bool, @ViewBuilder content: @escaping (Song) -> Content) {
-        self.init(find: find, serverId: find.id, offersAdd: offersAdd, libraryItem: { $0.librarySong($1) }, key: \.id, content: content)
+    init(find: Song, offersAdd: Bool, holdMs: Int = checkHoldMs, @ViewBuilder content: @escaping (Song) -> Content) {
+        self.init(find: find, serverId: findServerId(find.id), offersAdd: offersAdd, holdMs: holdMs,
+                  libraryItem: { $0.librarySong($1) }, key: \.id, content: content)
     }
 }
 
@@ -82,4 +85,9 @@ struct OwnershipMark: View {
         }
         .frame(width: 32)
     }
+}
+
+/// The server's id for a song: a queued find's id less its `find:` mark, else the id as it is.
+func findServerId(_ id: String) -> String {
+    isFind(id) ? String(id.dropFirst(findPrefix.count)) : id
 }

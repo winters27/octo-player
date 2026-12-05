@@ -71,7 +71,7 @@ struct OnlineAlbumView: View {
     /// library already asked for.
     private func downloading(_ songs: [Song]) -> Bool {
         let finds = songs.filter(\.isExternal)
-        return asked || (!finds.isEmpty && finds.allSatisfy { downloads.state($0.id) != .none })
+        return asked || downloads.askingAlbums.contains(id) || (!finds.isEmpty && finds.allSatisfy { downloads.state($0.id) != .none })
     }
 
     private func header(_ album: OnlineAlbum, _ songs: [Song], lengthsMs: [Int64]) -> some View {
@@ -154,7 +154,7 @@ struct OnlineAlbumView: View {
     private func add(_ album: OnlineAlbum, _ songs: [Song]) {
         asked = true
         Task {
-            if !(await downloads.requestAlbum(id, songs: songs, title: album.title)) { asked = false }
+            if !(await downloads.addAlbum(id, title: album.title, songs: { songs })) { asked = false }
         }
     }
 

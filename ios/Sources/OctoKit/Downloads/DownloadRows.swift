@@ -494,14 +494,15 @@ public func pillSpoken(_ rows: [DownloadRow]) -> String {
 /// The pill's words while the server's list has not said which step a song is on.
 public func comingText(_ count: Int) -> String { count == 1 ? "1 downloading" : "\(count) downloading" }
 
-/// The ring for the server's step: turning while it looks, filling as it downloads, full while it
-/// is checked and added.
+/// The ring for the server's step, one for one; a failed or waiting row waits.
 public func ringPhase(_ row: DownloadRow) -> DownloadPhase {
     switch row.phase {
+    case .searching: .searching
     case .downloading: .downloading(row.fraction)
-    case .checking, .adding: .adding
+    case .checking: .checking
+    case .adding: .adding
     case .done: .done
-    default: .queued
+    default: .waiting
     }
 }
 

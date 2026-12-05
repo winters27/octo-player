@@ -82,9 +82,9 @@ private struct AddButton: View {
                         .font(.system(size: iconSize * 0.84, weight: .regular))
                         .foregroundStyle((ink ?? palette.color(.textPrimary)).opacity(quiet))
                 case .failed:
-                    DownloadAlert().frame(width: iconSize, height: iconSize)
+                    DownloadAlert(ink: ink).frame(width: iconSize, height: iconSize)
                 default:
-                    DownloadRing(phase: phase, calm: calm).frame(width: iconSize, height: iconSize)
+                    DownloadRing(phase: phase, calm: calm, ink: ink).frame(width: iconSize, height: iconSize)
                 }
             }
             .frame(width: size, height: size)
@@ -137,12 +137,15 @@ struct NoPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
-/// A song on its way into the library: a thin ring around a small plus, turning while it waits,
-/// filling as it downloads, full and pulsing while the song is added, then a check once it is in
-/// the library. With reduced motion nothing turns, pulses or draws in; only the states change.
+/// A song on its way into the library: a thin ring around a glyph that says what step it is on
+/// (`ringGlyph`), the glyphs fading into each other: a dim plus while it waits, a magnifier while a
+/// source is looked for, an arrow while it downloads, a waveform while it is checked, the library
+/// while it is added, then a check once it is in. With reduced motion nothing turns, pulses, fades
+/// or draws in; only the states change. `ink` is the color of its lines and glyphs.
 struct DownloadRing: View {
     let phase: DownloadPhase
     let calm: Bool
+    var ink: Color?
 
     /// The fill never goes back, even when an answer does.
     @State private var fillFrom = 0.0
@@ -154,25 +157,60 @@ struct DownloadRing: View {
     @State private var tick = 0
     @Environment(\.octoPalette) private var palette
 
+    private static let waitTurnSeconds = 2.4
     private static let turnSeconds = 1.6
     private static let fillSeconds = 1.2
+    private static let checkPulseSeconds = 1.2
     private static let pulseSeconds = 0.9
     private static let drawSeconds = 0.3
     private static let glowRise = 0.3
     private static let glowHold = 0.5
     private static let glowFade = 0.7
+    private static let glyphFade = 0.2
 
-    private var waiting: Bool {
-        if phase == .queued { return true }
-        if case .downloading(nil) = phase { return true }
-        return false
+    /// How long one turn of the arc takes, or nil when it does not turn.
+    private var turn: Double? {
+        switch phase {
+        case .none, .waiting: Self.waitTurnSeconds
+        case .searching, .downloading(nil): Self.turnSeconds
+        default: nil
+        }
+    }
+
+    /// How low the pulse dims the full ring, and over how long, while the song is checked or added.
+    private var pulse: (low: Double, seconds: Double)? {
+        switch phase {
+        case .checking: (0.7, Self.checkPulseSeconds)
+        case .adding: (0.45, Self.pulseSeconds)
+        default: nil
+        }
     }
 
     var body: some View {
-        let moving = !calm && (waiting || phase == .adding)
+        let moving = !calm && (turn != nil || pulse != nil)
         let settling = Date() < settledAt
-        TimelineView(.animation(paused: !(moving || settling))) { context in
-            Canvas { canvas, size in draw(canvas, size, at: context.date) }
+        let glyph = ringGlyph(phase)
+        ZStack {
+            TimelineView(.animation(paused: !(moving || settling))) { context in
+                Canvas { canvas, size in draw(canvas, size, at: context.date) }
+            }
+            // The step's glyph, fading into the next one's; the check draws in the canvas.
+            GeometryReader { box in
+                let side = min(box.size.width, box.size.height)
+                Group {
+                    if let symbol = ringSymbol(glyph) {
+                        Image(systemName: symbol)
+                            .font(.system(size: side * 0.5 * 0.84, weight: .regular))
+                            .foregroundStyle(inkColor)
+                    } else if glyph == .plus {
+                        Canvas { canvas, size in drawPlus(canvas, size) }
+                    }
+                }
+                .frame(width: box.size.width, height: box.size.height)
+                .id(glyph)
+                .transition(.opacity)
+            }
+            .animation(calm ? nil : .easeInOut(duration: Self.glyphFade), value: glyph)
         }
         .onAppear {
             if doneFirst == nil {
@@ -208,7 +246,7 @@ struct DownloadRing: View {
 
     private func fill(animated: Bool) {
         let target: Double = switch phase {
-        case .adding, .done: 1
+        case .checking, .adding, .done: 1
         case .downloading(let progress): progress ?? 0
         default: 0
         }
@@ -236,7 +274,7 @@ struct DownloadRing: View {
         let side = min(size.width, size.height)
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let radius = side / 2 - stroke / 2
-        let ink = palette.color(.textPrimary)
+        let ink = inkColor
         let t = date.timeIntervalSinceReferenceDate
 
         // How far the check has drawn in, and how bright its glow is.
@@ -265,29 +303,21 @@ struct DownloadRing: View {
 
             var arc = Path()
             var alpha = 1.0
-            if waiting {
-                let turn = calm ? 0 : (t.truncatingRemainder(dividingBy: Self.turnSeconds) / Self.turnSeconds) * 360
-                arc.addArc(center: center, radius: radius, startAngle: .degrees(turn - 90), endAngle: .degrees(turn), clockwise: false)
+            if let turn = self.turn {
+                let angle = calm ? 0 : (t.truncatingRemainder(dividingBy: turn) / turn) * 360
+                arc.addArc(center: center, radius: radius, startAngle: .degrees(angle - 90), endAngle: .degrees(angle), clockwise: false)
             } else {
                 let fill = fillValue(at: date)
                 if fill > 0 {
                     arc.addArc(center: center, radius: radius, startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * fill), clockwise: false)
                 }
-                if phase == .adding, !calm {
-                    var p = t.truncatingRemainder(dividingBy: Self.pulseSeconds * 2) / Self.pulseSeconds
+                if let pulse, !calm {
+                    var p = t.truncatingRemainder(dividingBy: pulse.seconds * 2) / pulse.seconds
                     if p > 1 { p = 2 - p }
-                    alpha = 1 - 0.55 * Easing.fastOutSlowIn(p)
+                    alpha = 1 - (1 - pulse.low) * Easing.fastOutSlowIn(p)
                 }
             }
             canvas.stroke(arc, with: .color(ink.opacity(fade * alpha)), style: StrokeStyle(lineWidth: stroke, lineCap: .round))
-
-            let arm = side * 0.18
-            var plus = Path()
-            plus.move(to: CGPoint(x: center.x - arm, y: center.y))
-            plus.addLine(to: CGPoint(x: center.x + arm, y: center.y))
-            plus.move(to: CGPoint(x: center.x, y: center.y - arm))
-            plus.addLine(to: CGPoint(x: center.x, y: center.y + arm))
-            canvas.stroke(plus, with: .color(ink.opacity(fade)), style: StrokeStyle(lineWidth: stroke, lineCap: .round))
         }
 
         if morph > 0 {
@@ -310,14 +340,30 @@ struct DownloadRing: View {
             canvas.stroke(drawn, with: .color(ink), style: style)
         }
     }
+
+    private var inkColor: Color { ink ?? palette.color(.textPrimary) }
+
+    /// The plus the button showed, dim inside the ring, so it is still the same action, waiting.
+    private func drawPlus(_ canvas: GraphicsContext, _ size: CGSize) {
+        let side = min(size.width, size.height)
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let arm = side * 0.18
+        var plus = Path()
+        plus.move(to: CGPoint(x: center.x - arm, y: center.y))
+        plus.addLine(to: CGPoint(x: center.x + arm, y: center.y))
+        plus.move(to: CGPoint(x: center.x, y: center.y - arm))
+        plus.addLine(to: CGPoint(x: center.x, y: center.y + arm))
+        canvas.stroke(plus, with: .color(inkColor.opacity(0.6)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+    }
 }
 
 /// A download that failed: a circle with an exclamation mark, in the theme's words.
 struct DownloadAlert: View {
     @Environment(\.octoPalette) private var palette
+    var ink: Color?
 
     var body: some View {
-        let ink = palette.color(.textPrimary)
+        let ink = self.ink ?? palette.color(.textPrimary)
         Canvas { canvas, size in
             let stroke: CGFloat = 2
             let center = CGPoint(x: size.width / 2, y: size.height / 2)

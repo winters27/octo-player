@@ -47,6 +47,18 @@ final class Downloads {
     @ObservationIgnored private let announce: @MainActor (String, Bool) -> Void
     /// Every find asked for, as the follower reads them, kept from the library database.
     @ObservationIgnored private var rows: [FindSong] = []
+    /// Albums being asked for now: from the tap until the downloads list holds every song the add
+    /// asked for, so the plus never shows between.
+    private(set) var askingAlbums: Set<String> = []
+    /// The finds each album's last add here asked for, by album: what its card counts as missing
+    /// while the app runs. An empty set is an album whose songs were all owned already.
+    private(set) var expectedAlbums: [String: Set<String>] = [:]
+    /// Each album's finds asked for: `expectedAlbums`, joined by every find asked for that names
+    /// the album. Nil until the finds have been read once.
+    private(set) var albumFindIds: [String: Set<String>]?
+    /// The songs of each album's last ask among the finds asked for, for a card after a relaunch,
+    /// when `expectedAlbums` has nothing for it. Nil until the finds have been read once.
+    private(set) var albumAsks: [String: Set<String>]?
     /// Finds already in the library when last read, to tell which arrived since.
     @ObservationIgnored private var known: Set<String>?
     @ObservationIgnored private lazy var tracker = ProgressWatch(host: DownloadsHost(self))
@@ -186,6 +198,36 @@ final class Downloads {
         return true
     }
 
+    /// Asks for an album from its page or a card: `songs` reads its songs (the page hands its own),
+    /// then the album is asked for as `requestAlbum` does. The album is marked as being asked for
+    /// before anything starts, and a second ask while it is does nothing (answering true). An album
+    /// whose songs cannot be read, or that lists none, is not asked for. A failure says so.
+    @discardableResult
+    func addAlbum(_ albumId: String, title: String, songs: () async throws -> [Song]) async -> Bool {
+        guard askingAlbums.insert(albumId).inserted else { return true }
+        defer { askingAlbums.remove(albumId) }
+        let all = (try? await songs()) ?? []
+        // The finds this ask starts or carries on (albumWalk); nil for an album that lists none.
+        guard let walked = albumWalk(all, arrived: { state($0) == .done }),
+              await requestAlbum(albumId, songs: all, title: title) else {
+            announce("Could not add \"\(title)\"", false)
+            return false
+        }
+        // `requestAlbum` has kept the finds and worked the phases out again before it answers, so
+        // `phases` lists every walked find by now and the album can stop being asked for.
+        expectedAlbums[albumId] = walked
+        refreshAlbums()
+        return true
+    }
+
+    /// Works each album's finds and last ask out again from the finds asked for on the server in use.
+    private func refreshAlbums() {
+        let here = sourceInUse
+        let mine = rows.filter { $0.sourceId == here }
+        albumFindIds = albumFinds(mine, walked: expectedAlbums)
+        albumAsks = albumLastAsks(mine)
+    }
+
     /// A download taken off the server's list with Remove: the find it was asked for with (or the
     /// not yet arrived songs of the album, `removedAlbumIds`) is no longer asked for, so its add
     /// comes back.
@@ -236,6 +278,7 @@ final class Downloads {
     private func reload() async {
         let found = (try? await library.store.requestedFinds()) ?? []
         rows = found.map(\.asFindSong)
+        refreshAlbums()
         let adopted = Set(found.filter { !$0.adoptedId.isEmpty }.map(\.nativeId))
         if let before = known {
             let landed = adopted.subtracting(before)

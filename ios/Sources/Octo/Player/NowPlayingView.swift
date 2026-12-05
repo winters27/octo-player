@@ -16,6 +16,7 @@ struct NowPlayingView: View {
     @Environment(ArtworkColorStore.self) private var colorStore
     @Environment(Library.self) private var library
     @Environment(LikeStore.self) private var likes
+    @Environment(Downloads.self) private var downloads
     @Environment(\.octoReduceMotion) private var calm
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.octoPalette) private var palette
@@ -161,7 +162,16 @@ struct NowPlayingView: View {
             dragTakenOver()
         }
         .onChange(of: lookAsk, initial: true) { _, ask in
-            look.follow(coverId: ask.coverId, prefs: ask.prefs, live: ask.live, artwork: ask.artwork, client: session.client)
+            let clip: AnimatedClip? = if case .backdrop(let clip) = loop { clip } else { nil }
+            let albumId = loopAlbumId
+            let client = session.client
+            // The poster the loop itself shows: the kept offline one, else the shelf's, fetched the
+            // loop's way (through the gateway when there is one).
+            look.follow(source: washSource(coverId: ask.coverId, loopPoster: ask.poster), prefs: ask.prefs, live: ask.live,
+                        artwork: ask.artwork, client: client) {
+                guard let clip else { return nil }
+                return await LoopSource.shared.poster(clip, albumId: albumId, shape: .tall, fetcher: loopFetcher(for: clip, client: client))
+            }
         }
         .onChange(of: factsAsk, initial: true) { _, _ in
             facts.follow(player.current, item: player.currentItem, library: library)
@@ -525,7 +535,19 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func keeper(_ song: Song) -> some View {
         if song.isExternal || isFind(song.id) {
-            AddToLibraryButton(song: song, size: PlayerTitleRow.buttonSize, iconSize: titleIcons.pointSize / 0.84, ink: ink).id(song.id)
+            // After the check's moment the add button turns in place into the library song's heart;
+            // a song already in the library shows the heart at once.
+            FindSwap(find: song, offersAdd: true, holdMs: checkMomentMs) { shown in
+                if shown.id == song.id {
+                    AddToLibraryButton(song: song, size: PlayerTitleRow.buttonSize, iconSize: titleIcons.pointSize / 0.84, ink: ink)
+                } else if let libraryId = downloads.adoptions?[findServerId(song.id)] {
+                    PlayerHeart(liked: likes.isLiked(libraryId), ink: ink) { likes.toggle(libraryId) }
+                } else {
+                    Color.clear.frame(width: PlayerTitleRow.buttonSize, height: PlayerTitleRow.buttonSize)
+                }
+            }
+            .frame(width: PlayerTitleRow.buttonSize, height: PlayerTitleRow.buttonSize)
+            .id(song.id)
         } else if let trackId = facts.trackId {
             PlayerHeart(liked: likes.isLiked(trackId), ink: ink) { likes.toggle(trackId) }
         } else {
@@ -829,6 +851,8 @@ struct NowPlayingView: View {
 
     private struct LookAsk: Equatable {
         let coverId: String?
+        /// The tall loop's poster address while one shows full screen.
+        let poster: String?
         let prefs: BackgroundPrefs
         let live: Bool
         let artwork: ArtworkColors?
@@ -837,8 +861,9 @@ struct NowPlayingView: View {
     private var lookAsk: LookAsk {
         let coverId = player.current?.coverArt
         // The classic mesh counts as moving only on a phone that can draw it.
-        return LookAsk(coverId: coverId, prefs: settings.player.background, live: settings.player.liveBackground && WashGPU.shared != nil,
-                       artwork: colorStore.colors(for: coverId))
+        let poster: String? = if case .backdrop(let clip) = loop { clip.poster } else { nil }
+        return LookAsk(coverId: coverId, poster: poster, prefs: settings.player.background,
+                       live: settings.player.liveBackground && WashGPU.shared != nil, artwork: colorStore.colors(for: coverId))
     }
 
     private struct FactsAsk: Equatable {

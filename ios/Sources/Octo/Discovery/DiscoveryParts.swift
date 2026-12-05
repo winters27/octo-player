@@ -119,30 +119,42 @@ struct SideScroller<Content: View>: View {
     }
 }
 
-/// A cover with the not-in-library mark when the thing is not in the library; `mark` off for an
-/// artist, which is never added, only their music.
+/// A cover that says to VoiceOver when the thing is not in the library.
 struct OutsideCover: View {
     let id: String?
     let size: CGFloat
     var radius: CGFloat = OctoRadius.artM
     var outside = false
-    var mark = true
 
     var body: some View {
-        BadgedCover(id: id, size: size, radius: radius, external: outside, mark: mark)
+        BadgedCover(id: id, size: size, radius: radius, external: outside)
             .accessibilityElement()
             .accessibilityLabel(artworkDescription(nil, outside: outside) ?? "")
             .accessibilityHidden(!outside)
     }
 }
 
-/// An album on the server, not in the library: the album card with the not-in-library mark on
-/// its cover and, when the library holds some of its songs, how many. No menu; a tap opens the
-/// album's page from the server.
+/// A link's press, reported to the view around it, which gives with it; the link draws no press
+/// of its own.
+private struct PressReport: ButtonStyle {
+    @Binding var pressed: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onChange(of: configuration.isPressed) { _, now in pressed = now }
+    }
+}
+
+/// An album on the server, not in the library: the album card with an add button on its cover and,
+/// when the library holds some of its songs, how many. No menu; a tap opens the album's page from
+/// the server, a tap on the button adds the album. The card and its button give together when the
+/// card is pressed.
 struct OnlineAlbumCard: View {
     let album: OnlineAlbum
     var width: CGFloat = 150
     var opened: () -> Void = {}
+    @State private var pressed = false
+    @Environment(\.motionScale) private var motion
 
     var body: some View {
         NavigationLink(value: Route.onlineAlbum(id: album.id, name: album.title)) {
@@ -167,8 +179,16 @@ struct OnlineAlbumCard: View {
             .frame(width: width, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressScale(scale: 0.97))
+        .buttonStyle(PressReport(pressed: $pressed))
         .simultaneousGesture(TapGesture().onEnded(opened))
+        // Over the cover, outside the link, so a tap on it never opens the album.
+        .overlay(alignment: .topLeading) {
+            AlbumAddButton(albumId: album.id, title: album.title, songCount: album.songCount, ownedCount: album.ownedCount)
+                .frame(width: width, height: width, alignment: .bottomTrailing)
+                .id(album.id)
+        }
+        .scaleEffect(pressed ? motion.scale(0.97) : 1)
+        .animation(.octoTween(OctoDuration.press, scale: motion), value: pressed)
     }
 }
 
@@ -184,7 +204,7 @@ struct OnlineArtistCircle: View {
     var body: some View {
         NavigationLink(value: Route.onlineArtist(id: id, name: name)) {
             VStack(spacing: 8) {
-                OutsideCover(id: coverArt, size: 96, radius: 48, outside: outside, mark: false)
+                OutsideCover(id: coverArt, size: 96, radius: 48, outside: outside)
                 Text(name)
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textPrimary)
@@ -221,7 +241,7 @@ struct ArtistListRow: View {
             router.go(outside ? .onlineArtist(id: id, name: name) : .artist(id: id, name: name))
         } label: {
             HStack(spacing: 12) {
-                OutsideCover(id: coverArt, size: 48, radius: 24, outside: outside, mark: false)
+                OutsideCover(id: coverArt, size: 48, radius: 24, outside: outside)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(.octoBodySmall).foregroundStyle(OctoColor.textPrimary).lineLimit(1)
                     if !outside || albumCount > 0 {

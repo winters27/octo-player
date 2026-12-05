@@ -50,11 +50,15 @@ public enum DownloadState: Sendable, Equatable { case none, requested, done }
 /// What a find's download button shows.
 public enum DownloadPhase: Sendable, Equatable {
     case none
-    /// Asked for: waiting its turn on the server, or looking for a source.
-    case queued
+    /// Asked for, waiting its turn on the server.
+    case waiting
+    /// The server is looking for a source.
+    case searching
     /// On its way, with how far from 0 to 1, or nil when not known.
     case downloading(Double?)
-    /// Downloaded, and being checked and put into the library.
+    /// Downloaded, and being checked that it is the right song.
+    case checking
+    /// Checked, and being put into the library.
     case adding
     case done
     case failed(String)
@@ -73,8 +77,10 @@ public enum DownloadPhase: Sendable, Equatable {
     public var spoken: String {
         switch self {
         case .none: "Not in your library"
-        case .queued: "Queued"
+        case .waiting: "Waiting its turn"
+        case .searching: "Searching for a source"
         case .downloading(let progress): progress.map { "Downloading, \(Int(($0 * 100).rounded())) percent" } ?? "Downloading"
+        case .checking: "Checking it's the right song"
         case .adding: "Adding to your library"
         case .done: "In your library"
         case .failed: "Could not download"
@@ -86,9 +92,11 @@ public enum DownloadPhase: Sendable, Equatable {
 /// until the song really is in the library.
 public func phaseOf(_ acquisition: Acquisition) -> DownloadPhase {
     switch acquisition.stage {
-    case .queued, .searching, .unknown: .queued
+    case .queued, .unknown: .waiting
+    case .searching: .searching
     case .downloading: .downloading(acquisition.fraction)
-    case .verifying, .importing, .done: .adding
+    case .verifying: .checking
+    case .importing, .done: .adding
     case .failed:
         .failed(acquisition.error.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
             ?? "the server did not say why")
@@ -108,7 +116,7 @@ public func phaseFor(_ row: FindSong, live: DownloadPhase?, now: Int64, listedSi
     case .none: return .none
     case .requested:
         if let live { return live }
-        return !lists || stillAsked(askOf(row, album: album), listedSince: listedSince, now: now) ? .queued : .none
+        return !lists || stillAsked(askOf(row, album: album), listedSince: listedSince, now: now) ? .waiting : .none
     }
 }
 

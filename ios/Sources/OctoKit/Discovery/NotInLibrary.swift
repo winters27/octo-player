@@ -20,18 +20,18 @@ public func adoptedFinds(_ phases: [String: DownloadPhase]) -> Set<String> {
     Set(phases.filter { $0.value == .done }.keys)
 }
 
-/// How a song row says a song is not in the library: the add button at its end, the small plus on
-/// its artwork, or nothing. A row says it once, so a row with the button has no mark.
-public enum AddSign: Sendable, Equatable { case button, mark, none }
+/// How a song row says a song is not in the library: the add button at its end, only in words to
+/// VoiceOver on its artwork, or not at all.
+public enum AddSign: Sendable, Equatable { case button, spoken, none }
 
 /// In a list that offers the button, a find keeps it after it is added, so the check has its
-/// moment before the row turns into the library song. Elsewhere a find gets the mark until it is
+/// moment before the row turns into the library song. Elsewhere a find is said to be outside until it is
 /// in the library.
 public func rowAddSign(isFind: Bool, adopted: Bool, offersAdd: Bool) -> AddSign {
     if !isFind { return .none }
     if offersAdd { return .button }
     if adopted { return .none }
-    return .mark
+    return .spoken
 }
 
 /// Whether a row keeps an empty space where the add button would be, so its length lines up with
@@ -56,7 +56,7 @@ public func artworkDescription(_ description: String?, outside: Bool) -> String?
 }
 
 /// The quiet line on an album page from the server, beside its add button, where the big cover
-/// carries no mark. Only for an album partly in the library: the button already says the rest is
+/// says nothing. Only for an album partly in the library: the button already says the rest is
 /// not.
 public func albumLibraryNote(songs: Int, outside: Int) -> String? {
     if outside <= 0 || outside >= songs { return nil }
@@ -65,21 +65,6 @@ public func albumLibraryNote(songs: Int, outside: Int) -> String? {
 
 /// The words for adding the songs of an album the library lacks.
 public func addMissingLabel(_ count: Int) -> String { count == 1 ? "Add the missing song" : "Add the \(count) missing songs" }
-
-/// How big the mark is for artwork of a given side: an eighth of it, never so small the plus
-/// blurs, nor big enough to crowd a large cover.
-public func notInLibraryMarkSize(_ art: Double) -> Double { min(20, max(12, art * 0.125)) }
-
-/// How far the mark sits in from the bottom and right edges. On a square cover, just clear of the
-/// rounded corner. On a round picture, along the diagonal, far enough in that the whole disc stays
-/// inside the circle.
-public func notInLibraryMarkInset(_ art: Double, mark: Double, round: Bool) -> Double {
-    let margin = max(art * 0.04, 3)
-    if !round { return margin }
-    let radius = art / 2
-    let center = radius - (radius - margin - mark / 2) / 2.0.squareRoot()
-    return center - mark / 2
-}
 
 /// How long a find's row keeps its check once the song is in the library, from when the check
 /// starts drawing: the draw and a short hold.

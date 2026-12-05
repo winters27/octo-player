@@ -12,37 +12,10 @@ import Testing
     }
 
     @Test func onlyFinishedDownloadsCountAsInTheLibrary() {
-        let phases: [String: DownloadPhase] = ["a": .done, "b": .queued, "c": .downloading(0.5), "d": .adding,
+        let phases: [String: DownloadPhase] = ["a": .done, "b": .waiting, "c": .downloading(0.5), "d": .adding,
                                                "e": .failed("gone"), "f": DownloadPhase.none]
         #expect(adoptedFinds(phases) == ["a"])
         #expect(isOutsideLibrary(songId: "c", isExternal: true, adopted: adoptedFinds(phases)))
-    }
-
-    @Test func theMarkScalesWithTheArtworkWithinItsBounds() {
-        #expect(abs(notInLibraryMarkSize(150) - 18.75) < 0.01)
-        #expect(abs(notInLibraryMarkSize(120) - 15) < 0.01)
-        #expect(notInLibraryMarkSize(44) == 12)
-        #expect(notInLibraryMarkSize(36) == 12)
-        #expect(notInLibraryMarkSize(240) == 20)
-        #expect(notInLibraryMarkSize(400) == 20)
-    }
-
-    @Test func onASquareCoverTheMarkSitsJustInFromTheCorner() {
-        #expect(abs(notInLibraryMarkInset(150, mark: 18.75, round: false) - 6) < 0.01)
-        #expect(abs(notInLibraryMarkInset(44, mark: 12, round: false) - 3) < 0.01)
-    }
-
-    @Test func onARoundPictureTheWholeMarkStaysInsideTheCircle() {
-        for art in [36.0, 48, 96, 160] {
-            let mark = notInLibraryMarkSize(art)
-            let inset = notInLibraryMarkInset(art, mark: mark, round: true)
-            let radius = art / 2
-            let center = art - inset - mark / 2
-            let fromMiddle = 2.0.squareRoot() * (center - radius)
-            #expect(fromMiddle + mark / 2 <= radius + 1e-9)
-            #expect(center > radius)
-            #expect(inset > 0)
-        }
     }
 
     @Test func aScreenReaderHearsWhatIsNotInTheLibrary() {

@@ -119,7 +119,7 @@ final class ArtworkColorStore {
     }
 
     /// Reads a cover at 128 pixels, cuts it down to about 112 by 112, and picks its colors.
-    nonisolated private static func extract(_ image: UIImage) -> ArtworkColors? {
+    nonisolated static func extract(_ image: UIImage) -> ArtworkColors? {
         guard let source = image.cgImage else { return nil }
         let side = artworkSampleSize
         guard let large = pixels(of: source, width: side, height: side, smooth: true) else { return nil }

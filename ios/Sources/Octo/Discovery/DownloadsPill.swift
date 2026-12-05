@@ -29,7 +29,7 @@ struct DownloadsPill: View {
                     serverDownloads.open()
                 } label: {
                     HStack(spacing: 8) {
-                        DownloadRing(phase: lead.map(ringPhase) ?? .queued, calm: calm)
+                        DownloadRing(phase: lead.map(ringPhase) ?? .waiting, calm: calm)
                             .frame(width: 20, height: 20)
                         Text(words)
                             .font(.octoCaption)

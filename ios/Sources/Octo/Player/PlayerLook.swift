@@ -146,6 +146,22 @@ final class WashArtwork {
         return cover
     }
 
+    /// The same for a picture already in hand (a loop's first frame), made in turn with the covers
+    /// but not kept here: the loop's shelf keeps the picture. `id` tells one picture from another.
+    func prepare(still: CGImage, id: String, colors: PlayerColors, tuning: WashTuning) async -> WashCover {
+        let key = "still:\(id)|\(tuning.contrast)|\(tuning.saturation)|\(tuning.brightnessCap)"
+        let before = last
+        let mesh = colors.mesh
+        let task = Task<WashCover, Never> {
+            _ = await before?.value
+            return await Task.detached(priority: .userInitiated) {
+                WashCover(key: key, pixels: WashArtwork.processed(still, tuning) ?? WashArtwork.blend(mesh, tuning))
+            }.value
+        }
+        last = task
+        return await task.value
+    }
+
     /// Cropped to its middle square and brought to 512, then contrast and saturation through a
     /// color matrix, then the brightness cap pixel by pixel.
     nonisolated static func processed(_ source: CGImage, _ tuning: WashTuning) -> [UInt32]? {
@@ -220,17 +236,35 @@ final class PlayerLook {
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var asked: String?
 
-    func follow(coverId: String?, prefs: BackgroundPrefs, live: Bool, artwork: ArtworkColors?, client: SubsonicClient?) {
-        let key = "\(coverId ?? "-")|\(prefs.mode.rawValue)|\(prefs.tuning)|\(live)|\(artwork.map { "\($0.mesh)" } ?? "?")"
+    /// `poster` reads the loop's first frame when `source` is a poster; nil when it cannot be had,
+    /// and then the cover stands in, as if there were no loop.
+    func follow(source: WashSource, prefs: BackgroundPrefs, live: Bool, artwork: ArtworkColors?, client: SubsonicClient?,
+                poster: @escaping @MainActor () async -> UIImage? = { nil }) {
+        let key = "\(source)|\(prefs.mode.rawValue)|\(prefs.tuning)|\(live)|\(artwork.map { "\($0.mesh)" } ?? "?")"
         guard key != asked else { return }
         asked = key
         running?.cancel()
         guard let artwork else { return }
-        let base = PlayerColors(artwork: artwork)
         running = Task {
+            var still: CGImage?
+            var picked = artwork
+            if case .poster = source, let image = await poster() {
+                guard !Task.isCancelled else { return }
+                still = image.cgImage
+                // The base and the mesh follow the frame on screen too.
+                if let colors = await Task.detached(priority: .userInitiated, operation: { ArtworkColorStore.extract(image) }).value {
+                    picked = colors
+                }
+                guard !Task.isCancelled else { return }
+            }
+            let base = PlayerColors(artwork: picked)
             var prepared: WashCover?
             if prefs.mode == .immersive || prefs.mode == .artwork {
-                prepared = await WashArtwork.shared.prepare(coverId, colors: base, tuning: prefs.tuning, client: client)
+                if let still, case .poster(let address, _) = source {
+                    prepared = await WashArtwork.shared.prepare(still: still, id: address, colors: base, tuning: prefs.tuning)
+                } else {
+                    prepared = await WashArtwork.shared.prepare(source.fallback, colors: base, tuning: prefs.tuning, client: client)
+                }
                 guard !Task.isCancelled else { return }
                 cover = prepared
             }

@@ -3,40 +3,17 @@ import SwiftUI
 
 // Octo's rows and cards, the same sizes as the other apps'.
 
-/// The mark on the artwork of something not in the library: a small glass disc with a thin
-/// plus at the bottom right, an eighth of the artwork's side (12 to 20 points). On a round
-/// picture it sits along the diagonal, far enough in that the whole disc stays inside.
-struct NotInLibraryMark: View {
-    let artSize: CGFloat
-    var round = false
-
-    var body: some View {
-        let size = CGFloat(notInLibraryMarkSize(Double(artSize)))
-        let inset = CGFloat(notInLibraryMarkInset(Double(artSize), mark: Double(size), round: round))
-        IconView(.notInLibrary, size: size * 0.68, color: .white.opacity(0.9))
-            .frame(width: size, height: size)
-            .octoGlass(Circle(), film: .black.opacity(0.42))
-            .padding(.trailing, inset)
-            .padding(.bottom, inset)
-            .accessibilityLabel(notInLibraryText)
-    }
-}
-
-/// A cover with the not-in-library mark when the item is not in the library. `mark` off (an
-/// artist: never added, only their music) draws no plus and only says it to VoiceOver.
+/// A cover that says to VoiceOver when the item is not in the library. Nothing is drawn for it; an
+/// album card adds its own button.
 struct BadgedCover: View {
     let id: String?
     var size: CGFloat
     var radius: CGFloat = OctoRadius.artM
     var external = false
-    var mark = true
 
     var body: some View {
         let cover = Cover(id: id, size: size, radius: radius, online: external)
-            .overlay(alignment: .bottomTrailing) {
-                if external && mark { NotInLibraryMark(artSize: size, round: radius >= size / 2) }
-            }
-        if external && !mark {
+        if external {
             cover.accessibilityElement().accessibilityLabel(notInLibraryText)
         } else {
             cover
@@ -320,9 +297,9 @@ struct TrackRow: View {
 
     private var artwork: some View {
         ArtCover(artwork: track.artwork, size: 44, radius: OctoRadius.artS)
-            .overlay(alignment: .bottomTrailing) {
-                if rowAddSign(isFind: track.isFound, adopted: adopted, offersAdd: offersAdd) == .mark { NotInLibraryMark(artSize: 44) }
-            }
+            .accessibilityElement()
+            .accessibilityLabel(notInLibraryText)
+            .accessibilityHidden(rowAddSign(isFind: track.isFound, adopted: adopted, offersAdd: offersAdd) != .spoken)
             .overlay {
                 if picked || isNow {
                     ZStack {
@@ -336,7 +313,6 @@ struct TrackRow: View {
                     .octoOverArt()
                 }
             }
-            .accessibilityLabel(track.isFound ? "Not in your library" : "")
     }
 
     @ViewBuilder
@@ -546,7 +522,7 @@ struct SongRow: View {
                         .foregroundStyle(OctoColor.textMuted)
                         .frame(width: 20, alignment: .trailing)
                 }
-                BadgedCover(id: shown.coverArt, size: 44, radius: OctoRadius.artS, external: sign(shown) == .mark)
+                BadgedCover(id: shown.coverArt, size: 44, radius: OctoRadius.artS, external: sign(shown) == .spoken)
                     .overlay {
                         if picked || isCurrent(shown) {
                             ZStack {
@@ -580,7 +556,7 @@ struct SongRow: View {
 }
 
 /// An album as a card: square cover, title and artist. A library album opens its menu on a long
-/// press; one found online carries the not-in-library mark and how much of it the library has.
+/// press; one found online says so to VoiceOver and shows how much of it the library has.
 struct AlbumCard: View {
     let album: Album
     var width: CGFloat = 150
@@ -750,7 +726,7 @@ struct ArtistCircle: View {
     var body: some View {
         NavigationLink(value: external ? Route.onlineArtist(id: id, name: name) : Route.artist(id: id, name: name)) {
             VStack(spacing: 8) {
-                BadgedCover(id: coverArt, size: size, radius: size / 2, external: external, mark: false)
+                BadgedCover(id: coverArt, size: size, radius: size / 2, external: external)
                 Text(name).font(.octoCaption).foregroundStyle(OctoColor.textPrimary).lineLimit(1).frame(width: size)
             }
         }

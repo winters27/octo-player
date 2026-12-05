@@ -88,23 +88,34 @@ private struct Away: Error {}
 
 @Suite struct DownloadProgressTests {
     @Test func serverStagesMapOntoWhatTheButtonShows() {
-        #expect(phaseOf(entry("a", "queued")) == .queued)
-        #expect(phaseOf(entry("a", "searching")) == .queued)
+        #expect(phaseOf(entry("a", "queued")) == .waiting)
+        #expect(phaseOf(entry("a", "searching")) == .searching)
         #expect(phaseOf(entry("a", "downloading", 0.42)) == .downloading(0.42))
         #expect(phaseOf(entry("a", "downloading")) == .downloading(nil))
-        #expect(phaseOf(entry("a", "verifying")) == .adding)
+        #expect(phaseOf(entry("a", "verifying")) == .checking)
         #expect(phaseOf(entry("a", "importing")) == .adding)
         // Finished on the server is still being added until the library has it.
         #expect(phaseOf(entry("a", "done")) == .adding)
         #expect(phaseOf(entry("a", "failed", error: "No source had this song")) == .failed("No source had this song"))
         #expect(phaseOf(entry("a", "failed", error: " ")) == .failed("the server did not say why"))
         // A stage from a newer server waits like a queued one.
-        #expect(phaseOf(entry("a", "teleporting")) == .queued)
+        #expect(phaseOf(entry("a", "teleporting")) == .waiting)
+    }
+
+    @Test func eachStepHasItsOwnGlyphAndWords() {
+        let steps: [DownloadPhase] = [.waiting, .searching, .downloading(0.5), .checking, .adding, .done, .failed("x")]
+        #expect(steps.map(ringGlyph) == [.plus, .search, .arrow, .wave, .library, .check, .alert])
+        #expect(Set(steps.map(\.spoken)).count == steps.count)
+        #expect(DownloadPhase.waiting.spoken == "Waiting its turn")
+        #expect(DownloadPhase.searching.spoken == "Searching for a source")
+        #expect(DownloadPhase.downloading(0.42).spoken == "Downloading, 42 percent")
+        #expect(DownloadPhase.checking.spoken == "Checking it's the right song")
+        #expect(DownloadPhase.adding.spoken == "Adding to your library")
     }
 
     @Test func theLibraryHasTheLastWord() {
         let asked = find("a", "Nightcall")
-        #expect(phaseFor(asked, live: nil, now: now0) == .queued)
+        #expect(phaseFor(asked, live: nil, now: now0) == .waiting)
         #expect(phaseFor(asked, live: .downloading(0.5), now: now0) == .downloading(0.5))
         var adopted = asked
         adopted.adoptedId = "t1"
@@ -118,8 +129,10 @@ private struct Away: Error {}
 
     @Test func thePlainStateKeepsAFailureAskable() {
         #expect(DownloadPhase.none.state == .none)
-        #expect(DownloadPhase.queued.state == .requested)
+        #expect(DownloadPhase.waiting.state == .requested)
+        #expect(DownloadPhase.searching.state == .requested)
         #expect(DownloadPhase.downloading(0.1).state == .requested)
+        #expect(DownloadPhase.checking.state == .requested)
         #expect(DownloadPhase.adding.state == .requested)
         #expect(DownloadPhase.done.state == .done)
         #expect(DownloadPhase.failed("x").state == .none)
@@ -317,7 +330,7 @@ private struct Away: Error {}
         #expect(watch.live["a"] == nil)
         list = [old, entry("a", "searching", startedAt: "2026-09-26T17:05:00Z")]
         _ = await watch.poll(canArrive: true)
-        #expect(watch.live["a"] == .queued)
+        #expect(watch.live["a"] == .searching)
     }
 
     // MARK: The same rule as the downloads pill
@@ -325,9 +338,9 @@ private struct Away: Error {}
     @Test func aDownloadTheServersListDoesNotShowIsNotQueued() {
         let asked = find("a", "Nightcall")
         let later = now0 + 1_000
-        #expect(phaseFor(asked, live: nil, now: later, listedSince: now0 - 1) == .queued, "No list since the ask")
+        #expect(phaseFor(asked, live: nil, now: later, listedSince: now0 - 1) == .waiting, "No list since the ask")
         #expect(phaseFor(asked, live: nil, now: later, listedSince: now0 + 500) == DownloadPhase.none, "A list asked for after the ask, without it")
-        #expect(phaseFor(asked, live: nil, now: now0 + 60_000) == .queued, "No list coming back, within two minutes")
+        #expect(phaseFor(asked, live: nil, now: now0 + 60_000) == .waiting, "No list coming back, within two minutes")
         #expect(phaseFor(asked, live: nil, now: now0 + 2 * 60_000) == DownloadPhase.none, "No list coming back, after two minutes")
         #expect(phaseFor(asked, live: nil, now: now0 + 60 * 60_000) == DownloadPhase.none, "An hour on, after a restart")
         #expect(phaseFor(asked, live: .downloading(0.3), now: later, listedSince: now0 + 500) == .downloading(0.3), "The server's news still wins")
@@ -338,13 +351,13 @@ private struct Away: Error {}
 
     @Test func aSongAskedWithItsAlbumWaitsForTheAlbum() {
         let asked = find("a", "Nightcall")
-        #expect(phaseFor(asked, live: nil, now: now0 + 10 * 60_000, listedSince: now0 + 9 * 60_000, album: true) == .queued)
+        #expect(phaseFor(asked, live: nil, now: now0 + 10 * 60_000, listedSince: now0 + 9 * 60_000, album: true) == .waiting)
         #expect(phaseFor(asked, live: nil, now: now0 + 30 * 60_000, listedSince: now0 + 29 * 60_000, album: true) == DownloadPhase.none)
     }
 
     @Test func aServerThatListsNothingKeepsItsDownloadsQueuedUntilGivenUp() {
         let asked = find("a", "Nightcall")
-        #expect(phaseFor(asked, live: nil, now: now0 + 3 * 60 * 60_000, lists: false) == .queued)
+        #expect(phaseFor(asked, live: nil, now: now0 + 3 * 60 * 60_000, lists: false) == .waiting)
         #expect(phaseFor(asked, live: nil, now: now0 + 25 * 60 * 60_000, lists: false) == DownloadPhase.none)
     }
 
@@ -368,7 +381,7 @@ private struct Away: Error {}
         let inputs = PhaseInputs(rows: [here, there], live: [:], listedSince: now0 + 500, lists: true, sourceId: "server:octo")
         let phases = phasesOf(inputs, now: now0 + 1_000)
         #expect(phases["a"] == DownloadPhase.none)
-        #expect(phases["b"] == .queued, "Still within two minutes of its ask")
+        #expect(phases["b"] == .waiting, "Still within two minutes of its ask")
         #expect(recheckMs(inputs, now: now0 + 1_000) == Int64(2 * 60_000 - 1_000))
         #expect(recheckMs(PhaseInputs(rows: [here], live: [:], listedSince: now0 + 500, lists: true, sourceId: "server:octo"), now: now0 + 1_000) == nil)
     }

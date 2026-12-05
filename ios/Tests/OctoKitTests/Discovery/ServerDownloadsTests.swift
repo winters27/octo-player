@@ -614,10 +614,10 @@ private func removable(_ key: String, removable: Bool = true) -> Acquisition {
         func row(_ state: String, _ progress: Double? = nil) -> DownloadRow {
             rowOf(Acquisition(id: "a", artist: "Daft Punk", title: "Da Funk", state: state, progress: progress, key: "s:a", kind: "download"))
         }
-        #expect(ringPhase(row("queued")) == .queued)
-        #expect(ringPhase(row("searching")) == .queued)
+        #expect(ringPhase(row("queued")) == .waiting)
+        #expect(ringPhase(row("searching")) == .searching)
         #expect(ringPhase(row("downloading", 0.4)) == .downloading(0.4))
-        #expect(ringPhase(row("verifying")) == .adding)
+        #expect(ringPhase(row("verifying")) == .checking)
         #expect(ringPhase(row("importing")) == .adding)
     }
 
