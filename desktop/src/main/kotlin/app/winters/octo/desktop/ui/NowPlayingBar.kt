@@ -413,7 +413,7 @@ private fun ColumnScope.MoreMenu(app: AppState, close: () -> Unit, compact: Bool
             )
             MenuSeparator()
             val song = now.current?.song
-            if (song != null && (!song.isExternal || app.playlistSongs)) {
+            if (song != null && !isOpenedFile(song.id) && (!song.isExternal || app.playlistSongs)) {
                 MenuRow("Add to playlist", {
                     playlistSong = song
                     page = MorePage.Playlists

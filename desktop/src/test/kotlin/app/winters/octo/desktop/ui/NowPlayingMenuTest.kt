@@ -180,4 +180,17 @@ class NowPlayingMenuTest {
             scene.close()
         }
     }
+
+    @Test
+    fun openedLocalFileDoesNotOfferAddToPlaylist() {
+        val app = app()
+        silent.play(listOf(Song("file:/tmp/local.flac", "Local track")), 0, false, QueueSource.You)
+        val scene = scene(app)
+        try {
+            scene.more()
+            assertFalse(scene.row("Add to playlist") != null)
+        } finally {
+            scene.close()
+        }
+    }
 }
