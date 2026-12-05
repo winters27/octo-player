@@ -231,6 +231,8 @@ class CrashReportsViewModel @Inject constructor(
         }
     }
 
+    fun labelFor(record: CrashRecord?): String = labelOf(record?.serverId)
+
     private fun labelOf(id: String?): String = kept.find(id)?.let { serverFactsOf(it)?.label }.orEmpty()
 
     private fun rowOf(record: CrashRecord): CrashRow {
@@ -359,7 +361,7 @@ fun CrashReportsScreen(onBack: () -> Unit, vm: CrashReportsViewModel = hiltViewM
     val shown = vm.shown
     CrashReportSheet(
         row = shown,
-        label = vm.label,
+        label = vm.labelFor(shown?.record),
         canSend = shown?.let { vm.canSend(it.record) } == true,
         sending = vm.sending,
         copyFailed = vm.copyFailed,

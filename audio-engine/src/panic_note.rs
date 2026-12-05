@@ -14,7 +14,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SLOTS: usize = 64;
@@ -113,7 +113,7 @@ impl Default for SlotTable {
 type PreviousHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync>;
 
 static TABLE: SlotTable = SlotTable::new();
-static PREVIOUS: Mutex<Option<PreviousHook>> = Mutex::new(None);
+static PREVIOUS: OnceLock<PreviousHook> = OnceLock::new();
 
 pub fn fnv1a(text: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -138,14 +138,10 @@ pub fn install(folder: &Path, header: PanicHeader) {
         return;
     }
     let previous = std::panic::take_hook();
-    if let Ok(mut slot) = PREVIOUS.lock() {
-        *slot = Some(previous);
-    }
+    let _ = PREVIOUS.set(previous);
     std::panic::set_hook(Box::new(|info| {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_panic(info)));
-        if let Ok(slot) = PREVIOUS.lock()
-            && let Some(previous) = slot.as_ref()
-        {
+        if let Some(previous) = PREVIOUS.get() {
             previous(info);
         }
     }));

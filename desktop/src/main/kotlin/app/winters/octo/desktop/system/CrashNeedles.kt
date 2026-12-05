@@ -1,12 +1,24 @@
 package app.winters.octo.desktop.system
 
+import app.winters.octo.desktop.settings.SavedServer
 import java.io.File
 
 object CrashNeedles {
     const val KEPT_MS = 30L * 86_400_000
     private const val NAME = "removed-needles.json"
+    const val SERVER_PREFIX = "server:"
+    const val USER_PREFIX = "user:"
 
     fun removedFile(logs: File): File = File(logs, NAME)
+
+    fun ofServer(server: SavedServer): List<String> = buildList {
+        hostOf(server.address).takeIf { it.isNotBlank() }?.let { add(SERVER_PREFIX + it) }
+        server.home?.let(::hostOf)?.takeIf { it.isNotBlank() }?.let { add(SERVER_PREFIX + it) }
+        server.label.takeIf { it.isNotBlank() }?.let { add(SERVER_PREFIX + it) }
+        server.username.takeIf { it.isNotBlank() }?.let { add(USER_PREFIX + it) }
+    }
+
+    private fun hostOf(address: String): String = runCatching { java.net.URI(address).host }.getOrNull().orEmpty()
 
     // Adds `removed` (servers, user names) stamped `nowMs`. A writer that
     // throws loses only this update.

@@ -1,5 +1,7 @@
 package app.winters.octo.desktop.pages
 
+import app.winters.octo.diagnostics.crash.CrashRules
+
 import app.winters.octo.desktop.system.OctopusPainter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -82,13 +84,18 @@ internal fun AboutRows(app: AppState, settings: AppSettings) {
         }
     }
     SettingsCard("Problems", OctoIcons.Info) {
-        val octo = app.accounts.servers.any { app.accounts.crashFacts(it.id)?.octo == true }
+        val octo = app.accounts.servers.any {
+            !CrashRules.kept(app.accounts.crashFacts(it.id), switchOn = true)
+        }
         if (octo) {
             SwitchRow(
                 "Send crash reports to your Octo server",
                 "When Octo crashes or hits an error here, a short report goes to your server: the error, where it happened and the app's version. Never anything to GitHub.",
                 settings.crash.send,
-            ) { on -> app.settings.update { it.copy(crash = it.crash.copy(send = on)) } }
+            ) { on ->
+                app.settings.update { it.copy(crash = it.crash.copy(send = on)) }
+                if (on) app.crash?.noteArrived()
+            }
         }
         val count = remember(app.crash) { app.crash?.store?.list()?.size ?: 0 }
         SettingRow("Crash reports", crashCaption(count)) {

@@ -88,13 +88,13 @@ class DesktopCrashRuntime(
 
     // The watchdog: one daemon thread, its post going to the event thread.
     fun startWatchdog(): Thread {
-        var eventThread: Thread? = null
-        SwingUtilities.invokeLater { eventThread = Thread.currentThread() }
+        val eventThread = java.util.concurrent.atomic.AtomicReference<Thread?>(null)
+        SwingUtilities.invokeLater { eventThread.set(Thread.currentThread()) }
         val dog = EventWatchdog(
             post = { SwingUtilities.invokeLater(it) },
-            stackOf = { eventThread?.stackTrace },
+            stackOf = { eventThread.get()?.stackTrace },
             nowMs = System::currentTimeMillis,
-            onFreeze = { stack -> eventThread?.let { CrashNote.recordFreeze(it, stack) } },
+            onFreeze = { stack -> eventThread.get()?.let { CrashNote.recordFreeze(it, stack) } },
             engineReader = EnginePanic::written,
             onEngine = { noteArrived() },
         )
@@ -106,15 +106,30 @@ class DesktopCrashRuntime(
 // servers and users removed within 30 days.
 fun crashNeedles(settings: SettingsStore, logs: File, os: DesktopOs, now: Long): ScrubNeedles {
     val servers = settings.current.servers
-    val addresses = servers.flatMap { listOf(it.address, hostOf(it.address)) } +
-        servers.mapNotNull { it.home }.flatMap { listOf(it, hostOf(it)) }
+    val currentServers = servers.flatMap {
+        listOfNotNull(hostOf(it.address), it.home?.let(::hostOf), it.label)
+    }
     val removed = CrashNeedles.load(logs, now)
+    val removedServers = removed.mapNotNull { entry ->
+        when {
+            entry.startsWith(CrashNeedles.SERVER_PREFIX) -> entry.removePrefix(CrashNeedles.SERVER_PREFIX)
+            entry.startsWith(CrashNeedles.USER_PREFIX) -> null
+            else -> entry
+        }
+    }
+    val removedUsers = removed.mapNotNull { entry ->
+        when {
+            entry.startsWith(CrashNeedles.USER_PREFIX) -> entry.removePrefix(CrashNeedles.USER_PREFIX)
+            entry.startsWith(CrashNeedles.SERVER_PREFIX) -> null
+            else -> entry
+        }
+    }
     return ScrubNeedles(
-        servers = (addresses + removed).filter { it.isNotBlank() }.distinct(),
-        users = (servers.map { it.username } + removed).filter { it.isNotBlank() }.distinct(),
+        servers = (currentServers + removedServers).filter { it.isNotBlank() }.distinct(),
+        users = (servers.map { it.username } + removedUsers).filter { it.isNotBlank() }.distinct(),
         packageName = "app.winters.octo",
         folders = listOf(System.getProperty("user.home").orEmpty(), System.getProperty("java.io.tmpdir").orEmpty()),
-        devices = listOf(deviceId(settings)),
+        devices = emptyList(),
         computers = listOf(computerName()),
     )
 }

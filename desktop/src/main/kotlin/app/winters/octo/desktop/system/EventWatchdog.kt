@@ -18,7 +18,7 @@ class EventWatchdog(
     private val lateMs: Long = 2000,
 ) {
     private var lastTick = Long.MIN_VALUE
-    private var postedAt = Long.MIN_VALUE
+    @Volatile private var postedAt = Long.MIN_VALUE
     @Volatile private var answeredAt = Long.MIN_VALUE
     private var reported = false
     private var lastEngine = 0L
@@ -38,13 +38,14 @@ class EventWatchdog(
             reported = false
             return
         }
-        if (postedAt == Long.MIN_VALUE) {
+        val pending = postedAt
+        if (pending == Long.MIN_VALUE) {
             postedAt = now
             reported = false
             post(Runnable { postedAt = Long.MIN_VALUE; answeredAt = nowMs() })
             return
         }
-        if (!reported && now - postedAt >= freezeMs) {
+        if (!reported && now - pending >= freezeMs) {
             val stack = stackOf() ?: return
             if (idle(stack)) return
             reported = true

@@ -1048,7 +1048,7 @@ class AppState(
     // for it are deleted too, otherwise they stay in case it is added again.
     fun removeServer(id: String, forgetHere: Boolean) {
         val server = accounts.find(id) ?: return
-        CrashNeedles.record(logFolder(os), listOf(server.address, server.username) + listOfNotNull(server.home), System.currentTimeMillis())
+        CrashNeedles.record(logFolder(os), CrashNeedles.ofServer(server), System.currentTimeMillis())
         val inUse = id == connection?.server?.id
         if (inUse) leaveServer()
         // Taken now, as a sign-out takes its own.

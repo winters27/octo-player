@@ -403,8 +403,8 @@ class Accounts(
             val filled = filled(old, request) ?: return@withLock missingSecret(request)
             val outcome = keep(filled, use = id == settings.current.activeServer, generation, replacing = old, label = label)
             val after = find(id)
-            if (after == null || after.address != old.address || after.username != old.username) {
-                runCatching { onNeedlesRemoved(listOf(old.address, old.username) + listOfNotNull(old.home)) }
+            if (after == null || after.address != old.address || after.home != old.home || after.label != old.label || after.username != old.username) {
+                runCatching { onNeedlesRemoved(app.winters.octo.desktop.system.CrashNeedles.ofServer(old)) }
             }
             outcome
         }
@@ -830,6 +830,7 @@ class Accounts(
             old
         }
         if (old != null) {
+            runCatching { onNeedlesRemoved(app.winters.octo.desktop.system.CrashNeedles.ofServer(old)) }
             writer.withLock {
                 // The list without it goes to disk before its items go.
                 withContext(Dispatchers.IO) { settings.flushNow() }

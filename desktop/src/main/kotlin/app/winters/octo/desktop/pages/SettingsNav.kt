@@ -1,5 +1,7 @@
 package app.winters.octo.desktop.pages
 
+import app.winters.octo.diagnostics.crash.CrashRules
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -437,7 +439,9 @@ private fun settingsHere(app: AppState): SettingsHere {
         engine = app.sound != null,
         family = app.connection?.family == true,
         nativeHost = system?.nativeHost == true,
-        octo = app.accounts.servers.any { app.accounts.crashFacts(it.id)?.octo == true },
+        octo = app.accounts.servers.any {
+            !CrashRules.kept(app.accounts.crashFacts(it.id), switchOn = true)
+        },
     )
 }
 

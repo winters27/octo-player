@@ -34,6 +34,7 @@ import app.winters.octo.desktop.system.IssueLookup
 import app.winters.octo.desktop.system.openInBrowser
 import app.winters.octo.diagnostics.crash.CrashRecord
 import app.winters.octo.diagnostics.crash.CrashReports
+import app.winters.octo.diagnostics.crash.CrashRules
 import app.winters.octo.diagnostics.crash.CrashState
 import app.winters.octo.diagnostics.crash.Draft
 import app.winters.octo.diagnostics.crash.IssueDraft
@@ -96,6 +97,9 @@ internal fun openCrashList(app: AppState) {
     }
 }
 
+private fun crashHeading(record: CrashRecord): String =
+    if (record.report.place.isBlank()) record.report.problem else "${record.report.problem} in ${record.report.place}"
+
 @Composable
 private fun CrashRow(record: CrashRecord, serverLabel: String, open: () -> Unit) {
     Card {
@@ -105,7 +109,7 @@ private fun CrashRow(record: CrashRecord, serverLabel: String, open: () -> Unit)
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
-                Txt("${record.report.problem} in ${record.report.place}", DesktopType.body, OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
+                Txt(crashHeading(record), DesktopType.body, OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
                 Txt("${crashWhen(record.report.happenedAtMs())} · ${crashStateWords(record.state, serverLabel)}", DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
             }
             RowAction("Open", open)
@@ -116,14 +120,18 @@ private fun CrashRow(record: CrashRecord, serverLabel: String, open: () -> Unit)
 private fun app.winters.octo.diagnostics.crash.CrashReport.happenedAtMs(): Long =
     runCatching { Instant.parse(happenedAt).toEpochMilli() }.getOrDefault(0L)
 
+private val MANUAL_SEND_STATES = setOf(CrashState.Kept, CrashState.Waiting, CrashState.GaveUp, CrashState.Refused)
+
 internal fun openCrashDetail(app: AppState, id: String) {
     val runtime = app.crash ?: return
     val record = runtime.store.get(id) ?: return
     val serverLabel = app.accounts.find(record.serverId)?.label.orEmpty()
+    val canSend = record.state in MANUAL_SEND_STATES &&
+        !CrashRules.kept(record.serverId?.let(app.accounts::crashFacts), app.settings.current.crash.send)
     val close = FocusRequester()
     app.popups.showCentred(width = SettingsSize.Sheet, over = app.settingsColumn(), first = close) { dismiss ->
         PopupPadding {
-            SheetQuestion("${record.report.problem} in ${record.report.place}", crashStateWords(record.state, serverLabel))
+            SheetQuestion(crashHeading(record), crashStateWords(record.state, serverLabel))
             Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.S)) {
                 InfoRow("When", null, crashWhen(record.report.happenedAtMs()))
                 InfoRow("Version", null, "${record.report.appVersion} (${record.report.build})")
@@ -141,8 +149,9 @@ internal fun openCrashDetail(app: AppState, id: String) {
                     dismiss()
                     runtime.store.remove(id)
                 }, icon = OctoIcons.Delete)
-                if (record.state == CrashState.Kept || record.state == CrashState.Waiting || record.state == CrashState.GaveUp) {
-                    GlazeCapsule(null, "Send now", { app.scope.launch(Dispatchers.IO) { runtime.sendNow(id) }; dismiss() }, height = ControlHeight.L)
+                if (canSend) {
+                    val sendLabel = if (serverLabel.isBlank()) "Send now" else "Send to $serverLabel"
+                    GlazeCapsule(null, sendLabel, { app.scope.launch(Dispatchers.IO) { runtime.sendNow(id) }; dismiss() }, height = ControlHeight.L)
                 }
                 GlazeCapsule(null, "Copy report", { copyReport(app, record) }, height = ControlHeight.L)
                 GlazeCapsule(null, "Report on GitHub", { dismiss(); reportOnGitHub(app, record) }, height = ControlHeight.L)
@@ -192,11 +201,22 @@ internal fun reportOnGitHub(app: AppState, record: CrashRecord) {
     val draft = IssueDraft.build(CrashReports.draftInput(record.report, record.report.details))
     val repo = IssueDraft.repoFor("desktop")
     app.scope.launch(Dispatchers.IO) {
+        var wasCopied = false
         reportFlow(
             draft = draft,
-            copy = ::copyText,
+            copy = { text -> copyText(text).also { wasCopied = it } },
             lookup = { GitHubIssues.lookup(record.report.signature, repo) },
-            openUrl = { openInBrowser(it); app.notice = "Opened a new issue. The details are on your clipboard to paste." },
+            openUrl = { url ->
+                openInBrowser(url)
+                val copied = wasCopied
+                app.scope.launch {
+                    app.notice = if (copied) {
+                        "Opened a new issue. The details are on your clipboard to paste."
+                    } else {
+                        "Opened a new issue. Copy the details from this crash in Octo to paste."
+                    }
+                }
+            },
             existing = { number, url, copied -> app.scope.launch { alreadyOnGitHub(app, number, url, copied) } },
         )
     }

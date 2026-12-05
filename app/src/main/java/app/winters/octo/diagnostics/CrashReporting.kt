@@ -138,7 +138,7 @@ class CrashReporting @Inject constructor(
     // The person's own "Send to <server>"; the state it ends in, or null.
     suspend fun sendNow(id: String): CrashState? {
         refresh()
-        return send.sendNow(id)
+        return withContext(Dispatchers.IO) { send.sendNow(id) }
     }
 
     suspend fun remove(id: String): Boolean = withContext(Dispatchers.IO) { store.remove(id) }

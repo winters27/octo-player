@@ -31,7 +31,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
-private class StoreFailed(why: String) : CancellationException(why)
+private class StoreFailed(val key: String, why: String) : CancellationException(why)
 
 class CollectorRun(val stored: Int, val ended: PassEnd?)
 
@@ -61,12 +61,15 @@ class DesktopCrashCollector(
     private val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
     private val lock = Any()
     private var running = false
+    private var poisonedChecked = false
+    private var skipKeys: Set<String> = emptySet()
 
     companion object {
         val SOURCES = listOf("jvm", "engine", "hsErr")
         const val FOLD_MS = 10_000L
         const val ENGINE_PREFIX = "engine-panic-"
         const val INTERNAL = "app.winters.octo.audio.InternalException"
+        private val COLLECTOR_CLASSES = setOf("DesktopCrashCollector", "HsErrScan", "EngineFrames", "JvmCrashText")
     }
 
     // Single flight: a caller that arrives while a run is going gets null.
@@ -89,41 +92,46 @@ class DesktopCrashCollector(
         val markers = CollectorMarkers(File(logs, "collecting.json"))
         val stateFile = CollectorStateFile(File(logs, "crash-collector.json"))
         val pass = CollectorPass(markers, stateFile, clock)
-        val evidence = object : DeathEvidence {
-            override fun proofSince(markedAt: Long): Boolean =
-                jvmNotes().any { it.first.kind == NoteKind.Crash && it.first.atMs >= markedAt } ||
-                    HsErrScan.scan(hsErrFolders(), markedAt - 1, now, owner).isNotEmpty()
+        if (!poisonedChecked) {
+            val evidence = object : DeathEvidence {
+                override fun proofSince(markedAt: Long): Boolean =
+                    jvmNotes().any { (n, f) -> n.kind == NoteKind.Crash && n.atMs >= markedAt && hasCollectorFrame(f) }
 
-            override fun explainedBetween(markedAt: Long, until: Long): Boolean =
-                jvmNotes().any { it.first.atMs in markedAt..until }
+                override fun explainedBetween(markedAt: Long, until: Long): Boolean =
+                    jvmNotes().any { it.first.atMs in markedAt..until }
+            }
+            val start = PoisonGuard.atStart(markers.read(), evidence)
+            markers.write(start.map)
+            skipKeys = start.skip
+            poisonedChecked = true
         }
-        val start = PoisonGuard.atStart(markers.read(), evidence)
-        markers.write(start.map)
         var state = stateFile.read() ?: CollectorState.firstRun(now, SOURCES)
         var stored = 0
         try {
             val jvm = jvmNotes().map { (name, file) -> PassItem(file.name, name.atMs) to file }
-            val a = pass.run("jvm", state, jvm.map { it.first }, start.skip) { item ->
-                storeJvm(jvm.first { it.first.key == item.key }.second)
+            val a = pass.run("jvm", state, jvm.map { it.first }, skipKeys) { item ->
+                storeJvm(jvm.first { it.first.key == item.key }.second, item.key)
                 stored++
             }
             state = a.first
             if (a.second == PassEnd.WriteFailed) return CollectorRun(stored, a.second)
             val eng = engineNotes().map { f -> PassItem(f.name, engineAt(f.name)) to f }
-            val b = pass.run("engine", state, eng.map { it.first }, start.skip) { item ->
-                storeEngine(eng.first { it.first.key == item.key }.second)
+            val b = pass.run("engine", state, eng.map { it.first }, skipKeys) { item ->
+                storeEngine(eng.first { it.first.key == item.key }.second, item.key)
                 stored++
             }
+            pruneEngineNotes()
             state = b.first
             if (b.second == PassEnd.WriteFailed) return CollectorRun(stored, b.second)
             val hs = HsErrScan.scan(hsErrFolders(), state.after["hsErr"] ?: 0L, now, owner)
             val hsItems = hs.map { h -> PassItem("hserr-${h.file?.name}-${h.timeMs}", h.timeMs) to h }
-            val c = pass.run("hsErr", state, hsItems.map { it.first }, start.skip) { item ->
-                storeHsErr(hsItems.first { it.first.key == item.key }.second)
+            val c = pass.run("hsErr", state, hsItems.map { it.first }, skipKeys) { item ->
+                storeHsErr(hsItems.first { it.first.key == item.key }.second, item.key)
                 stored++
             }
             return CollectorRun(stored, c.second)
         } catch (e: StoreFailed) {
+            markers.clear(e.key)
             return CollectorRun(stored, PassEnd.WriteFailed)
         }
     }
@@ -154,20 +162,36 @@ class DesktopCrashCollector(
     private fun engineNotes(): List<File> =
         notes.listFiles { f -> f.name.startsWith(ENGINE_PREFIX) && f.name.endsWith(".txt") }.orEmpty().sortedBy { engineAt(it.name) }
 
+    private fun pruneEngineNotes() {
+        val list = engineNotes()
+        if (list.size <= CrashNote.KEPT_PER_KIND) return
+        list.take(list.size - CrashNote.KEPT_PER_KIND).forEach { runCatching { it.delete() } }
+    }
+
+    private fun hasCollectorFrame(file: File): Boolean = runCatching {
+        val note = JvmCrashText.parse(file.readText(Charsets.UTF_8)) ?: return@runCatching false
+        note.resolved().any { frames ->
+            frames.any { raw ->
+                val cls = JvmFrame.parse(raw).className
+                cls.startsWith("app.winters.octo.desktop.system.") && COLLECTOR_CLASSES.any { it in cls }
+            }
+        }
+    }.getOrDefault(false)
+
     private fun engineAt(name: String): Long = name.removePrefix(ENGINE_PREFIX).substringBefore('-').toLongOrNull() ?: 0L
 
     private fun innermost(file: File): String? =
         runCatching { JvmCrashText.parse(file.readText(Charsets.UTF_8))?.blocks?.lastOrNull()?.className }.getOrNull()
 
-    private fun put(facts: CrashFacts) {
+    private fun put(itemKey: String, facts: CrashFacts) {
         val server = serverId()
         val state = CrashRules.stateAtCollection(server?.let(this.facts), switchOn())
         val report = CrashReports.make(facts, needles().config())
         val result = store.put(report, state, server)
-        if (result is CrashPut.Failed) throw StoreFailed(result.reason)
+        if (result is CrashPut.Failed) throw StoreFailed(itemKey, result.reason)
     }
 
-    private fun storeJvm(file: File) {
+    private fun storeJvm(file: File, markerKey: String) {
         val name = NoteName.parse(file.name) ?: return
         val note = JvmCrashText.parse(file.readText(Charsets.UTF_8)) ?: return
         if (innermost(file) == INTERNAL && engineNotes().any { abs(engineAt(it.name) - name.atMs) <= FOLD_MS }) return
@@ -176,6 +200,7 @@ class DesktopCrashCollector(
         val signature = if (freeze) freezeSignature(note) else summary.signature
         val details = jvmDetails(note, name)
         put(
+            markerKey,
             CrashFacts(
                 platform = "desktop", os = wireOs(os), kind = name.kind.word, installId = installId(), itemKey = "jvm:${file.name}",
                 appVersion = versionOf(note), build = buildOf(note), system = systemOf(note), happenedAtMs = name.atMs,
@@ -194,7 +219,7 @@ class DesktopCrashCollector(
         return CrashSignature.hash("desktop", "freeze", keys)
     }
 
-    private fun storeEngine(file: File) {
+    private fun storeEngine(file: File, markerKey: String) {
         val text = file.readText(Charsets.UTF_8)
         val headLines = text.substringBefore("backtrace:\n").lines().drop(1)
         val head = headLines.mapNotNull { l -> l.indexOf('=').takeIf { it > 0 }?.let { l.substring(0, it) to l.substring(it + 1) } }.toMap()
@@ -215,6 +240,7 @@ class DesktopCrashCollector(
         val noteStamp = LocalDateTime.ofInstant(Instant.ofEpochMilli(atMs), zone).format(stamp)
         val startStamp = LocalDateTime.ofInstant(Instant.ofEpochMilli(startMs), zone).format(stamp)
         put(
+            markerKey,
             CrashFacts(
                 platform = "desktop", os = wireOs(os), kind = "panic", installId = installId(), itemKey = "engine:${file.name}",
                 appVersion = head["version"].orEmpty(), build = head["build"].orEmpty(), system = head["os"].orEmpty(), happenedAtMs = atMs,
@@ -225,7 +251,7 @@ class DesktopCrashCollector(
         )
     }
 
-    private fun storeHsErr(h: HsErr) {
+    private fun storeHsErr(h: HsErr, markerKey: String) {
         val signature = CrashSignature.hash("desktop", "native", HsErrScan.keyLines(h))
         val startStamp = LocalDateTime.ofInstant(Instant.ofEpochMilli(h.timeMs - h.elapsedSeconds * 1000), ZoneId.systemDefault()).format(stamp)
         val noteStamp = LocalDateTime.ofInstant(Instant.ofEpochMilli(h.timeMs), ZoneId.systemDefault()).format(stamp)
@@ -241,6 +267,7 @@ class DesktopCrashCollector(
         val place = h.problematic.getOrNull(1)?.let { Regex("""\[([^\]+]+)""").find(it)?.groupValues?.get(1) } ?: h.problematic.firstOrNull().orEmpty()
         val problem = h.signal.split(' ').firstOrNull { it.startsWith("SIG") || it.startsWith("EXCEPTION_") }?.trimEnd(',', '(') ?: "native crash"
         put(
+            markerKey,
             CrashFacts(
                 platform = "desktop", os = wireOs(os), kind = "native", installId = installId(), itemKey = "hserr:${h.file?.name}:${h.timeMs}",
                 appVersion = h.version.ifBlank { "unknown" }, build = h.build.ifBlank { "0" }, system = h.jre, happenedAtMs = h.timeMs,

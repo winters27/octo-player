@@ -137,10 +137,22 @@ class CrashSend(
                 }
                 ClientOpen.NeedsHttps -> Unit
                 is ClientOpen.Ready -> try {
-                    for (record in records) {
-                        when (sendOne(record, opened.client, serverFacts?.label)) {
+                    for ((index, record) in records.withIndex()) {
+                        when (val step = sendOne(record, opened.client, serverFacts?.label)) {
                             Step.Sent -> sent++
                             Step.Went -> Unit
+                            Step.TooOld -> {
+                                for (rest in records.drop(index + 1)) {
+                                    store.update(rest.report.id) { it.copy(state = CrashState.ServerTooOld) }
+                                }
+                                break
+                            }
+                            is Step.WaitServer -> {
+                                for (rest in records.drop(index + 1)) {
+                                    store.update(rest.report.id) { it.copy(state = CrashState.Waiting, retryAfter = step.until) }
+                                }
+                                break
+                            }
                             Step.Stop -> return@withLock PassResult(sent, true)
                         }
                     }
@@ -170,7 +182,13 @@ class CrashSend(
         store.get(id)?.state
     }
 
-    private enum class Step { Sent, Went, Stop }
+    private sealed interface Step {
+        data object Sent : Step
+        data object Went : Step
+        data object TooOld : Step
+        data class WaitServer(val until: Long) : Step
+        data object Stop : Step
+    }
 
     // Sends one report: the answer's row of the table, then the record's new
     // state. Stop when the server could not be reached.
@@ -203,20 +221,21 @@ class CrashSend(
                 CrashOutcome.TooOld -> {
                     synchronized(this) { record.serverId?.let { tooOldTried.add(it) } }
                     store.update(record.report.id) { it.copy(state = CrashState.ServerTooOld) }
-                    return Step.Went
+                    return Step.TooOld
                 }
                 is CrashOutcome.Wait -> {
+                    val now = clock()
                     if (outcome.counted || outcome.until == 0L) synchronized(this) { failedHere.add(record.report.id) }
                     store.update(record.report.id) { current ->
                         val tries = current.tries + if (outcome.counted) 1 else 0
-                        val gaveUp = tries >= MAX_TRIES || clock() - current.storedAt > GIVE_UP_MS
+                        val gaveUp = tries >= MAX_TRIES || now - current.storedAt > GIVE_UP_MS
                         current.copy(
                             state = if (gaveUp) CrashState.GaveUp else CrashState.Waiting,
                             tries = tries,
                             retryAfter = outcome.until,
                         )
                     }
-                    return Step.Went
+                    return if (!outcome.counted && (outcome.until == Long.MAX_VALUE || outcome.until > now)) Step.WaitServer(outcome.until) else Step.Went
                 }
             }
         }

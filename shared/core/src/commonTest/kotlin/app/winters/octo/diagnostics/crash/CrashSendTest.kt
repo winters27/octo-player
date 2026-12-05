@@ -171,12 +171,12 @@ class CrashSendTest {
         rig.send.pass()
         assertEquals(CrashState.ServerTooOld, rig.store.get("aaaa0001")!!.state)
         assertEquals(CrashState.ServerTooOld, rig.store.get("aaaa0002")!!.state)
-        assertEquals(2, rig.poster.bodies.size)
+        assertEquals(1, rig.poster.bodies.size)
         rig.send.pass()
-        assertEquals(2, rig.poster.bodies.size)
+        assertEquals(1, rig.poster.bodies.size)
         rig.send.onSignIn()
         rig.send.pass()
-        assertEquals(4, rig.poster.bodies.size)
+        assertEquals(2, rig.poster.bodies.size)
     }
 
     @Test

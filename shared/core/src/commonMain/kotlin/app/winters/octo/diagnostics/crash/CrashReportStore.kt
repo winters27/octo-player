@@ -121,7 +121,8 @@ class CrashReportStore private constructor(private val folder: File, private val
     private fun trim() {
         folder.listFiles { f -> f.isFile && f.name.endsWith(".part") }?.forEach { runCatching { it.delete() } }
         folder.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.forEach { file ->
-            val readable = runCatching { CrashJson.decodeRecord(file.readText(Charsets.UTF_8)) }.getOrNull() != null
+            val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return@forEach
+            val readable = runCatching { CrashJson.decodeRecord(raw) }.getOrNull() != null
             if (!readable) runCatching { file.delete() }
         }
         val records = readAll()
