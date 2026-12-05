@@ -14,7 +14,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 // The one line the card on Home shows. Kept short.
-const val WhatsNewSummary = "Remove waiting downloads, artists' other releases, clearer health"
+const val WhatsNewSummary = "Add albums from covers, live rings, crash reports"
 
 // What this update brings, part by part, as markdown in the app's assets.
 // Rewrite it with each update.

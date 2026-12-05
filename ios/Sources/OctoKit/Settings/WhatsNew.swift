@@ -4,7 +4,7 @@ import Foundation
 /// as markdown. Both are rewritten with each update.
 public enum WhatsNew {
     /// The one line the card on Home shows. Kept short.
-    public static let summary = "Remove waiting downloads, artists' other releases, clearer health"
+    public static let summary = "Add albums from covers, live rings, crash reports"
 
     /// Whether the card about what is new should show: once after each new version, not again
     /// for a later build of the same version (TestFlight raises the build on every upload), and
@@ -26,25 +26,20 @@ public enum WhatsNew {
     }
 
     public static let notes = """
-    **Remove** for downloads that wait, **an artist's other releases** on their page, **Library health** that says who can fix it, and a lighter, steadier app.
+    **Add an album right from its cover**, **live seven-stage download rings**, **animated cover washes**, and **on-device crash reports**.
 
     ## Playing
 
-    - **Octo opens steadier.** It reads nothing from the phone before its first unlock, and a press, a link or a Siri request that starts Octo waits for your library to open.
+    - **Smooth handoff from outside songs.** When a song you started playing from outside your library finishes downloading, it hands off quietly to your library copy without interrupting playback.
 
     ## Your server
 
-    - **Remove a download that waits.** A song you hearted that is still waiting has Remove in its row, in its swipe and in its log. It asks first and takes your heart back. Needs Octo server 2026.12.02.
-    - **An artist's other releases.** A library artist's page lists the rest of their releases from your Octo server, on shelves of their own after your library's, newest first. With Library songs only on, they stay hidden.
-    - **Search marks what you don't have.** Songs and albums found outside your library start under a quiet "Not in your library" divider, and artists never carry a plus.
-    - **Library health says who can fix each check**, what to do by hand, and what a join left apart and why. Needs Octo server 2026.12.02.
-    - The sign-in page's Advanced line reads "Sign-in page, home address and more", on one line.
+    - **Add an album from its cover.** Outside and partly owned album cards carry a glass plus button in the bottom-right corner that asks your Octo server for the album or its missing songs, fills a progress ring, flashes a checkmark, and fades away once it lands.
+    - **Live download rings everywhere.** Song and album add buttons show every stage of the download with real progress. Needs Octo server 2026.12.05 for live YouTube byte progress.
 
     ## Your phone
 
-    - **Memory stays flat on long listening:** covers decode at the size they show, and the library keeps only what it needs.
-    - A damaged library file is opened fresh, and Octo says so.
-    - A launch in the background never starts a library copy.
+    - **Crash reports.** Settings > About > Crash reports collects MetricKit crashes, hangs and launch loops, strips names, paths, addresses and tokens, opens a pre-filled or matching GitHub issue only when you press Report on GitHub, and can optionally send scrubbed reports to your own Octo server.
 
     ## Lyrics
 
@@ -56,14 +51,10 @@ public enum WhatsNew {
 
     ## Look
 
-    - At the largest text sizes, health pages, download logs and buttons wrap their words instead of running off the screen.
-    - Warning words read clearly on the light themes.
+    - **Animated cover washes.** The player color wash follows an animated cover's poster frame.
 
     ## iPhone
 
-    - **Signed until.** When Octo was sideloaded, Settings > About shows the date its signing ends, and a notice comes the day before, so you know when to refresh it in AltStore or SideStore.
-    - Octo asks for Siri only when its signing allows Siri.
-    - **CarPlay** says why its lists are not there yet, and tries again while the car stays connected.
-    - **Details for a bug report** in Settings > About > Help: one text file you can read before it leaves the phone, with addresses, names and tokens taken out.
+    - Add buttons and progress rings carry clear VoiceOver labels for each download stage.
     """
 }

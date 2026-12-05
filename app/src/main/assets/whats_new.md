@@ -1,4 +1,4 @@
-**Remove for downloads that wait**, **an artist's other releases on their page**, **Library health that says who can fix it**, and **memory that stays flat on long listening**.
+**Add an album right from its cover**, **live seven-stage download rings**, **smooth animated cover washes**, and **on-device crash reports**.
 
 ## Sound
 
@@ -6,24 +6,16 @@
 
 ## Library
 
-- **An artist's other releases.** A library artist's page now lists the rest of their releases from your Octo server, on shelves of their own after your library's: Albums, Singles and EPs, and so on, newest first. They show at once when you come back to the artist and stay put while you pull to refresh. With Library songs only on, they stay hidden.
-- **Search marks what you don't have.** Songs and albums found outside your library start under a quiet "Not in your library" divider. Artists never carry a plus, since you add their music, not them.
-- **Library health says who can fix each check.** If you're on your server's Library actions list, the fix buttons are right there. If you're not, the page says who can fix it, and the way to fix it by hand stays underneath.
-- A join that leaves an album showing apart says so before and after, and why, such as albums your library server groups by folder.
-- A long run notice keeps to half the screen and scrolls, and its Undo shows at once.
+- **Add an album from its cover.** Outside and partly owned album cards carry a dark glass plus button in the bottom-right corner. Tapping it asks your Octo server for the album or its missing songs, fills a progress ring as it downloads, flashes a checkmark, and fades away once the album is in your library.
 
 ## Playback
 
-- **The sleep timer's Stop after a song** holds when that song is far down Up next, and taking the song out of Up next turns the timer off.
-- A rare stop of the app just as a song started is fixed.
-- Covers a car or a Bluetooth stereo could read are taken back when playback ends, and a play started while Octo is in the background no longer keeps it running.
-- Headphone resume says what the phone keeps: playback paused in the last 10 minutes.
+- **Smooth handoff from outside songs.** When a song you started playing from outside your library finishes downloading, playback hands off quietly to your library copy without interrupting the track.
+- **Full-screen animated covers melt cleanly into the background** without a visible box edge, and the player color wash follows the animated cover's poster frame.
 
 ## Server
 
-- **Remove a download that waits.** A song you hearted that is still waiting has a Remove button in its row and in its log. It asks first, takes your heart back, and the song's add button comes back. Needs Octo server 2026.12.02.
-- Library health's who-can-fix words, and a join's before and after, need Octo server 2026.12.02.
-- The sign-in page's Advanced line reads "Sign-in page, home address and more", on one line.
+- **Live download rings everywhere.** Song and album add buttons show every stage of the download (waiting, searching, downloading, checking, adding to your library) with live progress. Needs Octo server 2026.12.05 for live YouTube byte progress.
 
 ## Lyrics
 
@@ -35,10 +27,9 @@
 
 ## Everyday touches
 
-- **Memory stays flat on long listening.** Caches let go of what they no longer need, so the app stays light after hours of play.
-- Sheets keep their buttons in reach on short screens, and buttons and song rows keep their words at the largest text sizes.
+- Add buttons and progress rings carry clear voice labels for each stage of a download.
 
 ## Settings
 
-- **Details for a bug report.** Settings > About > Help gathers Octo's version, your phone's model and system, memory use and the main settings into one text file. You see everything in it before it leaves the phone, and addresses, names and tokens are taken out first.
-- From Android 14 on, the memory log notes when the phone may stop Octo for memory, so a report can say where the memory went.
+- **Crash reports.** Settings > About > Crash reports collects app crashes, ANRs and launch loops on the phone, takes out names, paths, addresses and tokens, and opens a pre-filled or matching GitHub issue when you press Report on GitHub.
+- When connected to an Octo server, an opt-in switch can also send scrubbed reports to your own server. Nothing ever goes to GitHub on its own.
