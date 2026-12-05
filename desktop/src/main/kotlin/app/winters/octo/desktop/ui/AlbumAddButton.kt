@@ -30,8 +30,10 @@ import androidx.compose.ui.unit.dp
 import app.winters.octo.design.FocusRing
 import app.winters.octo.design.FrameSize
 import app.winters.octo.design.Glyph
+import app.winters.octo.design.IconSize
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoTooltip
+import app.winters.octo.design.Space
 import app.winters.octo.design.hoverLift
 import app.winters.octo.design.motionScale
 import app.winters.octo.desktop.AppState
@@ -50,10 +52,10 @@ import kotlinx.coroutines.delay
 // from the cover's corner, the ring inside it (the song button's), and the
 // plus at rest, the size the ring draws its own plus.
 private val AlbumAddDisc = 30.dp
-private val AlbumAddInset = 6.dp
+private val AlbumAddInset = Space.S
 private val AlbumAddRing = 24.dp
 private val AlbumAddGlyph = 12.dp
-private val AlbumAddFilm = Color.Black.copy(alpha = 0.42f)
+private val AlbumAddFilm = Color.Black.copy(alpha = 0.58f)
 
 // How long the check's moment lasts before the button fades, as on the phones.
 const val CHECK_MOMENT_MS = 1_500L
@@ -136,8 +138,8 @@ fun AlbumAddButton(app: AppState, album: Album) {
             ) {
                 androidx.compose.runtime.key(album.id) {
                     when (phase) {
-                        FetchPhase.None -> Glyph(OctoIcons.AddToLibrary, size = AlbumAddGlyph, tint = Color.White, exact = true)
-                        is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = AlbumAddRing, tint = Color.White, exact = true)
+                        FetchPhase.None -> CrispPlus(AlbumAddGlyph, Color.White)
+                        is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = IconSize.Toolbar, tint = Color.White)
                         else -> FetchRing(phase, AlbumAddRing, Color.White)
                     }
                 }

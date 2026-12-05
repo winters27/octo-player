@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.winters.octo.design.Glyph
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
@@ -119,7 +120,7 @@ fun FetchRing(phase: FetchPhase, size: Dp, ink: Color) {
         }
         Crossfade(ringGlyph(phase), animationSpec = if (still) snap() else tween(GLYPH_FADE_MS), label = "fetch glyph") { glyph ->
             when (glyph) {
-                RingGlyph.Plus -> Glyph(OctoIcons.AddToLibrary, size = size * 0.5f, tint = ink.copy(alpha = 0.6f), exact = true)
+                RingGlyph.Plus -> CrispPlus(size * 0.5f, ink.copy(alpha = 0.6f))
                 RingGlyph.Search -> Glyph(OctoIcons.Search, size = size * 0.5f, tint = ink, exact = true)
                 RingGlyph.Arrow -> Glyph(OctoIcons.Descending, size = size * 0.5f, tint = ink, exact = true)
                 RingGlyph.Wave -> Glyph(OctoIcons.Lossless, size = size * 0.5f, tint = ink, exact = true)
@@ -130,5 +131,19 @@ fun FetchRing(phase: FetchPhase, size: Dp, ink: Color) {
                 RingGlyph.Alert -> Glyph(OctoIcons.Info, size = size, tint = OctoColors.Error, exact = true)
             }
         }
+    }
+}
+
+// A whole-pixel symmetrical plus for the small add disc and waiting ring, where
+// a 256-unit vector icon scaled down to 12 dp would smear below 1 px at 1x.
+@Composable
+internal fun CrispPlus(size: Dp, tint: Color) {
+    Canvas(Modifier.size(size)) {
+        val stroke = max(2f, kotlin.math.round(2.dp.toPx()))
+        val half = stroke / 2f
+        val midX = this.size.width / 2f
+        val midY = this.size.height / 2f
+        drawLine(tint, Offset(half, midY), Offset(this.size.width - half, midY), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(midX, half), Offset(midX, this.size.height - half), strokeWidth = stroke, cap = StrokeCap.Round)
     }
 }

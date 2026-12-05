@@ -69,7 +69,7 @@ private val AlbumAddGlyph = 12.dp
 
 // Dark enough under the white glyph to read on a white cover; the glass
 // edge shows it on a dark one.
-private val AlbumAddFilm = Color.Black.copy(alpha = 0.42f)
+private val AlbumAddFilm = Color.Black.copy(alpha = 0.58f)
 
 @HiltViewModel
 class AlbumAddViewModel @Inject constructor(

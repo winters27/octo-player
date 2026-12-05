@@ -298,13 +298,13 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
         // The panel toggles and the way out.
         Row(Modifier.align(Alignment.TopEnd).padding(top = top + 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (live != null) {
-                if (state.queue.size > 1) IconAction(OctoIcons.Queue, "Stations", { app.togglePlayerPanel(SidePanel.Queue) }, size = 36.dp, iconSize = IconSize.Transport, active = app.playerPanel == SidePanel.Queue, tint = ink)
+                if (state.queue.size > 1) IconAction(OctoIcons.Queue, "Stations", { app.togglePlayerPanel(SidePanel.Queue) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Queue, filledWhenOn = true, tint = ink)
                 LiveMoreButton(app, live, state.current?.song?.id.orEmpty(), ink)
             } else {
                 if (app.playerPanel == SidePanel.Lyrics) LyricsMenuButton(app, tint = ink)
-                IconAction(OctoIcons.Lyrics, "Lyrics", { app.togglePlayerPanel(SidePanel.Lyrics) }, size = 36.dp, iconSize = IconSize.Transport, active = app.playerPanel == SidePanel.Lyrics, tint = ink)
-                IconAction(OctoIcons.Queue, "Queue", { app.togglePlayerPanel(SidePanel.Queue) }, size = 36.dp, iconSize = IconSize.Transport, active = app.playerPanel == SidePanel.Queue, tint = ink)
-                IconAction(OctoIcons.Info, "Song details", { app.togglePlayerPanel(SidePanel.Info) }, size = 36.dp, iconSize = IconSize.Transport, active = app.playerPanel == SidePanel.Info, tint = ink)
+                IconAction(OctoIcons.Lyrics, "Lyrics", { app.togglePlayerPanel(SidePanel.Lyrics) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Lyrics, filledWhenOn = true, tint = ink)
+                IconAction(OctoIcons.Queue, "Queue", { app.togglePlayerPanel(SidePanel.Queue) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Queue, filledWhenOn = true, tint = ink)
+                IconAction(OctoIcons.Info, "Song details", { app.togglePlayerPanel(SidePanel.Info) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Info, filledWhenOn = true, tint = ink)
             }
             IconAction(OctoIcons.Collapse, "Close the player", { app.fullPlayer = false }, size = 36.dp, iconSize = IconSize.Transport, tint = ink)
         }
