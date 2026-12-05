@@ -134,10 +134,12 @@ fun AlbumAddButton(app: AppState, album: Album) {
                     .border(FrameSize.Hairline, Color.White.copy(alpha = 0.22f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                when (phase) {
-                    FetchPhase.None -> Glyph(OctoIcons.AddToLibrary, size = AlbumAddGlyph, tint = Color.White)
-                    is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = AlbumAddRing, tint = Color.White)
-                    else -> FetchRing(phase, AlbumAddRing, Color.White)
+                androidx.compose.runtime.key(album.id) {
+                    when (phase) {
+                        FetchPhase.None -> Glyph(OctoIcons.AddToLibrary, size = AlbumAddGlyph, tint = Color.White)
+                        is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = AlbumAddRing, tint = Color.White)
+                        else -> FetchRing(phase, AlbumAddRing, Color.White)
+                    }
                 }
             }
         }

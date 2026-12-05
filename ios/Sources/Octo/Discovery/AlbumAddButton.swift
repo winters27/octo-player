@@ -65,7 +65,7 @@ struct AlbumAddButton: View {
                 case .failed:
                     DownloadAlert(ink: .white).frame(width: Self.ring, height: Self.ring)
                 default:
-                    DownloadRing(phase: phase, calm: calm, ink: .white).frame(width: Self.ring, height: Self.ring)
+                    DownloadRing(phase: phase, calm: calm, ink: .white).frame(width: Self.ring, height: Self.ring).id(albumId)
                 }
             }
             .frame(width: Self.disc, height: Self.disc)
@@ -85,6 +85,11 @@ struct AlbumAddButton: View {
         .accessibilityRemoveTraits(acts ? [] : .isButton)
         .accessibilityHidden(!shows)
         .onAppear { if doneAtFirst == nil { doneAtFirst = done } }
+        .task(id: ids.sorted()) {
+            let releases = ids.map { downloads.showing($0) }
+            defer { releases.forEach { $0() } }
+            try? await Task.sleep(for: .seconds(86_400 * 365))
+        }
         .task(id: done) {
             guard done else {
                 held = false

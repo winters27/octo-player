@@ -2,6 +2,7 @@ package app.winters.octo.desktop.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,10 +16,12 @@ enum class SlotFace { Add, Check, Settled }
 
 // The face a slot moves to. A song already in when the slot first draws is
 // settled at once; one that lands while shown has the check first. Landed
-// means done with its library copy known (`landed`).
+// means done with its library copy known (`landed`). If a landed copy is
+// later deleted (`!landed` or not Done), the slot returns to Add.
 fun nextSlotFace(face: SlotFace?, phase: FetchPhase, landed: Boolean): SlotFace = when {
-    face == null -> if (phase == FetchPhase.Done && landed) SlotFace.Settled else SlotFace.Add
-    face == SlotFace.Add && phase == FetchPhase.Done && landed -> SlotFace.Check
+    phase != FetchPhase.Done || !landed -> SlotFace.Add
+    face == null -> SlotFace.Settled
+    face == SlotFace.Add -> SlotFace.Check
     else -> face
 }
 
@@ -31,7 +34,7 @@ fun afterCheck(face: SlotFace): SlotFace = if (face == SlotFace.Check) SlotFace.
 fun rememberSlotFace(songId: String, phase: FetchPhase, landed: Boolean): SlotFace {
     var face by remember(songId) { mutableStateOf<SlotFace?>(null) }
     val next = nextSlotFace(face, phase, landed)
-    if (next != face) face = next
+    SideEffect { if (next != face) face = next }
     if (next == SlotFace.Check) {
         LaunchedEffect(songId) {
             delay(CHECK_MOMENT_MS)

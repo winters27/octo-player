@@ -82,16 +82,33 @@ import Testing
         #expect(albumFinds(rows, walked: ["al": ["find:0"]])["al"] == ["find:0", "find:1"])
     }
 
+    /// Updating a find from a UI projection with a missing `albumId` keeps the album id it was
+    /// asked under, so relaunch album state and `albumLastAsks` stay intact.
+    @Test func keptFindPreservesExistingAlbumIdWhenIncomingIsMissing() {
+        let before = OnlineSong(id: "find:1", sourceId: "s", nativeId: "1", title: "A", artist: "B",
+                                album: "Al", albumId: "al-1", durationMs: 180_000, seenAt: 10, requestedAt: 10, adoptedId: "")
+        let incomingNil = OnlineSong(id: "find:1", sourceId: "s", nativeId: "1", title: "A", artist: "B",
+                                     album: "Al", albumId: nil, durationMs: 0, seenAt: 20, requestedAt: 0, adoptedId: "")
+        let incomingEmpty = OnlineSong(id: "find:1", sourceId: "s", nativeId: "1", title: "A", artist: "B",
+                                       album: "Al", albumId: "", durationMs: 0, seenAt: 20, requestedAt: 0, adoptedId: "")
+        let mergedNil = keptFind(incomingNil, before)
+        let mergedEmpty = keptFind(incomingEmpty, before)
+        #expect(mergedNil.albumId == "al-1")
+        #expect(mergedEmpty.albumId == "al-1")
+        #expect(mergedNil.requestedAt == 10)
+        #expect(mergedNil.durationMs == 180_000)
+    }
+
     /// The full player's add button waits the check's whole moment before it turns, and the heart
     /// it turns into is the library song's, not the find's.
     @Test func thePlayerHoldsTheCheckThenShowsTheLibraryHeart() throws {
         let sources = try LaunchSourceTests.sources()
         let player = try LaunchSourceTests.code(at: "Octo/Player/NowPlayingView.swift", in: sources)
-        #expect(player.contains("FindSwap(find: song, offersAdd: true, holdMs: checkMomentMs)"))
-        #expect(player.contains("downloads.adoptions?[findServerId(song.id)]"))
+        #expect(player.contains("FindSlot(serverId: findServerId(song.id), holdMs: checkMomentMs)"))
+        #expect(player.contains("PlayerHeart(liked: likes.isLiked(libraryId), ink: ink)"))
         let swap = try LaunchSourceTests.code(at: "Octo/Discovery/FindSwap.swift", in: sources)
         #expect(swap.contains("Task.sleep(for: .milliseconds(holdMs))"))
-        #expect(swap.contains("serverId: findServerId(find.id)"))
+        #expect(swap.contains("struct FindSlot<Add: View, Heart: View>"))
         #expect(checkMomentMs == 1_500)
     }
 }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 // Where fetching one song into the library has got to, as the "+" button
 // shows it: the plus, a ring filling, a check, or an alert.
@@ -51,7 +52,7 @@ fun phaseText(phase: FetchPhase): String = when (phase) {
     FetchPhase.None -> "Not in your library"
     FetchPhase.Waiting -> "Waiting its turn"
     FetchPhase.Searching -> "Searching for a source"
-    is FetchPhase.Downloading -> phase.progress?.let { "Downloading, ${(it * 100).toInt()} percent" } ?: "Downloading"
+    is FetchPhase.Downloading -> phase.progress?.let { "Downloading, ${(it * 100).roundToInt()} percent" } ?: "Downloading"
     FetchPhase.Checking -> "Checking it's the right song"
     FetchPhase.Adding -> "Adding to your library"
     FetchPhase.Done -> "In your library"
@@ -156,6 +157,7 @@ class Fetches(
     // lists no songs, fails before anything is starred.
     fun requestAlbum(albumId: String, index: LibraryIndex?) {
         if (albumId in _askingAlbums.getAndUpdate { it + albumId }) return
+        _albumFailures.update { it - albumId }
         scope.launch {
             try {
                 val songs = client.album(albumId).song

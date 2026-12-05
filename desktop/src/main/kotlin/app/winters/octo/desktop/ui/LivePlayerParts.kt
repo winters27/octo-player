@@ -272,10 +272,13 @@ fun OnAirButton(app: AppState, live: LiveNow, size: Dp, iconSize: Dp, tint: Colo
                     },
                     contentAlignment = Alignment.Center,
                 ) {
-                    when (fetch) {
-                        is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = iconSize, tint = OctoColors.Error)
-                        FetchPhase.None -> FetchRing(FetchPhase.Waiting, iconSize, OctoColors.TextPrimary)
-                        else -> FetchRing(fetch, iconSize, OctoColors.TextPrimary)
+                    val ringInk = tint.copy(alpha = 1f)
+                    androidx.compose.runtime.key(heart.match?.song?.id) {
+                        when (fetch) {
+                            is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = iconSize, tint = OctoColors.Error)
+                            FetchPhase.None -> FetchRing(FetchPhase.Waiting, iconSize, ringInk)
+                            else -> FetchRing(fetch, iconSize, ringInk)
+                        }
                     }
                 }
             }

@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
@@ -102,7 +104,15 @@ class AlbumAdds internal constructor(
         combine(online.requestedFlow(), sessions.state) { rows, state -> rowsHere(rows, (state as? SessionState.SignedIn)?.session?.sourceId) },
         ASK_SETTLES_MS,
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    )
+    ) {
+        scope.launch {
+            sessions.state
+                .map { (it as? SessionState.SignedIn)?.session?.sourceId }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { _expected.value = emptyMap() }
+        }
+    }
 
     private val _asking = MutableStateFlow<Set<String>>(emptySet())
 
@@ -162,8 +172,16 @@ class AlbumAdds internal constructor(
                 return false
             }
             _expected.update { it + (albumId to walked.toSet()) }
-            // Room's rows reach the downloads list a moment after the walk.
-            withTimeoutOrNull(settleMs) { steps.phases.first { phases -> walked.all(phases::containsKey) } }
+            // Room's rows reach the downloads list a moment after the walk; wait until every
+            // walked id is actively on its way (not stale None or Failed from an earlier attempt).
+            withTimeoutOrNull(settleMs) {
+                steps.phases.first { phases ->
+                    walked.all { id ->
+                        val p = phases[id]
+                        p != null && p != DownloadPhase.None && p !is DownloadPhase.Failed
+                    }
+                }
+            }
             return true
         } finally {
             _asking.update { it - albumId }

@@ -186,7 +186,11 @@ final class Downloads {
         } catch {
             return false
         }
-        let finds = songs.filter(\.isExternal)
+        let finds = songs.filter(\.isExternal).map { song in
+            var copy = song
+            if copy.albumId?.isEmpty != false { copy.albumId = albumId }
+            return copy
+        }
         await keep(finds, source: source, requestedAt: epochNowMs())
         SearchModel.hintAdded()
         onAsk?()
@@ -255,7 +259,10 @@ final class Downloads {
             checks = nil
             following = false
             followRun += 1
+            expectedAlbums = [:]
+            askingAlbums = []
             refresh()
+            refreshAlbums()
         }
         guard session.client != nil else { return }
         if !watchedWaiting().isEmpty, await reportsProgress() { follow() }

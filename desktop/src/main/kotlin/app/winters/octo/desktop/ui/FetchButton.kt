@@ -88,6 +88,7 @@ fun FetchButton(
     size: Dp = ControlHeight.L,
     iconSize: Dp = IconSize.Transport,
     tint: Color = OctoColors.TextPrimary.copy(alpha = 0.7f),
+    ink: Color = OctoColors.TextPrimary,
 ) {
     // A family member who saves songs rather than adding them gets a heart.
     if (outsideActions(app.family.me).addLabel != null) {
@@ -117,10 +118,12 @@ fun FetchButton(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            when (phase) {
-                FetchPhase.None -> Glyph(OctoIcons.AddToLibrary, size = iconSize, tint = tint)
-                is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = iconSize, tint = OctoColors.Error)
-                else -> FetchRing(phase, iconSize, OctoColors.TextPrimary)
+            androidx.compose.runtime.key(song.id) {
+                when (phase) {
+                    FetchPhase.None -> Glyph(OctoIcons.AddToLibrary, size = iconSize, tint = tint)
+                    is FetchPhase.Failed -> Glyph(OctoIcons.Info, size = iconSize, tint = OctoColors.Error)
+                    else -> FetchRing(phase, iconSize, ink)
+                }
             }
         }
     }

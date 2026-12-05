@@ -157,7 +157,8 @@ class WashCovers(
     // cannot be read, the song's still cover stands in, followed as `follow`
     // follows it, never the blend.
     fun followPoster(client: SubsonicClient?, poster: File, coverId: String?, tuning: WashTuning): Flow<WashCover> = flow {
-        val key = "poster|${poster.path}|${poster.lastModified()}|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
+        val modified = withContext(Dispatchers.IO) { poster.lastModified() }
+        val key = "poster|${poster.path}|$modified|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
         synchronized(kept) { kept[key] }?.let { emit(it); return@flow }
         val image = withContext(Dispatchers.IO) { runCatching { Image.makeFromEncoded(poster.readBytes()) }.getOrNull() }
         if (image == null) {

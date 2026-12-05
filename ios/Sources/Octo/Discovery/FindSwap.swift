@@ -87,6 +87,52 @@ struct OwnershipMark: View {
     }
 }
 
+/// A player slot for a song found online: shows the add button until adopted, holds the check for
+/// `holdMs`, then turns in place into the library song's heart without waiting on a DB song lookup.
+/// Empty until `downloads.adoptions` has loaded once, so an already-owned song never flashes the check.
+struct FindSlot<Add: View, Heart: View>: View {
+    let serverId: String
+    var holdMs = checkMomentMs
+    @ViewBuilder let add: () -> Add
+    @ViewBuilder let heart: (String) -> Heart
+    @Environment(Downloads.self) private var downloads
+    @Environment(\.octoReduceMotion) private var calm
+    @State private var face: FindFace?
+    @State private var sawFind = false
+
+    var body: some View {
+        let libraryId = downloads.adoptions?[serverId]
+        let known: Bool? = downloads.adoptions.map { _ in libraryId != nil }
+        let next = nextFindFace(face, adopted: known, offersAdd: true)
+        let slot: Int = switch next {
+        case nil: 0
+        case .find, .check: 1
+        case .library: libraryId != nil ? 2 : 0
+        }
+        let fade = swapFadeMs(sawFind: sawFind || next == .find, calm: calm)
+        ZStack {
+            if slot == 1 {
+                add().id("add").transition(.opacity)
+            } else if slot == 2, let libraryId {
+                heart(libraryId).id("heart").transition(.opacity)
+            } else {
+                Color.clear.id("empty")
+            }
+        }
+        .animation(fade > 0 ? .easeInOut(duration: Double(fade) / 1_000) : nil, value: slot)
+        .onChange(of: next, initial: true) { _, value in
+            face = value
+            if value == .find { sawFind = true }
+        }
+        .task(id: next == .check) {
+            guard next == .check else { return }
+            try? await Task.sleep(for: .milliseconds(holdMs))
+            guard !Task.isCancelled else { return }
+            face = afterCheck(face)
+        }
+    }
+}
+
 /// The server's id for a song: a queued find's id less its `find:` mark, else the id as it is.
 func findServerId(_ id: String) -> String {
     isFind(id) ? String(id.dropFirst(findPrefix.count)) : id

@@ -8,6 +8,7 @@ public func keptFind(_ now: OnlineSong, _ before: OnlineSong) -> OnlineSong {
     kept.requestedAt = before.requestedAt
     kept.adoptedId = before.adoptedId
     kept.durationMs = now.durationMs > 0 ? now.durationMs : before.durationMs
+    kept.albumId = (now.albumId?.isEmpty == false) ? now.albumId : before.albumId
     return kept
 }
 

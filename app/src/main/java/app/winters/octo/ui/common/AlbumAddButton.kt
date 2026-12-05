@@ -14,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -163,6 +164,7 @@ fun BoxScope.AlbumAddButton(album: OnlineAlbum, vm: AlbumAddViewModel = hiltView
         acts = acts,
         actionLabel = if (failed != null) "Try again" else if (follows) "Follow it" else null,
         modifier = Modifier.align(Alignment.BottomEnd).alpha(alpha),
+        albumKey = album.id,
         onTap = { if (follows) vm.follow(album.id) else vm.add(album) },
     )
 }
@@ -179,6 +181,7 @@ internal fun AlbumAddFace(
     acts: Boolean,
     actionLabel: String?,
     modifier: Modifier = Modifier,
+    albumKey: String = "",
     glyph: (@Composable () -> Unit)? = null,
     onTap: () -> Unit,
 ) {
@@ -208,15 +211,17 @@ internal fun AlbumAddFace(
                 if (glyph != null) {
                     glyph()
                 } else {
-                    when (phase) {
-                        DownloadPhase.None -> Icon(
-                            painterResource(OctoIcons.AddToLibrary),
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(AlbumAddGlyph),
-                        )
-                        is DownloadPhase.Failed -> DownloadAlert(Modifier.size(AlbumAddRing), ink = Color.White)
-                        else -> DownloadRing(phase, calm, Modifier.size(AlbumAddRing), ink = Color.White)
+                    key(albumKey) {
+                        when (phase) {
+                            DownloadPhase.None -> Icon(
+                                painterResource(OctoIcons.AddToLibrary),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(AlbumAddGlyph),
+                            )
+                            is DownloadPhase.Failed -> DownloadAlert(Modifier.size(AlbumAddRing), ink = Color.White)
+                            else -> DownloadRing(phase, calm, Modifier.size(AlbumAddRing), ink = Color.White)
+                        }
                     }
                 }
             }

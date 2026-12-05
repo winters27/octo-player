@@ -537,14 +537,10 @@ struct NowPlayingView: View {
         if song.isExternal || isFind(song.id) {
             // After the check's moment the add button turns in place into the library song's heart;
             // a song already in the library shows the heart at once.
-            FindSwap(find: song, offersAdd: true, holdMs: checkMomentMs) { shown in
-                if shown.id == song.id {
-                    AddToLibraryButton(song: song, size: PlayerTitleRow.buttonSize, iconSize: titleIcons.pointSize / 0.84, ink: ink)
-                } else if let libraryId = downloads.adoptions?[findServerId(song.id)] {
-                    PlayerHeart(liked: likes.isLiked(libraryId), ink: ink) { likes.toggle(libraryId) }
-                } else {
-                    Color.clear.frame(width: PlayerTitleRow.buttonSize, height: PlayerTitleRow.buttonSize)
-                }
+            FindSlot(serverId: findServerId(song.id), holdMs: checkMomentMs) {
+                AddToLibraryButton(song: song, size: PlayerTitleRow.buttonSize, iconSize: titleIcons.pointSize / 0.84, ink: ink)
+            } heart: { libraryId in
+                PlayerHeart(liked: likes.isLiked(libraryId), ink: ink) { likes.toggle(libraryId) }
             }
             .frame(width: PlayerTitleRow.buttonSize, height: PlayerTitleRow.buttonSize)
             .id(song.id)

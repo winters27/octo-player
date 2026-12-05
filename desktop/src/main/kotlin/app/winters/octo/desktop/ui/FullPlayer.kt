@@ -196,14 +196,11 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
     val art = if (setting == AnimatedArtSetting.Off || albumId == null) null else app.animated.artOf(albumId).value
     val loop = setting.inPlayer(art)
     val tall = (loop as? PlayerLoop.Backdrop)?.clip
-    // While the tall loop shows, the wash is made from its first frame.
-    val poster by produceState<File?>(null, tall, albumId) {
-        // The last loop's poster never stands in while this one's is read.
-        value = null
-        value = if (tall != null && albumId != null) app.animated.posterFile(albumId, LoopShape.Tall, tall) else null
-    }
-    LaunchedEffect(washId, poster, tuning, app.connection) {
+    // While the tall loop shows, the wash is made from its first frame, resolved before following
+    // so the still cover never flashes first.
+    LaunchedEffect(washId, tall, albumId, tuning, app.connection) {
         val client = app.connection?.client
+        val poster = if (tall != null && albumId != null) app.animated.posterFile(albumId, LoopShape.Tall, tall) else null
         when (val source = washSource(washId, poster)) {
             is WashSource.Poster -> app.washCovers.followPoster(client, source.file, source.coverId, tuning)
             is WashSource.Cover -> app.washCovers.follow(client, source.coverId, tuning)
@@ -421,10 +418,11 @@ private fun PlayerColumn(
                 val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
                 val landed = fetches?.landedId(song.id)
                 val face = rememberSlotFace(song.id, phases[song.id] ?: FetchPhase.None, landed != null)
-                Crossfade(face, animationSpec = if (motionScale().still) snap() else tween(300), label = "title slot") { shown ->
-                    if (isOutside(app, song) && shown != SlotFace.Settled) {
-                        FetchButton(app, song, 40.dp, IconSize.Prominent, tint = ink.copy(alpha = quiet))
-                    } else if (landed != null && shown == SlotFace.Settled && isOutside(app, song)) {
+                val showAdd = isOutside(app, song) && face != SlotFace.Settled
+                Crossfade(showAdd, animationSpec = if (motionScale().still) snap() else tween(300), label = "title slot") { adding ->
+                    if (adding) {
+                        FetchButton(app, song, 40.dp, IconSize.Prominent, tint = ink.copy(alpha = quiet), ink = ink)
+                    } else if (landed != null && isOutside(app, song)) {
                         // A song found online, now in the library: its library copy's heart.
                         val copy = song.copy(id = landed)
                         val starred = app.isStarred(copy)
