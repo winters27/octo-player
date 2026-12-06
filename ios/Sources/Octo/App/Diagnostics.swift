@@ -157,19 +157,24 @@ final class HealthWriter: @unchecked Sendable {
         queue.async { self.record.screenLine(line) }
     }
 
-    /// One crash delivery: its machine copy and readable file first, then the crash line, then `done`.
-    func crash(_ payload: Data, endedAt: Date, pid: Int32?, line: String, then done: @escaping @Sendable () -> Void) {
+    /// One crash delivery: its machine copy and readable file first (when `save` is true), then
+    /// the crash line, then `done`. Extension crashes pass `save: false` so they never evict
+    /// main-app crash files from the bounded crash folder.
+    func crash(_ payload: Data, endedAt: Date, pid: Int32?, save: Bool = true, line: String, then done: @escaping @Sendable () -> Void) {
         queue.async {
-            DiagnosticsFiles.crashFolder.save(payload: payload, kind: .crash, endedAt: endedAt, nowMs: HealthTime.nowMs(), pid: pid)
+            if save {
+                DiagnosticsFiles.crashFolder.save(payload: payload, kind: .crash, endedAt: endedAt, nowMs: HealthTime.nowMs(), pid: pid)
+            }
             self.write(line)
             done()
         }
     }
 
-    /// One hang delivery: a machine copy only for a hang of 3,000 ms or more; the line always.
-    func hang(_ payload: Data, endedAt: Date, nowMs: Int64, pid: Int32?, ms: Int64, line: String, then done: @escaping @Sendable () -> Void) {
+    /// One hang delivery: a machine copy only for a main-app hang of 3,000 ms or more; the line always.
+    func hang(_ payload: Data, endedAt: Date, nowMs: Int64, pid: Int32?, ms: Int64, save: Bool = true, line: String,
+              then done: @escaping @Sendable () -> Void) {
         queue.async {
-            if HangFilter.counts(ms: ms) {
+            if save && HangFilter.counts(ms: ms) {
                 DiagnosticsFiles.crashFolder.save(payload: payload, kind: .hang, endedAt: endedAt, nowMs: nowMs, pid: pid)
             }
             self.write(line)
@@ -382,17 +387,22 @@ final class MetricKitInbox: NSObject, MXMetricManagerSubscriber, @unchecked Send
             let time = HealthTime.stamp(deliveryMs)
             var sawDiagnostic = false
             for crash in payload.crashDiagnostics ?? [] {
-                sawDiagnostic = true
+                let process = CrashRender.processKind(data: crash.jsonRepresentation(), ownBundleId: DeviceFacts.bundleId)
+                let own = process == .app
+                if own { sawDiagnostic = true }
                 let line = HealthLines.crash(time: time, extra: HealthLines.crashExtra(type: crash.exceptionType?.intValue,
                                                                                          code: crash.exceptionCode?.intValue,
-                                                                                         signal: crash.signal?.intValue))
-                writer.crash(crash.jsonRepresentation(), endedAt: payload.timeStampEnd, pid: Self.pid(of: crash.metaData), line: line) {}
+                                                                                         signal: crash.signal?.intValue,
+                                                                                         process: process))
+                writer.crash(crash.jsonRepresentation(), endedAt: payload.timeStampEnd, pid: Self.pid(of: crash.metaData), save: own, line: line) {}
             }
             for hang in payload.hangDiagnostics ?? [] {
-                sawDiagnostic = true
+                let process = CrashRender.processKind(data: hang.jsonRepresentation(), ownBundleId: DeviceFacts.bundleId)
+                let own = process == .app
+                if own { sawDiagnostic = true }
                 let ms = Int64(hang.hangDuration.converted(to: .milliseconds).value.rounded())
                 writer.hang(hang.jsonRepresentation(), endedAt: payload.timeStampEnd, nowMs: deliveryMs, pid: Self.pid(of: hang.metaData), ms: ms,
-                            line: HealthLines.hang(time: time, ms: ms)) {}
+                            save: own, line: HealthLines.hang(time: time, ms: ms, process: process)) {}
             }
             for writes in payload.diskWriteExceptionDiagnostics ?? [] {
                 writer.line(HealthLines.diskWrites(time: time, mb: Int64(writes.totalWritesCaused.converted(to: .megabytes).value.rounded())))

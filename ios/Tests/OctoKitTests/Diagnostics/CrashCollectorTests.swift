@@ -27,7 +27,8 @@ struct CollectorHarness {
     var store: CrashReportStore { CrashReportStore.standalone(folder: root.appending(path: "crash-reports"), clock: { 5_000 }) }
 
     func collector(pid: Int32 = 100, installId: String? = "install-1", facts: ServerFacts? = nil, switchOn: Bool = true,
-                   image: MachOImage? = nil, demangle: [String: String] = [:], hold: Double = 0, send: @escaping @Sendable () async -> Void = {},
+                   image: MachOImage? = nil, demangle: [String: String] = [:], hold: Double = 0, ownBundleId: String? = nil,
+                   send: @escaping @Sendable () async -> Void = {},
                    clock: @escaping @Sendable () -> Int64 = { 1_764_756_000_000 }) -> CrashCollector {
         let spy = spy
         let server = facts ?? good
@@ -42,6 +43,7 @@ struct CollectorHarness {
         deps.holdSeconds = hold
         deps.overranSeconds = 3_600
         deps.installRetrySeconds = 3_600
+        deps.ownBundleId = ownBundleId
         return CrashCollector(deps, store: store)
     }
 
@@ -530,6 +532,19 @@ struct CollectorHarness {
         await collector.idle()
         #expect(h.store.count() == 1)
         #expect(collector.memoCount == 0)
+    }
+
+    @Test func extensionCrashesAreSkippedWhenOwnBundleIdIsSet() async {
+        let h = CollectorHarness()
+        let widgetPayload = Data(#"{"diagnosticMetaData":{"appBuildVersion":"2294","appVersion":"1.15.0","bundleIdentifier":"app.winters.octo.widgets","exceptionCode":1,"exceptionType":6,"pid":38611,"signal":5},"callStackTree":{"callStackPerThread":true,"callStacks":[{"threadAttributed":true,"callStackRootFrames":[{"binaryName":"OctoWidgets","offsetIntoBinaryTextSegment":50044,"sampleCount":1}]}]}}"#.utf8)
+        h.files.save(payload: widgetPayload, kind: .crash, endedAt: Date(timeIntervalSince1970: 1_764_755_000),
+                     nowMs: 1_764_755_000_000, pid: 38611)
+        let collector = h.collector(pid: 100, ownBundleId: "app.winters.octo")
+        collector.unlock(.unlocked)
+        collector.requestRun()
+        await collector.idle()
+        #expect(h.store.count() == 0)
+        #expect(h.state()?.reported.count == 1)
     }
 }
 

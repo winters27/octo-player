@@ -339,8 +339,17 @@ struct MainShell: View {
         }
     }
 
-    /// Brings every tab's stack back as it was when the scene was last kept.
+    /// Brings every tab's stack back as it was when the scene was last kept, unless recent instant
+    /// exits asked for a clean Home start.
     private func restorePaths() {
+        if Launch.shared.consumeSafeStart() {
+            tab = .home
+            barPlayer = false
+            playerOpen = false
+            savedPaths = nil
+            paths = [:]
+            return
+        }
         guard paths.isEmpty, let savedPaths,
               let byName = try? JSONDecoder().decode([String: NavigationPath.CodableRepresentation].self, from: savedPaths)
         else { return }

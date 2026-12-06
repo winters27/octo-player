@@ -205,6 +205,8 @@ public struct CollectorDeps: @unchecked Sendable {
     public var expired: ExpiryFlag = ExpiryFlag()
     public var write: CrashWriter = CrashFiles.systemWrite
     public var appInfo: @Sendable () -> (version: String, build: String, system: String) = { ("unknown", "", "") }
+    /// When set, MetricKit payloads from other bundles (such as embedded extensions) are skipped.
+    public var ownBundleId: String? = nil
 
     public init(logs: URL, files: CrashFiles, launchFile: URL, own: OwnSymbols, ownBinary: String, pid: Int32, clock: @escaping @Sendable () -> Int64,
                 installId: @escaping @Sendable () -> String?, server: @escaping @Sendable () -> (id: String, facts: ServerFacts)?,
@@ -342,6 +344,7 @@ public final class CrashCollector: @unchecked Sendable {
         private func payloads(for pid: Int32) -> [(CrashPayload, SymbolTable?)] {
             collector.deps.files.files(kind: .crash).compactMap { file in
                 guard let data = try? Data(contentsOf: file.url), let payload = CrashRender.parse(data), payload.pid == pid else { return nil }
+                if let own = collector.deps.ownBundleId, let bundle = payload.bundleIdentifier, !bundle.isEmpty, bundle != own { return nil }
                 let uuid = payload.attributedStack?.frames.first { $0.binaryName == collector.deps.ownBinary }?.binaryUUID
                 return (payload, uuid.flatMap { collector.deps.own.load(uuid: $0) })
             }
@@ -486,6 +489,11 @@ public final class CrashCollector: @unchecked Sendable {
                 _ = markers.clear(file.key)
                 continue
             }
+            if let own = deps.ownBundleId, let bundle = payload.bundleIdentifier, !bundle.isEmpty, bundle != own {
+                state.reported.append(file.key)
+                _ = markers.clear(file.key)
+                continue
+            }
             let rendered = CrashRender.render(payload, ownBinary: deps.ownBinary, table: table(for: ownUuid(payload), &state))
             let details = deps.details(.crash(payload: payload, rendered: rendered, happenedAtMs: file.writeMs))
             let facts = CrashFacts(kind: "crash", installId: install, itemKey: file.key, appVersion: payload.appVersion ?? "unknown",
@@ -515,6 +523,11 @@ public final class CrashCollector: @unchecked Sendable {
         var payloads: [String: (CrashPayload, RenderedCrash)] = [:]
         for file in all where file.writeMs >= cutoff {
             guard let data = try? Data(contentsOf: file.url), let payload = CrashRender.parse(data) else {
+                state.reported.append(file.key)
+                deps.files.remove(file.url)
+                continue
+            }
+            if let own = deps.ownBundleId, let bundle = payload.bundleIdentifier, !bundle.isEmpty, bundle != own {
                 state.reported.append(file.key)
                 deps.files.remove(file.url)
                 continue

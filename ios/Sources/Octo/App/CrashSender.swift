@@ -173,6 +173,7 @@ final class CrashCollectorHost: @unchecked Sendable {
         var shaped = deps
         shaped.expired = expired
         shaped.appInfo = { factsBox.appInfo }
+        shaped.ownBundleId = DeviceFacts.bundleId
         collector = CrashCollector(shaped, store: store)
     }
 

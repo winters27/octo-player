@@ -87,10 +87,13 @@ public enum HealthLines {
         [DetailField("protected", answer?.logWord)]
     }
 
-    /// The crash line's iPhone fields: MetricKit's exception type and code and the signal.
-    public static func crashExtra(type: Int?, code: Int?, signal: Int?) -> [DetailField] {
-        [DetailField("type", type.map { String($0) }), DetailField("code", code.map { String($0) }),
-         DetailField("signal", signal.map { String($0) })]
+    /// The crash line's iPhone fields: MetricKit's exception type and code, the signal, and (for an
+    /// embedded extension) which extension crashed.
+    public static func crashExtra(type: Int?, code: Int?, signal: Int?, process: CrashProcessKind? = nil) -> [DetailField] {
+        var out = [DetailField("type", type.map { String($0) }), DetailField("code", code.map { String($0) }),
+                   DetailField("signal", signal.map { String($0) })]
+        if let process, process != .app { out.append(DetailField("process", process.rawValue)) }
+        return out
     }
 
     public static func catalogOpen(time: String, result: CatalogOpenResult, ms: Int, code: Int32, walKB: Int?, tries: Int) -> String {
@@ -119,8 +122,10 @@ public enum HealthLines {
         join(time, "copy_end", fields([DetailField("peak", peakMb.map { String($0) })]))
     }
 
-    public static func hang(time: String, ms: Int64?) -> String {
-        join(time, "hang", fields([DetailField("ms", ms.map { String($0) })]))
+    public static func hang(time: String, ms: Int64?, process: CrashProcessKind? = nil) -> String {
+        var out = [DetailField("ms", ms.map { String($0) })]
+        if let process, process != .app { out.append(DetailField("process", process.rawValue)) }
+        return join(time, "hang", fields(out))
     }
 
     public static func diskWrites(time: String, mb: Int64?) -> String {

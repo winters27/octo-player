@@ -195,10 +195,11 @@ final class DeviceLibrary {
                 let title = item.title ?? ""
                 let added = Int64(item.dateAdded.timeIntervalSince1970)
                 let year = (item.value(forProperty: MPMediaItemPropertyReleaseDate) as? Date).map { Calendar(identifier: .gregorian).component(.year, from: $0) }
+                let durationMs = Self.safeDurationMs(item.playbackDuration)
                 var file = DeviceFile.scanned(
                     id: Int64(bitPattern: item.persistentID), uri: url.absoluteString,
                     fileName: title.isEmpty ? url.lastPathComponent : "\(title).\(ext)", folder: musicAppFolder + "/",
-                    modifiedSeconds: added, sizeBytes: 0, durationMs: Int64((item.playbackDuration * 1000).rounded()),
+                    modifiedSeconds: added, sizeBytes: 0, durationMs: durationMs,
                     addedSeconds: added, nowSeconds: nowSeconds, mimeType: mimeFor(ext),
                     title: item.title, artist: item.artist, albumArtist: item.albumArtist, album: item.albumTitle,
                     track: item.albumTrackNumber > 0 ? item.albumTrackNumber : nil, disc: item.discNumber > 0 ? item.discNumber : nil,
@@ -231,10 +232,16 @@ final class DeviceLibrary {
         return Found(files: files, protected: protected)
     }
 
+    /// Guards against NaN, infinity or overflow from `MPMediaItem.playbackDuration`.
+    nonisolated private static func safeDurationMs(_ seconds: TimeInterval) -> Int64 {
+        guard seconds.isFinite, seconds > 0, seconds < 86_400 * 365 else { return 0 }
+        return Int64((seconds * 1000).rounded())
+    }
+
     /// A mark that changes whenever the Music app's reading of a song does.
     nonisolated private static func changeMark(_ item: MPMediaItem) -> Int64 {
         let reading = [item.title, item.artist, item.albumArtist, item.albumTitle, item.genre, item.composer].map { $0 ?? "" }
-            + ["\(item.albumTrackNumber)", "\(item.discNumber)", "\(Int(item.playbackDuration * 1000))",
+            + ["\(item.albumTrackNumber)", "\(item.discNumber)", "\(safeDurationMs(item.playbackDuration))",
                "\((item.value(forProperty: MPMediaItemPropertyReleaseDate) as? Date)?.timeIntervalSince1970 ?? 0)"]
         let bytes = Hashes.sha1(Array(reading.joined(separator: "\u{1F}").utf8))
         var value: UInt64 = 0

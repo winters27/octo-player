@@ -21,8 +21,16 @@ public struct CrashStack: Equatable, Sendable {
     public var frames: [CrashFrame]
 }
 
+public enum CrashProcessKind: String, Equatable, Sendable {
+    case app
+    case widgets
+    case share
+    case ext
+}
+
 public struct CrashPayload: Equatable, Sendable {
     public var pid: Int32?
+    public var bundleIdentifier: String?
     public var exceptionType: Int?
     public var signal: Int?
     public var exceptionName: String?
@@ -90,11 +98,35 @@ public enum CrashRender {
                 stacks.append(CrashStack(attributed: (stack["threadAttributed"] as? Bool) == true, frames: flatten(roots)))
             }
         }
-        return CrashPayload(pid: int64(meta["pid"]).map { Int32(truncatingIfNeeded: $0) }, exceptionType: int64(meta["exceptionType"]).map(Int.init),
+        return CrashPayload(pid: int64(meta["pid"]).map { Int32(truncatingIfNeeded: $0) },
+                            bundleIdentifier: meta["bundleIdentifier"] as? String,
+                            exceptionType: int64(meta["exceptionType"]).map(Int.init),
                             signal: int64(meta["signal"]).map(Int.init), exceptionName: reason?["exceptionName"] as? String,
                             composedMessage: reason?["composedMessage"] as? String, appVersion: meta["appVersion"] as? String,
                             build: meta["appBuildVersion"] as? String, osVersion: meta["osVersion"] as? String,
                             deviceType: meta["deviceType"] as? String, stacks: stacks)
+    }
+
+    /// Reads `diagnosticMetaData.bundleIdentifier` from a MetricKit JSON payload.
+    public static func bundleIdentifier(of data: Data) -> String? {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let meta = object["diagnosticMetaData"] as? [String: Any]
+        else { return nil }
+        return meta["bundleIdentifier"] as? String
+    }
+
+    /// Classifies a MetricKit diagnostic payload against the main app's bundle identifier so app
+    /// extension crashes are tagged in logs without evicting main-app crash files.
+    public static func processKind(bundleId: String?, ownBundleId: String) -> CrashProcessKind {
+        guard let bundleId, !bundleId.isEmpty, bundleId != ownBundleId else { return .app }
+        if bundleId.hasSuffix(".widgets") { return .widgets }
+        if bundleId.hasSuffix(".share") { return .share }
+        return .ext
+    }
+
+    /// Classifies a raw MetricKit JSON payload against the main app's bundle identifier.
+    public static func processKind(data: Data, ownBundleId: String) -> CrashProcessKind {
+        processKind(bundleId: bundleIdentifier(of: data), ownBundleId: ownBundleId)
     }
 
     private static let signals: [Int: String] = [4: "SIGILL", 5: "SIGTRAP", 6: "SIGABRT", 8: "SIGFPE", 9: "SIGKILL", 10: "SIGBUS", 11: "SIGSEGV",

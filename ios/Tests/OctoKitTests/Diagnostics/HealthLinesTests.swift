@@ -93,6 +93,11 @@ import Testing
         #expect(HealthLines.launch(time: t, kind: "background:unknown", previous: nil, extra: HealthLines.launchExtra(protected: nil))
             == "\(t) launch kind=background:unknown previous=none protected=?")
         #expect(HealthLines.crash(time: t, extra: HealthLines.crashExtra(type: 1, code: nil, signal: 9)) == "\(t) crash type=1 code=? signal=9")
+        #expect(HealthLines.crash(time: t, extra: HealthLines.crashExtra(type: 6, code: 1, signal: 5, process: .app))
+            == "\(t) crash type=6 code=1 signal=5")
+        #expect(HealthLines.crash(time: t, extra: HealthLines.crashExtra(type: 6, code: 1, signal: 5, process: .widgets))
+            == "\(t) crash type=6 code=1 signal=5 process=widgets")
+        #expect(HealthLines.hang(time: t, ms: 4_000, process: .widgets) == "\(t) hang ms=4000 process=widgets")
     }
 
     /// Red when an iPhone line looks like a token, path or address to the scrub.

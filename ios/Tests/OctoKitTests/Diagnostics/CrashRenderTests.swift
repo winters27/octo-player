@@ -118,4 +118,33 @@ import Testing
         #expect(SymbolTable.resolveOffset(field: 100, address: 50, vmsize: 1_000) == 100)
         #expect(SymbolTable.resolveOffset(field: 100, address: 5_000, vmsize: 1_000) == 100)
     }
+
+    @Test func processKindClassifiesAppAndExtensions() {
+        let own = "app.winters.octo"
+        #expect(CrashRender.processKind(bundleId: own, ownBundleId: own) == .app)
+        #expect(CrashRender.processKind(bundleId: nil, ownBundleId: own) == .app)
+        #expect(CrashRender.processKind(bundleId: "app.winters.octo.widgets", ownBundleId: own) == .widgets)
+        #expect(CrashRender.processKind(bundleId: "app.winters.octo.share", ownBundleId: own) == .share)
+        #expect(CrashRender.processKind(bundleId: "app.winters.octo.intents", ownBundleId: own) == .ext)
+        let widgetJson = Data(#"{"diagnosticMetaData":{"bundleIdentifier":"app.winters.octo.widgets","exceptionType":6,"signal":5}}"#.utf8)
+        #expect(CrashRender.bundleIdentifier(of: widgetJson) == "app.winters.octo.widgets")
+        #expect(CrashRender.processKind(data: widgetJson, ownBundleId: own) == .widgets)
+        #expect(CrashRender.parse(widgetJson)?.bundleIdentifier == "app.winters.octo.widgets")
+    }
+
+    @Test func safeStartTriggersAfterTwoConsecutiveQuickExits() {
+        let quick1 = StoredLaunch(time: "t1", kind: "foreground", phase: "active", minutes: 0, footprintMb: nil, current: false,
+                                  startedAtMs: 10_000, lastAliveAtMs: 10_300, pid: 11)
+        let quick2 = StoredLaunch(time: "t2", kind: "foreground", phase: "firstFrame", minutes: 0, footprintMb: nil, current: false,
+                                  startedAtMs: 12_000, lastAliveAtMs: 12_200, pid: 12)
+        let healthy = StoredLaunch(time: "t0", kind: "foreground", phase: "active", minutes: 1, footprintMb: 206, current: false,
+                                   startedAtMs: 1_000, lastAliveAtMs: 65_000, pid: 10)
+        let bg = StoredLaunch(time: "tbg", kind: "background:refresh", phase: "initEnd", minutes: 0, footprintMb: nil, current: false,
+                              startedAtMs: 11_000, lastAliveAtMs: 11_100, pid: 13)
+        let current = StoredLaunch(time: "t3", kind: "foreground", phase: "init", minutes: 0, footprintMb: nil, current: true,
+                                   startedAtMs: 14_000, lastAliveAtMs: 14_000, pid: 99)
+        #expect(LaunchRecord.needsSafeStart([healthy, quick1, bg, quick2, current], excludingPid: 99))
+        #expect(!LaunchRecord.needsSafeStart([healthy, quick1, current], excludingPid: 99))
+        #expect(!LaunchRecord.needsSafeStart([quick1, quick2, healthy, current], excludingPid: 99))
+    }
 }

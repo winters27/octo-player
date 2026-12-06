@@ -189,6 +189,25 @@ public final class LaunchRecord: @unchecked Sendable {
         max(0, reachedAtMs - windowStartMs)
     }
 
+    /// True when the last two or more foreground launches ended within 5 seconds without ever
+    /// recording a memory sample or launch-screen notice, so the shell can skip restoring scene
+    /// state and break a startup crash loop.
+    public static func needsSafeStart(_ launches: [StoredLaunch], excludingPid: Int32, quickMs: Int64 = 5_000) -> Bool {
+        var streak = 0
+        for launch in launches.reversed() {
+            if launch.pid == excludingPid || launch.current { continue }
+            guard launch.kind == foregroundKind, launch.line == nil else { continue }
+            let ranMs = max(0, launch.lastAliveAtMs - launch.startedAtMs)
+            if launch.footprintMb == nil && launch.minutes == 0 && ranMs < quickMs {
+                streak += 1
+                if streak >= 2 { return true }
+            } else {
+                break
+            }
+        }
+        return false
+    }
+
     private func update(_ change: (inout StoredLaunch) -> Void) {
         lock.withLock {
             guard began, var all = Self.read(file), var last = all.popLast() else { return }
