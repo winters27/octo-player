@@ -22,14 +22,17 @@ class CarArtGrants(
     private val lock = Any()
     private var closed = false
     private val packages = HashSet<String>()
+    private val granted = HashMap<String, HashSet<Uri>>()
 
     // Lets `packageName` read each of `uris`, unless the service has ended.
-    // A cover granted before adds nothing the system keeps.
+    // A cover granted before adds nothing the system keeps, and skipping it
+    // avoids repeat binder work on queue updates.
     fun grant(packageName: String, uris: List<Uri>) {
         if (uris.isEmpty()) return
         synchronized(lock) {
             if (closed) return
-            uris.forEach { grantOne(packageName, it) }
+            val seen = granted.getOrPut(packageName) { HashSet() }
+            uris.forEach { uri -> if (seen.add(uri)) grantOne(packageName, uri) }
             packages += packageName
             packagesHeld.set(packages.size)
         }
@@ -42,6 +45,7 @@ class CarArtGrants(
             closed = true
             revokeEvery(root)
             packages.clear()
+            granted.clear()
             packagesHeld.set(0)
         }
     }
@@ -56,7 +60,9 @@ class CarArtGrants(
 
         // A service's grants, made and taken back through the system.
         fun of(context: Context): CarArtGrants = CarArtGrants(
-            grantOne = { packageName, uri -> context.grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) },
+            grantOne = { packageName, uri ->
+                runCatching { context.grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            },
             revokeEvery = { root -> context.revokeUriPermission(root, Intent.FLAG_GRANT_READ_URI_PERMISSION) },
             root = authorityRoot(),
         )

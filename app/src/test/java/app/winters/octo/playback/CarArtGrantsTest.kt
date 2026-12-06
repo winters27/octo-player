@@ -51,6 +51,7 @@ class CarArtGrantsTest {
     fun everyGrantIsRecordedAndNoneAfterTheClose() {
         val grants = recorded()
         grants.grant("car.one", listOf(cover("a"), cover("b")))
+        grants.grant("car.one", listOf(cover("a")))
         grants.grant("car.two", listOf(cover("a")))
         grants.grant("car.three", emptyList())
         assertEquals(2, CarArtGrants.packagesHeld.get())

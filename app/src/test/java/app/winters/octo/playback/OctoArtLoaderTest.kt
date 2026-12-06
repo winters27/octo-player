@@ -62,4 +62,19 @@ class OctoArtLoaderTest {
         }.loadBitmap(artworkUri("cover")!!).get(5, TimeUnit.SECONDS)
         assertSame(context.applicationContext, seen.single())
     }
+
+    @Test
+    fun playingArtworkUsesArtworkProviderContentUriAndDecodesRefDirectly() {
+        val uri = artworkUri("online:album-42")!!
+        assertEquals("content", uri.scheme)
+        assertEquals(ArtworkProvider.AUTHORITY, uri.authority)
+        assertEquals("online:album-42", ArtworkProvider.refOf(uri))
+
+        val refs = mutableListOf<String?>()
+        OctoArtLoader(context, NoFallback) { _, ref ->
+            refs += ref
+            picture()
+        }.loadBitmap(uri).get(5, TimeUnit.SECONDS)
+        assertEquals(listOf("online:album-42"), refs)
+    }
 }

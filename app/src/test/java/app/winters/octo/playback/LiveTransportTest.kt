@@ -49,6 +49,28 @@ class LiveTransportTest {
             listOf(NotificationButton.Download, NotificationButton.Close),
             notificationButtons(NotificationHeart.Download, onAir = false),
         )
+        // With shuffle and repeat supplied, they follow Close for Android Auto
+        // (leaving the phone notification's first two slots unchanged).
+        assertEquals(
+            listOf(NotificationButton.Like, NotificationButton.Close, NotificationButton.ShuffleOn, NotificationButton.RepeatAll),
+            notificationButtons(NotificationHeart.Like(liked = false), onAir = false, shuffle = true, repeatMode = Player.REPEAT_MODE_ALL),
+        )
+        assertEquals(
+            listOf(NotificationButton.Unlike, NotificationButton.Close, NotificationButton.ShuffleOff, NotificationButton.RepeatOne),
+            notificationButtons(NotificationHeart.Like(liked = true), onAir = false, shuffle = false, repeatMode = Player.REPEAT_MODE_ONE),
+        )
+        // Live stations never offer shuffle or repeat.
+        assertEquals(
+            listOf(NotificationButton.Stop, NotificationButton.Close),
+            notificationButtons(NotificationHeart.None, onAir = true, shuffle = true, repeatMode = Player.REPEAT_MODE_ALL),
+        )
+    }
+
+    @Test
+    fun repeatCyclesOffAllOneOff() {
+        assertEquals(Player.REPEAT_MODE_ALL, nextRepeatMode(Player.REPEAT_MODE_OFF))
+        assertEquals(Player.REPEAT_MODE_ONE, nextRepeatMode(Player.REPEAT_MODE_ALL))
+        assertEquals(Player.REPEAT_MODE_OFF, nextRepeatMode(Player.REPEAT_MODE_ONE))
     }
 
     @Test

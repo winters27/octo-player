@@ -255,6 +255,15 @@ class ArtworkProvider : ContentProvider() {
         fun uriFor(ref: String): Uri =
             Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(ART_SIZE.toString()).appendPath(ref).build()
 
+        // The cover reference carried inline in a `uriFor` address, or null for
+        // any other address (glyphs, handles or another provider).
+        fun refOf(uri: Uri): String? {
+            if (uri.scheme != "content" || uri.authority != AUTHORITY) return null
+            val segments = uri.pathSegments
+            if (segments.size != 2) return null
+            return segments[1]
+        }
+
         // The address of a cover a car is sent: a short reference written
         // out, a long one by its handle.
         fun carUriFor(context: Context, ref: String): Uri {

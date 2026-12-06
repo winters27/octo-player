@@ -41,9 +41,10 @@ private const val EXTRA_TRACK_PEAK = "app.winters.octo.trackPeak"
 internal const val EXTRA_ALBUM_GAIN = "app.winters.octo.albumGain"
 private const val EXTRA_ALBUM_PEAK = "app.winters.octo.albumPeak"
 
-// Artwork for the lock screen and notification, in a form the playback
-// service can turn back into a picture.
-internal fun artworkUri(ref: String?): Uri? = ref?.let { Uri.fromParts(ART_SCHEME, it, null) }
+// Artwork for the lock screen, notification and car screens: served through
+// ArtworkProvider so Android Auto's split view, dock and queue rows can read
+// it across processes, while OctoArtLoader still decodes it directly in-process.
+internal fun artworkUri(ref: String?): Uri? = ref?.let(ArtworkProvider::uriFor)
 
 // A song from the catalog, ready to play.
 fun TrackEntity.toMediaItem(): MediaItem = toMediaItem(uri, mimeType)
@@ -124,8 +125,8 @@ class OctoArtLoader(
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = fallback.decodeBitmap(data)
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
-        if (uri.scheme != ART_SCHEME) return fallback.loadBitmap(uri)
-        val ref = uri.schemeSpecificPart
+        val ref = ArtworkProvider.refOf(uri) ?: if (uri.scheme == ART_SCHEME) uri.schemeSpecificPart else null
+        if (ref == null) return fallback.loadBitmap(uri)
         return worker.submit(
             Callable { load(context, ref) ?: throw IllegalArgumentException("No artwork") },
         )

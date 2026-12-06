@@ -98,11 +98,14 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 // The like toggle offered in the notification and on the lock screen, the
-// download that stands in for it on a song found online, and Close.
+// download that stands in for it on a song found online, Close, Stop, and
+// Shuffle/Repeat for Android Auto.
 private val LIKE = SessionCommand("app.winters.octo.LIKE", Bundle.EMPTY)
 private val DOWNLOAD = SessionCommand("app.winters.octo.DOWNLOAD", Bundle.EMPTY)
 private val CLOSE = SessionCommand("app.winters.octo.CLOSE", Bundle.EMPTY)
 private val STOP = SessionCommand("app.winters.octo.STOP", Bundle.EMPTY)
+private val SHUFFLE = SessionCommand("app.winters.octo.SHUFFLE", Bundle.EMPTY)
+private val REPEAT = SessionCommand("app.winters.octo.REPEAT", Bundle.EMPTY)
 
 // A song's actions in a car: Start radio and Play next, by the song's id.
 private val START_RADIO = SessionCommand(START_RADIO_ACTION, Bundle.EMPTY)
@@ -247,6 +250,8 @@ class OctoPlaybackService : MediaLibraryService() {
     // Whether a station is on air, so the phone's media controls show Stop
     // where a song shows Pause.
     private val stationOnAir = MutableStateFlow(false)
+    private val shuffleOn = MutableStateFlow(false)
+    private val repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     private val queueChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var positionSaver: Job? = null
     // Done once last session's queue is back, or there was none.
@@ -330,8 +335,12 @@ class OctoPlaybackService : MediaLibraryService() {
         casting = Casting(this, player, local, deviceMedia, feedback, scope)
         outputs.attach(casting)
 
-        session = MediaLibrarySession.Builder(this, player, Callback())
+        session = MediaLibrarySession.Builder(this, SessionQueuePlayer(player), Callback())
             .setBitmapLoader(CacheBitmapLoader(OctoArtLoader(this, DataSourceBitmapLoader.Builder(this).build())))
+            // Periodic 10s position broadcasts push PlaybackStateCompat repeatedly,
+            // which causes Android Auto's queue screen to snap scroll back to the top.
+            // Clients already interpolate position from (position, speed, updateTime).
+            .setPeriodicPositionUpdateEnabled(false)
             .setCommandButtonsForMediaItems(carSongButtons())
             .setSessionActivity(
                 PendingIntent.getActivity(
@@ -353,18 +362,21 @@ class OctoPlaybackService : MediaLibraryService() {
                 restored.complete(Unit)
             }
         }
-        // The heart follows the song, the likes list, and for a song found
-        // online, whether its download was asked for.
+        // The heart, shuffle and repeat buttons follow the song, likes, downloads,
+        // live station state and player modes.
         scope.launch {
-            currentId
+            val heartFlow = currentId
                 .flatMapLatest { id -> (if (id == null) flowOf(false) else likes.likedFlow(id)).map { id to it } }
                 .combine(downloads.states) { pair, states -> pair to states }
                 .combine(owned.ids) { (pair, states), mine -> notificationHeart(pair.first, pair.second, states, mine) }
-                .combine(stationOnAir) { heart, onAir -> heart to onAir }
+            val modeFlow = combine(shuffleOn, repeatMode) { s, r -> s to r }
+            combine(heartFlow, stationOnAir, modeFlow) { heart, onAir, (s, r) ->
+                ButtonState(heart, onAir, s, r)
+            }
                 .distinctUntilChanged()
-                .collect { (heart, onAir) ->
-                    mediaControlsFollow(onAir)
-                    showButtons(heart, onAir)
+                .collect { state ->
+                    mediaControlsFollow(state.onAir)
+                    showButtons(state.heart, state.onAir, state.shuffle, state.repeatMode)
                 }
         }
         // Crossfade, speed and pitch, and skipping silence follow their
@@ -478,8 +490,8 @@ class OctoPlaybackService : MediaLibraryService() {
     // show the first two of those alongside previous, play and next. Apps
     // that know Media3's slots put Stop in the middle, the heart beside next
     // and Close beside previous.
-    private fun showButtons(heart: NotificationHeart, onAir: Boolean) {
-        val buttons = notificationButtons(heart, onAir).map { button ->
+    private fun showButtons(heart: NotificationHeart, onAir: Boolean, shuffle: Boolean, repeatMode: Int) {
+        val buttons = notificationButtons(heart, onAir, shuffle, repeatMode).map { button ->
             when (button) {
                 NotificationButton.Stop -> CommandButton.Builder(CommandButton.ICON_STOP)
                     .setDisplayName("Stop")
@@ -506,9 +518,50 @@ class OctoPlaybackService : MediaLibraryService() {
                     .setSessionCommand(CLOSE)
                     .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
                     .build()
+                NotificationButton.ShuffleOn, NotificationButton.ShuffleOff -> {
+                    val on = button == NotificationButton.ShuffleOn
+                    CommandButton.Builder(if (on) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+                        .setDisplayName(if (on) "Shuffle on" else "Shuffle off")
+                        .setSessionCommand(SHUFFLE)
+                        .setSlots(CommandButton.SLOT_OVERFLOW)
+                        .build()
+                }
+                NotificationButton.RepeatOff -> CommandButton.Builder(CommandButton.ICON_REPEAT_OFF)
+                    .setDisplayName("Repeat off")
+                    .setSessionCommand(REPEAT)
+                    .setSlots(CommandButton.SLOT_OVERFLOW)
+                    .build()
+                NotificationButton.RepeatAll -> CommandButton.Builder(CommandButton.ICON_REPEAT_ALL)
+                    .setDisplayName("Repeat all")
+                    .setSessionCommand(REPEAT)
+                    .setSlots(CommandButton.SLOT_OVERFLOW)
+                    .build()
+                NotificationButton.RepeatOne -> CommandButton.Builder(CommandButton.ICON_REPEAT_ONE)
+                    .setDisplayName("Repeat one")
+                    .setSessionCommand(REPEAT)
+                    .setSlots(CommandButton.SLOT_OVERFLOW)
+                    .build()
             }
         }
         session?.setMediaButtonPreferences(buttons)
+    }
+
+    // Grants car apps read access to the playing queue's ArtworkProvider URIs so
+    // Android Auto's split view, dock and queue rows can load covers even when
+    // playback started on the phone before Android Auto browsed.
+    private fun grantPlayingArt(extraPackage: String? = null) {
+        if (!::player.isInitialized) return
+        val uris = buildList {
+            for (i in 0 until player.mediaItemCount) {
+                val uri = player.getMediaItemAt(i).mediaMetadata.artworkUri
+                if (uri != null && uri.scheme == "content" && uri.authority == ArtworkProvider.AUTHORITY) {
+                    add(uri)
+                }
+            }
+        }
+        if (uris.isEmpty()) return
+        for (pkg in carApps) grants.grant(pkg, uris)
+        if (extraPackage != null && extraPackage !in carApps) grants.grant(extraPackage, uris)
     }
 
     // The phone's media controls (the notification, the lock screen, a car
@@ -557,7 +610,7 @@ class OctoPlaybackService : MediaLibraryService() {
     private fun actionWords(words: String) = SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply { putString(ACTION_MESSAGE, words) })
 
     private fun sessionCommands() = ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
-        .add(LIKE).add(DOWNLOAD).add(CLOSE).add(STOP).add(PLAY_FROM_SEARCH).add(START_RADIO).add(PLAY_NEXT_ITEM)
+        .add(LIKE).add(DOWNLOAD).add(CLOSE).add(STOP).add(SHUFFLE).add(REPEAT).add(PLAY_FROM_SEARCH).add(START_RADIO).add(PLAY_NEXT_ITEM)
         .add(PLAY_LIST).add(ADD_NEXT).add(ADD_LAST).add(PLAY_ENTRY).add(MOVE_ENTRY).add(REMOVE_ENTRIES).add(RESTART_FRESH)
         .build()
 
@@ -656,6 +709,9 @@ class OctoPlaybackService : MediaLibraryService() {
         legacy.bringParked(name)
         val saved = window.readSaved(name) ?: return
         if (!window.restore(saved, name)) return
+        shuffleOn.value = player.shuffleModeEnabled
+        repeatMode.value = player.repeatMode
+        grantPlayingArt()
         // A station waits unopened: Play joins it live.
         if (player.currentMediaItem?.mediaId?.let(::isRadio) != true) player.prepare()
         serverQueue.restored(window.serverView())
@@ -748,6 +804,7 @@ class OctoPlaybackService : MediaLibraryService() {
             }
             currentId.value = mediaItem?.mediaId
             updateStationOnAir()
+            grantPlayingArt()
             saveQueue()
             widgets.show(player)
             queueChangedForServer()
@@ -757,11 +814,13 @@ class OctoPlaybackService : MediaLibraryService() {
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
+            this@OctoPlaybackService.repeatMode.value = repeatMode
             stationRefill.check()
             autoplay.check()
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            shuffleOn.value = shuffleModeEnabled
             stationRefill.check()
             autoplay.check()
         }
@@ -837,6 +896,7 @@ class OctoPlaybackService : MediaLibraryService() {
         }
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            grantPlayingArt()
             queueChanged.tryEmit(Unit)
             queueChangedForServer()
             stationRefill.check()
@@ -951,8 +1011,9 @@ class OctoPlaybackService : MediaLibraryService() {
             }
         }
 
-        private fun accepted(session: MediaSession, controller: MediaSession.ControllerInfo): ConnectionResult =
-            ConnectionResult.AcceptedResultBuilder(session, controller)
+        private fun accepted(session: MediaSession, controller: MediaSession.ControllerInfo): ConnectionResult {
+            if (controller.packageName in carPackages) grantPlayingArt(controller.packageName)
+            return ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(sessionCommands())
                 .apply {
                     if (session.isMediaNotificationController(controller) && stationOnAir.value) {
@@ -962,6 +1023,7 @@ class OctoPlaybackService : MediaLibraryService() {
                     }
                 }
                 .build()
+        }
 
         override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
             val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
@@ -984,6 +1046,8 @@ class OctoPlaybackService : MediaLibraryService() {
                 CLOSE -> close()
                 // A station stops, and lets its stream go.
                 STOP -> player.pause()
+                SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
+                REPEAT -> player.repeatMode = nextRepeatMode(player.repeatMode)
                 // A list played or added by what it is; answered once it plays
                 // or was refused, or once the add is in.
                 PLAY_LIST -> return scope.future {
@@ -1268,6 +1332,14 @@ class OctoPlaybackService : MediaLibraryService() {
         }
     }
 }
+
+// What drives the notification and Android Auto extra transport buttons.
+private data class ButtonState(
+    val heart: NotificationHeart,
+    val onAir: Boolean,
+    val shuffle: Boolean,
+    val repeatMode: Int,
+)
 
 // A choice that does not play: its future fails, so nothing changes.
 private class CarPlayRefused(words: String) : Exception(words)
