@@ -18,10 +18,29 @@ data class OutsideActions(
 
 val USUAL_OUTSIDE_ACTIONS = OutsideActions(addLabel = null, offersRequest = false)
 
-fun outsideActions(me: FamilyMe?): OutsideActions = when (me?.abilities?.addToLibrary) {
-    null, AddToLibrary.Direct -> USUAL_OUTSIDE_ACTIONS
-    AddToLibrary.Request -> OutsideActions(addLabel = SAVE, offersRequest = true)
-    AddToLibrary.SaveOnly -> OutsideActions(addLabel = SAVE, offersRequest = false)
+fun outsideActions(me: FamilyMe?): OutsideActions {
+    val can = me?.abilities ?: return USUAL_OUTSIDE_ACTIONS
+    return when (can.addToLibrary) {
+        AddToLibrary.Direct -> if (!can.musicGoesToShared && storageFull(me.storageUsedBytes, can.storageLimitGb)) {
+            OutsideActions(addLabel = SAVE, offersRequest = true)
+        } else {
+            USUAL_OUTSIDE_ACTIONS
+        }
+        AddToLibrary.Request -> OutsideActions(addLabel = SAVE, offersRequest = true)
+        AddToLibrary.SaveOnly -> OutsideActions(addLabel = SAVE, offersRequest = false)
+    }
+}
+
+// Whether this account may ask the server to find higher quality copies.
+// SaveOnly members cannot add files to the library, so the server refuses upgrades.
+fun upgradeAllowed(me: FamilyMe?): Boolean = me?.abilities?.addToLibrary != AddToLibrary.SaveOnly
+
+// Plain-language note when a playlist hides songs kept in a member's private
+// library because "Owner sees member libraries" is off.
+fun hiddenPersonalSongsNote(count: Int): String? = when {
+    count <= 0 -> null
+    count == 1 -> "1 song is in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include it."
+    else -> "$count songs are in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include them."
 }
 
 // Whether "Remove from my library" can be offered at all: to a member the

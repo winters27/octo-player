@@ -205,7 +205,7 @@ const val HEALTH_ALL_CLEAR = "No second copies, no split albums and no missing t
 
 const val MIXED_PREFIX = "Songs on your Octo server: "
 
-const val PERSONAL_ONLY_FIX_NOTE = "Fixes here apply only to songs in your library."
+const val PERSONAL_ONLY_FIX_NOTE = "Fixes here apply only to songs in your library. Editing a shared pool copy detaches a personal copy toward your storage limit."
 
 const val SPLIT_BY_FOLDER = "The songs' tags agree, but your library server groups albums by folder, and these parts are in different folders."
 

@@ -37,6 +37,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -84,6 +86,16 @@ class FamilyModel(
 
     var info by mutableStateOf<FamilyInfo?>(null)
         private set
+
+    private val _me = MutableStateFlow<FamilyMe?>(null)
+
+    // Reactive mirror of `me` for non-Compose consumers (e.g. Android StateFlows).
+    val meFlow: StateFlow<FamilyMe?> = _me
+
+    private fun updateInfo(next: FamilyInfo?) {
+        info = next
+        _me.value = next?.me
+    }
 
     // Why the server could not be read.
     var problem by mutableStateOf<String?>(null)
@@ -160,7 +172,7 @@ class FamilyModel(
     // Another server or account: nothing of this one's stays.
     fun forget() {
         stop()
-        info = null
+        updateInfo(null)
         problem = null
         requests = emptyList()
         inbox = emptyList()
@@ -179,7 +191,7 @@ class FamilyModel(
         info?.let { return it.me }
         val client = client() ?: return null
         val read = runCatching { client.family() }.getOrNull() ?: return null
-        info = read
+        updateInfo(read)
         // This device's quality mode decides how the app asks for songs.
         runCatching { client.familyDevices() }.getOrNull()?.let { devices = it }
         return read.me
@@ -189,7 +201,7 @@ class FamilyModel(
     // every app the account uses.
     fun setQuality(home: StreamQuality? = null, away: StreamQuality? = null) = act {
         val now = setFamilyQuality(home, away)
-        info = info?.let { it.copy(me = it.me.copy(quality = now)) }
+        updateInfo(info?.let { it.copy(me = it.me.copy(quality = now)) })
         null
     }
 
@@ -211,7 +223,7 @@ class FamilyModel(
         }
         try {
             val read = client.family()
-            info = read
+            updateInfo(read)
             problem = null
             coroutineScope {
                 val mine = async { client.familyRequests() }

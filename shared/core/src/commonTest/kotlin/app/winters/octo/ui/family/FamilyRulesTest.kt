@@ -57,6 +57,34 @@ class FamilyRulesTest {
         // Direct, or no family at all: the app's usual add.
         assertEquals(USUAL_OUTSIDE_ACTIONS, outsideActions(member(add = AddToLibrary.Direct)))
         assertEquals(USUAL_OUTSIDE_ACTIONS, outsideActions(null))
+        // Direct with a full personal library switches to Save + Request a copy.
+        val fullPersonal = member(add = AddToLibrary.Direct, storageUsed = 10_200_000_000, storageLimit = 10)
+        assertEquals(OutsideActions(SAVE, offersRequest = true), outsideActions(fullPersonal))
+        // Direct adding to the shared library ignores the personal storage cap.
+        val fullShared = fullPersonal.copy(abilities = fullPersonal.abilities.copy(musicGoesToName = "Shared"))
+        assertEquals(USUAL_OUTSIDE_ACTIONS, outsideActions(fullShared))
+    }
+
+    @Test
+    fun saveOnlyAccountsCannotUpgrade() {
+        assertFalse(upgradeAllowed(member(add = AddToLibrary.SaveOnly)))
+        assertTrue(upgradeAllowed(member(add = AddToLibrary.Request)))
+        assertTrue(upgradeAllowed(member(add = AddToLibrary.Direct)))
+        assertTrue(upgradeAllowed(null))
+    }
+
+    @Test
+    fun hiddenPersonalSongsNoteExplainsHiddenTracks() {
+        assertNull(hiddenPersonalSongsNote(0))
+        assertNull(hiddenPersonalSongsNote(-2))
+        assertEquals(
+            "1 song is in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include it.",
+            hiddenPersonalSongsNote(1),
+        )
+        assertEquals(
+            "4 songs are in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include them.",
+            hiddenPersonalSongsNote(4),
+        )
     }
 
     @Test

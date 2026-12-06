@@ -284,6 +284,9 @@ data class Playlist(
     // Which kind of upkeep list it is (UPKEEP_KIND_ACTION, _NOTICE or
     // _REQUEST), sent with octoUpkeep; null when the server names none.
     val octoUpkeepKind: String? = null,
+    // How many personal-library songs were hidden from this view because
+    // OwnerSeesMemberLibraries is off.
+    val octoHiddenPersonalCount: Int = 0,
 )
 
 @Serializable
@@ -317,6 +320,7 @@ data class PlaylistWithSongs(
     val octoUpkeep: Boolean = false,
     val octoImport: Boolean = false,
     val octoUpkeepKind: String? = null,
+    val octoHiddenPersonalCount: Int = 0,
 )
 
 // Where one of a playlist's songs sits on the server, for writing a
