@@ -57,6 +57,7 @@ import app.winters.octo.subsonic.AlbumRule
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.HealthReport
 import app.winters.octo.health.LOOK_UP_TAGS
+import app.winters.octo.health.PERSONAL_ONLY_FIX_NOTE
 import app.winters.octo.health.RECENTLY_REMOVED
 import app.winters.octo.health.SubsonicHealth
 import app.winters.octo.health.UNDO_LAST_CHANGE
@@ -175,11 +176,35 @@ internal class CheckFixes(
     val lookUp: Pair<String, () -> Unit>?,
 )
 
+internal fun personalFixCounts(
+    check: HealthCheck,
+    report: HealthReport<Song>,
+    cross: CrossLibraryIndex = CrossLibraryIndex.None,
+): Pair<Int, Int> = when (check) {
+    HealthCheck.NoLength -> report.songs(check).size to 0
+    HealthCheck.Duplicates -> {
+        val personal = report.duplicates.count { set -> set.copies.all { it.octoPersonal } }
+        personal to (report.duplicates.size - personal)
+    }
+    HealthCheck.SplitAlbums -> {
+        val nonCross = report.splitAlbums.filterNot { it.isCrossLibrary(cross) }
+        val personal = nonCross.count { album -> album.parts.all { p -> p.songs.all { it.octoPersonal } } }
+        personal to (nonCross.size - personal)
+    }
+    else -> {
+        val songs = report.songs(check)
+        val personal = songs.count { it.octoPersonal }
+        personal to (songs.size - personal)
+    }
+}
+
 // `whileRunning`: the page's words ask what the server could fix, not whether a run is going, so they hold still while one runs; the header keeps the buttons away.
 internal fun fixesFor(app: AppState, health: HealthModel, report: HealthReport<Song>, check: HealthCheck, all: List<Song>, whileRunning: Boolean = false): CheckFixes {
     val actions = health.actions
     if (actions == null || !fixesAsked(running = health.running != null, whileRunning = whileRunning)) return CheckFixes(null, null)
-    val songs = report.songs(check)
+    val personalOnly = actions.personalOnly
+    val rawSongs = report.songs(check)
+    val songs = if (personalOnly && check != HealthCheck.NoLength) rawSongs.filter { it.octoPersonal } else rawSongs
     val lookUp = if (actions.canLookUp && actions.canEdit && songs.isNotEmpty()) {
         val batch = songs.take(LOOKUP_BATCH)
         "Look up ${if (songs.size > batch.size) "the first ${batch.size}" else countText(batch.size, "song", "songs")}" to { lookUpSongs(app, batch, check) }
@@ -187,26 +212,30 @@ internal fun fixesFor(app: AppState, health: HealthModel, report: HealthReport<S
         null
     }
     return when (check) {
-        HealthCheck.Duplicates -> CheckFixes(
-            if (actions.canRemove) check.fixAllLabel(report.duplicates.size) to { askToFixDuplicates(app, report.duplicates) } else null,
-            null,
-        )
+        HealthCheck.Duplicates -> {
+            val groups = if (personalOnly) report.duplicates.filter { set -> set.copies.all { it.octoPersonal } } else report.duplicates
+            CheckFixes(
+                if (actions.canRemoveDuplicates && groups.isNotEmpty()) check.fixAllLabel(groups.size) to { askToFixDuplicates(app, groups) } else null,
+                null,
+            )
+        }
         HealthCheck.SplitAlbums -> {
             // An album the server holds in two libraries cannot be joined.
             val joinable = report.splitAlbums.filterNot { it.isCrossLibrary(health.cross) }
+                .let { list -> if (personalOnly) list.filter { album -> album.parts.all { p -> p.songs.all { it.octoPersonal } } } else list }
             CheckFixes(
                 if (actions.canJoinAlbums && joinable.isNotEmpty()) check.fixAllLabel(joinable.size) to { askToJoinAlbums(app, joinable) } else null,
                 null,
             )
         }
-        HealthCheck.NoCover -> CheckFixes(if (actions.canAddCover) check.fixAllLabel(songs.size) to { askToAddCovers(app, songs) } else null, null)
+        HealthCheck.NoCover -> CheckFixes(if (actions.canAddCover && songs.isNotEmpty()) check.fixAllLabel(songs.size) to { askToAddCovers(app, songs) } else null, null)
         HealthCheck.NoLength -> {
             val upgrades = app.upgrades
-            CheckFixes(if (upgrades?.canUpgrade == true) check.fixAllLabel(songs.size) to { upgrades.request(songs) } else null, null)
+            CheckFixes(if (upgrades?.canUpgrade == true && rawSongs.isNotEmpty()) check.fixAllLabel(rawSongs.size) to { upgrades.request(rawSongs) } else null, null)
         }
         HealthCheck.NoTrackNumber -> CheckFixes(null, lookUp)
         HealthCheck.NoYear, HealthCheck.NoGenre, HealthCheck.NoAlbumArtist -> {
-            val fills = if (actions.canEdit) fillsFromAlbum(songs, all, check.tag!!, SubsonicHealth) else emptyList()
+            val fills = if (actions.canEdit && songs.isNotEmpty()) fillsFromAlbum(songs, all, check.tag!!, SubsonicHealth) else emptyList()
             CheckFixes(if (fills.isNotEmpty()) check.fixAllLabel(fills.size) to { askToFill(app, check, fills, songs.size) } else null, lookUp)
         }
     }
@@ -222,9 +251,17 @@ internal fun aboutWords(
     fixable: Boolean,
     report: HealthReport<Song>,
     cross: CrossLibraryIndex,
+    personalOnly: Boolean = false,
 ): CheckWords {
     val allCross = check == HealthCheck.SplitAlbums && report.splitAlbums.isNotEmpty() && report.splitAlbums.all { it.isCrossLibrary(cross) }
-    return checkWords(check, refusal, rule, fixable, count = report.count(check), crossLibrary = allCross)
+    val effectiveRefusal = if (personalOnly && check != HealthCheck.NoLength && refusal == null) {
+        val (personalUnits, sharedUnits) = personalFixCounts(check, report, cross)
+        if (personalUnits == 0 && sharedUnits > 0) Refusal.OwnerOnly else refusal
+    } else {
+        refusal
+    }
+    val effectiveFixable = fixable && effectiveRefusal == null
+    return checkWords(check, effectiveRefusal, rule, effectiveFixable, count = report.count(check), crossLibrary = allCross)
 }
 
 // What the picked check means and what to do about it, in one paragraph:
@@ -240,19 +277,28 @@ private fun About(app: AppState, health: HealthModel, report: HealthReport<Song>
     // server's, so the page never mixes.
     val read = if (app.connection?.isOcto == true) health.readSettled else ActionsRead.NotOcto
     if (read == null) return
-    val about = aboutWords(check, refusalFor(check, read), read.actionsOrNull?.albumRuleKind, fixable, report, health.cross)
+    val refusal = refusalFor(check, read)
+    val personalOnly = read.actionsOrNull?.personalOnly == true
+    val about = aboutWords(check, refusal, read.actionsOrNull?.albumRuleKind, fixable, report, health.cross, personalOnly = personalOnly)
+    val mixedPersonalNote = if (personalOnly && check != HealthCheck.NoLength && refusal == null) {
+        val (personalUnits, sharedUnits) = personalFixCounts(check, report, health.cross)
+        if (personalUnits > 0 && sharedUnits > 0) PERSONAL_ONLY_FIX_NOTE else null
+    } else {
+        null
+    }
     val tip = if (fixable) "Right-click a song for the fixes for that song alone." else null
-    AboutText(about, tip)
+    AboutText(about, tip, mixedPersonalNote)
 }
 
 // The page's words: the meaning (with `tip`), who can fix it as a note of its own, and the
 // by-hand line. A check with no who line has no note and no gap where one would be.
 @Composable
-internal fun AboutText(about: CheckWords, tip: String?) {
+internal fun AboutText(about: CheckWords, tip: String?, scopeNote: String? = null) {
     Column(Modifier.widthIn(max = PageSize.Reading).padding(bottom = Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
         val meaning = about.who?.let { about.primary.removeSuffix(" $it") } ?: about.primary
         Txt(listOfNotNull(meaning, tip).joinToString(" ").noLoneWord(), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
         about.who?.let { FormNote(it.noLoneWord(), NoteKind.Lock, inset = Space.None) }
+        scopeNote?.let { FormNote(it.noLoneWord(), NoteKind.Info, inset = Space.None) }
         about.hand?.let { Txt(it.noLoneWord(), DesktopType.meta, OctoColors.TextMuted, Modifier.padding(top = Space.Xs), maxLines = Int.MAX_VALUE) }
     }
 }
@@ -262,13 +308,14 @@ internal fun AboutText(about: CheckWords, tip: String?) {
 private fun songRows(app: AppState, health: HealthModel, report: HealthReport<Song>, check: HealthCheck?, song: Song, close: () -> Unit): (@Composable ColumnScope.() -> Unit)? {
     val actions = health.actions
     val idle = health.running == null
+    val personalOnly = actions?.personalOnly == true
     val path = song.path?.takeIf(String::isNotBlank)
     val group = report.duplicates.firstOrNull { set -> set.copies.any { it.id == song.id } }
     val split = report.splitAlbums.firstOrNull { album -> album.parts.any { part -> part.songs.any { it.id == song.id } } }
-    val copies = idle && actions?.canRemove == true && group != null && check == HealthCheck.Duplicates
-    val join = idle && actions?.canJoinAlbums == true && split != null && !split.isCrossLibrary(health.cross) && check == HealthCheck.SplitAlbums
-    val lookUp = idle && actions?.canLookUp == true && actions.canEdit
-    val cover = idle && actions?.canAddCover == true && check == HealthCheck.NoCover
+    val copies = idle && actions?.canRemoveDuplicates == true && group != null && (!personalOnly || group.copies.all { it.octoPersonal }) && check == HealthCheck.Duplicates
+    val join = idle && actions?.canJoinAlbums == true && split != null && !split.isCrossLibrary(health.cross) && (!personalOnly || split.parts.all { p -> p.songs.all { it.octoPersonal } }) && check == HealthCheck.SplitAlbums
+    val lookUp = idle && actions?.canLookUp == true && actions.canEdit && (!personalOnly || song.octoPersonal)
+    val cover = idle && actions?.canAddCover == true && check == HealthCheck.NoCover && (!personalOnly || song.octoPersonal)
     val undo = idle && actions?.canEdit == true && song.id in health.changed
     if (path == null && !copies && !join && !lookUp && !cover && !undo) return null
     return {

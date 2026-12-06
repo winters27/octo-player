@@ -205,6 +205,8 @@ const val HEALTH_ALL_CLEAR = "No second copies, no split albums and no missing t
 
 const val MIXED_PREFIX = "Songs on your Octo server: "
 
+const val PERSONAL_ONLY_FIX_NOTE = "Fixes here apply only to songs in your library."
+
 const val SPLIT_BY_FOLDER = "The songs' tags agree, but your library server groups albums by folder, and these parts are in different folders."
 
 const val CROSS_LIBRARY_LINE = "Not joined: these songs are in different libraries on your server."
@@ -248,9 +250,12 @@ fun Refusal.words(check: HealthCheck, count: Int = 2): String = when (this) {
     Refusal.CannotRemove -> "This server cannot remove songs."
     is Refusal.NoSource -> "Finding a higher quality copy needs ${sourcesText(sources)} set up on this server."
     is Refusal.NoSourceListener -> "Your server's owner has not set up ${sourcesText(sources)} here."
-    Refusal.NotListedListener -> "Your server's owner can add you to the library actions allowed list to find better copies of these songs here."
+    Refusal.NotListedListener -> "Your server's owner can add you to the library actions allowed list to ${check.fixVerb(count)} here."
     Refusal.RehearsalListener -> "Library actions are in rehearsal mode on this server, so your server's owner has paused fixes for now."
-    Refusal.ActionOffListener -> "Your server's owner has not turned on Better quality here."
+    Refusal.ActionOffListener -> when (check) {
+        HealthCheck.Duplicates -> "Your server's owner has not turned on Delete here."
+        else -> "Your server's owner has not turned on Better quality here."
+    }
 }
 
 // The download sources a NoSource sentence names; none reads "a download source".

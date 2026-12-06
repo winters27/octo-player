@@ -163,15 +163,15 @@ public func healthRefusal(_ check: HealthCheck, read: ActionsRead) -> HealthRefu
 }
 
 /// The refusal order: no username, then owner only or unknown, then an admin's blockers, then a
-/// listener's. Songs with no length are the one check a listener can fix.
+/// listener's (NoLength, or any check for a managed Family member with personalEdits).
 public func healthRefusal(_ check: HealthCheck, _ actions: FileActions) -> HealthRefusal? {
     if actions.caller == .unnamed { return .noUsername }
-    if check != .noLength {
+    if check != .noLength && !actions.personalEdits {
         if !actions.adminKnown { return .unknown }
         if !actions.admin { return .ownerOnly }
     }
     if actions.adminKnown && actions.admin { return adminRefusal(check, actions) }
-    return check == .noLength ? listenerRefusal(actions) : nil
+    return listenerRefusal(check, actions)
 }
 
 private func adminRefusal(_ check: HealthCheck, _ actions: FileActions) -> HealthRefusal? {
@@ -199,15 +199,24 @@ private func adminRefusal(_ check: HealthCheck, _ actions: FileActions) -> Healt
     }
 }
 
-private func listenerRefusal(_ actions: FileActions) -> HealthRefusal? {
+private func listenerRefusal(_ check: HealthCheck, _ actions: FileActions) -> HealthRefusal? {
     if !actions.enabled { return .offListener }
     if !actions.allowed { return .notListedListener }
     if actions.dryRun { return .rehearsalListener }
-    switch actions.upgradeState {
-    case .some(.on): return nil
-    case .some(.off): return .actionOffListener
-    case .some(.noSource): return .noSourceListener(sources: actions.upgradeSources)
-    case nil: return .unknown
+    let has = { (name: String) in actions.actions.contains(name) }
+    switch check {
+    case .noLength:
+        switch actions.upgradeState {
+        case .some(.on): return nil
+        case .some(.off): return .actionOffListener
+        case .some(.noSource): return .noSourceListener(sources: actions.upgradeSources)
+        case nil: return .unknown
+        }
+    case .duplicates: return has("remove") ? nil : .actionOffListener
+    case .noCover: return has("cover") ? nil : .cannotCovers
+    case .splitAlbums: return has("joinAlbum") ? nil : .cannotTags
+    case .noYear, .noGenre, .noAlbumArtist: return has("retag") && has("undo") ? nil : .cannotTags
+    case .noTrackNumber: return has("retag") && has("undo") && has("lookup") ? nil : .cannotTags
     }
 }
 

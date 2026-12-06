@@ -227,4 +227,47 @@ import Testing
         #expect(words.primary == "\(HealthCheck.duplicates.meaning) \(HealthCheck.duplicates.fixMeaning(count: 2))")
         #expect(words.hand == nil)
     }
+
+    @Test func personalEditsUnlocksHealthWithoutGlobalDeleteAndFiltersNonPersonalUnits() throws {
+        let member = FileActions(enabled: true, allowed: true, dryRun: false, actions: all, admin: false, adminKnown: false, upgrade: .on, personalEdits: true)
+        #expect(!member.canRemove)
+        #expect(member.canRemoveDuplicates)
+        #expect(member.personalOnly)
+        #expect(member.canRun(.remove(id: "a", title: "A", copy: true)))
+        for check in HealthCheck.allCases {
+            #expect(healthRefusal(check, read: .read(member)) == nil, "\(check)")
+        }
+        #expect(healthOffers(member).fixDuplicates)
+        #expect(healthOffers(member).join)
+
+        // Two duplicate sets: one all-personal, one mixed.
+        let tracks = [
+            R.track("p1", "Own", album: "OwnA"), R.track("p2", "Own", album: "OwnB"),
+            R.track("m1", "Mixed", album: "MixA"), R.track("m2", "Mixed", album: "MixB"),
+        ]
+        var p1 = R.copy("pf", "Own", merged: "p1", source: server, album: "OwnA"); p1.personal = true
+        var p2 = R.copy("pm", "Own", merged: "p2", source: server, mime: "audio/mpeg", bitrate: 320, depth: nil, album: "OwnB"); p2.personal = true
+        var m1 = R.copy("mf", "Mixed", merged: "m1", source: server, album: "MixA"); m1.personal = true
+        var m2 = R.copy("mm", "Mixed", merged: "m2", source: server, mime: "audio/mpeg", bitrate: 320, depth: nil, album: "MixB"); m2.personal = false
+        let health = phoneHealth(tracks, albums: [], copies: [p1, p2, m1, m2])
+        let allIds = serverSongIds(health.copies, sourceId: server)
+        let personalIds = serverSongIds(health.copies, sourceId: server, personalOnly: true)
+        #expect(allIds.count == 4)
+        #expect(personalIds.count == 3)
+
+        let preview = health.fixAllPreview(.duplicates, offers: healthOffers(member), source: server, serverIds: personalIds, personalOnly: true)
+        #expect(preview.count == 1)
+        let counts = health.personalFixCounts(.duplicates, source: server, serverIds: allIds)
+        #expect(counts.personal == 1)
+        #expect(counts.shared == 1)
+
+        // Parameterized listener refusals.
+        let notListed = FileActions(enabled: true, allowed: false, dryRun: false, actions: all, admin: false, personalEdits: true)
+        #expect(healthRefusal(.duplicates, read: .read(notListed)) == .notListedListener)
+        #expect(whoCanFix(.duplicates, .notListedListener) == "Your server's owner can add you to the library actions allowed list to fix these copies here.")
+        let noDelete = FileActions(enabled: true, allowed: true, dryRun: false, actions: ["retag"], admin: false, personalEdits: true)
+        #expect(healthRefusal(.duplicates, read: .read(noDelete)) == .actionOffListener)
+        #expect(whoCanFix(.duplicates, .actionOffListener) == "Your server's owner has not turned on Delete here.")
+        #expect(whoCanFix(.noLength, .actionOffListener) == "Your server's owner has not turned on Better quality here.")
+    }
 }

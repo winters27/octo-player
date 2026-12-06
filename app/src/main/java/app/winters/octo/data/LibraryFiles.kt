@@ -63,10 +63,11 @@ suspend fun StateFlow<ActionsRead>.settledWithin(waitMs: Long): ActionsRead =
     withTimeoutOrNull(waitMs) { first { it !is ActionsRead.NotRead } } ?: value
 
 // Each library song's copy on the server `sourceId`, by library song: the
-// copy with the lowest id there when the server has two.
-fun serverSongIds(copies: List<SourceTrackEntity>, sourceId: String?): Map<String, String> {
+// copy with the lowest id there when the server has two. When `personalOnly`
+// is set, only copies in the member's own personal library are returned.
+fun serverSongIds(copies: List<SourceTrackEntity>, sourceId: String?, personalOnly: Boolean = false): Map<String, String> {
     if (sourceId == null) return emptyMap()
-    return copies.filter { it.sourceId == sourceId && it.mergedId.isNotEmpty() }
+    return copies.filter { it.sourceId == sourceId && it.mergedId.isNotEmpty() && (!personalOnly || it.personal) }
         .groupBy { it.mergedId }
         .mapValues { (_, mine) -> mine.minOf { it.nativeId } }
 }
@@ -101,7 +102,7 @@ fun LibraryActions.canRun(step: FixStep): Boolean = canRun(step.action)
 
 // Whether the server can take a library action now.
 fun LibraryActions.canRun(action: String): Boolean = when (action) {
-    LIBRARY_ACTION_REMOVE -> canRemove
+    LIBRARY_ACTION_REMOVE -> canRemoveDuplicates
     LIBRARY_ACTION_RESTORE -> canRestore
     LIBRARY_ACTION_RETAG, LIBRARY_ACTION_UNDO -> canEdit
     LIBRARY_ACTION_JOIN_ALBUM -> canJoinAlbums
@@ -211,9 +212,21 @@ class LibraryFiles @Inject constructor(
     }
 
     // The server's id for each of `trackIds` it has a copy of.
-    suspend fun serverIds(trackIds: List<String>): Map<String, String> {
+    suspend fun serverIds(trackIds: List<String>, personalOnly: Boolean = false): Map<String, String> {
         if (trackIds.isEmpty()) return emptyMap()
-        return withContext(Dispatchers.IO) { serverSongIds(sources.copiesInChunks(trackIds), _source.value) }
+        return withContext(Dispatchers.IO) { serverSongIds(sources.copiesInChunks(trackIds), _source.value, personalOnly) }
+    }
+
+    // The server's ids for joining a split album. Under `personalOnly`, every
+    // copy of these songs on the server must be in the member's personal library.
+    suspend fun serverIdsForJoin(trackIds: List<String>, personalOnly: Boolean): Map<String, String> {
+        if (trackIds.isEmpty()) return emptyMap()
+        val sourceId = _source.value ?: return emptyMap()
+        return withContext(Dispatchers.IO) {
+            val serverCopies = sources.copiesInChunks(trackIds).filter { it.sourceId == sourceId && it.mergedId.isNotEmpty() }
+            if (personalOnly && serverCopies.any { !it.personal }) return@withContext emptyMap()
+            serverSongIds(serverCopies, sourceId, personalOnly)
+        }
     }
 
     // The library songs among `trackIds` that can be deleted from disk now.

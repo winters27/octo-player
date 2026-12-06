@@ -386,4 +386,30 @@ class LibraryActionsTest {
         )
         assertEquals(listOf(AlbumRule.Tags, AlbumRule.Folder, AlbumRule.FolderOnly, AlbumRule.Unknown), listOf("tags", "folder", "folderOnly", "unknown").map { AlbumRule.of(it) })
     }
+
+    @Test
+    fun personalEditsUnlocksHealthCapabilitiesWithoutGlobalDeleteFromDisk() = runTest {
+        answer(
+            ok(
+                """"libraryActions":{"enabled":true,"allowed":true,"dryRun":false,"admin":false,"personalEdits":true,""" +
+                    """"actions":["remove","retag","joinAlbum","lookup","undo","restore","cover"],"keepDays":30}""",
+            ),
+        )
+        val member = client().libraryActions()
+        assertFalse(member.admin)
+        assertTrue(member.personalEdits)
+        assertTrue(member.personalOnly)
+        // Global "Delete from disk" stays admin-only.
+        assertFalse(member.canRemove)
+        // Scoped Library health actions are enabled for the member's personal library.
+        assertTrue(member.canRemoveDuplicates)
+        assertTrue(member.canEdit)
+        assertTrue(member.canRestore)
+        assertTrue(member.canJoinAlbums)
+        assertTrue(member.canLookUp)
+        assertTrue(member.canAddCover)
+        // Rehearsal still disables them.
+        val dry = member.copy(dryRun = true)
+        assertFalse(dry.canRemoveDuplicates || dry.canEdit || dry.canRestore || dry.canJoinAlbums || dry.canLookUp || dry.canAddCover)
+    }
 }

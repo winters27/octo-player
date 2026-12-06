@@ -56,11 +56,11 @@ fun refusalFor(check: HealthCheck, read: ActionsRead): Refusal? {
     }
     if (!actions.named) return Refusal.NoUsername
     val length = check == HealthCheck.NoLength
-    if (!length) {
+    if (!length && !actions.personalEdits) {
         if (!actions.adminKnown) return Refusal.Unknown
         if (!actions.admin) return Refusal.OwnerOnly
     }
-    if (!length || actions.admin) {
+    if (actions.adminKnown && actions.admin) {
         val actionOff = when (check) {
             HealthCheck.Duplicates -> LIBRARY_ACTION_REMOVE !in actions.actions
             HealthCheck.NoLength -> actions.upgradeState == UpgradeStatus.Off
@@ -81,14 +81,28 @@ fun refusalFor(check: HealthCheck, read: ActionsRead): Refusal? {
             HealthCheck.NoLength -> if (actions.upgradeState == null) Refusal.Unknown else null
         }
     }
-    return when {
-        !actions.enabled -> Refusal.OffListener
-        !actions.allowed -> Refusal.NotListedListener
-        actions.dryRun -> Refusal.RehearsalListener
-        actions.upgradeState == UpgradeStatus.Off -> Refusal.ActionOffListener
-        actions.upgradeState == UpgradeStatus.NoSource -> Refusal.NoSourceListener(actions.upgradeSources)
-        actions.upgradeState == null -> Refusal.Unknown
-        else -> null
+    return listenerRefusal(check, actions)
+}
+
+private fun listenerRefusal(check: HealthCheck, actions: app.winters.octo.subsonic.LibraryActions): Refusal? {
+    if (!actions.enabled) return Refusal.OffListener
+    if (!actions.allowed) return Refusal.NotListedListener
+    if (actions.dryRun) return Refusal.RehearsalListener
+    val have = actions.actions
+    return when (check) {
+        HealthCheck.NoLength -> when (actions.upgradeState) {
+            UpgradeStatus.On -> null
+            UpgradeStatus.Off -> Refusal.ActionOffListener
+            UpgradeStatus.NoSource -> Refusal.NoSourceListener(actions.upgradeSources)
+            null -> Refusal.Unknown
+        }
+        HealthCheck.Duplicates -> if (LIBRARY_ACTION_REMOVE in have) null else Refusal.ActionOffListener
+        HealthCheck.NoCover -> if (LIBRARY_ACTION_COVER in have) null else Refusal.CannotCovers
+        HealthCheck.SplitAlbums -> if (LIBRARY_ACTION_JOIN_ALBUM in have) null else Refusal.CannotTags
+        HealthCheck.NoYear, HealthCheck.NoGenre, HealthCheck.NoAlbumArtist ->
+            if (LIBRARY_ACTION_RETAG in have && LIBRARY_ACTION_UNDO in have) null else Refusal.CannotTags
+        HealthCheck.NoTrackNumber ->
+            if (LIBRARY_ACTION_LOOKUP in have && LIBRARY_ACTION_RETAG in have && LIBRARY_ACTION_UNDO in have) null else Refusal.CannotTags
     }
 }
 

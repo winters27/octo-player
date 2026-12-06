@@ -274,6 +274,9 @@ public let oldJoinLine = "Join it on Octo's dashboard."
 /// The run's head when every join step changed nothing and some albums still show apart.
 public let albumTagsMatchedLine = "The album tags already matched."
 
+/// Quiet note shown on a check page when a Family member has both personal and shared findings.
+public let personalOnlyFixNote = "Fixes here apply only to songs in your library."
+
 extension HealthCheck {
     /// What a person does to the check's findings, for the sentences that say who can.
     public var verb: String {
@@ -379,11 +382,13 @@ public func whoLine(_ check: HealthCheck, _ refusal: HealthRefusal, mixed: Bool,
     case .noSourceListener(let sources):
         sentence = "Your server's owner has not set up \(sourcesText(sources)) here."
     case .notListedListener:
-        sentence = "Your server's owner can add you to the library actions allowed list to find better copies of these songs here."
+        sentence = "Your server's owner can add you to the library actions allowed list to \(verb) here."
     case .rehearsalListener:
         sentence = "Library actions are in rehearsal mode on this server, so your server's owner has paused fixes for now."
     case .actionOffListener:
-        sentence = "Your server's owner has not turned on Better quality here."
+        sentence = check == .duplicates
+            ? "Your server's owner has not turned on Delete here."
+            : "Your server's owner has not turned on Better quality here."
     }
     return mixedLine(sentence, mixed)
 }

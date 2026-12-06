@@ -8,6 +8,7 @@ import app.winters.octo.health.FIX_OTHER_SERVER
 import app.winters.octo.health.FixOutcome
 import app.winters.octo.desktop.pages.aboutWords
 import app.winters.octo.desktop.pages.fixesAsked
+import app.winters.octo.desktop.pages.personalFixCounts
 import app.winters.octo.health.Refusal
 import app.winters.octo.health.meaning
 import app.winters.octo.health.handLine
@@ -622,5 +623,53 @@ class HealthPageTest {
         assertEquals("Putting back: 1 of 4", many.words)
         assertEquals(0.25f, many.fraction!!, 0.0001f)
         assertTrue(many.stoppable)
+    }
+
+    @Test
+    fun personalEditsCountsOnlyFullyPersonalSetsAndFallsBackToOwnerOnlyWhenOnlySharedFindingsExist() = runTest {
+        extensions("octoAcquisitions", "octoLibraryActions")
+        server.answer(
+            "getLibraryActions",
+            """"libraryActions":{"enabled":true,"allowed":true,"dryRun":false,"admin":false,"personalEdits":true,"actions":["remove","retag","joinAlbum","lookup","undo","restore","cover"],"keepDays":30}""",
+            type = "octo",
+        )
+        val client = client()
+        val model = HealthModel({ client }, this, Dispatchers.Unconfined)
+        model.askServer()
+        advanceUntilIdle()
+        awaitActions(model)
+        assertTrue(model.actions!!.personalOnly)
+        assertTrue(model.actions!!.canRemoveDuplicates)
+        // Global delete from disk stays admin-only.
+        assertFalse(model.canDelete)
+
+        val personalDup = listOf(
+            song("p1", "Own", suffix = "flac").copy(octoPersonal = true),
+            song("p2", "Own", suffix = "mp3", bitRate = 320).copy(octoPersonal = true),
+        )
+        val mixedDup = listOf(
+            song("m1", "Mixed", suffix = "flac").copy(octoPersonal = true),
+            song("m2", "Mixed", suffix = "mp3", bitRate = 320).copy(octoPersonal = false),
+        )
+        val splitMixed = listOf(
+            song("sm1", "One", album = "MixedAlbum", albumId = "mx1", track = 1).copy(octoPersonal = true),
+            song("sm2", "Two", album = "MixedAlbum", albumId = "mx2", year = null, track = 2).copy(octoPersonal = false),
+        )
+        val noLenShared = listOf(
+            song("nl1", "Cut", seconds = 0).copy(octoPersonal = false),
+        )
+
+        val report = checkLibrary(personalDup + mixedDup + splitMixed + noLenShared, SubsonicHealth)
+        // Duplicates: 1 all-personal set, 1 mixed (non-personal) set.
+        assertEquals(1 to 1, personalFixCounts(HealthCheck.Duplicates, report))
+        // SplitAlbums: 0 all-personal albums, 1 mixed album -> falls back to OwnerOnly!
+        assertEquals(0 to 1, personalFixCounts(HealthCheck.SplitAlbums, report))
+        val splitWords = aboutWords(HealthCheck.SplitAlbums, null, AlbumRule.Tags, fixable = false, report = report, cross = CrossLibraryIndex.None, personalOnly = true)
+        assertTrue(splitWords.primary, splitWords.primary.contains("Only your server's owner"))
+        assertTrue(splitWords.hand != null)
+        // NoLength: unfiltered and exempt from OwnerOnly fallback.
+        assertEquals(1 to 0, personalFixCounts(HealthCheck.NoLength, report))
+        val noLenWords = aboutWords(HealthCheck.NoLength, null, null, fixable = true, report = report, cross = CrossLibraryIndex.None, personalOnly = true)
+        assertFalse(noLenWords.primary, noLenWords.primary.contains("Only your server's owner"))
     }
 }

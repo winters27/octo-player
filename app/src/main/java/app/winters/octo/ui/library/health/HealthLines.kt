@@ -48,6 +48,17 @@ internal const val SPLIT_JOINABLE_SQL =
         "AND EXISTS (SELECT 1 FROM health_split_song ss CROSS JOIN source_track c ON c.mergedId = ss.trackId " +
         "WHERE ss.owner = ?1 AND ss.gen = ?2 AND ss.setId = ?3 AND ss.part > 0 AND +c.sourceId = ?4)"
 
+// Like SPLIT_JOINABLE_SQL for a Family member who can edit only their own
+// personal library: part 0 and another part have personal copies on the
+// server, and no copy of any song in the album on the server is non-personal.
+internal const val SPLIT_JOINABLE_PERSONAL_SQL =
+    "SELECT EXISTS (SELECT 1 FROM health_split_song ss CROSS JOIN source_track c ON c.mergedId = ss.trackId " +
+        "WHERE ss.owner = ?1 AND ss.gen = ?2 AND ss.setId = ?3 AND ss.part = 0 AND +c.sourceId = ?4 AND c.personal = 1) " +
+        "AND EXISTS (SELECT 1 FROM health_split_song ss CROSS JOIN source_track c ON c.mergedId = ss.trackId " +
+        "WHERE ss.owner = ?1 AND ss.gen = ?2 AND ss.setId = ?3 AND ss.part > 0 AND +c.sourceId = ?4 AND c.personal = 1) " +
+        "AND NOT EXISTS (SELECT 1 FROM health_split_song ss CROSS JOIN source_track c ON c.mergedId = ss.trackId " +
+        "WHERE ss.owner = ?1 AND ss.gen = ?2 AND ss.setId = ?3 AND +c.sourceId = ?4 AND c.personal = 0)"
+
 // The server's own ids of a split album's songs, every copy of each the
 // server has: arguments owner, gen, set and the server's source. Looked up by
 // the song, as SPLIT_JOINABLE_SQL does.
@@ -112,6 +123,7 @@ class HealthLines internal constructor(
     // it found split across libraries.
     private val rule: AlbumRule? = null,
     private val cross: CrossLibraryIndex = CrossLibraryIndex.None,
+    private val personalOnly: Boolean = false,
 ) : ListLoader<HealthRow> {
     // A check of songs alone, read as a fill reads it, never copied.
     private val songs = HealthLoader(build, db, check, PAGE_OWNER, sortedMost)
@@ -246,7 +258,7 @@ class HealthLines internal constructor(
         val ids = lines.map { it.row }
         val tracks = tracksOf(ids)
         val serverIds = if (check.tag != null && check != HealthCheck.NoCover && source != null) {
-            serverSongIds(db.sourceDao().copiesInChunks(ids), source)
+            serverSongIds(db.sourceDao().copiesInChunks(ids), source, personalOnly)
         } else {
             emptyMap()
         }
@@ -378,7 +390,8 @@ class HealthLines internal constructor(
         val album = SplitAlbum(set.title, set.artist, List(parts) { AlbumPart("", emptyList<TrackEntity>()) }, decodeDifferences(set.differences), decodeReasons(set.reasons))
         val crossLibrary = source != null && cross.notes.isNotEmpty() &&
             cross.covers(db.read(SPLIT_SERVER_IDS_SQL, OWNER, gen, set.setId, source) { it.getString(0) })
-        val joinable = !crossLibrary && source != null && db.readLong(SPLIT_JOINABLE_SQL, OWNER, gen, set.setId, source) == 1L
+        val joinSql = if (personalOnly) SPLIT_JOINABLE_PERSONAL_SQL else SPLIT_JOINABLE_SQL
+        val joinable = !crossLibrary && source != null && db.readLong(joinSql, OWNER, gen, set.setId, source) == 1L
         // The library note is not in the words: the page draws it on a line of its own. An album
         // kept apart by libraries is apart for that alone, so its words leave the folder reason
         // out, and say nothing at all when its tags agree.

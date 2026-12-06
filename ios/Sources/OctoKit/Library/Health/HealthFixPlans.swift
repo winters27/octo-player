@@ -18,11 +18,12 @@ public func listsLibraryActions(_ extensions: some Sequence<String>) -> Bool {
 }
 
 /// Each library song's copy on the server `sourceId`, by library song: the copy with the lowest id
-/// there when the server has two.
-public func serverSongIds(_ copies: [SourceTrack], sourceId: String?) -> [String: String] {
+/// there when the server has two. When `personalOnly` is true, only copies in the member's own
+/// personal library are included.
+public func serverSongIds(_ copies: [SourceTrack], sourceId: String?, personalOnly: Bool = false) -> [String: String] {
     guard let sourceId else { return [:] }
     var out: [String: String] = [:]
-    for copy in copies where copy.sourceId == sourceId && !copy.mergedId.isEmpty {
+    for copy in copies where copy.sourceId == sourceId && !copy.mergedId.isEmpty && (!personalOnly || copy.personal) {
         if let held = out[copy.mergedId], held <= copy.nativeId { continue }
         out[copy.mergedId] = copy.nativeId
     }
@@ -60,7 +61,7 @@ extension FileActions {
     /// Whether the server can do a step now.
     public func canRun(_ step: FixStep) -> Bool {
         switch step {
-        case .remove: canRemove
+        case .remove: canRemoveDuplicates
         case .restore: canRestore
         case .retag, .undo: canEdit
         case .joinAlbum: canJoinAlbums
@@ -120,10 +121,10 @@ public struct HealthOffers: Equatable, Sendable {
 public func healthOffers(_ actions: FileActions?) -> HealthOffers {
     guard let actions else { return HealthOffers() }
     return HealthOffers(
-        fixDuplicates: actions.canRemove, edit: actions.canEdit, join: actions.canJoinAlbums,
+        fixDuplicates: actions.canRemoveDuplicates, edit: actions.canEdit, join: actions.canJoinAlbums,
         // A look-up is only worth showing when what it finds can be written.
         lookUp: actions.canLookUp && actions.canEdit,
-        covers: actions.canAddCover, upgrade: actions.canUpgrade, restore: actions.canRestore, remove: actions.canRemove)
+        covers: actions.canAddCover, upgrade: actions.canUpgrade, restore: actions.canRestore, remove: actions.canRemoveDuplicates)
 }
 
 /// What a check offers: nothing when its findings on the server cannot be fixed from here, so no
@@ -140,11 +141,13 @@ public func listsOctoAcquisitions(_ extensions: some Sequence<String>) -> Bool {
 
 extension PhoneHealth {
     /// The plan for the set of copies at `index`, keeping `keep` (the best copy unless a person
-    /// picked another). Nil for a set that is not on the signed-in server's disk.
-    public func duplicatePlan(_ index: Int, source: String?, keep: SourceTrack? = nil) -> DuplicateFix<SourceTrack>? {
+    /// picked another). Nil for a set that is not on the signed-in server's disk, or when
+    /// `personalOnly` is true and any copy in the set is outside the member's personal library.
+    public func duplicatePlan(_ index: Int, source: String?, keep: SourceTrack? = nil, personalOnly: Bool = false) -> DuplicateFix<SourceTrack>? {
         guard copyGroups.indices.contains(index), let source else { return nil }
         let group = copyGroups[index]
         guard group.best.sourceId == source else { return nil }
+        if personalOnly, !group.copies.allSatisfy(\.personal) { return nil }
         let kept = keep.flatMap { k in group.copies.first { $0.id == k.id } } ?? group.best
         return duplicateFix(group, serverCopyHealth, keep: kept)
     }
@@ -157,23 +160,78 @@ extension PhoneHealth {
 
     /// Every set on the signed-in server, each with the steps "Fix all" takes: its fills, never a
     /// differing value, and the others removed.
-    public func fixAllDuplicates(source: String?, edit: Bool) -> [(DuplicateFix<SourceTrack>, [FixStep])] {
+    public func fixAllDuplicates(source: String?, edit: Bool, personalOnly: Bool = false) -> [(DuplicateFix<SourceTrack>, [FixStep])] {
         copyGroups.indices.compactMap { index in
-            guard let plan = duplicatePlan(index, source: source) else { return nil }
+            guard let plan = duplicatePlan(index, source: source, personalOnly: personalOnly) else { return nil }
             return (plan, plan.serverSteps(plan.fills, edit: edit))
         }
     }
 
     /// The join for the split album at `index`, led by the first song of its largest part the
-    /// server has, with its steps. Nil when the server has nothing of it to move.
-    public func joinPlan(_ index: Int, serverIds: [String: String]) -> (AlbumJoin<LibraryTrack>, [FixStep])? {
+    /// server has, with its steps. Nil when the server has nothing of it to move, or when
+    /// `personalOnly` is true and any unfiltered copy of the album on `source` is non-personal.
+    public func joinPlan(_ index: Int, serverIds: [String: String], source: String? = nil, personalOnly: Bool = false) -> (AlbumJoin<LibraryTrack>, [FixStep])? {
         guard report.splitAlbums.indices.contains(index) else { return nil }
         let album = report.splitAlbums[index]
-        guard let lead = album.parts[0].songs.first(where: { serverIds[$0.id] != nil }) else { return nil }
+        let effectiveIds: [String: String]
+        if personalOnly {
+            let songIds = Set(album.parts.flatMap(\.songs).map(\.id))
+            if let source {
+                if copies.contains(where: { $0.sourceId == source && songIds.contains($0.mergedId) && !$0.personal }) {
+                    return nil
+                }
+                effectiveIds = serverSongIds(copies, sourceId: source, personalOnly: true)
+            } else {
+                if copies.contains(where: { songIds.contains($0.mergedId) && !$0.personal }) {
+                    return nil
+                }
+                effectiveIds = serverIds
+            }
+        } else {
+            effectiveIds = serverIds
+        }
+        guard let lead = album.parts[0].songs.first(where: { effectiveIds[$0.id] != nil }) else { return nil }
         var join = albumJoin(album)
         join.lead = lead
-        let steps = join.steps(fields).onServer(serverIds)
+        let steps = join.steps(fields).onServer(effectiveIds)
         return steps.isEmpty ? nil : (join, steps)
+    }
+
+    /// Counts fixable personal-library units vs non-personal server units for a check when a
+    /// listed Family member can edit only their personal library. `.noLength` is unfiltered and exempt.
+    public func personalFixCounts(_ check: HealthCheck, source: String?, serverIds: [String: String],
+                                  crossLibrary: Set<Int> = []) -> (personal: Int, shared: Int) {
+        guard check != .noLength else { return (report.noLength.count, 0) }
+        guard let source else { return (0, 0) }
+        switch check {
+        case .duplicates:
+            let onServer = copyGroups.filter { $0.best.sourceId == source }
+            let personal = onServer.filter { $0.copies.allSatisfy(\.personal) }.count
+            return (personal, onServer.count - personal)
+        case .splitAlbums:
+            var personal = 0
+            var shared = 0
+            let personalIds = serverSongIds(copies, sourceId: source, personalOnly: true)
+            for (index, album) in report.splitAlbums.enumerated() where !crossLibrary.contains(index) {
+                let songIds = Set(album.parts.flatMap(\.songs).map(\.id))
+                let serverCopies = copies.filter { $0.sourceId == source && songIds.contains($0.mergedId) }
+                if serverCopies.isEmpty { continue }
+                if serverCopies.allSatisfy(\.personal), joinPlan(index, serverIds: personalIds, source: source, personalOnly: true) != nil {
+                    personal += 1
+                } else if serverCopies.contains(where: { !$0.personal }) {
+                    shared += 1
+                }
+            }
+            return (personal, shared)
+        default:
+            let personalIds = serverSongIds(copies, sourceId: source, personalOnly: true)
+            var personal = 0
+            var shared = 0
+            for song in report.songs(check) where serverIds[song.id] != nil {
+                if personalIds[song.id] != nil { personal += 1 } else { shared += 1 }
+            }
+            return (personal, shared)
+        }
     }
 
     /// Every split album the server can join, one after another.
@@ -218,11 +276,12 @@ extension PhoneHealth {
     /// album or song, and the steps it takes. Songs with no copy on the server, and anything it
     /// cannot do, are left out.
     public func fixAllPreview(_ check: HealthCheck, offers: HealthOffers, source: String?, serverIds: [String: String],
-                              crossLibrary: Set<Int> = []) -> FixPreview {
+                              crossLibrary: Set<Int> = [], personalOnly: Bool = false) -> FixPreview {
         guard offers.fixesAll(check) else { return FixPreview() }
+        let fixIds = (personalOnly && source != nil) ? serverSongIds(copies, sourceId: source, personalOnly: true) : serverIds
         switch check {
         case .duplicates:
-            let plans = fixAllDuplicates(source: source, edit: offers.edit)
+            let plans = fixAllDuplicates(source: source, edit: offers.edit, personalOnly: personalOnly)
             let lines = plans.map { plan, steps -> (String, String?) in
                 let fills = steps.flatMap { step -> [String] in
                     guard case .retag(_, _, let tags) = step else { return [] }
@@ -235,14 +294,14 @@ extension PhoneHealth {
             return FixPreview(count: plans.count, lines: lines, steps: plans.flatMap(\.1))
         case .splitAlbums:
             let joins = report.splitAlbums.indices.filter { !crossLibrary.contains($0) }.compactMap { index in
-                joinPlan(index, serverIds: serverIds).map { (report.splitAlbums[index], $0) }
+                joinPlan(index, serverIds: fixIds, source: source, personalOnly: personalOnly).map { (report.splitAlbums[index], $0) }
             }
             return FixPreview(count: joins.count, lines: joins.map { ($0.0.heading, $0.1.0.words) }, steps: joins.flatMap(\.1.1))
         case .noCover:
-            let steps = coverSteps(serverIds: serverIds)
+            let steps = coverSteps(serverIds: fixIds)
             return FixPreview(count: steps.count, lines: steps.map { ($0.title, nil) }, steps: steps)
         case .noYear, .noGenre, .noAlbumArtist:
-            let steps = fillSteps(check, serverIds: serverIds)
+            let steps = fillSteps(check, serverIds: fixIds)
             let lines = steps.map { step -> (String, String?) in
                 guard case .retag(_, _, let tags) = step else { return (step.title, nil) }
                 return (step.title, tagsInOrder(tags).map { TagChange($0.0, now: nil, value: $0.1).words }

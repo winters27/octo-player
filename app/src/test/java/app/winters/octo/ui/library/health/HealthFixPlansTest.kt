@@ -376,4 +376,68 @@ class HealthFixPlansTest {
         val all = rig(tracks, onServer(tracks))
         assertEquals(ServerRows(any = true, other = false), all.build.loader(HealthCheck.NoYear, "words").serverRows(server))
     }
+
+    @Test
+    fun personalEditsFiltersMixedDuplicatesSplitAlbumsAndMissingTagsWhileKeepingCanRemoveAdminOnly() = timed(120) {
+        val memberActions = LibraryActions(
+            enabled = true, allowed = true, dryRun = false, admin = false, personalEdits = true,
+            actions = all,
+        )
+        assertFalse(memberActions.canRemove)
+        assertTrue(memberActions.canRemoveDuplicates)
+        val offers = healthOffers(ActionsRead.Read(memberActions))
+        assertTrue(offers.fixDuplicates && offers.edit && offers.join && offers.lookUp && offers.covers && offers.restore)
+
+        // Two duplicate sets: one all-personal, one mixed (personal + shared).
+        val tracks = listOf(
+            track("p1", "Own", album = "OwnA", albumId = "ownA"),
+            track("p2", "Own", album = "OwnB", albumId = "ownB"),
+            track("m1", "Mixed", album = "MixA", albumId = "mixA"),
+            track("m2", "Mixed", album = "MixB", albumId = "mixB"),
+            // Split album with one personal and one shared song.
+            track("s1", "One", album = "Half", albumId = "h1"),
+            track("s2", "Two", album = "Half", albumId = "h2"),
+            // Split album all personal.
+            track("ps1", "Three", album = "Mine", albumId = "m1"),
+            track("ps2", "Four", album = "Mine", albumId = "m2"),
+            // Missing year: one personal, one shared.
+            track("y1", "MyYear", album = "OwnA", albumId = "ownA", year = null),
+            track("y2", "SharedYear", album = "MixA", albumId = "mixA", year = null),
+        )
+        val copies = listOf(
+            copy("pf", "Own", merged = "p1", album = "OwnA").copy(personal = true),
+            copy("pm", "Own", merged = "p2", mime = "audio/mpeg", bitrate = 320, depth = null, album = "OwnB").copy(personal = true),
+            copy("mf", "Mixed", merged = "m1", album = "MixA").copy(personal = true),
+            copy("mm", "Mixed", merged = "m2", mime = "audio/mpeg", bitrate = 320, depth = null, album = "MixB").copy(personal = false),
+            copy("ns1", "One", merged = "s1", album = "Half").copy(personal = true),
+            copy("ns2", "Two", merged = "s2", album = "Half").copy(personal = false),
+            copy("nps1", "Three", merged = "ps1", album = "Mine").copy(personal = true),
+            copy("nps2", "Four", merged = "ps2", album = "Mine").copy(personal = true),
+            copy("ny1", "MyYear", merged = "y1", album = "OwnA").copy(personal = true),
+            copy("ny2", "SharedYear", merged = "y2", album = "MixA").copy(personal = false),
+        )
+        val rig = rig(tracks, copies)
+
+        // Duplicates: admin sees 2, personalOnly sees only the 1 all-personal set.
+        assertEquals(2, rig.plans.count(HealthCheck.Duplicates, server, edit = true, personalOnly = false)!!.count)
+        assertEquals(1, rig.plans.count(HealthCheck.Duplicates, server, edit = true, personalOnly = true)!!.count)
+        assertEquals(PersonalScope(hasPersonal = true, hasShared = true), rig.build.loader(HealthCheck.Duplicates, "words").personalScope(server))
+
+        // SplitAlbums: admin sees 2 joinable, personalOnly sees only the 1 all-personal album ("Mine").
+        assertEquals(2, rig.plans.count(HealthCheck.SplitAlbums, server, edit = true, personalOnly = false)!!.count)
+        assertEquals(1, rig.plans.count(HealthCheck.SplitAlbums, server, edit = true, personalOnly = true)!!.count)
+        val splitRows = rig.build.lines(HealthCheck.SplitAlbums, server, personalOnly = true).after(null, 20)
+            .mapNotNull { it.row as? HealthRow.Split }
+        assertEquals(1, splitRows.count { it.joinable })
+        assertTrue(splitRows.first { it.joinable }.title.startsWith("Mine"))
+        assertEquals(PersonalScope(hasPersonal = true, hasShared = true), rig.build.loader(HealthCheck.SplitAlbums, "words").personalScope(server))
+
+        // Missing year: personalOnly only looks up / fills personal songs.
+        val personalYearRows = rig.build.lines(HealthCheck.NoYear, server, personalOnly = true).after(null, 20)
+            .mapNotNull { it.row as? HealthRow.Song }
+        assertEquals("ny1", personalYearRows.first { it.track.id == "y1" }.serverId)
+        assertNull(personalYearRows.first { it.track.id == "y2" }.serverId)
+        assertEquals(1, rig.plans.count(HealthCheck.NoYear, server, edit = true, personalOnly = true)!!.count)
+        assertEquals(PersonalScope(hasPersonal = true, hasShared = true), rig.build.loader(HealthCheck.NoYear, "words").personalScope(server))
+    }
 }

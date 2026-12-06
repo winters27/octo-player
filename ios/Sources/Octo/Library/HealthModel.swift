@@ -59,6 +59,9 @@ final class HealthModel {
     private(set) var health: PhoneHealth?
     /// Each library song's id on the server, for those it has.
     private(set) var serverIds: [String: String] = [:]
+    /// Cached personal-library song ids on the server, for O(1) lookups when a Family member
+    /// can edit only their own personal library.
+    private(set) var personalServerIds: [String: String] = [:]
     private(set) var sheet: HealthSheet?
     /// Bumped each time the sheet shows something new.
     private(set) var sheetRevision = 0
@@ -99,6 +102,8 @@ final class HealthModel {
 
     var offers: HealthOffers { healthOffers(files?.actions) }
     var source: String? { files?.source }
+    var personalOnly: Bool { files?.actions?.personalOnly == true }
+    var fixServerIds: [String: String] { personalOnly ? personalServerIds : serverIds }
 
     /// The read as the check pages go by it: nil while its answer may still come.
     var settledRead: ActionsRead? { settleRead(files?.read ?? .notRead, waited: waited) }
@@ -110,7 +115,23 @@ final class HealthModel {
     /// check has no song there, when the server is not Octo, and while the answer may still come.
     func refusal(_ check: HealthCheck, _ health: PhoneHealth) -> HealthRefusal? {
         guard health.serverRows(check, serverIds: serverIds).hasServer, let read = settledRead else { return nil }
-        return healthRefusal(check, read: read)
+        let raw = healthRefusal(check, read: read)
+        if personalOnly, check != .noLength, raw == nil {
+            let counts = health.personalFixCounts(check, source: source, serverIds: serverIds,
+                                                  crossLibrary: check == .splitAlbums ? crossLibrary(health) : [])
+            if counts.personal == 0, counts.shared > 0 { return .ownerOnly }
+        }
+        return raw
+    }
+
+    /// Whether a Family member can fix some findings in their personal library while shared
+    /// findings are also listed on this check.
+    func showsPersonalOnlyNote(_ check: HealthCheck, _ health: PhoneHealth) -> Bool {
+        guard personalOnly, check != .noLength, health.serverRows(check, serverIds: serverIds).hasServer,
+              let read = settledRead, healthRefusal(check, read: read) == nil else { return false }
+        let counts = health.personalFixCounts(check, source: source, serverIds: serverIds,
+                                              crossLibrary: check == .splitAlbums ? crossLibrary(health) : [])
+        return counts.personal > 0 && counts.shared > 0
     }
 
     /// What a check's page offers: nothing under a refusal.
@@ -137,6 +158,7 @@ final class HealthModel {
         let shown = await Task.detached(priority: .userInitiated) { phoneHealth(tracks, albums: albums, copies: found) }.value
         health = shown
         serverIds = serverSongIds(shown.copies, sourceId: files?.activeSource)
+        personalServerIds = serverSongIds(shown.copies, sourceId: files?.activeSource, personalOnly: true)
     }
 
     /// Another server in use: a plan or a look-up holds the last one's song ids, so it closes; a
@@ -146,7 +168,10 @@ final class HealthModel {
         startWaiting()
         lookups = Lookups(round: lookups.round + 1)
         if let sheet, !sheet.isRunningOrDone { self.sheet = nil }
-        if let health { serverIds = serverSongIds(health.copies, sourceId: files?.activeSource) }
+        if let health {
+            serverIds = serverSongIds(health.copies, sourceId: files?.activeSource)
+            personalServerIds = serverSongIds(health.copies, sourceId: files?.activeSource, personalOnly: true)
+        }
     }
 
     func open(_ next: HealthSheet) {

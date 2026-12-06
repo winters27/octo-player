@@ -93,10 +93,16 @@ class HealthRecheck @Inject constructor(private val db: CatalogDatabase, private
 
     // The window a Fix tap on a set opens: the set as the check finds it
     // now, keeping `keep` when it is still there; null when the check no
-    // longer finds it.
-    suspend fun fixSheet(title: String, shown: DuplicateGroup<SourceTrackEntity>, keep: SourceTrackEntity?): HealthSheet.Duplicate? {
+    // longer finds it or `personalOnly` is set and a copy is not personal.
+    suspend fun fixSheet(
+        title: String,
+        shown: DuplicateGroup<SourceTrackEntity>,
+        keep: SourceTrackEntity?,
+        personalOnly: Boolean = false,
+    ): HealthSheet.Duplicate? {
         val found = duplicates(shown)
         val now = found.now ?: return gone()
+        if (personalOnly && !now.copies.all { it.personal }) return gone()
         val heading = if (found is Recheck.Same) title else now.heading(SourceCopyHealth)
         return HealthSheet.Duplicate(heading, now, keep?.let { k -> now.copies.firstOrNull { it.id == k.id } })
     }

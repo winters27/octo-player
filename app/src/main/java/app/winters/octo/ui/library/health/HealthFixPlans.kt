@@ -65,7 +65,7 @@ data class HealthOffers(
 fun healthOffers(actions: LibraryActions?): HealthOffers {
     if (actions == null) return HealthOffers()
     return HealthOffers(
-        fixDuplicates = actions.canRemove,
+        fixDuplicates = actions.canRemoveDuplicates,
         edit = actions.canEdit,
         join = actions.canJoinAlbums,
         // A look-up is only worth showing when what it finds can be written.
@@ -73,7 +73,7 @@ fun healthOffers(actions: LibraryActions?): HealthOffers {
         covers = actions.canAddCover,
         upgrade = actions.canUpgrade,
         restore = actions.canRestore,
-        remove = actions.canRemove,
+        remove = actions.canRemoveDuplicates,
     )
 }
 
@@ -97,9 +97,16 @@ fun healthOffers(read: ActionsRead): HealthOffers {
 
 // The plan for a set of copies, keeping `keep` (the best copy unless a
 // person picked another). Null for a set that is not on the signed-in
-// server's disk (`source`).
-fun duplicatePlan(group: DuplicateGroup<SourceTrackEntity>, source: String?, keep: SourceTrackEntity? = null): DuplicateFix<SourceTrackEntity>? {
+// server's disk (`source`), or when `personalOnly` is set and any copy
+// is outside the member's personal library.
+fun duplicatePlan(
+    group: DuplicateGroup<SourceTrackEntity>,
+    source: String?,
+    keep: SourceTrackEntity? = null,
+    personalOnly: Boolean = false,
+): DuplicateFix<SourceTrackEntity>? {
     if (source == null || group.best.sourceId != source) return null
+    if (personalOnly && !group.copies.all { it.personal }) return null
     val kept = keep?.let { k -> group.copies.firstOrNull { it.id == k.id } } ?: group.best
     return duplicateFix(group, ServerCopyHealth, kept)
 }

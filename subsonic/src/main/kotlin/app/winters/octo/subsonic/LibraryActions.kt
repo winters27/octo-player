@@ -108,28 +108,44 @@ data class LibraryActions(
     // Albums the server's last Library health check found split across
     // libraries, which no join can merge.
     val splitNotes: List<SplitNote> = emptyList(),
+    // True for a managed Family member with a personal library when the server
+    // allows Library health fixes strictly inside their own library. Older
+    // servers leave it out (false).
+    val personalEdits: Boolean = false,
 ) {
-    // Whether files can really be changed now: on, allowed, an admin and
+    // Whether global admin disk deletes can run now: on, allowed, an admin and
     // not a rehearsal.
     private val real: Boolean get() = enabled && allowed && admin && !dryRun
 
-    // Whether a song can really be taken out of the library now.
+    // Whether Library health edits can run now: on, allowed, not a rehearsal,
+    // and either an admin or a managed Family member editing their own library.
+    private val scopedReal: Boolean get() = enabled && allowed && (admin || personalEdits) && !dryRun
+
+    // True when Library health fixes apply only to songs in this user's own
+    // personal library (non-admin Family member with personalEdits).
+    val personalOnly: Boolean get() = !admin && personalEdits
+
+    // Whether a song can be deleted from disk from global song menus (admin only).
     val canRemove: Boolean get() = real && LIBRARY_ACTION_REMOVE in actions
 
+    // Whether duplicate copies can be removed in Library health (admin, or a
+    // managed Family member removing copies inside their own personal library).
+    val canRemoveDuplicates: Boolean get() = scopedReal && LIBRARY_ACTION_REMOVE in actions
+
     // Whether a removed song can be put back from the server's trash.
-    val canRestore: Boolean get() = real && LIBRARY_ACTION_RESTORE in actions
+    val canRestore: Boolean get() = scopedReal && LIBRARY_ACTION_RESTORE in actions
 
     // Whether tags can be written, albums joined and changes undone.
-    val canEdit: Boolean get() = real && LIBRARY_ACTION_RETAG in actions && LIBRARY_ACTION_UNDO in actions
+    val canEdit: Boolean get() = scopedReal && LIBRARY_ACTION_RETAG in actions && LIBRARY_ACTION_UNDO in actions
 
     // Whether the server can join one album's songs onto another's.
-    val canJoinAlbums: Boolean get() = real && LIBRARY_ACTION_JOIN_ALBUM in actions
+    val canJoinAlbums: Boolean get() = scopedReal && LIBRARY_ACTION_JOIN_ALBUM in actions
 
     // Whether the server can look up a song's tags.
-    val canLookUp: Boolean get() = real && LIBRARY_ACTION_LOOKUP in actions
+    val canLookUp: Boolean get() = scopedReal && LIBRARY_ACTION_LOOKUP in actions
 
     // Whether the server can find a cover and put it in a file.
-    val canAddCover: Boolean get() = real && LIBRARY_ACTION_COVER in actions
+    val canAddCover: Boolean get() = scopedReal && LIBRARY_ACTION_COVER in actions
 
     // Whether a FLAC can really be looked for now. A rehearsal would only
     // fill the server's queue with songs it never swaps, so not then either.

@@ -22,13 +22,14 @@ class HealthRefusalTest {
         dryRun: Boolean = false,
         admin: Boolean = true,
         adminKnown: Boolean = true,
+        personalEdits: Boolean = false,
         caller: String = "named",
         upgrade: String? = null,
         sources: String = "",
     ) = ActionsRead.Read(
         LibraryActions(
             enabled = enabled, allowed = allowed, dryRun = dryRun, actions = names, admin = admin, adminKnown = adminKnown,
-            caller = caller, upgrade = upgrade, upgradeSources = sources,
+            personalEdits = personalEdits, caller = caller, upgrade = upgrade, upgradeSources = sources,
         ),
     )
 
@@ -304,5 +305,35 @@ class HealthRefusalTest {
         assertFalse(CrossLibraryIndex(listOf(note("a", reason = "someDay"))).covers(listOf("a")))
         assertFalse(CrossLibraryIndex.None.covers(listOf("a")))
         assertEquals(CrossLibraryIndex(listOf(note("a"))), CrossLibraryIndex(listOf(note("a"))))
+    }
+
+    @Test
+    fun aManagedFamilyMemberWithPersonalEditsUsesListenerRefusalsAndZeroBlockersWhenAllowed() {
+        val allowed = refusals(actions(admin = false, adminKnown = false, personalEdits = true, upgrade = "on"))
+        assertTrue(allowed.toString(), allowed.values.all { it == null })
+
+        // Not listed: parameterized per check.
+        val notListedDup = refusalFor(HealthCheck.Duplicates, actions(admin = false, personalEdits = true, allowed = false))
+        assertEquals(Refusal.NotListedListener, notListedDup)
+        assertEquals(
+            "Your server's owner can add you to the library actions allowed list to fix these copies here.",
+            notListedDup!!.words(HealthCheck.Duplicates),
+        )
+        assertEquals(
+            "Your server's owner can add you to the library actions allowed list to join this album here.",
+            Refusal.NotListedListener.words(HealthCheck.SplitAlbums, count = 1),
+        )
+
+        // Delete off vs Better quality off: parameterized per check.
+        val deleteOff = refusalFor(HealthCheck.Duplicates, actions(names = everything - "remove", admin = false, personalEdits = true))
+        assertEquals(Refusal.ActionOffListener, deleteOff)
+        assertEquals("Your server's owner has not turned on Delete here.", deleteOff!!.words(HealthCheck.Duplicates))
+        assertEquals("Your server's owner has not turned on Better quality here.", Refusal.ActionOffListener.words(HealthCheck.NoLength))
+
+        // Library actions off, rehearsal, missing server capabilities.
+        assertEquals(Refusal.OffListener, refusalFor(HealthCheck.NoYear, actions(admin = false, personalEdits = true, enabled = false)))
+        assertEquals(Refusal.RehearsalListener, refusalFor(HealthCheck.NoYear, actions(admin = false, personalEdits = true, dryRun = true)))
+        assertEquals(Refusal.CannotCovers, refusalFor(HealthCheck.NoCover, actions(names = everything - "cover", admin = false, personalEdits = true)))
+        assertEquals(Refusal.CannotTags, refusalFor(HealthCheck.NoYear, actions(names = everything - "retag", admin = false, personalEdits = true)))
     }
 }

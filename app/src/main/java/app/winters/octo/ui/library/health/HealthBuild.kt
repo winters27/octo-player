@@ -194,8 +194,13 @@ class HealthBuild internal constructor(
 
     // A check's page in the published report, its headings and songs, with
     // what the server in use (`source`) can fix.
-    fun lines(check: HealthCheck, source: String?, rule: AlbumRule? = null, cross: CrossLibraryIndex = CrossLibraryIndex.None): HealthLines =
-        HealthLines(this, db, check, source, rule = rule, cross = cross)
+    fun lines(
+        check: HealthCheck,
+        source: String?,
+        rule: AlbumRule? = null,
+        cross: CrossLibraryIndex = CrossLibraryIndex.None,
+        personalOnly: Boolean = false,
+    ): HealthLines = HealthLines(this, db, check, source, rule = rule, cross = cross, personalOnly = personalOnly)
 
     // The report published now, pinned until `release`; null with none.
     internal fun pin(): Long? = owners.pinPublished(WorkOwners.REPORT)

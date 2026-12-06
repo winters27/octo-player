@@ -58,6 +58,8 @@ data class FixAllCount(
     val total: Int,
     // The albums left out as cross-library, which the count was made with.
     val cross: CrossLibraryIndex = CrossLibraryIndex.None,
+    // Whether the count only covers findings inside the member's personal library.
+    val personalOnly: Boolean = false,
 )
 
 // A check's fixes in one report, in report order, a page at a time: the
@@ -78,6 +80,8 @@ internal class FixWalk(
     // Split albums the server holds in different libraries, which no join can
     // merge: left out of the joins.
     private val cross: CrossLibraryIndex = CrossLibraryIndex.None,
+    // True for a Family member whose edits are scoped to their personal library.
+    private val personalOnly: Boolean = false,
 ) {
     private var ended = false
     private var groupAfter: GroupKey? = null
@@ -106,7 +110,7 @@ internal class FixWalk(
         groups.lastOrNull()?.let { groupAfter = it }
         return groups.filter { it.songs >= 2 }.mapNotNull { key ->
             val group = copySet(db, gen, key.root) ?: return@mapNotNull null
-            val plan = duplicatePlan(group, source) ?: return@mapNotNull null
+            val plan = duplicatePlan(group, source, personalOnly = personalOnly) ?: return@mapNotNull null
             val steps = plan.serverSteps(plan.fills, edit)
             val fills = steps.filterIsInstance<FixStep.Retag>().flatMap { it.tags.map { (tag, value) -> TagChange(tag, null, value).words() } }
             val removes = "Removes " + plan.remove.joinToString(", ") { copyName(it, ServerCopyHealth) } + "."
@@ -138,12 +142,15 @@ internal class FixWalk(
         sets.lastOrNull()?.let { splitAfter = it.first }
         if (source == null) return emptyList()
         val (albums, copies) = splitAlbumsOf(db, gen, sets.map { it.second })
-        val ids = serverSongIds(copies, source)
-        val serverIdsOf = copies.filter { it.sourceId == source }.groupBy({ it.mergedId }, { it.nativeId })
+        val serverCopies = copies.filter { it.sourceId == source }
+        val ids = serverSongIds(serverCopies, source, personalOnly)
+        val serverIdsOf = serverCopies.groupBy({ it.mergedId }, { it.nativeId })
+        val serverPersonalOf = serverCopies.groupBy({ it.mergedId }, { it.personal })
         return albums.mapNotNull { album ->
             if (album == null) return@mapNotNull null
             val songIds = album.parts.flatMap { part -> part.songs.map { it.id } }
             if (cross.covers(songIds.flatMap { serverIdsOf[it].orEmpty() })) return@mapNotNull null
+            if (personalOnly && songIds.any { id -> serverPersonalOf[id].orEmpty().any { !it } }) return@mapNotNull null
             val (join, steps) = joinPlanOf(album, TrackHealth(), ids) ?: return@mapNotNull null
             FixItem(album.heading() to join.words, FixSet(album = album, steps = steps))
         }
@@ -156,7 +163,7 @@ internal class FixWalk(
         if (source == null) return emptyList()
         val ids = page.map { it.row }
         val tracks = ids.distinct().chunked(ID_CHUNK).flatMap { db.dao().tracksByIdsUnordered(it) }.associateBy { it.id }
-        val serverIds = serverSongIds(db.sourceDao().copiesInChunks(ids), source)
+        val serverIds = serverSongIds(db.sourceDao().copiesInChunks(ids), source, personalOnly)
         return ids.mapNotNull { id ->
             val track = tracks[id] ?: return@mapNotNull null
             val step = if (check == HealthCheck.NoCover) {
@@ -267,10 +274,16 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
 
     // What a check's Fix all would do over the report published now, for
     // its button; null before the first report.
-    suspend fun count(check: HealthCheck, source: String?, edit: Boolean, cross: CrossLibraryIndex = CrossLibraryIndex.None): FixAllCount? = withContext(Dispatchers.IO) {
+    suspend fun count(
+        check: HealthCheck,
+        source: String?,
+        edit: Boolean,
+        cross: CrossLibraryIndex = CrossLibraryIndex.None,
+        personalOnly: Boolean = false,
+    ): FixAllCount? = withContext(Dispatchers.IO) {
         val gen = build.pin() ?: return@withContext null
         try {
-            counted(check, gen, source, edit, cross)
+            counted(check, gen, source, edit, cross, personalOnly)
         } finally {
             withContext(NonCancellable) { build.release(gen) }
         }
@@ -285,14 +298,17 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
         edit: Boolean,
         counted: FixAllCount? = null,
         cross: CrossLibraryIndex = CrossLibraryIndex.None,
+        personalOnly: Boolean = false,
     ): FixAllPlan? = withContext(Dispatchers.IO) {
         val gen = build.pin() ?: return@withContext null
         try {
-            val counts = counted?.takeIf { it.gen == gen && it.source == source && it.edit == edit && it.cross == cross } ?: counted(check, gen, source, edit, cross)
+            val counts = counted?.takeIf {
+                it.gen == gen && it.source == source && it.edit == edit && it.cross == cross && it.personalOnly == personalOnly
+            } ?: counted(check, gen, source, edit, cross, personalOnly)
             val lines = ArrayList<Pair<String, String?>>()
-            val walk = FixWalk(db, build, check, gen, source, edit, cross = cross)
+            val walk = FixWalk(db, build, check, gen, source, edit, cross = cross, personalOnly = personalOnly)
             while (lines.size < PREVIEW_LINES) lines += (walk.next() ?: break).map { it.line }
-            FixAllPlan(check, counts.count, counts.total, lines.take(PREVIEW_LINES), { FixWalk(db, build, check, gen, source, edit, cross = cross) }) {
+            FixAllPlan(check, counts.count, counts.total, lines.take(PREVIEW_LINES), { FixWalk(db, build, check, gen, source, edit, cross = cross, personalOnly = personalOnly) }) {
                 scope.launch { build.release(gen) }
             }
         } catch (e: Throwable) {
@@ -301,8 +317,15 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
         }
     }
 
-    private suspend fun counted(check: HealthCheck, gen: Long, source: String?, edit: Boolean, cross: CrossLibraryIndex): FixAllCount {
-        val walk = FixWalk(db, build, check, gen, source, edit, cross = cross)
+    private suspend fun counted(
+        check: HealthCheck,
+        gen: Long,
+        source: String?,
+        edit: Boolean,
+        cross: CrossLibraryIndex,
+        personalOnly: Boolean,
+    ): FixAllCount {
+        val walk = FixWalk(db, build, check, gen, source, edit, cross = cross, personalOnly = personalOnly)
         var count = 0
         var total = 0
         while (true) {
@@ -310,7 +333,7 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
             count += items.size
             total += items.sumOf { it.set.steps.size }
         }
-        return FixAllCount(gen, source, edit, count, total, cross)
+        return FixAllCount(gen, source, edit, count, total, cross, personalOnly)
     }
 
     // The songs with no length a FLAC could replace, read a page at a time
@@ -328,7 +351,11 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
 
     // The songs one bulk look-up of a check takes: the first the server in
     // use has, at most LOOKUP_BATCH of them, each once with its id there.
-    suspend fun lookUpBatch(check: HealthCheck, source: String?): List<Pair<TrackEntity, String>> = withContext(Dispatchers.IO) {
+    suspend fun lookUpBatch(
+        check: HealthCheck,
+        source: String?,
+        personalOnly: Boolean = false,
+    ): List<Pair<TrackEntity, String>> = withContext(Dispatchers.IO) {
         if (source == null) return@withContext emptyList()
         val songs = build.loader(check, PLAN_OWNER)
         val batch = ArrayList<Pair<TrackEntity, String>>()
@@ -338,7 +365,7 @@ class FixAllPlans @Inject constructor(private val db: CatalogDatabase, private v
             val page = songs.after(after, SONG_PAGE)
             val ids = page.map { it.row }
             val tracks = ids.distinct().chunked(ID_CHUNK).flatMap { db.dao().tracksByIdsUnordered(it) }.associateBy { it.id }
-            val serverIds = serverSongIds(db.sourceDao().copiesInChunks(ids), source)
+            val serverIds = serverSongIds(db.sourceDao().copiesInChunks(ids), source, personalOnly)
             for (id in ids) {
                 val track = tracks[id] ?: continue
                 val serverId = serverIds[id] ?: continue

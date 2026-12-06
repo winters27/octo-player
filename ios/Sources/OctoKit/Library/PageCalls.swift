@@ -50,10 +50,13 @@ public struct FileActions: Decodable, Sendable, Equatable {
     public var albumRule: AlbumRule?
     /// What the last finished Library health report knew about split albums.
     public var splitNotes: [SplitNote]
+    /// True for a managed Family member with a personal library when the server allows Library
+    /// health fixes strictly inside their own library. Older servers leave it out (false).
+    public var personalEdits: Bool
 
     enum CodingKeys: String, CodingKey {
         case enabled, allowed, dryRun, actions, keepDays, upgradeSource, admin
-        case adminKnown, caller, upgrade, upgradeSources, albumRule, splitNotes
+        case adminKnown, caller, upgrade, upgradeSources, albumRule, splitNotes, personalEdits
     }
 
     public init(from decoder: Decoder) throws {
@@ -71,12 +74,13 @@ public struct FileActions: Decodable, Sendable, Equatable {
         upgradeSources = c.string(.upgradeSources) ?? ""
         albumRule = c.string(.albumRule).map { AlbumRule(rawValue: $0) ?? .unknown }
         splitNotes = (try? c.decodeIfPresent([SplitNote].self, forKey: .splitNotes)) ?? []
+        personalEdits = c.bool(.personalEdits) ?? false
     }
 
     public init(enabled: Bool = false, allowed: Bool = false, dryRun: Bool = true, actions: [String] = [], keepDays: Int = 0,
                 upgradeSource: String? = nil, admin: Bool = true, adminKnown: Bool = true, caller: CallerKind = .named,
                 upgrade: UpgradeState? = nil, upgradeSources: String = "", albumRule: AlbumRule? = nil,
-                splitNotes: [SplitNote] = []) {
+                splitNotes: [SplitNote] = [], personalEdits: Bool = false) {
         self.enabled = enabled
         self.allowed = allowed
         self.dryRun = dryRun
@@ -90,15 +94,19 @@ public struct FileActions: Decodable, Sendable, Equatable {
         self.upgradeSources = upgradeSources
         self.albumRule = albumRule
         self.splitNotes = splitNotes
+        self.personalEdits = personalEdits
     }
 
     private var real: Bool { enabled && allowed && admin && !dryRun }
+    private var scopedReal: Bool { enabled && allowed && (admin || personalEdits) && !dryRun }
+    public var personalOnly: Bool { !admin && personalEdits }
     public var canRemove: Bool { real && actions.contains("remove") }
-    public var canRestore: Bool { real && actions.contains("restore") }
-    public var canEdit: Bool { real && actions.contains("retag") && actions.contains("undo") }
-    public var canJoinAlbums: Bool { real && actions.contains("joinAlbum") }
-    public var canLookUp: Bool { real && actions.contains("lookup") }
-    public var canAddCover: Bool { real && actions.contains("cover") }
+    public var canRemoveDuplicates: Bool { scopedReal && actions.contains("remove") }
+    public var canRestore: Bool { scopedReal && actions.contains("restore") }
+    public var canEdit: Bool { scopedReal && actions.contains("retag") && actions.contains("undo") }
+    public var canJoinAlbums: Bool { scopedReal && actions.contains("joinAlbum") }
+    public var canLookUp: Bool { scopedReal && actions.contains("lookup") }
+    public var canAddCover: Bool { scopedReal && actions.contains("cover") }
     public var canUpgrade: Bool { enabled && allowed && !dryRun && actions.contains("upgrade") }
 }
 

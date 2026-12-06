@@ -218,6 +218,7 @@ class QueryReadersPlanTest {
             readAll(loader)
             // Which of its songs the server has.
             loader.serverRows("device")
+            loader.personalScope("device")
             loader.clear()
             // Its page, with a server's ids and with none.
             for (source in listOf("device", null)) {
@@ -243,6 +244,7 @@ class QueryReadersPlanTest {
         // Split albums the server found across libraries: each set's server ids.
         val crossed = CrossLibraryIndex(listOf(SplitNote(listOf("none"), "crossLibrary")))
         readAll(rig.build.lines(HealthCheck.SplitAlbums, "device", cross = crossed)) { (it as? HealthRow.Song)?.track?.id }
+        rig.build.lines(HealthCheck.SplitAlbums, "device", personalOnly = true).after(null, 5)
         val split = rig.page(HealthCheck.SplitAlbums, "device").firstNotNullOf { it.row as? HealthRow.Split }
         splitAlbumOf(db, split.gen, split.setId)
         rig.built()

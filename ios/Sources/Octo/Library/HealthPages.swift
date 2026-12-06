@@ -161,6 +161,7 @@ struct HealthCheckPage: View {
                 let words = checkWords(check: check, refusal: model.refusal(check, health), rule: rows.hasServer ? model.albumRule : nil,
                                        fixable: fixable, mixed: rows.mixed, count: health.report.count(check), crossLibrary: allCross)
                 HealthWords(words.primary)
+                if model.showsPersonalOnlyNote(check, health) { HealthWords(personalOnlyFixNote, muted: true) }
                 if let hand = words.hand { HealthWords(hand, muted: true) }
             }
         }
@@ -173,13 +174,14 @@ struct HealthCheckPage: View {
         let offers = model.offers(for: check, health)
         switch check {
         case .duplicates:
-            if offers.fixDuplicates, health.duplicatePlan(group, source: model.source) != nil {
+            if offers.fixDuplicates, health.duplicatePlan(group, source: model.source, personalOnly: model.personalOnly) != nil {
                 HealthRowButton("Fix", label: "Fix this song") {
                     model.open(.duplicate(title: title, group: health.copyGroups[group], keep: nil))
                 }
             }
         case .splitAlbums:
-            if offers.join, !crossed.contains(group), let plan = health.joinPlan(group, serverIds: model.serverIds) {
+            if offers.join, !crossed.contains(group),
+               let plan = health.joinPlan(group, serverIds: model.fixServerIds, source: model.source, personalOnly: model.personalOnly) {
                 HealthRowButton("Join", label: "Join this album") { model.open(.join(title: title, words: plan.0.words, steps: plan.1)) }
             }
         default:
@@ -191,14 +193,15 @@ struct HealthCheckPage: View {
                             _ track: LibraryTrack) -> AnyView? {
         let offers = model.offers(for: check, health)
         if check == .duplicates && offers.fixDuplicates {
-            guard let plan = health.duplicatePlan(group, source: model.source), let copy = health.copyIn(group, trackId: track.id),
+            guard let plan = health.duplicatePlan(group, source: model.source, personalOnly: model.personalOnly),
+                  let copy = health.copyIn(group, trackId: track.id),
                   copy.id != plan.keep.id else { return nil }
             let title = headingOf(lines, index)
             return AnyView(HealthRowButton("Keep", label: "Keep this copy") {
                 model.open(.duplicate(title: title, group: health.copyGroups[group], keep: copy))
             })
         }
-        if offers.looksUp(check), let serverId = model.serverIds[track.id] {
+        if offers.looksUp(check), let serverId = model.fixServerIds[track.id] {
             return AnyView(HealthRowButton("Look up", label: lookUpTagsWords) { model.lookUp([(track, serverId)]) })
         }
         return nil
@@ -221,11 +224,12 @@ struct HealthCheckPage: View {
             let asks = offers.upgrade ? model.upgradable(health.report.noLength) : []
             return (asks.count, { model.open(.upgrade(asks)) })
         case .noTrackNumber:
-            let batch = offers.lookUp ? lookupBatch(health.report.songs(check), serverIds: model.serverIds) : []
+            let batch = offers.lookUp ? lookupBatch(health.report.songs(check), serverIds: model.fixServerIds) : []
             return (batch.count, { model.lookUp(batch) })
         default:
-            let preview = health.fixAllPreview(check, offers: offers, source: model.source, serverIds: model.serverIds,
-                                               crossLibrary: check == .splitAlbums ? model.crossLibrary(health) : [])
+            let preview = health.fixAllPreview(check, offers: offers, source: model.source, serverIds: model.fixServerIds,
+                                               crossLibrary: check == .splitAlbums ? model.crossLibrary(health) : [],
+                                               personalOnly: model.personalOnly)
             return (preview.count, { model.open(.fixAll(check, preview, findings: health.report.count(check))) })
         }
     }

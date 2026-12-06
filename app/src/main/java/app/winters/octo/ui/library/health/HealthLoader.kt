@@ -7,6 +7,7 @@ import app.winters.octo.catalog.WriteLabels
 import app.winters.octo.catalog.read
 import app.winters.octo.catalog.readLong
 import app.winters.octo.catalog.write
+import app.winters.octo.health.CrossLibraryIndex
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.ui.paging.Keyed
 import app.winters.octo.ui.paging.ListLoader
@@ -113,6 +114,69 @@ class HealthLoader internal constructor(
         val any = db.readLong(serverRowsSql(songs, true), *args.toTypedArray(), server) == 1L
         val other = db.readLong(serverRowsSql(songs, false), *args.toTypedArray(), server) == 1L
         ServerRows(any, other)
+    }
+
+    // For a Family member who can edit only their personal library: whether
+    // this check has any fixable personal units and any non-personal server
+    // units on `server`. NoLength is unfiltered and exempt.
+    suspend fun personalScope(server: String, cross: CrossLibraryIndex = CrossLibraryIndex.None): PersonalScope = io {
+        if (check == HealthCheck.NoLength) return@io PersonalScope(hasPersonal = true, hasShared = false)
+        val (owner, gen) = source() ?: return@io PersonalScope(false, false)
+        when (check) {
+            HealthCheck.Duplicates -> {
+                val hasPersonal = db.readLong(
+                    "SELECT EXISTS (SELECT 1 FROM health_group g WHERE g.owner = ? AND g.gen = ? AND g.songs >= 2 " +
+                        "AND EXISTS (SELECT 1 FROM health_member m CROSS JOIN source_track c ON c.id = m.copyId " +
+                        "WHERE m.owner = g.owner AND m.gen = g.gen AND m.root = g.root AND +c.sourceId = ? AND c.personal = 1) " +
+                        "AND NOT EXISTS (SELECT 1 FROM health_member m CROSS JOIN source_track c ON c.id = m.copyId " +
+                        "WHERE m.owner = g.owner AND m.gen = g.gen AND m.root = g.root AND +c.sourceId = ? AND c.personal = 0))",
+                    owner, gen, server, server,
+                ) == 1L
+                val hasShared = db.readLong(
+                    "SELECT EXISTS (SELECT 1 FROM health_group g WHERE g.owner = ? AND g.gen = ? AND g.songs >= 2 " +
+                        "AND EXISTS (SELECT 1 FROM health_member m CROSS JOIN source_track c ON c.id = m.copyId " +
+                        "WHERE m.owner = g.owner AND m.gen = g.gen AND m.root = g.root AND +c.sourceId = ? AND c.personal = 0))",
+                    owner, gen, server,
+                ) == 1L
+                PersonalScope(hasPersonal, hasShared)
+            }
+            HealthCheck.SplitAlbums -> {
+                var hasPersonal = false
+                var hasShared = false
+                val setIds = db.read("SELECT setId FROM health_split WHERE owner = ? AND gen = ?", owner, gen) { it.getLong(0) }
+                for (setId in setIds) {
+                    if (cross.notes.isNotEmpty() && cross.covers(db.read(SPLIT_SERVER_IDS_SQL, owner, gen, setId, server) { it.getString(0) })) continue
+                    if (db.readLong(SPLIT_JOINABLE_PERSONAL_SQL, owner, gen, setId, server) == 1L) {
+                        hasPersonal = true
+                    } else if (
+                        db.readLong(
+                            "SELECT EXISTS (SELECT 1 FROM health_split_song ss CROSS JOIN source_track c ON c.mergedId = ss.trackId " +
+                                "WHERE ss.owner = ? AND ss.gen = ? AND ss.setId = ? AND +c.sourceId = ? AND c.personal = 0)",
+                            owner, gen, setId, server,
+                        ) == 1L
+                    ) {
+                        hasShared = true
+                    }
+                    if (hasPersonal && hasShared) break
+                }
+                PersonalScope(hasPersonal, hasShared)
+            }
+            else -> {
+                val songs = "SELECT trackId AS t FROM health_song WHERE owner = ? AND gen = ? AND (mask & ?) != 0"
+                val bit = check.tag!!.bit()
+                val hasPersonal = db.readLong(
+                    "SELECT EXISTS (SELECT 1 FROM ($songs) s WHERE EXISTS " +
+                        "(SELECT 1 FROM source_track c WHERE c.mergedId = s.t AND +c.sourceId = ? AND c.personal = 1))",
+                    owner, gen, bit, server,
+                ) == 1L
+                val hasShared = db.readLong(
+                    "SELECT EXISTS (SELECT 1 FROM ($songs) s WHERE EXISTS " +
+                        "(SELECT 1 FROM source_track c WHERE c.mergedId = s.t AND +c.sourceId = ? AND c.personal = 0))",
+                    owner, gen, bit, server,
+                ) == 1L
+                PersonalScope(hasPersonal, hasShared)
+            }
+        }
     }
 
     // Clears the fill's copy.
@@ -320,6 +384,10 @@ data class ServerRows(val any: Boolean, val other: Boolean) {
         val None = ServerRows(false, false)
     }
 }
+
+// Whether a check's findings on the Octo server include personal-library units
+// fixable by a listed Family member, and/or non-personal server units.
+data class PersonalScope(val hasPersonal: Boolean, val hasShared: Boolean)
 
 // Whether the songs `songs` (a statement whose one column is `t`, a library
 // song's id) include one the server (the one argument) has a copy of

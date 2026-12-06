@@ -184,12 +184,12 @@ internal fun CatalogDatabase.putHealth(albumRows: List<AlbumEntity>, tracks: Lis
         for (c in copies) {
             sql.execSQL(
                 "INSERT INTO source_track (id, sourceId, nativeId, title, searchKey, sortKey, artist, artistId, album, albumId, trackNo, discNo, year, durationMs, addedAt, " +
-                    "mimeType, artwork, albumOrder, relinkKey, genre, bitrate, sampleRate, bitDepth, mergedId, mbRecordingId, mbAlbumId, mbReleaseGroupId, artists, seq, keysVersion) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                    "mimeType, artwork, albumOrder, relinkKey, genre, bitrate, sampleRate, bitDepth, mergedId, mbRecordingId, mbAlbumId, mbReleaseGroupId, artists, seq, keysVersion, personal) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
                 arrayOf<Any?>(
                     c.id, c.sourceId, c.nativeId, c.title, c.searchKey, c.sortKey, c.artist, c.artistId, c.album, c.albumId, c.trackNo, c.discNo, c.year,
                     c.durationMs, c.mimeType, c.artwork, c.albumOrder, c.genre, c.bitrate, c.sampleRate, c.bitDepth, c.mergedId, c.mbRecordingId, c.mbAlbumId,
-                    c.mbReleaseGroupId, c.artists, c.seq,
+                    c.mbReleaseGroupId, c.artists, c.seq, if (c.personal) 1 else 0,
                 ),
             )
         }

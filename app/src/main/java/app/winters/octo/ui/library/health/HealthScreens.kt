@@ -63,6 +63,7 @@ import app.winters.octo.health.FixStep
 import app.winters.octo.health.HEALTH_ALL_CLEAR
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.LOOK_UP_TAGS
+import app.winters.octo.health.PERSONAL_ONLY_FIX_NOTE
 import app.winters.octo.health.RECENTLY_REMOVED
 import app.winters.octo.health.TagChange
 import app.winters.octo.health.UNDO_LAST_CHANGE
@@ -195,23 +196,39 @@ data class HealthAsk(
     val source: String?,
     val rule: AlbumRule? = null,
     val cross: CrossLibraryIndex = CrossLibraryIndex.None,
+    val personalOnly: Boolean = false,
 )
 
-internal fun asked(check: HealthCheck, source: String?, actions: LibraryActions?): HealthAsk =
-    if (check == HealthCheck.SplitAlbums) {
-        HealthAsk(check, source, actions?.albumRuleKind, CrossLibraryIndex(actions?.splitNotes.orEmpty()))
+internal fun asked(check: HealthCheck, source: String?, actions: LibraryActions?): HealthAsk {
+    val personalOnly = actions?.personalOnly == true
+    return if (check == HealthCheck.SplitAlbums) {
+        HealthAsk(check, source, actions?.albumRuleKind, CrossLibraryIndex(actions?.splitNotes.orEmpty()), personalOnly)
     } else {
-        HealthAsk(check, source)
+        HealthAsk(check, source, personalOnly = personalOnly)
     }
+}
 
 // What a check's Fix all is asked of, to be worked out again when any changes.
-internal data class FixAllAsk(val gen: Long?, val source: String?, val offers: HealthOffers, val cross: CrossLibraryIndex)
+internal data class FixAllAsk(
+    val gen: Long?,
+    val source: String?,
+    val offers: HealthOffers,
+    val cross: CrossLibraryIndex,
+    val personalOnly: Boolean = false,
+)
 
 // What a check's page says about who can fix it: why not (null when the fix
 // is offered or nothing is said), how the server groups albums, and whether
 // the page also lists songs from other places than the Octo server.
 // `allCross`: every split album is kept apart by libraries.
-data class PageWords(val refusal: Refusal?, val rule: AlbumRule?, val mixed: Boolean, val allCross: Boolean = false)
+// `personalOnlyNote`: member can fix personal songs here, and shared findings are also listed.
+data class PageWords(
+    val refusal: Refusal?,
+    val rule: AlbumRule?,
+    val mixed: Boolean,
+    val allCross: Boolean = false,
+    val personalOnlyNote: Boolean = false,
+)
 
 private const val WORDS_OWNER = "words"
 
@@ -316,7 +333,7 @@ class HealthViewModel @Inject constructor(
         ListHandle(
             viewModelScope,
             asked(check, files.source.value, files.actions.value),
-            { ask -> build.lines(ask.check, ask.source, ask.rule, ask.cross) },
+            { ask -> build.lines(ask.check, ask.source, ask.rule, ask.cross, ask.personalOnly) },
             reads,
             { _, loader -> db.tableChanges(loader.tables) },
         ).also { handle ->
@@ -331,16 +348,17 @@ class HealthViewModel @Inject constructor(
     fun fixAll(check: HealthCheck): StateFlow<FixAllOffer?> = fixAlls.getOrPut(check) {
         combine(shown, files.source, offers, files.actions) { shown, source, offers, actions ->
             val cross = if (check == HealthCheck.SplitAlbums) CrossLibraryIndex(actions?.splitNotes.orEmpty()) else CrossLibraryIndex.None
-            FixAllAsk(shown.report()?.gen ?: if (shown is HealthShown.Problem) -1L else null, source, offers, cross)
+            val personalOnly = actions?.personalOnly == true
+            FixAllAsk(shown.report()?.gen ?: if (shown is HealthShown.Problem) -1L else null, source, offers, cross, personalOnly)
         }
             .distinctUntilChanged()
-            .mapLatest { (gen, source, offers, cross) ->
+            .mapLatest { (gen, source, offers, cross, personalOnly) ->
                 when {
                     gen == null -> null
                     gen < 0 || !offers.fixesAll(check) -> FixAllOffer.None
                     check == HealthCheck.NoLength -> FixAllOffer.Upgrade(plans.upgradable(upgrades))
-                    check == HealthCheck.NoTrackNumber -> FixAllOffer.LookUp(plans.lookUpBatch(check, source))
-                    else -> plans.count(check, source, offers.edit, cross)?.let(FixAllOffer::Plan) ?: FixAllOffer.None
+                    check == HealthCheck.NoTrackNumber -> FixAllOffer.LookUp(plans.lookUpBatch(check, source, personalOnly))
+                    else -> plans.count(check, source, offers.edit, cross, personalOnly)?.let(FixAllOffer::Plan) ?: FixAllOffer.None
                 }
             }
             .flowOn(Dispatchers.IO)
@@ -358,12 +376,23 @@ class HealthViewModel @Inject constructor(
             .distinctUntilChanged()
             .mapLatest { (gen, source, read) ->
                 if (gen == null) return@mapLatest null
-                val rows = if (source == null || read == ActionsRead.NotOcto) ServerRows.None else build.loader(check, WORDS_OWNER).serverRows(source)
+                val loader = build.loader(check, WORDS_OWNER)
+                val rows = if (source == null || read == ActionsRead.NotOcto) ServerRows.None else loader.serverRows(source)
                 val settled = if (rows.any) files.actionsRead.settledWithin(files.actionsWaitMs) else read
-                val rule = settled.actionsOrNull?.albumRuleKind
+                val settledActions = settled.actionsOrNull
+                val rule = settledActions?.albumRuleKind
+                val cross = CrossLibraryIndex(settledActions?.splitNotes.orEmpty())
                 val allCross = check == HealthCheck.SplitAlbums && source != null &&
-                    build.lines(check, source, rule, CrossLibraryIndex(settled.actionsOrNull?.splitNotes.orEmpty())).allCrossLibrary()
-                PageWords(if (rows.any) refusalFor(check, settled) else null, rule, rows.any && rows.other, allCross)
+                    build.lines(check, source, rule, cross).allCrossLibrary()
+                val rawRefusal = if (rows.any) refusalFor(check, settled) else null
+                val personalScope = if (rows.any && settledActions?.personalOnly == true && check != HealthCheck.NoLength && rawRefusal == null && source != null) {
+                    loader.personalScope(source, cross)
+                } else {
+                    null
+                }
+                val refusal = if (personalScope != null && !personalScope.hasPersonal && personalScope.hasShared) Refusal.OwnerOnly else rawRefusal
+                val personalOnlyNote = personalScope != null && personalScope.hasPersonal && personalScope.hasShared
+                PageWords(refusal, rule, rows.any && rows.other, allCross, personalOnlyNote)
             }
             .flowOn(Dispatchers.IO)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -386,7 +415,14 @@ class HealthViewModel @Inject constructor(
             is FixAllOffer.Upgrade -> show(HealthSheet.Upgrade(offer.asks))
             is FixAllOffer.LookUp -> lookUp(offer.batch)
             is FixAllOffer.Plan -> viewModelScope.launch {
-                val plan = plans.open(check, files.source.value, offers.value.edit, offer.counted, offer.counted.cross) ?: return@launch
+                val plan = plans.open(
+                    check,
+                    files.source.value,
+                    offers.value.edit,
+                    offer.counted,
+                    offer.counted.cross,
+                    offer.counted.personalOnly,
+                ) ?: return@launch
                 if (cleared) plan.putAside() else show(HealthSheet.FixAll(check, FixPreview(plan.count, plan.lines, plan), shown.value.report()?.count(check) ?: plan.count))
             }
         }
@@ -397,7 +433,8 @@ class HealthViewModel @Inject constructor(
     // check no longer finds opens nothing, and the report is built again
     // at once, so its line goes.
     fun fixGroup(title: String, group: DuplicateGroup<SourceTrackEntity>, keep: SourceTrackEntity? = null) {
-        viewModelScope.launch { recheck.fixSheet(title, group, keep)?.let(::show) }
+        val personalOnly = actions.value?.personalOnly == true
+        viewModelScope.launch { recheck.fixSheet(title, group, keep, personalOnly)?.let(::show) }
     }
 
     // Opens a split album's join once its parts are checked again: the
@@ -405,12 +442,15 @@ class HealthViewModel @Inject constructor(
     // report or the check no longer finds, or with nothing the server could
     // move, opens nothing, and the report is built again at once.
     fun joinAlbum(line: HealthRow.Split) {
+        val personalOnly = actions.value?.personalOnly == true
         viewModelScope.launch {
             val album = withContext(Dispatchers.IO) { splitAlbumOf(db, line.gen, line.setId) }
             if (album == null) {
                 recheck.missing()
             } else {
-                recheck.joinSheet(line.title, album, files::serverIds)?.let { show(it.copy(rule = joinRuleLine(actions.value?.albumRuleKind))) }
+                recheck.joinSheet(line.title, album, { ids -> files.serverIdsForJoin(ids, personalOnly) })?.let {
+                    show(it.copy(rule = joinRuleLine(actions.value?.albumRuleKind)))
+                }
             }
         }
     }
@@ -597,6 +637,8 @@ fun HealthCheckScreen(checkName: String, onBack: () -> Unit, vm: HealthViewModel
 private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewModel) {
     val shown by vm.shown.collectAsStateWithLifecycle()
     val offers by vm.offers.collectAsStateWithLifecycle()
+    val actions by vm.actions.collectAsStateWithLifecycle()
+    val personalOnly = actions?.personalOnly == true
     val source by vm.source.collectAsStateWithLifecycle()
     val offer by remember(check) { vm.fixAll(check) }.collectAsStateWithLifecycle()
     val pageWords by remember(check) { vm.words(check) }.collectAsStateWithLifecycle()
@@ -618,10 +660,14 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
         shown.report() == null && problem == null || fixAll == null -> Loading()
         else -> LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = ListPadding) {
             item(key = "words") {
-                CheckPageWords(problem, pageParagraphs(check, aboutWho, fixable = fixAll.count > 0, count = shown.report()?.count(check) ?: 2))
+                CheckPageWords(
+                    problem,
+                    pageParagraphs(check, aboutWho, fixable = fixAll.count > 0, count = shown.report()?.count(check) ?: 2),
+                    personalOnlyNote = aboutWho?.personalOnlyNote == true,
+                )
             }
             if (meta?.count == 0) item(key = "empty") { Words("Nothing to fix here any more.", muted = true) }
-            listRows(items, null, heading = {}) { item -> LineRow(check, item?.row, offers, source, vm) }
+            listRows(items, null, heading = {}) { item -> LineRow(check, item?.row, offers, source, personalOnly, vm) }
         }
     }
 }
@@ -629,11 +675,12 @@ private fun CheckPage(check: HealthCheck, onBack: () -> Unit, vm: HealthViewMode
 // The words at the top of a check's page: the read's problem, then what the check means with who
 // can fix it, then the by-hand line. A page with no who line draws the meaning alone.
 @Composable
-internal fun CheckPageWords(problem: String?, about: CheckWords) {
+internal fun CheckPageWords(problem: String?, about: CheckWords, personalOnlyNote: Boolean = false) {
     // The by-hand line sits a little further from the rows under it than from its own sentence.
     Column(Modifier.padding(bottom = 8.dp)) {
         if (problem != null) Words(problem)
         Words(about.primary)
+        if (personalOnlyNote) Words(PERSONAL_ONLY_FIX_NOTE, muted = true)
         about.hand?.let { Words(it, muted = true) }
     }
 }
@@ -652,11 +699,13 @@ internal fun pageParagraphs(check: HealthCheck, who: PageWords?, fixable: Boolea
 // One line of a check's page: a set's or an album's heading with its fix,
 // or a song with its own button where the server can do something to it.
 @Composable
-private fun LineRow(check: HealthCheck, line: HealthRow?, offers: HealthOffers, source: String?, vm: HealthViewModel) {
+private fun LineRow(check: HealthCheck, line: HealthRow?, offers: HealthOffers, source: String?, personalOnly: Boolean, vm: HealthViewModel) {
     when (line) {
         null -> RowPlaceholder()
         is HealthRow.Copies -> HeadingLine(line.title, line.detail) {
-            if (offers.fixDuplicates && source != null && line.group.best.sourceId == source) RowButton("Fix", "Fix this song") { vm.fixGroup(line.title, line.group) }
+            if (offers.fixDuplicates && source != null && line.group.best.sourceId == source && (!personalOnly || line.group.copies.all { it.personal })) {
+                RowButton("Fix", "Fix this song") { vm.fixGroup(line.title, line.group) }
+            }
         }
         is HealthRow.Split -> HeadingLine(line.title, line.detail, CROSS_LIBRARY_LINE.takeIf { line.crossLibrary }) {
             if (offers.join && line.joinable) RowButton("Join", "Join this album") { vm.joinAlbum(line) }
@@ -668,7 +717,14 @@ private fun LineRow(check: HealthCheck, line: HealthRow?, offers: HealthOffers, 
             val serverId = line.serverId
             val trailing: (@Composable () -> Unit)? = when {
                 check == HealthCheck.Duplicates && offers.fixDuplicates -> {
-                    if (group != null && copy != null && source != null && group.best.sourceId == source && copy.id != group.best.id) {
+                    if (
+                        group != null &&
+                        copy != null &&
+                        source != null &&
+                        group.best.sourceId == source &&
+                        (!personalOnly || group.copies.all { it.personal }) &&
+                        copy.id != group.best.id
+                    ) {
                         { RowButton("Keep", "Keep this copy") { vm.fixGroup(group.heading(SourceCopyHealth), group, copy) } }
                     } else {
                         null
