@@ -610,11 +610,12 @@ class CatalogMergeTest {
         db.put(library(server, 5, msShift = 100))
         val merge = db.testMerge(server)
         merge.rebuild()
-        // The copy began (generation 6); a download was taken in while it ran.
+        // The copy began (generation 6); register its staged metadata before logging take-ins
+        // so background clearWork() from the prior rebuild does not treat generation 6 as stale.
+        db.stage(library(server, 5, msShift = 100), generation = 6)
         val taken = db.sourceDao().takeInRows(server, listOf(song(server, "dl", "Downloaded", "albumDl")), listOf(albumRow(server, "albumDl", "Fresh")), emptySet(), emptyList())
         taken.tracks.forEach { db.exec("INSERT INTO take_in_log (generation, kind, id) VALUES (6, 'track', ?)", it) }
         taken.albums.forEach { db.exec("INSERT INTO take_in_log (generation, kind, id) VALUES (6, 'album', ?)", it) }
-        db.stage(library(server, 5, msShift = 100), generation = 6)
         merge.rebuild()
         merge.awaitStage(server, 6)
         val id = "$server:dl"
