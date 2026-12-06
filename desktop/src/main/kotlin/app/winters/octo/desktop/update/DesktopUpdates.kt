@@ -453,8 +453,26 @@ class DesktopUpdates(
                 quit()
                 true
             }
-            os == DesktopOs.Mac -> runCatching { start(listOf("open", update.file.absolutePath)) }.isSuccess
-            else -> runCatching { start(listOf("xdg-open", update.file.parentFile.absolutePath)) }.isSuccess
+            os == DesktopOs.Mac -> {
+                if (!update.file.isFile) {
+                    ready = null
+                    lastLine = "The downloaded update was cleared away. Octo will fetch it again."
+                    return false
+                }
+                val opened = runCatching { start(listOf("open", update.file.absolutePath)) }.isSuccess
+                if (!opened) lastLine = "Couldn't open the installer. It stays ready for the next try."
+                opened
+            }
+            else -> {
+                if (!update.file.isFile) {
+                    ready = null
+                    lastLine = "The downloaded update was cleared away. Octo will fetch it again."
+                    return false
+                }
+                val opened = runCatching { start(listOf("xdg-open", update.file.parentFile.absolutePath)) }.isSuccess
+                if (!opened) lastLine = "Couldn't open the package folder. It stays ready for the next try."
+                opened
+            }
         }
     }
 

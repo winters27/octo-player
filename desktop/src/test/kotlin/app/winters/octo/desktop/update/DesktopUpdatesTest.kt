@@ -723,4 +723,67 @@ class DesktopUpdatesTest {
         assertTrue(SettingsStore(older).current.updates.checkOnStartup)
         assertNull(SettingsStore(older).current.updates.dismissedTag)
     }
+
+    @Test
+    fun macAndLinuxInstallChecksMissingFileAndReportsLauncherFailure() = runBlocking {
+        publish("1.2.0")
+        fun anyAssetUpdates(os: DesktopOs): DesktopUpdates {
+            val client = OkHttpClient()
+            val folder = File(temp.root, "updates-${os.name.lowercase()}")
+            val updater = PlayerUpdater(
+                PlayerApp.Desktop,
+                PlayerVersion.parse("1.1.0")!!,
+                ReleaseFeed(client, File(folder, "releases.json"), "Octo test", apiBase = github.api),
+                client,
+                folder,
+                listOf(github.publicKey),
+                pick = { it.first() },
+            )
+            return DesktopUpdates(
+                settings,
+                UpdaterAvailability.On(PlayerVersion.parse("1.1.0")!!),
+                os,
+                folder,
+                updater,
+                start = { command ->
+                    if (!launches) throw java.io.IOException("no such program")
+                    started += command
+                    fakeProcess(0)
+                },
+                appImage = null,
+                pid = 4242,
+            )
+        }
+
+        val mac = anyAssetUpdates(DesktopOs.Mac)
+        mac.check()
+        val dmg = mac.ready!!.file
+        launches = false
+        assertFalse(mac.install(quit = {}))
+        assertNotNull(mac.ready)
+        assertTrue(mac.lastLine!!.contains("Couldn't open the installer"))
+
+        // If the downloaded file was cleared away, install clears ready and reports it.
+        launches = true
+        assertTrue(dmg.delete())
+        assertFalse(mac.install(quit = {}))
+        assertNull(mac.ready)
+        assertTrue(mac.lastLine!!.contains("cleared away"))
+        assertTrue(started.isEmpty())
+
+        val linux = anyAssetUpdates(DesktopOs.Linux)
+        linux.check()
+        val pkg = linux.ready!!.file
+        launches = false
+        assertFalse(linux.install(quit = {}))
+        assertNotNull(linux.ready)
+        assertTrue(linux.lastLine!!.contains("Couldn't open the package folder"))
+
+        launches = true
+        assertTrue(pkg.delete())
+        assertFalse(linux.install(quit = {}))
+        assertNull(linux.ready)
+        assertTrue(linux.lastLine!!.contains("cleared away"))
+        assertTrue(started.isEmpty())
+    }
 }
