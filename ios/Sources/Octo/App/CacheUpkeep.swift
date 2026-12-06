@@ -11,6 +11,7 @@ func clearPictureCaches() async {
     await ArtworkCache.shared.clearMemory()
     await StationLogos.shared.clearMemory()
     await PlaylistArt.shared.clearMemory()
+    WashArtwork.shared.clearMemory()
 }
 
 /// Keeps the cover folders in the app's caches within their room: each folder past its limit is

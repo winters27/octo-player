@@ -524,7 +524,7 @@ struct LiveListOptionsItems: View {
 
     /// A playlist named as the live list with the songs it holds now; it does not follow the rules.
     private func saveCopy() async {
-        if liveLibrary.version == 0 { await liveLibrary.read() }
+        if !liveLibrary.loaded { await liveLibrary.ensureLoaded() }
         await liveLibrary.pick(list.query)
         let songs = liveLibrary.songs(list.query) ?? []
         guard !songs.isEmpty else {

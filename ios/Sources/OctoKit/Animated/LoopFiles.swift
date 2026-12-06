@@ -114,13 +114,21 @@ public struct LoopFetcher: Sendable {
 public struct LoopShelf: Sendable {
     public let dir: URL
     let maxBytes: Int64
+    let maxPosterBytes: Int64
 
-    public init(dir: URL, maxBytes: Int64) {
+    public init(dir: URL, maxBytes: Int64, maxPosterBytes: Int64 = 20 * 1024 * 1024) {
         self.dir = dir
         self.maxBytes = maxBytes
+        self.maxPosterBytes = maxPosterBytes
     }
 
+    public var postersDir: URL { dir.appendingPathComponent("posters") }
+
     public func file(for url: URL) -> URL { dir.appendingPathComponent("\(loopHash(url.absoluteString)).mp4") }
+
+    public func posterURL(key: String) -> URL {
+        postersDir.appendingPathComponent("\(loopHash(key)).jpg")
+    }
 
     /// Marks a file as just used, so trimming keeps it longest.
     public func touch(_ file: URL) {
@@ -128,27 +136,31 @@ public struct LoopShelf: Sendable {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
     }
 
-    /// Drops the least lately used files until the shelf fits, never one in `keep` (the loops on
-    /// screen).
+    /// Drops the least lately used files until the shelf fits, never one in `keep` (the loops and
+    /// posters on screen).
     public func trim(keep: Set<URL> = []) {
         let files = FileManager.default
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
-        let listed = (try? files.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? []
-        func stamp(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
-        func size(_ url: URL) -> Int64 { Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-        let loops = listed.filter { $0.pathExtension == "mp4" }.sorted { stamp($0) < stamp($1) }
         let kept = Set(keep.map(\.standardizedFileURL.path))
-        var total = loops.reduce(Int64(0)) { $0 + size($1) }
-        for file in loops {
-            if total <= maxBytes { break }
-            if kept.contains(file.standardizedFileURL.path) { continue }
-            let bytes = size(file)
-            if (try? files.removeItem(at: file)) != nil { total -= bytes }
+        func trimDirectory(_ folder: URL, ext: String, limit: Int64) {
+            let listed = (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []
+            func stamp(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+            func size(_ url: URL) -> Int64 { Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+            let items = listed.filter { $0.pathExtension == ext }.sorted { stamp($0) < stamp($1) }
+            var total = items.reduce(Int64(0)) { $0 + size($1) }
+            for file in items {
+                if total <= limit { break }
+                if kept.contains(file.standardizedFileURL.path) { continue }
+                let bytes = size(file)
+                if (try? files.removeItem(at: file)) != nil { total -= bytes }
+            }
+            // Parts left by a fetch cut short, an hour on.
+            for part in listed where part.pathExtension == "part" && Date().timeIntervalSince(stamp(part)) > 3_600 {
+                try? files.removeItem(at: part)
+            }
         }
-        // Parts left by a fetch cut short, an hour on.
-        for part in listed where part.pathExtension == "part" && Date().timeIntervalSince(stamp(part)) > 3_600 {
-            try? files.removeItem(at: part)
-        }
+        trimDirectory(dir, ext: "mp4", limit: maxBytes)
+        trimDirectory(postersDir, ext: "jpg", limit: maxPosterBytes)
     }
 }
 

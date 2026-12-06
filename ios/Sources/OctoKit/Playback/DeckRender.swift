@@ -201,6 +201,29 @@ public final class DeckRender: @unchecked Sendable {
     /// The song time heard at the bus clock's head, nan with no song.
     public var headMs: Double { Double(bitPattern: headMsBits.load(ordering: .relaxed)) }
 
+    /// Syncs only stale `held.current` / `held.following` references while the audio engine is
+    /// stopped, returning the previous feeds so the caller drops them off the audio thread.
+    /// Leaves paused playback and blend state intact. Must only be called when the engine is not
+    /// running.
+    public func releaseStaleHeldWhileStopped() -> ((any DeckFeed)?, (any DeckFeed)?) {
+        let (cur, fol) = orders.withLock { ($0.current, $0.following) }
+        let old = (held.current, held.following)
+        if held.current !== cur {
+            held.current = cur
+            if cur == nil {
+                takeSong(nil)
+                songMsNext = .nan
+                headMsBits.store(Double.nan.bitPattern, ordering: .relaxed)
+            } else {
+                source = nil
+            }
+        }
+        if held.following !== fol {
+            held.following = fol
+        }
+        return old
+    }
+
     // MARK: The render thread
 
     /// Fills `frames` frames of `left` and `right`.

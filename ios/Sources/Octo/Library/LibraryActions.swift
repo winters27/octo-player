@@ -77,26 +77,38 @@ final class LibraryActions {
     private var library: Library { state.library }
     private var data: DataServices { state.data }
 
+    private func resolveTracks(_ songs: [Song]) -> [LibraryTrack] {
+        songs.map { song in
+            selectionBar?.selecting?.track(for: song.id)
+                ?? selectionBar?.targets.lazy.compactMap { $0.track(for: song.id) }.first
+                ?? state.provisional(song)
+        }
+    }
+
     /// Gives the selection bar what the library does with picked songs.
     private func fill(_ selection: SelectionActions) {
         let state = state
+        let resolve: @MainActor ([Song]) -> [LibraryTrack] = { [weak self] songs in
+            guard let self else { return songs.map { state.provisional($0) } }
+            return self.resolveTracks(songs)
+        }
         selection.addToPlaylist = { [weak self] songs in
             guard let self else { return }
-            self.playlistPick = PlaylistPick(source: .tracks(state.tracks(for: songs)))
+            self.playlistPick = PlaylistPick(source: .tracks(resolve(songs)))
         }
         selection.download = { songs in
-            state.offline.download(state.tracks(for: songs).filter { !$0.onPhone }.map(\.id))
+            state.offline.download(resolve(songs).filter { !$0.onPhone }.map(\.id))
         }
-        selection.onPhone = { song in state.tracks(for: [song]).first?.onPhone ?? false }
-        selection.shareFiles = { [weak self] songs in self?.shareFiles(state.tracks(for: songs)) }
-        selection.deleteFromPhone = { [weak self] songs in self?.deleteFromPhone(state.tracks(for: songs)) }
+        selection.onPhone = { song in resolve([song]).first?.onPhone ?? false }
+        selection.shareFiles = { [weak self] songs in self?.shareFiles(resolve(songs)) }
+        selection.deleteFromPhone = { [weak self] songs in self?.deleteFromPhone(resolve(songs)) }
         selection.deletableFromDisk = { [weak self] songs in
             guard let self else { return [] }
-            return state.tracks(for: songs).filter(self.canDeleteFromDisk).map(\.id)
+            return resolve(songs).filter(self.canDeleteFromDisk).map(\.id)
         }
-        selection.askDeleteFromDisk = { [weak self] songs in self?.askDeleteFromDisk(state.tracks(for: songs)) }
-        selection.setLiked = { [weak self] songs, on in self?.setLiked(state.tracks(for: songs), on) }
-        selection.isLiked = { song in state.tracks(for: [song]).first.map { state.likedIds.contains($0.id) } ?? false }
+        selection.askDeleteFromDisk = { [weak self] songs in self?.askDeleteFromDisk(resolve(songs)) }
+        selection.setLiked = { [weak self] songs, on in self?.setLiked(resolve(songs), on) }
+        selection.isLiked = { song in resolve([song]).first.map { state.likedIds.contains($0.id) } ?? false }
     }
 
     // MARK: Menus

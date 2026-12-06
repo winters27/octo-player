@@ -190,6 +190,46 @@ import Testing
         try await store.like(LikedTrack(trackId: "a", relinkKey: "", likedAt: 1))
         #expect(heard.all.contains(.likes))
     }
+
+    @Test func streamingRebuildUpdatesAllSourceMergedIdsAcrossSources() async throws {
+        let store = try store()
+        let otherServer = "server:other.test"
+        try await store.replaceSource(server,
+                                      tracks: [track(server, "1", "Hotline Bling", no: 1, rating: 4),
+                                               track(server, "2", "One Dance", no: 2)],
+                                      albums: [album(server, songs: 2)], artists: [artist(server)])
+        try await store.replaceSource(deviceSource,
+                                      tracks: [track(deviceSource, "9", "Hotline Bling", no: 1),
+                                               track(deviceSource, "10", "Phone Only", no: 3)],
+                                      albums: [album(deviceSource, songs: 2)], artists: [artist(deviceSource)])
+        try await store.replaceSource(otherServer,
+                                      tracks: [track(otherServer, "99", "Other Track", no: 1)],
+                                      albums: [album(otherServer, songs: 1)], artists: [artist(otherServer)])
+
+        let merged = try await store.rebuild(serverInUse: server)
+        #expect(merged.tracks.count == 3)
+        // Phone copy wins for overlapping song; both source rows point to the phone mergedId.
+        let sharedCopies = try await store.copies("\(deviceSource):9")
+        #expect(Set(sharedCopies.map(\.id)) == ["\(deviceSource):9", "\(server):1"])
+        #expect(try await store.copies("\(server):2").map(\.id) == ["\(server):2"])
+        #expect(try await store.copies("\(deviceSource):10").map(\.id) == ["\(deviceSource):10"])
+        // Excluded server's source_track.mergedId is cleared.
+        #expect(try await store.copies("\(otherServer):99").isEmpty)
+        let links = try await store.libraryLinks(server, ["1", "2"])
+        let byNative = Dictionary(uniqueKeysWithValues: links.map { ($0.serverId, $0.trackId) })
+        #expect(byNative["1"] == "\(deviceSource):9")
+        #expect(byNative["2"] == "\(server):2")
+
+        // Streaming runEach handles empty sequences without preparing and updates rows lazily.
+        let db = try SQLiteDatabase(path: ":memory:")
+        try db.execute("CREATE TABLE items (id TEXT PRIMARY KEY, val INTEGER)")
+        let empty: [String] = []
+        try db.runEach("INSERT INTO items (id, val) VALUES (?, ?)", empty) { [$0, 0] }
+        #expect(db.cachedStatementCount == 0)
+        try db.runEach("INSERT INTO items (id, val) VALUES (?, ?)", ["a", "b", "c"]) { [$0, $0.count] }
+        #expect(db.cachedStatementCount == 1)
+        #expect(try db.scalar("SELECT COUNT(*) FROM items") == 3)
+    }
 }
 
 final class Heard: @unchecked Sendable {

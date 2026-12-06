@@ -150,7 +150,7 @@ struct SongsPage: View {
         .inlineTitle("Songs")
         .backAction(searching ? { closeSearch() } : nil)
         .backStopsPicking()
-        .selectableSongs(state.pickables(list))
+        .selectableSongs(state.pickables(list), tracks: list)
         .libraryRefreshable {}
         .onAppear {
             #if DEBUG
@@ -397,7 +397,7 @@ struct GenrePage: View {
         .barClearance()
         .inlineTitle(name)
         .backStopsPicking()
-        .selectableSongs(state.pickables(songs))
+        .selectableSongs(state.pickables(songs), tracks: songs)
         .task(id: "\(name)|\(library.stamp(.library, .likes, .ratings, .plays))|\(order.by.id)|\(order.descending)") {
             albums = await library.genreAlbums(name).sorted { $0.sortKey < $1.sortKey }
             let sorted = await library.sortedSongs(order, scope: .genre(name))

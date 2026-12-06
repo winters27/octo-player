@@ -293,9 +293,9 @@ final class LiveStreamDecoder: SongDecoding {
     private var converter: AudioConverterRef?
     private let list: UnsafeMutableAudioBufferListPointer
     /// The packet handed to the converter, kept until it asks for the next one.
-    private var packet = UnsafeMutableRawPointer.allocate(byteCount: 8_192, alignment: 16)
+    private var packet: UnsafeMutableRawPointer
     private var packetRoom = 8_192
-    private let packetDescription = UnsafeMutablePointer<AudioStreamPacketDescription>.allocate(capacity: 1)
+    private let packetDescription: UnsafeMutablePointer<AudioStreamPacketDescription>
     private var failure: PlayError?
     private var ended = false
 
@@ -303,22 +303,19 @@ final class LiveStreamDecoder: SongDecoding {
     private static let readSize = 16_384
 
     init(bytes: any LiveByteSource, mimeType: String?, outputRate: Double) throws {
-        self.bytes = bytes
-        list = AudioBufferList.allocate(maximumBuffers: 2)
         // The type the station says it sends, read once its answer is in.
         var first = try bytes.next(Self.readSize)
         let parser = try PacketParser(hint: Self.typeHint(mimeType ?? bytes.contentType))
-        self.parser = parser
         while parser.format == nil {
             guard !first.isEmpty else { throw PlayError(.parsingContainerMalformed, detail: "the stream ended at once") }
             try parser.parse(first)
             if parser.format == nil { first = try bytes.next(Self.readSize) }
         }
         guard var format = parser.format else { throw PlayError(.parsingContainerUnsupported, detail: "no format") }
-        fileSampleRate = format.mSampleRate > 0 ? format.mSampleRate : 44_100
-        channels = min(max(1, Int(format.mChannelsPerFrame)), 2)
-        codecMime = Self.mime(of: format.mFormatID)
-        bitrate = parser.bitrate > 0 ? Int(parser.bitrate) : nil
+        let fileSampleRate = format.mSampleRate > 0 ? format.mSampleRate : 44_100
+        let channels = min(max(1, Int(format.mChannelsPerFrame)), 2)
+        let codecMime = Self.mime(of: format.mFormatID)
+        let bitrate = parser.bitrate > 0 ? Int(parser.bitrate) : nil
         let rate = outputRate > 0 ? outputRate : fileSampleRate
         var client = AudioStreamBasicDescription(
             mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
@@ -327,8 +324,20 @@ final class LiveStreamDecoder: SongDecoding {
             mReserved: 0)
         var made: AudioConverterRef?
         let status = AudioConverterNew(&format, &client, &made)
-        guard status == noErr, let made else { throw PlayError(.decodingFormatUnsupported, detail: "converter \(status)") }
-        converter = made
+        guard status == noErr, let made else {
+            if let made { AudioConverterDispose(made) }
+            throw PlayError(.decodingFormatUnsupported, detail: "converter \(status)")
+        }
+        self.bytes = bytes
+        self.parser = parser
+        self.fileSampleRate = fileSampleRate
+        self.channels = channels
+        self.codecMime = codecMime
+        self.bitrate = bitrate
+        self.converter = made
+        self.list = AudioBufferList.allocate(maximumBuffers: 2)
+        self.packet = UnsafeMutableRawPointer.allocate(byteCount: 8_192, alignment: 16)
+        self.packetDescription = UnsafeMutablePointer<AudioStreamPacketDescription>.allocate(capacity: 1)
         if let cookie = parser.cookie {
             cookie.withUnsafeBytes { raw in
                 _ = AudioConverterSetProperty(made, kAudioConverterDecompressionMagicCookie, UInt32(cookie.count), raw.baseAddress!)
@@ -455,6 +464,10 @@ private final class PacketParser {
         let status = AudioFileStreamOpen(Unmanaged.passUnretained(self).toOpaque(), property, packets, hint, &made)
         guard status == noErr, let made else { throw PlayError(.parsingContainerUnsupported, detail: "stream \(status)") }
         stream = made
+    }
+
+    deinit {
+        close()
     }
 
     var isEmpty: Bool { head >= queue.count }

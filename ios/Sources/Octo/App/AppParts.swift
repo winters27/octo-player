@@ -60,6 +60,11 @@ final class AppParts {
         let player = Player(session: session, sound: sound.processor, data: data)
         player.announce = { router.show($0) }
         MemoryRelief.shared.attach(player: player)
+        MemoryRelief.shared.onMemoryWarning { [weak liveLibrary, weak downloads] in
+            liveLibrary?.clearMemory()
+            downloads?.clearMemory()
+            await LoopSource.shared.clearMemory()
+        }
         Diagnostics.shared.phase(.player)
         let overlays = Overlays()
         let selectionBar = SelectionBarState()

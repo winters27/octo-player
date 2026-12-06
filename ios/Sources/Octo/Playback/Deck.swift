@@ -34,6 +34,8 @@ final class Deck {
     private(set) var following: DeckSource?
     /// Songs let go, kept a moment so the audio thread is never the one to free them.
     private var retired: [(source: DeckSource, at: Date)] = []
+    var hasRetired: Bool { !retired.isEmpty }
+    var onRetire: (() -> Void)?
     private var seenAdvances = 0
     private var seenEndings = 0
     private var reportedFailure: ObjectIdentifier?
@@ -268,6 +270,7 @@ final class Deck {
         guard let source else { return }
         source.close()
         retired.append((source, Date()))
+        onRetire?()
     }
 }
 

@@ -24,8 +24,14 @@ actor LoopSource {
     }()
 
     /// The file each clip's version was found in, by clip and space, for this run.
-    private var located: [String: LoopFile] = [:]
+    private var located = CappedMap<String, LoopFile>(capacity: 512)
     private var fetching: [String: Task<URL?, Never>] = [:]
+    private var fetchingPosters: [String: Task<URL?, Never>] = [:]
+
+    /// Clears the in-memory located variant cache on a memory warning.
+    func clearMemory() {
+        located.removeAll()
+    }
 
     #if DEBUG
     /// Plays the clip's HLS playlist as it is, for checking how the player loops a stream.
@@ -92,11 +98,28 @@ actor LoopSource {
             if let image = UIImage(contentsOfFile: kept.path) { return await image.byPreparingForDisplay() ?? image }
         }
         guard let poster = clip.poster, let url = URL(string: poster) else { return nil }
-        let target = shelf.dir.appendingPathComponent("posters").appendingPathComponent(shelf.file(for: url).deletingPathExtension().lastPathComponent + ".jpg")
-        if !FileManager.default.fileExists(atPath: target.path) {
-            guard await fetcher.fetchPoster(clip, to: target) else { return nil }
+        let key = url.absoluteString
+        let target: URL?
+        if let running = fetchingPosters[key] {
+            target = await running.value
+        } else {
+            let dest = shelf.posterURL(key: key)
+            if FileManager.default.fileExists(atPath: dest.path) {
+                shelf.touch(dest)
+                target = dest
+            } else {
+                let shelf = shelf
+                let task = Task<URL?, Never> {
+                    guard await fetcher.fetchPoster(clip, to: dest) else { return nil }
+                    shelf.trim(keep: [dest])
+                    return dest
+                }
+                fetchingPosters[key] = task
+                target = await task.value
+                fetchingPosters[key] = nil
+            }
         }
-        guard let image = UIImage(contentsOfFile: target.path) else { return nil }
+        guard let target, let image = UIImage(contentsOfFile: target.path) else { return nil }
         return await image.byPreparingForDisplay() ?? image
     }
 }

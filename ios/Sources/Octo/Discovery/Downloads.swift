@@ -116,11 +116,23 @@ final class Downloads {
     /// The finds whose download has arrived in the library.
     var adopted: Set<String> { Set(phases.filter { $0.value == .done }.keys) }
 
+    private static let maxLibraryCache = 256
     /// Library songs that finds became, as last read, so a find's row can turn into its song.
     private(set) var librarySongs: [String: Song] = [:]
     /// The same songs as library rows.
     private(set) var libraryTracks: [String: LibraryTrack] = [:]
+    @ObservationIgnored private var librarySongOrder: [String] = []
     @ObservationIgnored private var lookingUp = Set<String>()
+    @ObservationIgnored private var lookupGeneration = 0
+
+    /// Drops cached library rows for adopted finds (on server switch or memory warning).
+    func clearMemory() {
+        lookupGeneration += 1
+        librarySongs = [:]
+        libraryTracks = [:]
+        librarySongOrder = []
+        lookingUp = []
+    }
 
     /// The library song a find became, as last read; nil until it has been read.
     func librarySong(_ id: String) -> Song? { librarySongs[id] }
@@ -135,11 +147,22 @@ final class Downloads {
     func lookUpLibrarySong(_ id: String) {
         guard librarySongs[id] == nil, !lookingUp.contains(id) else { return }
         lookingUp.insert(id)
+        let gen = lookupGeneration
         Task {
-            defer { lookingUp.remove(id) }
+            defer {
+                if self.lookupGeneration == gen { self.lookingUp.remove(id) }
+            }
             if let track = await library.track(id) {
+                guard self.lookupGeneration == gen else { return }
                 libraryTracks[id] = track
                 librarySongs[id] = track.asSong
+                librarySongOrder.removeAll { $0 == id }
+                librarySongOrder.append(id)
+                while librarySongOrder.count > Self.maxLibraryCache {
+                    let evicted = librarySongOrder.removeFirst()
+                    librarySongs[evicted] = nil
+                    libraryTracks[evicted] = nil
+                }
             }
         }
     }
@@ -261,6 +284,8 @@ final class Downloads {
             followRun += 1
             expectedAlbums = [:]
             askingAlbums = []
+            clearMemory()
+            tracker.reset()
             refresh()
             refreshAlbums()
         }

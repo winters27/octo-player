@@ -74,11 +74,13 @@ struct LiveListView: View {
     @Environment(Router.self) private var router
     @Environment(LibraryActions.self) private var actions
     @Environment(\.dismiss) private var dismiss
+    @State private var shown: [LibraryTrack]?
 
     var body: some View {
         let list = store.byId(id)
         // Nil until the songs are worked out, so nothing says "no songs" before then.
-        let picked = list.flatMap { liveLibrary.songs($0.query) }
+        let fresh = list.flatMap { liveLibrary.songs($0.query) }
+        let picked = fresh ?? shown
         let songs = picked ?? []
         let playable = songs.map(\.asSong)
         let ids = songs.map(\.id)
@@ -127,9 +129,18 @@ struct LiveListView: View {
         }
         .barClearance()
         .inlineTitle(list?.name ?? "")
-        .selectableSongs(playable.map { Pickable($0) })
+        .selectableSongs(playable.map { Pickable($0) }, tracks: songs)
         .task(id: library.stamp(.library, .likes, .plays)) { await liveLibrary.read() }
-        .task(id: PickKey(version: liveLibrary.version, query: list?.query)) { if let list { await liveLibrary.pick(list.query) } }
+        .task(id: PickKey(version: liveLibrary.version, query: list?.query)) {
+            if let list {
+                await liveLibrary.pick(list.query)
+                if let ready = liveLibrary.songs(list.query) { shown = ready }
+            }
+        }
+        .onChange(of: fresh?.map(\.id)) { _, _ in
+            if let fresh { shown = fresh }
+        }
+        .onDisappear { shown = nil }
         // Leaves the page once the list is deleted.
         .onChange(of: list == nil) { _, gone in if gone { dismiss() } }
         .opensWhenAsked("rename_live_list") { if let list { actions.askRename(list, in: store) } }
@@ -167,11 +178,12 @@ struct LiveListEditView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: LiveListDraft?
     @State private var starters = false
+    @State private var previewTracks: [LibraryTrack]?
 
     var body: some View {
         let draft = self.draft ?? editorStart(id.flatMap { store.byId($0) }, start: start)
         let query = draft.query
-        let picked = liveLibrary.songs(query)
+        let picked = previewTracks
         let preview = picked ?? []
         let playable = preview.map(\.asSong)
         ScrollView {
@@ -256,7 +268,12 @@ struct LiveListEditView: View {
         .barClearance()
         .scrollDismissesKeyboard(.immediately)
         .task(id: library.stamp(.library, .likes, .plays)) { await liveLibrary.read() }
-        .task(id: PickKey(version: liveLibrary.version, query: query)) { await liveLibrary.pick(query) }
+        .task(id: PickKey(version: liveLibrary.version, query: query)) {
+            let tracks = await liveLibrary.preview(query)
+            guard !Task.isCancelled else { return }
+            previewTracks = tracks
+        }
+        .onDisappear { previewTracks = nil }
         .onAppear {
             if self.draft == nil { self.draft = editorStart(id.flatMap { store.byId($0) }, start: start) }
             starters = offersStarters(store.lists, id: id, start: start)

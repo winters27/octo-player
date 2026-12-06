@@ -311,20 +311,7 @@ final class ServerSync {
         // Building and saving report from the store's own executor.
         let built: @Sendable (Double) -> Void = { part in Task { @MainActor [weak self] in self?.note { $0.built(token, part) } } }
         do {
-            let read = try await client.readLibrary(folder: folder) { progress in
-                Task { @MainActor [weak self] in self?.note { $0.read(token, progress) } }
-            }
-            try Task.checkCancellation()
-            note { $0.building(token) }
-            let catalog = await Task.detached(priority: .utility) { buildServerCatalog(sourceId, read) { part in built(0.15 * part) } }.value
-            note {
-                $0.staged(token, songs: catalog.tracks.count, albums: catalog.albums.count)
-                $0.built(token, 0.15)
-            }
-            try Task.checkCancellation()
-            try await library.store.replaceSource(sourceId, tracks: catalog.tracks, albums: catalog.albums, artists: catalog.artists) { part in
-                built(0.15 + 0.35 * part)
-            }
+            let counts = try await stageSource(sourceId: sourceId, folder: folder, client: client, token: token, built: built)
             try await library.store.rebuild(serverInUse: sourceId) { part in built(0.5 + 0.5 * part) }
             // The address's music is in the library: a whole copy of it was taken in, whatever
             // the steps after it do.
@@ -340,8 +327,8 @@ final class ServerSync {
             try Task.checkCancellation()
             await setMark(.sourceId, account.id, sourceId)
             await setMark(.syncedAt, account.id, String(epochNowMs()))
-            await setMark(.songs, account.id, String(catalog.tracks.count))
-            await setMark(.albums, account.id, String(catalog.albums.count))
+            await setMark(.songs, account.id, String(counts.songs))
+            await setMark(.albums, account.id, String(counts.albums))
             await setMark(.rowsVersion, account.id, String(rowsVersion))
             problem = nil
             await refreshLast()
@@ -353,6 +340,34 @@ final class ServerSync {
             problem = words
             note { $0.failed(token, words) }
         }
+    }
+
+    /// Reads the server library and stages its source rows in scoped steps so raw responses are
+    /// released before `replaceSource` and staged rows are released before `rebuild`.
+    private func stageSource(sourceId: String, folder: String?, client: SubsonicClient, token: Int,
+                             built: @escaping @Sendable (Double) -> Void) async throws -> (songs: Int, albums: Int) {
+        let catalog = try await fetchAndBuildCatalog(sourceId: sourceId, folder: folder, client: client, token: token, built: built)
+        let songs = catalog.tracks.count
+        let albums = catalog.albums.count
+        note {
+            $0.staged(token, songs: songs, albums: albums)
+            $0.built(token, 0.15)
+        }
+        try Task.checkCancellation()
+        try await library.store.replaceSource(sourceId, tracks: catalog.tracks, albums: catalog.albums, artists: catalog.artists) { part in
+            built(0.15 + 0.35 * part)
+        }
+        return (songs, albums)
+    }
+
+    private func fetchAndBuildCatalog(sourceId: String, folder: String?, client: SubsonicClient, token: Int,
+                                      built: @escaping @Sendable (Double) -> Void) async throws -> ServerCatalog {
+        let read = try await client.readLibrary(folder: folder) { progress in
+            Task { @MainActor [weak self] in self?.note { $0.read(token, progress) } }
+        }
+        try Task.checkCancellation()
+        note { $0.building(token) }
+        return await Task.detached(priority: .utility) { buildServerCatalog(sourceId, read) { part in built(0.15 * part) } }.value
     }
 
     /// Removes the music of every server no longer kept. A signed-out server is still kept, so

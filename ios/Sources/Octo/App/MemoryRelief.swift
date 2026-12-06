@@ -36,6 +36,7 @@ final class MemoryRelief {
     private weak var player: Player?
     private var sampler: Task<Void, Never>?
     private var watchers: [NSObjectProtocol] = []
+    private var reliefHandlers: [@MainActor () async -> Void] = []
 
     private init() {}
 
@@ -59,6 +60,15 @@ final class MemoryRelief {
     /// The parts exist: the line reads the player and the playing deck's held tap.
     func attach(player: Player) {
         self.player = player
+    }
+
+    /// Registers an app-level cache handler cleared on a memory warning.
+    func onMemoryWarning(_ handler: @escaping @MainActor () async -> Void) {
+        reliefHandlers.append(handler)
+    }
+
+    private func clearAppCaches() async {
+        for handler in reliefHandlers { await handler() }
     }
 
     /// Reads memory now, writes the memory line, and answers its fields from footprint on.
@@ -94,6 +104,7 @@ final class MemoryRelief {
         let attached = player != nil
         Task { @MainActor in
             if attached { await clearPictureCaches() }
+            if attached { await clearAppCaches() }
             try? await Task.sleep(for: .seconds(Self.warningAfterSeconds))
             Diagnostics.shared.memoryWarning(beforeMb: before, afterMb: MemoryReading.footprintMb())
         }

@@ -39,8 +39,8 @@ struct QrScanner: View {
         }
         .octoOverArt()
         .task {
-            reader.found = { link in
-                reader.stop()
+            reader.found = { [weak reader] link in
+                reader?.stop()
                 found(link)
             }
             await reader.start()
@@ -71,6 +71,7 @@ final class QrReader {
     private(set) var wrongCode = false
     @ObservationIgnored var found: ((FamilyLink) -> Void)?
     @ObservationIgnored let session = AVCaptureSession()
+    @ObservationIgnored private let sessionQueue = DispatchQueue(label: "app.winters.octo.qr.session")
     @ObservationIgnored private let frames = QrFrames()
     @ObservationIgnored private var done = false
 
@@ -80,42 +81,77 @@ final class QrReader {
         case .notDetermined: allowed = await AVCaptureDevice.requestAccess(for: .video)
         default: allowed = false
         }
-        guard allowed == true else { return }
-        frames.read = { [weak self] text in
+        guard allowed == true, !frames.isStopped, !Task.isCancelled else { return }
+        frames.setRead { [weak self] text in
             Task { @MainActor in self?.take(text) }
         }
         let session = session
         let frames = frames
-        let started = await Task.detached { () -> Bool in
-            guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
-                  let input = try? AVCaptureDeviceInput(device: camera) else { return false }
-            session.beginConfiguration()
-            session.sessionPreset = .high
-            guard session.canAddInput(input) else {
+        let sessionQueue = sessionQueue
+        let started: Bool = await withCheckedContinuation { continuation in
+            sessionQueue.async {
+                guard !frames.isStopped else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+                      let input = try? AVCaptureDeviceInput(device: camera) else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                session.beginConfiguration()
+                session.sessionPreset = .high
+                guard session.canAddInput(input) else {
+                    session.commitConfiguration()
+                    continuation.resume(returning: false)
+                    return
+                }
+                session.addInput(input)
+                let output = AVCaptureVideoDataOutput()
+                output.alwaysDiscardsLateVideoFrames = true
+                output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+                output.setSampleBufferDelegate(frames, queue: frames.queue)
+                guard session.canAddOutput(output) else {
+                    session.commitConfiguration()
+                    continuation.resume(returning: false)
+                    return
+                }
+                session.addOutput(output)
                 session.commitConfiguration()
-                return false
+                guard !frames.isStopped else {
+                    output.setSampleBufferDelegate(nil, queue: nil)
+                    session.beginConfiguration()
+                    for existing in session.inputs { session.removeInput(existing) }
+                    for existing in session.outputs { session.removeOutput(existing) }
+                    session.commitConfiguration()
+                    continuation.resume(returning: false)
+                    return
+                }
+                session.startRunning()
+                continuation.resume(returning: session.isRunning)
             }
-            session.addInput(input)
-            let output = AVCaptureVideoDataOutput()
-            output.alwaysDiscardsLateVideoFrames = true
-            output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
-            output.setSampleBufferDelegate(frames, queue: frames.queue)
-            guard session.canAddOutput(output) else {
-                session.commitConfiguration()
-                return false
-            }
-            session.addOutput(output)
-            session.commitConfiguration()
-            session.startRunning()
-            return session.isRunning
-        }.value
-        if !started { problem = "The camera did not start." }
+        }
+        if !started && !frames.isStopped { problem = "The camera did not start." }
     }
 
     func stop() {
-        frames.stopped = true
+        found = nil
+        frames.stop()
         let session = session
-        Task.detached { if session.isRunning { session.stopRunning() } }
+        sessionQueue.async {
+            if session.isRunning { session.stopRunning() }
+            for output in session.outputs {
+                if let video = output as? AVCaptureVideoDataOutput {
+                    video.setSampleBufferDelegate(nil, queue: nil)
+                }
+            }
+            if !session.inputs.isEmpty || !session.outputs.isEmpty {
+                session.beginConfiguration()
+                for input in session.inputs { session.removeInput(input) }
+                for output in session.outputs { session.removeOutput(output) }
+                session.commitConfiguration()
+            }
+        }
     }
 
     private func take(_ text: String) {
@@ -133,16 +169,31 @@ final class QrReader {
 /// Reads one frame at a time on its own queue; frames that arrive while one is read are dropped.
 final class QrFrames: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "app.winters.octo.qr")
-    var read: (@Sendable (String) -> Void)?
-    var stopped = false
-    private let context = CIContext()
+    private let lock = NSLock()
+    private var read: (@Sendable (String) -> Void)?
+    private var stopped = false
+    private let context = CIContext(options: [.cacheIntermediates: false])
     private let invert = CIFilter(name: "CIColorInvert")
 
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard !stopped, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        if let text = decode(CIImage(cvPixelBuffer: pixels)) {
-            read?(text)
+    var isStopped: Bool { lock.withLock { stopped } }
+
+    func setRead(_ handler: (@Sendable (String) -> Void)?) {
+        lock.withLock { read = handler }
+    }
+
+    func stop() {
+        lock.withLock {
+            stopped = true
+            read = nil
         }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let shouldDecode = lock.withLock { !stopped }
+        guard shouldDecode, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard let text = decode(CIImage(cvPixelBuffer: pixels)) else { return }
+        let handler = lock.withLock { stopped ? nil : read }
+        handler?(text)
     }
 
     /// The text of the first QR code in a frame, read as it is and then with light and dark
@@ -151,6 +202,7 @@ final class QrFrames: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @u
         if let text = detect(image) { return text }
         guard let invert else { return nil }
         invert.setValue(image, forKey: kCIInputImageKey)
+        defer { invert.setValue(nil, forKey: kCIInputImageKey) }
         guard let swapped = invert.outputImage, let drawn = context.createCGImage(swapped, from: image.extent) else { return nil }
         return detect(CIImage(cgImage: drawn))
     }

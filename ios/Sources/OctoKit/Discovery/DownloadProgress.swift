@@ -241,12 +241,16 @@ public final class ProgressWatch: @unchecked Sendable {
     private let clock: @Sendable () -> Int64
     private let lock = NSLock()
 
+    private static let maxInactiveFailedSeen = 128
+
     private var _live: [String: DownloadPhase] = [:]
     private var _listedSince: Int64?
+    private var generation: Int = 0
     private var highest: [String: Double] = [:]
     private var tries: [String: Int] = [:]
     private var triedAt: [String: Int64] = [:]
     private var lastSeen: [String: Acquisition] = [:]
+    private var failedSeenOrder: [String] = []
     private var passedOver: [String: Acquisition] = [:]
     private var unseenSince: [String: Int64] = [:]
     private var onScreen: [String: Int] = [:]
@@ -356,12 +360,67 @@ public final class ProgressWatch: @unchecked Sendable {
         }
     }
 
+    /// Clears per-server tracking state while leaving ref-counted `onScreen` watchers intact.
+    public func reset() {
+        lock.withLock {
+            generation += 1
+            _live = [:]
+            _listedSince = nil
+            highest = [:]
+            tries = [:]
+            triedAt = [:]
+            lastSeen = [:]
+            failedSeenOrder = []
+            passedOver = [:]
+            unseenSince = [:]
+        }
+        changed?()
+    }
+
+    internal var stateCounts: (highest: Int, tries: Int, triedAt: Int, unseenSince: Int, passedOver: Int, lastSeen: Int, onScreen: Int) {
+        lock.withLock { (highest.count, tries.count, triedAt.count, unseenSince.count, passedOver.count, lastSeen.count, onScreen.count) }
+    }
+
+    /// Drops state for finds no longer active; retains up to 128 inactive `.failed` `lastSeen`
+    /// entries in FIFO order so a later `retry(_:)` can pass over them. Called with `lock` held.
+    private func pruneUnlocked(activeIds: Set<String>) {
+        highest = highest.filter { activeIds.contains($0.key) }
+        tries = tries.filter { activeIds.contains($0.key) }
+        triedAt = triedAt.filter { activeIds.contains($0.key) }
+        unseenSince = unseenSince.filter { activeIds.contains($0.key) }
+        passedOver = passedOver.filter { activeIds.contains($0.key) }
+        for (id, entry) in lastSeen where !activeIds.contains(id) {
+            if entry.stage != .failed {
+                lastSeen.removeValue(forKey: id)
+                failedSeenOrder.removeAll { $0 == id }
+            } else if !failedSeenOrder.contains(id) {
+                failedSeenOrder.append(id)
+            }
+        }
+        failedSeenOrder.removeAll { id in
+            activeIds.contains(id) || lastSeen[id]?.stage != .failed
+        }
+        while failedSeenOrder.count > Self.maxInactiveFailedSeen {
+            let evicted = failedSeenOrder.removeFirst()
+            if !activeIds.contains(evicted) {
+                lastSeen.removeValue(forKey: evicted)
+            }
+        }
+    }
+
     /// One question to the server, and what it means for each find.
     func poll(canArrive: Bool) async -> Poll {
+        let gen = lock.withLock { generation }
         let waiting = await host.waiting()
+        if Task.isCancelled { return .idle }
         if waiting.isEmpty {
-            lock.withLock { _live = [:] }
-            changed?()
+            let updated: Bool = lock.withLock {
+                guard generation == gen else { return false }
+                _live = [:]
+                pruneUnlocked(activeIds: [])
+                return true
+            }
+            if updated { changed?() }
             return .idle
         }
         let askedAt = clock()
@@ -373,12 +432,15 @@ public final class ProgressWatch: @unchecked Sendable {
             // Out of reach for now: ask again at the next turn.
             return .asked([])
         }
+        if Task.isCancelled { return .idle }
         let now = clock()
         var next: [String: DownloadPhase] = [:]
         var due: [(FindSong, Acquisition)] = []
         var pending = false
         let withAlbum = askedWithAlbum(waiting)
-        lock.withLock {
+        let activeIds = Set(waiting.map(\.id))
+        let updated: Bool = lock.withLock {
+            guard generation == gen, !Task.isCancelled else { return false }
             for find in waiting {
                 let skip = passedOver[find.id]
                 guard let entry = acquisitionFor(find, skip == nil ? list : list.filter { $0 != skip }) else {
@@ -414,7 +476,10 @@ public final class ProgressWatch: @unchecked Sendable {
             }
             _live = next
             _listedSince = askedAt
+            pruneUnlocked(activeIds: activeIds)
+            return true
         }
+        guard updated else { return .idle }
         changed?()
         return pending || !due.isEmpty ? .asked(due) : .idle
     }

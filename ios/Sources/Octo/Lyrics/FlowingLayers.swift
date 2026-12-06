@@ -290,6 +290,7 @@ final class LineLayer: CALayer, @unchecked Sendable {
     private let picture = CALayer()
     private var sharp: CGImage?
     private var blurred: [Int: CGImage] = [:]
+    private var blurOrder: [Int] = []
     private var making = Set<Int>()
     private var shownBlur = -1
 
@@ -311,6 +312,7 @@ final class LineLayer: CALayer, @unchecked Sendable {
         drawnSize = size
         sharp = image
         blurred = [:]
+        blurOrder = []
         making = []
         shownBlur = -1
         picture.frame = CGRect(x: -Self.pad, y: -Self.pad, width: size.width + Self.pad * 2, height: size.height + Self.pad * 2)
@@ -328,6 +330,8 @@ final class LineLayer: CALayer, @unchecked Sendable {
             return
         }
         if let ready = blurred[blur] {
+            blurOrder.removeAll { $0 == blur }
+            blurOrder.append(blur)
             if shownBlur != blur {
                 picture.contents = ready
                 shownBlur = blur
@@ -343,9 +347,17 @@ final class LineLayer: CALayer, @unchecked Sendable {
         let version = drawnVersion
         let source = sharp
         BlurMaker.shared.make(source, radiusPixels: CGFloat(blur) * scale) { [weak self] image in
-            guard let self, self.drawnVersion == version, let image else { return }
-            self.blurred[blur] = image
+            guard let self, self.drawnVersion == version else { return }
             self.making.remove(blur)
+            guard let image else { return }
+            self.blurred[blur] = image
+            self.blurOrder.removeAll { $0 == blur }
+            self.blurOrder.append(blur)
+            while self.blurred.count > 2 {
+                guard let victim = self.blurOrder.firstIndex(where: { $0 != self.shownBlur }) else { break }
+                let key = self.blurOrder.remove(at: victim)
+                self.blurred.removeValue(forKey: key)
+            }
         }
     }
 }

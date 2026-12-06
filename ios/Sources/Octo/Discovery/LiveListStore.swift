@@ -99,42 +99,125 @@ final class LiveLibrary {
     private(set) var fields = LibraryTrackFields(liked: [], listening: [:])
     /// Goes up each time the library is read again.
     private(set) var version = 0
+    /// Whether the library rows are currently held in memory.
+    private(set) var loaded = false
 
     @ObservationIgnored private let library: Library
+    @ObservationIgnored private var clearGeneration = 0
+    @ObservationIgnored private var loading: Task<Void, Never>?
 
     init(library: Library) { self.library = library }
 
     /// Reads the library, likes and plays again.
     func read() async {
+        let gen = clearGeneration
         let tracks = await library.tracks()
         let liked = await library.likedIds()
         let played = await library.playedTracks()
+        guard clearGeneration == gen else { return }
         self.tracks = tracks
         fields = LibraryTrackFields(liked: liked, listening: libraryListening(played))
+        loaded = true
         version += 1
     }
 
+    /// Loads the library once if currently unloaded, coalescing concurrent callers.
+    func ensureLoaded() async {
+        if loaded { return }
+        if let loading {
+            await loading.value
+            return
+        }
+        let task = Task { @MainActor in
+            await self.read()
+        }
+        loading = task
+        await task.value
+        if loading == task { loading = nil }
+    }
+
     /// The songs each query picked, for the library as last read.
-    private(set) var picked: [LibraryQuery: [LibraryTrack]] = [:]
+    private(set) var picked = CappedMap<LibraryQuery, [LibraryTrack]>(capacity: 8)
+    /// Up to four cover keys per query, kept lightweight for list rows.
+    private(set) var coverKeys = CappedMap<LibraryQuery, [String]>(capacity: 64)
     @ObservationIgnored private var pickedFor = -1
+
+    private func syncCacheVersion() {
+        if pickedFor != version {
+            picked.removeAll()
+            coverKeys.removeAll()
+            pickedFor = version
+        }
+    }
 
     /// The songs `query` picks, as last worked out; nil until it has been.
     func songs(_ query: LibraryQuery) -> [LibraryTrack]? { pickedFor == version ? picked[query] : nil }
 
+    /// Up to four cover keys for `query`, as last worked out; nil until it has been.
+    func coverKeys(for query: LibraryQuery) -> [String]? { pickedFor == version ? coverKeys[query] : nil }
+
     /// Works out the songs `query` picks, away from the main thread.
     func pick(_ query: LibraryQuery) async {
-        if pickedFor != version {
-            picked = [:]
-            pickedFor = version
-        }
+        await ensureLoaded()
+        guard loaded else { return }
+        syncCacheVersion()
         if picked[query] != nil { return }
         let tracks = tracks
         let fields = fields
         let readVersion = version
+        let gen = clearGeneration
         let songs = await Task.detached(priority: .userInitiated) {
             query.select(tracks, now: msSince1970(), fields: fields)
         }.value
-        guard readVersion == version else { return }
+        guard clearGeneration == gen, readVersion == version, loaded else { return }
+        syncCacheVersion()
         picked[query] = songs
+        coverKeys[query] = mosaicCovers(songs.map { (album: $0.albumId, art: $0.artwork) })
+    }
+
+    /// Works out only up to four cover keys for `query` without storing its track list in `picked`.
+    func pickCovers(_ query: LibraryQuery) async {
+        await ensureLoaded()
+        guard loaded else { return }
+        syncCacheVersion()
+        if coverKeys[query] != nil { return }
+        if let cached = picked[query] {
+            coverKeys[query] = mosaicCovers(cached.map { (album: $0.albumId, art: $0.artwork) })
+            return
+        }
+        let tracks = tracks
+        let fields = fields
+        let readVersion = version
+        let gen = clearGeneration
+        let covers = await Task.detached(priority: .userInitiated) {
+            let songs = query.select(tracks, now: msSince1970(), fields: fields)
+            return mosaicCovers(songs.map { (album: $0.albumId, art: $0.artwork) })
+        }.value
+        guard clearGeneration == gen, readVersion == version, loaded else { return }
+        syncCacheVersion()
+        coverKeys[query] = covers
+    }
+
+    /// Works out the songs `query` picks for an editor preview without adding them to `picked`.
+    func preview(_ query: LibraryQuery) async -> [LibraryTrack] {
+        await ensureLoaded()
+        guard loaded else { return [] }
+        let tracks = tracks
+        let fields = fields
+        return await Task.detached(priority: .userInitiated) {
+            query.select(tracks, now: msSince1970(), fields: fields)
+        }.value
+    }
+
+    /// Releases cached tracks, picked queries and cover keys on a memory warning.
+    func clearMemory() {
+        clearGeneration += 1
+        loading?.cancel()
+        loading = nil
+        picked.removeAll()
+        coverKeys.removeAll()
+        tracks = []
+        fields = LibraryTrackFields(liked: [], listening: [:])
+        loaded = false
     }
 }

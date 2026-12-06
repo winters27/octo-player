@@ -138,6 +138,7 @@ final class WashArtwork {
         making[key] = task
         last = task
         let cover = await task.value
+        if self.last == task { self.last = nil }
         making[key] = nil
         cache[key] = cover
         order.removeAll { $0 == key }
@@ -159,7 +160,16 @@ final class WashArtwork {
             }.value
         }
         last = task
-        return await task.value
+        let cover = await task.value
+        if self.last == task { self.last = nil }
+        return cover
+    }
+
+    /// Releases cached wash covers on a memory warning.
+    func clearMemory() {
+        cache.removeAll()
+        order.removeAll()
+        last = nil
     }
 
     /// Cropped to its middle square and brought to 512, then contrast and saturation through a

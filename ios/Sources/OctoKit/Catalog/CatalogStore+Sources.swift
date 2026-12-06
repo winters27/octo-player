@@ -199,28 +199,33 @@ extension CatalogStore {
     /// `progress` hears how far it is (0 to 1) after each of its parts.
     @discardableResult
     public func rebuild(serverInUse: String?, progress: @Sendable (Double) -> Void = { _ in }) throws -> MergedCatalog {
-        let all = try sourceIds()
-            .filter { inLibrary($0, serverInUse: serverInUse) }
-            .sorted { ($0 == deviceSource ? "" : $0) < ($1 == deviceSource ? "" : $1) }
-            .map { id in
-                SourceCatalog(sourceId: id, onPhone: id == deviceSource, tracks: try sourceTracks(id), albums: try sourceAlbums(id),
-                              artists: try sourceArtists(id))
-            }
-        progress(0.25)
-        let merged = mergeCatalogs(all) { part in progress(0.25 + 0.25 * part) }
+        let merged: MergedCatalog
+        let kept: [String]
+        let sourceTrackIds: [String]
+        do {
+            let all = try sourceIds()
+                .filter { inLibrary($0, serverInUse: serverInUse) }
+                .sorted { ($0 == deviceSource ? "" : $0) < ($1 == deviceSource ? "" : $1) }
+                .map { id in
+                    SourceCatalog(sourceId: id, onPhone: id == deviceSource, tracks: try sourceTracks(id), albums: try sourceAlbums(id),
+                                  artists: try sourceArtists(id))
+                }
+            progress(0.25)
+            merged = mergeCatalogs(all) { part in progress(0.25 + 0.25 * part) }
+            kept = all.map(\.sourceId)
+            sourceTrackIds = all.flatMap { $0.tracks.map(\.id) }
+        }
         progress(0.5)
         try batch {
             try replaceAll(merged.tracks, merged.albums, merged.artists) { part in progress(0.5 + 0.3 * part) }
             progress(0.8)
-            let kept = all.map(\.sourceId)
             if kept.isEmpty {
                 try db.run("UPDATE source_track SET mergedId = '' WHERE mergedId != ''")
             } else {
                 try db.run("UPDATE source_track SET mergedId = '' WHERE mergedId != '' AND sourceId NOT IN (\(marks(kept.count)))", kept)
             }
             // Each copy remembers its library song, so playback can find them all.
-            let rows: [[any SQLBindable]] = all.flatMap(\.tracks).map { [merged.mergedIds[$0.id] ?? $0.id, $0.id] }
-            try db.runEach("UPDATE source_track SET mergedId = ? WHERE id = ?", rows)
+            try db.runEach("UPDATE source_track SET mergedId = ? WHERE id = ?", sourceTrackIds) { [merged.mergedIds[$0] ?? $0, $0] }
             try relinkAll()
             try relinkFavorites()
             try showPhoneRatings()

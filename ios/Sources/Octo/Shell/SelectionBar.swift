@@ -27,12 +27,33 @@ final class SelectionTarget: Identifiable {
     let id = UUID()
     let selection: SongSelection
     var list: [Pickable] = []
+    var tracks: [LibraryTrack] = [] {
+        didSet { tracksBySongId = nil }
+    }
+    private var tracksBySongId: [String: LibraryTrack]?
     var remove: (([Pickable]) -> Void)?
 
     init(selection: SongSelection) { self.selection = selection }
 
     /// The picked songs in the list's own order.
     func picked() -> [Pickable] { selection.picks.inOrder(list) }
+
+    /// Resolves a picked song back to its library row, building the index lazily while selecting.
+    func track(for songId: String) -> LibraryTrack? {
+        guard !tracks.isEmpty else { return nil }
+        if tracksBySongId == nil {
+            var index: [String: LibraryTrack] = [:]
+            index.reserveCapacity(tracks.count)
+            for track in tracks {
+                index[track.id] = track
+                if isFind(track.id) || isServerSource(track.sourceId), index[track.nativeId] == nil {
+                    index[track.nativeId] = track
+                }
+            }
+            tracksBySongId = index
+        }
+        return tracksBySongId?[songId]
+    }
 }
 
 /// The lists that can select right now. Only the one on screen is ever selecting, since
@@ -83,13 +104,14 @@ extension View {
     /// Lets the songs inside be picked: rows read `songSelection`, and the selection bar appears
     /// while any are picked. `songs` is the list as shown; `onRemove` takes picked songs off the
     /// page's playlist. Leaving the page clears its picks.
-    func selectableSongs(_ songs: [Pickable], onRemove: (([Pickable]) -> Void)? = nil) -> some View {
-        modifier(SelectableSongs(songs: songs, onRemove: onRemove))
+    func selectableSongs(_ songs: [Pickable], tracks: [LibraryTrack] = [], onRemove: (([Pickable]) -> Void)? = nil) -> some View {
+        modifier(SelectableSongs(songs: songs, tracks: tracks, onRemove: onRemove))
     }
 }
 
 private struct SelectableSongs: ViewModifier {
     let songs: [Pickable]
+    let tracks: [LibraryTrack]
     let onRemove: (([Pickable]) -> Void)?
     @Environment(SelectionBarState.self) private var bar
     @State private var selection = SongSelection()
@@ -103,16 +125,22 @@ private struct SelectableSongs: ViewModifier {
             .onAppear {
                 let made = target ?? SelectionTarget(selection: selection)
                 made.list = songs
+                made.tracks = tracks
                 made.remove = onRemove
                 target = made
                 bar.attach(made)
             }
             .onDisappear {
-                if let target { bar.detach(target) }
+                if let target {
+                    target.list = []
+                    target.tracks = []
+                    bar.detach(target)
+                }
                 selection.clear()
             }
             .onChange(of: songs.map(\.key)) { _, keys in
                 target?.list = songs
+                target?.tracks = tracks
                 target?.remove = onRemove
                 selection.keepOnly(Set(keys))
             }
@@ -127,20 +155,18 @@ private struct SelectableSongs: ViewModifier {
 /// picks.
 struct SelectionBarHost: View {
     @Environment(SelectionBarState.self) private var bar
-    @State private var last: SelectionTarget?
 
     var body: some View {
         let target = bar.selecting
         ZStack(alignment: .bottom) {
             Color.clear.allowsHitTesting(false)
-            if target != nil, let shown = target ?? last {
+            if let shown = target {
                 SelectionBar(target: shown)
                     .transition(.asymmetric(insertion: .modifier(active: RiseFade(shown: false), identity: RiseFade(shown: true)),
                                             removal: .modifier(active: RiseFade(shown: false), identity: RiseFade(shown: true))))
             }
         }
         .animation(.octo(OctoSprings.move), value: target?.id)
-        .onChange(of: target?.id) { if let target { last = target } }
         .ignoresSafeArea(.keyboard)
     }
 }

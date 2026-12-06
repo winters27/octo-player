@@ -411,6 +411,146 @@ private struct Away: Error {}
         _ = await watch.poll(canArrive: true)
         #expect(phaseFor(host.row("a"), live: watch.live["a"], now: now0, listedSince: watch.listedSince) == DownloadPhase.none)
     }
+
+    @Test func pollingPrunesCompletedFindsAndCapsInactiveFailedLastSeen() async {
+        let host = FakeHost()
+        let clock = TestClock()
+        var acquisitions: [Acquisition] = []
+        // 150 downloading/done finds, 150 failed finds, and 50 unseen finds.
+        for i in 0..<150 {
+            let id = "ok-\(i)"
+            host.add(find(id, "Song \(i)"))
+            acquisitions.append(entry(id, "downloading", 0.5, title: "Song \(i)"))
+        }
+        for i in 0..<150 {
+            let id = "fail-\(i)"
+            host.add(find(id, "Fail \(i)"))
+            acquisitions.append(entry(id, "failed", nil, title: "Fail \(i)", error: "no source"))
+        }
+        for i in 0..<50 {
+            host.add(find("unseen-\(i)", "Unseen \(i)"))
+        }
+        host.answer = { _ in acquisitions }
+        let watch = watchOf(host, clock)
+        _ = await watch.poll(canArrive: true)
+
+        // Move ok-* to done so tries/triedAt populate, and retry one failed find so passedOver populates.
+        acquisitions = (0..<150).map { entry("ok-\($0)", "done", 1.0, title: "Song \($0)", libraryId: "lib-\($0)") }
+            + (0..<150).map { entry("fail-\($0)", "failed", nil, title: "Fail \($0)", error: "no source") }
+        watch.retry("fail-0")
+        _ = await watch.poll(canArrive: true)
+
+        let before = watch.stateCounts
+        #expect(before.highest > 0)
+        #expect(before.tries > 0)
+        #expect(before.triedAt > 0)
+        #expect(before.unseenSince > 0)
+        #expect(before.passedOver > 0)
+
+        // Adopt all finds except one active sentinel -> normal poll branch prunes inactive entries.
+        for i in 0..<150 { host.adoptNow("ok-\(i)", "track-ok-\(i)") }
+        for i in 0..<150 { host.adoptNow("fail-\(i)", "track-fail-\(i)") }
+        for i in 0..<50 { host.adoptNow("unseen-\(i)", "track-unseen-\(i)") }
+        host.add(find("keep-active", "Keep"))
+        acquisitions = [entry("keep-active", "queued", nil, title: "Keep")]
+        _ = await watch.poll(canArrive: true)
+
+        let afterNormal = watch.stateCounts
+        #expect(afterNormal.highest == 0)
+        #expect(afterNormal.tries == 0)
+        #expect(afterNormal.triedAt == 0)
+        #expect(afterNormal.unseenSince == 0)
+        #expect(afterNormal.passedOver == 0)
+        // 1 active + at most 128 capped inactive failed entries in lastSeen.
+        #expect(afterNormal.lastSeen <= 129)
+
+        // Now adopt the last find -> waiting.isEmpty branch also prunes cleanly.
+        host.adoptNow("keep-active", "track-keep")
+        _ = await watch.poll(canArrive: true)
+        let afterEmpty = watch.stateCounts
+        #expect(afterEmpty.highest == 0)
+        #expect(afterEmpty.tries == 0)
+        #expect(afterEmpty.triedAt == 0)
+        #expect(afterEmpty.unseenSince == 0)
+        #expect(afterEmpty.passedOver == 0)
+        #expect(afterEmpty.lastSeen <= 128)
+    }
+
+    @Test func resetClearsMapsPreservesOnScreenAndIgnoresStaleInFlightPoll() async {
+        final class GatedHost: AcquisitionHost, @unchecked Sendable {
+            private let lock = NSLock()
+            private var started = false
+            private var startWaiter: CheckedContinuation<Void, Never>?
+            private var resumeWaiter: CheckedContinuation<Void, Never>?
+            private var released = false
+
+            func waiting() async -> [FindSong] { [find("a", "Nightcall")] }
+
+            func acquisitions() async throws -> [Acquisition]? {
+                await withCheckedContinuation { cont in
+                    let (goNow, startCont): (Bool, CheckedContinuation<Void, Never>?) = lock.withLock {
+                        started = true
+                        let s = startWaiter
+                        startWaiter = nil
+                        if released { return (true, s) }
+                        resumeWaiter = cont
+                        return (false, s)
+                    }
+                    startCont?.resume()
+                    if goNow { cont.resume() }
+                }
+                return [entry("a", "downloading", 0.7)]
+            }
+
+            func waitForAcquisitionsStart() async {
+                await withCheckedContinuation { cont in
+                    let ready: Bool = lock.withLock {
+                        if started { return true }
+                        startWaiter = cont
+                        return false
+                    }
+                    if ready { cont.resume() }
+                }
+            }
+
+            func releaseAcquisitions() {
+                let cont: CheckedContinuation<Void, Never>? = lock.withLock {
+                    released = true
+                    let r = resumeWaiter
+                    resumeWaiter = nil
+                    return r
+                }
+                cont?.resume()
+            }
+
+            func takeIn(_ libraryId: String) async throws -> String? { nil }
+            func adopt(_ findId: String, _ trackId: String) async {}
+            func syncAndWait() async throws {}
+        }
+
+        let host = GatedHost()
+        let clock = TestClock()
+        let watch = ProgressWatch(host: host, clock: { clock.now }, sleep: { _ in })
+        let hide = watch.show("a")
+        defer { hide() }
+
+        let inFlight = Task { await watch.poll(canArrive: true) }
+        await host.waitForAcquisitionsStart()
+
+        // Reset while the poll is suspended inside host.acquisitions().
+        watch.reset()
+        #expect(watch.live.isEmpty)
+        #expect(watch.listedSince == nil)
+        #expect(watch.stateCounts.onScreen == 1)
+
+        // Release the stale poll; it must not repopulate live or highest.
+        host.releaseAcquisitions()
+        _ = await inFlight.value
+        #expect(watch.live.isEmpty)
+        #expect(watch.listedSince == nil)
+        #expect(watch.stateCounts.highest == 0)
+        #expect(watch.stateCounts.onScreen == 1)
+    }
 }
 
 @Suite struct ArrivalsTests {

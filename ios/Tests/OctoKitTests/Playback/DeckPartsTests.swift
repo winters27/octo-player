@@ -134,3 +134,86 @@ import Testing
         #expect(ranges.covers(5..<5))
     }
 }
+
+@Suite struct DeckRenderReleaseTests {
+    private func renderFrames(_ render: DeckRender, frames: Int = 256) {
+        let left = UnsafeMutablePointer<Float>.allocate(capacity: frames)
+        let right = UnsafeMutablePointer<Float>.allocate(capacity: frames)
+        defer {
+            left.deallocate()
+            right.deallocate()
+        }
+        left.initialize(repeating: 0, count: frames)
+        right.initialize(repeating: 0, count: frames)
+        render.render(frames, left, right)
+    }
+
+    @Test func releaseStaleHeldWhileStoppedDropsReplacedFeedsAndPreservesPausedState() {
+        let processor = DeckProcessor(keepActive: { false }, tap: nil, stage: nil)
+        let render = DeckRender(processor: processor)
+
+        weak var weakFirst: RigSong?
+        weak var weakFollowing: RigSong?
+        weak var weakSecond: RigSong?
+
+        do {
+            let first = RigSong(serial: 1, entryId: "e1", fromFrame: 0)
+            first.fill()
+            let following = RigSong(serial: 2, entryId: "e2", fromFrame: 0)
+            following.fill()
+            weakFirst = first
+            weakFollowing = following
+
+            render.orders.withLock {
+                $0.current = first
+                $0.following = following
+                $0.playing = true
+                $0.speed = 1.25
+                $0.volume = 0.75
+                $0.pauseAtEnd = true
+                $0.parked = false
+                $0.dropKept = 2
+            }
+            // Pull one render cycle so DeckRender.held latches both feeds.
+            renderFrames(render)
+            #expect(!render.songMsNext.isNaN)
+
+            // Pause while keeping `first` as current: releaseStaleHeldWhileStopped must preserve it.
+            render.orders.withLock { $0.playing = false }
+            let pausedSongMs = render.songMsNext
+            _ = render.releaseStaleHeldWhileStopped()
+            #expect(weakFirst != nil)
+            #expect(weakFollowing != nil)
+            #expect(render.songMsNext == pausedSongMs)
+
+            // Replace current with a new song and drop following while engine is stopped.
+            let second = RigSong(serial: 3, entryId: "e3", fromFrame: 0)
+            second.fill()
+            weakSecond = second
+            render.orders.withLock {
+                $0.current = second
+                $0.following = nil
+            }
+            _ = render.releaseStaleHeldWhileStopped()
+            #expect(weakSecond != nil)
+        }
+
+        // Replaced feeds must now be released even though render() never ran again.
+        #expect(weakFirst == nil)
+        #expect(weakFollowing == nil)
+        // Orders fields other than current/following remain untouched.
+        let preserved = render.orders.withLock { ($0.speed, $0.volume, $0.pauseAtEnd, $0.dropKept) }
+        #expect(preserved.0 == 1.25)
+        #expect(preserved.1 == 0.75)
+        #expect(preserved.2 == true)
+        #expect(preserved.3 == 2)
+
+        // Clearing current while stopped drops the remaining feed and resets idle/songMs/headMs.
+        render.orders.withLock { $0.current = nil }
+        _ = render.releaseStaleHeldWhileStopped()
+        #expect(weakSecond == nil)
+        #expect(render.phaseCode.load(ordering: .relaxed) == DeckState.idle.code)
+        #expect(render.songMsNext.isNaN)
+        #expect(render.headMs.isNaN)
+    }
+}

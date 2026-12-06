@@ -65,7 +65,7 @@ struct AlbumView: View {
         .inlineTitle(shown?.title ?? online?.name ?? album.name)
         .pageArtwork(.album(album), shown.flatMap { coverId(of: $0.artwork) } ?? album.coverArt)
         .backStopsPicking()
-        .selectableSongs(state.pickables(listed))
+        .selectableSongs(state.pickables(listed), tracks: listed)
         .libraryRefreshable {}
         .task(id: "\(album.id)|\(library.stamp(.library, .ratings, .finds))") { await read() }
         .task(id: "\(shown?.id ?? "")|\(state.canShare)") { await lookUpShareAlbum() }
@@ -719,7 +719,7 @@ struct PlaylistsView: View {
         }
         .task(id: library.stamp(.library, .likes, .plays)) { await liveLibrary.read() }
         .task(id: LiveCoversKey(version: liveLibrary.version, queries: liveLists.lists.map(\.query))) {
-            for list in liveLists.lists { await liveLibrary.pick(list.query) }
+            for list in liveLists.lists { await liveLibrary.pickCovers(list.query) }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.m3uPlaylist, .plainText, .data]) { result in
             if case .success(let url) = result { Task { await importFile(url) } }
@@ -757,8 +757,7 @@ struct PlaylistsView: View {
     /// albums it holds now, or in the mosaic style its rules mark.
     @ViewBuilder
     private func liveCover(_ list: LiveList) -> some View {
-        let songs = liveLibrary.songs(list.query) ?? []
-        let covers = mosaicCovers(songs.map { (album: $0.albumId, art: $0.artwork) })
+        let covers = liveLibrary.coverKeys(for: list.query) ?? []
         if AppSettings.shared.playlistCovers == .designed {
             DesignedCover(id: list.id, name: list.name, covers: covers, size: 56, line: liveListCoverLine)
         } else {
@@ -978,7 +977,7 @@ struct PlaylistPage: View {
         .inlineTitle(summary?.name ?? "")
         .backAction(reordering ? { editMode = .inactive } : nil)
         .backStopsPicking()
-        .selectableSongs(state.pickables(rows), onRemove: summary.map(takesOut) == true ? { picked in
+        .selectableSongs(state.pickables(rows), tracks: rows.map(\.track), onRemove: summary.map(takesOut) == true ? { picked in
             guard let summary else { return }
             actions.remove(picked.compactMap { Int64($0.key) }, from: summary)
         } : nil)

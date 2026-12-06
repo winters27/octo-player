@@ -379,7 +379,7 @@ struct FavoritesView: View {
         .barClearance()
         .inlineTitle("Favorites")
         .backStopsPicking()
-        .selectableSongs(state.pickables(songs ?? []))
+        .selectableSongs(state.pickables(songs ?? []), tracks: songs ?? [])
         .libraryRefreshable {}
         .task(id: "\(library.stamp(.library, .likes, .favorites))|\(state.order(.liked).by.id)|\(state.order(.liked).descending)|\(state.order(.favorites).by.id)|\(state.order(.favorites).descending)") {
             await read()

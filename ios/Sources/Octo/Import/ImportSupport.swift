@@ -89,72 +89,159 @@ enum ImportBrowser {
 final class LoopbackListener: LoopbackCatcher, @unchecked Sendable {
     let redirectUri: String
     private let listener: NWListener
+    private let queue: DispatchQueue
     private let path: String
     private let lock = NSLock()
     private var answer: LoopbackAnswer?
     /// Timed out or closed: later waits end at once.
     private var ended = false
+    private var closed = false
     private var waiters: [CheckedContinuation<LoopbackAnswer?, Never>] = []
-    private let queue = DispatchQueue(label: "app.winters.octo.loopback")
 
-    private init(listener: NWListener, host: String, port: UInt16, path: String) {
+    private final class OpenState: @unchecked Sendable {
+        let lock = NSLock()
+        var cancelled = false
+        var continuation: CheckedContinuation<UInt16?, Never>?
+    }
+
+    private enum WaitAction {
+        case answer(LoopbackAnswer?)
+        case cancelled
+        case waiting
+    }
+
+    private init(listener: NWListener, queue: DispatchQueue, host: String, port: UInt16, path: String) {
         self.listener = listener
+        self.queue = queue
         self.path = path
         let shown = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
         redirectUri = "http://\(shown):\(port)\(path)"
     }
 
+    private var isClosed: Bool { lock.withLock { closed } }
+
     /// A listener on `host` (a loopback address) at a free port, or nil when none starts.
     static func open(host: String, path: String) async -> LoopbackListener? {
+        if Task.isCancelled { return nil }
         let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(bare), port: .any)
         parameters.acceptLocalOnly = true
         guard let listener = try? NWListener(using: parameters) else { return nil }
-        let queue = DispatchQueue(label: "app.winters.octo.loopback.start")
-        let port: UInt16? = await withCheckedContinuation { continuation in
-            let once = Once()
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready: once.run { continuation.resume(returning: listener.port?.rawValue) }
-                case .failed, .cancelled: once.run { continuation.resume(returning: nil) }
-                default: break
+        let queue = DispatchQueue(label: "app.winters.octo.loopback")
+        let state = OpenState()
+        let port: UInt16? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let alreadyCancelled: Bool = state.lock.withLock {
+                    if state.cancelled { return true }
+                    state.continuation = continuation
+                    return false
                 }
+                if alreadyCancelled {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                listener.stateUpdateHandler = { [weak listener] newState in
+                    let result: (done: Bool, port: UInt16?) = switch newState {
+                    case .ready: (true, listener?.port?.rawValue)
+                    case .failed, .cancelled: (true, nil)
+                    default: (false, nil)
+                    }
+                    guard result.done else { return }
+                    listener?.stateUpdateHandler = nil
+                    let cont: CheckedContinuation<UInt16?, Never>? = state.lock.withLock {
+                        let taken = state.continuation
+                        state.continuation = nil
+                        return taken
+                    }
+                    cont?.resume(returning: result.port)
+                }
+                listener.newConnectionHandler = { $0.cancel() }
+                listener.start(queue: queue)
             }
-            listener.newConnectionHandler = { $0.cancel() }
-            listener.start(queue: queue)
+        } onCancel: {
+            let cont: CheckedContinuation<UInt16?, Never>? = state.lock.withLock {
+                state.cancelled = true
+                let taken = state.continuation
+                state.continuation = nil
+                return taken
+            }
+            cont?.resume(returning: nil)
+            queue.async {
+                listener.stateUpdateHandler = nil
+                listener.newConnectionHandler = nil
+                listener.cancel()
+            }
         }
-        guard let port else {
-            listener.cancel()
+        guard let port, !Task.isCancelled else {
+            queue.async {
+                listener.stateUpdateHandler = nil
+                listener.newConnectionHandler = nil
+                listener.cancel()
+            }
             return nil
         }
-        let catcher = LoopbackListener(listener: listener, host: host, port: port, path: path)
-        listener.newConnectionHandler = { [weak catcher] connection in catcher?.serve(connection) }
+        let catcher = LoopbackListener(listener: listener, queue: queue, host: host, port: port, path: path)
+        queue.async { [weak catcher] in
+            guard let catcher, !catcher.isClosed else { return }
+            listener.newConnectionHandler = { [weak catcher] connection in catcher?.serve(connection) }
+        }
         return catcher
     }
 
     func await(timeoutMs: Int) async -> LoopbackAnswer? {
+        if Task.isCancelled {
+            close()
+            return nil
+        }
         let timeout = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(timeoutMs) * 1_000_000)
             self?.finish(nil)
         }
         defer { timeout.cancel() }
-        return await withCheckedContinuation { continuation in
-            lock.withLock {
-                if let answer {
-                    continuation.resume(returning: answer)
-                } else if ended {
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let action: WaitAction = lock.withLock {
+                    if let answer {
+                        return .answer(answer)
+                    } else if ended {
+                        return .answer(nil)
+                    } else if Task.isCancelled {
+                        return .cancelled
+                    } else {
+                        waiters.append(continuation)
+                        return .waiting
+                    }
+                }
+                switch action {
+                case .answer(let found):
+                    continuation.resume(returning: found)
+                case .cancelled:
                     continuation.resume(returning: nil)
-                } else {
-                    waiters.append(continuation)
+                    self.close()
+                case .waiting:
+                    break
                 }
             }
+        } onCancel: {
+            self.close()
         }
     }
 
     func close() {
-        listener.cancel()
         finish(nil)
+        let shouldCancel: Bool = lock.withLock {
+            guard !closed else { return false }
+            closed = true
+            return true
+        }
+        guard shouldCancel else { return }
+        let listener = listener
+        queue.async {
+            listener.stateUpdateHandler = nil
+            listener.newConnectionHandler = nil
+            listener.cancel()
+        }
     }
 
     private func finish(_ found: LoopbackAnswer?) {
@@ -183,19 +270,5 @@ final class LoopbackListener: LoopbackCatcher, @unchecked Sendable {
                 Task { @MainActor in ImportBrowser.close() }
             }
         }
-    }
-}
-
-/// Runs a block once, whichever thread asks first.
-private final class Once: @unchecked Sendable {
-    private let lock = NSLock()
-    private var done = false
-
-    func run(_ block: () -> Void) {
-        let first = lock.withLock {
-            defer { done = true }
-            return !done
-        }
-        if first { block() }
     }
 }

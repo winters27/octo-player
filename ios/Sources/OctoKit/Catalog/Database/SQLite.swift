@@ -163,6 +163,26 @@ public final class SQLiteDatabase {
         }
     }
 
+    /// Runs one statement once for each element without materializing every bound row in memory.
+    public func runEach<S: Sequence>(_ sql: String, _ items: S, bind: (S.Element) -> [any SQLBindable]) throws {
+        var statement: Statement?
+        defer {
+            if let statement { release(statement) }
+        }
+        for item in items {
+            let stmt: Statement
+            if let existing = statement {
+                stmt = existing
+            } else {
+                stmt = try take(sql)
+                statement = stmt
+            }
+            defer { stmt.reset() }
+            try stmt.bind(bind(item))
+            try stmt.stepToEnd(self)
+        }
+    }
+
     /// Reads every row a query answers.
     public func query<T>(_ sql: String, _ args: [any SQLBindable] = [], _ read: (SQLRow) throws -> T) throws -> [T] {
         let statement = try take(sql)

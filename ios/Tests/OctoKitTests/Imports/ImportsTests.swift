@@ -147,6 +147,74 @@ final class Opened: @unchecked Sendable {
     var all: [String] { lock.withLock { urls } }
 }
 
+/// A catcher that blocks until closed or cancelled, recording `close()` calls.
+final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
+    let redirectUri = "http://127.0.0.1:5124/callback"
+    private let lock = NSLock()
+    private var waiter: CheckedContinuation<LoopbackAnswer?, Never>?
+    private var startedWaiter: CheckedContinuation<Void, Never>?
+    private var started = false
+    private var _closedCount = 0
+    private var answer: LoopbackAnswer?
+    private var finished = false
+
+    var closedCount: Int { lock.withLock { _closedCount } }
+
+    func waitUntilAwaiting() async {
+        await withCheckedContinuation { cont in
+            let ready: Bool = lock.withLock {
+                if started { return true }
+                startedWaiter = cont
+                return false
+            }
+            if ready { cont.resume() }
+        }
+    }
+
+    func resolve(_ value: LoopbackAnswer?) {
+        let cont: CheckedContinuation<LoopbackAnswer?, Never>? = lock.withLock {
+            answer = value
+            finished = true
+            let taken = waiter
+            waiter = nil
+            return taken
+        }
+        cont?.resume(returning: value)
+    }
+
+    func await(timeoutMs: Int) async -> LoopbackAnswer? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                let (immediate, notifyStart): ((Bool, LoopbackAnswer?), CheckedContinuation<Void, Never>?) = lock.withLock {
+                    started = true
+                    let startCont = startedWaiter
+                    startedWaiter = nil
+                    if finished || Task.isCancelled {
+                        return ((true, answer), startCont)
+                    }
+                    waiter = cont
+                    return ((false, nil), startCont)
+                }
+                notifyStart?.resume()
+                if immediate.0 { cont.resume(returning: immediate.1) }
+            }
+        } onCancel: {
+            self.close()
+        }
+    }
+
+    func close() {
+        let cont: CheckedContinuation<LoopbackAnswer?, Never>? = lock.withLock {
+            _closedCount += 1
+            finished = true
+            let taken = waiter
+            waiter = nil
+            return taken
+        }
+        cont?.resume(returning: nil)
+    }
+}
+
 /// What both apps say about an import, and the Spotify sign-in they share.
 @Suite struct SpotifyImportTests {
     let server = FakeServer()
@@ -227,6 +295,28 @@ final class Opened: @unchecked Sendable {
         #expect(SpotifyStatus(configured: true, connected: true, account: "Brandon").title == "Connected as Brandon")
         #expect(SpotifyStatus(configured: true, connected: true, endsUtc: "2027-04-01T00:00:00Z").line(zone: TimeZone(identifier: "UTC")!).contains("2027"))
         #expect(SpotifyStatus(configured: true, problem: "Expired").title == "Sign in again")
+    }
+
+    @Test func cancellingSignInToSpotifyThrowsCancellationErrorAndClosesCatcher() async {
+        server.ok(#""imports":{"spotify":{"configured":true,"connected":false,"redirectUri":"http://127.0.0.1/callback","octoFinishes":false}}"#)
+        server.ok(#""importAction":{"ok":true,"url":"https://accounts.spotify.com/authorize?state=1"}"#)
+        let catcher = BlockingCatcher()
+        let opened = Opened()
+        let task = Task<ImportAnswer, Error> {
+            try await signInToSpotify(client, open: { opened.add($0) }, catcher: { _, _ in catcher }, timeoutMs: 60_000)
+        }
+        await catcher.waitUntilAwaiting()
+        task.cancel()
+        do {
+            _ = try await task.value
+            Issue.record("expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            Issue.record("unexpected error: \(error)")
+        }
+        #expect(catcher.closedCount >= 1)
+        #expect(opened.all == ["https://accounts.spotify.com/authorize?state=1"])
     }
 
     @Test func theAppCatchesSpotifysAnswerOnTheDeviceAndTheServerFinishes() async throws {
@@ -463,6 +553,52 @@ final class Opened: @unchecked Sendable {
         #expect(model.step == .sent(message: "Read 1 list, 12 songs.", approval: "Your lists are in. Sam approves downloads before Octo fetches the missing songs."))
         #expect(fake.called("getFamily").isEmpty)
         model.stop()
+    }
+
+    @Test func cancelSignInDoesNotFlashTimeoutOrClobberANewConnect() async {
+        let fake = FamilyFake()
+        fake.answer("getOpenSubsonicExtensions") { _ in #""openSubsonicExtensions":[{"name":"octoImports","versions":[1,2]}]"# }
+        fake.answer("getImports") { _ in
+            #""imports":{"spotify":{"configured":true,"connected":false,"redirectUri":"http://127.0.0.1/callback","octoFinishes":false},"lists":[],"trickle":{"state":"idle"}}"#
+        }
+        fake.answer("importAction") { _ in
+            #""importAction":{"ok":true,"url":"https://accounts.spotify.com/authorize?state=1","message":"Connected"}"#
+        }
+        let first = BlockingCatcher()
+        let second = BlockingCatcher()
+        let lock = NSLock()
+        nonisolated(unsafe) var nextIndex = 0
+        let client = fake.client()
+        let model = ImportModel(
+            client: { client },
+            openUrl: { _ in },
+            catcher: { _, _ in
+                let i = lock.withLock { defer { nextIndex += 1 }; return nextIndex }
+                return i == 0 ? first : second
+            },
+            busyPollMs: 60_000,
+            idlePollMs: 60_000
+        )
+
+        model.connect()
+        #expect(model.signingIn)
+        await first.waitUntilAwaiting()
+
+        model.cancelSignIn()
+        #expect(!model.signingIn)
+        #expect(model.said == nil)
+
+        // Immediately start a second connect; the cancelled first task must not clobber it.
+        model.connect()
+        #expect(model.signingIn)
+        await second.waitUntilAwaiting()
+        await settle(50)
+        #expect(model.signingIn)
+        #expect(model.said == "Allow Octo in your browser, then come back here.")
+
+        second.resolve(LoopbackAnswer(code: "ok", state: "1", error: nil))
+        #expect(await until("signed in done") { !model.signingIn })
+        #expect(model.said == "Connected")
     }
 }
 

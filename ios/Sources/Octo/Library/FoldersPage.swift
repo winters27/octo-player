@@ -69,7 +69,7 @@ struct FoldersPage: View {
         .inlineTitle(shownNames.last ?? "Folders")
         .backAction(trail.isEmpty ? nil : { goUp() })
         .backStopsPicking()
-        .selectableSongs(state.pickables(shownSongs))
+        .selectableSongs(state.pickables(shownSongs), tracks: shownSongs)
         .libraryRefreshable { await rereadServer() }
         .task(id: library.stamp(.library)) {
             await readPhone()

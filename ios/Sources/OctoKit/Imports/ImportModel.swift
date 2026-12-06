@@ -263,7 +263,9 @@ public func signInToSpotify(_ client: SubsonicClient, open: @Sendable (String) a
     let start = try await client.importAction(ImportActions.connect, [("redirect", catcher.redirectUri)])
     guard start.ok, let url = start.url else { return start }
     await open(url)
-    guard let back = await catcher.await(timeoutMs: timeoutMs) else {
+    let back = await catcher.await(timeoutMs: timeoutMs)
+    try Task.checkCancellation()
+    guard let back else {
         return ImportAnswer(ok: false, message: "Spotify did not answer. Connect again when you are ready.")
     }
     if back.error == "access_denied" { return ImportAnswer(ok: false, message: "Spotify says access was not allowed.") }
@@ -338,6 +340,7 @@ public final class ImportModel {
     @ObservationIgnored private var filesKnown: Bool?
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var signIn: Task<Void, Never>?
+    @ObservationIgnored private var signInToken = 0
 
     public init(client: @escaping @MainActor () -> SubsonicClient?, openUrl: @escaping @MainActor (String) -> Void = { _ in },
                 catcher: @escaping @Sendable (String, String) async -> (any LoopbackCatcher)? = { _, _ in nil },
@@ -370,7 +373,9 @@ public final class ImportModel {
     /// Another server: nothing of this one's stays.
     public func forget() {
         stop()
+        signInToken += 1
         signIn?.cancel()
+        signIn = nil
         signingIn = false
         overview = nil
         services = nil
@@ -503,24 +508,33 @@ public final class ImportModel {
     /// Opens Spotify in the browser and waits for its answer on this device.
     public func connect() {
         guard let client = client(), !signingIn else { return }
+        signInToken += 1
+        let token = signInToken
+        signingIn = true
+        said = "Allow Octo in your browser, then come back here."
         let open = openUrl
         let catcher = catcher
-        signIn = Task {
-            signingIn = true
-            said = "Allow Octo in your browser, then come back here."
+        signIn = Task { [weak self] in
+            let message: String?
             do {
-                said = try await signInToSpotify(client, open: { url in await MainActor.run { open(url) } }, catcher: catcher).message
+                message = try await signInToSpotify(client, open: { url in await MainActor.run { open(url) } }, catcher: catcher).message
             } catch is CancellationError {
+                message = nil
             } catch {
-                said = SubsonicError(error).message
+                message = SubsonicError(error).message
             }
-            signingIn = false
-            await refresh()
+            guard let self, self.signInToken == token else { return }
+            if let message { self.said = message }
+            self.signingIn = false
+            self.signIn = nil
+            await self.refresh()
         }
     }
 
     public func cancelSignIn() {
+        signInToken += 1
         signIn?.cancel()
+        signIn = nil
         signingIn = false
         said = nil
     }

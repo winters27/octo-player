@@ -96,21 +96,35 @@ final class SystemEntries {
     /// Plays a file opened from another app: the library song it is, when it is one, else the
     /// file itself, its tags giving its title and artist. One that cannot be read says so.
     func playOpened(_ url: URL) async {
-        OpenedFileAccess.keep(url)
+        let started = url.isFileURL && url.startAccessingSecurityScopedResource()
+        var adopted = false
+        defer {
+            if started && !adopted { url.stopAccessingSecurityScopedResource() }
+        }
         let named = player.data?.device.named ?? [:]
         let about = await Task.detached(priority: .userInitiated) { await OpenedFileAbout.read(url) }.value
+        guard !Task.isCancelled else { return }
         if let trackId = await libraryTrack(url, about: about, named: named) {
             player.play(ids: [trackId])
             router.drive = .openPlayer
             return
         }
         let readable = await Task.detached(priority: .userInitiated) { OpenedFileAccess.canRead(url) }.value
+        guard !Task.isCancelled else { return }
         let id = openedFileId(uri: url.absoluteString, title: about.title ?? titleFromName(about.name) ?? "", artist: about.artist ?? "")
         guard readable, let song = openedFileSong(id) else {
             router.show("Octo cannot open that file")
             return
         }
-        player.play([song], from: 0)
+        let uri = url.absoluteString
+        OpenedFileAccess.adopt(url, started: started)
+        adopted = true
+        OpenedFileAccess.beginPending(uri)
+        defer {
+            OpenedFileAccess.endPending(uri)
+            player.syncOpenedFileAccess()
+        }
+        await player.playNow([song], from: 0)
         router.drive = .openPlayer
     }
 
@@ -222,14 +236,28 @@ struct OpenedFileAbout: Sendable {
 
 /// Reading files opened from another app.
 enum OpenedFileAccess {
-    /// The files whose access is held, each asked for once.
-    @MainActor private static var held: Set<URL> = []
+    @MainActor private static var tracker = ScopedAccessTracker<URL>()
 
-    /// Holds the right to read a file another app handed over in place, for as long as the app
-    /// runs. A copy handed over needs none.
-    @MainActor static func keep(_ url: URL) {
-        guard url.isFileURL, !held.contains(url), url.startAccessingSecurityScopedResource() else { return }
-        held.insert(url)
+    /// Adopts a security-scoped URL opened in place, balancing duplicate starts and capping held
+    /// entries. Does nothing when `started` is false (such as an inbox copy).
+    @MainActor static func adopt(_ url: URL, started: Bool) {
+        for stopped in tracker.adopt(url.absoluteString, resource: url, started: started) {
+            stopped.stopAccessingSecurityScopedResource()
+        }
+    }
+
+    @MainActor static func beginPending(_ uri: String) {
+        tracker.beginPending(uri)
+    }
+
+    @MainActor static func endPending(_ uri: String) {
+        tracker.endPending(uri)
+    }
+
+    @MainActor static func sync(keepingActiveUris activeUris: Set<String>) {
+        for stopped in tracker.sync(keepingActiveUris: activeUris) {
+            stopped.stopAccessingSecurityScopedResource()
+        }
     }
 
     /// Whether the file can be read right now, found out by opening it. Only files on the phone

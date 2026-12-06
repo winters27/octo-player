@@ -257,12 +257,24 @@ final class Player {
         guard !songs.isEmpty else { return }
         radioSeed = seed
         Task {
-            let found = await playable.items(songs, source: source)
-            let items = found.compactMap { $0 }
-            guard !items.isEmpty else { return }
-            // The chosen song by its place; the first when it is gone.
-            load(items, startIndex: shuffled ? -1 : chosenStart(found, start), shuffled: shuffled)
+            await playNow(songs, from: start, radio: seed, source: source, shuffled: shuffled)
         }
+    }
+
+    /// Resolves and loads `songs` onto the engine before returning.
+    func playNow(_ songs: [Song], from start: Int = 0, radio seed: Song? = nil, source: QueueSource = .played(nil), shuffled: Bool = false) async {
+        guard !songs.isEmpty else { return }
+        radioSeed = seed
+        let found = await playable.items(songs, source: source)
+        let items = found.compactMap { $0 }
+        guard !items.isEmpty else { return }
+        // The chosen song by its place; the first when it is gone.
+        load(items, startIndex: shuffled ? -1 : chosenStart(found, start), shuffled: shuffled)
+    }
+
+    /// Releases security-scoped access for any opened file no longer in the queue or on a deck.
+    func syncOpenedFileAccess() {
+        OpenedFileAccess.sync(keepingActiveUris: engine.activeUris)
     }
 
     /// Plays songs by their library ids, starting at one of them, or shuffled.
@@ -447,6 +459,7 @@ final class Player {
         tracker.flush()
         sleepTimer.cancel()
         engine.clear()
+        syncOpenedFileAccess()
         radioSeed = nil
         publishQueue()
         publishPosition()
@@ -898,6 +911,7 @@ final class Player {
         autoplay?.check()
         nowPlaying.publish()
         updatePrefetch()
+        syncOpenedFileAccess()
     }
 
     /// A song that fails while music should play is skipped with one line; once as many songs

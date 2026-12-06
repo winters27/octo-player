@@ -154,6 +154,7 @@ final class DeckOutput {
         stopTask = nil
         wanted = false
         engine.pause()
+        for deck in decks { _ = deck.render.releaseStaleHeldWhileStopped() }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

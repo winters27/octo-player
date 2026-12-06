@@ -518,6 +518,19 @@ struct CollectorHarness {
         #expect(!h.store.list().contains { $0.report.kind == "launch" })
         #expect(h.store.list().contains { $0.report.kind == "crash" })
     }
+
+    @Test func symbolTableMemoIsClearedBeforeIdleResumes() async {
+        let h = CollectorHarness()
+        let table = CrashFixtures.table([("sym_p", 0x1_0000_1100, "Octo.Player.play() -> ()")])
+        h.cache.store(table, uuid: CrashFixtures.ownUuid)
+        h.crash(pid: 77, frames: [("Octo", 0x1104)], uuid: CrashFixtures.ownUuid)
+        let collector = h.collector(pid: 100)
+        collector.unlock(.unlocked)
+        collector.requestRun()
+        await collector.idle()
+        #expect(h.store.count() == 1)
+        #expect(collector.memoCount == 0)
+    }
 }
 
 struct NoEvidence: DeathEvidence {

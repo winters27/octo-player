@@ -248,7 +248,7 @@ public final class CrashCollector: @unchecked Sendable {
     private var startedProcess = false
     private var retryArmed = false
     private var cachePhaseDone = false
-    private var memo: [String: SymbolTable] = [:]
+    private var memo = CappedMap<String, SymbolTable>(capacity: 4)
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var skip: Set<String> = []
 
@@ -285,10 +285,13 @@ public final class CrashCollector: @unchecked Sendable {
         }
     }
 
+    internal var memoCount: Int { queue.sync { memo.count } }
+
     private var settled: Bool { !running && !(pending && open) }
 
     private func notifySettled() {
         guard settled else { return }
+        memo.removeAll()
         let all = waiters
         waiters = []
         for waiter in all { waiter.resume() }

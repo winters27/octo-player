@@ -104,9 +104,14 @@ extension SubsonicClient {
             return songs
         }
         let albums = try await albumsRead
-        let read = listed.isEmpty ? try await songsByAlbum(albums) { onProgress(counts.read($0)) } : listed
+        var songs: [ServerSong]
+        if listed.isEmpty {
+            songs = try await songsByAlbum(albums) { onProgress(counts.read($0)) }
+        } else {
+            songs = consume listed
+        }
         var seenSongs = Set<String>()
-        let songs = read.filter { !$0.isExternal && seenSongs.insert($0.id).inserted }
+        songs.removeAll { $0.isExternal || !seenSongs.insert($0.id).inserted }
         onProgress(counts.whole(songs.count))
         var seenArtists = Set<String>()
         let artists = try await artistsRead.filter { seenArtists.insert($0.id).inserted }

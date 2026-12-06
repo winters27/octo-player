@@ -60,6 +60,9 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
         crossfader = Crossfader(player: self, spare: second, mix: output.mix, sound: sound, scout: scout, profiles: profiles,
                                 lengths: lengths)
         output.onInterruption = { [weak self] began, shouldResume in self?.interruption(began: began, shouldResume: shouldResume) }
+        for each in decks {
+            each.onRetire = { [weak self] in self?.ensureTicking() }
+        }
     }
 
     func streamContext() -> StreamContext { streamContextNow() }
@@ -129,6 +132,16 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     func deferUpkeep(_ write: @escaping () -> Void) { crossfader.deferUpkeep(write) }
 
     func hasEntry(_ key: String) -> Bool { queue.position(ofEntry: key) != nil }
+
+    /// Every URI currently in the queue or loaded on either deck.
+    var activeUris: Set<String> {
+        var uris = Set(queue.items.map(\.uri))
+        for each in decks {
+            if let uri = each.current?.item.uri { uris.insert(uri) }
+            if let uri = each.following?.item.uri { uris.insert(uri) }
+        }
+        return uris
+    }
 
     // MARK: Where it is
 
@@ -625,6 +638,9 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     }
 
     private func tick() {
+        if !output.isRunning {
+            for d in decks { _ = d.render.releaseStaleHeldWhileStopped() }
+        }
         for event in deck.poll() { handle(event) }
         crossfader.tick()
         let playing = deck.isPlaying
@@ -650,7 +666,7 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
         loadFollowingWhenNear()
         // The ticker runs on while a blend's generation is live, paused too, so its events are
         // always heard.
-        if (!playWhenReady || ended) && !playing && !crossfader.live {
+        if (!playWhenReady || ended) && !playing && !crossfader.live && !decks.contains(where: \.hasRetired) {
             ticker?.invalidate()
             ticker = nil
             crossfader.tickerStopped()
