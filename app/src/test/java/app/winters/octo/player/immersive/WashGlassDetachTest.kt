@@ -10,6 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.lang.reflect.Proxy
 
 class WashGlassDetachTest {
@@ -108,5 +109,27 @@ class WashGlassDetachTest {
         attached = false
         glass.detach(r1)
         assertFalse(glass.hasWashArea)
+    }
+
+    @Test
+    fun washRendererAndImmersiveWashUnbindNativeShadersAndClearBeforeClose() {
+        val dir = File("src/main/java/app/winters/octo/player/immersive")
+        val rendererSource = File(dir, "WashRenderer.kt").readText().replace("\r\n", "\n")
+        val washSource = File(dir, "ImmersiveWash.kt").readText().replace("\r\n", "\n")
+
+        assertTrue(rendererSource.contains("private val ClearShader by lazy"))
+        assertTrue(rendererSource.contains("final.setInputShader(\"wash\", ClearShader)"))
+        assertTrue(rendererSource.contains("composite.setInputShader(\"oldCover\", ClearShader)"))
+        assertTrue(rendererSource.contains("composite.setInputShader(\"newCover\", ClearShader)"))
+        assertTrue(rendererSource.contains("screen.setRenderEffect(null)"))
+        assertTrue(rendererSource.contains("fun release() {\n        clearPictures()"))
+
+        assertTrue(washSource.contains("remember(pictures) { PictureHandoff() }"))
+        val clearIdx = washSource.indexOf("renderer.clearPictures()")
+        val closeIdx = washSource.indexOf("pictures?.close()")
+        assertTrue("clearPictures must run before pictures?.close()", clearIdx in 0 until closeIdx)
+        val detachIdx = washSource.indexOf("glass?.detach(renderer)")
+        val releaseIdx = washSource.indexOf("renderer.release()")
+        assertTrue("glass?.detach(renderer) must run before renderer.release()", detachIdx in 0 until releaseIdx)
     }
 }

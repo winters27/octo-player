@@ -108,8 +108,17 @@ final class LiveLibrary {
 
     init(library: Library) { self.library = library }
 
-    /// Reads the library, likes and plays again.
+    /// Reads the library, likes and plays again, sharing any in-flight read with `ensureLoaded`.
     func read() async {
+        let task = Task { @MainActor in
+            await self.performRead()
+        }
+        loading = task
+        await task.value
+        if loading == task { loading = nil }
+    }
+
+    private func performRead() async {
         let gen = clearGeneration
         let tracks = await library.tracks()
         let liked = await library.likedIds()
@@ -128,12 +137,7 @@ final class LiveLibrary {
             await loading.value
             return
         }
-        let task = Task { @MainActor in
-            await self.read()
-        }
-        loading = task
-        await task.value
-        if loading == task { loading = nil }
+        await read()
     }
 
     /// The songs each query picked, for the library as last read.

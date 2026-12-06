@@ -85,6 +85,7 @@ import Testing
         let store = try Self.code("Octo/Discovery/LiveListStore.swift")
         #expect(store.contains("CappedMap<LibraryQuery, [LibraryTrack]>(capacity: 8)"))
         #expect(store.contains("CappedMap<LibraryQuery, [String]>(capacity: 64)"))
+        #expect(store.contains("private func performRead() async"))
         #expect(store.contains("func ensureLoaded() async"))
         #expect(store.contains("func pickCovers(_ query: LibraryQuery) async"))
         #expect(store.contains("func preview(_ query: LibraryQuery) async -> [LibraryTrack]"))
@@ -92,7 +93,7 @@ import Testing
 
         let albumView = try Self.code("Octo/Screens/AlbumView.swift")
         #expect(albumView.contains("await liveLibrary.pickCovers(list.query)"))
-        #expect(albumView.contains("liveLibrary.coverKeys(for: list.query) ?? []"))
+        #expect(albumView.contains("liveLibrary.coverKeys(for: list.query) ?? shownCovers[list.id] ?? []"))
 
         let liveViews = try Self.code("Octo/Discovery/LiveListViews.swift")
         #expect(liveViews.contains("@State private var shown: [LibraryTrack]?"))

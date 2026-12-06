@@ -141,23 +141,26 @@ final class LoopbackListener: LoopbackCatcher, @unchecked Sendable {
                     continuation.resume(returning: nil)
                     return
                 }
-                listener.stateUpdateHandler = { [weak listener] newState in
-                    let result: (done: Bool, port: UInt16?) = switch newState {
-                    case .ready: (true, listener?.port?.rawValue)
-                    case .failed, .cancelled: (true, nil)
-                    default: (false, nil)
+                queue.async {
+                    guard state.lock.withLock({ !state.cancelled }) else { return }
+                    listener.stateUpdateHandler = { [weak listener] newState in
+                        let result: (done: Bool, port: UInt16?) = switch newState {
+                        case .ready: (true, listener?.port?.rawValue)
+                        case .failed, .cancelled: (true, nil)
+                        default: (false, nil)
+                        }
+                        guard result.done else { return }
+                        listener?.stateUpdateHandler = nil
+                        let cont: CheckedContinuation<UInt16?, Never>? = state.lock.withLock {
+                            let taken = state.continuation
+                            state.continuation = nil
+                            return taken
+                        }
+                        cont?.resume(returning: result.port)
                     }
-                    guard result.done else { return }
-                    listener?.stateUpdateHandler = nil
-                    let cont: CheckedContinuation<UInt16?, Never>? = state.lock.withLock {
-                        let taken = state.continuation
-                        state.continuation = nil
-                        return taken
-                    }
-                    cont?.resume(returning: result.port)
+                    listener.newConnectionHandler = { $0.cancel() }
+                    listener.start(queue: queue)
                 }
-                listener.newConnectionHandler = { $0.cancel() }
-                listener.start(queue: queue)
             }
         } onCancel: {
             let cont: CheckedContinuation<UInt16?, Never>? = state.lock.withLock {

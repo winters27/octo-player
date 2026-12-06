@@ -632,6 +632,8 @@ struct PlaylistsView: View {
     @State private var octoGroups: [(group: OctoListGroup, lists: [Playlist])] = []
     /// The server's id for each of the listener's playlists kept in step with one.
     @State private var serverIds: [String: String] = [:]
+    /// Last displayed mosaic covers while this page is visible, surviving memory relief.
+    @State private var shownCovers: [String: [String]] = [:]
     @State private var importing = false
     @State private var importNote: ImportNote?
     /// Whether the Library upkeep group is open, on this phone; closed until opened.
@@ -719,8 +721,14 @@ struct PlaylistsView: View {
         }
         .task(id: library.stamp(.library, .likes, .plays)) { await liveLibrary.read() }
         .task(id: LiveCoversKey(version: liveLibrary.version, queries: liveLists.lists.map(\.query))) {
-            for list in liveLists.lists { await liveLibrary.pickCovers(list.query) }
+            for list in liveLists.lists {
+                await liveLibrary.pickCovers(list.query)
+                if let covers = liveLibrary.coverKeys(for: list.query) {
+                    shownCovers[list.id] = covers
+                }
+            }
         }
+        .onDisappear { shownCovers = [:] }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.m3uPlaylist, .plainText, .data]) { result in
             if case .success(let url) = result { Task { await importFile(url) } }
         }
@@ -757,7 +765,7 @@ struct PlaylistsView: View {
     /// albums it holds now, or in the mosaic style its rules mark.
     @ViewBuilder
     private func liveCover(_ list: LiveList) -> some View {
-        let covers = liveLibrary.coverKeys(for: list.query) ?? []
+        let covers = liveLibrary.coverKeys(for: list.query) ?? shownCovers[list.id] ?? []
         if AppSettings.shared.playlistCovers == .designed {
             DesignedCover(id: list.id, name: list.name, covers: covers, size: 56, line: liveListCoverLine)
         } else {
