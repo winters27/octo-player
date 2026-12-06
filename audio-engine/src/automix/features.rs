@@ -83,7 +83,7 @@ pub fn round_half_up(x: f64) -> f64 {
 /// A tempo ratio folded by halving or doubling into 0.707 to 1.414, so a
 /// song at half or double the tempo counts as the same tempo.
 pub fn fold_tempo_ratio(ratio: f64) -> f64 {
-    if ratio <= 0.0 {
+    if !ratio.is_finite() || ratio <= 0.0 {
         return ratio;
     }
     let mut r = ratio;
@@ -121,7 +121,7 @@ impl Tempo {
     /// `DISPLAY_SLOWEST_BPM` up to twice that.
     pub fn display_bpm(&self) -> f64 {
         let mut bpm = self.bpm;
-        if bpm <= 0.0 {
+        if !bpm.is_finite() || bpm <= 0.0 {
             return bpm;
         }
         while bpm >= 2.0 * DISPLAY_SLOWEST_BPM {
@@ -160,7 +160,7 @@ impl Tempo {
     /// The same grid at double or half the tempo, as often as it takes to
     /// come within a factor of sqrt 2 of `bpm`.
     pub fn in_octave_of(&self, bpm: f64) -> Tempo {
-        if bpm <= 0.0 {
+        if !bpm.is_finite() || bpm <= 0.0 || !self.bpm.is_finite() || self.bpm <= 0.0 {
             return *self;
         }
         let mut factor = 1.0;
@@ -178,6 +178,9 @@ impl Tempo {
 }
 
 fn grid_between(anchor: f64, step: f64, from_ms: f64, to_ms: f64) -> Vec<f64> {
+    if !step.is_finite() || step <= 0.0 || !from_ms.is_finite() || !to_ms.is_finite() {
+        return Vec::new();
+    }
     let mut points = Vec::new();
     let mut n = ((from_ms - anchor) / step - 1e-9).ceil();
     loop {

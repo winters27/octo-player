@@ -41,7 +41,9 @@ symphonia-core = { version = "0.6.1", optional = true }
 cpal = { version = "0.18.2", features = ["realtime"] }
 rubato = "5.0.0"
 rtrb = "0.4.0"
-ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
+# Exact-pinned because source/{http,icy,trust}.rs implement ureq::unversioned::transport
+# (TransportAdapter, NextTimeout), which ureq exempts from SemVer and changes in 3.6.0.
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
 # The same TLS ureq uses, named directly to check a server's certificate
 # the system's way first and then against the ones the listener trusted.
 rustls = { version = "0.23.45", default-features = false, features = ["std", "ring"] }

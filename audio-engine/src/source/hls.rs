@@ -1041,6 +1041,32 @@ a.aac
         let text = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.key\"\n#EXTINF:4,\na.aac\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\nb.aac\n";
         let Playlist::Media(media) = parse(text, "http://h/x.m3u8") else { panic!() };
         assert!(media.encrypted);
+        let clear = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\na.aac\n";
+        let Playlist::Media(clear_media) = parse(clear, "http://h/x.m3u8") else { panic!() };
+        assert!(!clear_media.encrypted);
         assert_eq!(resolve("foo?next=http://bar", "/seg.aac"), "foo/seg.aac");
+        // Byte-range offset resets to 0 when the segment URI changes.
+        let ranges = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-BYTERANGE:100@10\n#EXTINF:4,\na.aac\n#EXT-X-BYTERANGE:50\n#EXTINF:4,\nb.aac\n";
+        let Playlist::Media(rm) = parse(ranges, "http://h/x.m3u8") else { panic!() };
+        assert_eq!(rm.segments[0].range, Some((10, 100)));
+        assert_eq!(rm.segments[1].range, Some((0, 50)));
+        // Default rendition wins over earlier non-default in the same audio group.
+        let master = "#EXTM3U\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"fr\",DEFAULT=NO,URI=\"fr.m3u8\"\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",DEFAULT=YES,URI=\"en.m3u8\"\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\",AUDIO=\"a\"\nv.m3u8\n";
+        let Playlist::Master(vs) = parse(master, "http://h/m.m3u8") else { panic!() };
+        assert_eq!(choose(&vs), Some("http://h/en.m3u8"));
+        // ID3v2.4 tag with 128-byte synchsafe size and 10-byte footer strips cleanly.
+        let mut id3 = vec![b'I', b'D', b'3', 4, 0, 0x10, 0, 0, 1, 0];
+        id3.extend(std::iter::repeat_n(0u8, 128 + 10));
+        id3.extend_from_slice(b"\xff\xf1");
+        strip_id3(&mut id3);
+        assert_eq!(id3, b"\xff\xf1");
+        // Single 188-byte TS packet is recognized; wrong second sync byte is rejected.
+        assert!(is_transport_stream(&[0x47; 188]));
+        let mut bad_ts = vec![0x47; 200];
+        bad_ts[188] = 0x00;
+        assert!(!is_transport_stream(&bad_ts));
     }
 }

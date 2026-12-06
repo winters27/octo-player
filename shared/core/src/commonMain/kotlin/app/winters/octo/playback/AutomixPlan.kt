@@ -646,7 +646,7 @@ private class PlanPass(
     // the longest whose beats stay within the bound.
     private fun cut(end: Double, earliest: Double): Shape? {
         val grid = lockA ?: return null
-        val from = max(earliest, end - SHORTEST_BLEND_MS)
+        val from = max(earliest, end - min(SHORTEST_BLEND_MS.toDouble(), limit))
         val to = end - SHORTEST_FADE_MS
         for (beat in grid.beatsBetween(from + lead, to + lead)) {
             val shape = blend(beat - lead, beat, end - (beat - lead), onBar = onBarLine(beat))

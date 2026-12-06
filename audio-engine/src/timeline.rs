@@ -185,4 +185,25 @@ mod tests {
         assert_eq!(t.at(Some(10_100.0)).unwrap().secs, 98.5);
         assert!((t.at(Some(10_680.0)).unwrap().secs - 98.51).abs() < 1e-9);
     }
+
+    #[test]
+    fn discard_unheard_clear_and_replace_with_hold_maintain_invariants() {
+        let t = Timeline::new();
+        t.push(&[marker(0, 1, 0.0), marker(100, 1, 1.0), marker(200, 2, 0.0), marker(300, 3, 0.0)]);
+        // Drop markers strictly between heard (100) and upto (300): keeps 0, 100, and 300; drops 200.
+        t.discard_unheard(100.0, 300);
+        assert_eq!(t.marker_frames(), vec![0, 100, 300]);
+
+        // replace_with_hold drops old markers and holds the target even with no frame.
+        t.replace_with_hold(500, Some(Moment { key: 7, secs: 12.5 }));
+        assert!(t.marker_frames().is_empty());
+        assert_eq!(t.at(None), Some(Moment { key: 7, secs: 12.5 }));
+        assert_eq!(t.at(Some(499.0)), Some(Moment { key: 7, secs: 12.5 }));
+
+        // clear forgets markers, hold, and last.
+        t.clear();
+        assert!(t.marker_frames().is_empty());
+        assert_eq!(t.at(None), None);
+        assert_eq!(t.at(Some(500.0)), None);
+    }
 }

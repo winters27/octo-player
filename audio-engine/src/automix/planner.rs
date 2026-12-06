@@ -823,7 +823,7 @@ impl PlanPass<'_> {
     // the longest whose beats stay within the bound.
     fn cut(&self, end: f64, earliest: f64) -> Option<Shape> {
         let grid = self.lock_a?;
-        let from = earliest.max(end - SHORTEST_BLEND_MS as f64);
+        let from = earliest.max(end - (SHORTEST_BLEND_MS as f64).min(self.limit));
         let to = end - SHORTEST_FADE_MS as f64;
         grid.beats_between(from + self.lead, to + self.lead)
             .into_iter()
@@ -1461,7 +1461,7 @@ pub fn drop_cut_at_ms(
     from_ms: f64,
 ) -> Option<f64> {
     let (start, end) = heard;
-    if gap <= 0.0 || end <= 0.0 {
+    if !gap.is_finite() || gap <= 0.0 || end <= 0.0 || !speed.is_finite() || speed <= 0.0 {
         return None;
     }
     let from = from_ms.max(start).max(hold_end_ms);

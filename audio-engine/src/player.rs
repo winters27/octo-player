@@ -940,6 +940,7 @@ impl Player {
     fn drop_prepared(&mut self) {
         self.prepared = None;
         self.upcoming = None;
+        self.lined = None;
         if let Some(m) = &mut self.mixer {
             drop(m.cancel_planned_fade());
             if let Some(lane) = m.lane_mut() {

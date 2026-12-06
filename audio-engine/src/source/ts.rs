@@ -323,4 +323,31 @@ mod tests {
         assert!(demuxer.has_no_audio());
         assert!(out.is_empty());
     }
+
+    #[test]
+    fn recognizes_mpeg_audio_extensions_and_pmt_descriptors() {
+        assert_eq!(TsAudio::Aac.extension(), "aac");
+        assert_eq!(TsAudio::Mpeg.extension(), "mp3");
+        assert_eq!(TsAudio::of(0x03), Some(TsAudio::Mpeg));
+        assert_eq!(TsAudio::of(0x04), Some(TsAudio::Mpeg));
+        assert_eq!(TsAudio::of(0x0f), Some(TsAudio::Aac));
+
+        // MPEG-1 audio stream (0x03) works and clears has_no_audio.
+        let mut ts = made(&audio_bytes(500), 500);
+        let at = PACKET + 4 + 1 + 3 + 9 + 5;
+        ts[at] = 0x03;
+        let mut demuxer = TsDemuxer::new();
+        let mut out = Vec::new();
+        demuxer.feed(&ts, &mut out);
+        assert_eq!(demuxer.audio(), Some(TsAudio::Mpeg));
+        assert!(!demuxer.has_no_audio());
+        assert_eq!(out, audio_bytes(500));
+
+        // section() honors non-zero pointer field and rejects wrong table / short buffers.
+        assert_eq!(section(&[], 0x00), None);
+        assert_eq!(section(&[0, 0x01, 0xb0, 4, 0, 0, 0, 0], 0x00), None);
+        assert_eq!(section(&[0, 0x00, 0xb0], 0x00), None);
+        let with_ptr = [2u8, 0xff, 0xff, 0x02, 0xb0, 6, 0xaa, 0xbb, 0, 0, 0, 0];
+        assert_eq!(section(&with_ptr, 0x02), Some(&[0xaa, 0xbb][..]));
+    }
 }

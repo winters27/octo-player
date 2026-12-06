@@ -751,6 +751,10 @@ impl Mixer {
         self.tap.reset();
         self.pace.clear();
         self.shaper.clear_held();
+        self.shaper.set_blending(false);
+        self.blend_windows.clear();
+        self.marks.clear();
+        self.last_marker = None;
     }
 
     /// Jumps within the current song.
@@ -765,6 +769,10 @@ impl Mixer {
         }
         self.pace.clear();
         self.shaper.clear_held();
+        self.shaper.set_blending(false);
+        self.blend_windows.clear();
+        self.marks.clear();
+        self.last_marker = None;
         self.next_transition = Some(Transition::Seek);
         self.tail_left = self.shaper.latency();
     }

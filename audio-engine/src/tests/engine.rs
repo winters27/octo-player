@@ -2002,3 +2002,140 @@ fn a_lost_device_never_drops_the_held_item_under_concurrent_position_reads() {
     assert!(reads > 0);
     engine.shutdown();
 }
+
+#[test]
+fn skip_mid_crossfade_cleans_up_blend_and_plays_target_cleanly() {
+    let dir = temp_dir();
+    let (a, b, c) = (dir.join("a.wav"), dir.join("b.wav"), dir.join("c.wav"));
+    write_wav(&a, RATE, 2, &sine(300.0, RATE, 2, 0, RATE as usize * 4, 0.3));
+    write_wav(&b, RATE, 2, &sine(500.0, RATE, 2, 0, RATE as usize * 4, 0.3));
+    write_wav(&c, RATE, 2, &sine(700.0, RATE, 2, 0, RATE as usize * 2, 0.3));
+    let (engine, events, _, pump) = driven_engine();
+    engine.set_crossfade(2_000).unwrap();
+    let mut xa = item("a", &a);
+    xa.duration_ms = Some(4_000);
+    let mut xb = item("b", &b);
+    xb.duration_ms = Some(4_000);
+    let mut xc = item("c", &c);
+    xc.duration_ms = Some(2_000);
+    engine.load(vec![xa, xb, xc], 0, 0, true).unwrap();
+
+    play_until(
+        &pump,
+        &events,
+        "crossfade start",
+        400,
+        |e| matches!(e, EngineEvent::CrossfadeStarted { from_id, to_id, .. } if from_id == "a" && to_id == "b"),
+    );
+    // Advance slightly into the 2 s crossfade, then skip to c mid-crossfade.
+    for _ in 0..5 {
+        pump.play();
+    }
+    engine.skip_next().unwrap();
+    play_until(
+        &pump,
+        &events,
+        "track c started",
+        400,
+        |e| matches!(e, EngineEvent::TrackStarted { item_id, .. } if item_id == "c"),
+    );
+    pump.play_out();
+    events.wait_for("queue end", Duration::from_secs(10), |e| matches!(e, EngineEvent::QueueEnded));
+    assert_eq!(events.starts(), vec!["a", "b", "c"]);
+    assert!(events.all().iter().any(|e| matches!(
+        e,
+        EngineEvent::TrackEnded { item_id, reason: EndReason::Skipped } if item_id == "b"
+    )));
+    engine.shutdown();
+}
+
+#[test]
+fn seek_during_crossfade_drops_outgoing_and_tracks_seek_position() {
+    let dir = temp_dir();
+    let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
+    write_wav(&a, RATE, 2, &sine(300.0, RATE, 2, 0, RATE as usize * 4, 0.3));
+    write_wav(&b, RATE, 2, &sine(500.0, RATE, 2, 0, RATE as usize * 6, 0.3));
+    let (engine, events, _, pump) = driven_engine();
+    engine.set_crossfade(2_000).unwrap();
+    let mut xa = item("a", &a);
+    xa.duration_ms = Some(4_000);
+    let mut xb = item("b", &b);
+    xb.duration_ms = Some(6_000);
+    engine.load(vec![xa, xb], 0, 0, true).unwrap();
+
+    play_until(
+        &pump,
+        &events,
+        "crossfade start",
+        400,
+        |e| matches!(e, EngineEvent::CrossfadeStarted { from_id, to_id, .. } if from_id == "a" && to_id == "b"),
+    );
+    for _ in 0..5 {
+        pump.play();
+    }
+    // Seek into b mid-crossfade; outgoing a must be dropped and position must land near 3.5 s.
+    engine.seek(3_500).unwrap();
+    wait_until("position reaches seek target", || {
+        pump.play();
+        let pos = engine.position();
+        pos.item_id.as_deref() == Some("b") && pos.position_ms >= 3_400.0
+    });
+    pump.play_out();
+    events.wait_for("queue end", Duration::from_secs(10), |e| matches!(e, EngineEvent::QueueEnded));
+    assert_eq!(events.starts(), vec!["a", "b"]);
+    engine.shutdown();
+}
+
+#[test]
+fn lost_device_during_crossfade_resumes_incoming_song_cleanly() {
+    let dir = temp_dir();
+    let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
+    write_wav(&a, RATE, 2, &sine(300.0, RATE, 2, 0, RATE as usize * 4, 0.3));
+    write_wav(&b, RATE, 2, &sine(500.0, RATE, 2, 0, RATE as usize * 5, 0.3));
+    let (driver, pump) = NullDriver::driven(RATE, 2, None);
+    let (trouble, refuse) = (driver.events(), driver.refusal());
+    let engine = Arc::new(Engine::with_driver(Box::new(move || Box::new(driver))));
+    let events = Arc::new(Recorder::default());
+    engine.set_listener(events.clone());
+    engine.set_crossfade(2_000).unwrap();
+    let mut xa = item("a", &a);
+    xa.duration_ms = Some(4_000);
+    let mut xb = item("b", &b);
+    xb.duration_ms = Some(5_000);
+    engine.load(vec![xa, xb], 0, 0, true).unwrap();
+
+    play_until(
+        &pump,
+        &events,
+        "crossfade start",
+        400,
+        |e| matches!(e, EngineEvent::CrossfadeStarted { from_id, to_id, .. } if from_id == "a" && to_id == "b"),
+    );
+    for _ in 0..8 {
+        pump.play();
+    }
+    let before = engine.position();
+    assert_eq!(before.item_id.as_deref(), Some("b"));
+
+    // Lose the device mid-crossfade while no replacement opens, then restore it.
+    refuse.store(true, Ordering::Release);
+    trouble.lock().unwrap().push(DeviceEvent::Lost("unplugged-mid-fade".into()));
+    events.wait_for("device error", Duration::from_secs(5), |e| {
+        matches!(e, EngineEvent::Error { kind: ErrorKind::Device, .. })
+    });
+    let held = engine.position();
+    assert_eq!(held.item_id.as_deref(), Some("b"));
+    assert!(held.position_ms >= before.position_ms - 50.0);
+
+    refuse.store(false, Ordering::Release);
+    engine.play().unwrap();
+    wait_until("reopen after lost device", || {
+        pump.play();
+        engine.device_reopens() >= 1 && engine.position().position_ms > held.position_ms + 100.0
+    });
+    pump.play_out();
+    events.wait_for("queue end", Duration::from_secs(10), |e| matches!(e, EngineEvent::QueueEnded));
+    // Resuming song b must not emit a duplicate TrackStarted for b.
+    assert_eq!(events.starts(), vec!["a", "b"]);
+    engine.shutdown();
+}

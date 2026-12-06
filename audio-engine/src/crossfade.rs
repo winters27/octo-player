@@ -56,7 +56,7 @@ pub fn blend_decision(
     if let (Some(a), Some(b), Some(order), Some(next_order)) =
         (&current.album_id, &next.album_id, current.album_order, next.album_order)
         && a == b
-        && next_order == order + 1
+        && order.checked_add(1) == Some(next_order)
     {
         return Err("an album in order");
     }
@@ -120,5 +120,9 @@ mod tests {
         assert_eq!(crossfade_length(&long, Some(&short), 0, false, false), 0);
         let unknown = FadeSong { duration_ms: 0, ..long.clone() };
         assert_eq!(crossfade_length(&unknown, Some(&short), 6_000, false, false), 0);
+        // i32::MAX album order never overflows when checking consecutive order.
+        let max_order = song("a", i32::MAX, 200_000);
+        let min_order = song("a", i32::MIN, 200_000);
+        assert_eq!(crossfade_length(&max_order, Some(&min_order), 6_000, false, false), 6_000);
     }
 }

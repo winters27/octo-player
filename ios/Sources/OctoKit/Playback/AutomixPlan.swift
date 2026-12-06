@@ -661,7 +661,7 @@ private struct PlanPass {
     /// bound.
     func cut(_ end: Double, _ earliest: Double) -> Shape? {
         guard let grid = lockA else { return nil }
-        let from = max(earliest, end - Double(shortestBlendMs))
+        let from = max(earliest, end - min(Double(shortestBlendMs), limit))
         let to = end - Double(shortestFadeMs)
         for beat in grid.beatsBetween(from + lead, to + lead) {
             let shape = blend(beat - lead, beat, end - (beat - lead), onBar: onBarLine(beat))
