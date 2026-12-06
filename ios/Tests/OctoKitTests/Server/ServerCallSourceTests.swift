@@ -17,11 +17,11 @@ import Testing
     static let funnel = "OctoKit/Server/ServerExchange.swift"
 
     /// Files that talk only to outside services (radio stations, their logos, app updates,
-    /// ListenBrainz, the radio catalog, the lyrics library), never to the server.
+    /// ListenBrainz, the radio catalog, the lyrics library, GitHub issue lookup), never to the server.
     static let outsideOnly: Set<String> = [
         "Octo/Playback/HlsStream.swift", "Octo/Playback/LiveStream.swift", "Octo/Discovery/StationLogo.swift",
         "Octo/Settings/AppUpdates.swift", "OctoKit/Settings/ListenBrainz.swift", "OctoKit/Radio/LiveRadio.swift",
-        "OctoKit/LyricsEngine/OnlineLyrics.swift",
+        "OctoKit/LyricsEngine/OnlineLyrics.swift", "OctoKit/Diagnostics/GitHubIssues.swift",
     ]
 
     /// Server files that keep a session of their own, and the calls they may make on it: the

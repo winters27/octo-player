@@ -72,7 +72,7 @@ public enum GitHubIssues {
                 return decide(parse(got.data, repo: repo))
             }
             group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(max(0, limit) * 1_000_000_000))
                 return nil
             }
             let first = await group.next() ?? nil
@@ -84,6 +84,7 @@ public enum GitHubIssues {
     /// A plain session of its own (never the app's, whose headers belong to the person's server): no cookies, no stored credentials, no redirect.
     public static let plainFetch: @Sendable (URLRequest) async throws -> (status: Int, data: Data) = { request in
         let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForResource = limitSeconds

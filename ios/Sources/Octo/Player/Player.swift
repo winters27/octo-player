@@ -1439,6 +1439,9 @@ extension Player {
             activeReportClient = target.client
             let emitted = playbackReports.restart(nowMs: now, id: target.play.id, newToken: target.play.token, positionMs: 0, rate: rate)
             playbackReportSender.enqueue(client: target.client, reports: emitted)
+            if engine.isPlaying {
+                playbackReportSender.enqueue(client: target.client, reports: playbackReports.sound(nowMs: now, positionMs: 0, rate: rate))
+            }
         } else {
             let previousClient = activeReportClient
             let emitted = playbackReports.track(
