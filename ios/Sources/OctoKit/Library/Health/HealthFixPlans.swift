@@ -139,6 +139,17 @@ public func listsOctoAcquisitions(_ extensions: some Sequence<String>) -> Bool {
     extensions.contains { $0 == octoAcquisitions || $0.hasPrefix("\(octoAcquisitions):") }
 }
 
+/// Merged track ids that have at least one non-personal copy on `sourceId`. Precomputed once
+/// alongside `serverSongIds` so per-row SwiftUI checks stay O(album.songs) with zero full-library scans.
+public func nonPersonalServerTrackIds(_ copies: [SourceTrack], sourceId: String?) -> Set<String> {
+    guard let sourceId else { return [] }
+    var out = Set<String>()
+    for copy in copies where copy.sourceId == sourceId && !copy.personal {
+        out.insert(copy.mergedId)
+    }
+    return out
+}
+
 extension PhoneHealth {
     /// The plan for the set of copies at `index`, keeping `keep` (the best copy unless a person
     /// picked another). Nil for a set that is not on the signed-in server's disk, or when
@@ -170,22 +181,24 @@ extension PhoneHealth {
     /// The join for the split album at `index`, led by the first song of its largest part the
     /// server has, with its steps. Nil when the server has nothing of it to move, or when
     /// `personalOnly` is true and any unfiltered copy of the album on `source` is non-personal.
-    public func joinPlan(_ index: Int, serverIds: [String: String], source: String? = nil, personalOnly: Bool = false) -> (AlbumJoin<LibraryTrack>, [FixStep])? {
+    public func joinPlan(_ index: Int, serverIds: [String: String], source: String? = nil,
+                         personalOnly: Bool = false, nonPersonalIds: Set<String>? = nil) -> (AlbumJoin<LibraryTrack>, [FixStep])? {
         guard report.splitAlbums.indices.contains(index) else { return nil }
         let album = report.splitAlbums[index]
         let effectiveIds: [String: String]
         if personalOnly {
-            let songIds = Set(album.parts.flatMap(\.songs).map(\.id))
-            if let source {
-                if copies.contains(where: { $0.sourceId == source && songIds.contains($0.mergedId) && !$0.personal }) {
-                    return nil
-                }
-                effectiveIds = serverSongIds(copies, sourceId: source, personalOnly: true)
-            } else {
-                if copies.contains(where: { songIds.contains($0.mergedId) && !$0.personal }) {
+            if let nonPersonalIds {
+                if album.parts.contains(where: { $0.songs.contains(where: { nonPersonalIds.contains($0.id) }) }) {
                     return nil
                 }
                 effectiveIds = serverIds
+            } else {
+                guard let source else { return nil }
+                let nonPersonal = nonPersonalServerTrackIds(copies, sourceId: source)
+                if album.parts.contains(where: { $0.songs.contains(where: { nonPersonal.contains($0.id) }) }) {
+                    return nil
+                }
+                effectiveIds = serverSongIds(copies, sourceId: source, personalOnly: true)
             }
         } else {
             effectiveIds = serverIds
@@ -200,7 +213,9 @@ extension PhoneHealth {
     /// Counts fixable personal-library units vs non-personal server units for a check when a
     /// listed Family member can edit only their personal library. `.noLength` is unfiltered and exempt.
     public func personalFixCounts(_ check: HealthCheck, source: String?, serverIds: [String: String],
-                                  crossLibrary: Set<Int> = []) -> (personal: Int, shared: Int) {
+                                  crossLibrary: Set<Int> = [],
+                                  personalIds: [String: String]? = nil,
+                                  nonPersonalIds: Set<String>? = nil) -> (personal: Int, shared: Int) {
         guard check != .noLength else { return (report.noLength.count, 0) }
         guard let source else { return (0, 0) }
         switch check {
@@ -211,24 +226,26 @@ extension PhoneHealth {
         case .splitAlbums:
             var personal = 0
             var shared = 0
-            let personalIds = serverSongIds(copies, sourceId: source, personalOnly: true)
+            let pIds = personalIds ?? serverSongIds(copies, sourceId: source, personalOnly: true)
+            let npIds = nonPersonalIds ?? nonPersonalServerTrackIds(copies, sourceId: source)
             for (index, album) in report.splitAlbums.enumerated() where !crossLibrary.contains(index) {
-                let songIds = Set(album.parts.flatMap(\.songs).map(\.id))
-                let serverCopies = copies.filter { $0.sourceId == source && songIds.contains($0.mergedId) }
-                if serverCopies.isEmpty { continue }
-                if serverCopies.allSatisfy(\.personal), joinPlan(index, serverIds: personalIds, source: source, personalOnly: true) != nil {
+                let songs = album.parts.flatMap(\.songs)
+                guard songs.contains(where: { serverIds[$0.id] != nil }) else { continue }
+                let hasNonPersonal = songs.contains(where: { npIds.contains($0.id) })
+                if !hasNonPersonal,
+                   joinPlan(index, serverIds: pIds, source: source, personalOnly: true, nonPersonalIds: npIds) != nil {
                     personal += 1
-                } else if serverCopies.contains(where: { !$0.personal }) {
+                } else if hasNonPersonal {
                     shared += 1
                 }
             }
             return (personal, shared)
         default:
-            let personalIds = serverSongIds(copies, sourceId: source, personalOnly: true)
+            let pIds = personalIds ?? serverSongIds(copies, sourceId: source, personalOnly: true)
             var personal = 0
             var shared = 0
             for song in report.songs(check) where serverIds[song.id] != nil {
-                if personalIds[song.id] != nil { personal += 1 } else { shared += 1 }
+                if pIds[song.id] != nil { personal += 1 } else { shared += 1 }
             }
             return (personal, shared)
         }
@@ -276,9 +293,13 @@ extension PhoneHealth {
     /// album or song, and the steps it takes. Songs with no copy on the server, and anything it
     /// cannot do, are left out.
     public func fixAllPreview(_ check: HealthCheck, offers: HealthOffers, source: String?, serverIds: [String: String],
-                              crossLibrary: Set<Int> = [], personalOnly: Bool = false) -> FixPreview {
+                              crossLibrary: Set<Int> = [], personalOnly: Bool = false,
+                              nonPersonalIds: Set<String>? = nil) -> FixPreview {
         guard offers.fixesAll(check) else { return FixPreview() }
-        let fixIds = (personalOnly && source != nil) ? serverSongIds(copies, sourceId: source, personalOnly: true) : serverIds
+        let npIds: Set<String>? = personalOnly ? (nonPersonalIds ?? nonPersonalServerTrackIds(copies, sourceId: source)) : nil
+        let fixIds = (personalOnly && nonPersonalIds == nil && source != nil)
+            ? serverSongIds(copies, sourceId: source, personalOnly: true)
+            : serverIds
         switch check {
         case .duplicates:
             let plans = fixAllDuplicates(source: source, edit: offers.edit, personalOnly: personalOnly)
@@ -294,7 +315,7 @@ extension PhoneHealth {
             return FixPreview(count: plans.count, lines: lines, steps: plans.flatMap(\.1))
         case .splitAlbums:
             let joins = report.splitAlbums.indices.filter { !crossLibrary.contains($0) }.compactMap { index in
-                joinPlan(index, serverIds: fixIds, source: source, personalOnly: personalOnly).map { (report.splitAlbums[index], $0) }
+                joinPlan(index, serverIds: fixIds, source: source, personalOnly: personalOnly, nonPersonalIds: npIds).map { (report.splitAlbums[index], $0) }
             }
             return FixPreview(count: joins.count, lines: joins.map { ($0.0.heading, $0.1.0.words) }, steps: joins.flatMap(\.1.1))
         case .noCover:

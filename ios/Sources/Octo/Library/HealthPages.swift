@@ -76,27 +76,30 @@ struct HealthCheckPage: View {
 
     var body: some View {
         let files = actions.state.files
+        let pageOffers = found.flatMap { check in model.health.map { model.offers(for: check, $0) } }
+        let pageFixAll = found.flatMap { check in
+            model.health.map { health in
+                fixAllButton(check, health, offers: pageOffers ?? model.offers(for: check, health))
+            }
+        }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(spacing: 0) {
                     PageHeader(found?.title ?? "Library health",
                                count: found.flatMap { check in model.health.map { check.countLabel($0.report.count(check)) } })
                     // Its fix for everything it found, when the server can, held at the end of line two.
-                    if let found, let health = model.health {
-                        let fixAll = fixAllButton(found, health)
-                        if fixAll.count > 0 {
-                            ControlLine {
-                                // The label shortens at the accessibility sizes; the title above never does.
-                                AccentButton(fixAllLabelFor(found, count: fixAll.count, accessibilitySize: textSize.isAccessibilitySize), size: .small, action: fixAll.open)
-                                    .padding(.trailing, 7)
-                            }
+                    if let found, let fixAll = pageFixAll, fixAll.count > 0 {
+                        ControlLine {
+                            // The label shortens at the accessibility sizes; the title above never does.
+                            AccentButton(fixAllLabelFor(found, count: fixAll.count, accessibilitySize: textSize.isAccessibilitySize), size: .small, action: fixAll.open)
+                                .padding(.trailing, 7)
                         }
                     }
                 }
                 .padding(.top, pageTopGap)
                 if let found {
                     if let health = model.health {
-                        content(found, health)
+                        content(found, health, offers: pageOffers ?? model.offers(for: found, health), fixable: (pageFixAll?.count ?? 0) > 0)
                     } else {
                         LibrarySpinner()
                     }
@@ -115,22 +118,21 @@ struct HealthCheckPage: View {
     }
 
     @ViewBuilder
-    private func content(_ check: HealthCheck, _ health: PhoneHealth) -> some View {
+    private func content(_ check: HealthCheck, _ health: PhoneHealth, offers: HealthOffers, fixable: Bool) -> some View {
         let crossed: Set<Int> = check == .splitAlbums ? model.crossLibrary(health) : []
         let lines = health.lines(check, rule: model.albumRule, serverIds: model.serverIds, crossLibrary: crossed)
         let songs = health.songs(check)
         let groups = groupIndexes(lines)
-        let fixAll = fixAllButton(check, health)
-        checkParagraphs(check, health, fixable: fixAll.count > 0)
+        checkParagraphs(check, health, fixable: fixable)
         if lines.isEmpty { HealthWords("Nothing to fix here any more.", muted: true) }
         ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
             switch line {
             case .heading(let title, let detail):
                 HeadingLine(title: title, detail: detail, note: crossed.contains(groups[index]) ? crossLibraryJoinLine : nil) {
-                    headingButton(check, health, groups[index], title, crossed: crossed)
+                    headingButton(check, health, groups[index], title, crossed: crossed, offers: offers)
                 }
             case .song(let track, let note):
-                TrackRow(track: track, subtitle: note, swipe: .none, trailing: songButton(check, health, groups[index], index, lines, track)) {
+                TrackRow(track: track, subtitle: note, swipe: .none, trailing: songButton(check, health, groups[index], index, lines, track, offers: offers)) {
                     model.play(songs, from: track)
                 }
             }
@@ -170,8 +172,7 @@ struct HealthCheckPage: View {
 
     @ViewBuilder
     private func headingButton(_ check: HealthCheck, _ health: PhoneHealth, _ group: Int, _ title: String,
-                               crossed: Set<Int>) -> some View {
-        let offers = model.offers(for: check, health)
+                               crossed: Set<Int>, offers: HealthOffers) -> some View {
         switch check {
         case .duplicates:
             if offers.fixDuplicates, health.duplicatePlan(group, source: model.source, personalOnly: model.personalOnly) != nil {
@@ -181,7 +182,8 @@ struct HealthCheckPage: View {
             }
         case .splitAlbums:
             if offers.join, !crossed.contains(group),
-               let plan = health.joinPlan(group, serverIds: model.fixServerIds, source: model.source, personalOnly: model.personalOnly) {
+               let plan = health.joinPlan(group, serverIds: model.fixServerIds, source: model.source,
+                                          personalOnly: model.personalOnly, nonPersonalIds: model.nonPersonalServerIds) {
                 HealthRowButton("Join", label: "Join this album") { model.open(.join(title: title, words: plan.0.words, steps: plan.1)) }
             }
         default:
@@ -190,8 +192,7 @@ struct HealthCheckPage: View {
     }
 
     private func songButton(_ check: HealthCheck, _ health: PhoneHealth, _ group: Int, _ index: Int, _ lines: [HealthLine],
-                            _ track: LibraryTrack) -> AnyView? {
-        let offers = model.offers(for: check, health)
+                            _ track: LibraryTrack, offers: HealthOffers) -> AnyView? {
         if check == .duplicates && offers.fixDuplicates {
             guard let plan = health.duplicatePlan(group, source: model.source, personalOnly: model.personalOnly),
                   let copy = health.copyIn(group, trackId: track.id),
@@ -217,8 +218,7 @@ struct HealthCheckPage: View {
 
     /// What the button for every finding would do, and how many it takes: 0 hides it. Songs with
     /// no length go to Find higher quality, and songs with no track number are looked up first.
-    private func fixAllButton(_ check: HealthCheck, _ health: PhoneHealth) -> (count: Int, open: () -> Void) {
-        let offers = model.offers(for: check, health)
+    private func fixAllButton(_ check: HealthCheck, _ health: PhoneHealth, offers: HealthOffers) -> (count: Int, open: () -> Void) {
         switch check {
         case .noLength:
             let asks = offers.upgrade ? model.upgradable(health.report.noLength) : []
@@ -229,7 +229,8 @@ struct HealthCheckPage: View {
         default:
             let preview = health.fixAllPreview(check, offers: offers, source: model.source, serverIds: model.fixServerIds,
                                                crossLibrary: check == .splitAlbums ? model.crossLibrary(health) : [],
-                                               personalOnly: model.personalOnly)
+                                               personalOnly: model.personalOnly,
+                                               nonPersonalIds: model.nonPersonalServerIds)
             return (preview.count, { model.open(.fixAll(check, preview, findings: health.report.count(check))) })
         }
     }

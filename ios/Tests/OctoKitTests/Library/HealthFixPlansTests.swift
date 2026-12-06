@@ -261,6 +261,45 @@ import Testing
         #expect(counts.personal == 1)
         #expect(counts.shared == 1)
 
+        // Split albums: one all-personal, one mixed (personal + shared), plus shared-only noYear and noLength.
+        let splitTracks = [
+            R.track("sp1", "One", album: "Mine", albumId: "a1"),
+            R.track("sp2", "Two", album: "Mine", albumId: "a2"),
+            R.track("sm1", "Three", album: "Half", albumId: "b1"),
+            R.track("sm2", "Four", album: "Half", albumId: "b2"),
+            R.track("sy1", "SharedYear", album: "Other", albumId: "c1", year: nil),
+            R.track("sl1", "NoDur", album: "Other", albumId: "c1", seconds: 0),
+        ]
+        var csp1 = R.copy("nsp1", "One", merged: "sp1", source: server, album: "Mine"); csp1.personal = true
+        var csp2 = R.copy("nsp2", "Two", merged: "sp2", source: server, album: "Mine"); csp2.personal = true
+        var csm1 = R.copy("nsm1", "Three", merged: "sm1", source: server, album: "Half"); csm1.personal = true
+        var csm2 = R.copy("nsm2", "Four", merged: "sm2", source: server, album: "Half"); csm2.personal = false
+        var csy1 = R.copy("nsy1", "SharedYear", merged: "sy1", source: server, album: "Other"); csy1.personal = false
+        var csl1 = R.copy("nsl1", "NoDur", merged: "sl1", source: server, album: "Other"); csl1.personal = false
+        let splitHealth = phoneHealth(splitTracks, albums: [], copies: [csp1, csp2, csm1, csm2, csy1, csl1])
+        let sAll = serverSongIds(splitHealth.copies, sourceId: server)
+        let sPersonal = serverSongIds(splitHealth.copies, sourceId: server, personalOnly: true)
+        let sNonPersonal = nonPersonalServerTrackIds(splitHealth.copies, sourceId: server)
+
+        let splitCounts = splitHealth.personalFixCounts(.splitAlbums, source: server, serverIds: sAll,
+                                                        personalIds: sPersonal, nonPersonalIds: sNonPersonal)
+        #expect(splitCounts.personal == 1)
+        #expect(splitCounts.shared == 1)
+        let splitPreview = splitHealth.fixAllPreview(.splitAlbums, offers: healthOffers(member), source: server,
+                                                     serverIds: sPersonal, personalOnly: true, nonPersonalIds: sNonPersonal)
+        #expect(splitPreview.count == 1)
+        #expect(splitHealth.joinPlan(0, serverIds: sPersonal, source: nil, personalOnly: true) == nil)
+
+        // Shared-only missing year triggers OwnerOnly fallback (0 personal, 1 shared); noLength is exempt.
+        let yearCounts = splitHealth.personalFixCounts(.noYear, source: server, serverIds: sAll,
+                                                       personalIds: sPersonal, nonPersonalIds: sNonPersonal)
+        #expect(yearCounts.personal == 0)
+        #expect(yearCounts.shared == 1)
+        let lenCounts = splitHealth.personalFixCounts(.noLength, source: server, serverIds: sAll,
+                                                      personalIds: sPersonal, nonPersonalIds: sNonPersonal)
+        #expect(lenCounts.personal == 1)
+        #expect(lenCounts.shared == 0)
+
         // Parameterized listener refusals.
         let notListed = FileActions(enabled: true, allowed: false, dryRun: false, actions: all, admin: false, personalEdits: true)
         #expect(healthRefusal(.duplicates, read: .read(notListed)) == .notListedListener)

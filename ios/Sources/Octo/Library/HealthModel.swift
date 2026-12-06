@@ -62,6 +62,8 @@ final class HealthModel {
     /// Cached personal-library song ids on the server, for O(1) lookups when a Family member
     /// can edit only their own personal library.
     private(set) var personalServerIds: [String: String] = [:]
+    /// Cached merged track ids with at least one non-personal copy on the signed-in server.
+    private(set) var nonPersonalServerIds: Set<String> = []
     private(set) var sheet: HealthSheet?
     /// Bumped each time the sheet shows something new.
     private(set) var sheetRevision = 0
@@ -118,7 +120,9 @@ final class HealthModel {
         let raw = healthRefusal(check, read: read)
         if personalOnly, check != .noLength, raw == nil {
             let counts = health.personalFixCounts(check, source: source, serverIds: serverIds,
-                                                  crossLibrary: check == .splitAlbums ? crossLibrary(health) : [])
+                                                  crossLibrary: check == .splitAlbums ? crossLibrary(health) : [],
+                                                  personalIds: personalServerIds,
+                                                  nonPersonalIds: nonPersonalServerIds)
             if counts.personal == 0, counts.shared > 0 { return .ownerOnly }
         }
         return raw
@@ -130,7 +134,9 @@ final class HealthModel {
         guard personalOnly, check != .noLength, health.serverRows(check, serverIds: serverIds).hasServer,
               let read = settledRead, healthRefusal(check, read: read) == nil else { return false }
         let counts = health.personalFixCounts(check, source: source, serverIds: serverIds,
-                                              crossLibrary: check == .splitAlbums ? crossLibrary(health) : [])
+                                              crossLibrary: check == .splitAlbums ? crossLibrary(health) : [],
+                                              personalIds: personalServerIds,
+                                              nonPersonalIds: nonPersonalServerIds)
         return counts.personal > 0 && counts.shared > 0
     }
 
@@ -159,6 +165,7 @@ final class HealthModel {
         health = shown
         serverIds = serverSongIds(shown.copies, sourceId: files?.activeSource)
         personalServerIds = serverSongIds(shown.copies, sourceId: files?.activeSource, personalOnly: true)
+        nonPersonalServerIds = nonPersonalServerTrackIds(shown.copies, sourceId: files?.activeSource)
     }
 
     /// Another server in use: a plan or a look-up holds the last one's song ids, so it closes; a
@@ -171,6 +178,7 @@ final class HealthModel {
         if let health {
             serverIds = serverSongIds(health.copies, sourceId: files?.activeSource)
             personalServerIds = serverSongIds(health.copies, sourceId: files?.activeSource, personalOnly: true)
+            nonPersonalServerIds = nonPersonalServerTrackIds(health.copies, sourceId: files?.activeSource)
         }
     }
 
