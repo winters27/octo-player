@@ -819,7 +819,9 @@ fn parse_media(lines: &[&str], base: &str) -> Media {
         } else if let Some(v) = line.strip_prefix("#EXT-X-KEY:") {
             let attrs = attributes(v);
             let method = attrs.iter().find(|(n, _)| n == "METHOD").map(|(_, v)| v.as_str());
-            media.encrypted = method.is_some_and(|m| m != "NONE");
+            if method.is_some_and(|m| m != "NONE") {
+                media.encrypted = true;
+            }
         } else if let Some(v) = line.strip_prefix("#EXT-X-MAP:") {
             let attrs = attributes(v);
             let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
@@ -894,11 +896,11 @@ pub(crate) fn resolve(base: &str, reference: &str) -> String {
     if has_scheme(reference) {
         return reference.to_string();
     }
+    let base = base.split(['?', '#']).next().unwrap_or(base);
     let scheme_end = base.find("://").map_or(0, |i| i + 3);
     if let Some(rest) = reference.strip_prefix("//") {
         return format!("{}{rest}", &base[..scheme_end]);
     }
-    let base = base.split(['?', '#']).next().unwrap_or(base);
     if reference.starts_with('/') {
         let host_end = base[scheme_end..].find('/').map_or(base.len(), |i| scheme_end + i);
         return format!("{}{reference}", &base[..host_end]);
@@ -1032,5 +1034,13 @@ a.aac
                 "{odd}"
             );
         }
+    }
+
+    #[test]
+    fn partially_encrypted_playlist_stays_marked_and_odd_base_does_not_panic() {
+        let text = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.key\"\n#EXTINF:4,\na.aac\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\nb.aac\n";
+        let Playlist::Media(media) = parse(text, "http://h/x.m3u8") else { panic!() };
+        assert!(media.encrypted);
+        assert_eq!(resolve("foo?next=http://bar", "/seg.aac"), "foo/seg.aac");
     }
 }
