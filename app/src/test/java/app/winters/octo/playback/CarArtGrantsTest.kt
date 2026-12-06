@@ -196,4 +196,22 @@ class CarArtGrantsTest {
             calls,
         )
     }
+
+    @Test
+    fun closeStillClearsTrackedStateWhenRevokeEveryThrows() {
+        val grants = CarArtGrants(
+            grantOne = { p, u -> calls += "grant $p $u" },
+            revokeEvery = { throw SecurityException("binder failure") },
+            root = root,
+        )
+        grants.grant("car.one", listOf(cover("a")))
+        assertEquals(1, CarArtGrants.packagesHeld.get())
+        val failed = runCatching { grants.close() }.exceptionOrNull()
+        assertTrue(failed is SecurityException)
+        assertEquals(0, CarArtGrants.packagesHeld.get())
+        // Subsequent grants are still refused after close.
+        calls.clear()
+        grants.grant("car.two", listOf(cover("b")))
+        assertTrue(calls.isEmpty())
+    }
 }

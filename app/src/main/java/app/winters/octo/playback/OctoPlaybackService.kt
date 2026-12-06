@@ -1265,9 +1265,12 @@ class OctoPlaybackService : MediaLibraryService() {
             val saved = window.readSaved(accountInUse()) ?: throw UnsupportedOperationException("Nothing to resume")
             // The saved window, the saved song where it was left, or the
             // queue's first song from its start.
-            val byQk = saved.rows.sortedWith(compareBy({ it.qk }, { it.entry }))
-            val items = byQk.mapNotNull { saved.items[it.entry] }
-            val index = byQk.indexOfFirst { it.entry == saved.start }.coerceAtLeast(0)
+            val rows = saved.rows
+                .sortedWith(compareBy({ it.qk }, { it.entry }))
+                .mapNotNull { row -> saved.items[row.entry]?.let { row to it } }
+            if (rows.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
+            val items = rows.map { it.second }
+            val index = rows.indexOfFirst { it.first.entry == saved.start }.coerceAtLeast(0)
             if (isForPlayback) {
                 MediaItemsWithStartPosition(items, index, saved.positionMs)
             } else {
@@ -1336,10 +1339,16 @@ class OctoPlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             mediaId: String,
         ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
-            val item = withContext(Dispatchers.Default) {
-                car.lookup(mediaId, rootLimits[browser]?.takeIf { it > 0 })?.also { grants.grant(browser.packageName, car.artworkUris(listOf(it))) }
-            } ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-            LibraryResult.ofItem(item, null)
+            try {
+                val item = withContext(Dispatchers.Default) {
+                    car.lookup(mediaId, rootLimits[browser]?.takeIf { it > 0 })?.also { grants.grant(browser.packageName, car.artworkUris(listOf(it))) }
+                } ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                LibraryResult.ofItem(item, null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LibraryResult.ofError(SessionError(SessionError.ERROR_IO, car.browseWords(mediaId, e)))
+            }
         }
 
         // Any list a car can open is taken at once, without asking anything

@@ -77,9 +77,12 @@ class CarArtGrants(
         synchronized(lock) {
             if (closed) return
             closed = true
-            revokeEvery(root)
-            granted.clear()
-            packagesHeld.set(0)
+            try {
+                revokeEvery(root)
+            } finally {
+                granted.clear()
+                packagesHeld.set(0)
+            }
         }
     }
 
@@ -101,7 +104,9 @@ class CarArtGrants(
             grantOne = { packageName, uri ->
                 runCatching { context.grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             },
-            revokeEvery = { root -> context.revokeUriPermission(root, Intent.FLAG_GRANT_READ_URI_PERMISSION) },
+            revokeEvery = { root ->
+                runCatching { context.revokeUriPermission(root, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            },
             root = authorityRoot(),
             revokeOne = { packageName, uri ->
                 runCatching { context.revokeUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }

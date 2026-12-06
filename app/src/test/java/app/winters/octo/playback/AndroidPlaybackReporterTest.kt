@@ -159,6 +159,51 @@ class AndroidPlaybackReporterTest {
     }
 
     @Test
+    fun manualSkipToNextSongDoesNotEmitBogusSeekOnOutgoingSong() = runTest {
+        var pos = 0L
+        val itemA = streamItem("ext-a", "q:run:20")
+        val itemB = streamItem("ext-b", "q:run:21")
+        var current: MediaItem? = itemA
+        val sent = mutableListOf<PlaybackReport>()
+        val reporter = AndroidPlaybackReporter(
+            scope = backgroundScope,
+            currentItem = { current },
+            positionMs = { pos },
+            isPlaying = { true },
+            speed = { 1.0 },
+            session = { ReportSession("srv-1", "srv-1", setOf("$OCTO_PLAYBACK_REPORT:1")) },
+            fromAnotherServer = { ref, inUse -> ref.sourceId != null && ref.sourceId != inUse },
+            restartCount = { 0 },
+            send = { _, r ->
+                sent += r
+                true
+            },
+            nowMs = { testScheduler.currentTime },
+        )
+
+        reporter.onMediaItemTransition(itemA, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+        runCurrent()
+        assertEquals(2, sent.size)
+
+        // User skips from itemA at 45s to itemB at 0s: ExoPlayer emits DISCONTINUITY_REASON_SEEK
+        // across items before onMediaItemTransition. Outgoing itemA must get stopped at 45s with
+        // no spurious seek report at 0ms beforehand.
+        advanceTimeBy(45_000L)
+        sent.clear()
+        val oldPos = Player.PositionInfo(null, 0, itemA, null, 0, 45_000L, 45_000L, -1, -1)
+        val newPos = Player.PositionInfo(null, 1, itemB, null, 1, 0L, 0L, -1, -1)
+        current = itemB
+        pos = 0L
+        reporter.onPositionDiscontinuity(oldPos, newPos, Player.DISCONTINUITY_REASON_SEEK)
+        reporter.onMediaItemTransition(itemB, Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+        runCurrent()
+
+        assertEquals(listOf("ext-a" to "stopped", "ext-b" to "starting", "ext-b" to "playing"), sent.map { it.mediaId to it.state })
+        assertEquals(45_000L, sent[0].positionMs)
+        reporter.release()
+    }
+
+    @Test
     fun reportsMatchStreamIdentityThroughRestartAndSuppressesTransientIdleOnly() = runTest {
         var pos = 0L
         var playing = false

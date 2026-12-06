@@ -151,6 +151,7 @@ internal class AndroidPlaybackReporter<C>(
             synchronized(lock) {
                 pendingPreviousPosMs = oldPosition.positionMs.coerceAtLeast(0L)
             }
+            return
         }
         if (reason != Player.DISCONTINUITY_REASON_SEEK && reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) return
         val now = nowMs()
