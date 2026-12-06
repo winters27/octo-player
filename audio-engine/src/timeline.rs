@@ -67,6 +67,15 @@ impl Timeline {
         inner.last = None;
     }
 
+    /// Replaces the timeline with a single held moment under one lock so concurrent
+    /// readers never observe an empty gap during a device close or reopen.
+    pub fn replace_with_hold(&self, from: u64, moment: Option<Moment>) {
+        let mut inner = self.lock();
+        inner.markers.clear();
+        inner.hold = moment.map(|m| (from, m));
+        inner.last = moment;
+    }
+
     /// The markers from `after` (exclusive) up to `upto` (inclusive), for
     /// the events of songs starting. `upto` is heard, so once they are
     /// collected the markers well behind it are let go, and the timeline

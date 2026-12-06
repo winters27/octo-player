@@ -63,11 +63,11 @@ final class Launch {
     private static let log = Logger(subsystem: "app.winters.octo", category: "drive")
 
     private init() {
-        safeStartPending = LaunchRecord.needsSafeStart(LaunchRecord.read(DiagnosticsFiles.launch) ?? [],
-                                                       excludingPid: ProcessInfo.processInfo.processIdentifier)
         Diagnostics.shared.start()
         MemoryRelief.shared.startSampling()
         Diagnostics.shared.phase(.`init`)
+        safeStartPending = LaunchRecord.needsSafeStart(LaunchRecord.read(DiagnosticsFiles.launch) ?? [],
+                                                       excludingPid: ProcessInfo.processInfo.processIdentifier)
         let shell = Self.driveShell()
         gate = Gate(shell: shell, effects: Gate.Effects(
             probe: { [unowned self] startedLocked in self.probe(startedLocked: startedLocked) },

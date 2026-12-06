@@ -1737,6 +1737,12 @@ impl Player {
     // heard last.
     fn reopen_output(&mut self, report: bool) {
         let heard = self.shared.timeline.at(self.shared.heard_frame()).or(self.lost_at);
+        let keeping_place = self.mixer.is_some() && !self.ended;
+        // Hold the heard place atomically before dropping output or emitting any Device
+        // error, so a listener reading position() never observes an empty gap.
+        if keeping_place {
+            self.hold_place(heard);
+        }
         self.driver.close();
         self.out = None;
         *self.shared.output.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -1744,24 +1750,26 @@ impl Player {
         if self.out.is_some() {
             self.shared.device_reopens.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        if self.mixer.is_none() || self.ended {
+        if !keeping_place {
             self.lost_at = None;
             return;
         }
         if self.out.is_none() {
-            self.hold_place(heard);
             return;
         }
         self.lost_at = None;
-        // The ring and its clock start over on the new device.
-        self.shared.timeline.clear();
+        // The ring and its clock start over on the new device; keep the held
+        // moment intact across start_current so concurrent position() readers
+        // never see an empty gap before the new hold is installed.
         self.mixer = None;
         let resume = heard.and_then(|m| self.index_of(m.key).map(|i| (i, m.secs)));
         if let Some((index, secs)) = resume {
             self.current = Some(index);
             self.start_current(secs, Transition::Seek, EndReason::Skipped);
-        } else {
+        } else if self.current.is_some() {
             self.start_current(0.0, Transition::Start, EndReason::Skipped);
+        } else {
+            self.shared.timeline.clear();
         }
     }
 
@@ -1769,10 +1777,7 @@ impl Player {
     // once one opens, and shows it as the position meanwhile.
     fn hold_place(&mut self, moment: Option<Moment>) {
         self.lost_at = moment;
-        self.shared.timeline.clear();
-        if let Some(m) = moment {
-            self.shared.timeline.hold(0, m);
-        }
+        self.shared.timeline.replace_with_hold(0, moment);
     }
 
     fn wake_device(&mut self) {

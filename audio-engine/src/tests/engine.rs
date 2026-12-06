@@ -1940,3 +1940,65 @@ fn device_reopens_are_counted() {
     });
     engine.shutdown();
 }
+
+#[test]
+fn a_lost_device_never_drops_the_held_item_under_concurrent_position_reads() {
+    let dir = temp_dir();
+    let a = dir.join("a.wav");
+    write_wav(&a, RATE, 2, &sine(300.0, RATE, 2, 0, RATE as usize * 15, 0.3));
+    let (driver, pump) = NullDriver::driven(RATE, 2, None);
+    let (trouble, refuse) = (driver.events(), driver.refusal());
+    let engine = Arc::new(Engine::with_driver(Box::new(move || Box::new(driver))));
+    let events = Arc::new(Recorder::default());
+    engine.set_listener(events.clone());
+    engine.load(vec![item("a", &a)], 0, 0, true).unwrap();
+    pump.play();
+    events.wait_for("start", Duration::from_secs(10), |e| matches!(e, EngineEvent::TrackStarted { .. }));
+    for _ in 0..20 {
+        pump.play();
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader_engine = engine.clone();
+    let reader_stop = stop.clone();
+    let reader = std::thread::spawn(move || {
+        let mut reads = 0usize;
+        while !reader_stop.load(Ordering::Acquire) {
+            let pos = reader_engine.position();
+            assert_eq!(
+                pos.item_id.as_deref(),
+                Some("a"),
+                "held item flickered to {:?} at read #{reads}",
+                pos.item_id
+            );
+            reads += 1;
+        }
+        reads
+    });
+
+    let device_errors = || {
+        events
+            .all()
+            .iter()
+            .filter(|e| matches!(e, EngineEvent::Error { kind: ErrorKind::Device, .. }))
+            .count()
+    };
+
+    for cycle in 1..=8 {
+        refuse.store(true, Ordering::Release);
+        trouble.lock().unwrap().push(DeviceEvent::Lost(format!("unplugged-{cycle}")));
+        wait_until("the device error", || device_errors() == cycle);
+        let held = engine.position();
+        assert_eq!(held.item_id.as_deref(), Some("a"));
+        refuse.store(false, Ordering::Release);
+        engine.play().unwrap();
+        for _ in 0..8 {
+            pump.play();
+        }
+    }
+
+    stop.store(true, Ordering::Release);
+    let reads = reader.join().expect("reader thread");
+    assert!(reads > 0);
+    engine.shutdown();
+}
