@@ -40,7 +40,7 @@ env:
   # "on" builds the Mac DMG on a tag and makes the release wait for it;
   # "off" leaves them out. Set it to "on" once the five MACOS_* secrets
   # above are in the repository.
-  MACOS_DMG: "off"
+  MACOS_DMG: "on"
 
 jobs:
   version:
