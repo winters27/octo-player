@@ -312,7 +312,7 @@ jobs:
   crash-test-mac:
     needs: [version, package]
     if: ${{ !cancelled() && contains(needs.version.outputs.platforms, 'macos-arm64') }}
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - name: Download the Mac installer
