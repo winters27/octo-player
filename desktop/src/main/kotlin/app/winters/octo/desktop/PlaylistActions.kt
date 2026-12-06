@@ -59,7 +59,7 @@ suspend fun AppState.loadPlaylist(id: String): String? {
     val client = connection?.client ?: return null
     return try {
         val read = client.playlist(id)
-        if ((playlistSaves[id] ?: 0) == 0) playlistViews[id] = PlaylistView(client, read)
+        if ((playlistSaves[id] ?: 0) == 0) putPlaylistView(id, PlaylistView(client, read))
         null
     } catch (e: SubsonicException.NotFound) {
         playlistGone(id)
@@ -98,7 +98,7 @@ internal fun playlistFailure(e: SubsonicException): String {
 fun AppState.playlistGone(id: String) {
     dropPlaylist(id)
     if (isPinned(id)) setPinned(id, false)
-    playlistViews.remove(id)
+    removePlaylistView(id)
     jumpList?.forget(JumpTarget(JumpKind.Playlist, id, ""))
     refreshPlaylists()
 }
@@ -124,7 +124,7 @@ private fun AppState.editPlaylist(
     val client = connection?.client ?: return
     val before = playlistViews[id]?.takeIf { it.client === client }
     val shown = before?.let { PlaylistView(client, change(it.playlist)) }
-    if (shown != null) playlistViews[id] = shown
+    if (shown != null) putPlaylistView(id, shown)
     playlistSaves[id] = (playlistSaves[id] ?: 0) + 1
     scope.launch {
         try {
@@ -132,7 +132,7 @@ private fun AppState.editPlaylist(
             refreshPlaylists()
         } catch (e: SubsonicException) {
             // Unless a later edit has already replaced this one.
-            if (before != null && playlistViews[id] === shown) playlistViews[id] = before
+            if (before != null && playlistViews[id] === shown) putPlaylistView(id, before)
             notice = "$failure: ${playlistFailure(e)}"
         } finally {
             val left = (playlistSaves[id] ?: 1) - 1
@@ -172,7 +172,7 @@ fun AppState.reorderPlaylist(id: String, songs: List<Song>, move: SongMove? = nu
             val order = move?.let { reapplied(it, fresh.entry.map(Song::id)) }
             if (order == null) {
                 // The page shows the list as it is now.
-                playlistViews[id] = PlaylistView(client, fresh)
+                putPlaylistView(id, PlaylistView(client, fresh))
                 throw SubsonicException.Server(0, PLAYLIST_CHANGED_TRY_AGAIN, conflict = true)
             }
             client.replacePlaylistSongs(id, order.map { fresh.entry[it].id }, formPost, ifStamp = fresh.changed, ownIds = true)
@@ -264,7 +264,7 @@ fun AppState.deletePlaylist(playlist: Playlist) {
         }
         if (isPinned(playlist.id)) setPinned(playlist.id, false)
         settings.update { it.copy(recentPlaylists = it.recentPlaylists - playlist.id) }
-        playlistViews.remove(playlist.id)
+        removePlaylistView(playlist.id)
         if ((navigator.current.page as? Page.Playlist)?.id == playlist.id && !navigator.back()) navigator.go(Page.Home)
         refreshPlaylists()
     }

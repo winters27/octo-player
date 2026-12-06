@@ -212,6 +212,10 @@ class IconFits(private val cap: Int = 4096, private val decide: (IconRecipe, Int
     }
 }
 
+// Shared UI-thread paint for fading multi-path crisp icons; Skia saveLayer
+// copies SkPaint by value immediately.
+private val crispLayerPaint by lazy { Paint() }
+
 // Draws `vector` fitted when its fit is known, else through `plain` (the
 // vector as written).
 class CrispPainter(private val vector: ImageVector, private val plain: Painter, private val fits: IconFits = IconFits.shared) : Painter() {
@@ -239,7 +243,8 @@ class CrispPainter(private val vector: ImageVector, private val plain: Painter, 
         if (alpha < 1f && fitted.paths.size > 1) {
             // Overlapping paths fade as one, as the vector's do.
             val canvas = drawContext.canvas
-            canvas.saveLayer(Rect(Offset.Zero, size), Paint().also { it.alpha = alpha })
+            crispLayerPaint.alpha = alpha
+            canvas.saveLayer(Rect(Offset.Zero, size), crispLayerPaint)
             fitted.paths.forEach { drawPath(it, Color.White, colorFilter = filter) }
             canvas.restore()
         } else {

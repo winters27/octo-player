@@ -49,6 +49,7 @@ import app.winters.octo.audio.loopVideoAvailable
 import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.artworkRim
 import app.winters.octo.desktop.ui.DarkInk
+import app.winters.octo.desktop.ui.LateClose
 import app.winters.octo.subsonic.AnimatedClip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -210,6 +211,7 @@ fun LoopFrames(file: File?, play: LoopPlay, modifier: Modifier = Modifier, fadeM
     var size by remember { mutableStateOf(IntSize.Zero) }
     val feed = rememberLoopFeed(file, play, size, fadeMs = fadeMs, onFrame = onFrame)
     val paint = remember { Paint() }
+    DisposableEffect(paint) { onDispose { LateClose.close(paint) } }
     Spacer(
         modifier
             .onSizeChanged { size = it }
@@ -270,14 +272,19 @@ internal class TinyCopier : AutoCloseable {
 private suspend fun readFrames(video: LoopVideo, feed: LoopFeed, onFrame: (ULong) -> Unit) = withContext(Dispatchers.IO) {
     val width = video.width().toInt()
     val height = video.height().toInt()
-    val bitmap = Bitmap()
-    val small = feed.small?.let { Surface.makeRasterN32Premul(it.width, it.height) }
-    val tiny = feed.tiny?.let { Surface.makeRasterN32Premul(it.width, it.height) }
-    val paint = Paint()
-    val tinies = TinyCopier()
+    var bitmap: Bitmap? = null
+    var small: Surface? = null
+    var tiny: Surface? = null
+    var paint: Paint? = null
+    var tinies: TinyCopier? = null
     try {
-        if (!bitmap.allocPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))) return@withContext
-        val pixels = bitmap.peekPixels() ?: return@withContext
+        val bmp = Bitmap().also { bitmap = it }
+        small = feed.small?.let { Surface.makeRasterN32Premul(it.width, it.height) }
+        tiny = feed.tiny?.let { Surface.makeRasterN32Premul(it.width, it.height) }
+        val p = Paint().also { paint = it }
+        val tc = TinyCopier().also { tinies = it }
+        if (!bmp.allocPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))) return@withContext
+        val pixels = bmp.peekPixels() ?: return@withContext
         val address = pixels.addr.toULong()
         val rowBytes = pixels.rowBytes.toUInt()
         val length = pixels.computeByteSize().toULong()
@@ -290,29 +297,44 @@ private suspend fun readFrames(video: LoopVideo, feed: LoopFeed, onFrame: (ULong
                 continue
             }
             have = video.copyFrame(address, rowBytes, length, have)
-            bitmap.notifyPixelsChanged()
-            val frame = SkiaImage.makeFromBitmap(bitmap)
-            if (small != null) {
-                small.canvas.drawImageRect(frame, all, Rect.makeWH(small.width.toFloat(), small.height.toFloat()), Shrink, paint, true)
-                val copy = small.makeImageSnapshot()
-                if (tiny != null) {
-                    tinies.draw(copy, tiny)
-                    feed.tinies?.put(tiny.makeImageSnapshot())
+            bmp.notifyPixelsChanged()
+            var frame: SkiaImage? = SkiaImage.makeFromBitmap(bmp)
+            var copy: SkiaImage? = null
+            try {
+                val sm = small
+                if (sm != null) {
+                    sm.canvas.drawImageRect(frame!!, all, Rect.makeWH(sm.width.toFloat(), sm.height.toFloat()), Shrink, p, true)
+                    copy = sm.makeImageSnapshot()
+                    val ty = tiny
+                    if (ty != null) {
+                        tc.draw(copy, ty)
+                        val tinySnap = ty.makeImageSnapshot()
+                        val tiniesBox = feed.tinies
+                        if (tiniesBox != null) tiniesBox.put(tinySnap) else tinySnap.close()
+                    }
+                    val smallsBox = feed.smalls
+                    val handed = copy
+                    copy = null
+                    if (smallsBox != null) smallsBox.put(handed) else handed.close()
                 }
-                feed.smalls?.put(copy)
+                val handedFrame = frame!!
+                frame = null
+                feed.frames.put(handedFrame)
+            } finally {
+                copy?.close()
+                frame?.close()
             }
-            feed.frames.put(frame)
             withContext(Dispatchers.Main) {
                 feed.frames.arrived.intValue++
                 onFrame(have)
             }
         }
     } finally {
-        bitmap.close()
-        small?.close()
+        tinies?.close()
+        paint?.close()
         tiny?.close()
-        paint.close()
-        tinies.close()
+        small?.close()
+        bitmap?.close()
     }
 }
 // The album's square loop over its cover: the cover first, then the loop

@@ -1189,6 +1189,7 @@ fn the_live_tap_hears_the_playing_song_before_shaping() {
     let a = dir.join("a.wav");
     dc_file(&a, 48_000, 8_192, 0);
     let mut mixer = Mixer::new(RATE, 0, &SoundSettings::default(), Pace::default());
+    mixer.set_tapping(true);
     let mut lane = Lane::new(deck(1, &a), Loudness::default(), &ReplayGainSettings::default(), RATE);
     lane.last = true;
     mixer.start(lane, Transition::Start);
@@ -1199,6 +1200,78 @@ fn the_live_tap_hears_the_playing_song_before_shaping() {
     let body = live.body_level_db.unwrap();
     assert!((body - 20.0 * 0.125f64.log10()).abs() < 1e-3, "{body}");
     assert!(mixer.live_analysis(2, None).is_none());
+}
+
+#[test]
+fn live_tap_stays_off_until_enabled_and_skips_live_streams() {
+    let dir = temp_dir();
+    let a = dir.join("a.wav");
+    dc_file(&a, 48_000, 8_192, 0);
+
+    // Tapping defaults to off: nothing is accumulated.
+    let mut mixer = Mixer::new(RATE, 0, &SoundSettings::default(), Pace::default());
+    let mut lane = Lane::new(deck(1, &a), Loudness::default(), &ReplayGainSettings::default(), RATE);
+    lane.last = true;
+    mixer.start(lane, Transition::Start);
+    render_all(&mut mixer);
+    assert!(mixer.live_analysis(1, None).is_none(), "tap must stay empty when tapping is off");
+
+    // Live stream skips tapping even when tapping is enabled.
+    let mut mixer = Mixer::new(RATE, 0, &SoundSettings::default(), Pace::default());
+    mixer.set_tapping(true);
+    let live_deck =
+        Deck::open(1, a.to_string_lossy().into(), 0.0, HttpOptions { live: true, ..Default::default() });
+    let mut lane = Lane::new(live_deck, Loudness::default(), &ReplayGainSettings::default(), RATE);
+    lane.last = true;
+    mixer.start(lane, Transition::Start);
+    render_all(&mut mixer);
+    assert!(mixer.live_analysis(1, None).is_none(), "live stream must not feed live tap");
+}
+
+#[test]
+fn live_tap_resets_on_clear_and_start_but_persists_across_seek() {
+    let dir = temp_dir();
+    let a = dir.join("a.wav");
+    dc_file(&a, 96_000, 8_192, 0);
+    let mut mixer = Mixer::new(RATE, 0, &SoundSettings::default(), Pace::default());
+    mixer.set_tapping(true);
+    let mut lane = Lane::new(deck(1, &a), Loudness::default(), &ReplayGainSettings::default(), RATE);
+    lane.last = true;
+    mixer.start(lane, Transition::Start);
+
+    // Render ~0.5 s of audio.
+    let mut markers = Vec::new();
+    let mut made = 0;
+    let until = Instant::now() + Duration::from_secs(5);
+    while made < 24_000 {
+        let mut block = vec![0.0; 1024];
+        let (n, _) = mixer.render(&mut block, &mut markers);
+        made += n;
+        if n == 0 {
+            assert!(Instant::now() < until, "mixer stalled");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let before_seek = mixer.live_analysis(1, None).expect("tapped before seek");
+    assert!(before_seek.heard_ms >= 400, "heard {}", before_seek.heard_ms);
+
+    // Seeking within the same song preserves what the tap already heard.
+    mixer.seek(0.25);
+    let after_seek = mixer.live_analysis(1, None).expect("tap preserved across seek");
+    assert_eq!(after_seek.heard_ms, before_seek.heard_ms);
+
+    // Clearing the mixer drops the tap immediately.
+    mixer.clear();
+    assert!(mixer.live_analysis(1, None).is_none(), "clear must reset live tap");
+
+    // Turning tapping off drops an active tap too.
+    let mut lane = Lane::new(deck(1, &a), Loudness::default(), &ReplayGainSettings::default(), RATE);
+    lane.last = true;
+    mixer.start(lane, Transition::Start);
+    render_all(&mut mixer);
+    assert!(mixer.live_analysis(1, None).is_some());
+    mixer.set_tapping(false);
+    assert!(mixer.live_analysis(1, None).is_none(), "disabling tapping must reset live tap");
 }
 
 #[test]

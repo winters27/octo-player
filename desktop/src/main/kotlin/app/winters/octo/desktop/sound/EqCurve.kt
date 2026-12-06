@@ -286,11 +286,21 @@ private fun DrawScope.grid(plot: Plot, ink: Color) {
     drawLine(ink.copy(alpha = 0.14f), Offset(plot.left, zero), Offset(plot.right, zero), 1f)
 }
 
-private val glowPaint = org.jetbrains.skia.Paint().apply {
-    isAntiAlias = true
-    mode = PaintMode.STROKE
-    strokeCap = PaintStrokeCap.ROUND
-    strokeJoin = PaintStrokeJoin.ROUND
+private val glowPaint by lazy {
+    org.jetbrains.skia.Paint().apply {
+        isAntiAlias = true
+        mode = PaintMode.STROKE
+        strokeCap = PaintStrokeCap.ROUND
+        strokeJoin = PaintStrokeJoin.ROUND
+    }
+}
+
+private val glowBlurs by lazy {
+    arrayOf(
+        MaskFilter.makeBlur(FilterBlurMode.NORMAL, 15f),
+        MaskFilter.makeBlur(FilterBlurMode.NORMAL, 6f),
+        MaskFilter.makeBlur(FilterBlurMode.NORMAL, 1.8f),
+    )
 }
 
 private fun DrawScope.curve(plot: Plot, gains: List<Float>, color: Color, lit: Float, glow: Color) {
@@ -315,11 +325,17 @@ private fun DrawScope.curve(plot: Plot, gains: List<Float>, color: Color, lit: F
     // progress line has.
     if (lit > 0f) {
         drawIntoCanvas { canvas ->
-            for (spread in floatArrayOf(2.5f, 1f, 0.3f)) {
-                glowPaint.color = glow.copy(alpha = 0.4f * lit / 3f).toArgb()
-                glowPaint.strokeWidth = stroke
-                glowPaint.maskFilter = MaskFilter.makeBlur(FilterBlurMode.NORMAL, 6f * spread)
-                canvas.skiaCanvas.drawPath(path.asSkiaPath(), glowPaint)
+            val skia = canvas.skiaCanvas
+            val skiaPath = path.asSkiaPath()
+            glowPaint.color = glow.copy(alpha = 0.4f * lit / 3f).toArgb()
+            glowPaint.strokeWidth = stroke
+            try {
+                for (blur in glowBlurs) {
+                    glowPaint.maskFilter = blur
+                    skia.drawPath(skiaPath, glowPaint)
+                }
+            } finally {
+                glowPaint.maskFilter = null
             }
         }
     }

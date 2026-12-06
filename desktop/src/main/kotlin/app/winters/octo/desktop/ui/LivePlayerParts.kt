@@ -201,8 +201,9 @@ fun OnTitleCapitals(style: TextStyle, content: @Composable () -> Unit) {
         val baseline = measurer.measure("H", style, maxLines = 1).firstBaseline
         val size = with(density) { style.fontSize.toPx() }
         val bold = (style.fontWeight ?: FontWeight.Normal) >= FontWeight.SemiBold
-        val typeface = FontMgr.default.matchFamilyStyle(null, if (bold) FontStyle.BOLD else FontStyle.NORMAL)
-        val cap = typeface?.let { Font(it, size).metrics.capHeight } ?: (size * 0.7f)
+        val cap = FontMgr.default.matchFamilyStyle(null, if (bold) FontStyle.BOLD else FontStyle.NORMAL)?.use { typeface ->
+            Font(typeface, size).use { it.metrics.capHeight }
+        } ?: (size * 0.7f)
         baseline - cap / 2
     }
     Box(Modifier.height(with(density) { (middle * 2).toDp() }).wrapContentHeight(unbounded = true), contentAlignment = Alignment.Center) { content() }

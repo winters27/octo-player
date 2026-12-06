@@ -47,21 +47,22 @@ fun Outline.toSkiaPath(scale: Float): Path = toComposePath(scale).asSkiaPath()
 fun rasterize(outlines: List<Outline>, viewport: Float, px: Int): ByteArray {
     fitRasters.incrementAndGet()
     val info = ImageInfo.makeA8(px, px)
-    val bitmap = Bitmap()
-    bitmap.allocPixels(info)
-    val canvas = Canvas(bitmap)
-    val paint = Paint().apply {
-        isAntiAlias = true
-        color = 0xFFFFFFFF.toInt()
+    return Bitmap().use { bitmap ->
+        bitmap.allocPixels(info)
+        Canvas(bitmap).use { canvas ->
+            Paint().apply {
+                isAntiAlias = true
+                color = 0xFFFFFFFF.toInt()
+            }.use { paint ->
+                // Drawn in the icon's own units under a scale, as a vector is.
+                canvas.scale(px / viewport, px / viewport)
+                outlines.forEach { outline ->
+                    outline.toSkiaPath(1f).use { path -> canvas.drawPath(path, paint) }
+                }
+            }
+        }
+        bitmap.readPixels(info, px, 0, 0) ?: ByteArray(px * px)
     }
-    // Drawn in the icon's own units under a scale, as a vector is.
-    canvas.scale(px / viewport, px / viewport)
-    outlines.forEach { outline -> canvas.drawPath(outline.toSkiaPath(1f), paint) }
-    val pixels = bitmap.readPixels(info, px, 0, 0) ?: ByteArray(px * px)
-    paint.close()
-    canvas.close()
-    bitmap.close()
-    return pixels
 }
 
 // What a drawn icon's pixels hold: how many are solid (coverage 0.85 and

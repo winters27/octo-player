@@ -150,6 +150,9 @@ const val PASSING_NOTICE_MS = 6_000L
 // How many songs that could not play keep their mark in their rows.
 const val FAILED_SONGS_KEPT = 500
 
+// How many open playlist views are kept in memory at once.
+internal const val MAX_PLAYLIST_VIEWS = 24
+
 // The panel that can open on the right of the main area.
 enum class SidePanel(val key: String) {
     Queue("queue"),
@@ -524,10 +527,27 @@ class AppState(
     // shows at once and goes back if the server refuses it. Each is kept
     // with the server it came from. See PlaylistActions.kt.
     internal val playlistViews = mutableStateMapOf<String, PlaylistView>()
+    private val playlistViewOrder = ArrayDeque<String>()
 
     // How many edits of each playlist are on their way to the server. A
     // fresh read is not shown until none are, so it cannot undo one.
     internal val playlistSaves = mutableStateMapOf<String, Int>()
+
+    internal fun putPlaylistView(id: String, view: PlaylistView) {
+        playlistViews[id] = view
+        playlistViewOrder.remove(id)
+        playlistViewOrder.addLast(id)
+        while (playlistViews.size > MAX_PLAYLIST_VIEWS) {
+            val victim = playlistViewOrder.firstOrNull { it != id && (playlistSaves[it] ?: 0) == 0 } ?: break
+            playlistViewOrder.remove(victim)
+            playlistViews.remove(victim)
+        }
+    }
+
+    internal fun removePlaylistView(id: String) {
+        playlistViews.remove(id)
+        playlistViewOrder.remove(id)
+    }
 
     // ---- The queue's edits and Autoplay (see QueueActions.kt) ----
 
@@ -693,6 +713,7 @@ class AppState(
         val views = viewsOf(connection)
         val old = upgrades
         val oldDownloads = downloads
+        val oldFetches = fetches
         together {
             show(connection, views)
             notice = note
@@ -702,6 +723,7 @@ class AppState(
             failedSongs.clear()
             failedOrder.clear()
             playlistViews.clear()
+            playlistViewOrder.clear()
             playlistSaves.clear()
             infoSong = null
             // Back and forward start afresh for this account.
@@ -709,6 +731,7 @@ class AppState(
         }
         old?.close()
         oldDownloads?.close()
+        oldFetches?.close()
         startReading(views)
         startListening(connection)
         crash?.signedIn()
@@ -719,9 +742,11 @@ class AppState(
         val views = viewsOf(connection)
         val old = upgrades
         val oldDownloads = downloads
+        val oldFetches = fetches
         together { show(connection, views) }
         old?.close()
         oldDownloads?.close()
+        oldFetches?.close()
         startReading(views)
     }
 
@@ -927,6 +952,7 @@ class AppState(
         libraryWatch = null
         upgrades?.close()
         downloads?.close()
+        fetches?.close()
         together {
             signInForm = form
             connection = null
@@ -945,6 +971,14 @@ class AppState(
             playlists = emptyList()
             folderTree = PlaylistFolderTree.Empty
             fullPlayer = false
+            starOverrides.clear()
+            ratingOverrides.clear()
+            failedSongs.clear()
+            failedOrder.clear()
+            playlistViews.clear()
+            playlistViewOrder.clear()
+            playlistSaves.clear()
+            infoSong = null
             navigator.startOver()
         }
     }

@@ -371,6 +371,12 @@ struct LiveTap {
 }
 
 impl LiveTap {
+    fn reset(&mut self) {
+        self.key = None;
+        self.analyzer = LiveAnalyzer::new();
+        self.mono.clear();
+    }
+
     fn feed(&mut self, key: u64, start_secs: f64, rate: u32, stereo: &[f32], gain: f32) {
         if self.key != Some(key) {
             self.key = Some(key);
@@ -612,6 +618,7 @@ pub struct Mixer {
     planned: Option<PlannedFade>,
     rated: Option<Rated>,
     tap: LiveTap,
+    tapping: bool,
     pace: PaceStage,
     shaper: SoundShaper,
     settings: SoundSettings,
@@ -656,6 +663,7 @@ impl Mixer {
             planned: None,
             rated: None,
             tap: LiveTap { key: None, analyzer: LiveAnalyzer::new(), mono: Vec::with_capacity(BLOCK) },
+            tapping: false,
             pace: stage,
             shaper,
             settings: settings.clone(),
@@ -703,6 +711,15 @@ impl Mixer {
         self.planned.as_ref().is_some_and(|p| !p.deck.is_ready())
     }
 
+    /// Enables or disables the live analysis tap. Disabling drops any held
+    /// envelope immediately.
+    pub(crate) fn set_tapping(&mut self, on: bool) {
+        self.tapping = on;
+        if !on {
+            self.tap.reset();
+        }
+    }
+
     /// What the live tap has learned so far about song `key`, while it is
     /// the one playing (the incoming one, during a blend). `tag_bpm` picks
     /// the tempo's octave.
@@ -718,6 +735,7 @@ impl Mixer {
         self.lift = None;
         self.planned = None;
         self.rated = None;
+        self.tap.reset();
         self.next_transition = Some(transition);
         self.tail_left = self.shaper.latency();
     }
@@ -730,6 +748,7 @@ impl Mixer {
         self.lift = None;
         self.planned = None;
         self.rated = None;
+        self.tap.reset();
         self.pace.clear();
         self.shaper.clear_held();
     }
@@ -1046,6 +1065,10 @@ impl Mixer {
             Some(rated) => (rated.fill(lane, n), rated.available().min(n)),
             None => (lane.fill(n), lane.available().min(n)),
         };
+        let is_live = lane.current().is_live();
+        if is_live && self.tap.key.is_some() {
+            self.tap.reset();
+        }
         let fade_state = self.fade.as_mut().map(|f| f.outgoing.fill(n));
         if let Some(fade) = &self.fade {
             // Both songs sound together; wait for both unless the old one is over.
@@ -1071,7 +1094,9 @@ impl Mixer {
             let transition = self.next_transition.take();
             self.push_mark(key, secs, speed, transition);
             self.mixed += frames as u64;
-            self.tap.feed(key, secs, self.rate, &self.a[..frames * 2], self.song_gain);
+            if self.tapping && !is_live {
+                self.tap.feed(key, secs, self.rate, &self.a[..frames * 2], self.song_gain);
+            }
         } else {
             let got = lane.pull(&mut self.a[..frames * 2], &mut self.spans);
             debug_assert_eq!(got, frames);
@@ -1082,9 +1107,11 @@ impl Mixer {
                 let t = if span.joined { Some(Transition::Gapless) } else { transition.take() };
                 self.push_mark(span.key, span.start_secs, 1.0, t);
                 self.mixed += span.frames as u64;
-                let gain = self.lane.as_ref().map(|l| l.current_gain()).unwrap_or(1.0);
-                let part = &self.a[at * 2..(at + span.frames) * 2];
-                self.tap.feed(span.key, span.start_secs, self.rate, part, gain);
+                if self.tapping && !is_live {
+                    let gain = self.lane.as_ref().map(|l| l.current_gain()).unwrap_or(1.0);
+                    let part = &self.a[at * 2..(at + span.frames) * 2];
+                    self.tap.feed(span.key, span.start_secs, self.rate, part, gain);
+                }
                 at += span.frames;
             }
             self.spans = spans;

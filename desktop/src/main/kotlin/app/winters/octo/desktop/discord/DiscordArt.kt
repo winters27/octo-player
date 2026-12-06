@@ -60,7 +60,13 @@ class DiscordArt(
         },
     )
     private val looking: MutableSet<String> = Collections.synchronizedSet(HashSet())
-    private val failedAt: MutableMap<String, Long> = Collections.synchronizedMap(HashMap())
+    private val failedAt: MutableMap<String, Long> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, Long>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>) = size > keep
+        },
+    )
+
+    internal val failedCount: Int get() = synchronized(failedAt) { failedAt.size }
 
     fun known(now: NowPlaying): DiscordArtwork = known(artQueryOf(now))
 
@@ -97,7 +103,15 @@ class DiscordArt(
         }
     }
 
-    private fun resting(key: String): Boolean = failedAt[key]?.let { clock() - it < RETRY_AFTER_MS } == true
+    private fun resting(key: String): Boolean = synchronized(failedAt) {
+        val at = failedAt[key] ?: return@synchronized false
+        if (clock() - at < RETRY_AFTER_MS) {
+            true
+        } else {
+            failedAt.remove(key)
+            false
+        }
+    }
 
     // The body of a GET, or Unreachable when there was no answer to read.
     private fun get(url: String): String = fetch(url) ?: throw Unreachable()

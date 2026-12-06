@@ -273,11 +273,8 @@ suspend fun coverPicture(loader: ImageLoader, client: SubsonicClient, coverId: S
 suspend fun webPicture(loader: ImageLoader, url: String, px: Int): ByteArray? {
     val result = loader.execute(ImageRequest.Builder(PlatformContext.INSTANCE).data(url).size(px).build())
     val bitmap = (result as? SuccessResult)?.image?.toBitmap() ?: return null
-    val image = Image.makeFromBitmap(bitmap)
-    return try {
-        image.encodeToData(EncodedImageFormat.PNG)?.bytes
-    } finally {
-        image.close()
+    return Image.makeFromBitmap(bitmap).use { image ->
+        image.encodeToData(EncodedImageFormat.PNG)?.use { it.bytes }
     }
 }
 
@@ -437,9 +434,22 @@ class SmoothCoverDecoder(private val source: ImageSource, private val options: O
     override suspend fun decode(): DecodeResult {
         val bytes = source.source().use { it.readByteArray() }
         val image = Image.makeFromEncoded(bytes)
-        val (width, height) = shrunkSize(image.width, image.height, options)
+        val origW: Int
+        val origH: Int
+        val width: Int
+        val height: Int
+        try {
+            origW = image.width
+            origH = image.height
+            val shrunk = shrunkSize(origW, origH, options)
+            width = shrunk.first
+            height = shrunk.second
+        } catch (t: Throwable) {
+            image.close()
+            throw t
+        }
         val bitmap = shrink(image, width, height)
-        return DecodeResult(bitmap.asImage(), isSampled = width < image.width || height < image.height)
+        return DecodeResult(bitmap.asImage(), isSampled = width < origW || height < origH)
     }
 
     class Factory : Decoder.Factory {
@@ -479,18 +489,23 @@ internal fun shrink(image: Image, width: Int, height: Int, step: (Image, Int, In
 
 private fun draw(image: Image, width: Int, height: Int, sampling: SamplingMode): Bitmap {
     val bitmap = Bitmap()
-    bitmap.allocN32Pixels(width, height)
-    Canvas(bitmap).use { canvas ->
-        canvas.drawImageRect(
-            image,
-            Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
-            Rect.makeWH(width.toFloat(), height.toFloat()),
-            sampling,
-            null,
-            true,
-        )
+    try {
+        bitmap.allocN32Pixels(width, height)
+        Canvas(bitmap).use { canvas ->
+            canvas.drawImageRect(
+                image,
+                Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
+                Rect.makeWH(width.toFloat(), height.toFloat()),
+                sampling,
+                null,
+                true,
+            )
+        }
+        return bitmap
+    } catch (t: Throwable) {
+        bitmap.close()
+        throw t
     }
-    return bitmap
 }
 
 // The size a `width` by `height` picture is shrunk to for what it is drawn

@@ -157,13 +157,24 @@ pub fn thumb_buttons(buttons: &Buttons, icons: &[isize; ICON_COUNT]) -> [THUMBBU
     ]
 }
 
+// Owns a set of four Win32 HICON handles and destroys them on drop.
+struct IconSet([isize; ICON_COUNT]);
+
+impl Drop for IconSet {
+    fn drop(&mut self) {
+        for handle in self.0 {
+            destroy_icon(handle);
+        }
+    }
+}
+
 // What the app wants shown, set from any thread and applied on the worker.
 struct Wanted {
     window: isize,
     buttons: Buttons,
     progress: Progress,
     // Icons handed over and not yet taken by the worker.
-    new_icons: Option<[isize; ICON_COUNT]>,
+    new_icons: Option<IconSet>,
     callback: Option<TaskbarCallback>,
 }
 
@@ -236,7 +247,7 @@ pub fn attach(window: isize, callback: Option<TaskbarCallback>) -> Result<(), i3
         let _ = ChangeWindowMessageFilterEx(hwnd, created, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, WM_COMMAND, MSGFLT_ALLOW, None);
         APP_WINDOW.store(window, Ordering::SeqCst);
-        let old = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, app_window_messages as usize as isize);
+        let old = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, app_window_messages as *const () as usize as isize);
         OLD_HANDLER.store(old, Ordering::SeqCst);
     }
     // The window may already have its button, so the buttons are tried now
@@ -256,7 +267,7 @@ pub fn detach() {
             // Something that wrapped the window after us still calls ours,
             // which then keeps passing everything on to the old handler.
             if IsWindow(Some(hwnd)).as_bool()
-                && GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == app_window_messages as usize as isize
+                && GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == app_window_messages as *const () as usize as isize
             {
                 SetWindowLongPtrW(hwnd, GWLP_WNDPROC, old);
                 OLD_HANDLER.store(0, Ordering::SeqCst);
@@ -293,11 +304,10 @@ pub fn set_icons(pixels: &[u8], size: i32) -> Result<(), i32> {
             }
         }
     }
-    let replaced = wanted(|w| w.new_icons.replace(made))?;
-    // Icons handed over twice before the worker took the first are dropped.
-    if let Some(old) = replaced {
-        old.iter().for_each(|h| destroy_icon(*h));
-    }
+    let made = IconSet(made);
+    // Any unconsumed icons previously queued are dropped when `replaced` goes out of scope;
+    // if `wanted(...)` returns `Err(NOT_STARTED)`, `made` is dropped as well.
+    let _replaced = wanted(|w| w.new_icons.replace(made))?;
     post(SYNC, 0);
     Ok(())
 }
@@ -368,7 +378,7 @@ unsafe extern "system" fn app_window_messages(window: HWND, message: u32, w: WPA
 struct Applied {
     list: Option<ITaskbarList3>,
     added: bool,
-    icons: Option<[isize; ICON_COUNT]>,
+    icons: Option<IconSet>,
     buttons: Option<Buttons>,
     progress: Option<Progress>,
 }
@@ -402,11 +412,13 @@ fn apply(again: bool) -> windows::core::Result<()> {
             applied.buttons = None;
             applied.progress = None;
         }
-        let mut retired = None;
-        if let Some(icons) = new_icons {
-            retired = applied.icons.replace(icons);
+        // Install new icons before COM initialization so transient COM errors
+        // keep them in `applied.icons` for Explorer `RECREATED` recovery, while
+        // `_retired` is deterministically destroyed on every exit path.
+        let _retired = new_icons.and_then(|icons| {
             applied.buttons = None;
-        }
+            applied.icons.replace(icons)
+        });
         let list = match &applied.list {
             Some(list) => list.clone(),
             None => {
@@ -418,10 +430,10 @@ fn apply(again: bool) -> windows::core::Result<()> {
             }
         };
         let mut result = Ok(());
-        if let Some(icons) = applied.icons
+        if let Some(icons) = applied.icons.as_ref()
             && applied.buttons.as_ref() != Some(&buttons)
         {
-            let thumb = thumb_buttons(&buttons, &icons);
+            let thumb = thumb_buttons(&buttons, &icons.0);
             let sent = if applied.added {
                 unsafe { list.ThumbBarUpdateButtons(hwnd, &thumb) }
             } else {
@@ -435,10 +447,7 @@ fn apply(again: bool) -> windows::core::Result<()> {
                 Err(e) => result = Err(e),
             }
         }
-        // The icons the buttons used before are let go once replaced.
-        if let Some(old) = retired {
-            old.iter().for_each(|h| destroy_icon(*h));
-        }
+        drop(_retired);
         if applied.progress != Some(progress) {
             let shown = unsafe {
                 if progress.kind == ProgressKind::None {
@@ -512,9 +521,7 @@ fn worker_window() -> Result<isize, i32> {
             APPLIED.with(|cell| {
                 let mut applied = cell.borrow_mut();
                 applied.list = None;
-                if let Some(icons) = applied.icons.take() {
-                    icons.iter().for_each(|h| destroy_icon(*h));
-                }
+                applied.icons = None;
             });
             if apartment.is_ok() {
                 CoUninitialize();
@@ -591,8 +598,13 @@ fn icon(pixels: &[u8], size: i32) -> Result<isize, i32> {
     }
 }
 
+#[cfg(test)]
+static DESTROYED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
 fn destroy_icon(handle: isize) {
     if handle != 0 {
+        #[cfg(test)]
+        DESTROYED.lock().unwrap_or_else(|e| e.into_inner()).push(handle);
         unsafe {
             let _ = DestroyIcon(HICON(handle as *mut _));
         }
@@ -603,6 +615,12 @@ fn destroy_icon(handle: isize) {
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{WS_EX_TOOLWINDOW, WS_POPUP};
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn take_destroyed() -> Vec<isize> {
+        std::mem::take(&mut *DESTROYED.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 
     #[test]
     fn tips_are_cut_to_fit_and_end_in_nul() {
@@ -690,13 +708,14 @@ mod tests {
 
     #[test]
     fn a_hidden_window_of_our_own_takes_every_call() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let window = test_window();
         let handle = window.0 as isize;
         assert_eq!(attach(0, None), Err(BAD_ARGUMENT));
         attach(handle, Some(heard)).expect("attach");
         // The window's handler is wrapped, and goes back when let go.
         let wrapped = unsafe { GetWindowLongPtrW(window, GWLP_WNDPROC) };
-        assert_eq!(wrapped, app_window_messages as usize as isize);
+        assert_eq!(wrapped, app_window_messages as *const () as usize as isize);
         let size = icon_size();
         assert!(size >= 16);
         let pixels = vec![0xFFu8; size as usize * size as usize * 4 * ICON_COUNT];
@@ -722,10 +741,122 @@ mod tests {
         let _ = sync_now();
         detach();
         let restored = unsafe { GetWindowLongPtrW(window, GWLP_WNDPROC) };
-        assert_eq!(restored, test_messages as usize as isize);
+        assert_eq!(restored, test_messages as *const () as usize as isize);
         assert_eq!(set_buttons(Buttons::default()), Err(NOT_STARTED));
         unsafe {
             let _ = DestroyWindow(window);
         }
+    }
+
+    #[test]
+    fn detach_destroys_unconsumed_icons_via_icon_set_drop() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        detach();
+        take_destroyed();
+
+        *WANTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Wanted {
+            window: 0,
+            buttons: Buttons::default(),
+            progress: Progress::default(),
+            new_icons: Some(IconSet([101, 102, 103, 104])),
+            callback: None,
+        });
+        detach();
+        let destroyed = take_destroyed();
+        assert!(
+            [101, 102, 103, 104].iter().all(|h| destroyed.contains(h)),
+            "expected all unconsumed handles destroyed on detach, got {destroyed:?}"
+        );
+    }
+
+    #[test]
+    fn set_icons_destroys_handles_on_not_started_and_on_replace() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        detach();
+        take_destroyed();
+
+        // Simulate a concurrent detach between the WORKER check and wanted(...) lock.
+        let pixels = vec![0xFFu8; 16 * 16 * 4 * ICON_COUNT];
+        WORKER.store(1, Ordering::SeqCst);
+        let result = set_icons(&pixels, 16);
+        WORKER.store(0, Ordering::SeqCst);
+        assert_eq!(result, Err(NOT_STARTED));
+        let destroyed = take_destroyed();
+        assert_eq!(
+            destroyed.len(),
+            ICON_COUNT,
+            "all 4 newly created handles must be destroyed on NOT_STARTED"
+        );
+
+        // Replacing unconsumed icons destroys the previous IconSet, and detach destroys the replacement.
+        *WANTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Wanted {
+            window: 0,
+            buttons: Buttons::default(),
+            progress: Progress::default(),
+            new_icons: Some(IconSet([301, 302, 303, 304])),
+            callback: None,
+        });
+        WORKER.store(1, Ordering::SeqCst);
+        let replaced = set_icons(&pixels, 16);
+        WORKER.store(0, Ordering::SeqCst);
+        assert_eq!(replaced, Ok(()));
+        let destroyed_after_replace = take_destroyed();
+        assert!(
+            [301, 302, 303, 304].iter().all(|h| destroyed_after_replace.contains(h)),
+            "expected previous unconsumed handles destroyed on replace, got {destroyed_after_replace:?}"
+        );
+        detach();
+        let destroyed_after_detach = take_destroyed();
+        assert_eq!(
+            destroyed_after_detach.len(),
+            ICON_COUNT,
+            "replacement handles must be destroyed on detach"
+        );
+    }
+
+    #[test]
+    fn apply_destroys_retired_icons_on_com_error_and_keeps_new_icons_for_retry() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        detach();
+        take_destroyed();
+
+        // Run on a fresh thread without CoInitializeEx so CoCreateInstance fails early with `?`.
+        let handle = thread::spawn(|| {
+            APPLIED.with(|cell| {
+                let mut applied = cell.borrow_mut();
+                applied.list = None;
+                applied.icons = Some(IconSet([501, 502, 503, 504]));
+            });
+            *WANTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Wanted {
+                window: 0,
+                buttons: Buttons::default(),
+                progress: Progress::default(),
+                new_icons: Some(IconSet([401, 402, 403, 404])),
+                callback: None,
+            });
+            let result = apply(false);
+            assert!(result.is_err(), "expected COM error on uninitialized thread");
+
+            let retired = take_destroyed();
+            assert!(
+                [501, 502, 503, 504].iter().all(|h| retired.contains(h)),
+                "retired icons must be destroyed even on early COM error, got {retired:?}"
+            );
+            assert!(
+                [401, 402, 403, 404].iter().all(|h| !retired.contains(h)),
+                "new icons must remain installed in applied.icons for retry"
+            );
+
+            APPLIED.with(|cell| {
+                cell.borrow_mut().icons = None;
+            });
+            let cleared = take_destroyed();
+            assert!(
+                [401, 402, 403, 404].iter().all(|h| cleared.contains(h)),
+                "clearing applied.icons must destroy installed handles, got {cleared:?}"
+            );
+            detach();
+        });
+        handle.join().expect("apply test thread panicked");
     }
 }

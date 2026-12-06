@@ -59,8 +59,8 @@ class WashRenderer(
     // Whether a still frame is kept at all.
     private val keep: Boolean = true,
 ) : AutoCloseable {
-    private val composite = RuntimeShaderBuilder(RuntimeEffect.makeForShader(CompositeShader))
-    private val final = RuntimeShaderBuilder(RuntimeEffect.makeForShader(FinalShader))
+    private val composite = RuntimeEffect.makeForShader(CompositeShader).use { RuntimeShaderBuilder(it) }
+    private val final = RuntimeEffect.makeForShader(FinalShader).use { RuntimeShaderBuilder(it) }
     private val squareBounds = IRect.makeWH(WashSize, WashSize)
     private val placement = FloatArray(6 * WashCopies.size)
     private val smooth: SamplingMode = FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE)
@@ -193,21 +193,26 @@ class WashRenderer(
         composite.uniform("fade", fade)
         final.uniform("seed", seed)
 
-        // Steps 1 and 2, in the square's own pixels.
-        val shader = composite.makeShader()
-        val square = ImageFilter.makeShader(shader, false, squareBounds)
-        val blurred = ImageFilter.makeBlur(spreadAcross, spreadDown, FilterTileMode.MIRROR, square, squareBounds)
-        // Step 3: magnified 2b about its centre and turned in its own space,
-        // stretched over the area.
-        val magnify = 2f * b * zoom
-        val place = Matrix33.makeTranslate(width / 2f, height / 2f)
-            .makeConcat(Matrix33.makeScale(magnify * width / WashSize, magnify * height / WashSize))
-            .makeConcat(turned(motion.turn))
-            .makeConcat(Matrix33.makeTranslate(-WashSize / 2f, -WashSize / 2f))
-        val placed = ImageFilter.makeMatrixTransform(place, smooth, blurred)
-        val washed = ImageFilter.makeRuntimeShader(final, "wash", placed)
-        chainsBuilt++
+        var shader: Shader? = null
+        var square: ImageFilter? = null
+        var blurred: ImageFilter? = null
+        var placed: ImageFilter? = null
+        var washed: ImageFilter? = null
         try {
+            // Steps 1 and 2, in the square's own pixels.
+            shader = composite.makeShader()
+            square = ImageFilter.makeShader(shader, false, squareBounds)
+            blurred = ImageFilter.makeBlur(spreadAcross, spreadDown, FilterTileMode.MIRROR, square, squareBounds)
+            // Step 3: magnified 2b about its centre and turned in its own space,
+            // stretched over the area.
+            val magnify = 2f * b * zoom
+            val place = Matrix33.makeTranslate(width / 2f, height / 2f)
+                .makeConcat(Matrix33.makeScale(magnify * width / WashSize, magnify * height / WashSize))
+                .makeConcat(turned(motion.turn))
+                .makeConcat(Matrix33.makeTranslate(-WashSize / 2f, -WashSize / 2f))
+            placed = ImageFilter.makeMatrixTransform(place, smooth, blurred)
+            washed = ImageFilter.makeRuntimeShader(final, "wash", placed)
+            chainsBuilt++
             paint.imageFilter = washed
             paint.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
             // The chain is worked out over the clip it is drawn in, so it is
@@ -220,11 +225,11 @@ class WashRenderer(
             canvas.restore()
         } finally {
             paint.imageFilter = null
-            washed.close()
-            placed.close()
-            blurred.close()
-            square.close()
-            shader.close()
+            washed?.close()
+            placed?.close()
+            blurred?.close()
+            square?.close()
+            shader?.close()
         }
     }
 

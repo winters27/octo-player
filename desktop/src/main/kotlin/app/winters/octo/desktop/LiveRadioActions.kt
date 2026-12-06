@@ -158,11 +158,8 @@ suspend fun AppState.drawnStationPicture(name: String, stream: String, side: Int
     val client = connection?.client
     val palette = playlistArt.palette(client, order, coverPaletteKey(client?.primaryUrl?.host.orEmpty(), order.sources + listOfNotNull(order.stamp)))
     val bitmap = playlistArt.art(CoverSpec(order.id, order.name, order.line, order.footer, palette, order.coverTitle, order.glyph), side)
-    val image = Image.makeFromBitmap(bitmap.asSkiaBitmap())
-    try {
-        image.encodeToData(EncodedImageFormat.PNG)?.bytes
-    } finally {
-        image.close()
+    Image.makeFromBitmap(bitmap.asSkiaBitmap()).use { image ->
+        image.encodeToData(EncodedImageFormat.PNG)?.use { it.bytes }
     }
 }.getOrNull()
 

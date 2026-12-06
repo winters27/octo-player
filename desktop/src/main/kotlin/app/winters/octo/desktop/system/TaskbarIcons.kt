@@ -36,28 +36,30 @@ fun taskbarIconPixels(size: Int, colour: Int, stop: Boolean = false): ByteArray 
         .also { tint(it, colour) }
 }
 
-private fun drawn(size: Int, draw: (Canvas, Paint) -> Unit): ByteArray {
-    val surface = Surface.makeRaster(ImageInfo.makeN32Premul(size, size))
-    val paint = Paint().apply {
-        color = 0xFFFFFFFF.toInt()
-        isAntiAlias = true
+private fun drawn(size: Int, draw: (Canvas, Paint) -> Unit): ByteArray =
+    Surface.makeRaster(ImageInfo.makeN32Premul(size, size)).use { surface ->
+        Paint().apply {
+            color = 0xFFFFFFFF.toInt()
+            isAntiAlias = true
+        }.use { paint ->
+            draw(surface.canvas, paint)
+        }
+        val info = ImageInfo(size, size, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)
+        Bitmap().use { bitmap ->
+            bitmap.allocPixels(info)
+            surface.readPixels(bitmap, 0, 0)
+            bitmap.readPixels(info, size * 4, 0, 0) ?: ByteArray(size * size * 4)
+        }
     }
-    draw(surface.canvas, paint)
-    val info = ImageInfo(size, size, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)
-    val bitmap = Bitmap().apply { allocPixels(info) }
-    surface.readPixels(bitmap, 0, 0)
-    val pixels = bitmap.readPixels(info, size * 4, 0, 0) ?: ByteArray(size * size * 4)
-    bitmap.close()
-    surface.close()
-    return pixels
-}
 
 // An icon file's paths, filling the square as its grid lays them out, on
 // whole pixels for this size where the fit is kept (as the app's own icons
 // are drawn).
 private fun glyph(canvas: Canvas, paint: Paint, icon: IconSource, size: Int) {
     val scale = size / icon.viewportWidth
-    pixelOutlines(icon, size).drawn.forEach { part -> canvas.drawPath(part.toSkiaPath(scale), paint) }
+    pixelOutlines(icon, size).drawn.forEach { part ->
+        part.toSkiaPath(scale).use { path -> canvas.drawPath(path, paint) }
+    }
 }
 
 // A rounded square in the middle of the icon, as wide as the pause bars

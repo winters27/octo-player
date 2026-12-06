@@ -12,6 +12,8 @@ import app.winters.octo.ui.downloads.AskedSong
 import app.winters.octo.ui.downloads.stillAsked
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
@@ -67,12 +70,17 @@ val FetchPhase.inFlight: Boolean
 // How often to ask how the downloads are going while any is on its way.
 const val FETCH_POLL_MS = 2_000L
 
+internal const val MAX_TERMINAL_PHASES = 1_000
+internal const val MAX_LANDED = 2_000
+internal const val MAX_ALBUMS = 256
+internal const val MAX_ALBUM_FAILURES = 256
+
 // Has an Octo server fetch songs found online into the library: starring a
 // find asks for it, and the server's octoAcquisitions list says how each is
 // going. Only used when the server lists that extension.
 class Fetches(
     private val client: SubsonicClient,
-    private val scope: CoroutineScope,
+    parent: CoroutineScope,
     // Called when a song has arrived, so the library is read again.
     private val onArrived: () -> Unit = {},
     // Called when a song was asked for, so the downloads drawer looks now.
@@ -80,20 +88,39 @@ class Fetches(
     private val pollMs: Long = FETCH_POLL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+
     private val _phases = MutableStateFlow<Map<String, FetchPhase>>(emptyMap())
 
     // Each song asked for, by its id on the server.
     val phases: StateFlow<Map<String, FetchPhase>> = _phases
 
+    private val watchLock = Any()
     private var watch: Job? = null
 
     // The library's own id for each song brought in, once the server names
     // it, so the song plays from the file it fetched rather than streaming
     // from where it was found.
-    private val landed = ConcurrentHashMap<String, String>()
+    private val landed: MutableMap<String, String> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, String>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > MAX_LANDED
+        },
+    )
 
     // When each song was asked for, once the server took the ask.
     private val askedAt = ConcurrentHashMap<String, Long>()
+
+    internal val landedCount: Int get() = synchronized(landed) { landed.size }
+    internal val askedCount: Int get() = askedAt.size
+    internal val isClosed: Boolean get() = !scope.isActive
+
+    fun close() {
+        synchronized(watchLock) {
+            watch?.cancel()
+            watch = null
+        }
+        scope.cancel()
+    }
 
     private val _albums = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
 
@@ -148,7 +175,8 @@ class Fetches(
     fun requestAlbum(albumId: String, songs: List<Song>, outside: Set<String>) {
         _albumFailures.update { it - albumId }
         askableSongs(songs, outside, phases.value).forEach { request(it.id) }
-        _albums.update { it + (albumId to songs.filter { song -> song.id in outside }.map { song -> song.id }.toSet()) }
+        val outsideSet = songs.filter { song -> song.id in outside }.map { song -> song.id }.toSet()
+        _albums.update { capAlbums((it - albumId) + (albumId to outsideSet), _phases.value) }
     }
 
     // The same from a card, which holds none of its songs: reads the album
@@ -162,12 +190,12 @@ class Fetches(
             try {
                 val songs = client.album(albumId).song
                 if (songs.isEmpty()) {
-                    _albumFailures.update { it + (albumId to "the server listed no songs for it") }
+                    _albumFailures.update { capAlbumFailures((it - albumId) + (albumId to "the server listed no songs for it")) }
                 } else {
                     requestAlbum(albumId, songs, outsideIds(songs, index, canFetch = true))
                 }
             } catch (e: SubsonicException) {
-                _albumFailures.update { it + (albumId to "the server could not be asked") }
+                _albumFailures.update { capAlbumFailures((it - albumId) + (albumId to "the server could not be asked")) }
             } finally {
                 _askingAlbums.update { it - albumId }
             }
@@ -183,12 +211,13 @@ class Fetches(
     // no longer has (`has` answers by library id), as when it was deleted,
     // so its "+" asks for it again.
     fun forgetGone(has: (String) -> Boolean) {
-        val gone = landed.filterValues { !has(it) }.keys
+        val snapshot = synchronized(landed) { landed.entries.map { it.key to it.value } }
+        val gone = snapshot.filter { (_, libraryId) -> !has(libraryId) }.mapTo(HashSet()) { it.first }
         if (gone.isEmpty()) return
-        gone.forEach {
-            landed.remove(it)
-            askedAt.remove(it)
+        synchronized(landed) {
+            gone.forEach { landed.remove(it) }
         }
+        gone.forEach { askedAt.remove(it) }
         _phases.update { phases -> phases.filterKeys { it !in gone } }
     }
 
@@ -215,18 +244,21 @@ class Fetches(
                 onAsked()
                 follow()
             } catch (e: SubsonicException) {
-                _phases.update { it + (id to FetchPhase.Failed("the server could not be asked")) }
+                askedAt.remove(id)
+                _phases.update { capTerminalPhases((it - id) + (id to FetchPhase.Failed("the server could not be asked"))) }
             }
         }
     }
 
     // Asks how things are going until nothing is on its way.
     private fun follow() {
-        if (watch?.isActive == true) return
-        watch = scope.launch {
-            while (isActive && _phases.value.values.any { it.inFlight }) {
-                poll()
-                delay(pollMs)
+        synchronized(watchLock) {
+            if (!scope.isActive || watch?.isActive == true) return
+            watch = scope.launch {
+                while (isActive && _phases.value.values.any { it.inFlight }) {
+                    poll()
+                    delay(pollMs)
+                }
             }
         }
     }
@@ -244,19 +276,105 @@ class Fetches(
         }
         val now = clock()
         var arrived = false
+        var dropAsked = emptyList<Pair<String, Long>>()
+        var newlyLanded = emptyList<Pair<String, String>>()
         _phases.update { phases ->
-            phases.mapValues { (id, phase) ->
-                if (!phase.inFlight) return@mapValues phase
-                val entry = list.filter { it.id == id }.maxByOrNull { it.startedAt.orEmpty() }
-                    ?: return@mapValues askedAt[id]?.takeIf { !stillAsked(AskedSong(id, it), since, now) }?.let { FetchPhase.None } ?: phase
-                phaseOf(entry).also {
-                    if (it != FetchPhase.Done) return@also
-                    arrived = true
-                    entry.libraryId?.takeIf(String::isNotBlank)?.let { library -> landed[id] = library }
+            arrived = false
+            val drops = ArrayList<Pair<String, Long>>()
+            val landedNow = ArrayList<Pair<String, String>>()
+            val updated = LinkedHashMap<String, FetchPhase>(phases.size)
+            val newlyTerminal = ArrayList<Pair<String, FetchPhase>>()
+            for ((id, phase) in phases) {
+                if (!phase.inFlight) {
+                    updated[id] = phase
+                    continue
                 }
+                val entry = list.filter { it.id == id }.maxByOrNull { it.startedAt.orEmpty() }
+                if (entry == null) {
+                    val asked = askedAt[id]
+                    if (asked != null && !stillAsked(AskedSong(id, asked), since, now)) {
+                        drops += id to asked
+                    } else {
+                        updated[id] = phase
+                    }
+                    continue
+                }
+                val next = phaseOf(entry)
+                if (next.inFlight) {
+                    updated[id] = next
+                } else {
+                    newlyTerminal += id to next
+                    askedAt[id]?.let { drops += id to it }
+                    if (next == FetchPhase.Done) {
+                        arrived = true
+                        entry.libraryId?.takeIf(String::isNotBlank)?.let { library -> landedNow += id to library }
+                    }
+                }
+            }
+            for ((id, phase) in newlyTerminal) {
+                updated[id] = phase
+            }
+            dropAsked = drops
+            newlyLanded = landedNow
+            capTerminalPhases(updated)
+        }
+        dropAsked.forEach { (id, askedTime) -> askedAt.remove(id, askedTime) }
+        if (newlyLanded.isNotEmpty()) {
+            synchronized(landed) {
+                newlyLanded.forEach { (id, library) -> landed[id] = library }
             }
         }
         if (arrived) onArrived()
+    }
+
+    private fun capTerminalPhases(phases: Map<String, FetchPhase>): Map<String, FetchPhase> {
+        val terminal = phases.values.count { !it.inFlight }
+        if (terminal <= MAX_TERMINAL_PHASES) return phases
+        var drop = terminal - MAX_TERMINAL_PHASES
+        val out = LinkedHashMap<String, FetchPhase>(phases.size - drop)
+        for ((id, phase) in phases) {
+            if (!phase.inFlight && drop > 0) {
+                drop--
+                continue
+            }
+            out[id] = phase
+        }
+        return out
+    }
+
+    private fun capAlbums(albums: Map<String, Set<String>>, phases: Map<String, FetchPhase>): Map<String, Set<String>> {
+        if (albums.size <= MAX_ALBUMS) return albums
+        val out = LinkedHashMap(albums)
+        var excess = out.size - MAX_ALBUMS
+        val iter = out.entries.iterator()
+        while (excess > 0 && iter.hasNext()) {
+            val (_, songIds) = iter.next()
+            val active = songIds.any { phases[it]?.inFlight == true }
+            if (!active) {
+                iter.remove()
+                excess--
+            }
+        }
+        while (out.size > MAX_ALBUMS) {
+            val first = out.keys.firstOrNull() ?: break
+            out.remove(first)
+        }
+        return out
+    }
+
+    private fun capAlbumFailures(failures: Map<String, String>): Map<String, String> {
+        if (failures.size <= MAX_ALBUM_FAILURES) return failures
+        val drop = failures.size - MAX_ALBUM_FAILURES
+        val out = LinkedHashMap<String, String>(MAX_ALBUM_FAILURES)
+        var skipped = 0
+        for ((k, v) in failures) {
+            if (skipped < drop) {
+                skipped++
+                continue
+            }
+            out[k] = v
+        }
+        return out
     }
 }
 

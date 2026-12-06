@@ -366,7 +366,8 @@ class FetchesTest {
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, pollMs = 50, clock = ticking())
         fetches.request("ext1")
-        withTimeout(5_000) { fetches.phases.first { it["ext1"] == FetchPhase.None } }
+        withTimeout(5_000) { fetches.phases.first { "ext1" !in it } }
+        assertEquals(FetchPhase.None, fetches.phase("ext1"))
         scope.cancel()
     }
 
@@ -380,7 +381,8 @@ class FetchesTest {
         withTimeout(5_000) { fetches.phases.first { it["ext1"] is FetchPhase.Downloading } }
         // The server restarted and its list is empty.
         server.answer("getAcquisitions", """"acquisitions":{"acquisition":[]}""")
-        withTimeout(5_000) { fetches.phases.first { it["ext1"] == FetchPhase.None } }
+        withTimeout(5_000) { fetches.phases.first { "ext1" !in it } }
+        assertEquals(FetchPhase.None, fetches.phase("ext1"))
         scope.cancel()
     }
 

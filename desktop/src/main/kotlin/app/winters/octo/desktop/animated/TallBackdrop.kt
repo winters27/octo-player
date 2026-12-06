@@ -118,26 +118,31 @@ class SoftStill(val small: SkiaImage?, val tiny: SkiaImage?, val tone: FillTone,
 fun softStill(still: SkiaImage?, color: Color, aspect: Float): SoftStill {
     val w = SoftWidth
     val h = max(1, (SoftWidth / aspect).roundToInt())
-    val surface = Surface.makeRasterN32Premul(w, h)
-    surface.canvas.clear(color.toArgb())
-    if (still != null) {
-        Paint().use { paint ->
-            surface.canvas.drawImageRect(
-                still, Rect.makeWH(still.width.toFloat(), still.height.toFloat()), Rect.makeWH(w.toFloat(), h.toFloat()),
-                FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR), paint, true,
-            )
+    val small = Surface.makeRasterN32Premul(w, h).use { surface ->
+        surface.canvas.clear(color.toArgb())
+        if (still != null) {
+            Paint().use { paint ->
+                surface.canvas.drawImageRect(
+                    still, Rect.makeWH(still.width.toFloat(), still.height.toFloat()), Rect.makeWH(w.toFloat(), h.toFloat()),
+                    FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR), paint, true,
+                )
+            }
         }
+        surface.makeImageSnapshot()
     }
-    val small = surface.makeImageSnapshot()
-    surface.close()
-    val little = Surface.makeRasterN32Premul(max(2, w / 2), max(2, h / 2))
-    edgePaint().use { paint ->
-        little.canvas.drawImageRect(small, Rect.makeWH(w.toFloat(), h.toFloat()), Rect.makeWH(little.width.toFloat(), little.height.toFloat()), FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR), paint, true)
+    try {
+        val tone = fillTone(lightnesses(small))
+        val tiny = Surface.makeRasterN32Premul(max(2, w / 2), max(2, h / 2)).use { little ->
+            edgePaint().use { paint ->
+                little.canvas.drawImageRect(small, Rect.makeWH(w.toFloat(), h.toFloat()), Rect.makeWH(little.width.toFloat(), little.height.toFloat()), FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR), paint, true)
+            }
+            little.makeImageSnapshot()
+        }
+        return SoftStill(small, tiny, tone, if (tone.white) Color.White else DarkInk)
+    } catch (t: Throwable) {
+        small.close()
+        throw t
     }
-    val tiny = little.makeImageSnapshot()
-    little.close()
-    val tone = fillTone(lightnesses(small))
-    return SoftStill(small, tiny, tone, if (tone.white) Color.White else DarkInk)
 }
 
 // How the fill is toned for its words: white words on a fill darkened by
@@ -199,13 +204,12 @@ private fun luminance(r: Float, g: Float, b: Float): Double {
 }
 
 // Each pixel's red, green and blue, from 0 to 1.
-private fun lightnesses(image: SkiaImage): List<Triple<Float, Float, Float>> {
+internal fun lightnesses(image: SkiaImage): List<Triple<Float, Float, Float>> {
     val info = ImageInfo(image.width, image.height, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
-    val bitmap = org.jetbrains.skia.Bitmap()
-    bitmap.allocPixels(info)
-    image.readPixels(bitmap, 0, 0)
-    val bytes = bitmap.readPixels(info, image.width * 4, 0, 0) ?: return emptyList()
-    bitmap.close()
+    val bytes = org.jetbrains.skia.Bitmap().use { bitmap ->
+        if (!bitmap.allocPixels(info) || !image.readPixels(bitmap, 0, 0)) return emptyList()
+        bitmap.readPixels(info, image.width * 4, 0, 0) ?: return emptyList()
+    }
     return (bytes.indices step 4).map { i ->
         Triple((bytes[i + 2].toInt() and 0xFF) / 255f, (bytes[i + 1].toInt() and 0xFF) / 255f, (bytes[i].toInt() and 0xFF) / 255f)
     }
@@ -342,10 +346,13 @@ fun TallBackdrop(
                     // The frame's shader is made for it; what was drawn keeps
                     // its own hold on it.
                     val shader = image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, Smooth, local)
-                    blurPaint.shader = shader
-                    drawIntoCanvas { it.skiaCanvas.drawRect(Rect.makeWH(size.width, size.height), blurPaint) }
-                    blurPaint.shader = null
-                    shader.close()
+                    try {
+                        blurPaint.shader = shader
+                        drawIntoCanvas { it.skiaCanvas.drawRect(Rect.makeWH(size.width, size.height), blurPaint) }
+                    } finally {
+                        blurPaint.shader = null
+                        shader.close()
+                    }
                     // Below a loop shorter than the player its last row would
                     // run on down as stripes behind the title and controls:
                     // there it eases into one even fill of its foot's color.

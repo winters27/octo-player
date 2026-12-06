@@ -62,10 +62,15 @@ object GitHubIssues {
     fun request(signature: String, repo: String): Request =
         Request.Builder().url(searchUrl(signature, repo)).header("Accept", "application/vnd.github+json").header("User-Agent", "Octo").build()
 
-    private fun send(request: Request): String? {
-        val client = OkHttpClient().newBuilder().callTimeout(LIMIT_SECONDS, TimeUnit.SECONDS).followRedirects(false).build()
-        return client.newCall(request).execute().use { if (it.isSuccessful) it.body.string() else null }
+    internal val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .callTimeout(LIMIT_SECONDS, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .build()
     }
+
+    private fun send(request: Request): String? =
+        http.newCall(request).execute().use { if (it.isSuccessful) it.body.string() else null }
 
     // Blocking: callers run it off the window's thread.
     fun lookup(signature: String, repo: String, get: (Request) -> String? = ::send): IssueLookup =

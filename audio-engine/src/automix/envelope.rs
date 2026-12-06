@@ -4,6 +4,12 @@ use std::f64::consts::PI;
 
 use super::dsp::{Biquad, RealFft};
 
+/// How many 10 ms hops a live tap keeps (30 minutes).
+pub const LIVE_TAP_KEEP_HOPS: usize = 180_000;
+
+/// Extra 10 ms hops buffered before compacting the front of a live tap (5 minutes).
+pub const LIVE_TAP_SLACK_HOPS: usize = 30_000;
+
 /// One envelope value per this many milliseconds of sound.
 pub const ENVELOPE_HOP_MS: i32 = 10;
 
@@ -129,6 +135,9 @@ pub struct EnvelopeBuilder {
     // middle band, high_from up to size / 2 the high band.
     low_end: usize,
     high_from: usize,
+    keep_hops: Option<usize>,
+    slack_hops: usize,
+    dropped_hops: usize,
     db: Vec<f32>,
     low_db: Vec<f32>,
     onset: Vec<f32>,
@@ -138,6 +147,14 @@ pub struct EnvelopeBuilder {
 impl EnvelopeBuilder {
     pub fn new(sample_rate: u32, channels: u32, start_ms: i64) -> Self {
         Self::with_hop(sample_rate, channels, start_ms, ENVELOPE_HOP_MS)
+    }
+
+    pub fn new_windowed(sample_rate: u32, channels: u32, keep_hops: usize, slack_hops: usize) -> Self {
+        assert!(keep_hops > 0 && slack_hops > 0, "keep_hops and slack_hops must be positive");
+        let mut builder = Self::with_hop(sample_rate, channels, 0, ENVELOPE_HOP_MS);
+        builder.keep_hops = Some(keep_hops);
+        builder.slack_hops = slack_hops;
+        builder
     }
 
     pub fn with_hop(sample_rate: u32, channels: u32, start_ms: i64, hop_ms: i32) -> Self {
@@ -175,6 +192,9 @@ impl EnvelopeBuilder {
             last_compressed: vec![0.0; bins],
             low_end,
             high_from,
+            keep_hops: None,
+            slack_hops: 0,
+            dropped_hops: 0,
             db: Vec::with_capacity(1024),
             low_db: Vec::with_capacity(1024),
             onset: Vec::with_capacity(1024),
@@ -237,7 +257,7 @@ impl EnvelopeBuilder {
         for (c, m) in self.compressed.iter_mut().zip(&self.magnitudes) {
             *c = (1.0 + ONSET_COMPRESSION * m * scale).ln();
         }
-        let first = self.db.is_empty();
+        let first = self.dropped_hops == 0 && self.db.is_empty();
         let bins = ONSET_FFT_SIZE / 2 + 1;
         let bass_flux = if first { 0.0 } else { self.flux(1, self.low_end) };
         let all_flux = if first {
@@ -251,6 +271,16 @@ impl EnvelopeBuilder {
         self.low_db.push(db_of(self.low_squares / frames));
         self.onset.push(all_flux as f32);
         self.low_onset.push(bass_flux as f32);
+        if let Some(keep) = self.keep_hops
+            && self.db.len() >= keep + self.slack_hops
+        {
+            let drop = self.db.len() - keep;
+            self.db.drain(..drop);
+            self.low_db.drain(..drop);
+            self.onset.drain(..drop);
+            self.low_onset.drain(..drop);
+            self.dropped_hops += drop;
+        }
         self.sum_squares = 0.0;
         self.low_squares = 0.0;
         self.hop_start = self.frame;
@@ -275,25 +305,47 @@ impl EnvelopeBuilder {
 
     /// How much sound the whole hops fed so far cover, in milliseconds.
     pub fn heard_ms(&self) -> i64 {
-        self.db.len() as i64 * self.hop_ms as i64
+        (self.dropped_hops + self.db.len()) as i64 * self.hop_ms as i64
     }
 
-    /// The envelope of every whole hop fed so far; a last partial hop is
-    /// left out.
+    /// How many whole hops are currently retained in memory.
+    pub fn held_hops(&self) -> usize {
+        self.db.len()
+    }
+
+    fn window_from(&self) -> usize {
+        match self.keep_hops {
+            Some(keep) if self.db.len() > keep => self.db.len() - keep,
+            _ => 0,
+        }
+    }
+
+    /// The envelope of every whole hop fed so far (or the retained window
+    /// when windowed); a last partial hop is left out.
     pub fn build(&self) -> SectionEnvelope {
+        let from = self.window_from();
+        let start_ms = self.start_ms + (self.dropped_hops + from) as i64 * self.hop_ms as i64;
         SectionEnvelope::new(
-            self.start_ms,
+            start_ms,
             self.hop_ms,
-            self.db.clone(),
-            self.low_db.clone(),
-            self.onset.clone(),
-            self.low_onset.clone(),
+            self.db[from..].to_vec(),
+            self.low_db[from..].to_vec(),
+            self.onset[from..].to_vec(),
+            self.low_onset[from..].to_vec(),
         )
     }
 
     /// The envelope, without copying.
-    pub fn into_envelope(self) -> SectionEnvelope {
-        SectionEnvelope::new(self.start_ms, self.hop_ms, self.db, self.low_db, self.onset, self.low_onset)
+    pub fn into_envelope(mut self) -> SectionEnvelope {
+        let from = self.window_from();
+        let start_ms = self.start_ms + (self.dropped_hops + from) as i64 * self.hop_ms as i64;
+        if from > 0 {
+            self.db.drain(..from);
+            self.low_db.drain(..from);
+            self.onset.drain(..from);
+            self.low_onset.drain(..from);
+        }
+        SectionEnvelope::new(start_ms, self.hop_ms, self.db, self.low_db, self.onset, self.low_onset)
     }
 }
 

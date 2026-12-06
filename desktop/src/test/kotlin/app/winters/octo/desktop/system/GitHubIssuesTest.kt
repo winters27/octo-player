@@ -2,8 +2,10 @@ package app.winters.octo.desktop.system
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class GitHubIssuesTest {
     private fun item(n: Int, state: String, reason: String? = null, url: String = "https://github.com/o/r/issues/$n", pr: Boolean = false) =
@@ -41,5 +43,14 @@ class GitHubIssuesTest {
         assertEquals(IssueLookup.None, GitHubIssues.lookup("0123456789abcdef", "o/r") { "not json" })
         assertEquals(IssueLookup.None, GitHubIssues.lookup("0123456789abcdef", "o/r") { error("timeout") })
         assertEquals(IssueLookup.Open(5, "https://github.com/o/r/issues/5"), GitHubIssues.lookup("0123456789abcdef", "o/r") { body(item(5, "open")) })
+    }
+
+    @Test
+    fun sharesOneConfiguredHttpClientAcrossLookups() {
+        assertSame(GitHubIssues.http, GitHubIssues.http)
+        assertFalse(GitHubIssues.http.followRedirects)
+        assertEquals((GitHubIssues.LIMIT_SECONDS * 1_000L).toInt(), GitHubIssues.http.callTimeoutMillis)
+        val source = File("src/main/kotlin/app/winters/octo/desktop/system/IssueLookup.kt").readText()
+        assertFalse("send() must reuse shared client instead of allocating OkHttpClient()", source.contains("OkHttpClient().newBuilder()"))
     }
 }

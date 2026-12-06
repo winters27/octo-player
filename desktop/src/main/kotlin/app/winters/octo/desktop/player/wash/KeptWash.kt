@@ -111,9 +111,9 @@ internal class KeptWash private constructor(
                 try {
                     val shader = picture.makeShader(FilterTileMode.DECAL, FilterTileMode.DECAL, FilterMode.NEAREST, null, null)
                     return KeptWash(key, picture, shader, null)
-                } catch (e: Exception) {
+                } catch (t: Throwable) {
                     picture.close()
-                    throw e
+                    throw t
                 }
             }
             try {

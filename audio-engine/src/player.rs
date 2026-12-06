@@ -554,6 +554,9 @@ impl Player {
             },
             Command::SetAutomix(settings) => {
                 self.automix = settings;
+                if let Some(m) = &mut self.mixer {
+                    m.set_tapping(self.automix.smart_transitions);
+                }
                 // A blend already under way plays out as it was planned.
                 if !self.mixer.as_ref().is_some_and(|m| m.is_fading()) {
                     self.drop_prepared();
@@ -796,6 +799,7 @@ impl Player {
             self.mixer = Some(Mixer::new(rate, base, &self.settings, self.pace));
         }
         let mixer = self.mixer.as_mut().expect("mixer just made");
+        mixer.set_tapping(self.automix.smart_transitions);
         mixer.clear();
         let lane = Lane::new(deck, loudness, &self.settings.replay_gain, rate);
         mixer.start(lane, transition);

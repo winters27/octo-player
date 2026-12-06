@@ -1021,3 +1021,57 @@ fn a_late_plan_is_planned_again_once_from_where_the_next_song_is_ready() {
         assert_eq!(gapless.unwrap().kind, TransitionKind::Gapless);
     }
 }
+
+#[test]
+fn windowed_envelope_builder_bounds_memory_and_matches_unwindowed_tail() {
+    let rate = 22_050u32;
+    let keep = 40usize;
+    let slack = 10usize;
+    let total_hops = 75usize;
+    let song = SyntheticSong {
+        rate,
+        channels: 1,
+        length_ms: (total_hops * 10) as i64,
+        layers: click((total_hops * 10) as f64, 120.0),
+    };
+    let pcm = song.render_mono(0.0, (total_hops * 10) as f64);
+
+    let mut full = EnvelopeBuilder::new(rate, 1, 0);
+    let mut windowed = EnvelopeBuilder::new_windowed(rate, 1, keep, slack);
+
+    // Feed in small chunks so compaction triggers mid-stream.
+    for chunk in pcm.chunks(221) {
+        full.push(chunk);
+        windowed.push(chunk);
+        assert!(
+            windowed.held_hops() < keep + slack,
+            "held_hops {} exceeded bound {}",
+            windowed.held_hops(),
+            keep + slack
+        );
+    }
+
+    let expected_ms = total_hops as i64 * ENVELOPE_HOP_MS as i64;
+    assert_eq!(full.heard_ms(), expected_ms);
+    assert_eq!(windowed.heard_ms(), expected_ms);
+    // 75 hops with keep=40, slack=10: compacted once at 50 -> 40, then +25 = 65 -> compacted at 50 -> 40,
+    // wait: 50 -> 40 (dropped 10), 60 -> 40 (dropped 20), 70 -> 40 (dropped 30), +5 = 45 held (> keep, < keep + slack).
+    assert_eq!(windowed.held_hops(), 45);
+
+    let full_env = full.into_envelope();
+    let expected_start_ms = (total_hops - keep) as i64 * ENVELOPE_HOP_MS as i64;
+    let expected_tail = full_env.slice(expected_start_ms as f64, expected_ms as f64);
+
+    let built = windowed.build();
+    assert_eq!(built.size(), keep);
+    assert_eq!(built.start_ms, expected_start_ms);
+    assert_eq!(
+        built, expected_tail,
+        "build() tail must match unwindowed tail including onset across compaction"
+    );
+
+    let owned = windowed.into_envelope();
+    assert_eq!(owned.size(), keep);
+    assert_eq!(owned.start_ms, expected_start_ms);
+    assert_eq!(owned, expected_tail, "into_envelope() tail must match unwindowed tail");
+}

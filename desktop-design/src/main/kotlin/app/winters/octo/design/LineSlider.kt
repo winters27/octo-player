@@ -48,6 +48,16 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.PaintStrokeCap
 
+private val wideGlowBlur by lazy { MaskFilter.makeBlur(FilterBlurMode.NORMAL, 10f) }
+private val tightGlowBlur by lazy { MaskFilter.makeBlur(FilterBlurMode.NORMAL, 4f) }
+private val glowPaint by lazy {
+    Paint().apply {
+        isAntiAlias = true
+        mode = PaintMode.STROKE
+        strokeCap = PaintStrokeCap.ROUND
+    }
+}
+
 // A line that glows along the part already filled, for song progress and
 // volume, as on the phone. The line thickens and a thumb shows under the
 // pointer. By default the value is only sent when the drag ends, so
@@ -102,13 +112,6 @@ fun LineSlider(
     val thickness by animateDpAsState(if (held || hovered) 5.dp else 3.dp, if (still) snap() else spring(0.6f, 300f), label = "track")
     val thumb = thumbSize(hovered, held)
     val glowAlpha by animateFloatAsState(if (held) 0.7f else 0.35f, if (still) snap() else spring(1f, 200f), label = "glow")
-    val glowPaint = remember {
-        Paint().apply {
-            isAntiAlias = true
-            mode = PaintMode.STROKE
-            strokeCap = PaintStrokeCap.ROUND
-        }
-    }
     val jewel = if (look == SliderLook.Jewel) rememberJewelLook(hovered, held) else null
     val followed = if (look == SliderLook.Jewel) rememberFollowedFraction(fraction, dragging) else null
     val measurer = rememberTextMeasurer()
@@ -194,11 +197,16 @@ fun LineSlider(
                     // Soft passes of the same line make the glow: wide and
                     // faint, then a tighter one. Garnish, not a light.
                     drawIntoCanvas { canvas ->
-                        for (spread in floatArrayOf(2.5f, 1f)) {
-                            glowPaint.color = color.copy(alpha = glowAlpha / 3f).toArgb()
-                            glowPaint.strokeWidth = stroke
-                            glowPaint.maskFilter = MaskFilter.makeBlur(FilterBlurMode.NORMAL, 4f * spread)
-                            canvas.skiaCanvas.drawLine(0f, y, end, y, glowPaint)
+                        val skia = canvas.skiaCanvas
+                        glowPaint.color = color.copy(alpha = glowAlpha / 3f).toArgb()
+                        glowPaint.strokeWidth = stroke
+                        try {
+                            for (filter in arrayOf(wideGlowBlur, tightGlowBlur)) {
+                                glowPaint.maskFilter = filter
+                                skia.drawLine(0f, y, end, y, glowPaint)
+                            }
+                        } finally {
+                            glowPaint.maskFilter = null
                         }
                     }
                     drawLine(color, Offset(0f, y), Offset(end, y), stroke, StrokeCap.Round)

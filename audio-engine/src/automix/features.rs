@@ -2,7 +2,9 @@
 //! level, where its sound starts and ends, where its outro begins, where
 //! its level steps, and its beat grid.
 
-use super::envelope::{EnvelopeBuilder, SILENT_DB, SectionEnvelope, db_of};
+use super::envelope::{
+    EnvelopeBuilder, LIVE_TAP_KEEP_HOPS, LIVE_TAP_SLACK_HOPS, SILENT_DB, SectionEnvelope, db_of,
+};
 
 /// The quietest a silence gate can be, in dBFS.
 pub const SILENCE_FLOOR_DB: f64 = -60.0;
@@ -820,7 +822,14 @@ pub struct LiveTap {
 
 impl LiveTap {
     pub fn new(sample_rate: u32, channels: u32) -> Self {
-        LiveTap { builder: EnvelopeBuilder::new(sample_rate, channels, 0) }
+        LiveTap {
+            builder: EnvelopeBuilder::new_windowed(
+                sample_rate,
+                channels,
+                LIVE_TAP_KEEP_HOPS,
+                LIVE_TAP_SLACK_HOPS,
+            ),
+        }
     }
 
     pub fn push(&mut self, samples: &[f32]) {

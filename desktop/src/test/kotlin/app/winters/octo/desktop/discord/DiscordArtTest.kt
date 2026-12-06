@@ -166,4 +166,24 @@ class DiscordArtTest {
         val art = DiscordArt(fetch = { error("no lookups") })
         assertFalse(art.wants(now(), prefs.copy(picture = DiscordPicture.Icon, badge = DiscordBadge.Off)))
     }
+
+    @Test
+    fun failedLookupsStayBoundedByKeepAndPruneOnExpiry() = runBlocking {
+        var clock = 0L
+        val keep = 4
+        val art = DiscordArt(fetch = { null }, keep = keep, clock = { clock })
+        val coverOnly = prefs.copy(badge = DiscordBadge.Off)
+        for (i in 1..10) {
+            art.look(now(artist = "Artist $i", album = "Album $i"), coverOnly)
+        }
+        assertTrue("failedAt size ${art.failedCount} must stay <= $keep", art.failedCount <= keep)
+
+        // Advance past retry window and check wants() on the newest failed song:
+        // resting() must atomically prune the expired key.
+        val newest = now(artist = "Artist 10", album = "Album 10")
+        val before = art.failedCount
+        clock += RETRY_AFTER_MS
+        assertTrue(art.wants(newest, coverOnly))
+        assertEquals("expired key pruned on resting() check", before - 1, art.failedCount)
+    }
 }

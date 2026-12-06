@@ -17,6 +17,8 @@ import app.winters.octo.livelists.LiveListsJson
 import app.winters.octo.lyrics.OnlineLyrics
 import app.winters.octo.query.FilterPresets
 import app.winters.octo.query.LibraryQuery
+import app.winters.octo.subsonic.PlaylistWithSongs
+import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +61,8 @@ class ServerSwitchTest {
 
     private fun library(server: FakeServer, songs: List<Pair<String, String>>, playlist: String) {
         server.answer("ping", type = "octo")
+        server.answer("getOpenSubsonicExtensions", """"openSubsonicExtensions":[{"name":"octoAcquisitions","versions":[1]}]""", type = "octo")
+        server.answer("getAcquisitions", """"acquisitions":{"acquisition":[]}""", type = "octo")
         server.answer("getAlbumList2", """"albumList2":{}""")
         server.answer("getArtists", """"artists":{}""")
         server.answer("search3", """"searchResult3":{"song":[${songs.joinToString(",") { (id, title) -> song(id, title) }}]}""")
@@ -243,5 +247,70 @@ class ServerSwitchTest {
         app.removeServer(homeId, forgetHere = false)
         waitFor { accounts.servers.size == 1 }
         assertTrue(File(folder, "queue.json").exists())
+    }
+
+    @Test
+    fun fetchesIsClosedOnSignOutSwitchAndReconnect() {
+        val app = app()
+        val initial = app.fetches!!
+        assertFalse(initial.isClosed)
+
+        // Reconnect (useConnection) closes the previous Fetches and replaces it.
+        app.reconnected(app.connection!!)
+        assertTrue("useConnection must close previous Fetches", initial.isClosed)
+        val afterReconnect = app.fetches!!
+        assertFalse(afterReconnect.isClosed)
+
+        // Server switch (signedIn) closes the previous Fetches.
+        app.switchTo(workId)
+        waitFor { app.onWork() }
+        assertTrue("signedIn must close previous Fetches", afterReconnect.isClosed)
+        val onWork = app.fetches!!
+        assertFalse(onWork.isClosed)
+
+        // Sign out closes the active Fetches.
+        app.signOut()
+        assertTrue("signedOut must close active Fetches", onWork.isClosed)
+        assertNull(app.fetches)
+    }
+
+    @Test
+    fun signingOutClearsAllServerScopedState() {
+        val app = app()
+        val song = app.library!!.index!!.songs.first()
+        val client = app.connection!!.client
+        home.answer("star")
+        app.setStarred(listOf(song), true)
+        app.ratingOverrides[song.id] = 5
+        app.failedSongs[song.id] = "broken"
+        app.putPlaylistView("p1", PlaylistView(client, PlaylistWithSongs("p1", "Home mix")))
+        app.playlistSaves["p1"] = 1
+        app.infoSong = song
+
+        app.signOut()
+
+        assertFalse("starOverrides cleared on sign-out", app.isStarred(song))
+        assertTrue("ratingOverrides cleared on sign-out", app.ratingOverrides.isEmpty())
+        assertTrue("failedSongs cleared on sign-out", app.failedSongs.isEmpty())
+        assertTrue("playlistViews cleared on sign-out", app.playlistViews.isEmpty())
+        assertTrue("playlistSaves cleared on sign-out", app.playlistSaves.isEmpty())
+        assertNull("infoSong cleared on sign-out", app.infoSong)
+    }
+
+    @Test
+    fun playlistViewsAreCappedWithoutEvictingSavingEntries() {
+        val app = app()
+        val client = app.connection!!.client
+        app.playlistSaves["p-saving"] = 1
+        app.putPlaylistView("p-saving", PlaylistView(client, PlaylistWithSongs("p-saving", "Saving")))
+
+        for (i in 1..(MAX_PLAYLIST_VIEWS + 10)) {
+            app.putPlaylistView("p-$i", PlaylistView(client, PlaylistWithSongs("p-$i", "Mix $i")))
+        }
+
+        assertEquals(MAX_PLAYLIST_VIEWS, app.playlistViews.size)
+        assertTrue("entry with active save must not be evicted", "p-saving" in app.playlistViews)
+        assertFalse("oldest unsaved entry should be evicted", "p-1" in app.playlistViews)
+        assertTrue("newest entry stays cached", "p-${MAX_PLAYLIST_VIEWS + 10}" in app.playlistViews)
     }
 }
