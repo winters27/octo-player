@@ -12,8 +12,15 @@ import app.winters.octo.update.PlayerUpdater
 import app.winters.octo.update.PlayerVersion
 import app.winters.octo.update.ReleaseFeed
 import app.winters.octo.update.UpdatePrefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import mockwebserver3.MockResponse
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -67,6 +74,7 @@ class DesktopUpdatesTest {
         program: File? = null,
         appImage: RunningAppImage? = null,
         linuxKind: String = if (appImage != null) APPIMAGE_KIND else "deb",
+        startupDelayMs: Long = 10L,
     ): DesktopUpdates {
         val client = OkHttpClient()
         val folder = File(temp.root, "updates")
@@ -83,7 +91,7 @@ class DesktopUpdatesTest {
             if (!launches) throw java.io.IOException("no such program")
             started += command
             fakeProcess(0)
-        }, program = program, appImage = appImage, pid = 4242)
+        }, program = program, appImage = appImage, pid = 4242, startupDelayMs = startupDelayMs)
     }
 
     private val onWindows = System.getProperty("os.name").lowercase().startsWith("windows")
@@ -622,9 +630,87 @@ class DesktopUpdatesTest {
     }
 
     @Test
+    fun startupCheckRunsPromptlyWhenEnabledAndSkipsWhenDisabled() = runBlocking {
+        publish("1.2.0")
+        val updates = updates(startupDelayMs = 20L)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            updates.start(scope)
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (updates.ready == null && System.currentTimeMillis() < deadline) delay(20L)
+            assertNotNull(updates.ready)
+            assertEquals("desktop-v1.2.0", updates.promptTag)
+            assertTrue(updates.shouldShowPrompt(settings.current.updates.dismissedTag))
+        } finally {
+            scope.cancel()
+        }
+
+        // Disabled on startup: does not check at startup even with automatic checks on.
+        settings.update { it.copy(updates = it.updates.copy(checkOnStartup = false, checkAutomatically = true)) }
+        val quiet = updates(startupDelayMs = 20L)
+        val scope2 = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            quiet.start(scope2)
+            delay(150L)
+            assertNull(quiet.ready)
+            assertNull(quiet.available)
+            assertNull(quiet.promptTag)
+        } finally {
+            scope2.cancel()
+        }
+    }
+
+    @Test
+    fun dismissingWithLaterStaysQuietForThatVersionUntilANewerReleaseShips() = runBlocking {
+        publish("1.2.0")
+        val updates = updates()
+        updates.check(prompt = true)
+        assertEquals("desktop-v1.2.0", updates.promptTag)
+        assertTrue(updates.shouldShowPrompt(settings.current.updates.dismissedTag))
+
+        updates.dismissPrompt("desktop-v1.2.0")
+        assertEquals("desktop-v1.2.0", settings.current.updates.dismissedTag)
+        assertFalse(updates.shouldShowPrompt(settings.current.updates.dismissedTag))
+        // Still ready in Settings > About.
+        assertNotNull(updates.ready)
+
+        // Restarting Octo with the same release stays quiet.
+        val restarted = updates()
+        restarted.check(prompt = true)
+        assertNotNull(restarted.ready)
+        assertNull(restarted.promptTag)
+        assertFalse(restarted.shouldShowPrompt(settings.current.updates.dismissedTag))
+
+        // A newer release pops up again.
+        publish("1.3.0")
+        restarted.check(prompt = true)
+        assertEquals("desktop-v1.3.0", restarted.promptTag)
+        assertTrue(restarted.shouldShowPrompt(settings.current.updates.dismissedTag))
+    }
+
+    @Test
+    fun aDownloadFailureAfterDiscoveryKeepsAvailableAndReportsError() = runBlocking {
+        publish("1.2.0")
+        github.onDownload = { MockResponse.Builder().code(503).build() }
+        val updates = updates()
+        updates.check(prompt = true)
+        assertNull(updates.ready)
+        assertEquals("1.2.0", updates.available?.version?.toString())
+        assertEquals("desktop-v1.2.0", updates.promptTag)
+        assertNotNull(updates.downloadFailed)
+
+        // Retrying once the download recovers finishes into ready.
+        github.onDownload = null
+        updates.check(prompt = false)
+        assertNotNull(updates.ready)
+        assertNull(updates.available)
+        assertNull(updates.downloadFailed)
+    }
+
+    @Test
     fun theUpdateSettingsSurviveARestartAndOldFilesReadAsDefaults() {
         val file = File(temp.root, "octo/settings.json")
-        val changed = UpdatePrefs(checkAutomatically = false, install = InstallWhen.OnQuit, earlyVersions = true)
+        val changed = UpdatePrefs(checkOnStartup = false, checkAutomatically = false, install = InstallWhen.OnQuit, earlyVersions = true, dismissedTag = "desktop-v1.2.0")
         SettingsStore(file).update { it.copy(updates = changed) }
         assertEquals(changed, SettingsStore(file).current.updates)
         // A file from before updates were a setting.
@@ -634,5 +720,7 @@ class DesktopUpdatesTest {
         }
         assertFalse(older.readText().contains("updates"))
         assertEquals(UpdatePrefs(), SettingsStore(older).current.updates)
+        assertTrue(SettingsStore(older).current.updates.checkOnStartup)
+        assertNull(SettingsStore(older).current.updates.dismissedTag)
     }
 }

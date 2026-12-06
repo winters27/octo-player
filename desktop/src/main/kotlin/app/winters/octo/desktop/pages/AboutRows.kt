@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 internal fun AboutRows(app: AppState, settings: AppSettings) {
     val updates = app.updates
     val ready = updates?.ready
+    val available = updates?.available
     AboutCard()
     if (updates != null) {
         val prefs = settings.updates
@@ -49,12 +50,26 @@ internal fun AboutRows(app: AppState, settings: AppSettings) {
                     AccentPill(updates.installAction, { updates.install(quit = { system?.quit?.invoke() }) })
                 }
                 if (ready.notes.isNotBlank()) ReleaseNotes(ready.notes)
+            } else if (available != null) {
+                val pct = updates.downloadProgress?.let { "Downloading... ${(it * 100f).toInt()}%" }
+                val caption = updates.downloadFailed ?: pct ?: "Downloading update in the background..."
+                SettingRow("Update available: ${available.version}", caption, stable = "Update ready: ...", id = "update-ready") {
+                    if (updates.downloadFailed != null) {
+                        RowAction("Try again", { app.scope.launch { updates.check() } }, enabled = !updates.checking)
+                    }
+                }
+                if (available.notes.isNotBlank()) ReleaseNotes(available.notes)
             }
             val availability = updates.availability
             if (availability is UpdaterAvailability.Off || !updates.enabled) {
                 SettingRow("New versions", (availability as? UpdaterAvailability.Off)?.why)
                 return@SettingsCard
             }
+            SwitchRow(
+                "Check for updates on startup",
+                "Checks a couple seconds after Octo opens and pops up when a new version is out.",
+                prefs.checkOnStartup,
+            ) { on -> change { it.copy(checkOnStartup = on) } }
             SwitchRow(
                 "Check for updates automatically",
                 "Looks every few hours and downloads in the background.",

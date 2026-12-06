@@ -102,6 +102,7 @@ import app.winters.octo.desktop.system.LocalSystem
 import app.winters.octo.desktop.system.hasDiscord
 import app.winters.octo.desktop.ui.windowRect
 import app.winters.octo.desktop.ui.LocalPageShown
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -175,6 +176,10 @@ private val ListFoot = RowHeight.Nav + Space.M
 
 // The least move worth scrolling the list for.
 private val ListNudge = Space.L
+
+// Wait until the Settings/sidebar swap finishes before refreshing account
+// covers and status, so responses don't recompose mid-slide.
+private const val ACCOUNT_REFRESH_SETTLE_MS = 380L
 
 // The account card's slot for its server's status, before the name.
 private val StatusSlot = Space.M + Space.Xxs
@@ -295,7 +300,7 @@ internal fun SettingsList(app: AppState, chosen: FocusRequester, live: Boolean, 
         }
         pages.firstOrNull { it.key == SettingsKey.About }?.let { about ->
             Separator(Modifier.padding(bottom = Space.S))
-            val mark = if (app.updates?.ready != null) "update ready" else null
+            val mark = if (app.updates?.ready != null || app.updates?.available != null) "update ready" else null
             SettingsItem(about, ui.page == about.key, chosen, mark = mark, detail = appVersion()) { pick(about.key) }
         }
     }
@@ -353,8 +358,17 @@ private fun AccountCard(app: AppState, onOpen: () -> Unit) {
     // The list stays made while the sidebar shows, so both are asked as it
     // comes into view.
     val shown = LocalPageShown.current
-    LaunchedEffect(inUse, home, shown) { if (shown) home?.refresh() }
-    LaunchedEffect(inUse, shown) { if (shown) app.serverFacts.refresh() }
+    val still = LocalReduceMotion.current
+    LaunchedEffect(inUse, home, shown) {
+        if (!shown) return@LaunchedEffect
+        if (!still) delay(ACCOUNT_REFRESH_SETTLE_MS)
+        home?.refresh()
+    }
+    LaunchedEffect(inUse, shown) {
+        if (!shown) return@LaunchedEffect
+        if (!still) delay(ACCOUNT_REFRESH_SETTLE_MS)
+        app.serverFacts.refresh()
+    }
     val check = app.serverFacts.checks[inUse]?.takeIf { switching == null }
     val trouble = check.troubleWords()
     val status = when {

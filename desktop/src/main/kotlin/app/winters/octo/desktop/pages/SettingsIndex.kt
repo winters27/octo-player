@@ -366,6 +366,7 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         card("Updates", keywords = listOf("update", "new version", "upgrade"), listed = false) {
             row("Update ready", listOf("update", "install", "restart", "new version"), "A new version is ready to install", id = "update-ready")
             row("New versions", listOf("update", "check now", "new version", "upgrade", "github"), "Look for a new version of Octo")
+            row("Check for updates on startup", listOf("update", "startup", "launch", "open", "popup", "new version"), "Checks shortly after Octo opens and pops up when a new version is out")
             row("Check for updates automatically", listOf("update", "new version", "upgrade", "auto update"), "Looks every few hours and downloads in the background")
             row("Install updates", listOf("update", "install", "automatic", "upgrade"), "Ask me, or when I leave Octo", needs = setOf(SettingsNeed.Windows))
             row("Try early versions", listOf("beta", "pre-release", "prerelease", "update"), "New versions before they're finished")

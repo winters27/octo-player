@@ -20,22 +20,28 @@ val GITHUB_API: HttpUrl = "https://api.github.com/".toHttpUrl()
 // How the updater's choices are kept, the same on both apps.
 @Serializable
 data class UpdatePrefs(
-    // Look for a new version at start and every few hours.
+    // Look for a new version shortly after Octo opens.
+    val checkOnStartup: Boolean = true,
+    // Look for a new version every few hours in the background.
     val checkAutomatically: Boolean = true,
     // Put a downloaded update in when asked, or by itself when Octo quits.
     val install: InstallWhen = InstallWhen.Ask,
     // Early versions (pre-releases) count as updates too.
     val earlyVersions: Boolean = false,
+    // The release tag whose startup popup was dismissed with Later; a newer
+    // release still pops up, and Settings > About still keeps it ready.
+    val dismissedTag: String? = null,
 )
 
 @Serializable
 enum class InstallWhen { Ask, OnQuit }
 
-// When the checks run: a while after start, so opening the app stays
-// quick, then every six hours. GitHub allows 60 unauthenticated asks an
-// hour for each address, and an unchanged list (answered from its ETag)
-// does not count against that.
+// When the checks run: a couple seconds after start on desktop (or after a
+// longer pause on mobile), then every six hours. GitHub allows 60
+// unauthenticated asks an hour for each address, and an unchanged list
+// (answered from its ETag) does not count against that.
 object UpdateTiming {
+    const val STARTUP_CHECK_DELAY_MS = 2_500L
     const val FIRST_CHECK_DELAY_MS = 90_000L
     const val INTERVAL_MS = 6 * 60 * 60 * 1000L
 
@@ -156,7 +162,12 @@ class PlayerUpdater(
     // The file for this system among a release's files, or null.
     private val pick: (List<ManifestAsset>) -> ManifestAsset?,
 ) {
-    fun check(early: Boolean, download: Boolean = true): UpdateCheck {
+    fun check(
+        early: Boolean,
+        download: Boolean = true,
+        onAvailable: ((UpdateCheck.Available) -> Unit)? = null,
+        onProgress: ((downloaded: Long, total: Long) -> Unit)? = null,
+    ): UpdateCheck {
         val releases = when (val answer = feed.releases()) {
             is ReleaseFeed.Answer.Wait -> return UpdateCheck.Unavailable(answer.reason, answer.retryAt)
             is ReleaseFeed.Answer.Releases -> answer.releases
@@ -172,9 +183,11 @@ class PlayerUpdater(
             val asset = pick(manifest.assets) ?: return UpdateCheck.NoInstaller(candidate.version)
             val listed = candidate.asset(asset.name) ?: throw UpdateRefused("the release is missing ${asset.name}")
             if (listed.size != asset.size) throw UpdateRefused("${asset.name} is not the size the manifest gives")
-            if (!download) return UpdateCheck.Available(candidate.version, tag, manifest.notes, asset)
+            val found = UpdateCheck.Available(candidate.version, tag, manifest.notes, asset)
+            if (!download) return found
+            onAvailable?.invoke(found)
             val place = File(folder, safeName(tag))
-            val file = downloadVerified(listed.url, asset, File(place, asset.name))
+            val file = downloadVerified(listed.url, asset, File(place, asset.name), onProgress)
             forgetOthers(keep = place)
             UpdateCheck.Ready(candidate.version, tag, manifest.notes, file, asset)
         } catch (e: UpdateRefused) {
@@ -206,8 +219,16 @@ class PlayerUpdater(
 
     // The file at `url`, kept at `target` only when it has the manifest's
     // size and SHA-256. A copy already there that checks out is used as is.
-    fun downloadVerified(url: String, asset: ManifestAsset, target: File): File {
-        if (target.isFile && target.length() == asset.size && sha256Of(target) == asset.sha256) return target
+    fun downloadVerified(
+        url: String,
+        asset: ManifestAsset,
+        target: File,
+        onProgress: ((downloaded: Long, total: Long) -> Unit)? = null,
+    ): File {
+        if (target.isFile && target.length() == asset.size && sha256Of(target) == asset.sha256) {
+            onProgress?.invoke(asset.size, asset.size)
+            return target
+        }
         target.parentFile?.mkdirs()
         val part = File(target.parentFile, target.name + ".part")
         try {
@@ -218,6 +239,9 @@ class PlayerUpdater(
                 if (told >= 0 && told != asset.size) throw UpdateRefused("${asset.name} is not the size the manifest gives")
                 val digest = MessageDigest.getInstance("SHA-256")
                 var total = 0L
+                var reported = 0L
+                val step = minOf(PROGRESS_STEP_BYTES, (asset.size / 20L).coerceAtLeast(8 * 1024L))
+                onProgress?.invoke(0L, asset.size)
                 body.byteStream().use { input ->
                     part.outputStream().use { out ->
                         val buffer = ByteArray(64 * 1024)
@@ -228,6 +252,10 @@ class PlayerUpdater(
                             if (total > asset.size) throw UpdateRefused("${asset.name} is bigger than the manifest gives")
                             digest.update(buffer, 0, read)
                             out.write(buffer, 0, read)
+                            if (onProgress != null && (total - reported >= step || total == asset.size)) {
+                                reported = total
+                                onProgress(total, asset.size)
+                            }
                         }
                         out.fd.sync()
                     }
@@ -251,6 +279,7 @@ class PlayerUpdater(
     private companion object {
         const val MANIFEST_LIMIT = 256 * 1024
         const val SIGNATURE_LIMIT = 4 * 1024
+        const val PROGRESS_STEP_BYTES = 256 * 1024L
     }
 }
 

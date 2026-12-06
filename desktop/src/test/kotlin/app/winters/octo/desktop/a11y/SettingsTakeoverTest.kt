@@ -331,4 +331,23 @@ class SettingsTakeoverTest {
             assertFalse(s.tabs().contains("Albums"))
         }
     }
+
+    @Test(timeout = 120_000)
+    fun aSidePanelCollapsesInSettingsAndComesBackOnLeaving() {
+        A11yScene(folder.root, reduceMotion = true).use { s ->
+            s.onUi {
+                s.app.play(s.app.library!!.index!!.songs, 0)
+                s.app.showSidePanel(SidePanel.Queue)
+            }
+            s.render(4)
+            assertTrue("panel shown before Settings", s.nodes(merged = true).any { it.name() == "Close the panel" })
+            s.onUi { s.app.openSettings() }
+            s.render(4)
+            assertFalse("panel hidden while in Settings", s.nodes(merged = true).any { it.name() == "Close the panel" })
+            assertEquals("sidePanel choice kept", SidePanel.Queue, s.app.sidePanel)
+            s.onUi { s.app.leaveSettings() }
+            s.render(4)
+            assertTrue("panel restored after leaving Settings", s.nodes(merged = true).any { it.name() == "Close the panel" })
+        }
+    }
 }

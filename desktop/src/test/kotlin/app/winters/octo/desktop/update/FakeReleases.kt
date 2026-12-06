@@ -16,6 +16,7 @@ class FakeReleases : AutoCloseable {
     val server = MockWebServer()
     val files = HashMap<String, ByteArray>()
     var releases = "[]"
+    var onDownload: ((String) -> MockResponse?)? = null
 
     // The release key, made with the JDK's own Ed25519, so this also shows
     // the JDK's signatures read the same as OpenSSL's in the app.
@@ -29,7 +30,11 @@ class FakeReleases : AutoCloseable {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 if (request.url.encodedPath == "/repos/winters27/octo/releases") return MockResponse.Builder().body(releases).build()
-                val bytes = files[request.url.pathSegments.last()] ?: return MockResponse.Builder().code(404).build()
+                val name = request.url.pathSegments.last()
+                if (name.endsWith(".msi") || name.endsWith(".AppImage")) {
+                    onDownload?.invoke(name)?.let { return it }
+                }
+                val bytes = files[name] ?: return MockResponse.Builder().code(404).build()
                 return MockResponse.Builder().body(okio.Buffer().write(bytes)).build()
             }
         }

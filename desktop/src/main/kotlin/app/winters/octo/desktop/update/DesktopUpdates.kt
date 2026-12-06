@@ -26,6 +26,7 @@ import app.winters.octo.update.trustedKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -202,10 +203,11 @@ fun isInside(file: File, folder: File, os: DesktopOs): Boolean {
     return inner == outer || inner.startsWith("$outer/")
 }
 
-// The desktop's updater: checks a while after start and every six hours
-// while "Check for updates automatically" is on, downloads the installer
-// in the background, and holds it ready. Nothing is ever said loudly: the
-// news is one row in Settings > About and a small dot beside Settings.
+// The desktop's updater: checks shortly after start while "Check for updates
+// on startup" is on, and every six hours while "Check for updates
+// automatically" is on. As soon as a new signed release is verified, it
+// exposes `available` so a glaze popup can show right away while the
+// installer downloads in the background into `ready`.
 @Stable
 class DesktopUpdates(
     private val settings: SettingsStore,
@@ -222,8 +224,25 @@ class DesktopUpdates(
     // process, which the AppImage waits out before it opens again.
     private val appImage: RunningAppImage? = runningAppImage(),
     private val pid: Long = ProcessHandle.current().pid(),
+    private val startupDelayMs: Long = UpdateTiming.STARTUP_CHECK_DELAY_MS,
 ) {
     val enabled: Boolean get() = availability is UpdaterAvailability.On && updater != null
+
+    val runningVersion: PlayerVersion? get() = (availability as? UpdaterAvailability.On)?.running
+
+    // A newer release whose manifest checked out and whose installer is
+    // downloading now (or failed to finish downloading).
+    var available by mutableStateOf<UpdateCheck.Available?>(null)
+        private set
+
+    // How far the current download has got (0..1), or null when idle.
+    var downloadProgress by mutableStateOf<Float?>(null)
+        private set
+
+    // Why the current update's download stopped, when it failed after being
+    // found, so an open popup can show a Try again button.
+    var downloadFailed by mutableStateOf<String?>(null)
+        private set
 
     // The update downloaded and checked, waiting to go in.
     var ready by mutableStateOf<UpdateCheck.Ready?>(null)
@@ -236,52 +255,146 @@ class DesktopUpdates(
     var lastLine by mutableStateOf<String?>(null)
         private set
 
+    // The release tag whose startup/background check wants to show the glaze
+    // popup, cleared once shown or dismissed.
+    var promptTag by mutableStateOf<String?>(null)
+        private set
+
+    // The release tag whose popup was already shown in this session.
+    var promptedTag by mutableStateOf<String?>(null)
+        private set
+
+    val foundTag: String? get() = ready?.tag ?: available?.tag
+
+    fun shouldShowPrompt(dismissedTag: String?): Boolean {
+        val tag = promptTag ?: return false
+        return tag == foundTag && tag != dismissedTag && tag != promptedTag
+    }
+
+    fun markPromptShown(tag: String) {
+        promptedTag = tag
+        if (promptTag == tag) promptTag = null
+    }
+
+    // Dismissing with Later keeps this version quiet until a newer release
+    // comes out; Settings > About and the Settings dot still keep it ready.
+    fun dismissPrompt(tag: String) {
+        promptedTag = tag
+        if (promptTag == tag) promptTag = null
+        if (settings.current.updates.dismissedTag != tag) {
+            settings.update { it.copy(updates = it.updates.copy(dismissedTag = tag)) }
+        }
+    }
+
+    private fun notePromptCandidate(tag: String) {
+        if (tag != settings.current.updates.dismissedTag && tag != promptedTag) {
+            promptTag = tag
+        }
+    }
+
     private var loop: Job? = null
     private var launched = false
 
-    // Checks a while after start, then every six hours; a rate limit from
-    // GitHub pushes the next check back to when it said.
+    // Checks shortly after start when "Check for updates on startup" is on,
+    // then every six hours while "Check for updates automatically" is on; a
+    // rate limit from GitHub pushes the next check back to when it said.
     fun start(scope: CoroutineScope) {
         if (!enabled || loop != null) return
         loop = scope.launch {
-            delay(UpdateTiming.FIRST_CHECK_DELAY_MS)
+            if (settings.current.updates.checkOnStartup) {
+                delay(startupDelayMs)
+                val retryAt = if (settings.current.updates.checkOnStartup) check(prompt = true) else null
+                delay(UpdateTiming.nextWait(now(), retryAt))
+            } else {
+                delay(UpdateTiming.INTERVAL_MS)
+            }
             while (isActive) {
-                val retryAt = if (settings.current.updates.checkAutomatically) check() else null
+                val retryAt = if (settings.current.updates.checkAutomatically) check(prompt = true) else null
                 delay(UpdateTiming.nextWait(now(), retryAt))
             }
         }
     }
 
-    // Checks now, downloading what it finds. Returns when GitHub asked to
-    // be left alone until, if it did.
-    suspend fun check(): Long? {
+    // Checks now, surfacing `available` as soon as the signed manifest checks
+    // out and then downloading the installer with progress into `ready`.
+    // When `prompt` is true (startup and periodic checks), a new non-dismissed
+    // release raises `promptTag` so the window opens its glaze popup.
+    // Returns when GitHub asked to be left alone until, if it did.
+    suspend fun check(prompt: Boolean = false): Long? {
         val updater = updater ?: return null
         if (checking) return null
         checking = true
+        downloadFailed = null
         val early = settings.current.updates.earlyVersions
         val result = try {
-            withContext(Dispatchers.IO) { updater.check(early) }
+            coroutineScope {
+                val caller = coroutineContext
+                withContext(Dispatchers.IO) {
+                    updater.check(
+                        early,
+                        onAvailable = { found ->
+                            launch(caller) {
+                                if (ready?.tag != found.tag) {
+                                    available = found
+                                    downloadProgress = 0f
+                                    downloadFailed = null
+                                }
+                                if (prompt) notePromptCandidate(found.tag)
+                            }
+                        },
+                        onProgress = { done, total ->
+                            val fraction = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                            launch(caller) { downloadProgress = fraction }
+                        },
+                    )
+                }
+            }
         } finally {
             checking = false
+            downloadProgress = null
         }
         val at = now()
         when (result) {
             is UpdateCheck.Ready -> {
                 ready = result
+                available = null
+                downloadFailed = null
                 lastLine = null
+                if (prompt) notePromptCandidate(result.tag)
             }
             is UpdateCheck.UpToDate -> {
                 ready = null
+                available = null
+                downloadFailed = null
+                promptTag = null
                 withContext(Dispatchers.IO) { forgetDownloads() }
                 lastLine = "Octo is up to date."
             }
-            is UpdateCheck.Available -> lastLine = "Octo ${result.version} is out."
-            is UpdateCheck.NoInstaller -> lastLine = "Octo ${result.version} is out, but not yet for this computer."
+            is UpdateCheck.Available -> {
+                available = result
+                downloadFailed = null
+                lastLine = "Octo ${result.version} is out."
+                if (prompt) notePromptCandidate(result.tag)
+            }
+            is UpdateCheck.NoInstaller -> {
+                available = null
+                downloadFailed = null
+                promptTag = null
+                lastLine = "Octo ${result.version} is out, but not yet for this computer."
+            }
             is UpdateCheck.Refused -> {
                 ready = null
+                available = null
+                promptTag = null
+                downloadFailed = "An update didn't pass its safety check, so it was deleted."
                 lastLine = "An update didn't pass its safety check, so it was deleted. Octo will look again later."
             }
-            is UpdateCheck.Unavailable -> lastLine = "Couldn't check for updates just now. Octo will try again later."
+            is UpdateCheck.Unavailable -> {
+                if (available != null) {
+                    downloadFailed = "Couldn't finish downloading the update. Try again."
+                }
+                lastLine = "Couldn't check for updates just now. Octo will try again later."
+            }
         }
         checkedAt = at
         return (result as? UpdateCheck.Unavailable)?.retryAt

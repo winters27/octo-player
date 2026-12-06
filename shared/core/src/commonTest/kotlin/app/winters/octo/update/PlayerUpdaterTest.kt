@@ -229,6 +229,26 @@ class PlayerUpdaterTest {
     }
 
     @Test
+    fun checkReportsAvailableBeforeDownloadAndTracksProgress() {
+        publish("desktop-v1.2.0", "1.2.0")
+        var found: UpdateCheck.Available? = null
+        var downloadsAtFound = -1
+        val reported = mutableListOf<Pair<Long, Long>>()
+        val ready = updater().check(
+            early = false,
+            onAvailable = {
+                found = it
+                downloadsAtFound = downloads()
+            },
+            onProgress = { done, total -> reported += done to total },
+        ) as UpdateCheck.Ready
+        assertEquals("1.2.0", found?.version?.toString())
+        assertEquals(0, downloadsAtFound)
+        assertTrue(reported.isNotEmpty())
+        assertEquals(ready.asset.size to ready.asset.size, reported.last())
+    }
+
+    @Test
     fun aReleaseWithNothingForThisSystemSaysSo() {
         publish("desktop-v1.2.0", "1.2.0")
         val none = PlayerUpdater(

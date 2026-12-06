@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.ui
 
 import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
@@ -87,11 +88,19 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isBackPressed
 import androidx.compose.ui.input.pointer.isForwardPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateMeasurement
+import androidx.compose.ui.node.invalidatePlacement
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
@@ -155,6 +164,7 @@ import app.winters.octo.desktop.pages.SignInPage
 import app.winters.octo.desktop.pages.SongsPage
 import app.winters.octo.desktop.search.omniPanelPlace
 import app.winters.octo.desktop.search.railFieldPlace
+import app.winters.octo.desktop.update.FollowUpdatePrompt
 import app.winters.octo.desktop.window.Frame
 import app.winters.octo.desktop.window.MacLightsLift
 import app.winters.octo.desktop.window.macTitleRoom
@@ -183,6 +193,11 @@ import dev.chrisbanes.haze.rememberHazeState
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
+    // Frame chrome (title bar, sidebar, side panel) only frosts the ambient
+    // glow behind it, so scrolling or fading the page never re-blurs them.
+    // Floating surfaces over the page (player bar, pop-ups, menus, notices)
+    // frost both the glow and the page through `backdrop`.
+    val chromeBackdrop = rememberHazeState()
     val backdrop = rememberHazeState()
     val pointer = remember { PointerSpot() }
     val drag = remember { DragState() }
@@ -199,6 +214,7 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
             parts.last?.let { part -> if (!runCatching { part.restoreFocusedChild() }.getOrDefault(false)) runCatching { part.requestFocus() } }
         }
     }
+    FollowUpdatePrompt(app)
     CompositionLocalProvider(
         LocalPopups provides app.popups,
         LocalPointer provides pointer,
@@ -243,9 +259,14 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
             val playerBackdrop = rememberHazeState()
             val shown = LocalWindowShown.current && !covered
             CompositionLocalProvider(LocalWindowShown provides shown) {
-                // The colours the glass frosts. Only these: the page is not under
-                // glass, so scrolling never makes the frame blur again.
-                Box(Modifier.fillMaxSize().drawnUnless(covered).hazeSource(backdrop)) { OverArt(enabled = connection == null) { AmbientGlow(app) } }
+                // The colours the glass frosts. Chrome (title bar, sidebar,
+                // side panel) reads `chromeBackdrop` alone so page scrolling
+                // and swap fades never re-blur the frame.
+                Box(Modifier.fillMaxSize().drawnUnless(covered).hazeSource(chromeBackdrop)) {
+                    Box(Modifier.fillMaxSize().hazeSource(backdrop)) {
+                        OverArt(enabled = connection == null) { AmbientGlow(app) }
+                    }
+                }
             }
             // Everything but the pop-ups, as one group the keyboard can come back to.
             Box(Modifier.fillMaxSize().focusRequester(parts.window).focusGroup()) {
@@ -263,7 +284,7 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                     }
                 } else {
                     CompositionLocalProvider(LocalWindowShown provides shown) {
-                        Box(Modifier.fillMaxSize().drawnUnless(covered)) { SignedInFrame(app, backdrop, parts) }
+                        Box(Modifier.fillMaxSize().drawnUnless(covered)) { SignedInFrame(app, chromeBackdrop, backdrop, parts) }
                     }
                     AnimatedVisibility(player, enter = fadeIn(motionFade()), exit = fadeOut(motionFade())) {
                         OverArt { FullPlayer(app, Modifier.fillMaxSize().hazeSource(playerBackdrop).part(parts, parts.full, app), top = FrameSize.TitleBar) }
@@ -307,25 +328,51 @@ internal class FrameFocus {
 
 // Marks a part of the frame: which part last had the keyboard (so it can
 // have it back after a pop-up), and, with the full player open, the frame's
-// parts cannot be entered at all.
-internal fun Modifier.part(parts: FrameFocus, me: FocusRequester, app: AppState): Modifier = this
-    .onFocusChanged { if (it.hasFocus) parts.last = me }
-    .focusRequester(me)
-    .focusProperties { onEnter = { if (me !in parts.order(app)) cancelFocusChange() } }
-    .focusGroup()
+// parts cannot be entered at all. Memoized so recomposing the frame never
+// busts skipping on PlayerBar or other children.
+@Composable
+internal fun Modifier.part(parts: FrameFocus, me: FocusRequester, app: AppState): Modifier {
+    val mod = remember(parts, me, app) {
+        Modifier
+            .onFocusChanged { if (it.hasFocus) parts.last = me }
+            .focusRequester(me)
+            .focusProperties { onEnter = { if (me !in parts.order(app)) cancelFocusChange() } }
+            .focusGroup()
+    }
+    return this.then(mod)
+}
 
 // Draws nothing while `hidden`, keeping what is inside composed and laid out.
 private fun Modifier.drawnUnless(hidden: Boolean): Modifier = drawWithContent { if (!hidden) drawContent() }
 
 // Made and measured, but not placed, while `away`: ready to show at once,
 // yet not drawn, not in a screen reader's reach, and out of the pointer's
-// and the keyboard's.
-private fun Modifier.putAway(away: Boolean): Modifier = this
-    .then(if (away) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
-    .layout { measurable, constraints ->
-        val placeable = measurable.measure(constraints)
-        layout(placeable.width, placeable.height) { if (!away) placeable.place(0, 0) }
+// and the keyboard's. When `collapse` is true, reports zero size while away
+// (used for the side panel inside the main Row). Implemented as a stable
+// ModifierNodeElement so unchanged frames never re-measure its subtree.
+private data class PutAwayElement(val away: Boolean, val collapse: Boolean) : ModifierNodeElement<PutAwayNode>() {
+    override fun create() = PutAwayNode(away, collapse)
+    override fun update(node: PutAwayNode) {
+        val changed = node.away != away || node.collapse != collapse
+        node.away = away
+        node.collapse = collapse
+        if (changed) {
+            if (collapse) node.invalidateMeasurement() else node.invalidatePlacement()
+        }
     }
+}
+
+private class PutAwayNode(var away: Boolean, var collapse: Boolean) : Modifier.Node(), LayoutModifierNode {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        if (away && collapse) return layout(0, 0) {}
+        return layout(placeable.width, placeable.height) { if (!away) placeable.place(0, 0) }
+    }
+}
+
+private fun Modifier.putAway(away: Boolean, collapse: Boolean = false): Modifier = this
+    .then(if (away) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
+    .then(PutAwayElement(away, collapse))
 
 // How long the sidebar and Settings' list take to trade places; how long
 // the face leaving takes to go, and how long the face coming waits before
@@ -340,12 +387,10 @@ private const val SettingsPageInMs = 220
 private const val SettingsPageFrom = 0.35f
 
 // How the sidebar's place trades the app's sidebar for Settings' list and
-// back. The slot's width moves the whole time. The face leaving goes
-// quickly and the face coming shows only once it is all but gone, so the
-// two lists' words never lie over each other; the page fades in with it.
-// Each part moves on from where it is, so turning back halfway never
-// jumps. With motion reduced, by Calm motion or the system, they trade
-// places at once.
+// back. Animation values are read only in graphicsLayer and layout phases so
+// SignedInFrame never recomposes on animation ticks. Each part moves on from
+// where it is, so turning back halfway never jumps. With motion reduced, by
+// Calm motion or the system, they trade places at once.
 @Stable
 private class SettingsSwap(inSettings: Boolean) {
     // How far the slot's width has gone over to the list's: 0 the sidebar's, 1 the list's.
@@ -358,12 +403,20 @@ private class SettingsSwap(inSettings: Boolean) {
     // How strongly the page shows: 1 all there.
     val page = Animatable(1f)
 
-    // The side the swap last went to.
-    var at = inSettings
+    // The side the swap last started going to.
+    var at by mutableStateOf(inSettings)
+
+    // True while a swap animation is running.
+    var animating by mutableStateOf(false)
+
+    // Settled away flags for each face, flipped only once the swap finishes so
+    // nothing mutates modifiers or CompositionLocals mid-flight.
+    var sidebarSettledAway by mutableStateOf(inSettings)
+    var listSettledAway by mutableStateOf(!inSettings)
 }
 
 @Composable
-private fun rememberSettingsSwap(inSettings: Boolean): SettingsSwap {
+private fun rememberSettingsSwap(inSettings: Boolean, widthDiffers: Boolean): SettingsSwap {
     val still = LocalReduceMotion.current
     val swap = remember { SettingsSwap(inSettings) }
     LaunchedEffect(inSettings, still) {
@@ -373,41 +426,65 @@ private fun rememberSettingsSwap(inSettings: Boolean): SettingsSwap {
         val changed = swap.at != inSettings
         swap.at = inSettings
         if (still) {
+            swap.animating = false
             swap.width.snapTo(width)
             leaving.snapTo(1f)
             coming.snapTo(0f)
             swap.page.snapTo(1f)
+            swap.sidebarSettledAway = inSettings
+            swap.listSettledAway = !inSettings
             return@LaunchedEffect
         }
         if (!changed) return@LaunchedEffect
+        swap.animating = true
+        swap.sidebarSettledAway = false
+        swap.listSettledAway = false
         swap.page.snapTo(SettingsPageFrom)
-        launch { swap.width.animateTo(width, tween(SettingsSwapMs, easing = OctoEasing.Spring)) }
-        launch { leaving.animateTo(1f, tween(SettingsLeaveMs, easing = OctoEasing.Spring)) }
-        launch { coming.animateTo(0f, tween(SettingsSwapMs - SettingsComeAfterMs, delayMillis = SettingsComeAfterMs, easing = OctoEasing.Spring)) }
-        launch { swap.page.animateTo(1f, tween(SettingsPageInMs, easing = OctoEasing.Spring)) }
+        coroutineScope {
+            if (widthDiffers) {
+                launch { swap.width.animateTo(width, tween(SettingsSwapMs, easing = OctoEasing.Spring)) }
+            } else {
+                swap.width.snapTo(width)
+            }
+            launch { leaving.animateTo(1f, tween(SettingsLeaveMs, easing = OctoEasing.Spring)) }
+            launch { coming.animateTo(0f, tween(SettingsSwapMs - SettingsComeAfterMs, delayMillis = SettingsComeAfterMs, easing = OctoEasing.Spring)) }
+            launch { swap.page.animateTo(1f, tween(SettingsPageInMs, easing = OctoEasing.Spring)) }
+        }
+        swap.sidebarSettledAway = inSettings
+        swap.listSettledAway = !inSettings
+        swap.animating = false
     }
     return swap
 }
 
-// One face of the sidebar's place, slid `shift` across and drawn at
-// `alpha`. The face on its way out is only drawn: a screen reader, the
-// keyboard and the pointer pass it by.
-private fun Modifier.face(shift: Float, alpha: Float, leaving: Boolean): Modifier = this
-    .graphicsLayer {
-        translationX = shift
-        this.alpha = alpha
+// One face of the sidebar's place, slid `shift` across and drawn at `alpha`
+// in the draw/layer phase (zero recomposition per frame). The face on its way
+// out is only drawn: a screen reader, the keyboard and the pointer pass it by.
+@Composable
+private fun Modifier.face(shift: () -> Float, alpha: () -> Float, leaving: Boolean): Modifier {
+    val layer = remember(shift, alpha) {
+        Modifier
+            .graphicsLayer {
+                translationX = shift()
+                this.alpha = alpha()
+            }
+            .drawWithContent {
+                if (alpha() > 0f) drawContent()
+            }
     }
-    .then(
-        if (leaving) {
+    val block = if (leaving) {
+        remember {
             Modifier
                 .clearAndSetSemantics { }
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } }
                 .focusProperties { onEnter = { cancelFocusChange() } }
                 .focusGroup()
-        } else {
-            Modifier
-        },
-    )
+        }
+    } else {
+        Modifier
+    }
+    return this.then(layer).then(block)
+}
 
 // Where the keyboard goes as Settings takes the sidebar's place or gives it
 // back: from the sidebar or the side panel to the page shown in Settings'
@@ -455,15 +532,17 @@ private fun motionFade() = tween<Float>(motionScale().ms(OctoDuration.Neutral))
 
 // The frame and the page inside it.
 @Composable
-private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus) {
+private fun SignedInFrame(app: AppState, chromeBackdrop: HazeState, backdrop: HazeState, parts: FrameFocus) {
     val settings by app.settings.state.collectAsState()
     val saved = settings.frame
     // Widths follow a drag at once, and are saved when it ends.
     var sidebar by remember { mutableStateOf(saved.sidebarWidth.dp) }
     var panelWidth by remember { mutableStateOf(saved.panelWidth.dp) }
     val shade = rememberPageShade(app)
-    // Settings draws no side panel; the one open comes back on leaving it.
+    // Settings draws no side panel; the one open stays composed (put away)
+    // and comes back at once on leaving it.
     val panel = app.shownPanel
+    val openPanel = app.sidePanel
     LaunchedEffect(panel) {
         if (panel == null && app.panelHasKeyboard) {
             app.panelHasKeyboard = false
@@ -472,12 +551,10 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
     }
     // The window's width, which decides how the frame shares it (FrameFit.kt).
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
-    val fit = frameFit(
-        window,
-        sidebar.coerceIn(FrameSize.SidebarMin, FrameSize.SidebarMax),
-        saved.sidebarRail,
-        if (panel != null) panelWidth.coerceIn(FrameSize.PanelMin, FrameSize.PanelMax) else null,
-    )
+    val clampedSidebar = sidebar.coerceIn(FrameSize.SidebarMin, FrameSize.SidebarMax)
+    val clampedPanel = panelWidth.coerceIn(FrameSize.PanelMin, FrameSize.PanelMax)
+    val fit = frameFit(window, clampedSidebar, saved.sidebarRail, if (panel != null) clampedPanel else null)
+    val panelFit = if (openPanel != null) frameFit(window, clampedSidebar, saved.sidebarRail, clampedPanel) else null
     // Settings puts its list in the sidebar's place, as wide as the sidebar
     // unless its names need more; the two slide past each other as they
     // trade places, and the slot's width, the page's left edge and the
@@ -485,42 +562,57 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
     val inSettings = app.inSettings
     val listFit = settingsFit(window, fit.sidebar, settingsListNeeds(app))
     val shown = if (inSettings) listFit else fit
-    val swap = rememberSettingsSwap(inSettings)
-    // With motion reduced each part is read where it ends, from the first
-    // frame on.
+    val widthDiffers = fit.sidebar != listFit.sidebar
+    val swap = rememberSettingsSwap(inSettings, widthDiffers)
     val still = LocalReduceMotion.current
-    val across = if (still) (if (inSettings) 1f else 0f) else swap.width.value
-    val sidebarGone = if (still) (if (inSettings) 1f else 0f) else swap.sidebarGone.value
-    val listGone = if (still) (if (inSettings) 0f else 1f) else swap.listGone.value
-    // The new page starts faint on the frame it arrives in, before the
-    // swap's first step, so it never shows whole and then fades.
-    val pageIn = when {
-        still -> 1f
-        swap.at != inSettings -> SettingsPageFrom
-        else -> swap.page.value
-    }
-    val slot = lerp(fit.sidebar, listFit.sidebar, across)
-    val swapping = across > 0f && across < 1f
+    val swapping = !still && widthDiffers && (swap.at != inSettings || swap.animating)
     val shift = with(LocalDensity.current) { SettingsSize.SwapShift.toPx() }
+    val sidebarAway = if (still) inSettings else (inSettings && swap.sidebarSettledAway)
+    val listAway = if (still) !inSettings else (!inSettings && swap.listSettledAway)
     // The sidebar keeps its place in its list while Settings is open.
     val sidebarList = rememberLazyListState()
     val handOff = remember { SlotFocus() }
     handOff.swapped(inSettings, app.settingsUi.page)
     LaunchedEffect(inSettings) { handOff.handOff() }
+    val windowShown = LocalWindowShown.current
+    // Stable phase lambdas for the two faces so animation ticks never recompose.
+    val sidebarShift = remember(swap, still, inSettings, shift) {
+        { -shift * (if (still) (if (inSettings) 1f else 0f) else swap.sidebarGone.value) }
+    }
+    val sidebarAlpha = remember(swap, still, inSettings) {
+        { 1f - (if (still) (if (inSettings) 1f else 0f) else swap.sidebarGone.value) }
+    }
+    val listShift = remember(swap, still, inSettings, shift) {
+        { shift * (if (still) (if (inSettings) 0f else 1f) else swap.listGone.value) }
+    }
+    val listAlpha = remember(swap, still, inSettings) {
+        { 1f - (if (still) (if (inSettings) 0f else 1f) else swap.listGone.value) }
+    }
+    val slotWidthMod = if (widthDiffers && !still) {
+        remember(swap, fit.sidebar, listFit.sidebar) {
+            Modifier.layout { measurable, constraints ->
+                val w = lerp(fit.sidebar, listFit.sidebar, swap.width.value).roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                val p = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                layout(w, p.height) { p.place(0, 0) }
+            }
+        }
+    } else {
+        Modifier.width(shown.sidebar)
+    }
     // Under the full player the frame is out of a screen reader's reach too.
     Column(Modifier.fillMaxSize().then(if (app.fullPlayer) Modifier.clearAndSetSemantics { } else Modifier)) {
         // Room for the title bar, in the frame's glass; its buttons are drawn
         // over it, last, so they stay over the full player too.
-        Box(Modifier.fillMaxWidth().height(FrameSize.TitleBar).chromeFilm(backdrop))
+        Box(Modifier.fillMaxWidth().height(FrameSize.TitleBar).chromeFilm(chromeBackdrop))
         Seam(vertical = false)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Row(Modifier.fillMaxSize()) {
                 Box(
                     Modifier
-                        .width(slot)
+                        .then(slotWidthMod)
                         .fillMaxHeight()
                         .clipToBounds()
-                        .chromeFilm(backdrop)
+                        .chromeFilm(chromeBackdrop)
                         .onFocusChanged { handOff.inSlot = it.hasFocus }
                         .part(parts, parts.sidebar, app),
                 ) {
@@ -528,15 +620,12 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
                     // it wraps anew while the slot changes width.
                     // Both faces stay made the whole time, the one put away
                     // unseen, so a swap never has to make either.
-                    val sidebarAway = inSettings && sidebarGone >= 1f
-                    val listAway = !inSettings && listGone >= 1f
-                    val windowShown = LocalWindowShown.current
-                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(fit.sidebar).putAway(sidebarAway).face(-shift * sidebarGone, 1f - sidebarGone, leaving = inSettings)) {
+                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(fit.sidebar).putAway(sidebarAway).face(sidebarShift, sidebarAlpha, leaving = inSettings)) {
                         CompositionLocalProvider(LocalWindowShown provides (windowShown && !sidebarAway), LocalPageShown provides !sidebarAway) {
-                            Sidebar(app, backdrop, Modifier.fillMaxSize(), rail = fit.rail, list = sidebarList, film = false, settingsRow = handOff.settingsRow, soundRow = handOff.soundRow)
+                            Sidebar(app, chromeBackdrop, Modifier.fillMaxSize(), rail = fit.rail, list = sidebarList, film = false, settingsRow = handOff.settingsRow, soundRow = handOff.soundRow)
                         }
                     }
-                    if (!fit.rail && !inSettings && across == 0f) {
+                    if (!fit.rail && !inSettings && !swap.animating) {
                         ResizeHandle(
                             onDrag = { sidebar = (sidebar + it).coerceIn(FrameSize.SidebarMin, FrameSize.SidebarMax) },
                             onDone = { app.updateFrame { f -> f.copy(sidebarWidth = sidebar.value) } },
@@ -545,7 +634,7 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
                     }
                     // Settings' list stays made while the sidebar shows, unseen,
                     // so opening Settings never has to make it.
-                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(listFit.sidebar).putAway(listAway).face(shift * listGone, 1f - listGone, leaving = !inSettings)) {
+                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(listFit.sidebar).putAway(listAway).face(listShift, listAlpha, leaving = !inSettings)) {
                         CompositionLocalProvider(LocalWindowShown provides (windowShown && !listAway), LocalPageShown provides !listAway) {
                             SettingsList(app, handOff.chosen, live = inSettings, modifier = Modifier.fillMaxSize())
                         }
@@ -568,11 +657,23 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
                                 .part(parts, parts.page, app),
                         ) {
                             // While the slot changes width, the page keeps the width it
-                            // ends at and its right edge, so its words never wrap anew.
-                            val page = if (swapping) Modifier.wrapContentWidth(Alignment.End, unbounded = true).width(shown.page) else Modifier.fillMaxWidth()
+                            // ends at and its left edge beside the sidebar seam, so its
+                            // words never wrap anew or clip under the sidebar.
+                            val page = if (swapping) Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(shown.page) else Modifier.fillMaxWidth()
                             // The settings file's banners, over every page while they apply.
                             SettingsBanners(app.settings, page, side = PageSide)
-                            Box(Modifier.weight(1f).then(page).graphicsLayer { alpha = pageIn }) { PageHost(app) }
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .then(page)
+                                    .graphicsLayer {
+                                        alpha = when {
+                                            still -> 1f
+                                            swap.at != inSettings -> SettingsPageFrom
+                                            else -> swap.page.value
+                                        }
+                                    },
+                            ) { PageHost(app) }
                         }
                         // The notice floats over the page, above the player, so its coming and
                         // going never moves the page.
@@ -588,12 +689,15 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
                         }
                     }
                 }
-                if (panel != null && fit.panel != null) {
-                    Seam(vertical = true)
+                if (openPanel != null && panelFit?.panel != null) {
+                    if (!inSettings) Seam(vertical = true)
                     // Escape in the panel closes it; the page then has the keyboard.
+                    // Kept composed (put away and collapsed to 0 width) while in
+                    // Settings so leaving Settings restores it without rebuilding it.
                     Box(
                         Modifier
-                            .width(fit.panel)
+                            .putAway(inSettings, collapse = true)
+                            .width(panelFit.panel)
                             .fillMaxHeight()
                             .onFocusChanged {
                                 app.panelHasKeyboard = it.hasFocus
@@ -601,25 +705,53 @@ private fun SignedInFrame(app: AppState, backdrop: HazeState, parts: FrameFocus)
                             }
                             .part(parts, parts.panel, app),
                     ) {
-                        ContextPanel(app, panel, backdrop, Modifier.fillMaxSize())
-                        ResizeHandle(
-                            onDrag = { panelWidth = (panelWidth - it).coerceIn(FrameSize.PanelMin, FrameSize.PanelMax) },
-                            onDone = { app.updateFrame { f -> f.copy(panelWidth = panelWidth.value) } },
-                            modifier = Modifier.align(Alignment.CenterStart),
-                        )
+                        CompositionLocalProvider(LocalWindowShown provides (windowShown && !inSettings), LocalPageShown provides !inSettings) {
+                            ContextPanel(app, openPanel, chromeBackdrop, Modifier.fillMaxSize())
+                        }
+                        if (!inSettings) {
+                            ResizeHandle(
+                                onDrag = { panelWidth = (panelWidth - it).coerceIn(FrameSize.PanelMin, FrameSize.PanelMax) },
+                                onDone = { app.updateFrame { f -> f.copy(panelWidth = panelWidth.value) } },
+                                modifier = Modifier.align(Alignment.CenterStart),
+                            )
+                        }
                     }
                 }
             }
             // The player floats over the foot of the page, a third of the window
             // wide in its middle. It is laid out after the side panel, so Tab
             // comes to it last, after the panel. While Settings and the sidebar
-            // trade places it moves with the slot's edge to where it ends.
-            val start = slot + FrameSize.Hairline
+            // trade places it moves with the slot's edge in the layout phase.
             val end = shown.panel?.let { it + FrameSize.Hairline } ?: Space.None
-            Box(Modifier.fillMaxSize().padding(start = start, end = end)) {
-                val ends = playerWidth(shown.page, window)
-                val width = lerp(playerWidth(fit.page, window), playerWidth(listFit.page, window), across)
-                PlayerBar(app, backdrop, Modifier.align(Alignment.BottomCenter).padding(bottom = FrameSize.PlayerGap).width(width).height(FrameSize.Player).part(parts, parts.player, app), compact = playerIsCompact(ends))
+            val ends = playerWidth(shown.page, window)
+            val playerFrom = playerWidth(fit.page, window)
+            val playerTo = playerWidth(listFit.page, window)
+            val overlayMod = if (widthDiffers && !still) {
+                remember(swap, fit.sidebar, listFit.sidebar, end) {
+                    Modifier.fillMaxSize().layout { measurable, constraints ->
+                        val startPx = (lerp(fit.sidebar, listFit.sidebar, swap.width.value) + FrameSize.Hairline).roundToPx()
+                        val endPx = end.roundToPx()
+                        val innerW = (constraints.maxWidth - startPx - endPx).coerceAtLeast(0)
+                        val p = measurable.measure(constraints.copy(minWidth = innerW, maxWidth = innerW))
+                        layout(constraints.maxWidth, constraints.maxHeight) { p.place(startPx, 0) }
+                    }
+                }
+            } else {
+                Modifier.fillMaxSize().padding(start = shown.sidebar + FrameSize.Hairline, end = end)
+            }
+            val playerWidthMod = if (widthDiffers && !still && playerFrom != playerTo) {
+                remember(swap, playerFrom, playerTo) {
+                    Modifier.layout { measurable, constraints ->
+                        val w = lerp(playerFrom, playerTo, swap.width.value).roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                        val p = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                        layout(w, p.height) { p.place(0, 0) }
+                    }
+                }
+            } else {
+                Modifier.width(ends)
+            }
+            Box(overlayMod) {
+                PlayerBar(app, backdrop, Modifier.align(Alignment.BottomCenter).padding(bottom = FrameSize.PlayerGap).then(playerWidthMod).height(FrameSize.Player).part(parts, parts.player, app), compact = playerIsCompact(ends))
                 // Songs on their way: a small pill at the page's foot, level
                 // with the player where there is room beside it, else just
                 // above it, so it never covers the player.

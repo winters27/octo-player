@@ -41,7 +41,10 @@ fun Modifier.topScrollFade(state: ScrollState, height: Dp, eased: Boolean = fals
 // the way (0 to 1), read while drawing from the fade's height in pixels. An
 // `eased` fade starts and ends gently rather than in a straight ramp.
 private fun Modifier.edgeFades(height: Dp, top: (Float) -> Float, bottom: (Float) -> Float, eased: Boolean = false): Modifier = this
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .graphicsLayer {
+        val edge = height.toPx()
+        compositingStrategy = if (top(edge) > 0f || bottom(edge) > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    }
     .drawWithContent {
         drawContent()
         val edge = height.toPx()
@@ -88,7 +91,9 @@ fun Modifier.rowFades(state: ScrollState, width: Dp = 16.dp): Modifier =
     sideFades(width, { state.value > 0 }, { state.value < state.maxValue })
 
 private fun Modifier.sideFades(width: Dp, before: () -> Boolean, after: () -> Boolean): Modifier = this
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .graphicsLayer {
+        compositingStrategy = if (before() || after()) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    }
     .drawWithContent {
         drawContent()
         val edge = width.toPx()

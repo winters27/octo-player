@@ -251,7 +251,7 @@ fun Sidebar(
         // Settings > About, or while a newer Octo waits for the server, in Settings > Servers.
         val serverUpdate = serverUpdateWaits(app)
         val mark = when {
-            app.updates?.ready != null -> "update ready"
+            app.updates?.ready != null || app.updates?.available != null -> "update ready"
             serverUpdate -> "server update available"
             else -> null
         }
