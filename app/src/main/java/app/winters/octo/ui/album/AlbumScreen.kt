@@ -437,16 +437,24 @@ class AlbumViewModel @AssistedInject constructor(
     fun addMissing() {
         if (pages.value == null) {
             val waiting = whole.value.filter { isFind(it.id) && downloads.state(it.id) == DownloadState.None }
-            viewModelScope.launch { waiting.forEach { downloads.request(it) } }
+            viewModelScope.launch {
+                var notified = false
+                for (song in waiting) {
+                    if (!downloads.request(song, notifyError = !notified)) notified = true
+                }
+            }
             return
         }
         if (!hugeFinds.value) return
         viewModelScope.launch {
             val copy = loaders.albumCopy(copies.owner)
             var after: RowKey? = null
+            var notified = false
             while (true) {
                 val rows = copy.after(after, WALK_PAGE)
-                rows.map { it.row }.filter { isFind(it.id) && downloads.state(it.id) == DownloadState.None }.forEach { downloads.request(it) }
+                for (song in rows.map { it.row }.filter { isFind(it.id) && downloads.state(it.id) == DownloadState.None }) {
+                    if (!downloads.request(song, notifyError = !notified)) notified = true
+                }
                 if (rows.size < WALK_PAGE) break
                 after = rows.last().key
             }

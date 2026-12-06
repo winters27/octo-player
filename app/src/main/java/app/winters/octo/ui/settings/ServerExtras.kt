@@ -40,6 +40,7 @@ class ServerExtrasViewModel @Inject constructor(
     private val queue: QueueSync,
 ) : ViewModel() {
     val queueSync: StateFlow<Boolean> = queue.enabled.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+    val reportPlays: StateFlow<Boolean> = queue.reportPlays
     val admin: StateFlow<Boolean> = controls.admin
     val sharing: StateFlow<Boolean> = controls.sharing
     val scan: StateFlow<ScanState> = controls.scan
@@ -61,6 +62,8 @@ class ServerExtrasViewModel @Inject constructor(
 
     fun setQueueSync(on: Boolean) = queue.setEnabled(on)
 
+    fun setReportPlays(on: Boolean) = queue.setReportPlays(on)
+
     fun scanNow() = controls.startScan()
 
     suspend fun readListening() {
@@ -72,10 +75,17 @@ class ServerExtrasViewModel @Inject constructor(
     }
 }
 
-// Keeping the play queue on the server, in the Sync group.
+// Keeping the play queue on the server, and whether plays are reported, in the Sync group.
 @Composable
 internal fun ServerQueueRow(vm: ServerExtrasViewModel = hiltViewModel()) {
     val queueSync by vm.queueSync.collectAsStateWithLifecycle()
+    val reportPlays by vm.reportPlays.collectAsStateWithLifecycle()
+    SwitchRow(
+        SettingsIndex.ReportPlays,
+        checked = reportPlays,
+        onChange = vm::setReportPlays,
+        helper = "Updates play counts, scrobbles, and automatic download-on-play. Off pauses all three.",
+    )
     SwitchRow(
         SettingsIndex.QueueSync,
         checked = queueSync,

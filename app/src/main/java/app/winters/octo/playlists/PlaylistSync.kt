@@ -11,6 +11,7 @@ import app.winters.octo.catalog.UserDao
 import app.winters.octo.data.Drains
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.data.userMessage
 import app.winters.octo.family.FamilyHub
 import app.winters.octo.server.serverSourceId
 import app.winters.octo.subsonic.FAMILY_PLAYLISTS_EXTENSION
@@ -27,8 +28,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -88,6 +92,44 @@ class PlaylistSync @Inject constructor(
     val available: Flow<Boolean> = sessions.state.map { it is SessionState.SignedIn }
 
     val newOnServer: Flow<Boolean> = store.newOnServer
+
+    // Last-synced visibility ("public") and hidden personal-library song counts,
+    // keyed by server playlist id for the server currently in use.
+    private val _publicPlaylists = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val publicPlaylists: StateFlow<Map<String, Boolean>> = _publicPlaylists
+
+    private val _hiddenPersonalCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val hiddenPersonalCounts: StateFlow<Map<String, Int>> = _hiddenPersonalCounts
+
+    @Volatile private var metadataSourceId: String? = null
+
+    fun isPublic(serverId: String): Boolean? {
+        val current = (sessions.state.value as? SessionState.SignedIn)?.session?.sourceId ?: return null
+        if (metadataSourceId != current) return null
+        return _publicPlaylists.value[serverId]
+    }
+
+    fun hiddenPersonalCount(serverId: String): Int {
+        val current = (sessions.state.value as? SessionState.SignedIn)?.session?.sourceId ?: return 0
+        if (metadataSourceId != current) return 0
+        return _hiddenPersonalCounts.value[serverId] ?: 0
+    }
+
+    // Toggles public/private visibility on the server. Returns null on success,
+    // or a plain error message on failure.
+    suspend fun setPublic(serverId: String, public: Boolean): String? {
+        val server = signedIn() ?: return "Could not reach the server"
+        val previous = _publicPlaylists.value[serverId]
+        metadataSourceId = server.sourceId
+        _publicPlaylists.update { it + (serverId to public) }
+        return try {
+            server.client.updatePlaylist(serverId, public = public, formPost = server.formPost)
+            null
+        } catch (e: SubsonicException) {
+            _publicPlaylists.update { map -> if (previous != null) map + (serverId to previous) else map - serverId }
+            e.userMessage()
+        }
+    }
 
     // At launch: what a sync or a playlist write cut off by the app's end
     // left behind goes, in the background.
@@ -195,6 +237,9 @@ class PlaylistSync @Inject constructor(
     private suspend fun reconcile(server: SyncServer) {
         val client = server.client
         val all = answerOf { client.playlists() } ?: return
+        metadataSourceId = server.sourceId
+        _publicPlaylists.value = all.associate { it.id to it.public }
+        _hiddenPersonalCounts.value = all.filter { it.octoHiddenPersonalCount > 0 }.associate { it.id to it.octoHiddenPersonalCount }
         val suspects = stationSuspects(all)
         // Without the list of stations, a playlist that might be one is left out.
         val stations = if (suspects.isEmpty()) {

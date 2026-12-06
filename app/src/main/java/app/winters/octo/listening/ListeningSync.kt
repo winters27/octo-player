@@ -59,6 +59,8 @@ class ListeningSync internal constructor(
     private val rebuilds: Rebuilds,
     // Told of every change to the plays sent, which play counts follow.
     private val totals: TotalsRequests = TotalsRequests.None,
+    // Whether "Tell the server what you play" is on.
+    private val reportPlays: () -> Boolean = { true },
 ) {
     @Inject constructor(
         sessions: SessionRepository,
@@ -69,6 +71,7 @@ class ListeningSync internal constructor(
         store: ListeningStore,
         merge: Lazy<CatalogMerge>,
         totals: Lazy<PlayTotals>,
+        queueSync: app.winters.octo.server.QueueSync,
     ) : this(
         { (sessions.state.value as? SessionState.SignedIn)?.session },
         sources,
@@ -88,6 +91,7 @@ class ListeningSync internal constructor(
 
             override fun rebuild() = totals.get().rebuild()
         },
+        { queueSync.reportPlays.value },
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -167,6 +171,7 @@ class ListeningSync internal constructor(
 
     // A song started playing, so the server shows it as playing now.
     fun nowPlaying(trackId: String) {
+        if (!reportPlays()) return
         val server = inUse() ?: return
         scope.launch {
             val id = serverIds(server, trackId).firstOrNull() ?: return@launch
@@ -176,6 +181,7 @@ class ListeningSync internal constructor(
 
     // A play counted. It waits in its server's queue until the server has it.
     fun played(trackId: String, startedAt: Long) {
+        if (!reportPlays()) return
         val server = inUse() ?: return
         val job = scope.launch {
             val id = serverIds(server, trackId).firstOrNull() ?: return@launch
@@ -304,6 +310,7 @@ class ListeningSync internal constructor(
     // Sends the waiting plays oldest first, and stops at the first one the
     // server cannot take right now.
     private suspend fun sendPending(server: Server) = plays.withLock {
+        if (!reportPlays()) return@withLock
         for (play in store.pending(server.account)) {
             val failure = failureOf { server.client.scrobble(play.serverId, play.startedAt, submission = true) }
             if (failure != null && worthRetrying(failure)) break

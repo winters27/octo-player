@@ -284,8 +284,10 @@ class HealthViewModel @Inject constructor(
 
     // What the server lets this user do to its files.
     val actions: StateFlow<LibraryActions?> = files.actions
-    val offers: StateFlow<HealthOffers> = files.actionsRead.map { healthOffers(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HealthOffers())
+    val offers: StateFlow<HealthOffers> = combine(files.actionsRead, upgrades.canUpgrade) { read, mayUpgrade ->
+        val base = healthOffers(read)
+        base.copy(upgrade = base.upgrade && mayUpgrade)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HealthOffers())
 
     // The server's source in the library, for which sets of copies are its.
     val source: StateFlow<String?> = files.source

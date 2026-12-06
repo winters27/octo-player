@@ -21,6 +21,7 @@ import app.winters.octo.data.Session
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.data.accountId
+import app.winters.octo.data.userMessage
 import app.winters.octo.playback.FindMap
 import app.winters.octo.playback.LikeStore
 import app.winters.octo.server.ServerSync
@@ -57,6 +58,11 @@ import okhttp3.HttpUrl
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
+
+// Outcome of asking the server to download a song or album found online.
+data class DownloadAskResult(val asked: Boolean, val error: String? = null)
+
+private const val SERVER_UNREACHABLE = "Could not reach the server"
 
 // When to look for downloads in the library after asking for one, away
 // from home: the server does not say when a download is done, so the
@@ -224,12 +230,11 @@ class Downloads @Inject constructor(
         return tracker.show(trackId)
     }
 
-    // Asks the server to download one find. Answers whether it was asked.
-    // A download that failed is asked for again the same way. A song the
-    // server owns already is never asked for.
-    suspend fun request(track: TrackEntity): Boolean {
-        if (!isFind(track.id) || track.id in owned) return false
-        val client = client() ?: return false
+    // Asks the server to download one find, returning whether it was asked and
+    // any plain error reason from the server or connection.
+    suspend fun requestResult(track: TrackEntity): DownloadAskResult {
+        if (!isFind(track.id) || track.id in owned) return DownloadAskResult(false)
+        val client = client() ?: return DownloadAskResult(false, SERVER_UNREACHABLE)
         return try {
             client.star(listOf(track.id.removePrefix(FIND_PREFIX)))
             markRequested(online, finds, listOf(track.id), System.currentTimeMillis())
@@ -238,16 +243,27 @@ class Downloads @Inject constructor(
             tracker.retry(track.id)
             serverDownloads.get().wake()
             follow()
-            true
+            DownloadAskResult(true)
         } catch (e: SubsonicException) {
-            false
+            DownloadAskResult(false, e.userMessage())
         }
+    }
+
+    // Asks the server to download one find. Answers whether it was asked.
+    // A download that failed is asked for again the same way. A song the
+    // server owns already is never asked for.
+    suspend fun request(track: TrackEntity, notifyError: Boolean = true): Boolean {
+        val result = requestResult(track)
+        if (!result.asked && notifyError && result.error != null) {
+            feedback.show("Could not add \"${track.title}\": ${result.error}")
+        }
+        return result.asked
     }
 
     // Asks the server to download a whole album found online, and follows
     // the songs from it that are listed.
-    suspend fun requestAlbum(albumId: String, songs: List<TrackEntity>, title: String = ""): Boolean {
-        val client = client() ?: return false
+    suspend fun requestAlbumResult(albumId: String, songs: List<TrackEntity>, title: String = ""): DownloadAskResult {
+        val client = client() ?: return DownloadAskResult(false, SERVER_UNREACHABLE)
         return try {
             client.starAlbums(listOf(albumId))
             val now = System.currentTimeMillis()
@@ -259,17 +275,30 @@ class Downloads @Inject constructor(
             coming.forEach { tracker.retry(it.id) }
             serverDownloads.get().wake()
             follow()
-            true
+            DownloadAskResult(true)
         } catch (e: SubsonicException) {
-            false
+            DownloadAskResult(false, e.userMessage())
         }
+    }
+
+    suspend fun requestAlbum(albumId: String, songs: List<TrackEntity>, title: String = "", notifyError: Boolean = true): Boolean {
+        val result = requestAlbumResult(albumId, songs, title)
+        if (!result.asked && notifyError && result.error != null) {
+            val label = title.ifBlank { "this album" }
+            feedback.show("Could not add \"$label\": ${result.error}")
+        }
+        return result.asked
     }
 
     // The same for an album too big to hold: `pages` hands its finds a page
     // at a time, each page asked for and followed in turn, and the album
     // settles in one line once its last page has joined.
-    suspend fun requestAlbumPaged(albumId: String, title: String, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean {
-        val client = client() ?: return false
+    suspend fun requestAlbumPagedResult(
+        albumId: String,
+        title: String,
+        pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit,
+    ): DownloadAskResult {
+        val client = client() ?: return DownloadAskResult(false, SERVER_UNREACHABLE)
         return try {
             client.starAlbums(listOf(albumId))
             val now = System.currentTimeMillis()
@@ -288,11 +317,14 @@ class Downloads @Inject constructor(
             }
             serverDownloads.get().wake()
             follow()
-            true
+            DownloadAskResult(true)
         } catch (e: SubsonicException) {
-            false
+            DownloadAskResult(false, e.userMessage())
         }
     }
+
+    suspend fun requestAlbumPaged(albumId: String, title: String, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean =
+        requestAlbumPagedResult(albumId, title, pages).asked
 
     // A pull on a page: asks the server how its downloads are going now.
     suspend fun refreshProgress() {

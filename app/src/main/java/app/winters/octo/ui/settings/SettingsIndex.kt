@@ -370,6 +370,12 @@ object SettingsIndex {
         "queue_sync", SettingsPage.Server, "Sync play queue with the server", "Pick up where another device left off",
         listOf("queue", "resume", "other device", "continue"), section = "Sync",
     )
+    val ReportPlays = add(
+        "report_plays", SettingsPage.Server, "Tell the server what you play",
+        "Updates play counts, scrobbles, and automatic download-on-play. Off pauses all three.",
+        listOf("scrobble", "report plays", "play counts", "history", "now playing", "download on play"),
+        section = "Sync",
+    )
     val PlaylistsToServer = add(
         "playlists_to_server", SettingsPage.Server, "Save new playlists to the server", "Playlists you make here are made there too",
         listOf("playlists", "upload", "sync"), section = "Sync",

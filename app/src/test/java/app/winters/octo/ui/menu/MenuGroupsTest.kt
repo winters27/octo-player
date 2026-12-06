@@ -143,6 +143,14 @@ class MenuGroupsTest {
             ),
             collectionMenuGroups(playlistActions(empty = true, pin = PinSpot.First)),
         )
+        assertEquals(
+            listOf(CollectionAction.PinToHome, CollectionAction.Rename, CollectionAction.Duplicate, CollectionAction.MakePublic, CollectionAction.Delete),
+            playlistActions(empty = true, isPublic = false),
+        )
+        assertEquals(
+            listOf(CollectionAction.PinToHome, CollectionAction.Rename, CollectionAction.Duplicate, CollectionAction.MakePrivate, CollectionAction.Delete),
+            playlistActions(empty = true, isPublic = true),
+        )
     }
 
     @Test

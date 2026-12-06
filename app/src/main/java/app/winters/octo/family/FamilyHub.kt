@@ -26,13 +26,17 @@ import app.winters.octo.ui.family.OutsideActions
 import app.winters.octo.ui.family.USUAL_OUTSIDE_ACTIONS
 import app.winters.octo.ui.family.offersRemoveFromMyLibrary
 import app.winters.octo.ui.family.outsideActions
+import app.winters.octo.ui.family.upgradeAllowed
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -132,6 +136,12 @@ class FamilyHub @Inject constructor(
     }
 
     val me: FamilyMe? get() = model.me
+
+    // Whether the signed-in account's Family plan permits asking the server for higher quality copies.
+    val canUpgrade: StateFlow<Boolean> = combine(sessions.state, model.meFlow) { state, me ->
+        val familyOn = (state as? SessionState.SignedIn)?.session?.family == true
+        !familyOn || upgradeAllowed(me)
+    }.stateIn(scope, SharingStarted.Eagerly, true)
 
     // The abilities, read now if they are not yet, for code that must
     // follow them (offline copies). Null without a family.

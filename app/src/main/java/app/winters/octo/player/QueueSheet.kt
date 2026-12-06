@@ -130,6 +130,7 @@ fun QueueSheets(model: PlayerViewModel, shuffle: Boolean, visible: Boolean, onDi
                 removePlayed = model::removePlayed,
                 save = { saving = true },
             ),
+            suggestedBy = model::suggestedBy,
         )
     }
     GlassPopup(
@@ -206,6 +207,7 @@ fun ColumnScope.QueueSheet(
     building: List<app.winters.octo.playback.BuildingRow> = emptyList(),
     // The queue past the songs the player holds, read as the list reaches it.
     past: QueuePast = QueuePast(),
+    suggestedBy: (String) -> String? = { null },
 ) {
     val current = queue.firstOrNull()
     val upcoming = queue.drop(1)
@@ -269,6 +271,7 @@ fun ColumnScope.QueueSheet(
                     .alpha(PLAYED_ALPHA)
                     .combinedClickable(onClickLabel = "Play", onClick = { past.play(entry) })
                     .padding(horizontal = 20.dp),
+                suggestedBy = suggestedBy(entry.trackId),
             )
         }
         items(played, key = { it.key }) { entry ->
@@ -283,6 +286,7 @@ fun ColumnScope.QueueSheet(
                         onClick = { actions.play(entry.index) },
                     )
                     .padding(horizontal = 20.dp),
+                suggestedBy = suggestedBy(entry.trackId),
             )
         }
         if (current != null) {
@@ -302,6 +306,7 @@ fun ColumnScope.QueueSheet(
                                 onClick = {},
                             )
                             .padding(horizontal = 8.dp),
+                        suggestedBy = suggestedBy(current.trackId),
                     )
                 }
             }
@@ -358,6 +363,7 @@ fun ColumnScope.QueueSheet(
                             } else {
                                 Modifier.draggableHandle(onDragStopped = drop)
                             },
+                            suggestedBy = suggestedBy(entry.trackId),
                         )
                     }
                 }
@@ -381,6 +387,7 @@ fun ColumnScope.QueueSheet(
                             .background(RowFill, RowShape)
                             .combinedClickable(onClickLabel = "Play", onClick = { past.play(entry) })
                             .padding(horizontal = 20.dp),
+                        suggestedBy = suggestedBy(entry.trackId),
                     )
                 }
             }
@@ -510,7 +517,9 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onDone: ()
 // A song: artwork, title and artist, an "Autoplay" label on a song Autoplay
 // added, and a drag handle when it can move.
 @Composable
-private fun SongLine(entry: QueueEntry, modifier: Modifier = Modifier, handle: Modifier? = null) {
+private fun SongLine(entry: QueueEntry, modifier: Modifier = Modifier, handle: Modifier? = null, suggestedBy: String? = null) {
+    val by = suggestedBy?.trim()?.takeIf(String::isNotEmpty)
+    val subtitle = if (by != null) listOfNotNull(entry.artist.takeIf(String::isNotBlank), "Suggested by $by").joinToString(" · ") else entry.artist
     Row(
         modifier.fillMaxWidth().height(56.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -519,7 +528,7 @@ private fun SongLine(entry: QueueEntry, modifier: Modifier = Modifier, handle: M
         Artwork(entry.artwork, 44.dp, shape = RoundedCornerShape(6.dp), outside = isOutsideLibrary(entry.trackId))
         Column(Modifier.weight(1f)) {
             SongTitle(entry.title, explicit = entry.explicit, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
-            Text(entry.artist, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (entry.autoplay) Text("Autoplay", style = OctoType.caption, color = OctoColors.TextMuted)
         if (handle != null) DragHandle(handle)

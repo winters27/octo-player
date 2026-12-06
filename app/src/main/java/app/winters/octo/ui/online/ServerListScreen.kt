@@ -63,7 +63,9 @@ class ServerListViewModel @AssistedInject constructor(
     lists: ServerReads,
     owners: WorkOwners,
     reads: LibraryReads,
+    playlistSync: app.winters.octo.playlists.PlaylistSync,
 ) : ViewModel() {
+    val hiddenPersonalCounts = playlistSync.hiddenPersonalCounts
     // The songs the list has lined up, read into the page's own rows. A
     // list the server has made anew since it was shown is gone, and Home is
     // told so it can take it off.
@@ -138,6 +140,8 @@ fun ServerListScreen(
     vm: ServerListViewModel = hiltViewModel<ServerListViewModel, ServerListViewModel.Factory> { it.create(route) },
 ) {
     val state by vm.page.state.collectAsStateWithLifecycle()
+    val hiddenCounts by vm.hiddenPersonalCounts.collectAsStateWithLifecycle()
+    val hiddenNote = app.winters.octo.ui.family.hiddenPersonalSongsNote(hiddenCounts[route.id] ?: 0)
     val listState = rememberLazyListState()
     val items = rememberListRows(vm.page.rows, listState, above = 1)
 
@@ -158,6 +162,9 @@ fun ServerListScreen(
                         onPlay = { vm.play(null) },
                         onShuffle = vm::shuffle,
                     )
+                }
+                if (hiddenNote != null) {
+                    item(key = "hidden-personal") { app.winters.octo.ui.playlist.EmptyNote(hiddenNote) }
                 }
                 val mixed = facts.finds > 0
                 listRows(items, null, heading = {}) { item ->

@@ -113,6 +113,9 @@ class PlaylistViewModel @AssistedInject constructor(
     val serverAvailable: StateFlow<Boolean> =
         sync.available.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val publicPlaylists: StateFlow<Map<String, Boolean>> = sync.publicPlaylists
+    val hiddenPersonalCounts: StateFlow<Map<String, Int>> = sync.hiddenPersonalCounts
+
     // Whether songs can be taken out of this playlist here: not from a family
     // playlist unless the last sync found the listener may.
     fun takesOut(playlist: PlaylistEntity): Boolean = !playlist.octoImport && (!playlist.family || playlist.familyMayRemove)
@@ -176,6 +179,8 @@ fun PlaylistScreen(
     val phoneOnly by vm.phoneOnly.collectAsStateWithLifecycle()
     val serverAvailable by vm.serverAvailable.collectAsStateWithLifecycle()
     val foldersOn by vm.foldersOffered.collectAsStateWithLifecycle()
+    val publicMap by vm.publicPlaylists.collectAsStateWithLifecycle()
+    val hiddenCounts by vm.hiddenPersonalCounts.collectAsStateWithLifecycle()
     val sheets = LocalPlaylistSheets.current
     // Leaves the page once the playlist is deleted.
     val gone = loaded.read && loaded.value == null
@@ -240,6 +245,8 @@ fun PlaylistScreen(
                             onShuffle = vm::shuffle,
                             onMore = {
                                 val onServer = playlist.sourceId != null
+                                val canTogglePublic = !playlist.family && !playlist.octoImport && !playlist.upkeep && playlist.octoNotice == null
+                                val isPublic = if (canTogglePublic) playlist.serverId?.let { publicMap[it] } else null
                                 sheets.show(
                                     PlaylistSheet.Options(
                                         playlist.id,
@@ -252,6 +259,8 @@ fun PlaylistScreen(
                                         canRename = playlist.renamesHere,
                                         canDelete = playlist.deletesHere,
                                         placeKey = playlist.placeKey.takeIf { foldersOn && !playlist.upkeep },
+                                        serverId = playlist.serverId,
+                                        isPublic = isPublic,
                                     ),
                                 )
                             },
@@ -268,8 +277,14 @@ fun PlaylistScreen(
                             }
                         }
                     }
+                    val hiddenNote = playlist.serverId?.let { app.winters.octo.ui.family.hiddenPersonalSongsNote(hiddenCounts[it] ?: 0) }
+                    if (hiddenNote != null && songCount > 0) {
+                        item(key = "hidden-personal") { EmptyNote(hiddenNote) }
+                    }
                     if (summary != null && songCount == 0) {
-                        item(key = "empty") { EmptyNote("This playlist is empty. Long press any song and choose Add to playlist.") }
+                        item(key = "empty") {
+                            EmptyNote(hiddenNote ?: "This playlist is empty. Long press any song and choose Add to playlist.")
+                        }
                     }
                     items(items.itemCount, key = { i -> items.peek(shownAt(i))?.key?.token ?: "row:$i" }) { i ->
                         val entry = items[shownAt(i)]

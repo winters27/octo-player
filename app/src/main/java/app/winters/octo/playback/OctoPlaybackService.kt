@@ -81,6 +81,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -190,6 +191,7 @@ class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var starts: QueueStarts
     @Inject lateinit var startingPlays: StartingPlays
     @Inject lateinit var merge: app.winters.octo.catalog.CatalogMerge
+    @Inject lateinit var catalog: app.winters.octo.catalog.CatalogDao
     @Inject lateinit var finds: FindMap
     @Inject lateinit var drops: VersionDrops
     @Inject lateinit var listChanges: CarListChanges
@@ -345,9 +347,16 @@ class OctoPlaybackService : MediaLibraryService() {
                     playbackRate = report.rate,
                 )
             },
+            reportPlays = { serverQueue.reportPlays.value },
         )
         player.addListener(tracker)
         player.addListener(playbackReporter)
+        // Stop active playback reports whenever "Tell the server what you play" is turned off.
+        scope.launch {
+            serverQueue.reportPlays.drop(1).collect { on ->
+                if (!on) playbackReporter.stop()
+            }
+        }
         // Stop active playback reports whenever the user signs out or switches servers.
         scope.launch {
             var previousAccount: String? = sessions.state.value.accountId
@@ -1262,20 +1271,34 @@ class OctoPlaybackService : MediaLibraryService() {
             }
             legacy.importSources()
             legacy.bringParked(accountInUse())
-            val saved = window.readSaved(accountInUse()) ?: throw UnsupportedOperationException("Nothing to resume")
-            // The saved window, the saved song where it was left, or the
-            // queue's first song from its start.
-            val rows = saved.rows
-                .sortedWith(compareBy({ it.qk }, { it.entry }))
-                .mapNotNull { row -> saved.items[row.entry]?.let { row to it } }
-            if (rows.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
-            val items = rows.map { it.second }
-            val index = rows.indexOfFirst { it.first.entry == saved.start }.coerceAtLeast(0)
+            val saved = window.readSaved(accountInUse())
+            val rows = saved?.rows
+                ?.sortedWith(compareBy({ it.qk }, { it.entry }))
+                ?.mapNotNull { row -> saved.items[row.entry]?.let { row to it } }
+                .orEmpty()
+            if (saved != null && rows.isNotEmpty()) {
+                val items = rows.map { it.second }
+                val index = rows.indexOfFirst { it.first.entry == saved.start }.coerceAtLeast(0)
+                return@future if (isForPlayback) {
+                    MediaItemsWithStartPosition(items, index, saved.positionMs)
+                } else {
+                    // The media controls only need the song to show.
+                    MediaItemsWithStartPosition(listOf(items[index]), 0, saved.positionMs)
+                }
+            }
+            // No saved queue to resume: fall back cleanly to shuffling downloaded
+            // music when offline, or the library when online (matching iOS).
+            val fallbackIds = selectColdResumeIds(
+                online = streams.online(),
+                offlineIds = { catalog.randomOfflineTrackIds(COLD_RESUME_LIMIT) },
+                libraryIds = { catalog.randomTrackIds(COLD_RESUME_LIMIT) },
+            )
+            val fallback = if (fallbackIds.isEmpty()) emptyList() else playable.items(fallbackIds)
+            if (fallback.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
             if (isForPlayback) {
-                MediaItemsWithStartPosition(items, index, saved.positionMs)
+                MediaItemsWithStartPosition(fallback, 0, 0L)
             } else {
-                // The media controls only need the song to show.
-                MediaItemsWithStartPosition(listOf(items[index]), 0, saved.positionMs)
+                MediaItemsWithStartPosition(listOf(fallback.first()), 0, 0L)
             }
         }
 

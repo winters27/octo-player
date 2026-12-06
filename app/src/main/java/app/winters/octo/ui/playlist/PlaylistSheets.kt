@@ -122,6 +122,8 @@ sealed interface PlaylistSheet {
         val canDelete: Boolean = true,
         // Its placement key while it can be filed and folders are offered.
         val placeKey: String? = null,
+        val serverId: String? = null,
+        val isPublic: Boolean? = null,
     ) : PlaylistSheet
     data class Rename(val id: String, val name: String) : PlaylistSheet
     data class Delete(val id: String, val name: String, val onServer: Boolean = false, val family: Boolean = false) : PlaylistSheet
@@ -183,7 +185,18 @@ class PlaylistSheetsViewModel @Inject constructor(
     private val liveSongs: LiveListSongs,
     private val sources: AddSources,
     private val folders: PlaylistFolderStore,
+    private val playlistSync: app.winters.octo.playlists.PlaylistSync,
 ) : ViewModel() {
+    fun setPlaylistPublic(serverId: String, public: Boolean) {
+        viewModelScope.launch {
+            val error = playlistSync.setPublic(serverId, public)
+            if (error != null) {
+                feedback.show("Couldn't change who can see the playlist: $error")
+            } else {
+                feedback.show(if (public) "Playlist is now public" else "Playlist is now private")
+            }
+        }
+    }
     val playlists: StateFlow<List<PlaylistSummary>> =
         store.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -377,6 +390,13 @@ fun PlaylistSheetsHost(sheets: PlaylistSheets, vm: PlaylistSheetsViewModel = hil
                     if (sheet.canSave) {
                         GlassMenuAction(OctoIcons.Cloud, "Save to server", onClick = {
                             vm.saveToServer(sheet.id)
+                            sheets.close()
+                        })
+                    }
+                    if (sheet.serverId != null && sheet.isPublic != null) {
+                        val nextPublic = !sheet.isPublic
+                        GlassMenuAction(OctoIcons.Share, if (sheet.isPublic) "Make private" else "Make public", onClick = {
+                            vm.setPlaylistPublic(sheet.serverId, nextPublic)
                             sheets.close()
                         })
                     }

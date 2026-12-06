@@ -35,6 +35,7 @@ internal class AndroidPlaybackReporter<C>(
     private val restartCount: (String) -> Int,
     private val send: suspend (C, PlaybackReport) -> Boolean?,
     private val nowMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val reportPlays: () -> Boolean = { true },
 ) : Player.Listener {
     private val lock = Any()
     private val reports = PlaybackReports()
@@ -62,6 +63,7 @@ internal class AndroidPlaybackReporter<C>(
     )
 
     private fun eligibleOf(item: MediaItem?): EligiblePlay<C>? {
+        if (!reportPlays()) return null
         if (item == null || isRadio(item.mediaId)) return null
         val activeSession = session()?.takeIf { it.supportsPlaybackReport } ?: return null
         val uri = item.localConfiguration?.uri?.toString() ?: return null
@@ -265,6 +267,10 @@ internal class AndroidPlaybackReporter<C>(
         val pos = positionMs().coerceAtLeast(0L)
         val rate = speed()
         synchronized(lock) {
+            if (!reportPlays()) {
+                stopLocked(now, pos, rate)
+                return
+            }
             val client = activeClient ?: return
             val emitted = reports.tick(now, pos, rate)
             sender.enqueue(client, emitted)

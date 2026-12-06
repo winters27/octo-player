@@ -27,9 +27,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -136,6 +138,15 @@ class QueueSync @Inject constructor(
 
     // "Sync play queue with the server", on unless switched off.
     val enabled: Flow<Boolean> = context.queueData.data.map { it[SYNC_ON] ?: true }
+
+    // "Tell the server what you play" (scrobble + octoPlaybackReport), on unless switched off.
+    val reportPlays: StateFlow<Boolean> = context.queueData.data
+        .map { it[REPORT_PLAYS] ?: true }
+        .stateIn(scope, SharingStarted.Eagerly, true)
+
+    fun setReportPlays(on: Boolean) {
+        scope.launch { context.queueData.edit { it[REPORT_PLAYS] = on } }
+    }
 
     private val _offer = MutableStateFlow<ResumeOffer?>(null)
     val offer: StateFlow<ResumeOffer?> = _offer
@@ -323,6 +334,7 @@ class QueueSync @Inject constructor(
 
     private companion object {
         val SYNC_ON = booleanPreferencesKey("sync_on")
+        val REPORT_PLAYS = booleanPreferencesKey("report_plays")
 
         // When this phone last saved its queue on a server, the last offer
         // answered there, and the server's own time for that save, for each

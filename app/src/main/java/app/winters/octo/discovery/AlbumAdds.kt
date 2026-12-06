@@ -56,6 +56,12 @@ internal interface AlbumSteps {
     // Stars the album and marks the songs `pages` hands on as asked for.
     suspend fun requestAlbumPaged(albumId: String, title: String, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean
 
+    suspend fun requestAlbumPagedResult(
+        albumId: String,
+        title: String,
+        pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit,
+    ): DownloadAskResult = DownloadAskResult(requestAlbumPaged(albumId, title, pages))
+
     fun owns(id: String): Boolean
 
     fun say(text: String)
@@ -75,6 +81,11 @@ private class AppAlbumSteps(
     override suspend fun clear(owner: String) = lists.clear(owner)
     override suspend fun requestAlbumPaged(albumId: String, title: String, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean =
         downloads.requestAlbumPaged(albumId, title, pages)
+    override suspend fun requestAlbumPagedResult(
+        albumId: String,
+        title: String,
+        pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit,
+    ): DownloadAskResult = downloads.requestAlbumPagedResult(albumId, title, pages)
     override fun owns(id: String): Boolean = id in owned
     override fun say(text: String) = feedback.show(text)
 }
@@ -162,13 +173,14 @@ class AlbumAdds internal constructor(
     private suspend fun run(albumId: String, title: String, pages: (suspend (suspend (List<TrackEntity>) -> Unit) -> Unit)?): Boolean {
         val walked = LinkedHashSet<String>()
         try {
-            val asked = if (pages != null) {
-                steps.requestAlbumPaged(albumId, title) { emit -> pages { page -> walked += askedIn(page); emit(page) } }
+            val outcome = if (pages != null) {
+                steps.requestAlbumPagedResult(albumId, title) { emit -> pages { page -> walked += askedIn(page); emit(page) } }
             } else {
                 walk(albumId, title) { page -> walked += askedIn(page) }
             }
-            if (!asked) {
-                steps.say("Could not add \"$title\"")
+            if (!outcome.asked) {
+                val reason = outcome.error
+                steps.say(if (reason != null) "Could not add \"$title\": $reason" else "Could not add \"$title\"")
                 return false
             }
             _expected.update { it + (albumId to walked.toSet()) }
@@ -188,15 +200,15 @@ class AlbumAdds internal constructor(
         }
     }
 
-    private suspend fun walk(albumId: String, title: String, note: (List<TrackEntity>) -> Unit): Boolean {
+    private suspend fun walk(albumId: String, title: String, note: (List<TrackEntity>) -> Unit): DownloadAskResult {
         val owner = steps.owner()
         return try {
-            if (!steps.read(albumId, owner)) return false
-            steps.requestAlbumPaged(albumId, title) { emit -> steps.findPages(owner) { page -> note(page); emit(page) } }
+            if (!steps.read(albumId, owner)) return DownloadAskResult(false)
+            steps.requestAlbumPagedResult(albumId, title) { emit -> steps.findPages(owner) { page -> note(page); emit(page) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            false
+            DownloadAskResult(false)
         } finally {
             withContext(NonCancellable) { steps.clear(owner) }
         }

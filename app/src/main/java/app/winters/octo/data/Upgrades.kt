@@ -9,6 +9,7 @@ import app.winters.octo.catalog.CatalogDatabase
 import app.winters.octo.catalog.SourceDao
 import app.winters.octo.catalog.SourceTrackEntity
 import app.winters.octo.catalog.rawQuery
+import app.winters.octo.family.FamilyHub
 import app.winters.octo.ui.paging.SqlValue
 import app.winters.octo.ui.upgrade.UPGRADE_BATCH
 import app.winters.octo.playback.isLossless
@@ -33,6 +34,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
@@ -207,6 +209,7 @@ class Upgrades @Inject constructor(
     private val serverDownloads: ServerDownloads,
     private val db: CatalogDatabase,
     private val files: LibraryFiles,
+    private val family: FamilyHub,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var running = false
@@ -215,8 +218,10 @@ class Upgrades @Inject constructor(
     private val reloading = Mutex()
 
     // Whether the server can really look for a FLAC now, from the one read
-    // of what this user may do (LibraryFiles), which every Octo server gets.
-    val canUpgrade: StateFlow<Boolean> = files.actions.map { it?.canUpgrade == true }.stateIn(scope, SharingStarted.Eagerly, false)
+    // of what this user may do (LibraryFiles), gated by the account's Family plan.
+    val canUpgrade: StateFlow<Boolean> = combine(files.actions, family.canUpgrade) { actions, allowed ->
+        actions?.canUpgrade == true && allowed
+    }.stateIn(scope, SharingStarted.Eagerly, false)
 
     // Where the server looks for a better copy, when it says.
     val source: StateFlow<String?> = files.actions.map { it?.upgradeSource }.stateIn(scope, SharingStarted.Eagerly, null)

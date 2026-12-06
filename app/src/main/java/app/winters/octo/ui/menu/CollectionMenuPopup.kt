@@ -147,6 +147,9 @@ private fun PlaylistMenu(target: CollectionTarget.Playlist, state: CollectionMen
     val shown = playlist ?: return
     val pin = PinKey(PinKind.Playlist, target.id)
     val foldersOn by vm.foldersOffered.collectAsStateWithLifecycle()
+    val publicMap by vm.publicPlaylists.collectAsStateWithLifecycle()
+    val canTogglePublic = !shown.family && !shown.octoImport && !shown.upkeep && shown.octoNotice == null
+    val isPublic = if (canTogglePublic) shown.serverId?.let { publicMap[it] } else null
     // An imported playlist's copy is never renamed or deleted here; one that
     // can be filed moves to a folder while folders are offered.
     val actions = playlistActions(
@@ -155,6 +158,7 @@ private fun PlaylistMenu(target: CollectionTarget.Playlist, state: CollectionMen
         renames = shown.renames,
         deletes = shown.deletes,
         moves = foldersOn && shown.fileable,
+        isPublic = isPublic,
     )
     CollectionActionsPage(
         shown.name,
@@ -168,7 +172,14 @@ private fun PlaylistMenu(target: CollectionTarget.Playlist, state: CollectionMen
         actions,
         state,
         vm,
-    ) { action -> if (action == CollectionAction.Duplicate) vm.duplicatePlaylist(target.id) else favouriteOrPin(action, vm, null, pin) }
+    ) { action ->
+        when (action) {
+            CollectionAction.Duplicate -> vm.duplicatePlaylist(target.id)
+            CollectionAction.MakePublic -> shown.serverId?.let { vm.setPlaylistPublic(it, public = true) }
+            CollectionAction.MakePrivate -> shown.serverId?.let { vm.setPlaylistPublic(it, public = false) }
+            else -> favouriteOrPin(action, vm, null, pin)
+        }
+    }
 }
 
 // The favourite and pin choices, the same for every kind. `kind` is null
@@ -225,6 +236,8 @@ private fun CollectionActionsPage(
                 CollectionAction.Rename -> OctoIcons.Rename to "Rename"
                 CollectionAction.MoveToFolder -> OctoIcons.PlaylistFolder to PlaylistFolderWords.MOVE_TO_FOLDER
                 CollectionAction.Duplicate -> OctoIcons.AddToPlaylist to "Duplicate"
+                CollectionAction.MakePublic -> OctoIcons.Share to "Make public"
+                CollectionAction.MakePrivate -> OctoIcons.Share to "Make private"
                 CollectionAction.Delete -> OctoIcons.Delete to "Delete"
             }
             val page = when (action) {

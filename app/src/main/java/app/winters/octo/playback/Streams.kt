@@ -75,8 +75,8 @@ class StreamUnavailable(message: String) : IOException(message)
 // played are saved on the phone as they stream, by song, never by address.
 @OptIn(UnstableApi::class)
 @Singleton
-class Streams @Inject constructor(
-    @ApplicationContext private val context: Context,
+class Streams internal constructor(
+    private val context: Context,
     private val sessions: SessionRepository,
     private val settings: PlayerSettings,
     private val http: OkHttpClient,
@@ -91,7 +91,21 @@ class Streams @Inject constructor(
     // reads a saved copy of one, and the drops that follow.
     private val feed: StreamVersionFeed,
     private val drops: VersionDrops,
+    private val reportPlays: () -> Boolean = { true },
 ) {
+    @Inject constructor(
+        @ApplicationContext context: Context,
+        sessions: SessionRepository,
+        settings: PlayerSettings,
+        http: OkHttpClient,
+        security: ConnectionSecurity,
+        saved: StreamCache,
+        family: FamilyHub,
+        restarts: PlayRestarts,
+        feed: StreamVersionFeed,
+        drops: VersionDrops,
+        queueSync: app.winters.octo.server.QueueSync,
+    ) : this(context, sessions, settings, http, security, saved, family, restarts, feed, drops, { queueSync.reportPlays.value })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
 
@@ -228,6 +242,7 @@ class Streams @Inject constructor(
             extensions = session?.extensions.orEmpty(),
             ref = ref,
             restarts = restarts::of,
+            reportPlays = reportPlays(),
         )
         return client.url("stream", streamParams(ref.serverId, request, token, beats)).toString()
     }
@@ -359,6 +374,7 @@ class Streams @Inject constructor(
             extensions = session.extensions,
             ref = ref,
             restarts = restarts::of,
+            reportPlays = reportPlays(),
         )
         return client.url("stream", streamParams(ref.serverId, request, token, beats)).toString().toUri()
     }
@@ -397,8 +413,9 @@ internal fun playStreamTokenAndBeats(
     extensions: Set<String>,
     ref: StreamRef,
     restarts: (String) -> Int,
+    reportPlays: Boolean = true,
 ): Pair<String?, Boolean> {
-    val supportsPlaybackReport = "$OCTO_PLAYBACK_REPORT:1" in extensions
+    val supportsPlaybackReport = reportPlays && "$OCTO_PLAYBACK_REPORT:1" in extensions
     val token = if (played && (isOcto || supportsPlaybackReport)) playTokenOf(ref, restarts) else null
     val beats = played && !scout && token != null && supportsPlaybackReport
     return token to beats

@@ -91,7 +91,7 @@ class CollectionMenuState {
 enum class CollectionAction {
     Play, Shuffle, PlayNext, AddToQueue, AddToPlaylist, Download, FindFlac, StartRadio,
     AddToFavourites, RemoveFromFavourites, PinToHome, Unpin, MoveToFront,
-    GoToArtist, Rename, Duplicate, Delete, MoveToFolder,
+    GoToArtist, Rename, Duplicate, MakePublic, MakePrivate, Delete, MoveToFolder,
 }
 
 // Where a collection stands on Home: not pinned, pinned, or pinned first.
@@ -153,12 +153,14 @@ fun playlistActions(
     renames: Boolean = true,
     deletes: Boolean = true,
     moves: Boolean = false,
+    isPublic: Boolean? = null,
 ): List<CollectionAction> = buildList {
     if (!empty) addAll(Playing)
     pin(pin)
     if (renames) add(CollectionAction.Rename)
     if (moves) add(CollectionAction.MoveToFolder)
     add(CollectionAction.Duplicate)
+    if (isPublic != null) add(if (isPublic) CollectionAction.MakePrivate else CollectionAction.MakePublic)
     if (deletes) add(CollectionAction.Delete)
 }
 
@@ -169,7 +171,7 @@ private val CollectionMenuOrder = listOf(
     listOf(CollectionAction.AddToPlaylist, CollectionAction.AddToFavourites, CollectionAction.RemoveFromFavourites, CollectionAction.Download, CollectionAction.FindFlac),
     listOf(CollectionAction.PinToHome, CollectionAction.Unpin, CollectionAction.MoveToFront),
     listOf(CollectionAction.GoToArtist),
-    listOf(CollectionAction.Rename, CollectionAction.MoveToFolder, CollectionAction.Duplicate, CollectionAction.Delete),
+    listOf(CollectionAction.Rename, CollectionAction.MoveToFolder, CollectionAction.Duplicate, CollectionAction.MakePublic, CollectionAction.MakePrivate, CollectionAction.Delete),
 )
 
 // The actions offered, in their groups, leaving out empty groups.
@@ -207,7 +209,20 @@ class CollectionMenuViewModel @Inject constructor(
     private val upgrades: Upgrades,
     private val db: CatalogDatabase,
     folders: PlaylistFolderStore,
+    private val playlistSync: app.winters.octo.playlists.PlaylistSync,
 ) : ViewModel() {
+    val publicPlaylists: StateFlow<Map<String, Boolean>> = playlistSync.publicPlaylists
+
+    fun setPlaylistPublic(serverId: String, public: Boolean) {
+        viewModelScope.launch {
+            val error = playlistSync.setPublic(serverId, public)
+            if (error != null) {
+                feedback.show("Couldn't change who can see the playlist: $error")
+            } else {
+                feedback.show(if (public) "Playlist is now public" else "Playlist is now private")
+            }
+        }
+    }
     val favouriteAlbums: StateFlow<Set<String>> = favourites.albums
 
     // Whether playlist folders are offered.

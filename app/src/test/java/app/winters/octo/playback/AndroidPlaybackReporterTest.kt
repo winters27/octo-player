@@ -357,4 +357,49 @@ class AndroidPlaybackReporterTest {
         assertTrue(sent.isEmpty())
         reporter.release()
     }
+
+    @Test
+    fun reportPlaysOffSuppressesPlaybackReportsAndStreamBeats() = runTest {
+        val ref = StreamRef(sourceId = "srv-1", serverId = "ext-9", mimeType = "audio/flac", bitrate = 1000, entry = "q:run:4")
+        val (_, beatsOff) = playStreamTokenAndBeats(
+            played = true,
+            scout = false,
+            isOcto = true,
+            extensions = setOf("$OCTO_PLAYBACK_REPORT:1"),
+            ref = ref,
+            restarts = { 0 },
+            reportPlays = false,
+        )
+        assertFalse(beatsOff)
+
+        var reportEnabled = false
+        val item = streamItem("ext-a", "q:run:20")
+        val sent = mutableListOf<PlaybackReport>()
+        val reporter = AndroidPlaybackReporter(
+            scope = backgroundScope,
+            currentItem = { item },
+            positionMs = { 0L },
+            isPlaying = { true },
+            speed = { 1.0 },
+            session = { ReportSession("srv-1", "srv-1", setOf("$OCTO_PLAYBACK_REPORT:1")) },
+            fromAnotherServer = { _, _ -> false },
+            restartCount = { 0 },
+            send = { _, r ->
+                sent += r
+                true
+            },
+            nowMs = { testScheduler.currentTime },
+            reportPlays = { reportEnabled },
+        )
+        reporter.onMediaItemTransition(item, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+        reporter.onIsPlayingChanged(true)
+        runCurrent()
+        assertTrue("reportPlayback must stay silent while reportPlays is off", sent.isEmpty())
+
+        reportEnabled = true
+        reporter.onIsPlayingChanged(true)
+        runCurrent()
+        assertEquals(listOf("starting", "playing"), sent.map { it.state })
+        reporter.release()
+    }
 }

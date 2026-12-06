@@ -60,6 +60,19 @@ interface CatalogDao {
     @Query("SELECT id FROM track ORDER BY sortKey")
     suspend fun allTrackIds(): List<String>
 
+    @Query(
+        """
+        SELECT t.id FROM track t
+        WHERE t.onPhone = 1 OR EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id AND d.state = 'Done')
+        ORDER BY RANDOM()
+        LIMIT :limit
+        """,
+    )
+    suspend fun randomOfflineTrackIds(limit: Int): List<String>
+
+    @Query("SELECT id FROM track ORDER BY RANDOM() LIMIT :limit")
+    suspend fun randomTrackIds(limit: Int): List<String>
+
     @Query("SELECT * FROM track WHERE albumId = :albumId ORDER BY albumOrder")
     fun albumTracks(albumId: String): Flow<List<TrackEntity>>
 

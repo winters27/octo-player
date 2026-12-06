@@ -83,7 +83,9 @@ class PlayerViewModel @Inject constructor(
     // Finds a start plays before their rows are written.
     finds: FindMap,
     private val loopPosters: LoopPosters,
+    private val discovery: app.winters.octo.discovery.Discovery,
 ) : ViewModel() {
+    fun suggestedBy(trackId: String): String? = discovery.suggestedBy(trackId)
     val now: StateFlow<NowPlaying> = playback.now
     val upNext: StateFlow<List<QueueEntry>> = playback.upNext
     val played: StateFlow<List<QueueEntry>> = playback.played

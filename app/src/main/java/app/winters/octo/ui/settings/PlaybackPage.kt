@@ -135,11 +135,25 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                     )
                 }
             }
-            ChoiceRow(SettingsIndex.Speed, value = paceLabel(prefs), onClick = { speedOpen = true })
+            ChoiceRow(
+                SettingsIndex.Speed,
+                value = paceLabel(prefs),
+                helper = if (prefs.betweenSongs == BetweenSongs.Automix && kotlin.math.abs(prefs.speed - 1f) > 0.001f) {
+                    "Automix tempo matching and bar-lock pause while playback speed is not 1.0x."
+                } else {
+                    null
+                },
+                onClick = { speedOpen = true },
+            )
             SwitchRow(
                 SettingsIndex.SkipSilence,
                 checked = prefs.skipSilence,
                 onChange = vm::setSkipSilence,
+                helper = if (prefs.betweenSongs == BetweenSongs.Automix && prefs.skipSilence) {
+                    "Automix tempo matching and bar-lock pause while Skip silence is on."
+                } else {
+                    null
+                },
             )
         }
         SettingsGroup(title = "Queue", icon = OctoIcons.Queue) {
