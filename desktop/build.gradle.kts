@@ -804,3 +804,55 @@ tasks.matching { it.name == "packageDmg" || it.name == "packageReleaseDmg" }.con
         }
     }
 }
+
+// Compose Multiplatform signs Octo.app inside createDistributable before
+// copying the file-association .icns icons into Octo.app/Contents/Resources,
+// which leaves those icons out of _CodeSignature/CodeResources and makes
+// Apple's notary reject Contents/MacOS/Octo as invalid. Re-seal the outer
+// bundle once those icons are in place, then verify the whole app tree
+// before packageDmg packs it into the disk image.
+if (signsForMac && hostName.startsWith("mac")) {
+    val macSigningIdentity = providers.gradleProperty("compose.desktop.mac.signing.identity").orNull?.trim().orEmpty()
+    val macSigningKeychain = providers.gradleProperty("compose.desktop.mac.signing.keychain").orNull?.trim()?.takeIf(String::isNotEmpty)
+    val macSigningPrefix = providers.gradleProperty("compose.desktop.mac.signing.prefix").orNull?.trim()?.takeIf(String::isNotEmpty) ?: "app.winters.octo."
+    val entitlements = file("packaging/macos/entitlements.plist")
+    tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+        .matching { it.name == "createDistributable" || it.name == "createReleaseDistributable" }
+        .configureEach {
+            inputs.file(entitlements)
+            doLast {
+                if (macSigningIdentity.isEmpty()) {
+                    throw GradleException("compose.desktop.mac.signing.identity must be set when compose.desktop.mac.sign=true")
+                }
+                val app = File(destinationDir.get().asFile, "Octo.app")
+                if (!app.isDirectory) {
+                    throw GradleException("No Octo.app under ${destinationDir.get().asFile} to re-sign")
+                }
+                val fullIdentity = if (
+                    macSigningIdentity.startsWith("Developer ID Application: ") ||
+                    macSigningIdentity.startsWith("3rd Party Mac Developer Application: ")
+                ) macSigningIdentity else "Developer ID Application: $macSigningIdentity"
+                val signCommand = buildList {
+                    add("codesign")
+                    add("--force")
+                    add("--timestamp")
+                    add("--options")
+                    add("runtime")
+                    add("--prefix")
+                    add(macSigningPrefix)
+                    add("--sign")
+                    add(fullIdentity)
+                    if (macSigningKeychain != null) {
+                        add("--keychain")
+                        add(macSigningKeychain)
+                    }
+                    add("--entitlements")
+                    add(entitlements.absolutePath)
+                    add(app.absolutePath)
+                }
+                runTool(*signCommand.toTypedArray())
+                runTool("codesign", "--verify", "--deep", "--strict", "--verbose=2", app.absolutePath)
+                logger.lifecycle("Re-signed and verified ${app.name}")
+            }
+        }
+}
