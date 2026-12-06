@@ -19,6 +19,11 @@ private let sendDelayMs: Int64 = 1_500
 final class PlaylistSync {
     /// Whether playlists made on the phone are made on the server too. Off until turned on.
     private(set) var newOnServer: Bool
+    /// Last-synced visibility ("public") by server playlist id, for Make public / Make private.
+    private(set) var publicByServerId: [String: Bool] = [:]
+    /// Last-synced hidden personal-library song counts by server playlist id (#193).
+    private(set) var hiddenPersonalByServerId: [String: Int] = [:]
+    @ObservationIgnored private var metadataSourceId: String?
 
     @ObservationIgnored private let session: Session
     @ObservationIgnored private let library: Library
@@ -57,6 +62,18 @@ final class PlaylistSync {
             guard let self else { return nil }
             return await self.familyPlan()
         }
+        steps.onListed = { [weak self] listed in
+            guard let self else { return }
+            self.metadataSourceId = self.session.inUse?.sourceId
+            var pub: [String: Bool] = [:]
+            var hidden: [String: Int] = [:]
+            for item in listed {
+                pub[item.id] = item.isPublic
+                if item.octoHiddenPersonalCount > 0 { hidden[item.id] = item.octoHiddenPersonalCount }
+            }
+            self.publicByServerId = pub
+            self.hiddenPersonalByServerId = hidden
+        }
         // A backup put back sets the choice in the same place; the switch follows it.
         choiceWatch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -73,6 +90,34 @@ final class PlaylistSync {
     /// Whether a song found online can go in the listener's playlists: a signed-in server listing
     /// octoPlaylistSongs.
     var findsGoIn: Bool { session.inUse.map { findsGoInPlaylists($0.extensions) } ?? false }
+
+    /// Visibility of a server-backed playlist, if synced for the server currently in use.
+    func isPublic(serverId: String) -> Bool? {
+        guard let sourceId = session.inUse?.sourceId, metadataSourceId == sourceId else { return nil }
+        return publicByServerId[serverId]
+    }
+
+    /// Number of personal-library tracks hidden from a playlist by OwnerSeesMemberLibraries.
+    func hiddenPersonalCount(serverId: String) -> Int {
+        guard let sourceId = session.inUse?.sourceId, metadataSourceId == sourceId else { return 0 }
+        return hiddenPersonalByServerId[serverId] ?? 0
+    }
+
+    /// Toggles public/private visibility for a playlist on the server. Returns nil on success or a
+    /// plain error message on failure.
+    func setPublic(serverId: String, isPublic: Bool) async -> String? {
+        guard let server = await signedIn() else { return "Could not reach the server" }
+        let previous = publicByServerId[serverId]
+        metadataSourceId = server.sourceId
+        publicByServerId[serverId] = isPublic
+        do {
+            try await server.client.updatePlaylist(serverId, isPublic: isPublic, formPost: server.formPost)
+            return nil
+        } catch {
+            if let previous { publicByServerId[serverId] = previous } else { publicByServerId.removeValue(forKey: serverId) }
+            return userMessage(error)
+        }
+    }
 
     func setNewOnServer(_ on: Bool) {
         newOnServer = on

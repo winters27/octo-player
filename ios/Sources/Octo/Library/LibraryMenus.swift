@@ -382,14 +382,19 @@ struct CollectionMenuItems: View {
         case .album(let album):
             let facts = actions.albumFacts[album.id]
             let canDownload = facts.map { $0.serverOnly.contains { state.kept($0) == nil } } ?? true
-            let lossy = facts?.lossy ?? (state.fileActions?.canUpgrade == true ? 1 : 0)
+            let lossy = facts?.lossy ?? (state.canUpgrade ? 1 : 0)
             return albumActions(canDownload: canDownload, favorite: state.favoriteAlbumIds.contains(album.id), pin: spot,
                                 radio: true, lossy: lossy)
         case .artist(let artist):
             return artistActions(radio: true, favorite: state.favoriteArtistIds.contains(artist.id), pin: spot)
         case .playlist(let playlist):
+            let renames = (!playlist.family || playlist.familyMayRename) && !playlist.octoImport
+            let deletes = (!playlist.family || playlist.familyMayDelete) && !playlist.octoImport
+            let canTogglePublic = !playlist.family && !playlist.octoImport && playlist.upkeep == nil && playlist.octoNotice == nil
+            let isPublic = canTogglePublic ? playlist.serverId.flatMap { state.data.playlistSync.isPublic(serverId: $0) } : nil
             return playlistActions(empty: playlist.songCount == 0, pin: spot, imported: playlist.octoImport,
-                                   folders: state.data.folders.offered && playlist.upkeep == nil)
+                                   folders: state.data.folders.offered && playlist.upkeep == nil,
+                                   renames: renames, deletes: deletes, isPublic: isPublic)
         }
     }
 
@@ -452,6 +457,14 @@ struct CollectionMenuItems: View {
             if case .playlist(let playlist) = subject {
                 item("Duplicate", .copy) { actions.duplicate(playlist) }
             }
+        case .makePublic:
+            if case .playlist(let playlist) = subject {
+                item("Make public", .share) { actions.setPlaylistPublic(playlist, isPublic: true) }
+            }
+        case .makePrivate:
+            if case .playlist(let playlist) = subject {
+                item("Make private", .share) { actions.setPlaylistPublic(playlist, isPublic: false) }
+            }
         case .delete:
             if case .playlist(let playlist) = subject, !playlist.family || playlist.familyMayDelete {
                 item("Delete", .delete, role: .destructive) { actions.askDeletePlaylist(playlist) }
@@ -484,6 +497,13 @@ struct PlaylistOptionsItems: View {
             }
             if actions.canSaveToServer(playlist) {
                 item("Save to server", .cloud) { actions.saveToServer(playlist) }
+            }
+            if !playlist.family && !playlist.octoImport && playlist.upkeep == nil && playlist.octoNotice == nil,
+               let serverId = playlist.serverId,
+               let isPublic = actions.state.data.playlistSync.isPublic(serverId: serverId) {
+                item(isPublic ? "Make private" : "Make public", .share) {
+                    actions.setPlaylistPublic(playlist, isPublic: !isPublic)
+                }
             }
             if serverOnly {
                 item("Download", .download) { actions.downloadSongs(of: .playlist(playlist.id)) }

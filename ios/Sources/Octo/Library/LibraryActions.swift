@@ -421,6 +421,17 @@ final class LibraryActions {
         data.playlists.rename(playlist.id, trimmed)
     }
 
+    func setPlaylistPublic(_ playlist: PlaylistSummary, isPublic: Bool) {
+        guard let serverId = playlist.serverId else { return }
+        Task {
+            if let error = await data.playlistSync.setPublic(serverId: serverId, isPublic: isPublic) {
+                router.show("Couldn't change who can see the playlist: \(error)")
+            } else {
+                router.show(isPublic ? "Playlist is now public" : "Playlist is now private")
+            }
+        }
+    }
+
     func delete(_ playlist: PlaylistSummary) { data.playlists.delete(playlist.id) }
 
     /// A new playlist "<name> (copy)" with the same songs in the same order.
@@ -643,7 +654,7 @@ final class LibraryActions {
     /// Whether the server could look for a better copy: an Octo server that can, for a library
     /// song whose server copy loses detail and is not looked for already.
     func canUpgrade(_ track: LibraryTrack) -> Bool {
-        guard state.fileActions?.canUpgrade == true, !track.isFound, let id = track.serverSongId, !upgrading.contains(id) else {
+        guard state.canUpgrade, !track.isFound, let id = track.serverSongId, !upgrading.contains(id) else {
             return false
         }
         guard let mime = track.mimeType, mime.lowercased().hasPrefix("audio/") else { return false }

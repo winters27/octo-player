@@ -38,10 +38,22 @@ struct PlaybackSettingsPage: View {
                         }
                     }
                 }
-                PopoverRow(SettingsIndex.speed, value: SettingsWords.paceLabel(prefs), isPresented: $speedOpen) {
+                PopoverRow(
+                    SettingsIndex.speed,
+                    value: SettingsWords.paceLabel(prefs),
+                    helper: prefs.betweenSongs == .automix && abs(prefs.speed - 1) > 0.001
+                        ? "Automix tempo matching and bar-lock pause while playback speed is not 1.0x." : nil,
+                    isPresented: $speedOpen,
+                ) {
                     PaceCard().frame(width: 320)
                 }
-                ToggleRow(SettingsIndex.skipSilence, isOn: prefs.skipSilence, onChange: settings.setSkipSilence)
+                ToggleRow(
+                    SettingsIndex.skipSilence,
+                    isOn: prefs.skipSilence,
+                    helper: prefs.betweenSongs == .automix && prefs.skipSilence
+                        ? "Automix tempo matching and bar-lock pause while Skip silence is on." : nil,
+                    onChange: settings.setSkipSilence,
+                )
             }
             SettingsGroup(title: "Queue", icon: SettingsIcon.queue) {
                 ChoiceRow(SettingsIndex.songSwipe, value: prefs.swipeAction.label, helper: prefs.swipeAction.detail,

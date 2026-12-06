@@ -222,6 +222,13 @@ import Testing
     @Test func anEmptyPlaylistCanOnlyBePinnedRenamedCopiedOrDeleted() {
         #expect(playlistActions(empty: false) == [.play, .shuffle, .playNext, .addToQueue, .pinToHome, .rename, .duplicate, .delete])
         #expect(playlistActions(empty: true) == [.pinToHome, .rename, .duplicate, .delete])
+        // Family or read-only playlists hide Rename and Delete when not permitted.
+        #expect(playlistActions(empty: false, renames: false, deletes: false) == [.play, .shuffle, .playNext, .addToQueue, .pinToHome, .duplicate])
+        #expect(playlistActions(empty: true, renames: true, deletes: false) == [.pinToHome, .rename, .duplicate])
+        // Public/private toggle is offered only when visibility is controllable and not imported.
+        #expect(playlistActions(empty: true, isPublic: false) == [.pinToHome, .rename, .duplicate, .makePublic, .delete])
+        #expect(playlistActions(empty: true, isPublic: true) == [.pinToHome, .rename, .duplicate, .makePrivate, .delete])
+        #expect(playlistActions(empty: true, imported: true, isPublic: false) == [.pinToHome, .duplicate])
     }
 
     @Test func aFavoriteOffersToBeRemoved() {

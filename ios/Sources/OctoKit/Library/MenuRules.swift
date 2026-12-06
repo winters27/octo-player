@@ -165,7 +165,7 @@ public func starsLabel(_ rating: Int) -> String? {
 public enum CollectionAction: CaseIterable, Sendable {
     case play, shuffle, playNext, addToQueue, addToPlaylist, download, findFlac, startRadio
     case addToFavorites, removeFromFavorites, pinToHome, unpin, moveToFront, moveToFolder
-    case goToArtist, rename, duplicate, delete
+    case goToArtist, rename, duplicate, makePublic, makePrivate, delete
 }
 
 /// Whether songs found online can go in the listener's playlists: a server listing
@@ -228,15 +228,20 @@ public func artistActions(radio: Bool, favorite: Bool = false, pin: PinSpot = .n
     return out
 }
 
-/// An empty playlist has nothing to play, only itself to pin, rename, copy or delete. With
-/// `folders` (folders kept, a playlist that can be filed) it can move to a folder. An imported
-/// playlist's copy (`imported`) is never renamed or deleted here: the server keeps it as the import
-/// made it.
-public func playlistActions(empty: Bool, pin: PinSpot = .none, imported: Bool = false, folders: Bool = false) -> [CollectionAction] {
+/// An empty playlist has nothing to play, only itself to pin, rename, copy, change visibility, or
+/// delete. With `folders` (folders kept, a playlist that can be filed) it can move to a folder. An
+/// imported playlist's copy (`imported`) is never renamed, made public/private, or deleted here.
+/// `renames` and `deletes` gate Family and read-only playlists; `isPublic` (nil when visibility
+/// cannot be changed) offers "Make private" when true or "Make public" when false.
+public func playlistActions(empty: Bool, pin: PinSpot = .none, imported: Bool = false, folders: Bool = false,
+                            renames: Bool = true, deletes: Bool = true, isPublic: Bool? = nil) -> [CollectionAction] {
     var out: [CollectionAction] = empty ? [] : playing
     out += pinRows(pin)
     if folders { out.append(.moveToFolder) }
-    out += imported ? [.duplicate] : [.rename, .duplicate, .delete]
+    if renames && !imported { out.append(.rename) }
+    out.append(.duplicate)
+    if !imported, let isPublic { out.append(isPublic ? .makePrivate : .makePublic) }
+    if deletes && !imported { out.append(.delete) }
     return out
 }
 
@@ -245,7 +250,7 @@ private let collectionMenuOrder: [[CollectionAction]] = [
     [.addToPlaylist, .addToFavorites, .removeFromFavorites, .download, .findFlac],
     [.pinToHome, .unpin, .moveToFront, .moveToFolder],
     [.goToArtist],
-    [.rename, .duplicate, .delete],
+    [.rename, .duplicate, .makePublic, .makePrivate, .delete],
 ]
 
 /// The actions offered, in their groups, leaving out empty groups.

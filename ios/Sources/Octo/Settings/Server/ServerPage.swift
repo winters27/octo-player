@@ -26,6 +26,7 @@ struct ServerPage: View {
     @State private var listening: [ServerNowPlaying] = []
     @Environment(\.dataServices) private var data
     @State private var queueSync = ServerSyncChoices().syncQueue
+    @State private var reportPlays = ServerSyncChoices().reportPlays
 
     /// Whether a debug launch step gave the servers list sample rows to show.
     private var hasSampleServers: Bool {
@@ -91,7 +92,10 @@ struct ServerPage: View {
             folders = nil
         }
         // A restored backup may have changed the queue choice since the page was last open.
-        .onAppear { queueSync = ServerSyncChoices().syncQueue }
+        .onAppear {
+            queueSync = ServerSyncChoices().syncQueue
+            reportPlays = ServerSyncChoices().reportPlays
+        }
         .onChange(of: navigator.popup, initial: true) { _, popup in openAsked(popup) }
     }
 
@@ -206,6 +210,11 @@ struct ServerPage: View {
             } else {
                 ActionRow(SettingsIndex.syncNow, chevron: false, busy: sync.syncing) { sync.syncNow(origin: .asked) }
                 if let problem = sync.problem { NoteRow(problem, color: OctoColor.error) }
+            }
+            ToggleRow(SettingsIndex.reportPlays, isOn: reportPlays,
+                      helper: "Updates play counts, scrobbles, and automatic download-on-play. Off pauses all three.") { on in
+                reportPlays = on
+                ServerSyncChoices().setReportPlays(on)
             }
             ToggleRow(SettingsIndex.queueSync, isOn: queueSync,
                       helper: "Keeps what's playing on the server, so you can pick up where another device left off.") { on in

@@ -275,7 +275,7 @@ public let oldJoinLine = "Join it on Octo's dashboard."
 public let albumTagsMatchedLine = "The album tags already matched."
 
 /// Quiet note shown on a check page when a Family member has both personal and shared findings.
-public let personalOnlyFixNote = "Fixes here apply only to songs in your library."
+public let personalOnlyFixNote = "Fixes here apply only to songs in your library. Editing a shared pool copy detaches a personal copy toward your storage limit."
 
 extension HealthCheck {
     /// What a person does to the check's findings, for the sentences that say who can.

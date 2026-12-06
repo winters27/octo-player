@@ -13,6 +13,7 @@ import Testing
     @Test func eachChoiceHasOneKeyLaidOutLikeTheSmallStores() {
         #expect(ServerSyncChoices.newPlaylistsKey == "playlist_sync.new_on_server")
         #expect(ServerSyncChoices.syncQueueKey == "server_queue.sync_on")
+        #expect(ServerSyncChoices.reportPlaysKey == "listening.report_plays")
         #expect(storeKey("playlist_sync", "linked_by", account: "a1") == "playlist_sync.linked_by@a1")
     }
 
@@ -22,6 +23,7 @@ import Testing
         let choices = ServerSyncChoices(store)
         #expect(!choices.newPlaylistsOnServer)
         #expect(choices.syncQueue)
+        #expect(choices.reportPlays)
         // PlaylistSync keeps its choice through its small store, under this same key.
         store.set(true, forKey: storeKey(ServerSyncChoices.playlistsStore, ServerSyncChoices.playlistsName))
         #expect(ServerSyncChoices(store).newPlaylistsOnServer)
@@ -33,8 +35,11 @@ import Testing
         let choices = ServerSyncChoices(store)
         choices.setNewPlaylistsOnServer(true)
         choices.setSyncQueue(false)
+        choices.setReportPlays(false)
         #expect(store.object(forKey: "playlist_sync.new_on_server") as? Bool == true)
         #expect(store.object(forKey: "server_queue.sync_on") as? Bool == false)
+        #expect(store.object(forKey: "listening.report_plays") as? Bool == false)
         #expect(!ServerSyncChoices(store).syncQueue)
+        #expect(!ServerSyncChoices(store).reportPlays)
     }
 }

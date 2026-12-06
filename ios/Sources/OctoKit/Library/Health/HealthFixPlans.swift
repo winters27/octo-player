@@ -118,19 +118,19 @@ public struct HealthOffers: Equatable, Sendable {
     public func looksUp(_ check: HealthCheck) -> Bool { lookUp && check.tag != nil && check != .noCover }
 }
 
-public func healthOffers(_ actions: FileActions?) -> HealthOffers {
+public func healthOffers(_ actions: FileActions?, upgradeAllowed: Bool = true) -> HealthOffers {
     guard let actions else { return HealthOffers() }
     return HealthOffers(
         fixDuplicates: actions.canRemoveDuplicates, edit: actions.canEdit, join: actions.canJoinAlbums,
         // A look-up is only worth showing when what it finds can be written.
         lookUp: actions.canLookUp && actions.canEdit,
-        covers: actions.canAddCover, upgrade: actions.canUpgrade, restore: actions.canRestore, remove: actions.canRemoveDuplicates)
+        covers: actions.canAddCover, upgrade: actions.canUpgrade && upgradeAllowed, restore: actions.canRestore, remove: actions.canRemoveDuplicates)
 }
 
 /// What a check offers: nothing when its findings on the server cannot be fixed from here, so no
 /// button shows for someone who may not use it.
-public func healthOffers(_ actions: FileActions?, refusal: HealthRefusal?) -> HealthOffers {
-    refusal == nil ? healthOffers(actions) : HealthOffers()
+public func healthOffers(_ actions: FileActions?, refusal: HealthRefusal?, upgradeAllowed: Bool = true) -> HealthOffers {
+    refusal == nil ? healthOffers(actions, upgradeAllowed: upgradeAllowed) : HealthOffers()
 }
 
 /// Whether a server lists Octo's own extension, which every Octo server does: it is the one

@@ -234,8 +234,13 @@ final class LiveSongControl {
                 }
             } else if savesForFamily(services) {
                 services.family.toggleSaved(findKey(found.song), title: found.song.title)
-            } else if !(await services.downloads.request(found.song)) {
-                services.router.show("Couldn't add \(found.song.title). Try again.")
+            } else {
+                let result = await services.downloads.requestResult(found.song)
+                if !result.asked {
+                    let line = result.error.map { "Could not add \"\(found.song.title)\": \($0)" }
+                        ?? "Couldn't add \(found.song.title). Try again."
+                    services.router.show(line)
+                }
             }
         }
     }

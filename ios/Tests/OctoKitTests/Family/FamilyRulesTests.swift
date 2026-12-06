@@ -27,6 +27,25 @@ import Testing
         #expect(outsideActions(member(add: .saveOnly)) == OutsideActions(addLabel: "Save", offersRequest: false))
         #expect(outsideActions(member(add: .direct)) == .usual)
         #expect(outsideActions(nil) == .usual)
+        let fullPersonal = member(add: .direct, storageUsed: 10_200_000_000, storageLimit: 10)
+        #expect(outsideActions(fullPersonal) == OutsideActions(addLabel: "Save", offersRequest: true))
+        var fullShared = fullPersonal
+        fullShared.abilities.musicGoesTo = "Shared"
+        #expect(outsideActions(fullShared) == .usual)
+    }
+
+    @Test func saveOnlyAccountsCannotUpgrade() {
+        #expect(!upgradeAllowed(member(add: .saveOnly)))
+        #expect(upgradeAllowed(member(add: .request)))
+        #expect(upgradeAllowed(member(add: .direct)))
+        #expect(upgradeAllowed(nil))
+    }
+
+    @Test func hiddenPersonalSongsNoteExplainsHiddenTracks() {
+        #expect(hiddenPersonalSongsNote(0) == nil)
+        #expect(hiddenPersonalSongsNote(-1) == nil)
+        #expect(hiddenPersonalSongsNote(1) == "1 song is in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include it.")
+        #expect(hiddenPersonalSongsNote(3) == "3 songs are in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include them.")
     }
 
     @Test func onlyManagedMembersGetRemoveFromMyLibrary() {

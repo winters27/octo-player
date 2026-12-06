@@ -27,6 +27,7 @@ final class LibraryState {
     @ObservationIgnored let session: Session
     /// Fixes and deletes on the server's files.
     @ObservationIgnored let files: LibraryFiles
+    @ObservationIgnored weak var family: FamilyHub?
     @ObservationIgnored private var server: String?
 
     init(data: DataServices, session: Session) {
@@ -72,6 +73,11 @@ final class LibraryState {
 
     /// What the server lets this user do to the library's files; nil when it offers nothing.
     var fileActions: FileActions? { files.actions }
+
+    /// Whether this account may ask the server to find higher quality copies.
+    var canUpgrade: Bool {
+        fileActions?.canUpgrade == true && (!session.family || upgradeAllowed(family?.model.me))
+    }
 
     // MARK: Orders
 

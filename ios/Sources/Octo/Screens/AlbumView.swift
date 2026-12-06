@@ -257,7 +257,12 @@ struct AlbumView: View {
         let waiting = finds.filter { downloads.state($0.asSong.id) == .none }
         if !waiting.isEmpty {
             Button {
-                Task { for song in waiting.map(\.asSong) { _ = await downloads.request(song) } }
+                Task {
+                    var announced = false
+                    for song in waiting.map(\.asSong) {
+                        if !(await downloads.request(song, announceError: !announced)) { announced = true }
+                    }
+                }
             } label: {
                 Label(addMissingLabel(missing: waiting.count), systemImage: OctoIcon.addToLibrary.symbol)
             }
@@ -876,15 +881,21 @@ struct ServerListPage: View {
     let playlist: Playlist
     @Environment(Discovery.self) private var discovery
     @Environment(Player.self) private var player
+    @Environment(Session.self) private var session
     @State private var page: LoadState<[Song]> = .loading
+    @State private var hiddenPersonalCount = 0
 
     var body: some View {
+        let hiddenNote = hiddenPersonalSongsNote(max(playlist.octoHiddenPersonalCount, hiddenPersonalCount))
         LoadStateView(state: page, retry: { Task { await reload() } }) { songs in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header(songs)
+                    if let hiddenNote, !songs.isEmpty {
+                        MutedNote(hiddenNote, vertical: 10)
+                    }
                     if songs.isEmpty {
-                        MutedNote("Nothing is lined up on \(playlist.name) right now.", vertical: 20)
+                        MutedNote(hiddenNote ?? "Nothing is lined up on \(playlist.name) right now.", vertical: 20)
                     }
                     ForEach(Array(songs.enumerated()), id: \.element.id) { position, song in
                         SongRow(song: song, list: songs, position: position, offersAdd: true, addSpace: true, tap: {
@@ -932,7 +943,13 @@ struct ServerListPage: View {
     private func reload() async {
         page = .loading
         do {
-            page = .ready(try await discovery.stationSongs(playlist.id))
+            if let client = session.client {
+                let detail = try await client.playlist(playlist.id)
+                hiddenPersonalCount = detail.octoHiddenPersonalCount
+                page = .ready(detail.entry)
+            } else {
+                page = .ready(try await discovery.stationSongs(playlist.id))
+            }
         } catch OctoError.notFound {
             discovery.listGone(playlist.id)
             page = .failed(stationGoneLine(playlist.name))
@@ -969,9 +986,13 @@ struct PlaylistPage: View {
     var body: some View {
         LibraryList {
             if let summary {
+                let hiddenNote = summary.serverId.flatMap { hiddenPersonalSongsNote(state.data.playlistSync.hiddenPersonalCount(serverId: $0)) }
                 header(summary)
+                if let hiddenNote, !rows.isEmpty {
+                    MutedNote(hiddenNote, vertical: 10)
+                }
                 if read, rows.isEmpty {
-                    MutedNote("This playlist is empty. Long press any song and choose Add to playlist.", vertical: 20)
+                    MutedNote(hiddenNote ?? "This playlist is empty. Long press any song and choose Add to playlist.", vertical: 20)
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.itemId) { position, row in
                     playlistRow(position, row, summary)

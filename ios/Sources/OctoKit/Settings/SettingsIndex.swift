@@ -229,6 +229,10 @@ public enum SettingsIndex {
                                              section: "Sync")
     public static let queueSync = SettingEntry("queue_sync", .server, "Sync play queue with the server", "Pick up where another device left off",
                                                ["queue", "resume", "other device", "continue"], section: "Sync")
+    public static let reportPlays = SettingEntry("report_plays", .server, "Tell the server what you play",
+                                                 "Updates play counts, scrobbles, and automatic download-on-play. Off pauses all three.",
+                                                 ["scrobble", "report plays", "play counts", "history", "now playing", "download on play"],
+                                                 section: "Sync")
     public static let playlistsToServer = SettingEntry("playlists_to_server", .server, "Save new playlists to the server",
                                                        "Playlists you make here are made there too", ["playlists", "upload", "sync"], section: "Sync")
     public static let shares = SettingEntry("shares", .server, "Shared links", "Links to songs and albums you shared", ["share", "links"],
@@ -352,7 +356,7 @@ public enum SettingsIndex {
         phoneAccess, phoneSongs, rescan, libraryOnly, musicFolders,
         connectServer, yourServers, addServer, serverAddress, serverConnection, serverUser, serverMusicFolder, editConnection,
         changePassword, serverKind, serverAnswer, serverScan, octoAdmin, importMusic, family, signInElsewhere, lastSynced, syncNow,
-        queueSync, playlistsToServer, shares, scanServer, listeningNow, disconnect,
+        reportPlays, queueSync, playlistsToServer, shares, scanServer, listeningNow, disconnect,
         copies, accountHome, accountAway, deviceQuality, streamWifi, startAfter, streamMobile, cacheSize, fetchWifi, fetchMobile,
         clearCache, downloadQuality, downloadFormat, wifiOnly, keepLiked, streamOnWifi, downloadedMusic,
         lyricsOnline, lyricsScreenOn, lyricsStyle, lyricsEmphasis, lyricsGlow, lyricsLift, lyricsMotionSpeed, lyricsInactiveScale,

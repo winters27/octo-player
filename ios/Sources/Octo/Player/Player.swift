@@ -166,7 +166,7 @@ final class Player {
     @ObservationIgnored private var afterRestore: [@MainActor () -> Void] = []
     /// While the server in use changes, nothing is saved over the queue being handed over.
     @ObservationIgnored private var holding = false
-    /// Real playing-time reports (`octoPlaybackReport` v1), independent of "Report plays".
+    /// Real playing-time reports (`octoPlaybackReport` v1), following "Tell the server what you play".
     @ObservationIgnored private var playbackReports = PlaybackReports()
     @ObservationIgnored private var activeReportClient: SubsonicClient?
     @ObservationIgnored private var beatTask: Task<Void, Never>?
@@ -205,6 +205,12 @@ final class Player {
         nowPlaying = NowPlayingCenter(player: self)
         CarLink.player = self
         headset = HeadsetWatch(player: self)
+        observers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !ServerSyncChoices().reportPlays, self.playbackReports.current != nil else { return }
+                self.stopPlaybackReports()
+            }
+        })
         if let data {
             autoplay = Autoplay(data: data, player: self)
             let refill = StationRefill(data: data, player: self)
@@ -375,20 +381,34 @@ final class Player {
         var seed = await data.library.songs(ids: [song.id]).first
         if seed == nil { seed = await data.discovery.resolveFromServer([song]).first }
         guard let seed else {
-            announce("No similar songs found")
+            announce("Couldn't find songs like \(song.title)")
             return
         }
-        // Spaced on from the seed, which plays first; the queue is named for it.
-        let ids = await LibraryRadio(data: data).songsLike([seed], count: radioLength, before: [seed.id])
-        guard !ids.isEmpty else {
-            announce("No similar songs found")
+        let source: QueueSource = .played("\(seed.title) radio")
+        let seedItems = await playable.items(ids: [seed.id], source: source).compactMap { $0 }
+        guard let seedItem = seedItems.first else {
+            announce("Couldn't find songs like \(seed.title)")
             return
         }
-        let found = await playable.items(ids: [seed.id] + ids, source: .played("\(seed.title) radio"))
-        let items = found.compactMap { $0 }
-        guard !items.isEmpty else { return }
         radioSeed = song
-        load(items, startIndex: 0, shuffled: false)
+        load([seedItem], startIndex: 0, shuffled: false)
+        let startedEntryId = engine.queue.items.first?.entryId
+        let startedTrackId = seedItem.trackId
+        // Spaced on from the seed, which is already playing; the queue is named for it.
+        let ids = await LibraryRadio(data: data).songsLike([seed], count: radioLength, before: [seed.id])
+        guard radioSeed?.id == song.id,
+              engine.queue.items.first?.entryId == startedEntryId,
+              engine.queue.items.first?.trackId == startedTrackId else { return }
+        guard !ids.isEmpty else {
+            announce("Couldn't find songs like \(seed.title)")
+            return
+        }
+        let more = await playable.items(ids: ids, source: source).compactMap { $0 }
+        guard !more.isEmpty,
+              radioSeed?.id == song.id,
+              engine.queue.items.first?.entryId == startedEntryId,
+              engine.queue.items.first?.trackId == startedTrackId else { return }
+        engine.add(more, at: engine.queue.count)
     }
 
     /// Plays the live station at `start` among the stations of the list it was tapped in, each
@@ -980,6 +1000,7 @@ final class Player {
             return
         }
         Task {
+            guard ServerSyncChoices().reportPlays else { return }
             if let serverId = parseStreamUri(item.uri)?.serverId, let client = session.client {
                 try? await client.scrobble(serverId, submission: false, at: Date())
             }
@@ -1000,7 +1021,7 @@ final class Player {
             }
             return
         }
-        guard let item, let serverId = parseStreamUri(item.uri)?.serverId, let server = session.inUse else { return }
+        guard ServerSyncChoices().reportPlays, let item, let serverId = parseStreamUri(item.uri)?.serverId, let server = session.inUse else { return }
         Task {
             try? await server.client.scrobble(serverId, submission: true, at: Date(timeIntervalSince1970: Double(startedAt) / 1000))
         }
@@ -1416,7 +1437,8 @@ extension Player {
     }
 
     private func eligiblePlaybackTarget(_ item: QueueItem?) -> (client: SubsonicClient, play: ActivePlay)? {
-        guard let item,
+        guard ServerSyncChoices().reportPlays,
+              let item,
               let inUse = session.inUse,
               inUse.lists(OCTO_PLAYBACK_REPORT),
               let play = playbackReportIdentity(of: item, sourceId: inUse.sourceId)

@@ -102,7 +102,12 @@ final class HealthModel {
         }
     }
 
-    var offers: HealthOffers { healthOffers(files?.actions) }
+    private var upgradeAllowedByPlan: Bool {
+        guard let state = actions?.state else { return true }
+        return !state.session.family || upgradeAllowed(state.family?.model.me)
+    }
+
+    var offers: HealthOffers { healthOffers(files?.actions, upgradeAllowed: upgradeAllowedByPlan) }
     var source: String? { files?.source }
     var personalOnly: Bool { files?.actions?.personalOnly == true }
     var fixServerIds: [String: String] { personalOnly ? personalServerIds : serverIds }
@@ -142,7 +147,7 @@ final class HealthModel {
 
     /// What a check's page offers: nothing under a refusal.
     func offers(for check: HealthCheck, _ health: PhoneHealth) -> HealthOffers {
-        healthOffers(files?.actions, refusal: refusal(check, health))
+        healthOffers(files?.actions, refusal: refusal(check, health), upgradeAllowed: upgradeAllowedByPlan)
     }
 
     /// The split albums, by place in the report, the server keeps in different libraries.

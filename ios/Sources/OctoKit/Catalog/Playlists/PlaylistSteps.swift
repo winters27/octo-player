@@ -104,6 +104,8 @@ public final class PlaylistSteps {
     private let now: @MainActor () -> Int64
     /// The signed-in account as the family sees it, loading it when not loaded yet.
     public var familyPlan: @MainActor () async -> FamilyMe? = { nil }
+    /// Called with the server's playlist listing on every reconcile (for visibility and hidden personal counts).
+    public var onListed: @MainActor ([ServerPlaylistInfo]) -> Void = { _ in }
     /// Test hooks: a push's songs went to the server and its write-back is next; the base step read
     /// a playlist's songs and its base is written next.
     public var pushed: @MainActor (String) async -> Void = { _ in }
@@ -132,6 +134,7 @@ public final class PlaylistSteps {
     public func reconcile(_ server: PlaylistServer, deleted: Set<String>) async {
         let client = server.client
         guard let all = try? await client.fullPlaylists() else { return }
+        onListed(all)
         let suspects = stationSuspects(all)
         // Without the list of stations, a playlist that might be one is left out.
         var stations = Set<String>()

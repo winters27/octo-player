@@ -16,9 +16,12 @@ public struct ServerSyncChoices: @unchecked Sendable {
     public static let playlistsName = "new_on_server"
     public static let queueStore = "server_queue"
     public static let queueName = "sync_on"
+    public static let reportPlaysStore = "listening"
+    public static let reportPlaysName = "report_plays"
 
     public static var newPlaylistsKey: String { storeKey(playlistsStore, playlistsName) }
     public static var syncQueueKey: String { storeKey(queueStore, queueName) }
+    public static var reportPlaysKey: String { storeKey(reportPlaysStore, reportPlaysName) }
 
     private let defaults: UserDefaults
 
@@ -33,4 +36,9 @@ public struct ServerSyncChoices: @unchecked Sendable {
     public var syncQueue: Bool { defaults.object(forKey: Self.syncQueueKey) as? Bool ?? true }
 
     public func setSyncQueue(_ on: Bool) { defaults.set(on, forKey: Self.syncQueueKey) }
+
+    /// "Tell the server what you play" (scrobble + octoPlaybackReport). On unless switched off.
+    public var reportPlays: Bool { defaults.object(forKey: Self.reportPlaysKey) as? Bool ?? true }
+
+    public func setReportPlays(_ on: Bool) { defaults.set(on, forKey: Self.reportPlaysKey) }
 }

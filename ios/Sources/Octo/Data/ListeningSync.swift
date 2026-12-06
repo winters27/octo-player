@@ -111,7 +111,7 @@ final class ListeningSync {
 
     /// A song started playing, so the server shows it as playing now.
     func nowPlaying(_ trackId: String) {
-        guard let server = session.inUse else { return }
+        guard ServerSyncChoices().reportPlays, let server = session.inUse else { return }
         Task {
             guard let id = await serverIds(server, trackId).first else { return }
             _ = await failureOf { try await server.client.scrobble(id, timeMs: epochNowMs(), submission: false) }
@@ -127,7 +127,7 @@ final class ListeningSync {
     /// A play counted, for the server it was heard on. It waits in that server's queue until the
     /// server has it. It runs inside the play's own noted work and starts no work of its own.
     func note(server: ServerInUse?, trackId: String, startedAt: Int64) async {
-        guard let server else { return }
+        guard ServerSyncChoices().reportPlays, let server else { return }
         guard let id = await serverIds(server, trackId).first else { return }
         store.addPending(server.account, PendingPlay(serverId: id, startedAt: startedAt))
         await plays.run { await self.sendPending(server) }
@@ -208,6 +208,7 @@ final class ListeningSync {
 
     /// Sends the waiting plays oldest first, and stops at the first one the server cannot take now.
     private func sendPending(_ server: ServerInUse) async {
+        guard ServerSyncChoices().reportPlays else { return }
         for play in store.pending(server.account) {
             let failure = await failureOf { try await server.client.scrobble(play.serverId, timeMs: play.startedAt, submission: true) }
             // Cut short (the work was stopped): the play waits for the next send.

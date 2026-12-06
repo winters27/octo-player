@@ -298,11 +298,31 @@ public struct OutsideActions: Sendable, Equatable {
 }
 
 public func outsideActions(_ me: FamilyMe?) -> OutsideActions {
-    switch me?.abilities.addToLibrary {
-    case nil, .direct?: .usual
-    case .request?: OutsideActions(addLabel: FamilyText.save, offersRequest: true)
-    case .saveOnly?: OutsideActions(addLabel: FamilyText.save, offersRequest: false)
+    guard let me else { return .usual }
+    let can = me.abilities
+    switch can.addToLibrary {
+    case .direct:
+        if !can.musicGoesToShared && storageFull(usedBytes: me.storageUsedBytes, limitGb: can.storageLimitGb) {
+            return OutsideActions(addLabel: FamilyText.save, offersRequest: true)
+        }
+        return .usual
+    case .request: return OutsideActions(addLabel: FamilyText.save, offersRequest: true)
+    case .saveOnly: return OutsideActions(addLabel: FamilyText.save, offersRequest: false)
     }
+}
+
+/// Whether this account may ask the server to find higher quality copies.
+/// SaveOnly members cannot add files to the library, so the server refuses upgrades.
+public func upgradeAllowed(_ me: FamilyMe?) -> Bool { me?.abilities.addToLibrary != .saveOnly }
+
+/// Plain-language note when a playlist hides songs kept in a member's private library because
+/// "Owner sees member libraries" is off.
+public func hiddenPersonalSongsNote(_ count: Int) -> String? {
+    guard count > 0 else { return nil }
+    if count == 1 {
+        return "1 song is in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include it."
+    }
+    return "\(count) songs are in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include them."
 }
 
 /// Whether "Remove from my library" can be offered at all: to a member the family manages.

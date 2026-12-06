@@ -411,6 +411,14 @@ private struct RowsHeight: Layout {
 struct QueueSongRow<Trailing: View>: View {
     let song: Song
     @ViewBuilder var trailing: Trailing
+    @Environment(\.dataServices) private var data
+
+    private var subtitle: String {
+        let base = song.byline
+        let raw = (song.octoSuggestedBy ?? data?.discovery.suggestedBy(song.id))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let by = raw, !by.isEmpty else { return base }
+        return base.isEmpty ? "Suggested by \(by)" : "\(base) · Suggested by \(by)"
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -422,7 +430,7 @@ struct QueueSongRow<Trailing: View>: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 SongTitleLine(song.title, explicit: song.isExplicit, font: .octo(14, .regular), color: .white)
-                Text(song.byline)
+                Text(subtitle)
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textMuted)
                     .lineLimit(1)

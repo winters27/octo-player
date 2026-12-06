@@ -19,6 +19,14 @@ private let forgetMs: Int64 = 30 * 24 * 60 * 60_000
 /// asked again (it may have been updated meanwhile).
 private let recheckSupportMs: Int64 = 10 * 60_000
 
+/// Outcome of asking the server to download a song or album found online.
+struct DownloadAskResult: Sendable {
+    let asked: Bool
+    let error: String?
+}
+
+private let downloadServerUnreachable = "Could not reach the server"
+
 /// Downloading songs found online into the library. On Octo, starring a find from an Octo app
 /// makes the server download it; once the library has the song, the find is linked to it (not
 /// liked). A server that says how its downloads are going is asked every few seconds while any
@@ -182,14 +190,16 @@ final class Downloads {
     /// Whether the app is in front. The server is asked less often while it is not.
     func setForeground(_ front: Bool) { tracker.foreground = front }
 
-    /// Asks the server to download one find. Answers whether it was asked. A download that failed
-    /// is asked for again the same way.
-    func request(_ song: Song) async -> Bool {
-        guard song.isExternal, let client = session.client, let source = sourceInUse else { return false }
+    /// Asks the server to download one find, returning whether it was asked and any plain error.
+    func requestResult(_ song: Song) async -> DownloadAskResult {
+        guard song.isExternal else { return DownloadAskResult(asked: false, error: nil) }
+        guard let client = session.client, let source = sourceInUse else {
+            return DownloadAskResult(asked: false, error: downloadServerUnreachable)
+        }
         do {
             try await client.star(songId: song.id)
         } catch {
-            return false
+            return DownloadAskResult(asked: false, error: userMessage(error))
         }
         await keep([song], source: source, requestedAt: epochNowMs())
         SearchModel.hintAdded()
@@ -197,17 +207,29 @@ final class Downloads {
         onAsk?()
         tracker.retry(song.id)
         follow()
-        return true
+        return DownloadAskResult(asked: true, error: nil)
     }
 
-    /// Asks the server to download a whole album found online, and follows the songs from it that
-    /// are listed.
-    func requestAlbum(_ albumId: String, songs: [Song], title: String = "") async -> Bool {
-        guard let client = session.client, let source = sourceInUse else { return false }
+    /// Asks the server to download one find. Answers whether it was asked. A download that failed
+    /// is asked for again the same way.
+    func request(_ song: Song, announceError: Bool = true) async -> Bool {
+        let result = await requestResult(song)
+        if !result.asked, announceError, let error = result.error {
+            announce("Could not add \"\(song.title)\": \(error)", false)
+        }
+        return result.asked
+    }
+
+    /// Asks the server to download a whole album found online, returning whether it was asked and
+    /// any plain error.
+    func requestAlbumResult(_ albumId: String, songs: [Song], title: String = "") async -> DownloadAskResult {
+        guard let client = session.client, let source = sourceInUse else {
+            return DownloadAskResult(asked: false, error: downloadServerUnreachable)
+        }
         do {
             try await client.star(albumId: albumId)
         } catch {
-            return false
+            return DownloadAskResult(asked: false, error: userMessage(error))
         }
         let finds = songs.filter(\.isExternal).map { song in
             var copy = song
@@ -222,7 +244,18 @@ final class Downloads {
         arrivals.askedAlbum(named, findIds: coming.map(\.id))
         for song in coming { tracker.retry(song.id) }
         follow()
-        return true
+        return DownloadAskResult(asked: true, error: nil)
+    }
+
+    /// Asks the server to download a whole album found online, and follows the songs from it that
+    /// are listed.
+    func requestAlbum(_ albumId: String, songs: [Song], title: String = "", announceError: Bool = true) async -> Bool {
+        let result = await requestAlbumResult(albumId, songs: songs, title: title)
+        if !result.asked, announceError, let error = result.error {
+            let label = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "this album" : title
+            announce("Could not add \"\(label)\": \(error)", false)
+        }
+        return result.asked
     }
 
     /// Asks for an album from its page or a card: `songs` reads its songs (the page hands its own),
@@ -233,14 +266,25 @@ final class Downloads {
     func addAlbum(_ albumId: String, title: String, songs: () async throws -> [Song]) async -> Bool {
         guard askingAlbums.insert(albumId).inserted else { return true }
         defer { askingAlbums.remove(albumId) }
-        let all = (try? await songs()) ?? []
+        let all: [Song]
+        do {
+            all = try await songs()
+        } catch {
+            announce("Could not add \"\(title)\": \(userMessage(error))", false)
+            return false
+        }
         // The finds this ask starts or carries on (albumWalk); nil for an album that lists none.
-        guard let walked = albumWalk(all, arrived: { state($0) == .done }),
-              await requestAlbum(albumId, songs: all, title: title) else {
+        guard let walked = albumWalk(all, arrived: { state($0) == .done }) else {
             announce("Could not add \"\(title)\"", false)
             return false
         }
-        // `requestAlbum` has kept the finds and worked the phases out again before it answers, so
+        let outcome = await requestAlbumResult(albumId, songs: all, title: title)
+        guard outcome.asked else {
+            let line = outcome.error.map { "Could not add \"\(title)\": \($0)" } ?? "Could not add \"\(title)\""
+            announce(line, false)
+            return false
+        }
+        // `requestAlbumResult` has kept the finds and worked the phases out again before it answers, so
         // `phases` lists every walked find by now and the album can stop being asked for.
         expectedAlbums[albumId] = walked
         refreshAlbums()

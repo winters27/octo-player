@@ -79,6 +79,7 @@ final class AppParts {
         CacheUpkeep.start(activity: Launch.shared.activity)
         SegmentedAccent.tint(ThemeState.shared.resolved)
         let accounts = Accounts(session: session, router: router)
+        libraryActions.state.family = accounts.family
         let entries = SystemEntries(session: session, player: player, router: router, accounts: accounts)
         SystemEntries.shared = entries
         SystemHooks.start(player: player, router: router)

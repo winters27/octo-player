@@ -50,7 +50,7 @@ struct StreamContext: Sendable {
             quality: AppSettings.shared.qualityInUse,
             keeping: AppSettings.shared.offline.cacheSize != .off,
             session: session,
-            reportsPlayback: inUse?.lists(OCTO_PLAYBACK_REPORT) == true,
+            reportsPlayback: ServerSyncChoices().reportPlays && inUse?.lists(OCTO_PLAYBACK_REPORT) == true,
             startedAt: session.startedAt)
     }
 
@@ -63,7 +63,8 @@ struct StreamContext: Sendable {
         while true {
             let found = try? blocking {
                 await MainActor.run {
-                    session.inUse.map { Unchecked(($0.client, $0.sourceId, $0.lists(OCTO_PLAYBACK_REPORT))) }
+                    let reports = ServerSyncChoices().reportPlays
+                    return session.inUse.map { Unchecked(($0.client, $0.sourceId, reports && $0.lists(OCTO_PLAYBACK_REPORT))) }
                 }
             }
             if let found = found ?? nil { return found.value }

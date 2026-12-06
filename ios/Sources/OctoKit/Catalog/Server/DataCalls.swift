@@ -117,16 +117,18 @@ public struct ServerPlaylistInfo: Decodable, Sendable, Hashable, Identifiable {
     public var octoUpkeep: Bool
     public var octoUpkeepKind: String?
     public var octoImport: Bool
+    public var octoHiddenPersonalCount: Int
     public var entry: [Song]
 
     public init(id: String, name: String = "", owner: String? = nil, songCount: Int = 0, changed: String? = nil,
                 created: String? = nil, readonly: Bool = false, octoList: String? = nil, octoNotice: String? = nil,
                 coverArt: String? = nil, entry: [Song] = [], octoFamily: Bool? = nil, octoFamilyCreatedBy: String? = nil,
                 octoFamilyMayRename: Bool? = nil, octoFamilyMayDelete: Bool? = nil, octoUpkeep: Bool = false,
-                octoUpkeepKind: String? = nil, octoImport: Bool = false) {
+                octoUpkeepKind: String? = nil, octoImport: Bool = false, octoHiddenPersonalCount: Int = 0) {
         self.octoUpkeep = octoUpkeep
         self.octoUpkeepKind = octoUpkeepKind
         self.octoImport = octoImport
+        self.octoHiddenPersonalCount = octoHiddenPersonalCount
         self.id = id
         self.name = name
         self.owner = owner
@@ -150,7 +152,7 @@ public struct ServerPlaylistInfo: Decodable, Sendable, Hashable, Identifiable {
         case id, name, comment, owner, songCount, duration, coverArt, changed, created, readonly, validUntil
         case octoList, octoNotice, octoCoverTitle, entry
         case octoFamily, octoFamilyCreatedBy, octoFamilyMayRename, octoFamilyMayDelete
-        case octoUpkeep, octoUpkeepKind, octoImport
+        case octoUpkeep, octoUpkeepKind, octoImport, octoHiddenPersonalCount
         case isPublic = "public"
     }
 
@@ -178,6 +180,7 @@ public struct ServerPlaylistInfo: Decodable, Sendable, Hashable, Identifiable {
         octoUpkeep = c.bool(.octoUpkeep) ?? false
         octoUpkeepKind = c.string(.octoUpkeepKind)
         octoImport = c.bool(.octoImport) ?? false
+        octoHiddenPersonalCount = c.int(.octoHiddenPersonalCount) ?? 0
         entry = (try? c.decodeIfPresent([Song].self, forKey: .entry)) ?? []
     }
 }
