@@ -91,9 +91,10 @@ class AlbumAskTest {
     @After fun stop() = server.close()
 
     private fun stars() = server.calls.filter { it.url.pathSegments.last() == "star" }.mapNotNull { it.url.queryParameter("id") }
+    private fun albumStars() = server.calls.filter { it.url.pathSegments.last() == "star" }.mapNotNull { it.url.queryParameter("albumId") }
 
-    // A card's press reads the album, then asks for each song outside the
-    // library that is not already on its way, once, and remembers them.
+    // A card's press reads the album, then asks for it in one album star call
+    // instead of N separate song stars, and marks its missing songs as waiting.
     @Test
     fun aCardAsksOnlyForWhatIsNotOnItsWay() = runBlocking {
         server.answer("star")
@@ -109,12 +110,35 @@ class AlbumAskTest {
         fetches.requestAlbum("al", index = null)
         assertEquals(true, "al" in fetches.askingAlbums.value)
         withTimeout(5_000) { fetches.askingAlbums.first { it.isEmpty() } }
-        withTimeout(5_000) { while (stars().size < 2) delay(10) }
+        withTimeout(5_000) { while (albumStars().size < 1) delay(10) }
         delay(100)
-        assertEquals(listOf("x2", "x1"), stars())
+        assertEquals(listOf("x2"), stars())
+        assertEquals(listOf("al"), albumStars())
         assertEquals(setOf("x1", "x2"), fetches.albums.value["al"])
         assertEquals(FetchPhase.Waiting, fetches.phase("x1"))
         assertEquals(null, fetches.albumFailures.value["al"])
+        scope.cancel()
+    }
+
+    @Test
+    fun failedSongAndAlbumAsksSurfaceTheServerMessage() = runBlocking {
+        server.fail("star", 50, "Album downloads are turned off")
+        server.answer(
+            "getAlbum",
+            """"album":{"id":"al","name":"A","songCount":2,"song":[""" +
+                """{"id":"x1","title":"One","albumId":"al","isExternal":true},{"id":"x2","title":"Two","albumId":"al","isExternal":true}]}""",
+        )
+        val scope = CoroutineScope(Dispatchers.Default + Job())
+        val fetches = Fetches(server.client(), scope, pollMs = 60_000)
+        fetches.request("solo")
+        val songPhase = withTimeout(5_000) { fetches.phases.first { it["solo"] is FetchPhase.Failed }["solo"] as FetchPhase.Failed }
+        assertTrue(songPhase.reason.contains("Album downloads are turned off"))
+
+        fetches.requestAlbum("al", index = null)
+        val albumErr = withTimeout(5_000) { fetches.albumFailures.first { "al" in it }["al"]!! }
+        assertTrue(albumErr.contains("Album downloads are turned off"))
+        assertEquals(FetchPhase.Failed(albumErr), fetches.phase("x1"))
+        assertEquals(FetchPhase.Failed(albumErr), fetches.phase("x2"))
         scope.cancel()
     }
 

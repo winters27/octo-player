@@ -52,6 +52,8 @@ class UpgradeModel(
     // model; the app passes its own, and this model asks through it at each
     // recheck.
     private val health: HealthModel = HealthModel({ client }, parent),
+    // Whether the account's Family plan permits upgrades (SaveOnly accounts cannot add files).
+    private val mayUpgrade: () -> Boolean = { true },
     reloadGapMs: Long = UPGRADE_RELOAD_GAP_MS,
     clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -71,7 +73,7 @@ class UpgradeModel(
     var pending by mutableStateOf<Map<String, Upgrade>>(emptyMap())
         private set
 
-    val canUpgrade: Boolean get() = actions?.canUpgrade == true
+    val canUpgrade: Boolean get() = actions?.canUpgrade == true && mayUpgrade()
 
     // Where the server looks for a better copy, when it says.
     val source: String? get() = actions?.upgradeSource

@@ -3,6 +3,7 @@ package app.winters.octo.desktop.search
 import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.library.askableSongs
 import app.winters.octo.desktop.library.outsideIds
+import app.winters.octo.desktop.server.userMessage
 import app.winters.octo.subsonic.Acquisition
 import app.winters.octo.subsonic.AcquisitionStage
 import app.winters.octo.subsonic.Song
@@ -167,16 +168,36 @@ class Fetches(
         }
     }
 
-    // Asks for an album's songs the library lacks (`outside`), each as a
-    // song, as the album page does, and remembers them under the album. Each
-    // song is asked (its phase set) before the album lists it, so a card that
-    // sees the album's songs sees them on their way, never a plus between.
-    // A song neither done nor on its way is asked; one on its way is left.
+    // Asks for an album in one album star call (matching Android and iOS),
+    // marking its songs that the library lacks and are not already on their way
+    // as waiting before listing the album so a card never flashes a plus between.
     fun requestAlbum(albumId: String, songs: List<Song>, outside: Set<String>) {
         _albumFailures.update { it - albumId }
-        askableSongs(songs, outside, phases.value).forEach { request(it.id) }
         val outsideSet = songs.filter { song -> song.id in outside }.map { song -> song.id }.toSet()
+        val askable = askableSongs(songs, outside, phases.value).map(Song::id)
+        if (askable.isEmpty()) {
+            _albums.update { capAlbums((it - albumId) + (albumId to outsideSet), _phases.value) }
+            return
+        }
+        askable.forEach { askedAt.remove(it) }
+        _phases.update { phases -> phases + askable.associateWith { FetchPhase.Waiting } }
         _albums.update { capAlbums((it - albumId) + (albumId to outsideSet), _phases.value) }
+        scope.launch {
+            try {
+                client.starAlbums(listOf(albumId))
+                val now = clock()
+                askable.forEach { askedAt[it] = now }
+                onAsked()
+                follow()
+            } catch (e: SubsonicException) {
+                val reason = e.userMessage()
+                askable.forEach { askedAt.remove(it) }
+                _phases.update { phases ->
+                    capTerminalPhases((phases - askable.toSet()) + askable.associateWith { FetchPhase.Failed(reason) })
+                }
+                _albumFailures.update { capAlbumFailures((it - albumId) + (albumId to reason)) }
+            }
+        }
     }
 
     // The same from a card, which holds none of its songs: reads the album
@@ -195,7 +216,7 @@ class Fetches(
                     requestAlbum(albumId, songs, outsideIds(songs, index, canFetch = true))
                 }
             } catch (e: SubsonicException) {
-                _albumFailures.update { capAlbumFailures((it - albumId) + (albumId to "the server could not be asked")) }
+                _albumFailures.update { capAlbumFailures((it - albumId) + (albumId to e.userMessage())) }
             } finally {
                 _askingAlbums.update { it - albumId }
             }
@@ -245,7 +266,7 @@ class Fetches(
                 follow()
             } catch (e: SubsonicException) {
                 askedAt.remove(id)
-                _phases.update { capTerminalPhases((it - id) + (id to FetchPhase.Failed("the server could not be asked"))) }
+                _phases.update { capTerminalPhases((it - id) + (id to FetchPhase.Failed(e.userMessage()))) }
             }
         }
     }

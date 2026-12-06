@@ -49,6 +49,7 @@ import app.winters.octo.subsonic.Artist
 import app.winters.octo.subsonic.Playlist
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicException
+import app.winters.octo.ui.family.offlineCopiesAllowed
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
@@ -328,16 +329,34 @@ fun ColumnScope.AlbumMenu(app: AppState, album: Album, close: () -> Unit, outsid
     val jumpList = app.jumpList
     val upgrades = app.upgrades
     val library = app.library?.index
+    val offlineAllowed = app.connection?.family != true || offlineCopiesAllowed(app.family.me)
+    val albumSongs = remember(album.id, library, outside) {
+        if (!outside && library != null) library.songs.filter { it.albumId == album.id } else emptyList()
+    }
     // Counted from the library as read, so the row knows its number before
     // anything is asked of the server.
     val lossy = remember(album.id, library, upgrades?.canUpgrade, outside) {
-        if (upgrades?.canUpgrade == true && !outside && library != null) upgradableOf(library.songs.filter { it.albumId == album.id }, upgrades) else emptyList()
+        if (upgrades?.canUpgrade == true && !outside && library != null) upgradableOf(albumSongs, upgrades) else emptyList()
     }
-    albumMenuActions(outside, jumpList = jumpList != null, lossy = lossy.size).forEachIndexed { index, group ->
+    albumMenuActions(outside, jumpList = jumpList != null, lossy = lossy.size, offline = offlineAllowed).forEachIndexed { index, group ->
         if (index > 0) MenuSeparator()
         group.forEach { action ->
             when (action) {
                 CollectionAction.StartRadio -> MenuRow("Start radio", { app.startAlbumRadio(album.id); close() }, OctoIcons.Radio)
+                CollectionAction.KeepOffline -> {
+                    val kept = albumSongs.isNotEmpty() && albumSongs.all { app.offline.isKeptByHand(it.id) }
+                    MenuRow(
+                        if (kept) "Remove offline copy" else "Keep offline",
+                        {
+                            close()
+                            app.scope.launch {
+                                val list = albumSongs.ifEmpty { songs() }.filter { !it.isExternal }
+                                if (list.isNotEmpty()) app.offline.keep(list, !kept)
+                            }
+                        },
+                        if (kept) OctoIcons.Downloaded else OctoIcons.Download,
+                    )
+                }
                 CollectionAction.Favourite -> {
                     val starred = app.isAlbumStarred(album.id, album.starred)
                     MenuRow(if (starred) "Remove from favorites" else "Add to favorites", { app.setAlbumStarred(album.id, !starred); close() }, if (starred) OctoIcons.Liked else OctoIcons.Like)
@@ -421,6 +440,7 @@ fun ColumnScope.PlaylistMenu(app: AppState, playlist: Playlist, close: () -> Uni
     }
     MenuTitle(playlist.name)
     val access = app.access(playlist)
+    val offlineAllowed = app.connection?.family != true || offlineCopiesAllowed(app.family.me)
     playlistMenuActions(
         empty = playlist.songCount == 0,
         owns = access.reorder,
@@ -429,6 +449,7 @@ fun ColumnScope.PlaylistMenu(app: AppState, playlist: Playlist, close: () -> Uni
         deletes = access.delete,
         imported = playlist.octoImport,
         files = app.playlistFoldersOffered && PlaylistFolderTree.fileable(playlist.id) && !playlist.octoUpkeep,
+        offline = offlineAllowed,
     ).forEachIndexed { index, group ->
         if (index > 0) MenuSeparator()
         group.forEach { action ->
@@ -436,6 +457,14 @@ fun ColumnScope.PlaylistMenu(app: AppState, playlist: Playlist, close: () -> Uni
                 CollectionAction.Pin -> {
                     val pinned = app.isPinned(playlist.id)
                     MenuRow(if (pinned) "Unpin" else "Pin to the top", { app.setPinned(playlist.id, !pinned); close() }, OctoIcons.Pin)
+                }
+                CollectionAction.KeepOffline -> {
+                    val kept = app.offline.isPlaylistKept(playlist.id)
+                    MenuRow(
+                        if (kept) "Remove offline copy" else "Keep offline",
+                        { app.offline.keepPlaylist(playlist.id, !kept); close() },
+                        if (kept) OctoIcons.Downloaded else OctoIcons.Download,
+                    )
                 }
                 CollectionAction.MoveToFolder -> MenuRow(
                     PlaylistFolderWords.MOVE_TO_FOLDER,

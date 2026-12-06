@@ -572,7 +572,10 @@ private fun QueueRow(
                         )
                     }
                 }
-                CutTxt(song.displayArtist ?: song.artist.orEmpty(), DesktopType.meta, OctoColors.TextMuted)
+                val artist = song.displayArtist ?: song.artist.orEmpty()
+                val suggested = song.octoSuggestedBy?.trim()?.takeIf(String::isNotEmpty)
+                val meta = if (suggested != null) listOfNotNull(artist.takeIf(String::isNotEmpty), "Suggested by $suggested").joinToString(" · ") else artist
+                CutTxt(meta, DesktopType.meta, OctoColors.TextMuted)
             }
             if (hovered && !playing) {
                 CompositionLocalProvider(LocalTabStops provides false) {

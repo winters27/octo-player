@@ -42,7 +42,7 @@ fun makeApp(
         identity = parts.accounts.engineIdentity,
         opened = parts.engine,
         beforeProfile = { song -> made?.versions?.beforeOpening(song) },
-        reportsPlayback = { made?.connection?.supports(OCTO_PLAYBACK_REPORT, 1) == true },
+        reportsPlayback = { settings.current.listening.reportPlays && made?.connection?.supports(OCTO_PLAYBACK_REPORT, 1) == true },
     )
     val app = AppState(settings, parts.accounts, parts.http, scope, os, player.player, restored = parts.restored, listeningRoot = places.config, updates = parts.updates, homeShelves = File(places.cache, "home"), deviceDark = deviceDark, portal = portal).also {
         made = it

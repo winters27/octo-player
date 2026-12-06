@@ -3,6 +3,7 @@ package app.winters.octo.desktop.pages
 import app.winters.octo.design.WholeTxt
 import app.winters.octo.desktop.ui.PlaylistPicture
 import app.winters.octo.desktop.ui.summary
+import app.winters.octo.ui.family.hiddenPersonalSongsNote
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -98,6 +99,8 @@ fun PlaylistPage(app: AppState, visit: Visit, id: String) {
         val songs = shown.songs
         val menuPlaylist = known ?: playlist.asPlaylist()
         val access = app.access(menuPlaylist)
+        val hiddenCount = maxOf(playlist.octoHiddenPersonalCount, known?.octoHiddenPersonalCount ?: 0)
+        val hiddenNote = hiddenPersonalSongsNote(hiddenCount)
         SongTable(
             app,
             songs,
@@ -121,8 +124,11 @@ fun PlaylistPage(app: AppState, visit: Visit, id: String) {
                 }
             },
             empty = {
-                if (query.filters && all.isNotEmpty()) NoMatches { filter(query.cleared()) }
-                else NothingHere("This playlist is empty", "Right-click songs anywhere and pick Add to playlist.")
+                when {
+                    query.filters && all.isNotEmpty() -> NoMatches { filter(query.cleared()) }
+                    hiddenNote != null -> NothingHere("No visible songs in this playlist", hiddenNote)
+                    else -> NothingHere("This playlist is empty", "Right-click songs anywhere and pick Add to playlist.")
+                }
             },
         ) {
             item(key = "head") {
@@ -160,6 +166,11 @@ fun PlaylistPage(app: AppState, visit: Visit, id: String) {
                     },
                     control = if (all.isEmpty()) null else ({ FilterBar(app, query, filter, all, oneLine = true) }),
                 )
+            }
+            if (hiddenNote != null && all.isNotEmpty()) {
+                item(key = "hidden-personal-note") {
+                    Txt(hiddenNote, DesktopType.meta, OctoColors.TextMuted, Modifier.padding(bottom = Space.M))
+                }
             }
         }
     }

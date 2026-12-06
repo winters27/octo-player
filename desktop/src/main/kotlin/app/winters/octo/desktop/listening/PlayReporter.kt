@@ -20,6 +20,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -55,8 +58,8 @@ class PlayReporter(
     private val counter = PlayCounter(::started, ::counted, clock, wallClock)
     private val sending = Mutex()
 
-    // Real playing-time reports (octoPlaybackReport v1): independent of the
-    // user's "Report plays" setting, never cancelled by volume/UI state churn.
+    // Real playing-time reports (octoPlaybackReport v1): follows the user's
+    // "Tell the server what you play" setting, never cancelled by volume/UI state churn.
     private val reportLock = Any()
     private val playbackReports = PlaybackReports()
     private val reportSender = PlaybackReportSender.forSubsonic(
@@ -108,6 +111,11 @@ class PlayReporter(
                 handlePlaybackReportState(state)
             }
         }
+        launch {
+            settings.state.map { it.listening.reportPlays }.distinctUntilChanged().drop(1).collect { on ->
+                if (!on) stopPlaybackReports() else handlePlaybackReportState(player.state.value)
+            }
+        }
         while (isActive) {
             delay(RETRY_EVERY_MS)
             sendWaiting()
@@ -144,7 +152,7 @@ class PlayReporter(
 
             val playId = state.playId
             val playToken = state.playToken
-            val supported = conn != null && conn.supports(OCTO_PLAYBACK_REPORT, 1)
+            val supported = reports() && conn != null && conn.supports(OCTO_PLAYBACK_REPORT, 1)
             if (state.queueEnded || state.current == null || playId == null || playToken == null || !supported) {
                 val stopPos = when {
                     state.queueEnded && state.current != null -> maxOf(pos, lastShown, state.outgoingPositionMs ?: 0L)
@@ -244,6 +252,10 @@ class PlayReporter(
         val pos = player.positionMs().coerceAtLeast(0L)
         val spd = player.state.value.speed.toDouble()
         synchronized(reportLock) {
+            if (!reports()) {
+                stopPlaybackReportLocked(now, pos, spd)
+                return
+            }
             val client = activeReportClient ?: return
             val emitted = playbackReports.tick(now, pos, spd)
             reportSender.enqueue(client, emitted)

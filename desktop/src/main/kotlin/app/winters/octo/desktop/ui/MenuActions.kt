@@ -157,7 +157,7 @@ fun sharedRating(ratings: List<Int>): Int? = ratings.distinct().singleOrNull()
 
 enum class CollectionAction {
     Play, Shuffle, PlayNext, AddToQueue, StartRadio,
-    AddToPlaylist, FindFlac, Favourite,
+    AddToPlaylist, KeepOffline, FindFlac, Favourite,
     Pin, JumpList, MoveToFolder,
     GoToArtist,
     Rename, Duplicate, Export, Public,
@@ -171,10 +171,11 @@ private val Playing = listOf(CollectionAction.Play, CollectionAction.Shuffle, Co
 // `jumpList` is whether there is a jump list to pin it to (Windows).
 // `lossy` is how many of its songs a FLAC could replace, counted only when
 // the server can look for one; 0 leaves the row out.
-fun albumMenuActions(outside: Boolean = false, jumpList: Boolean = false, lossy: Int = 0): List<List<CollectionAction>> = listOf(
+fun albumMenuActions(outside: Boolean = false, jumpList: Boolean = false, lossy: Int = 0, offline: Boolean = false): List<List<CollectionAction>> = listOf(
     Playing + CollectionAction.StartRadio,
     listOfNotNull(
         CollectionAction.AddToPlaylist,
+        CollectionAction.KeepOffline.takeIf { offline && !outside },
         CollectionAction.FindFlac.takeIf { lossy > 0 && !outside },
         CollectionAction.Favourite.takeIf { !outside },
         CollectionAction.JumpList.takeIf { jumpList && !outside },
@@ -205,9 +206,14 @@ fun playlistMenuActions(
     deletes: Boolean = owns,
     imported: Boolean = false,
     files: Boolean = false,
+    offline: Boolean = false,
 ): List<List<CollectionAction>> = listOf(
     if (empty) emptyList() else Playing,
-    listOfNotNull(CollectionAction.Pin, CollectionAction.MoveToFolder.takeIf { files }),
+    listOfNotNull(
+        CollectionAction.Pin,
+        CollectionAction.MoveToFolder.takeIf { files },
+        CollectionAction.KeepOffline.takeIf { offline && !empty },
+    ),
     listOfNotNull(
         CollectionAction.Rename.takeIf { renames && !imported },
         CollectionAction.Duplicate,

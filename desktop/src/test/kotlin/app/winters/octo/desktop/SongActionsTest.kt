@@ -194,6 +194,21 @@ class SongActionsTest {
     }
 
     @Test
+    fun anAlbumRadioShowsANoticeWhenTheAlbumCannotBeReadOrIsEmpty() {
+        server.fail("getAlbum", 70, "Album not found")
+        val app = app()
+        app.startAlbumRadio("al-missing")
+        waitFor { app.notice != null }
+        assertTrue("expected failure notice, got: ${app.notice}", app.notice!!.startsWith("Couldn't start album radio:"))
+
+        app.notice = null
+        server.answer("getAlbum", """"album":{"id":"al-empty","name":"Empty","song":[]}""")
+        app.startAlbumRadio("al-empty")
+        waitFor { app.notice != null }
+        assertEquals("Couldn't find songs for this album", app.notice)
+    }
+
+    @Test
     fun rowsComeOutOfAPlaylistInOneCallByTheirPlaces() {
         server.answer("updatePlaylist")
         val app = app()

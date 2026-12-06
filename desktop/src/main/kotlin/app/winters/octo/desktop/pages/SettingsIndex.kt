@@ -278,7 +278,7 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
     }
     page(SettingsKey.Listening) {
         card("Across your devices", listed = false) {
-            row("Tell the server what you play", listOf("scrobble", "report plays", "play counts", "history", "now playing"), "Keeps play counts and history right in every app")
+            row("Tell the server what you play", listOf("scrobble", "report plays", "play counts", "history", "now playing", "download on play"), "Updates play counts, scrobbles, and automatic download-on-play. Off pauses all three.")
             row("Carry the queue between devices", listOf("queue", "resume", "other device", "continue", "sync", "phone"), "Pick up on your phone where you left off here")
         }
     }

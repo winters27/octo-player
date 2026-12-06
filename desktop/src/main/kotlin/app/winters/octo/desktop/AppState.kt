@@ -82,6 +82,7 @@ import app.winters.octo.desktop.liveradio.FoundSong
 import app.winters.octo.desktop.liveradio.LiveHeart
 import app.winters.octo.desktop.search.FetchPhase
 import app.winters.octo.ui.family.outsideActions
+import app.winters.octo.ui.family.upgradeAllowed
 import app.winters.octo.playback.stoppedLine
 import app.winters.octo.playback.PlayFailure
 import app.winters.octo.playback.isRadio
@@ -779,6 +780,7 @@ class AppState(
                 UpgradeModel(
                     connection.client, scope, reload = { store.load() }, notify = { notice = it },
                     asked = ::upgradeAsked, done = ::upgradeDone, health = health,
+                    mayUpgrade = { !connection.family || upgradeAllowed(family.me) },
                 )
             } else {
                 null

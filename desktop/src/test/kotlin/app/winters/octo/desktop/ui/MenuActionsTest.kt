@@ -236,4 +236,15 @@ class MenuActionsTest {
         val own = playlistMenuActions(owns = true).flatten()
         assertEquals(true, own.containsAll(listOf(CollectionAction.Rename, CollectionAction.Public, CollectionAction.Delete)))
     }
+
+    @Test
+    fun albumAndPlaylistMenusOfferKeepOfflineOnlyWhenAllowedAndNonEmpty() {
+        assertEquals(true, albumMenuActions(offline = true).flatten().contains(CollectionAction.KeepOffline))
+        assertEquals(false, albumMenuActions(outside = true, offline = true).flatten().contains(CollectionAction.KeepOffline))
+        assertEquals(false, albumMenuActions(offline = false).flatten().contains(CollectionAction.KeepOffline))
+
+        assertEquals(true, playlistMenuActions(empty = false, offline = true).flatten().contains(CollectionAction.KeepOffline))
+        assertEquals(false, playlistMenuActions(empty = true, offline = true).flatten().contains(CollectionAction.KeepOffline))
+        assertEquals(false, playlistMenuActions(empty = false, offline = false).flatten().contains(CollectionAction.KeepOffline))
+    }
 }

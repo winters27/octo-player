@@ -190,7 +190,7 @@ class DesktopPlaybackReportTest {
     }
 
     @Test
-    fun playReporterSendsMarkedReportsRegardlessOfReportPlaysAndStopsOnLocalItemOrFlush() {
+    fun playReporterSendsMarkedReportsWhenEnabledAndStopsOnLocalItemOrFlush() {
         server.answer("reportPlayback", """"octoListening":true""")
         val engine = FakeEngine()
         val conn = server.connection(extensions = listOf("$OCTO_PLAYBACK_REPORT:1"))
@@ -199,8 +199,6 @@ class DesktopPlaybackReportTest {
         )
         val player = EnginePlayer(engine, sources, Random(1), clock = { now })
         val settings = SettingsStore(File(temp.root, "settings.json"), 0)
-        // Turn off user's "Report plays" scrobble setting: playback reports still fire.
-        settings.update { it.copy(listening = it.listening.copy(reportPlays = false)) }
 
         val reporter = PlayReporter(
             player = player,
@@ -249,6 +247,55 @@ class DesktopPlaybackReportTest {
         assertEquals("stopped", reports()[3].url.queryParameter("state"))
         assertEquals("ext-7", reports()[3].url.queryParameter("mediaId"))
         assertEquals("desk-$entryKey.1", reports()[3].url.queryParameter(PLAY_TOKEN_PARAM))
+
+        reporter.flush()
+        job.cancel()
+        player.close()
+    }
+
+    @Test
+    fun playReporterSuppressesReportsWhenReportPlaysIsOffAndStopsMidSong() {
+        server.answer("reportPlayback", """"octoListening":true""")
+        val engine = FakeEngine()
+        val conn = server.connection(extensions = listOf("$OCTO_PLAYBACK_REPORT:1"))
+        val settings = SettingsStore(File(temp.root, "settings-report-off.json"), 0)
+        settings.update { it.copy(listening = it.listening.copy(reportPlays = false)) }
+        val sources = LocalOrServer(
+            ServerSongs(client = { conn.client }, session = "desk", reportsPlayback = { settings.current.listening.reportPlays }),
+        )
+        val player = EnginePlayer(engine, sources, Random(1), clock = { now })
+        val reporter = PlayReporter(
+            player = player,
+            settings = settings,
+            connection = { conn },
+            root = temp.root,
+            scope = scope,
+            io = Dispatchers.Unconfined,
+            clock = { now },
+            wallClock = { 5_000 + now },
+        )
+        val job = reporter.start()
+
+        val outside = Song("ext-7", "Found", isExternal = true, duration = 200)
+        player.play(listOf(outside))
+        val entryKey = player.state.value.current!!.key
+        engine.emit(EngineEvent.TrackStarted("q:$entryKey", 0u, null))
+        Thread.sleep(100)
+        assertTrue("reportPlayback must stay silent while reportPlays is off", reports().isEmpty())
+
+        // Turning reportPlays back on resumes reporting; turning it off mid-song emits stopped and stops further reports.
+        settings.update { it.copy(listening = it.listening.copy(reportPlays = true)) }
+        waitFor { reports().size >= 1 }
+        assertEquals("starting", reports()[0].url.queryParameter("state"))
+
+        settings.update { it.copy(listening = it.listening.copy(reportPlays = false)) }
+        waitFor { reports().any { it.url.queryParameter("state") == "stopped" } }
+        val stoppedCount = reports().size
+        now = 2_000L
+        player.pause()
+        player.resume()
+        Thread.sleep(100)
+        assertEquals("no further reports after turning reportPlays off", stoppedCount, reports().size)
 
         reporter.flush()
         job.cancel()

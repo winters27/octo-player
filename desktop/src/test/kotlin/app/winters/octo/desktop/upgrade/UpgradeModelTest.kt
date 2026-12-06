@@ -337,4 +337,27 @@ class UpgradeModelTest {
         assertFalse(model.canUpgrade)
         assertTrue(model.pending.isEmpty())
     }
+
+    @Test
+    fun saveOnlyAccountHidesCanUpgradeAndSkipsRequest() = runBlocking {
+        versions(1, 2)
+        gate()
+        queueEverything()
+        val model = UpgradeModel(
+            server.client(),
+            scope,
+            reload = { reloads.incrementAndGet() },
+            notify = { notices += it },
+            pollMs = 30,
+            mayUpgrade = { false },
+        )
+        model.start()
+        until("actions were read") { model.actions != null }
+        assertFalse(model.canUpgrade)
+        model.request(listOf(song("a", "Holocene")))
+        delay(100)
+        assertEquals(0, calls("libraryAction"))
+        assertTrue(model.pending.isEmpty())
+        model.close()
+    }
 }

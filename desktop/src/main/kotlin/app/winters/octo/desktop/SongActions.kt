@@ -191,9 +191,14 @@ fun AppState.startAlbumRadio(albumId: String) {
         val songs = try {
             albumSongs(albumId)
         } catch (e: SubsonicException) {
-            emptyList()
+            notice = "Couldn't start album radio: ${e.userMessage()}"
+            return@launch
         }
-        val first = radioSeed(songs) ?: return@launch
+        val first = radioSeed(songs)
+        if (first == null) {
+            notice = "Couldn't find songs for this album"
+            return@launch
+        }
         startRadioFrom(first, songs, exclude = songs.map { it.id }.toSet())
     }
 }

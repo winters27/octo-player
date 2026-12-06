@@ -254,7 +254,7 @@ private fun ListeningCards(app: AppState, settings: AppSettings) {
     SettingsCard("Across your devices", OctoIcons.Device) {
         SwitchRow(
             "Tell the server what you play",
-            "Keeps play counts and history right in every app.",
+            "Updates play counts, scrobbles, and automatic download-on-play. Off pauses all three.",
             listening.reportPlays,
         ) { on -> app.settings.update { it.copy(listening = it.listening.copy(reportPlays = on)) } }
         SwitchRow(
