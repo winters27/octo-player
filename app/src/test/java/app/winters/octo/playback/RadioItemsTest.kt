@@ -154,6 +154,59 @@ class RadioItemsTest {
         // Ends older than the window are forgotten.
         clock += 200_000
         assertEquals(0, ends.recent("http://s/b"))
+        assertEquals(0, ends.trackedStreams)
+    }
+
+    @Test
+    fun recentLookupsDoNotPopulateEndsAndExpiredEntriesArePruned() {
+        var clock = 0L
+        val ends = RadioEnds(windowMs = 120_000, now = { clock })
+        repeat(500) { i ->
+            assertEquals(0, ends.recent("http://s/track-$i"))
+        }
+        assertEquals(0, ends.trackedStreams)
+
+        assertTrue(ends.ended("http://s/old-1"))
+        assertTrue(ends.ended("http://s/old-2"))
+        assertEquals(2, ends.trackedStreams)
+
+        // Expire both; a single ended() call sweeps expired streams too.
+        clock += 200_000
+        assertTrue(ends.ended("http://s/fresh"))
+        assertEquals(1, ends.trackedStreams)
+        assertEquals(0, ends.recent("http://s/old-1"))
+        assertEquals(1, ends.recent("http://s/fresh"))
+
+        // Expire the fresh stream and verify recent() removes it.
+        clock += 200_000
+        assertEquals(0, ends.recent("http://s/fresh"))
+        assertEquals(0, ends.trackedStreams)
+    }
+
+    @Test
+    fun radioEndsCapsActiveStreamsEvictingOldestWhileKeepingActiveFailingStream() {
+        var clock = 0L
+        val ends = RadioEnds(windowMs = 120_000, now = { clock })
+
+        // Fill to capacity with stream-0..stream-(MAX-1), refreshing stream-0 before overflow.
+        for (i in 0 until MAX_RADIO_STREAMS) {
+            assertTrue(ends.ended("http://s/$i"))
+        }
+        assertEquals(MAX_RADIO_STREAMS, ends.trackedStreams)
+
+        // stream-0 fails again, moving it to the most-recent tail so stream-1 is now oldest.
+        assertTrue(ends.ended("http://s/0"))
+        assertEquals(MAX_RADIO_STREAMS, ends.trackedStreams)
+
+        // Adding 10 more streams evicts stream-1..stream-10, never stream-0 or the new stream.
+        for (i in MAX_RADIO_STREAMS until MAX_RADIO_STREAMS + 10) {
+            assertTrue(ends.ended("http://s/$i"))
+            assertEquals(MAX_RADIO_STREAMS, ends.trackedStreams)
+        }
+        assertEquals(0, ends.recent("http://s/1"))
+        assertEquals(0, ends.recent("http://s/10"))
+        assertEquals(2, ends.recent("http://s/0"))
+        assertEquals(1, ends.recent("http://s/${MAX_RADIO_STREAMS + 9}"))
     }
 
     @Test

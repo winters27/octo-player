@@ -25,6 +25,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.derivedStateOf
@@ -101,6 +102,9 @@ fun QueueSheets(model: PlayerViewModel, shuffle: Boolean, visible: Boolean, onDi
     LaunchedEffect(saving) { if (!saving) focus.clearFocus() }
 
     GlassSheet(visible = visible, onDismiss = onDismiss) {
+        DisposableEffect(model) {
+            onDispose { model.clearQueuePast() }
+        }
         val played by model.played.collectAsStateWithLifecycle()
         val upNext by model.upNext.collectAsStateWithLifecycle()
         val building by model.building.collectAsStateWithLifecycle()

@@ -29,6 +29,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 
 // The app's connection to the playback service, against a session in the
 // test whose play answers wait for the test: behind the screen it lets go
@@ -192,5 +194,157 @@ class PlaybackConnectionReleaseTest {
         idle()
         connectInFront()
         assertNull(starting.starting.value)
+    }
+
+    @Test
+    fun unexpectedDisconnectClearsControllerFailsStartingPlayAndAllowsReconnect() {
+        val player1 = ExoPlayer.Builder(context).build()
+        val player2 = ExoPlayer.Builder(context).build()
+        val held1 = mutableListOf<SettableFuture<SessionResult>>()
+        val session1 = MediaSession.Builder(context, player1)
+            .setId("unexpected-disconnect-1")
+            .setCallback(
+                object : MediaSession.Callback {
+                    override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): ConnectionResult =
+                        ConnectionResult.AcceptedResultBuilder(session, controller)
+                            .setAvailableSessionCommands(ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(PLAY_LIST).build())
+                            .build()
+
+                    override fun onCustomCommand(
+                        session: MediaSession,
+                        controller: MediaSession.ControllerInfo,
+                        customCommand: SessionCommand,
+                        args: Bundle,
+                    ): ListenableFuture<SessionResult> = SettableFuture.create<SessionResult>().also { held1 += it }
+                },
+            )
+            .build()
+        val session2 = MediaSession.Builder(context, player2)
+            .setId("unexpected-disconnect-2")
+            .build()
+        try {
+            var activeSession = session1
+            connection.connector = { heard -> MediaController.Builder(context, activeSession.token).setListener(heard).buildAsync() }
+            connectInFront()
+            assertTrue(connection.connected)
+
+            connection.playList(ListSpec.Ids(listOf("a")))
+            turnUntil("the play reaches session1") { held1.isNotEmpty() }
+            assertNotNull(starting.starting.value)
+
+            // Releasing the session triggers an unexpected onDisconnected on the live controller.
+            session1.release()
+            turnUntil("unexpected disconnect clears controller") { !connection.connected && !connection.holding }
+            assertFalse(connection.connected)
+            assertFalse(connection.holding)
+            assertNull(starting.starting.value)
+
+            // Reconnecting opens a fresh controller against session2.
+            activeSession = session2
+            connectInFront()
+            assertTrue(connection.connected)
+        } finally {
+            held1.filterNot { it.isDone }.forEach { it.set(SessionResult(SessionResult.RESULT_SUCCESS)) }
+            connection.release()
+            pass(10)
+            session1.release()
+            session2.release()
+            player1.release()
+            player2.release()
+            idle()
+        }
+    }
+
+    @Test
+    fun openResolvingAlreadyDisconnectedControllerDoesNotWedgeConnection() {
+        val deadPlayer = ExoPlayer.Builder(context).build()
+        val deadSession = MediaSession.Builder(context, deadPlayer)
+            .setId("dead-controller")
+            .build()
+        try {
+            val deadFuture = MediaController.Builder(context, deadSession.token).buildAsync()
+            turnUntil("standalone controller connects") { deadFuture.isDone }
+            val deadController = deadFuture.get()
+            assertTrue(deadController.isConnected)
+            deadSession.release()
+            turnUntil("standalone controller disconnects") { !deadController.isConnected }
+
+            connection.connector = { SettableFuture.create<MediaController>().apply { set(deadController) } }
+            connection.connect()
+            idle()
+            assertFalse("already-disconnected controller must not be stored", connection.connected)
+            assertFalse("connection must not remain wedged", connection.holding)
+
+            // Subsequent connect against the live session succeeds.
+            connection.connector = { heard -> MediaController.Builder(context, session.token).setListener(heard).buildAsync() }
+            connectInFront()
+            assertTrue(connection.connected)
+        } finally {
+            deadSession.release()
+            deadPlayer.release()
+            idle()
+        }
+    }
+
+    @Test
+    fun lateSupersededPendingFutureDoesNotClobberNewerFuture() {
+        val first = ManualFuture<MediaController>()
+        val second = SettableFuture.create<MediaController>()
+        var attempts = 0
+        connection.connector = {
+            if (attempts++ == 0) first else second
+        }
+
+        // Start first open, then go behind screen.
+        connection.connect()
+        assertTrue(connection.holding)
+        connection.release()
+
+        // Complete first with an error and run only its `tracked` listener (index 0) so
+        // letGoNow() clears `future` before first's `open` listener (index 1) executes.
+        first.setException(RuntimeException("stale"))
+        first.runListener(0)
+        idle()
+        assertFalse(connection.holding)
+
+        // Coming back to front opens `second`.
+        connection.connect()
+        assertTrue(connection.holding)
+        assertEquals(2, attempts)
+
+        // Now run first's late `open` listener: it must NOT clobber `second`.
+        first.runListener(1)
+        idle()
+        assertTrue("stale pending listener clobbered newer future", connection.holding)
+
+        // Resolving `second` with a live controller connects normally.
+        val liveFuture = MediaController.Builder(context, session.token).buildAsync()
+        turnUntil("live controller ready") { liveFuture.isDone }
+        second.set(liveFuture.get())
+        turnUntil("connection uses second future") { connection.connected }
+        assertTrue(connection.connected)
+    }
+
+    private class ManualFuture<T> : ListenableFuture<T> {
+        private val delegate = SettableFuture.create<T>()
+        val listeners = mutableListOf<Pair<Runnable, Executor>>()
+
+        override fun addListener(listener: Runnable, executor: Executor) {
+            listeners += listener to executor
+        }
+
+        override fun cancel(mayInterruptIfRunning: Boolean): Boolean = delegate.cancel(mayInterruptIfRunning)
+        override fun isCancelled(): Boolean = delegate.isCancelled
+        override fun isDone(): Boolean = delegate.isDone
+        override fun get(): T = delegate.get()
+        override fun get(timeout: Long, unit: TimeUnit): T = delegate.get(timeout, unit)
+
+        fun set(value: T): Boolean = delegate.set(value)
+        fun setException(throwable: Throwable): Boolean = delegate.setException(throwable)
+
+        fun runListener(index: Int) {
+            val (runnable, executor) = listeners[index]
+            executor.execute(runnable)
+        }
     }
 }

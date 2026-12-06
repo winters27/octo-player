@@ -156,91 +156,249 @@ class GpuPicture internal constructor(val bitmap: Bitmap, private val image: Ima
     }
 }
 
+internal const val MakerOverdueMs = 1_000L
+internal const val MaxQueue = 64
+
+// Platform seam for GpuPictureMaker's scheduling core so timeout, queue cap,
+// re-entrancy, and ownership transfer can be tested without HardwareRenderer.
+internal interface GpuPictureDriver<C, R, P> {
+    fun openReader(width: Int, height: Int): R?
+    fun setListener(reader: R, onAvailable: () -> Unit)
+    fun clearListener(reader: R)
+    fun closeReader(reader: R)
+    fun record(width: Int, height: Int, block: (C) -> Unit)
+    fun draw(reader: R): Boolean
+    fun detachSurface()
+    fun discardDisplayList()
+    fun acquirePicture(reader: R): P?
+    fun releasePicture(picture: P)
+    fun postDelayed(action: Runnable, delayMs: Long)
+    fun cancelPosted(action: Runnable)
+    fun destroy()
+}
+
+internal class GpuPictureQueue<C, R, P>(
+    private val driver: GpuPictureDriver<C, R, P>,
+    private val overdueMs: Long = MakerOverdueMs,
+    private val maxQueue: Int = MaxQueue,
+) : AutoCloseable {
+    private class Request<C, P>(val width: Int, val height: Int, val record: (C) -> Unit, val done: (P?) -> Unit)
+
+    private val queue = ArrayDeque<Request<C, P>>()
+    private var current: Pair<Request<C, P>, R>? = null
+    private var overdue: Runnable? = null
+    private var draining = false
+    private var closed = false
+
+    fun make(width: Int, height: Int, record: (C) -> Unit, done: (P?) -> Unit) {
+        if (closed || width <= 0 || height <= 0) {
+            done(null)
+            return
+        }
+        queue.addLast(Request(width, height, record, done))
+        while (queue.size > maxQueue) {
+            queue.removeFirst().done(null)
+        }
+        if (!closed && current == null) next()
+    }
+
+    private fun next() {
+        if (draining) return
+        draining = true
+        try {
+            while (current == null && !closed && queue.isNotEmpty()) {
+                val request = queue.removeFirst()
+                val reader = driver.openReader(request.width, request.height)
+                if (reader == null) {
+                    request.done(null)
+                    continue
+                }
+                val recorded = runCatching { driver.record(request.width, request.height, request.record) }.isSuccess
+                if (!recorded) {
+                    driver.closeReader(reader)
+                    driver.discardDisplayList()
+                    request.done(null)
+                    continue
+                }
+                if (closed) {
+                    driver.closeReader(reader)
+                    driver.discardDisplayList()
+                    request.done(null)
+                    break
+                }
+                current = request to reader
+                driver.setListener(reader) { take(request, reader) }
+                val ok = driver.draw(reader)
+                if (!ok) {
+                    if (current?.first === request) {
+                        current = null
+                        driver.detachSurface()
+                        driver.clearListener(reader)
+                        driver.closeReader(reader)
+                        driver.discardDisplayList()
+                        request.done(null)
+                    }
+                    continue
+                }
+                if (!closed && current?.first === request) {
+                    val timeout = Runnable {
+                        if (current?.first === request) finish(request, reader, null)
+                    }
+                    overdue = timeout
+                    driver.postDelayed(timeout, overdueMs)
+                }
+            }
+        } finally {
+            draining = false
+        }
+    }
+
+    private fun take(request: Request<C, P>, reader: R) {
+        if (current?.first !== request) return
+        val picture = driver.acquirePicture(reader)
+        if (current?.first !== request) {
+            if (picture != null) driver.releasePicture(picture)
+            return
+        }
+        finish(request, reader, picture)
+    }
+
+    private fun finish(request: Request<C, P>, reader: R, picture: P?) {
+        cancelOverdue()
+        current = null
+        driver.detachSurface()
+        driver.clearListener(reader)
+        // Only close reader on failure/timeout; on success, picture owns reader.
+        if (picture == null) driver.closeReader(reader)
+        if (closed) {
+            if (picture != null) driver.releasePicture(picture)
+            request.done(null)
+            return
+        }
+        request.done(picture)
+        if (!closed && current == null) next()
+    }
+
+    private fun cancelOverdue() {
+        val pending = overdue ?: return
+        overdue = null
+        driver.cancelPosted(pending)
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        cancelOverdue()
+        val active = current
+        val pending = queue.toList()
+        current = null
+        queue.clear()
+        driver.detachSurface()
+        active?.second?.let { reader ->
+            driver.clearListener(reader)
+            driver.closeReader(reader)
+        }
+        driver.destroy()
+        active?.first?.done?.invoke(null)
+        pending.forEach { it.done(null) }
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.Q)
+private class AndroidGpuPictureDriver : GpuPictureDriver<RecordingCanvas, ImageReader, GpuPicture> {
+    private val root = RenderNode("gpu picture")
+    private val renderer = HardwareRenderer().apply {
+        isOpaque = false
+        setContentRoot(root)
+    }
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun openReader(width: Int, height: Int): ImageReader? = runCatching {
+        ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 1, PictureUsage.toLong())
+    }.getOrNull()
+
+    override fun setListener(reader: ImageReader, onAvailable: () -> Unit) {
+        reader.setOnImageAvailableListener({ onAvailable() }, main)
+    }
+
+    override fun clearListener(reader: ImageReader) {
+        reader.setOnImageAvailableListener(null, null)
+    }
+
+    override fun closeReader(reader: ImageReader) {
+        reader.close()
+    }
+
+    override fun record(width: Int, height: Int, block: (RecordingCanvas) -> Unit) {
+        root.setPosition(0, 0, width, height)
+        val canvas = root.beginRecording(width, height)
+        try {
+            block(canvas)
+        } finally {
+            root.endRecording()
+        }
+    }
+
+    override fun draw(reader: ImageReader): Boolean {
+        val result = runCatching {
+            renderer.setSurface(reader.surface)
+            renderer.createRenderRequest().setVsyncTime(System.nanoTime()).setWaitForPresent(false).syncAndDraw()
+        }.getOrElse { -1 }
+        return result == HardwareRenderer.SYNC_OK
+    }
+
+    override fun detachSurface() {
+        runCatching { renderer.setSurface(null) }
+    }
+
+    override fun discardDisplayList() {
+        root.discardDisplayList()
+    }
+
+    override fun acquirePicture(reader: ImageReader): GpuPicture? {
+        val image = runCatching { reader.acquireNextImage() }.getOrNull() ?: return null
+        val bitmap = image.hardwareBuffer?.use { buffer ->
+            runCatching { Bitmap.wrapHardwareBuffer(buffer, Srgb) }.getOrNull()
+        }
+        if (bitmap == null) {
+            image.close()
+            return null
+        }
+        return GpuPicture(bitmap, image, reader)
+    }
+
+    override fun releasePicture(picture: GpuPicture) {
+        picture.release()
+    }
+
+    override fun postDelayed(action: Runnable, delayMs: Long) {
+        main.postDelayed(action, delayMs)
+    }
+
+    override fun cancelPosted(action: Runnable) {
+        main.removeCallbacks(action)
+    }
+
+    override fun destroy() {
+        renderer.destroy()
+        root.discardDisplayList()
+    }
+}
+
 // Pictures made one at a time, each its own size, for things drawn once and
 // then shown for a while (a blurred line of lyrics). Each request is drawn
 // in turn; its picture comes back on the main thread through `done`, or
 // null when it could not be made or the maker was closed first.
 @RequiresApi(Build.VERSION_CODES.Q)
 class GpuPictureMaker : AutoCloseable {
-    private class Request(val width: Int, val height: Int, val record: (RecordingCanvas) -> Unit, val done: (GpuPicture?) -> Unit)
-
-    private val root = RenderNode("gpu picture")
-    private val renderer = HardwareRenderer().apply {
-        isOpaque = false
-        setContentRoot(root)
-    }
-    private val queue = ArrayDeque<Request>()
-    private val main = Handler(Looper.getMainLooper())
-    private var current: Pair<Request, ImageReader>? = null
-    private var closed = false
+    private val queue = GpuPictureQueue(AndroidGpuPictureDriver())
 
     // Asks for a picture `width` by `height`, drawn by `record`.
     fun make(width: Int, height: Int, record: (RecordingCanvas) -> Unit, done: (GpuPicture?) -> Unit) {
-        if (closed || width <= 0 || height <= 0) {
-            done(null)
-            return
-        }
-        queue.addLast(Request(width, height, record, done))
-        if (current == null) next()
-    }
-
-    private fun next() {
-        val request = queue.removeFirstOrNull() ?: return
-        val reader = runCatching {
-            ImageReader.newInstance(request.width, request.height, PixelFormat.RGBA_8888, 1, PictureUsage.toLong())
-        }.getOrNull()
-        if (reader == null) {
-            request.done(null)
-            next()
-            return
-        }
-        current = request to reader
-        reader.setOnImageAvailableListener({ take(request, it) }, main)
-        root.setPosition(0, 0, request.width, request.height)
-        val canvas = root.beginRecording(request.width, request.height)
-        try {
-            request.record(canvas)
-        } finally {
-            root.endRecording()
-        }
-        renderer.setSurface(reader.surface)
-        val result = renderer.createRenderRequest().setVsyncTime(System.nanoTime()).setWaitForPresent(false).syncAndDraw()
-        if (result != HardwareRenderer.SYNC_OK) finish(request, reader, null)
-    }
-
-    private fun take(request: Request, reader: ImageReader) {
-        if (current?.first !== request) return
-        val image = runCatching { reader.acquireNextImage() }.getOrNull()
-        val bitmap = image?.hardwareBuffer?.use { Bitmap.wrapHardwareBuffer(it, Srgb) }
-        val picture = if (image != null && bitmap != null) GpuPicture(bitmap, image, reader) else null
-        if (picture == null) image?.close()
-        finish(request, reader, picture)
-    }
-
-    private fun finish(request: Request, reader: ImageReader, picture: GpuPicture?) {
-        current = null
-        renderer.setSurface(null)
-        reader.setOnImageAvailableListener(null, null)
-        if (picture == null) reader.close()
-        if (closed) {
-            picture?.release()
-            request.done(null)
-            return
-        }
-        request.done(picture)
-        next()
+        queue.make(width, height, record, done)
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
-        current?.let { (request, reader) ->
-            current = null
-            reader.close()
-            request.done(null)
-        }
-        while (queue.isNotEmpty()) queue.removeFirst().done(null)
-        renderer.destroy()
-        root.discardDisplayList()
+        queue.close()
     }
 }

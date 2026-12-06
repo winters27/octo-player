@@ -16,33 +16,57 @@ import java.io.IOException
 // moving on to the next song.
 class StreamEnded : IOException("The station's stream ended")
 
+internal const val MAX_RADIO_STREAMS = 128
+
 // When each station's stream last ended on its own, shared by a deck's
 // radio loads. A stream that keeps ending is let end after RADIO_RETRIES
 // times in `windowMs`, and the queue moves on.
 internal class RadioEnds(private val windowMs: Long = 2 * 60 * 1000L, private val now: () -> Long = SystemClock::elapsedRealtime) {
-    private val ends = HashMap<String, ArrayDeque<Long>>()
+    private val ends = LinkedHashMap<String, ArrayDeque<Long>>()
+
+    internal val trackedStreams: Int
+        @Synchronized get() = ends.size
 
     // How many times this stream ended lately.
     @Synchronized
-    fun recent(stream: String): Int = prune(stream).size
+    fun recent(stream: String): Int {
+        val times = ends[stream] ?: return 0
+        prune(times, now())
+        if (times.isEmpty()) {
+            ends.remove(stream)
+            return 0
+        }
+        return times.size
+    }
 
     // The stream ended: true to open it again, false to let it end.
     @Synchronized
     fun ended(stream: String): Boolean {
-        val times = prune(stream)
-        if (times.size >= RADIO_RETRIES) {
-            ends.remove(stream)
-            return false
+        val at = now()
+        sweepExpired(at)
+        val times = ends.remove(stream) ?: ArrayDeque()
+        if (times.size >= RADIO_RETRIES) return false
+        times.addLast(at)
+        ends[stream] = times
+        while (ends.size > MAX_RADIO_STREAMS) {
+            val eldest = ends.entries.iterator()
+            eldest.next()
+            eldest.remove()
         }
-        times.addLast(now())
         return true
     }
 
-    private fun prune(stream: String): ArrayDeque<Long> {
-        val times = ends.getOrPut(stream) { ArrayDeque() }
-        val at = now()
+    private fun sweepExpired(at: Long) {
+        val it = ends.entries.iterator()
+        while (it.hasNext()) {
+            val times = it.next().value
+            prune(times, at)
+            if (times.isEmpty()) it.remove()
+        }
+    }
+
+    private fun prune(times: ArrayDeque<Long>, at: Long) {
         while (times.isNotEmpty() && at - times.first() > windowMs) times.removeFirst()
-        return times
     }
 }
 

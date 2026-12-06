@@ -3,6 +3,7 @@ package app.winters.octo.player.immersive
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RenderEffect
@@ -31,7 +32,7 @@ import kotlin.random.Random
 // of the window's frames. The wash is so blurred that a quarter size
 // loses nothing: its finest detail spans dozens of screen pixels.
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-class WashRenderer {
+class WashRenderer : WashBackdrop {
     private val composite = RuntimeShader(CompositeShader)
     private val final = RuntimeShader(FinalShader)
     private val paint = Paint().apply { shader = composite }
@@ -152,7 +153,7 @@ class WashRenderer {
     // Draws the last picture stretched over a width x height screen through
     // the final shader, scaled about the centre from the zoom it was made at
     // to `zoom`. False before the first picture.
-    fun drawPicture(canvas: Canvas, width: Int, height: Int, zoom: Float, alpha: Float): Boolean {
+    override fun drawPicture(canvas: Canvas, width: Int, height: Int, zoom: Float, alpha: Float): Boolean {
         val bitmap = shownPicture ?: return false
         val shader = pictureShader ?: return false
         if (width <= 0 || height <= 0) return false
@@ -185,19 +186,34 @@ class WashRenderer {
         square.endRecording()
     }
 
-    // Lets go of the drawings' memory once the background is gone.
-    fun release() {
-        square.discardDisplayList()
-        screen.discardDisplayList()
+    // Clears cached picture shaders and rebinds the final shader's wash input
+    // to a bitmap-free shader so Skia releases the closed BitmapShader at once.
+    fun clearPictures() {
         shownPicture = null
         pictureShader = null
         pictureShaders.clear()
+        final.setInputShader("wash", ClearShader)
+    }
+
+    // Lets go of the drawings' memory once the background is gone.
+    fun release() {
+        clearPictures()
+        composite.setInputShader("oldCover", ClearShader)
+        composite.setInputShader("newCover", ClearShader)
+        square.discardDisplayList()
+        screen.setRenderEffect(null)
+        screen.discardDisplayList()
+        oldCover = null
+        newCover = null
     }
 
     private fun coverShader(bitmap: Bitmap) = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
         filterMode = BitmapShader.FILTER_MODE_LINEAR
     }
 }
+
+// Bitmap-free shader used to unbind BitmapShader inputs from native RuntimeShaders.
+private val ClearShader by lazy { LinearGradient(0f, 0f, 1f, 1f, 0, 0, Shader.TileMode.CLAMP) }
 
 // How far past the screen's edges the wash's picture reaches, as a share of
 // the screen, and how many times smaller than the screen it is made.

@@ -72,7 +72,12 @@ private class PictureHandoff {
 @Composable
 private fun WashCanvas(cover: WashCover?, bpm: Float, speed: Float, moving: Boolean, dolly: () -> Float, glass: WashGlass?) {
     val renderer = remember { WashRenderer() }
-    DisposableEffect(renderer) { onDispose { renderer.release() } }
+    DisposableEffect(renderer) {
+        onDispose {
+            glass?.detach(renderer)
+            renderer.release()
+        }
+    }
     val covers = remember { CoverSwap<Bitmap>() }
     val first = remember { FirstFrame() }
     // One more for every frame the clock steps, and for every picture that
@@ -91,7 +96,7 @@ private fun WashCanvas(cover: WashCover?, bpm: Float, speed: Float, moving: Bool
     // While the clock runs, a picture that arrives waits for the clock's
     // next frame, which shows it and asks for the next one, so each step
     // of the wash costs the window one frame, not two.
-    val handoff = remember { PictureHandoff() }
+    val handoff = remember(pictures) { PictureHandoff() }
     DisposableEffect(pictures) {
         pictures?.onPicture = {
             if (handoff.ticking) {
@@ -101,9 +106,14 @@ private fun WashCanvas(cover: WashCover?, bpm: Float, speed: Float, moving: Bool
                 landed.intValue++
             }
         }
-        glass?.follow(if (pictures != null) renderer else null, landed, { dollyScale(dolly()) }, { shown.value })
+        if (pictures != null) {
+            glass?.follow(renderer, landed, { dollyScale(dolly()) }, { shown.value })
+        } else {
+            glass?.detach(renderer)
+        }
         onDispose {
-            glass?.pictureShown(false)
+            glass?.pictureShown(renderer, false)
+            renderer.clearPictures()
             pictures?.close()
         }
     }
@@ -216,7 +226,7 @@ private fun WashCanvas(cover: WashCover?, bpm: Float, speed: Float, moving: Bool
                         )
                     }
                     if (drew) first.drawn = true
-                    if (pictures != null) glass?.pictureShown(drew)
+                    if (pictures != null) glass?.pictureShown(renderer, drew)
                 }
             },
     )

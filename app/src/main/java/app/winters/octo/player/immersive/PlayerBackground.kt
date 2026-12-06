@@ -210,27 +210,74 @@ fun StillArtwork(cover: WashCover?, dolly: () -> Float) {
     }
 }
 
+// Pure Kotlin book-keeping for still pictures: tracks requested keys,
+// prevents duplicate in-flight renders across rapid ask/forget/ask cycles,
+// releases displaced or late pictures, and handles close cleanly.
+internal class StillPictureBook<K, P>(private val release: (P) -> Unit) {
+    private val asked = HashSet<K>()
+    private val inFlight = HashSet<K>()
+    private val made = mutableStateMapOf<K, P>()
+    private var closed = false
+
+    operator fun get(key: K): P? = made[key]
+
+    // Marks `key` as wanted and returns true only when a new render should
+    // start (inserting into `inFlight` before the caller starts rendering so
+    // a synchronous failure callback never leaves `key` stuck).
+    fun ask(key: K): Boolean {
+        asked.add(key)
+        if (closed || key in made) return false
+        return inFlight.add(key)
+    }
+
+    // Completes an in-flight render for `key`. Displaced, unwanted, or
+    // post-close pictures are released immediately.
+    fun finish(key: K, picture: P?) {
+        inFlight.remove(key)
+        if (picture == null) return
+        if (!closed && key in asked) {
+            made.put(key, picture)?.let(release)
+        } else {
+            release(picture)
+        }
+    }
+
+    fun forget(key: K) {
+        asked.remove(key)
+        made.remove(key)?.let(release)
+    }
+
+    fun markClosed() {
+        closed = true
+    }
+
+    fun clear() {
+        closed = true
+        val kept = made.values.toList()
+        made.clear()
+        asked.clear()
+        inFlight.clear()
+        kept.forEach(release)
+    }
+}
+
 // The still covers' blurred pictures: each cover, cropped to the screen's
 // shape as the screen crops it, drawn through the same blur at a quarter of
 // the screen's size (the blur scaled down with it), once.
 @RequiresApi(Build.VERSION_CODES.S)
 private class StillPictures : AutoCloseable {
     private val maker = GpuPictureMaker()
-    private val made = mutableStateMapOf<Pair<Bitmap, IntSize>, GpuPicture>()
-    private val asked = HashSet<Pair<Bitmap, IntSize>>()
+    private val book = StillPictureBook<Pair<Bitmap, IntSize>, GpuPicture> { it.release() }
 
     @Composable
     fun rememberPicture(cover: Bitmap, area: IntSize, blurPx: Float): Bitmap? {
         if (area.width <= 0 || area.height <= 0) return null
         val key = cover to area
         DisposableEffect(key) {
-            if (asked.add(key)) make(cover, area, blurPx, key)
-            onDispose {
-                asked.remove(key)
-                made.remove(key)?.release()
-            }
+            if (book.ask(key)) make(cover, area, blurPx, key)
+            onDispose { book.forget(key) }
         }
-        return made[key]?.bitmap
+        return book[key]?.bitmap
     }
 
     private fun make(cover: Bitmap, area: IntSize, blurPx: Float, key: Pair<Bitmap, IntSize>) {
@@ -258,16 +305,14 @@ private class StillPictures : AutoCloseable {
         }
         maker.make(width, height, record = { it.drawRenderNode(node) }) { picture ->
             node.discardDisplayList()
-            if (picture == null) return@make
-            if (key in asked) made[key] = picture else picture.release()
+            book.finish(key, picture)
         }
     }
 
     override fun close() {
+        book.markClosed()
         maker.close()
-        made.values.forEach { it.release() }
-        made.clear()
-        asked.clear()
+        book.clear()
     }
 }
 

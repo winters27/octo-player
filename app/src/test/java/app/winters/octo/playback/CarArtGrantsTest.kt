@@ -87,4 +87,113 @@ class CarArtGrantsTest {
         closing.join(5_000)
         assertEquals(listOf("grant car ${cover("a")}", "revoke $root"), calls)
     }
+
+    @Test
+    fun oversizedBatchGrantsFirstCapAndKeepsFirstUriMostRecent() {
+        val grants = CarArtGrants(
+            grantOne = { p, u -> calls += "grant $p $u" },
+            revokeEvery = { calls += "revokeAll $it" },
+            root = root,
+            revokeOne = { p, u -> calls += "revokeOne $p $u" },
+            maxPerPackage = 3,
+            maxPackages = 4,
+        )
+        // Duplicates are removed before capping; only first 3 distinct URIs are granted in order.
+        grants.grant("car.one", listOf(cover("a"), cover("b"), cover("a"), cover("c"), cover("d"), cover("e")))
+        assertEquals(
+            listOf(
+                "grant car.one ${cover("a")}",
+                "grant car.one ${cover("b")}",
+                "grant car.one ${cover("c")}",
+            ),
+            calls,
+        )
+        // Adding one more cover evicts the lowest-priority URI ("c"), never "a".
+        calls.clear()
+        grants.grant("car.one", listOf(cover("x")))
+        assertEquals(
+            listOf(
+                "grant car.one ${cover("x")}",
+                "revokeOne car.one ${cover("c")}",
+            ),
+            calls,
+        )
+        // Adding two more evicts "b", then "a" only after "b" (and "x" was newer than "c"/"b").
+        calls.clear()
+        grants.grant("car.one", listOf(cover("y")))
+        assertEquals(
+            listOf(
+                "grant car.one ${cover("y")}",
+                "revokeOne car.one ${cover("b")}",
+            ),
+            calls,
+        )
+    }
+
+    @Test
+    fun perPackageCapEvictsOldestWhileTouchedUrisStay() {
+        val grants = CarArtGrants(
+            grantOne = { p, u -> calls += "grant $p $u" },
+            revokeEvery = { calls += "revokeAll $it" },
+            root = root,
+            revokeOne = { p, u -> calls += "revokeOne $p $u" },
+            maxPerPackage = 3,
+            maxPackages = 4,
+        )
+        grants.grant("car.one", listOf(cover("a")))
+        grants.grant("car.one", listOf(cover("b")))
+        grants.grant("car.one", listOf(cover("c")))
+        // Touch "a" so "b" becomes the oldest.
+        calls.clear()
+        grants.grant("car.one", listOf(cover("a")))
+        assertTrue("re-granting an active cover should not re-issue IPC", calls.isEmpty())
+
+        grants.grant("car.one", listOf(cover("d")))
+        assertEquals(
+            listOf(
+                "grant car.one ${cover("d")}",
+                "revokeOne car.one ${cover("b")}",
+            ),
+            calls,
+        )
+        // "a" is still held, so requesting it again issues no grant IPC; "b" was evicted so it grants again.
+        calls.clear()
+        grants.grant("car.one", listOf(cover("a")))
+        assertTrue(calls.isEmpty())
+        grants.grant("car.one", listOf(cover("b")))
+        assertEquals(
+            listOf(
+                "grant car.one ${cover("b")}",
+                "revokeOne car.one ${cover("c")}",
+            ),
+            calls,
+        )
+    }
+
+    @Test
+    fun packageCapEvictsOldestPackageAndUpdatesPackagesHeld() {
+        val grants = CarArtGrants(
+            grantOne = { p, u -> calls += "grant $p $u" },
+            revokeEvery = { calls += "revokeAll $it" },
+            root = root,
+            revokeOne = { p, u -> calls += "revokeOne $p $u" },
+            maxPerPackage = 4,
+            maxPackages = 2,
+        )
+        grants.grant("car.one", listOf(cover("a"), cover("b")))
+        grants.grant("car.two", listOf(cover("c")))
+        assertEquals(2, CarArtGrants.packagesHeld.get())
+        // Refresh car.one so car.two becomes the oldest package.
+        grants.grant("car.one", listOf(cover("a")))
+        calls.clear()
+        grants.grant("car.three", listOf(cover("d")))
+        assertEquals(2, CarArtGrants.packagesHeld.get())
+        assertEquals(
+            listOf(
+                "grant car.three ${cover("d")}",
+                "revokeOne car.two ${cover("c")}",
+            ),
+            calls,
+        )
+    }
 }

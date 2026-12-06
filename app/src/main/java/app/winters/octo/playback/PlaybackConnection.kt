@@ -172,16 +172,26 @@ open class PlaybackConnection @Inject constructor(
         }
     }
 
-    // The service went away: a play still starting says it could not. A
-    // controller this class let go of itself is not the service going away,
+    // The service went away: a play still starting says it could not, and a
+    // dead controller is detached and cleared so the next connect opens fresh.
+    // A controller this class let go of itself is not the service going away,
     // so its play stays starting until the player holds it.
     private val controllerListener = object : MediaController.Listener {
-        override fun onDisconnected(controller: MediaController) {
-            if (controller === letGoOf) {
+        override fun onDisconnected(disconnected: MediaController) {
+            if (disconnected === letGoOf) {
                 letGoOf = null
                 return
             }
             startingPlays.starting.value?.let { failed(it.token, START_FAILED_WORDS, false) }
+            if (this@PlaybackConnection.controller === disconnected) {
+                val staleFuture = future
+                this@PlaybackConnection.controller = null
+                future = null
+                releaseJob?.cancel()
+                releaseJob = null
+                disconnected.removeListener(listener)
+                staleFuture?.let(MediaController::releaseFuture)
+            }
         }
     }
 
@@ -211,10 +221,15 @@ open class PlaybackConnection @Inject constructor(
         future = pending
         pending.addListener(
             {
+                if (future !== pending) {
+                    if (!pending.isCancelled) MediaController.releaseFuture(pending)
+                    return@addListener
+                }
                 val ready = runCatching { pending.get() }.getOrNull()
-                if (ready == null) {
+                if (ready == null || !ready.isConnected) {
                     // A play that was starting cannot reach the service.
                     future = null
+                    if (ready != null) MediaController.releaseFuture(pending)
                     waiting.clear()
                     startingPlays.starting.value?.let { failed(it.token, START_FAILED_WORDS, false) }
                     return@addListener
@@ -226,8 +241,9 @@ open class PlaybackConnection @Inject constructor(
                 // A play that started while the app was away ends here if its
                 // first song is already the player's.
                 startingPlays.playing(ready.currentMediaItem?.entryId)
-                waiting.forEach { it(ready) }
+                val queued = waiting.toList()
                 waiting.clear()
+                queued.forEach { it(ready) }
             },
             ContextCompat.getMainExecutor(context),
         )

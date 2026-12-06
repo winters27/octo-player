@@ -2,6 +2,7 @@ package app.winters.octo.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
@@ -208,6 +209,8 @@ class OctoPlaybackService : MediaLibraryService() {
     // The read grants on covers given to apps that browse, all taken back
     // as the service ends.
     private val grants = CarArtGrants.of(this)
+    // Serialized off-main worker for queue artwork URI grant binder IPC.
+    private val grantDispatcher = Dispatchers.IO.limitedParallelism(1)
     // What each car said it can show as tabs, kept from its root call.
     private val rootLimits = ConcurrentHashMap<MediaSession.ControllerInfo, Int>()
 
@@ -586,22 +589,53 @@ class OctoPlaybackService : MediaLibraryService() {
         session?.setMediaButtonPreferences(buttons)
     }
 
-    // Grants car apps read access to the playing queue's ArtworkProvider URIs so
-    // Android Auto's split view, dock and queue rows can load covers even when
-    // playback started on the phone before Android Auto browsed.
-    private fun grantPlayingArt(extraPackage: String? = null) {
-        if (!::player.isInitialized) return
-        val uris = buildList {
-            for (i in 0 until player.mediaItemCount) {
-                val uri = player.getMediaItemAt(i).mediaMetadata.artworkUri
-                if (uri != null && uri.scheme == "content" && uri.authority == ArtworkProvider.AUTHORITY) {
-                    add(uri)
-                }
+    // Snapshots the playing queue's ArtworkProvider URIs on the main thread,
+    // prioritized around the current item (current, upcoming, then preceding),
+    // deduplicated and capped to CarArtGrants.MAX_PER_PACKAGE.
+    private fun playingArtUris(): List<Uri> {
+        if (!::player.isInitialized) return emptyList()
+        val count = player.mediaItemCount
+        if (count == 0) return emptyList()
+        val cur = player.currentMediaItemIndex.coerceIn(0, count - 1)
+        val seen = LinkedHashSet<Uri>()
+        fun addAt(index: Int) {
+            if (seen.size >= CarArtGrants.MAX_PER_PACKAGE) return
+            val uri = player.getMediaItemAt(index).mediaMetadata.artworkUri
+            if (uri != null && uri.scheme == "content" && uri.authority == ArtworkProvider.AUTHORITY) {
+                seen.add(uri)
             }
         }
+        addAt(cur)
+        for (i in cur + 1 until count) {
+            if (seen.size >= CarArtGrants.MAX_PER_PACKAGE) break
+            addAt(i)
+        }
+        for (i in cur - 1 downTo 0) {
+            if (seen.size >= CarArtGrants.MAX_PER_PACKAGE) break
+            addAt(i)
+        }
+        return seen.toList()
+    }
+
+    private fun grantArtNow(uris: List<Uri>, extraPackage: String?) {
         if (uris.isEmpty()) return
         for (pkg in carApps) grants.grant(pkg, uris)
         if (extraPackage != null && extraPackage !in carApps) grants.grant(extraPackage, uris)
+    }
+
+    // Grants car apps read access to the playing queue's ArtworkProvider URIs
+    // off the main thread so Android Auto's split view, dock and queue rows
+    // can load covers even when playback started on the phone first.
+    private fun grantPlayingArt(extraPackage: String? = null) {
+        val uris = playingArtUris()
+        if (uris.isEmpty()) return
+        scope.launch(grantDispatcher) { grantArtNow(uris, extraPackage) }
+    }
+
+    private suspend fun grantPlayingArtAndAwait(extraPackage: String? = null) {
+        val uris = playingArtUris()
+        if (uris.isEmpty()) return
+        withContext(grantDispatcher) { grantArtNow(uris, extraPackage) }
     }
 
     // The phone's media controls (the notification, the lock screen, a car
@@ -757,7 +791,7 @@ class OctoPlaybackService : MediaLibraryService() {
         if (!window.restore(saved, name)) return
         shuffleOn.value = player.shuffleModeEnabled
         repeatMode.value = player.repeatMode
-        grantPlayingArt()
+        grantPlayingArtAndAwait()
         // A station waits unopened: Play joins it live.
         if (player.currentMediaItem?.mediaId?.let(::isRadio) != true) player.prepare()
         serverQueue.restored(window.serverView())
@@ -1048,18 +1082,19 @@ class OctoPlaybackService : MediaLibraryService() {
             // Controllers on the old interfaces are accepted at once: a car or
             // assistant on the old browser waits for this answer on the main thread.
             if (controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION) {
+                if (controller.packageName in carPackages) grantPlayingArt(controller.packageName)
                 return Futures.immediateFuture(accepted(session, controller))
             }
             // The app connects only once the saved queue is back, so it never
             // mistakes a player still restoring for an empty one.
             return scope.future {
                 restored.await()
+                if (controller.packageName in carPackages) grantPlayingArtAndAwait(controller.packageName)
                 accepted(session, controller)
             }
         }
 
         private fun accepted(session: MediaSession, controller: MediaSession.ControllerInfo): ConnectionResult {
-            if (controller.packageName in carPackages) grantPlayingArt(controller.packageName)
             return ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(sessionCommands())
                 .apply {

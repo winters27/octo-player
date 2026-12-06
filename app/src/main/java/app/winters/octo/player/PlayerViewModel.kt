@@ -36,7 +36,9 @@ import app.winters.octo.player.immersive.washSource
 import app.winters.octo.subsonic.AnimatedArt
 import app.winters.octo.ui.common.Feedback
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,64 +98,39 @@ class PlayerViewModel @Inject constructor(
     // at a time as the list reaches them: the songs after its last one (the
     // tail, with how many there are and how long they play) and before its
     // first (the head). Read again whenever the player's window moves.
-    private val _tail = MutableStateFlow<List<QueueEntry>>(emptyList())
-    val tail: StateFlow<List<QueueEntry>> = _tail
-    private val _head = MutableStateFlow<List<QueueEntry>>(emptyList())
-    val head: StateFlow<List<QueueEntry>> = _head
     private val _tailCount = MutableStateFlow(0 to 0L)
     val tailCount: StateFlow<Pair<Int, Long>> = _tailCount
-    private var tailDone = false
-    private var headDone = false
-    private var reading = false
+    private val pager = QueuePastPager(
+        scope = viewModelScope,
+        upNext = { upNext.value },
+        played = { played.value },
+        tailCount = { _tailCount.value.first },
+        queueRows = playback::queueRows,
+    )
+    val tail: StateFlow<List<QueueEntry>> = pager.tail
+    val head: StateFlow<List<QueueEntry>> = pager.head
 
     init {
         viewModelScope.launch {
             combine(upNext, played) { u, p -> u.lastOrNull()?.key to (p.firstOrNull() ?: u.firstOrNull())?.key }
                 .distinctUntilChanged()
                 .collectLatest { (last, first) ->
-                    _tail.value = emptyList()
-                    _head.value = emptyList()
-                    tailDone = last == null
-                    headDone = first == null
-                    _tailCount.value = last?.let { playback.queueTail(it) } ?: (0 to 0L)
-                    if (_tailCount.value.first == 0) tailDone = true
+                    pager.resetWindow(last, first)
+                    val count = last?.let { playback.queueTail(it) } ?: (0 to 0L)
+                    _tailCount.value = count
+                    pager.onTailCount(last, count.first)
                 }
         }
     }
 
     // The next page of the tail, once the list shows its end.
-    fun moreTail() {
-        if (tailDone || reading) return
-        val from = (_tail.value.lastOrNull() ?: upNext.value.lastOrNull())?.key ?: return
-        reading = true
-        viewModelScope.launch {
-            try {
-                val page = playback.queueRows(from, forward = true, limit = QUEUE_SHEET_PAGE)
-                val shown = upNext.value.mapTo(HashSet()) { it.key } + _tail.value.map { it.key }
-                _tail.value = _tail.value + page.filterNot { it.key in shown }
-                if (page.size < QUEUE_SHEET_PAGE) tailDone = true
-            } finally {
-                reading = false
-            }
-        }
-    }
+    fun moreTail() = pager.moreTail()
 
     // The page of the head before what the list shows, once it shows its top.
-    fun moreHead() {
-        if (headDone || reading) return
-        val from = (_head.value.firstOrNull() ?: played.value.firstOrNull() ?: upNext.value.firstOrNull())?.key ?: return
-        reading = true
-        viewModelScope.launch {
-            try {
-                val page = playback.queueRows(from, forward = false, limit = QUEUE_SHEET_PAGE)
-                val shown = played.value.mapTo(HashSet()) { it.key } + _head.value.map { it.key }
-                _head.value = page.filterNot { it.key in shown }.reversed() + _head.value
-                if (page.size < QUEUE_SHEET_PAGE) headDone = true
-            } finally {
-                reading = false
-            }
-        }
-    }
+    fun moreHead() = pager.moreHead()
+
+    // Clears paginated rows past the player's window when the queue sheet closes.
+    fun clearQueuePast() = pager.clear()
 
     // A song past the window plays: the queue's window moves to it.
     fun playEntry(entry: QueueEntry) = playback.playEntry(entry.key)
@@ -265,8 +242,7 @@ class PlayerViewModel @Inject constructor(
     // takes out the wrong song. Those that take songs out can be undone.
     fun removeFromQueue(entry: QueueEntry) {
         // A song past the window leaves the rows read so far at once.
-        if (_tail.value.any { it.key == entry.key }) {
-            _tail.value = _tail.value.filterNot { it.key == entry.key }
+        if (pager.removeTail(entry.key)) {
             _tailCount.value = (_tailCount.value.first - 1).coerceAtLeast(0) to (_tailCount.value.second - entry.durationMs).coerceAtLeast(0)
         }
         editor.remove(entry.key) { undo -> feedback.undoable("Removed from the queue") { editor.undo(undo) } }
@@ -403,10 +379,133 @@ class PlayerViewModel @Inject constructor(
     }
 }
 
-// How long the lyrics view may be gone before it counts as off screen.
-// How many of the queue's songs past the player's window Up next reads at a time.
-private const val QUEUE_SHEET_PAGE = 50
+// Bounded pagination state for queue rows past the player's active window
+// (both tail and head), with independent in-flight jobs and generation guards.
+internal class QueuePastPager(
+    private val scope: CoroutineScope,
+    private val upNext: () -> List<QueueEntry>,
+    private val played: () -> List<QueueEntry>,
+    private val tailCount: () -> Int,
+    private val queueRows: suspend (fromKey: String, forward: Boolean, limit: Int) -> List<QueueEntry>,
+    private val pageSize: Int = QUEUE_SHEET_PAGE,
+    private val maxPast: Int = QUEUE_SHEET_MAX_PAST,
+) {
+    private val _tail = MutableStateFlow<List<QueueEntry>>(emptyList())
+    val tail: StateFlow<List<QueueEntry>> = _tail
+    private val _head = MutableStateFlow<List<QueueEntry>>(emptyList())
+    val head: StateFlow<List<QueueEntry>> = _head
 
+    private var tailDone = false
+    private var headDone = false
+    private var tailJob: Job? = null
+    private var headJob: Job? = null
+    private var pastGen = 0L
+
+    fun moreTail() {
+        if (tailDone || tailJob?.isActive == true) return
+        val current = _tail.value
+        val remaining = maxPast - current.size
+        if (remaining <= 0) {
+            tailDone = true
+            return
+        }
+        val from = (current.lastOrNull() ?: upNext().lastOrNull())?.key ?: return
+        val limit = minOf(pageSize, remaining)
+        val gen = pastGen
+        tailJob = scope.launch {
+            try {
+                val page = queueRows(from, true, limit)
+                if (gen != pastGen) return@launch
+                val existing = _tail.value
+                val shown = upNext().mapTo(HashSet()) { it.key }
+                existing.mapTo(shown) { it.key }
+                val added = page.filterNot { it.key in shown }
+                val space = (maxPast - existing.size).coerceAtLeast(0)
+                val kept = if (added.size > space) added.take(space) else added
+                val updated = existing + kept
+                _tail.value = updated
+                if (added.isEmpty() || page.size < limit || updated.size >= maxPast) tailDone = true
+            } finally {
+                if (gen == pastGen) tailJob = null
+            }
+        }
+    }
+
+    fun moreHead() {
+        if (headDone || headJob?.isActive == true) return
+        val current = _head.value
+        val remaining = maxPast - current.size
+        if (remaining <= 0) {
+            headDone = true
+            return
+        }
+        val from = (current.firstOrNull() ?: played().firstOrNull() ?: upNext().firstOrNull())?.key ?: return
+        val limit = minOf(pageSize, remaining)
+        val gen = pastGen
+        headJob = scope.launch {
+            try {
+                val page = queueRows(from, false, limit)
+                if (gen != pastGen) return@launch
+                val existing = _head.value
+                val shown = played().mapTo(HashSet()) { it.key }
+                existing.mapTo(shown) { it.key }
+                val added = page.filterNot { it.key in shown }
+                val space = (maxPast - existing.size).coerceAtLeast(0)
+                val kept = if (added.size > space) added.take(space) else added
+                val updated = kept.reversed() + existing
+                _head.value = updated
+                if (added.isEmpty() || page.size < limit || updated.size >= maxPast) headDone = true
+            } finally {
+                if (gen == pastGen) headJob = null
+            }
+        }
+    }
+
+    fun clear() {
+        pastGen++
+        tailJob?.cancel()
+        tailJob = null
+        headJob?.cancel()
+        headJob = null
+        _tail.value = emptyList()
+        _head.value = emptyList()
+        tailDone = upNext().lastOrNull() == null || tailCount() == 0
+        headDone = (played().firstOrNull() ?: upNext().firstOrNull()) == null
+    }
+
+    fun resetWindow(last: String?, first: String?) {
+        pastGen++
+        tailJob?.cancel()
+        tailJob = null
+        headJob?.cancel()
+        headJob = null
+        _tail.value = emptyList()
+        _head.value = emptyList()
+        tailDone = last == null
+        headDone = first == null
+    }
+
+    fun onTailCount(last: String?, count: Int) {
+        if (_tail.value.isEmpty()) {
+            tailDone = last == null || count == 0
+        }
+    }
+
+    fun removeTail(key: String): Boolean {
+        val current = _tail.value
+        if (current.none { it.key == key }) return false
+        _tail.value = current.filterNot { it.key == key }
+        return true
+    }
+}
+
+// How many of the queue's songs past the player's window Up next reads at a time.
+internal const val QUEUE_SHEET_PAGE = 50
+
+// Maximum paginated rows retained on each side (tail / head) while the queue sheet is open.
+internal const val QUEUE_SHEET_MAX_PAST = 200
+
+// How long the lyrics view may be gone before it counts as off screen.
 private const val LYRICS_LEAVE_AFTER_MS = 5_000L
 
 // How long a song must stay on before its neighbours' lyrics are looked up.
