@@ -264,6 +264,12 @@ jobs:
           umask 077
           printf '%s\n' "$NOTARY_KEY" > "$key"
           codesign --force --timestamp --keychain "$MAC_KEYCHAIN" --sign "Developer ID Application: $MAC_IDENTITY" "$dmg"
+          # Verify the packed app's signature before uploading to Apple so a
+          # broken seal fails in seconds instead of after a notary round-trip.
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount" -quiet
+          codesign --verify --deep --strict --verbose=2 "$mount/Octo.app"
+          codesign --display --verbose=2 "$mount/Octo.app" 2>&1 | grep -q 'flags=.*runtime' || { echo "::error::Octo.app is not signed with the hardened runtime."; exit 1; }
+          hdiutil detach "$mount" -quiet
           xcrun notarytool submit "$dmg" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
             --wait --timeout 1h --output-format json > "$RUNNER_TEMP/notary.json" || true
           cat "$RUNNER_TEMP/notary.json"
