@@ -60,6 +60,18 @@ data class PlayerState(
     // and Next step through. Its place (positionMs) is how long it has been
     // listened to since it started.
     val live: LiveNow? = null,
+    // True only once the audio engine has actually begun sounding the current
+    // entry (TrackStarted or audible Position while playing and not buffering).
+    val soundPlaying: Boolean = false,
+    // The server song id and octoPlay token opened for the current streamed
+    // entry, pinned at load so mid-play library landing never shifts them.
+    val playId: String? = null,
+    val playToken: String? = null,
+    // True once the engine reported QueueEnded, until a new load/resume/seek.
+    val queueEnded: Boolean = false,
+    // Final known position (ms) of the outgoing song right before a track change
+    // or QueueEnded, so playback reports never lose up to 10s of short songs.
+    val outgoingPositionMs: Long? = null,
 )
 
 // Why a song could not play: in plain words for the listener, the song if

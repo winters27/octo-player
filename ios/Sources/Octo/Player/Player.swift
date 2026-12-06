@@ -166,6 +166,19 @@ final class Player {
     @ObservationIgnored private var afterRestore: [@MainActor () -> Void] = []
     /// While the server in use changes, nothing is saved over the queue being handed over.
     @ObservationIgnored private var holding = false
+    /// Real playing-time reports (`octoPlaybackReport` v1), independent of "Report plays".
+    @ObservationIgnored private var playbackReports = PlaybackReports()
+    @ObservationIgnored private var activeReportClient: SubsonicClient?
+    @ObservationIgnored private var beatTask: Task<Void, Never>?
+    @ObservationIgnored private var lastReportPositionMs: Int64 = 0
+    @ObservationIgnored private lazy var playbackReportSender: PlaybackReportSender<SubsonicClient> = .forSubsonic(
+        nowMs: { Self.monotonicMs() },
+        onAnswer: { [weak self] report, listening in
+            Task { @MainActor [weak self] in
+                self?.handlePlaybackReportAnswer(report, listening: listening)
+            }
+        }
+    )
 
     init(session: Session, sound: SoundProcessor, data: DataServices? = nil) {
         self.session = session
@@ -430,6 +443,7 @@ final class Player {
 
     /// Nothing playing and nothing queued, as after signing out.
     func stop() {
+        stopPlaybackReports()
         tracker.flush()
         sleepTimer.cancel()
         engine.clear()
@@ -792,8 +806,12 @@ final class Player {
         engine.onStateChange = { [weak self] state in
             guard let self else { return }
             if state == .ready { self.failuresInARow = 0 }
+            if state == .ended { self.stopPlaybackReports() }
             self.publishState()
             self.autoplay?.check()
+        }
+        engine.onSeek = { [weak self] ms in
+            self?.reportPlaybackSeek(positionMs: Int64(max(0, ms)))
         }
         engine.onLengthFound = { [weak self] item, measured in
             guard let self else { return }
@@ -817,6 +835,7 @@ final class Player {
         publishQuality()
         sleepTimer.songChanged(reason)
         let item = engine.currentItem
+        reportPlaybackSongChanged(item, reason: reason)
         tracker.moved(item?.trackId, length: item.map { lengths.lengthMs($0.trackId, listedMs: $0.durationMs) } ?? 0)
         saveQueue()
         serverQueue.changed(queueSnapshot(), items: engine.queue.items)
@@ -840,6 +859,7 @@ final class Player {
         isPlaying = playing
         timeEvents += 1
         tracker.playingChanged(playing)
+        reportPlaybackIsPlayingChanged(playing)
         // Saved whenever the music stops being heard: a pause, the queue playing out, a stall.
         if !playing { saveQueue() }
         publishState()
@@ -1045,6 +1065,9 @@ final class Player {
 
     private func tick() {
         publishPosition()
+        if isPlaying && playbackReports.current != nil {
+            lastReportPositionMs = Int64(max(0, engine.positionMs))
+        }
         publishState()
         // The badge follows the deck: what opened once it opens, and the output's rate.
         publishQuality()
@@ -1081,6 +1104,7 @@ final class Player {
             lastPace = pace
             engine.pace = pace
             timeEvents += 1
+            reportPlaybackRateChanged(Double(pace.speed))
         }
         if prefs.skipSilence != lastSkipSilence {
             lastSkipSilence = prefs.skipSilence
@@ -1211,6 +1235,7 @@ extension Player: SwitchPlayer {
         let left = queueSnapshot()
         let leftItems = engine.queue.items
         leftQueue = left.trackIds.isEmpty ? nil : left
+        stopPlaybackReports()
         empty()
         if !left.trackIds.isEmpty { await serverQueue.leaving(left, items: leftItems) }
         return wasPlaying
@@ -1218,6 +1243,7 @@ extension Player: SwitchPlayer {
 
     /// What plays stops and counts, the timer goes, and the player is empty.
     private func empty() {
+        stopPlaybackReports()
         guard !engine.queue.isEmpty else { return }
         tracker.flush()
         sleepTimer.cancel()
@@ -1366,4 +1392,146 @@ extension Player {
 
     /// The server in use, as the list of changes reads it.
     private func versionServer() -> ServerInUse? { session.inUse }
+}
+
+// MARK: Playback reports
+
+extension Player {
+    nonisolated static func monotonicMs() -> Int64 {
+        Int64(ProcessInfo.processInfo.systemUptime * 1_000)
+    }
+
+    private func eligiblePlaybackTarget(_ item: QueueItem?) -> (client: SubsonicClient, play: ActivePlay)? {
+        guard let item,
+              let inUse = session.inUse,
+              inUse.lists(OCTO_PLAYBACK_REPORT),
+              let play = playbackReportIdentity(of: item, sourceId: inUse.sourceId)
+        else { return nil }
+        return (inUse.client, play)
+    }
+
+    private func reportPlaybackSongChanged(_ item: QueueItem?, reason: SongChange) {
+        let now = Self.monotonicMs()
+        let pos = Int64(max(0, engine.positionMs))
+        let rate = Double(engine.pace.speed)
+        guard let target = eligiblePlaybackTarget(item) else {
+            stopPlaybackReports(now: now, pos: lastReportPositionMs, rate: rate)
+            lastReportPositionMs = pos
+            return
+        }
+        if let active = playbackReports.current,
+           active.id == target.play.id,
+           PlaybackReports.isRestartToken(previous: active.token, next: target.play.token) {
+            activeReportClient = target.client
+            let emitted = playbackReports.restart(nowMs: now, id: target.play.id, newToken: target.play.token, positionMs: 0, rate: rate)
+            playbackReportSender.enqueue(client: target.client, reports: emitted)
+        } else {
+            let previousClient = activeReportClient
+            let emitted = playbackReports.track(
+                nowMs: now,
+                id: target.play.id,
+                token: target.play.token,
+                positionMs: reason == .repeated ? 0 : pos,
+                soundPlaying: engine.isPlaying,
+                rate: rate,
+                previousPositionMs: lastReportPositionMs
+            )
+            for report in emitted {
+                let client = report.state == "stopped" ? (previousClient ?? target.client) : target.client
+                playbackReportSender.enqueue(client: client, report: report)
+            }
+            activeReportClient = target.client
+        }
+        lastReportPositionMs = pos
+        reschedulePlaybackBeat()
+    }
+
+    private func reportPlaybackIsPlayingChanged(_ playing: Bool) {
+        let now = Self.monotonicMs()
+        let pos = Int64(max(0, engine.positionMs))
+        let rate = Double(engine.pace.speed)
+        if playing {
+            if playbackReports.current == nil {
+                guard let target = eligiblePlaybackTarget(engine.currentItem) else { return }
+                let emitted = playbackReports.track(
+                    nowMs: now,
+                    id: target.play.id,
+                    token: target.play.token,
+                    positionMs: pos,
+                    soundPlaying: true,
+                    rate: rate
+                )
+                activeReportClient = target.client
+                playbackReportSender.enqueue(client: target.client, reports: emitted)
+            } else if let client = activeReportClient {
+                playbackReportSender.enqueue(client: client, reports: playbackReports.sound(nowMs: now, positionMs: pos, rate: rate))
+            }
+        } else if let client = activeReportClient {
+            playbackReportSender.enqueue(client: client, reports: playbackReports.pause(nowMs: now, positionMs: pos, rate: rate))
+        }
+        lastReportPositionMs = pos
+        reschedulePlaybackBeat()
+    }
+
+    private func reportPlaybackSeek(positionMs: Int64) {
+        guard let client = activeReportClient else { return }
+        let now = Self.monotonicMs()
+        let rate = Double(engine.pace.speed)
+        playbackReportSender.enqueue(client: client, reports: playbackReports.seek(nowMs: now, positionMs: positionMs, rate: rate))
+        lastReportPositionMs = positionMs
+        reschedulePlaybackBeat()
+    }
+
+    private func reportPlaybackRateChanged(_ rate: Double) {
+        guard let client = activeReportClient else { return }
+        let now = Self.monotonicMs()
+        let pos = Int64(max(0, engine.positionMs))
+        playbackReportSender.enqueue(client: client, reports: playbackReports.rate(nowMs: now, positionMs: pos, rate: rate))
+        lastReportPositionMs = pos
+        reschedulePlaybackBeat()
+    }
+
+    private func stopPlaybackReports(now: Int64? = nil, pos: Int64? = nil, rate: Double? = nil) {
+        let nowMs = now ?? Self.monotonicMs()
+        let posMs = pos ?? Int64(max(0, engine.positionMs))
+        let spd = rate ?? Double(engine.pace.speed)
+        let emitted = playbackReports.stop(nowMs: nowMs, positionMs: posMs, rate: spd)
+        if let client = activeReportClient {
+            playbackReportSender.enqueue(client: client, reports: emitted)
+        }
+        activeReportClient = nil
+        reschedulePlaybackBeat()
+    }
+
+    private func handlePlaybackReportAnswer(_ report: PlaybackReport, listening: Bool) {
+        playbackReports.answer(id: report.mediaId, token: report.octoPlay, mayStopBeats: report.mayStopBeats, listening: listening)
+        reschedulePlaybackBeat()
+    }
+
+    private func reschedulePlaybackBeat() {
+        beatTask?.cancel()
+        guard let dueAt = playbackReports.nextBeatAtMs() else {
+            beatTask = nil
+            return
+        }
+        let waitMs = max(0, dueAt - Self.monotonicMs())
+        beatTask = Task { @MainActor [weak self] in
+            if waitMs > 0 {
+                try? await Task.sleep(for: .milliseconds(waitMs))
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.onPlaybackBeatDue()
+        }
+    }
+
+    private func onPlaybackBeatDue() {
+        guard let client = activeReportClient else { return }
+        let now = Self.monotonicMs()
+        let pos = Int64(max(0, engine.positionMs))
+        let rate = Double(engine.pace.speed)
+        let emitted = playbackReports.tick(nowMs: now, positionMs: pos, rate: rate)
+        playbackReportSender.enqueue(client: client, reports: emitted)
+        lastReportPositionMs = pos
+        reschedulePlaybackBeat()
+    }
 }

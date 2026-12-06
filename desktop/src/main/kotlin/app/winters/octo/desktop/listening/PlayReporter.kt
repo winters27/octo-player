@@ -1,13 +1,18 @@
 package app.winters.octo.desktop.listening
 
 import app.winters.octo.desktop.player.DesktopPlayer
+import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.server.Connection
 import app.winters.octo.desktop.settings.SettingsStore
 import app.winters.octo.desktop.system.isOpenedFile
+import app.winters.octo.playback.PlaybackReportSender
+import app.winters.octo.playback.PlaybackReports
 import app.winters.octo.playback.isRadio
 import app.winters.octo.listening.PendingPlay
 import app.winters.octo.listening.worthRetrying
+import app.winters.octo.subsonic.OCTO_PLAYBACK_REPORT
 import app.winters.octo.subsonic.Song
+import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +45,7 @@ class PlayReporter(
     private val root: File?,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     wallClock: () -> Long = System::currentTimeMillis,
     // The most plays each account's log keeps.
     private val logMax: Int = MAX_LOGGED_PLAYS,
@@ -49,6 +54,28 @@ class PlayReporter(
 ) {
     private val counter = PlayCounter(::started, ::counted, clock, wallClock)
     private val sending = Mutex()
+
+    // Real playing-time reports (octoPlaybackReport v1): independent of the
+    // user's "Report plays" setting, never cancelled by volume/UI state churn.
+    private val reportLock = Any()
+    private val playbackReports = PlaybackReports()
+    private val reportSender = PlaybackReportSender.forSubsonic(
+        scope = scope,
+        nowMs = clock,
+        onAnswer = { report, listening ->
+            synchronized(reportLock) {
+                playbackReports.answer(report.mediaId, report.octoPlay, report.mayStopBeats, listening)
+                rescheduleBeatLocked()
+            }
+        },
+    )
+    private var activeReportClient: SubsonicClient? = null
+    private var lastMoves: Int = 0
+    private var lastRounds: Int = 0
+    private var lastShown: Long = 0L
+    private var lastSpeed: Double = 1.0
+    private var wasQueueEnded: Boolean = false
+    private var beatJob: Job? = null
 
     // Guards the waiting-plays file: a play finishing while an older one is
     // being taken off must not lose either.
@@ -76,6 +103,11 @@ class PlayReporter(
                 }
             }
         }
+        launch {
+            player.state.collect { state ->
+                handlePlaybackReportState(state)
+            }
+        }
         while (isActive) {
             delay(RETRY_EVERY_MS)
             sendWaiting()
@@ -88,11 +120,135 @@ class PlayReporter(
     // Octo is quitting or signing out: the song playing counts now, if it
     // was heard long enough. Written before this returns.
     fun flush() {
+        stopPlaybackReports()
         quitting = true
         try {
             counter.flush()
         } finally {
             quitting = false
+        }
+    }
+
+    private fun handlePlaybackReportState(state: PlayerState) {
+        val now = clock()
+        val pos = player.positionMs().coerceAtLeast(0L)
+        val spd = state.speed.toDouble()
+        val conn = connection()
+        synchronized(reportLock) {
+            val prevQueueEnded = wasQueueEnded
+            wasQueueEnded = state.queueEnded
+            val movesChanged = state.moves != lastMoves
+            lastMoves = state.moves
+            val roundsChanged = state.rounds != lastRounds
+            lastRounds = state.rounds
+
+            val playId = state.playId
+            val playToken = state.playToken
+            val supported = conn != null && conn.supports(OCTO_PLAYBACK_REPORT, 1)
+            if (state.queueEnded || state.current == null || playId == null || playToken == null || !supported) {
+                val stopPos = when {
+                    state.queueEnded && state.current != null -> maxOf(pos, lastShown, state.outgoingPositionMs ?: 0L)
+                    state.outgoingPositionMs != null -> state.outgoingPositionMs
+                    else -> lastShown
+                }
+                stopPlaybackReportLocked(now, stopPos, lastSpeed)
+                lastShown = pos
+                lastSpeed = spd
+                return
+            }
+
+            val client = conn.client
+            val active = playbackReports.current
+            val identityChanged = active == null || active.id != playId || active.token != playToken
+            if (identityChanged) {
+                if (active != null && active.id == playId && PlaybackReports.isRestartToken(active.token, playToken)) {
+                    activeReportClient = client
+                    reportSender.enqueue(client, playbackReports.restart(now, playId, playToken, pos, spd))
+                    if (state.soundPlaying) {
+                        reportSender.enqueue(client, playbackReports.sound(now, pos, spd))
+                    }
+                } else {
+                    val previousClient = activeReportClient
+                    val emitted = playbackReports.track(
+                        nowMs = now,
+                        id = playId,
+                        token = playToken,
+                        positionMs = pos,
+                        soundPlaying = state.soundPlaying,
+                        rate = spd,
+                        previousPositionMs = state.outgoingPositionMs ?: lastShown,
+                    )
+                    for (report in emitted) {
+                        val targetClient = if (report.state == "stopped") previousClient ?: client else client
+                        reportSender.enqueue(targetClient, report)
+                    }
+                    activeReportClient = client
+                }
+            } else {
+                activeReportClient = client
+                if (roundsChanged) {
+                    reportSender.enqueue(
+                        client,
+                        playbackReports.track(now, playId, playToken, pos, state.soundPlaying, spd),
+                    )
+                } else if (state.soundPlaying) {
+                    reportSender.enqueue(client, playbackReports.sound(now, pos, spd))
+                } else {
+                    reportSender.enqueue(client, playbackReports.pause(now, pos, spd))
+                }
+                if (movesChanged && !prevQueueEnded) {
+                    reportSender.enqueue(client, playbackReports.seek(now, pos, spd))
+                }
+                reportSender.enqueue(client, playbackReports.rate(now, pos, spd))
+            }
+            lastShown = pos
+            lastSpeed = spd
+            rescheduleBeatLocked()
+        }
+    }
+
+    private fun stopPlaybackReports() {
+        val now = clock()
+        val pos = player.positionMs().coerceAtLeast(0L)
+        synchronized(reportLock) {
+            stopPlaybackReportLocked(now, pos, lastSpeed)
+        }
+    }
+
+    private fun stopPlaybackReportLocked(now: Long, pos: Long, spd: Double) {
+        val client = activeReportClient
+        val emitted = playbackReports.stop(now, pos, spd)
+        if (client != null) {
+            reportSender.enqueue(client, emitted)
+        }
+        activeReportClient = null
+        rescheduleBeatLocked()
+    }
+
+    private fun rescheduleBeatLocked() {
+        beatJob?.cancel()
+        val dueAt = playbackReports.nextBeatAtMs()
+        if (dueAt == null) {
+            beatJob = null
+            return
+        }
+        val waitMs = (dueAt - clock()).coerceAtLeast(0L)
+        beatJob = scope.launch {
+            delay(waitMs)
+            onBeatDue()
+        }
+    }
+
+    private fun onBeatDue() {
+        val now = clock()
+        val pos = player.positionMs().coerceAtLeast(0L)
+        val spd = player.state.value.speed.toDouble()
+        synchronized(reportLock) {
+            val client = activeReportClient ?: return
+            val emitted = playbackReports.tick(now, pos, spd)
+            reportSender.enqueue(client, emitted)
+            lastShown = pos
+            rescheduleBeatLocked()
         }
     }
 

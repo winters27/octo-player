@@ -46,6 +46,8 @@ fun openPlayer(
     // Runs before a song's transition profile is asked for: the server's
     // list of songs given another version is read first (StreamVersionFeed).
     beforeProfile: suspend (Song) -> Unit = {},
+    // Whether the signed-in server lists octoPlaybackReport v1.
+    reportsPlayback: () -> Boolean = { false },
 ): OpenedPlayer {
     val playback = settings.current.playback
     return try {
@@ -63,7 +65,7 @@ fun openPlayer(
             unsend = { engine.setSongProfile(it, null) },
             beforeAsk = beforeProfile,
         )
-        val sources = LocalOrServer(ServerSongs(headers, landed, params, client, gatewayOrigins), kept)
+        val sources = LocalOrServer(ServerSongs(headers, landed, params, client, gatewayOrigins, reportsPlayback = reportsPlayback), kept)
         val player = EnginePlayer(engine, sources, volume = playback.volume, device = device, profiles = profiles)
         OpenedPlayer(player, null)
     } catch (e: Throwable) {

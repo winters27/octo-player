@@ -48,6 +48,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import app.winters.octo.subsonic.OCTO_BEATS_PARAM
+import app.winters.octo.subsonic.OCTO_PLAYBACK_REPORT
 import app.winters.octo.subsonic.OctoPurpose
 import app.winters.octo.subsonic.PLAY_TOKEN_PARAM
 import app.winters.octo.subsonic.markedFor
@@ -173,7 +175,7 @@ class Streams @Inject constructor(
         network = network,
         isStream = ::isStream,
         pin = { pin(it, scout) },
-        sign = { sign(it, played = true) },
+        sign = { sign(it, played = true, scout = scout) },
         cached = ::cachedFactory,
         keeping = { saved.enabled.value },
         shapes = saved.shapes,
@@ -218,9 +220,16 @@ class Streams @Inject constructor(
     suspend fun deviceAddress(ref: StreamRef, request: StreamRequest, played: Boolean = true): String? {
         val client = client() ?: return null
         if (fromAnotherServer(ref, currentSourceId())) return null
-        val octo = (sessions.state.value as? SessionState.SignedIn)?.session?.isOcto == true
-        val token = if (played && octo) playTokenOf(ref, restarts::of) else null
-        return client.url("stream", streamParams(ref.serverId, request, token)).toString()
+        val session = (sessions.state.value as? SessionState.SignedIn)?.session
+        val (token, beats) = playStreamTokenAndBeats(
+            played = played,
+            scout = false,
+            isOcto = session?.isOcto == true,
+            extensions = session?.extensions.orEmpty(),
+            ref = ref,
+            restarts = restarts::of,
+        )
+        return client.url("stream", streamParams(ref.serverId, request, token, beats)).toString()
     }
 
     // The type the server sends a song as for `request`, asked with its
@@ -300,7 +309,7 @@ class Streams @Inject constructor(
 
     // Whether a song is another source's than the server in use: neither
     // that server's own nor one of the addresses it had before an edit.
-    private fun fromAnotherServer(ref: StreamRef, inUse: String?): Boolean = refusedSource(ref.sourceId, inUse, sessions.servers.value)
+    internal fun fromAnotherServer(ref: StreamRef, inUse: String?): Boolean = refusedSource(ref.sourceId, inUse, sessions.servers.value)
 
     // Runs on the loading thread, before the saved copy is looked for.
     private fun pin(uri: Uri, scout: Boolean): Uri {
@@ -331,7 +340,7 @@ class Streams @Inject constructor(
     // Runs on the loading thread, each time a stream opens. A play's own
     // reads (a deck's, the scout's) name their play to an Octo server with
     // its token; reads for saving ahead or downloading do not, being no play.
-    private fun sign(uri: Uri, played: Boolean): Uri {
+    private fun sign(uri: Uri, played: Boolean, scout: Boolean = false): Uri {
         if (!online()) throw StreamUnavailable("No connection")
         val session = (sessions.state.value as? SessionState.SignedIn)?.session
             ?: throw StreamUnavailable("No server signed in")
@@ -343,13 +352,23 @@ class Streams @Inject constructor(
         // edited, still plays.
         if (fromAnotherServer(ref, session.sourceId)) throw StreamUnavailable("Another server's song")
         val request = ref.request(quality(current.value))
-        val token = if (played && session.isOcto) playTokenOf(ref, restarts::of) else null
-        return client.url("stream", streamParams(ref.serverId, request, token)).toString().toUri()
+        val (token, beats) = playStreamTokenAndBeats(
+            played = played,
+            scout = scout,
+            isOcto = session.isOcto,
+            extensions = session.extensions,
+            ref = ref,
+            restarts = restarts::of,
+        )
+        return client.url("stream", streamParams(ref.serverId, request, token, beats)).toString().toUri()
     }
 
     // The entry plays again from its start as a new play: its next requests
     // carry the next token.
     fun restarted(entryId: String): Int = restarts.restarted(entryId)
+
+    // Current restart count for `entryId` without incrementing it.
+    internal fun restartCount(entryId: String): Int = restarts.of(entryId)
 
     // One server song, as the saved copies and the version drops name it.
     fun songOf(ref: StreamRef): String? = (ref.sourceId ?: currentSourceId())?.let { songKey(it, ref.serverId) }
@@ -368,10 +387,38 @@ class Streams @Inject constructor(
 // in, a download).
 internal fun playTokenOf(ref: StreamRef, restarts: (String) -> Int): String? = ref.entry?.let { playToken(it, restarts(it)) }
 
-// What a stream request asks: the song, the request and, for a play, its
-// token.
-internal fun streamParams(serverId: String, request: StreamRequest, token: String?): Map<String, String> =
-    mapOf("id" to serverId) + request.params + listOfNotNull(token?.let { PLAY_TOKEN_PARAM to it })
+// Computes `(octoPlay, octoBeats)` for a stream request. Advertising
+// `octoPlaybackReport:1` proves the server is Octo even over a remote tunnel
+// where `session.isOcto` (the LAN admin-page probe) is false.
+internal fun playStreamTokenAndBeats(
+    played: Boolean,
+    scout: Boolean,
+    isOcto: Boolean,
+    extensions: Set<String>,
+    ref: StreamRef,
+    restarts: (String) -> Int,
+): Pair<String?, Boolean> {
+    val supportsPlaybackReport = "$OCTO_PLAYBACK_REPORT:1" in extensions
+    val token = if (played && (isOcto || supportsPlaybackReport)) playTokenOf(ref, restarts) else null
+    val beats = played && !scout && token != null && supportsPlaybackReport
+    return token to beats
+}
+
+// What a stream request asks: the song, the request, and for a play its token
+// (plus octoBeats=1 when the server lists octoPlaybackReport and this is an
+// audible play stream, never scout/prefetch/offline/tokenless).
+internal fun streamParams(
+    serverId: String,
+    request: StreamRequest,
+    token: String?,
+    beats: Boolean = false,
+): Map<String, String> =
+    mapOf("id" to serverId) +
+        request.params +
+        listOfNotNull(
+            token?.let { PLAY_TOKEN_PARAM to it },
+            if (beats && token != null) OCTO_BEATS_PARAM to "1" else null,
+        )
 
 // A failed load is tried again as usual, except when that cannot help (see
 // finalLoadError): then the song fails at once and is skipped, not waited

@@ -781,6 +781,33 @@ class SubsonicClient(
     suspend fun scrobble(id: String, time: Long, submission: Boolean) =
         send("scrobble", listOf("id" to id, "time" to "$time", "submission" to "$submission"))
 
+    // Tells an Octo server listing OCTO_PLAYBACK_REPORT where a streamed song
+    // is playing right now, so Listen first counts real playing time instead of
+    // wall time. Returns whether the server is still waiting on this play
+    // (`octoListening`), or null if the answer omitted the field.
+    suspend fun reportPlayback(
+        mediaId: String,
+        octoPlay: String,
+        state: String,
+        positionMs: Long,
+        playbackRate: Double = 1.0,
+    ): Boolean? =
+        get(
+            "reportPlayback",
+            mapOf(
+                "mediaId" to mediaId,
+                PLAY_TOKEN_PARAM to octoPlay,
+                "mediaType" to "song",
+                "positionMs" to "${positionMs.coerceAtLeast(0L)}",
+                "state" to state,
+                "playbackRate" to formatPlaybackRate(playbackRate),
+                "ignoreScrobble" to "true",
+                OCTO_BEATS_PARAM to "1",
+            ),
+            key = null,
+            serializer = PlaybackReportAnswer.serializer(),
+        ).octoListening
+
     // Every set of lyrics the server has for a song. Only for servers that
     // list the songLyrics extension. Enhanced (version 2) adds word timings,
     // who sings each line, and translations.

@@ -13,9 +13,11 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import app.winters.octo.playback.EditableQueue
+import app.winters.octo.playback.QUEUE_RUN
 import app.winters.octo.playback.entryId
 import app.winters.octo.playback.isAutoplay
 import app.winters.octo.playback.withEntry
+import app.winters.octo.playback.withPlayEntry
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -540,10 +542,11 @@ class RemotePlayer(
         nextJob = null
     }
 
-    // Songs added while casting get entry ids of their own kind, so they
-    // never clash with the phone's.
+    // Songs added while casting get entry ids of their own kind, stamped with
+    // this run's mark and mirrored into stream URIs so octoPlay matches across
+    // cast streams and playback reports.
     private fun stamped(items: List<MediaItem>): List<MediaItem> =
-        items.map { if (it.entryId != null) it else it.withEntry("r:${nextEntry++}") }
+        items.map { (if (it.entryId != null) it else it.withEntry("r:$QUEUE_RUN:${nextEntry++}")).withPlayEntry() }
 
     private fun keyOf(item: MediaItem): String = item.entryId ?: item.mediaId
 

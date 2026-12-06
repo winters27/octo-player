@@ -140,6 +140,37 @@ extension SubsonicClient {
     public func ping() async throws -> ServerInfo {
         try await answer("ping", key: nil)
     }
+
+    /// Tells an Octo server listing `octoPlaybackReport` where a streamed song
+    /// is playing right now, so Listen first counts real playing time. Returns
+    /// `octoListening`, or `nil` if the answer omitted the field.
+    public func reportPlayback(
+        mediaId: String,
+        octoPlay: String,
+        state: String,
+        positionMs: Int64,
+        playbackRate: Double = 1.0
+    ) async throws -> Bool? {
+        struct Answer: Decodable {
+            let octoListening: Bool?
+        }
+        let body: Answer = try await answer(
+            "reportPlayback",
+            [
+                ("mediaId", mediaId),
+                (PLAY_TOKEN_PARAM, octoPlay),
+                ("mediaType", "song"),
+                ("positionMs", "\(max(0, positionMs))"),
+                ("state", state),
+                ("playbackRate", formatPlaybackRate(playbackRate)),
+                ("ignoreScrobble", "true"),
+                (OCTO_BEATS_PARAM, "1"),
+            ],
+            key: nil,
+            timeout: 15
+        )
+        return body.octoListening
+    }
 }
 
 /// Lenient reads of JSON values found by JSONSerialization.

@@ -43,6 +43,8 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     var onStateChange: ((DeckState) -> Void)?
     /// The deck measured the song's length.
     var onLengthFound: ((QueueItem, Int) -> Void)?
+    /// The listener sought within the current song (scrubber, lock screen, or previous-to-0).
+    var onSeek: ((Int) -> Void)?
 
     init(sound: SoundProcessor?, scout: Scout?, profiles: ServerProfiles?, lengths: RealLengths,
          keepActive: @escaping @Sendable () -> Bool, streamContext: @escaping @MainActor () -> StreamContext) {
@@ -298,6 +300,7 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
         }
         crossfader.songChanged()
         crossfader.followUp()
+        onSeek?(max(0, ms))
     }
 
     /// Plays the song on now again from its start as a new play, a version having been picked for

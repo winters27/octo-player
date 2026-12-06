@@ -853,11 +853,11 @@ class QueueWindow(
     // ---- The mirror ----
 
     override fun stamp(items: List<MediaItem>, set: Boolean): List<MediaItem> {
-        if (items.all { entryOfKey(it.entryId) != null }) return items
+        if (items.all { entryOfKey(it.entryId) != null }) return items.map(MediaItem::withPlayEntry)
         val listId = store.claimListNow()
         if (set) strangers[listId] = store.claimQueueNow()
         return items.mapIndexed { i, item ->
-            if (entryOfKey(item.entryId) != null) item else item.withEntry(entryKey(entryOf(listId, i.toLong())))
+            (if (entryOfKey(item.entryId) != null) item else item.withEntry(entryKey(entryOf(listId, i.toLong())))).withPlayEntry()
         }
     }
 

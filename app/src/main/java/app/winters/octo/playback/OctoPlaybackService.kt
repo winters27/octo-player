@@ -239,6 +239,7 @@ class OctoPlaybackService : MediaLibraryService() {
     private lateinit var window: QueueWindow
     private lateinit var casting: Casting
     private lateinit var tracker: PlayTracker
+    private lateinit var playbackReporter: AndroidPlaybackReporter<app.winters.octo.subsonic.SubsonicClient>
     // The server's transition profiles of songs, kept for the Crossfader.
     private lateinit var profiles: ServerProfiles
     // The queue entry last opened again for another file from the server.
@@ -319,7 +320,42 @@ class OctoPlaybackService : MediaLibraryService() {
         // rows follow at once, and the whole queue heals once the save ends.
         scope.launch { merge.published.collect { window.swapped(it) } }
         tracker = PlayTracker(plays::started, plays::record, isPlaying = { player.isPlaying })
+        playbackReporter = AndroidPlaybackReporter(
+            scope = scope,
+            currentItem = { player.currentMediaItem },
+            positionMs = { player.currentPosition },
+            isPlaying = { player.isPlaying },
+            speed = { player.playbackParameters.speed.toDouble() },
+            session = {
+                (sessions.state.value as? SessionState.SignedIn)?.session?.let { s ->
+                    ReportSession(s.client, s.sourceId, s.extensions)
+                }
+            },
+            fromAnotherServer = streams::fromAnotherServer,
+            restartCount = streams::restartCount,
+            send = { client, report ->
+                client.reportPlayback(
+                    mediaId = report.mediaId,
+                    octoPlay = report.octoPlay,
+                    state = report.state,
+                    positionMs = report.positionMs,
+                    playbackRate = report.rate,
+                )
+            },
+        )
         player.addListener(tracker)
+        player.addListener(playbackReporter)
+        // Stop active playback reports whenever the user signs out or switches servers.
+        scope.launch {
+            var previousAccount: String? = sessions.state.value.accountId
+            sessions.state.collect { state ->
+                val account = state.accountId
+                if (account != previousAccount) {
+                    previousAccount = account
+                    playbackReporter.stop()
+                }
+            }
+        }
         player.addListener(Watcher())
         player.addListener(RadioWatch(player, scope, liveLookup::known) { liveLookup.look(it) })
         sleep.attach(player)
@@ -458,6 +494,10 @@ class OctoPlaybackService : MediaLibraryService() {
         saveQueue()
         widgets.clear()
         tracker.flush()
+        if (::playbackReporter.isInitialized) {
+            playbackReporter.stop()
+            playbackReporter.release()
+        }
         headsets.stop()
         sleep.detach()
         prefetch.detach()
@@ -628,6 +668,7 @@ class OctoPlaybackService : MediaLibraryService() {
         // Casting ends too, with the music stopped.
         if (player.isRemote) outputs.stopCasting()
         closed = true
+        if (::playbackReporter.isInitialized) playbackReporter.stop()
         // A stopped player normally keeps its notification; this one goes.
         setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)
         player.pause()
@@ -667,18 +708,23 @@ class OctoPlaybackService : MediaLibraryService() {
     private fun restartFresh(entryId: String): Boolean {
         val item = player.currentMediaItem?.takeIf { it.entryId == entryId } ?: return false
         val ref = item.localConfiguration?.uri?.toString()?.let(::parseStreamUri) ?: return false
+        val remote = player.remote
+        if (remote == null && local.currentMediaItem?.entryId != entryId) return false
         streams.restarted(entryId)
+        playbackReporter.onRestart(item)
         reopened = null
         profiles.forget(listOf(ref.serverId))
-        val remote = player.remote
-        if (remote != null) {
-            remote.stop()
-            remote.seekTo(0)
-            remote.prepare()
-            remote.play()
-            return true
+        return playbackReporter.whileRestarting {
+            if (remote != null) {
+                remote.stop()
+                remote.seekTo(0)
+                remote.prepare()
+                remote.play()
+                true
+            } else {
+                local.restartFresh(entryId) { streams.dropSaved(ref) }
+            }
         }
-        return local.restartFresh(entryId) { streams.dropSaved(ref) }
     }
 
     // Tells the version drops what the phone's player plays now: the song
@@ -764,6 +810,7 @@ class OctoPlaybackService : MediaLibraryService() {
 
         // What plays stops and counts, casting ends, and the player is empty.
         private fun empty() {
+            if (::playbackReporter.isInitialized) playbackReporter.stop()
             if (player.mediaItemCount == 0) return
             tracker.flush()
             positionSaver?.cancel()

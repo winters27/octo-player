@@ -1,0 +1,445 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "play_pause_seek_beats_rate_repeat_and_end",
+      "steps": [
+        {
+          "event": "track",
+          "nowMs": 0,
+          "id": "s1",
+          "token": "e1.0",
+          "positionMs": 0,
+          "soundPlaying": false,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "starting", "positionMs": 0, "rate": 1.0, "mayStopBeats": false, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "tick",
+          "nowMs": 12000,
+          "positionMs": 0,
+          "rate": 1.0,
+          "expect": [],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "sound",
+          "nowMs": 12500,
+          "positionMs": 100,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "playing", "positionMs": 100, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 22500
+        },
+        {
+          "event": "tick",
+          "nowMs": 22000,
+          "positionMs": 9600,
+          "rate": 1.0,
+          "expect": [],
+          "nextBeatAtMs": 22500
+        },
+        {
+          "event": "tick",
+          "nowMs": 22500,
+          "positionMs": 10100,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "playing", "positionMs": 10100, "rate": 1.0, "mayStopBeats": true, "isBeat": true }
+          ],
+          "nextBeatAtMs": 32500
+        },
+        {
+          "event": "pause",
+          "nowMs": 25000,
+          "positionMs": 12600,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "paused", "positionMs": 12600, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "pause",
+          "nowMs": 26000,
+          "positionMs": 12600,
+          "rate": 1.0,
+          "expect": [],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "tick",
+          "nowMs": 40000,
+          "positionMs": 12600,
+          "rate": 1.0,
+          "expect": [],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "seek",
+          "nowMs": 41000,
+          "positionMs": 50000,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "paused", "positionMs": 50000, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "sound",
+          "nowMs": 42000,
+          "positionMs": 50000,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "playing", "positionMs": 50000, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 52000
+        },
+        {
+          "event": "seek",
+          "nowMs": 45000,
+          "positionMs": 90000,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "playing", "positionMs": 90000, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 55000
+        },
+        {
+          "event": "rate",
+          "nowMs": 47000,
+          "positionMs": 92000,
+          "rate": 2.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "playing", "positionMs": 92000, "rate": 2.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 57000
+        },
+        {
+          "event": "rate",
+          "nowMs": 48000,
+          "positionMs": 94000,
+          "rate": 2.0,
+          "expect": [],
+          "nextBeatAtMs": 57000
+        },
+        {
+          "event": "tick",
+          "nowMs": 57000,
+          "positionMs": 112000,
+          "rate": 2.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "playing", "positionMs": 112000, "rate": 2.0, "mayStopBeats": true, "isBeat": true }
+          ],
+          "nextBeatAtMs": 67000
+        },
+        {
+          "event": "track",
+          "nowMs": 60000,
+          "id": "s1",
+          "token": "e1.0",
+          "positionMs": 0,
+          "soundPlaying": true,
+          "rate": 2.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "playing", "positionMs": 0, "rate": 2.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 70000
+        },
+        {
+          "event": "stop",
+          "nowMs": 65000,
+          "positionMs": 10000,
+          "rate": 2.0,
+          "expect": [
+            { "mediaId": "s1", "octoPlay": "e1.0", "state": "stopped", "positionMs": 10000, "rate": 2.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "stop",
+          "nowMs": 66000,
+          "positionMs": 10000,
+          "rate": 2.0,
+          "expect": [],
+          "nextBeatAtMs": null
+        }
+      ]
+    },
+    {
+      "name": "version_pick_restart_buffering_no_stopped",
+      "steps": [
+        {
+          "event": "track",
+          "nowMs": 0,
+          "id": "s2",
+          "token": "e2.0",
+          "positionMs": 0,
+          "soundPlaying": true,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s2", "octoPlay": "e2.0", "state": "starting", "positionMs": 0, "rate": 1.0, "mayStopBeats": false, "isBeat": false },
+            { "mediaId": "s2", "octoPlay": "e2.0", "state": "playing", "positionMs": 0, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 10000
+        },
+        {
+          "event": "restart",
+          "nowMs": 15000,
+          "id": "s2",
+          "token": "e2.1",
+          "positionMs": 0,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s2", "octoPlay": "e2.1", "state": "starting", "positionMs": 0, "rate": 1.0, "mayStopBeats": false, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "tick",
+          "nowMs": 30000,
+          "positionMs": 0,
+          "rate": 1.0,
+          "expect": [],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "pause",
+          "nowMs": 31000,
+          "positionMs": 0,
+          "rate": 1.0,
+          "expect": [],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "sound",
+          "nowMs": 32000,
+          "positionMs": 200,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s2", "octoPlay": "e2.1", "state": "playing", "positionMs": 200, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 42000
+        },
+        {
+          "event": "tick",
+          "nowMs": 42000,
+          "positionMs": 10200,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s2", "octoPlay": "e2.1", "state": "playing", "positionMs": 10200, "rate": 1.0, "mayStopBeats": true, "isBeat": true }
+          ],
+          "nextBeatAtMs": 52000
+        }
+      ]
+    },
+    {
+      "name": "gapless_track_change_with_previous_position",
+      "steps": [
+        {
+          "event": "track",
+          "nowMs": 0,
+          "id": "a",
+          "token": "e1.0",
+          "positionMs": 0,
+          "soundPlaying": true,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "a", "octoPlay": "e1.0", "state": "starting", "positionMs": 0, "rate": 1.0, "mayStopBeats": false, "isBeat": false },
+            { "mediaId": "a", "octoPlay": "e1.0", "state": "playing", "positionMs": 0, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 10000
+        },
+        {
+          "event": "track",
+          "nowMs": 180000,
+          "id": "b",
+          "token": "e2.0",
+          "positionMs": 0,
+          "soundPlaying": true,
+          "rate": 1.0,
+          "previousPositionMs": 180000,
+          "expect": [
+            { "mediaId": "a", "octoPlay": "e1.0", "state": "stopped", "positionMs": 180000, "rate": 1.0, "mayStopBeats": true, "isBeat": false },
+            { "mediaId": "b", "octoPlay": "e2.0", "state": "starting", "positionMs": 0, "rate": 1.0, "mayStopBeats": false, "isBeat": false },
+            { "mediaId": "b", "octoPlay": "e2.0", "state": "playing", "positionMs": 0, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 190000
+        }
+      ]
+    },
+    {
+      "name": "late_starting_false_answer_does_not_stop_beats",
+      "steps": [
+        {
+          "event": "track",
+          "nowMs": 0,
+          "id": "s3",
+          "token": "e3.0",
+          "positionMs": 0,
+          "soundPlaying": false,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s3", "octoPlay": "e3.0", "state": "starting", "positionMs": 0, "rate": 1.0, "mayStopBeats": false, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "sound",
+          "nowMs": 500,
+          "positionMs": 0,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s3", "octoPlay": "e3.0", "state": "playing", "positionMs": 0, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 10500
+        },
+        {
+          "event": "answer",
+          "id": "s3",
+          "token": "e3.0",
+          "mayStopBeats": false,
+          "listening": false,
+          "expect": [],
+          "nextBeatAtMs": 10500
+        },
+        {
+          "event": "tick",
+          "nowMs": 10500,
+          "positionMs": 10000,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s3", "octoPlay": "e3.0", "state": "playing", "positionMs": 10000, "rate": 1.0, "mayStopBeats": true, "isBeat": true }
+          ],
+          "nextBeatAtMs": 20500
+        },
+        {
+          "event": "answer",
+          "id": "s3",
+          "token": "wrong.0",
+          "mayStopBeats": true,
+          "listening": false,
+          "expect": [],
+          "nextBeatAtMs": 20500
+        },
+        {
+          "event": "answer",
+          "id": "s3",
+          "token": "e3.0",
+          "mayStopBeats": true,
+          "listening": true,
+          "expect": [],
+          "nextBeatAtMs": 20500
+        },
+        {
+          "event": "answer",
+          "id": "s3",
+          "token": "e3.0",
+          "mayStopBeats": true,
+          "listening": false,
+          "expect": [],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "tick",
+          "nowMs": 25000,
+          "positionMs": 24500,
+          "rate": 1.0,
+          "expect": [],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "pause",
+          "nowMs": 26000,
+          "positionMs": 25500,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s3", "octoPlay": "e3.0", "state": "paused", "positionMs": 25500, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "stop",
+          "nowMs": 27000,
+          "positionMs": 25500,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s3", "octoPlay": "e3.0", "state": "stopped", "positionMs": 25500, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        }
+      ]
+    },
+    {
+      "name": "same_token_track_cast_handoff_while_paused_and_starting",
+      "steps": [
+        {
+          "event": "track",
+          "nowMs": 0,
+          "id": "s4",
+          "token": "e4.0",
+          "positionMs": 0,
+          "soundPlaying": false,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s4", "octoPlay": "e4.0", "state": "starting", "positionMs": 0, "rate": 1.0, "mayStopBeats": false, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "track",
+          "nowMs": 1000,
+          "id": "s4",
+          "token": "e4.0",
+          "positionMs": 0,
+          "soundPlaying": false,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s4", "octoPlay": "e4.0", "state": "starting", "positionMs": 0, "rate": 1.0, "mayStopBeats": false, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "sound",
+          "nowMs": 2000,
+          "positionMs": 500,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s4", "octoPlay": "e4.0", "state": "playing", "positionMs": 500, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": 12000
+        },
+        {
+          "event": "track",
+          "nowMs": 5000,
+          "id": "s4",
+          "token": "e4.0",
+          "positionMs": 3500,
+          "soundPlaying": false,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s4", "octoPlay": "e4.0", "state": "paused", "positionMs": 3500, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        },
+        {
+          "event": "track",
+          "nowMs": 6000,
+          "id": "s4",
+          "token": "e4.0",
+          "positionMs": 3500,
+          "soundPlaying": false,
+          "rate": 1.0,
+          "expect": [
+            { "mediaId": "s4", "octoPlay": "e4.0", "state": "paused", "positionMs": 3500, "rate": 1.0, "mayStopBeats": true, "isBeat": false }
+          ],
+          "nextBeatAtMs": null
+        }
+      ]
+    }
+  ]
+}
