@@ -64,6 +64,7 @@ import androidx.compose.foundation.layout.heightIn
 import app.winters.octo.ui.common.Feedback
 import app.winters.octo.ui.common.RemoveBackground
 import app.winters.octo.ui.common.LocalHaze
+import app.winters.octo.ui.menu.LocalSongMenu
 import app.winters.octo.ui.common.MoreItem
 import app.winters.octo.ui.common.PageHeader
 import app.winters.octo.ui.common.PopupQuestion
@@ -204,6 +205,7 @@ fun DownloadsScreen(onBack: () -> Unit, vm: OfflineDownloadsViewModel = hiltView
     val names by vm.playlistNames.collectAsStateWithLifecycle()
     val anyKnown by vm.any.collectAsStateWithLifecycle()
     val done by vm.done.collectAsStateWithLifecycle()
+    val songMenu = LocalSongMenu.current
     var confirming by remember { mutableStateOf(false) }
 
     val state = rememberLazyListState()
@@ -250,6 +252,7 @@ fun DownloadsScreen(onBack: () -> Unit, vm: OfflineDownloadsViewModel = hiltView
                                     detail = { progress -> downloadDetail(row.copy(progress = progress), names) },
                                     removable = byHand,
                                     onRemove = { vm.remove(row.trackId) },
+                                    onLongClick = { songMenu.open(row.trackId) },
                                     modifier = Modifier.animateItem(),
                                 ) {
                                     when (row.state) {
@@ -306,6 +309,7 @@ private fun DownloadLine(
     detail: (progress: Float) -> String,
     removable: Boolean,
     onRemove: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -333,13 +337,10 @@ private fun DownloadLine(
                 .background(if (swiping) OctoColors.Background else Color.Transparent, RowShape)
                 .combinedClickable(
                     onClick = onClick,
-                    onLongClick = if (removable) {
-                        {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onRemove()
-                        }
-                    } else {
-                        null
+                    onLongClickLabel = "Song options",
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
                     },
                 ),
         ) {

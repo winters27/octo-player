@@ -11,7 +11,7 @@ import app.winters.octo.catalog.SongIdentity
 import app.winters.octo.catalog.SongIdentity.ParsedSong
 import app.winters.octo.data.Drains
 import app.winters.octo.device.explicitOf
-import app.winters.octo.discovery.knownLengthMs
+import app.winters.octo.discovery.listedLengthMs
 import app.winters.octo.discovery.SongLengths
 import app.winters.octo.discovery.mimeTypeOf
 import app.winters.octo.discovery.parsedSong
@@ -151,7 +151,7 @@ internal class PlaylistReads(
         external = song.isExternal,
         title = song.title,
         artist = song.artist.orEmpty(),
-        lengthMs = knownLengthMs(song),
+        lengthMs = listedLengthMs(song),
         album = song.album.orEmpty(),
         albumId = song.albumId?.takeIf(String::isNotEmpty),
         artistId = song.artistId?.takeIf(String::isNotEmpty),

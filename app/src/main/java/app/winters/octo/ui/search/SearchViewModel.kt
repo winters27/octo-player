@@ -219,7 +219,6 @@ class SearchViewModel @Inject constructor(
                 }
                 emit(DiscoverState.Loading)
                 delay(DISCOVER_AFTER_MS)
-                rounds.update { it + 1 }
                 val state = load { discovery.search(q) }
                 emit(
                     when (state) {

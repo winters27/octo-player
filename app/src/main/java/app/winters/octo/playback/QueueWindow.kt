@@ -1623,7 +1623,10 @@ class QueueWindow(
                     while (edgePresses.isNotEmpty()) {
                         val dir = edgePresses.removeFirst()
                         val pressed = System.nanoTime()
-                        if (!stepPastEdge(dir)) break
+                        if (!stepPastEdge(dir)) {
+                            while (edgePresses.firstOrNull() == dir) edgePresses.removeFirst()
+                            continue
+                        }
                         fill.hooks.nextWaited((System.nanoTime() - pressed) / 1_000_000)
                     }
                 } finally {

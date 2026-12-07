@@ -76,6 +76,24 @@ internal fun headerDurationMs(header: (String) -> String?): Long? {
     return null
 }
 
+// Thread-safe bounded in-memory cache of server-announced track durations
+// (X-Octo-Duration-Ms / X-Content-Duration / X-Octo-Seconds). Populated on
+// every stream open regardless of whether disk stream caching is enabled, so
+// UI/player lookups never touch SimpleCache or disk on the Main thread.
+internal class ServerDurationCache(private val maxEntries: Int = 256) {
+    private val entries = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > maxEntries
+    }
+
+    @Synchronized
+    fun put(key: String, durationMs: Long) {
+        if (durationMs > 0) entries[key] = durationMs
+    }
+
+    @Synchronized
+    fun get(key: String): Long? = entries[key]
+}
+
 // What the saved copies know of the file each was saved from.
 interface StreamShapes {
     fun shape(key: String): StreamShape?
@@ -101,6 +119,7 @@ class ShapeGuardDataSource(
     private val upstream: DataSource,
     private val isStream: (Uri) -> Boolean,
     private val shapes: StreamShapes?,
+    private val onDuration: ((Uri, Long) -> Unit)? = null,
 ) : DataSource by upstream {
     private var seen: StreamShape? = null
 
@@ -115,6 +134,7 @@ class ShapeGuardDataSource(
         }
         if (!isStream(dataSpec.uri)) return length
         val now = streamShapeOf(upstream.responseHeaders)
+        now.durationMs?.let { onDuration?.invoke(dataSpec.uri, it) }
         val key = dataSpec.key
         val before = seen ?: key?.let { shapes?.shape(it) }
         if (before != null && before.differsFrom(now)) {
@@ -133,9 +153,14 @@ class ShapeGuardDataSource(
         return length
     }
 
-    class Factory(private val upstream: DataSource.Factory, private val isStream: (Uri) -> Boolean, private val shapes: StreamShapes?) :
+    class Factory(
+        private val upstream: DataSource.Factory,
+        private val isStream: (Uri) -> Boolean,
+        private val shapes: StreamShapes?,
+        private val onDuration: ((Uri, Long) -> Unit)? = null,
+    ) :
         DataSource.Factory {
-        override fun createDataSource(): DataSource = ShapeGuardDataSource(upstream.createDataSource(), isStream, shapes)
+        override fun createDataSource(): DataSource = ShapeGuardDataSource(upstream.createDataSource(), isStream, shapes, onDuration)
     }
 }
 

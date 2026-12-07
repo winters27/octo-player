@@ -193,6 +193,7 @@ class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var merge: app.winters.octo.catalog.CatalogMerge
     @Inject lateinit var catalog: app.winters.octo.catalog.CatalogDao
     @Inject lateinit var finds: FindMap
+    private var pendingColdResumeIds: List<String>? = null
     @Inject lateinit var drops: VersionDrops
     @Inject lateinit var listChanges: CarListChanges
 
@@ -1270,6 +1271,7 @@ class OctoPlaybackService : MediaLibraryService() {
             restored.await()
             // The queue is back already: it plays as it is.
             if (player.mediaItemCount > 0) {
+                pendingColdResumeIds = null
                 val items = List(player.mediaItemCount, player::getMediaItemAt)
                 val index = player.currentMediaItemIndex.coerceAtLeast(0)
                 return@future if (isForPlayback) {
@@ -1286,6 +1288,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 ?.mapNotNull { row -> saved.items[row.entry]?.let { row to it } }
                 .orEmpty()
             if (saved != null && rows.isNotEmpty()) {
+                pendingColdResumeIds = null
                 val items = rows.map { it.second }
                 val index = rows.indexOfFirst { it.first.entry == saved.start }.coerceAtLeast(0)
                 return@future if (isForPlayback) {
@@ -1296,12 +1299,23 @@ class OctoPlaybackService : MediaLibraryService() {
                 }
             }
             // No saved queue to resume: fall back cleanly to shuffling downloaded
-            // music when offline, or the library when online (matching iOS).
-            val fallbackIds = selectColdResumeIds(
-                online = streams.online(),
-                offlineIds = { catalog.randomOfflineTrackIds(COLD_RESUME_LIMIT) },
-                libraryIds = { catalog.randomTrackIds(COLD_RESUME_LIMIT) },
-            )
+            // music when offline, or the library when online (matching iOS). Reuse
+            // the ids picked during preview (`isForPlayback = false`) so pressing
+            // Play starts the exact track shown on the resumption card.
+            val fallbackIds = if (isForPlayback) {
+                pendingColdResumeIds?.takeIf { it.isNotEmpty() }?.also { pendingColdResumeIds = null }
+                    ?: selectColdResumeIds(
+                        online = streams.online(),
+                        offlineIds = { catalog.randomOfflineTrackIds(COLD_RESUME_LIMIT) },
+                        libraryIds = { catalog.randomTrackIds(COLD_RESUME_LIMIT) },
+                    )
+            } else {
+                selectColdResumeIds(
+                    online = streams.online(),
+                    offlineIds = { catalog.randomOfflineTrackIds(COLD_RESUME_LIMIT) },
+                    libraryIds = { catalog.randomTrackIds(COLD_RESUME_LIMIT) },
+                ).also { pendingColdResumeIds = it.takeIf { ids -> ids.isNotEmpty() } }
+            }
             val fallback = if (fallbackIds.isEmpty()) emptyList() else playable.items(fallbackIds)
             if (fallback.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
             if (isForPlayback) {

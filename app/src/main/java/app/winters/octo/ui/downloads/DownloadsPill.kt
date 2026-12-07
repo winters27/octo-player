@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,13 +116,20 @@ internal fun ringPhase(row: DownloadRow): DownloadPhase = when (row.phase) {
 // the server downloads sheet from anywhere; nothing opens by itself, and
 // with nothing on its way the pill is gone.
 @Composable
-fun DownloadsPill(haze: HazeState, modifier: Modifier = Modifier, vm: DownloadsPillViewModel = hiltViewModel()) {
+fun DownloadsPill(
+    haze: HazeState,
+    modifier: Modifier = Modifier,
+    vm: DownloadsPillViewModel = hiltViewModel(),
+    onVisibleChange: (Boolean) -> Unit = {},
+) {
     val coming by vm.coming.collectAsStateWithLifecycle()
     val canOpen by vm.canOpen.collectAsStateWithLifecycle()
     val rows by vm.rows.collectAsStateWithLifecycle()
     val appCalm by vm.reduceMotion.collectAsStateWithLifecycle()
     val calm = appCalm || rememberSystemReduceMotion()
-    if (coming <= 0 || !canOpen) return
+    val visible = coming > 0 && canOpen
+    SideEffect { onVisibleChange(visible) }
+    if (!visible) return
     val lead = pillLead(rows)
     val more = if (lead != null) coming - 1 else 0
     val spoken = if (lead != null) pillSpoken(rows) else comingText(coming)

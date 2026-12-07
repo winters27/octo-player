@@ -10,6 +10,7 @@ import app.winters.octo.ui.common.ChoiceSheet
 import app.winters.octo.ui.common.Feedback
 import app.winters.octo.ui.common.LocalChoiceSheet
 import app.winters.octo.ui.common.LocalFeedback
+import app.winters.octo.ui.common.LocalFeedbackPopup
 import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.LocalIconVectors
 import dev.chrisbanes.haze.HazeState
@@ -23,6 +24,7 @@ import dev.chrisbanes.haze.HazeState
 fun PageLocals(feedback: Feedback = remember { Feedback() }, content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalFeedback provides feedback,
+        LocalFeedbackPopup provides false,
         LocalHaze provides remember { HazeState() },
         LocalChoiceSheet provides remember { ChoiceSheet() },
         LocalIconVectors provides { _: Int -> BlankIcon },

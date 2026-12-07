@@ -215,7 +215,7 @@ fun ColumnScope.QueueSheet(
     var rows by remember(upcoming) { mutableStateOf(upcoming) }
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = played.size)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentSongListIndex(past.head.size, played.size))
     // The next page each way once the list shows its top or its end.
     val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     val atEnd by remember {
@@ -255,7 +255,7 @@ fun ColumnScope.QueueSheet(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        QuietIconAction(OctoIcons.Playback, "Show the song playing", enabled = current != null, onClick = { scope.launch { listState.animateScrollToItem(played.size) } })
+        QuietIconAction(OctoIcons.Playback, "Show the song playing", enabled = current != null, onClick = { scope.launch { listState.animateScrollToItem(currentSongListIndex(past.head.size, played.size)) } })
         HeaderMore(queueMore(upcoming.isNotEmpty(), played.isNotEmpty(), current != null, actions), quiet = true, backdrop = backdrop)
     }
     LazyColumn(
@@ -534,3 +534,9 @@ private fun SongLine(entry: QueueEntry, modifier: Modifier = Modifier, handle: M
         if (handle != null) DragHandle(handle)
     }
 }
+
+// LazyColumn index of the currently playing song row, accounting for played
+// songs paged before the player window (`past.head`) as well as in-window
+// played entries (`played`).
+internal fun currentSongListIndex(pastHeadSize: Int, playedSize: Int): Int =
+    (pastHeadSize + playedSize).coerceAtLeast(0)

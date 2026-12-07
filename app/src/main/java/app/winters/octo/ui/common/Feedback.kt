@@ -13,11 +13,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -44,7 +44,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -119,8 +123,31 @@ class Feedback @Inject constructor() {
 
 val LocalFeedback = staticCompositionLocalOf<Feedback> { error("No feedback host") }
 
+// Hosts feedback toasts in a non-focusable OS PopupWindow on real devices so
+// they render above GlassPopup windows. Resource-less Robolectric tests set
+// this to false via PageLocals because AndroidPopup reads Compose string resources.
+val LocalFeedbackPopup = staticCompositionLocalOf { true }
+
 // The gap between the message and the top of the bottom bar.
 private val AboveBar = 10.dp
+
+// Height of the floating server-downloads pill and extra clearance above it.
+internal val DownloadsPillClearance = 36.dp + 8.dp
+
+// Bottom clearance above the expanded full-screen player's bottom controls.
+internal val PlayerOverlayFeedbackBottom = 88.dp
+
+// Bottom offset for FeedbackHost so toasts never collide with DownloadsPill
+// or with PlayerOverlay's bottom action row.
+internal fun feedbackBottomPaddingDp(
+    navBarBottom: Dp,
+    downloadsVisible: Boolean,
+    playerOpen: Boolean,
+): Dp = when {
+    playerOpen -> navBarBottom + PlayerOverlayFeedbackBottom
+    downloadsVisible -> navBarBottom + BarBottomGap + BarHeight + AboveBar + DownloadsPillClearance
+    else -> navBarBottom + BarBottomGap + BarHeight + AboveBar
+}
 
 // How far the action's capsule sits in from the pill's top, bottom and end.
 private val ActionInset = 7.dp
@@ -147,7 +174,12 @@ internal fun noticeMaxHeight(host: Dp): Dp = host / 2
 // fades, all on the drawing layer, so nothing behind it is laid out again
 // while it moves. Tapping a message with no action puts it away.
 @Composable
-fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
+fun FeedbackHost(
+    feedback: Feedback,
+    modifier: Modifier = Modifier,
+    downloadsVisible: Boolean = false,
+    playerOpen: Boolean = false,
+) {
     val message by feedback.message.collectAsStateWithLifecycle()
     val calm = rememberSystemReduceMotion()
     val shown = remember { Animatable(0f) }
@@ -172,40 +204,70 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
         }
     }
     val current = last ?: return
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + BarBottomGap + BarHeight + AboveBar
-    BoxWithConstraints(modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = bottom), contentAlignment = Alignment.BottomCenter) {
-        val reading = rememberScrollState()
-        FloatingGlaze(
-            LocalHaze.current,
-            shape = noticeShape(current.wraps),
-            modifier = Modifier
-                .graphicsLayer {
-                    val v = shown.value
-                    alpha = v.coerceIn(0f, 1f)
-                    if (!calm) {
-                        val scale = 0.92f + 0.08f * v
-                        scaleX = scale
-                        scaleY = scale
-                        translationY = (1f - v) * 10.dp.toPx()
-                        transformOrigin = TransformOrigin(0.5f, 1f)
-                    }
-                }
-                .widthIn(max = 520.dp)
-                .heightIn(min = 48.dp, max = noticeMaxHeight(maxHeight))
-                .semantics { liveRegion = LiveRegionMode.Polite }
-                // Gone from sight but still in place: every tap on it is taken and does nothing, and
-                // a screen reader no longer finds it.
-                .then(if (guarding) Modifier.swallowTaps().clearAndSetSemantics { } else Modifier)
-                .then(
-                    if (current.action == null) {
-                        Modifier.clickable(interactionSource = null, indication = null) { feedback.dismiss(current) }
-                    } else {
-                        Modifier
-                    },
-                ),
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottom = feedbackBottomPaddingDp(navBottom, downloadsVisible = downloadsVisible, playerOpen = playerOpen)
+    val density = LocalDensity.current
+    val bottomPx = with(density) { bottom.roundToPx() }
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    if (LocalFeedbackPopup.current) {
+        // Non-focusable, pass-through Popup sized strictly to the pill so toasts
+        // render above GlassPopup OS windows without blocking taps elsewhere.
+        Popup(
+            alignment = Alignment.BottomCenter,
+            offset = IntOffset(0, -bottomPx),
+            properties = PopupProperties(focusable = false, clippingEnabled = false),
         ) {
-            val density = LocalDensity.current
-            val words = OctoType.bodySmall.copy(fontWeight = FontWeight.Medium)
+            Box(modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.BottomCenter) {
+                FeedbackPill(current, feedback, shown.value, calm, guarding, maxHostHeight = screenHeight)
+            }
+        }
+    } else {
+        BoxWithConstraints(modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = bottom), contentAlignment = Alignment.BottomCenter) {
+            FeedbackPill(current, feedback, shown.value, calm, guarding, maxHostHeight = maxHeight)
+        }
+    }
+}
+
+@Composable
+private fun FeedbackPill(
+    current: FeedbackMessage,
+    feedback: Feedback,
+    progress: Float,
+    calm: Boolean,
+    guarding: Boolean,
+    maxHostHeight: Dp,
+) {
+    val reading = rememberScrollState()
+    val density = LocalDensity.current
+    FloatingGlaze(
+        LocalHaze.current,
+        shape = noticeShape(current.wraps),
+        modifier = Modifier
+            .graphicsLayer {
+                alpha = progress.coerceIn(0f, 1f)
+                if (!calm) {
+                    val scale = 0.92f + 0.08f * progress
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = (1f - progress) * 10.dp.toPx()
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                }
+            }
+            .widthIn(max = 520.dp)
+            .heightIn(min = 48.dp, max = noticeMaxHeight(maxHostHeight))
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            // Gone from sight but still in place: every tap on it is taken and does nothing, and
+            // a screen reader no longer finds it.
+            .then(if (guarding) Modifier.swallowTaps().clearAndSetSemantics { } else Modifier)
+            .then(
+                if (current.action == null) {
+                    Modifier.clickable(interactionSource = null, indication = null) { feedback.dismiss(current) }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        val words = OctoType.bodySmall.copy(fontWeight = FontWeight.Medium)
             val stacked = noticeStacksAction(current.wraps, density.fontScale)
             val fade = noticeFade(with(density) { (if (words.lineHeight.isSpecified) words.lineHeight else words.fontSize * 1.4f).toDp() })
             // A run's long outcome scrolls inside the glass, its edges fading, when it is
@@ -291,7 +353,6 @@ fun FeedbackHost(feedback: Feedback, modifier: Modifier = Modifier) {
             }
         }
     }
-}
 
 // Takes every touch on this element before anything inside it sees one.
 private fun Modifier.swallowTaps(): Modifier = pointerInput(Unit) {

@@ -425,6 +425,7 @@ class DeckMixer(
         if (playing) {
             playerPaused = false
             stopped = false
+            if (holding) holdingSince = loop.nanoTime()
         }
         wake(-1L)
     }
@@ -1231,6 +1232,7 @@ class DeckMixer(
         if (scheduled >= 0) wakeLate.add(now, (now - scheduled) / 1e6)
         readHeads(now)
         updateTiming(now)
+        expireStuckHold(now)
         lifecycle(now)
         continueAtOnce()
         fill(now)
@@ -2390,14 +2392,18 @@ class DeckMixer(
         return if (m < 0) view.floor else m
     }
 
-    // A playing deck whose unmixed frames are not taken for the watchdog's
-    // span fails through its next write; a dry ring is buffering.
-    private fun watchdog(now: Long) {
+    private fun expireStuckHold(now: Long) {
         if (holding && !playerPaused && holdingSince > 0L && now - holdingSince > tuning.watchdogMs * 1_000_000) {
             holding = false
             holdingSince = 0L
             probe?.note("watchdog hold timeout", mixPoint)
         }
+    }
+
+    // A playing deck whose unmixed frames are not taken for the watchdog's
+    // span fails through its next write; a dry ring is buffering.
+    private fun watchdog(now: Long) {
+        expireStuckHold(now)
         for (d in decks) {
             val o = d.out ?: continue
             if (!o.playing || !d.on || d.parked || d.held || holding || d.endDrop || o.ended || heldAtBoundary(d, o)) {

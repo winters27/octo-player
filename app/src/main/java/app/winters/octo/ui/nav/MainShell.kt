@@ -389,13 +389,18 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 }
                 // Songs on their way: a small pill above the bar, on the
                 // right, that opens the server downloads sheet when tapped.
+                var downloadsPillActive by remember { mutableStateOf(false) }
                 AnimatedVisibility(
                     visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
                     enter = fadeIn(tween(300)),
                     exit = fadeOut(tween(300)),
                     modifier = Modifier.align(Alignment.BottomEnd),
                 ) {
-                    DownloadsPill(haze, Modifier.navigationBarsPadding().padding(end = 20.dp, bottom = BarBottomGap + BarHeight + 10.dp))
+                    DownloadsPill(
+                        haze,
+                        Modifier.navigationBarsPadding().padding(end = 20.dp, bottom = BarBottomGap + BarHeight + 10.dp),
+                        onVisibleChange = { downloadsPillActive = it },
+                    )
                 }
                 AnimatedVisibility(
                     visible = playerOpen && hasTrack,
@@ -434,7 +439,11 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     // A changed server certificate, asked about again over whatever is open.
                     app.winters.octo.ui.signin.CertificateChangeHost()
                     // Above the sheets, so an undo stays reachable while one is open.
-                    FeedbackHost(feedback)
+                    FeedbackHost(
+                        feedback,
+                        downloadsVisible = downloadsPillActive && barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
+                        playerOpen = playerOpen && hasTrack,
+                    )
                 }
             }
         }

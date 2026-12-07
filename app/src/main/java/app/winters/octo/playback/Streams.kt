@@ -29,7 +29,6 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.extractor.mp3.Mp3Extractor
 import app.winters.octo.catalog.SourceTrackEntity
 import app.winters.octo.connection.ConnectionSecurity
 import app.winters.octo.data.KeptServers
@@ -109,6 +108,7 @@ class Streams internal constructor(
     ) : this(context, sessions, settings, http, security, saved, family, restarts, feed, drops, { queueSync.reportPlays.value })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val serverDurations = ServerDurationCache()
 
     // The settings as they are now, for choices made while a song loads.
     private val current: StateFlow<StreamPrefs> =
@@ -181,10 +181,11 @@ class Streams internal constructor(
     fun scoutSourceFactory(): DataSource.Factory =
         StableUriDataSource.Factory(dataSourceFactory(RangeGuardDataSource.Factory(scoutNetworkFactory()), scout = true))
 
-    // Index-based seeking builds an accurate seek map as MP3 frames decode
-    // without letting CBR first-frame bitrate guesses poison VBR durations.
+    // Constant-bitrate seeking keeps ADTS AAC and headerless MP3 forward
+    // seeking responsive while chooseMeasuredLengthMs + X-Octo-Duration-Ms
+    // guard against CBR bitrate estimates poisoning VBR durations.
     fun extractors(): DefaultExtractorsFactory =
-        DefaultExtractorsFactory().setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+        DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
 
     // `scout`: the scout's chain, whose reads never stand for a play's first
     // read (see freshen).
@@ -196,6 +197,7 @@ class Streams internal constructor(
         cached = ::cachedFactory,
         keeping = { saved.enabled.value },
         shapes = saved.shapes,
+        onDuration = ::rememberServerDuration,
     )
 
     // Fills the saved copy of a song ahead of time, for the next songs in
@@ -274,9 +276,19 @@ class Streams internal constructor(
     // of the saved copy really sends, whatever was asked.
     fun savedType(ref: StreamRef): String? = cacheKey(ref)?.let { saved.shapes.shape(it)?.type }
 
+    private fun rememberServerDuration(uri: Uri, durationMs: Long) {
+        val ref = parseStreamUri(uri.toString()) ?: return
+        serverDurations.put("${ref.sourceId.orEmpty()}|${ref.serverId}", durationMs)
+    }
+
     // The server-announced duration (X-Octo-Duration-Ms / X-Content-Duration)
-    // captured for this stream, when present.
-    fun serverDurationMs(ref: StreamRef): Long? = cacheKey(pinned(ref))?.let { saved.shapes.shape(it)?.durationMs }
+    // captured in memory when the stream opened. Never touches SimpleCache or
+    // disk on the Main thread and works even when stream caching is disabled.
+    fun serverDurationMs(ref: StreamRef): Long? {
+        val source = ref.sourceId ?: currentSourceId()
+        return serverDurations.get("${source.orEmpty()}|${ref.serverId}")
+            ?: serverDurations.get("|${ref.serverId}")
+    }
 
     // Lets a server song's saved copy go when it is an HTML page, a sign-in
     // page's answer saved before such answers were refused, so the song is
@@ -542,8 +554,9 @@ internal fun streamSources(
     cached: (DataSource.Factory) -> DataSource.Factory,
     keeping: () -> Boolean,
     shapes: StreamShapes? = null,
+    onDuration: ((Uri, Long) -> Unit)? = null,
 ): DataSource.Factory {
-    val signed = ShapeGuardDataSource.Factory(signedSources(network, isStream, sign), isStream, shapes)
+    val signed = ShapeGuardDataSource.Factory(signedSources(network, isStream, sign), isStream, shapes, onDuration)
     val saved = cached(signed)
     val split = DataSource.Factory {
         val phone by lazy { network.createDataSource() }
