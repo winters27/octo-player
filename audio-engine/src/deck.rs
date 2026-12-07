@@ -17,9 +17,15 @@ use crate::source::{
     icy::StreamMeta,
 };
 
-/// How many times one song's time-seeking stream may be opened again after
-/// it broke off or its server answered busy, before the song fails.
+/// How many times one song's time-seeking stream may be opened again in a
+/// row after it broke off or its server answered busy, before the song fails.
+/// Resets once `REOPEN_RESET_SECS` of uninterrupted good audio have decoded.
 const REOPENS: u32 = 3;
+
+/// Seconds of uninterrupted decoded audio after a reopen before the reopen
+/// counter resets, so a long stream over patchy Wi-Fi does not exhaust its
+/// lifetime budget across hours of playback.
+const REOPEN_RESET_SECS: f64 = 30.0;
 
 /// How much decoded sound a deck keeps ready, in seconds.
 const AHEAD_SECS: f64 = 0.75;
@@ -261,8 +267,10 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
     // A transcode is opened at its start time rather than sought into.
     let by_time = source::seeks_by_time(&source);
     let mut offset = 0.0;
-    // How often this song's stream has been opened again at a time.
+    // How often this song's stream has been opened again since the last
+    // `REOPEN_RESET_SECS` of uninterrupted good audio.
     let mut reopens = 0u32;
+    let mut good_audio_secs = 0.0f64;
     // After an opening again at a whole second, the time the song had
     // reached: the new stream's sound before it is heard already.
     let mut skip_until: Option<f64> = None;
@@ -329,11 +337,15 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
                     drop(state);
                     let landed = if by_time {
                         // Opened again at the time, as the server makes it from there.
+                        let before = reopens;
                         match open_at_time(&source, &http, target, &mut reopens, true) {
                             Ok((fresh, at)) => {
                                 decoder = fresh;
                                 offset = at;
                                 skip_until = None;
+                                if reopens != before {
+                                    good_audio_secs = 0.0;
+                                }
                                 Ok(at)
                             }
                             Err(f) => Err(f),
@@ -347,6 +359,7 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
                                     Ok((fresh, at)) => {
                                         decoder = fresh;
                                         skip_until = None;
+                                        good_audio_secs = 0.0;
                                         Ok(at)
                                     }
                                     Err(f) => Err(f),
@@ -405,6 +418,11 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
                 if state.pcm.is_empty() {
                     state.head_secs = block_secs;
                 }
+                let kept_secs = (block.len() / 2) as f64 / rate;
+                good_audio_secs += kept_secs;
+                if reopens > 0 && good_audio_secs >= REOPEN_RESET_SECS {
+                    reopens = 0;
+                }
                 state.pcm.push(&block);
                 // A title the stream reached while this was read starts with it.
                 if let Some(title) = http.titles.as_ref().and_then(|slot| slot.take()) {
@@ -426,6 +444,7 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
                             decoder = fresh;
                             offset = at;
                             skip_until = Some(resume);
+                            good_audio_secs = 0.0;
                         }
                         Err(failure) => {
                             log::warn!("decoding stopped: {failure}");
@@ -450,6 +469,7 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
                             // A seek can land a little before where the song was: what is heard
                             // already is left out.
                             skip_until = Some(resume);
+                            good_audio_secs = 0.0;
                         }
                         Err(failure) => {
                             log::warn!("decoding stopped: {failure}");
@@ -492,7 +512,7 @@ fn reopen_from_start(
             // song has reopens left.
             Err(f) if mendable(&f) && *reopens < REOPENS => {
                 log::warn!("could not open the song again at {secs:.1} s ({f}); trying again");
-                if !pause(http) {
+                if !pause(http, *reopens) {
                     return Err(f);
                 }
             }
@@ -503,8 +523,9 @@ fn reopen_from_start(
 
 // Opens a time-seeking stream at `secs`. A failure an opening again can mend
 // (the stream broke off, or its server answered busy) is tried again after
-// `http.reopen_wait`, while the song has reopens left. With `free_first`
-// (a seek) the first try is not one of them; after a break every try is.
+// exponential backoff from `http.reopen_wait`, while the song has reopens left.
+// With `free_first` (a seek) the first try is not one of them; after a break
+// every try is.
 fn open_at_time(
     source: &str,
     http: &HttpOptions,
@@ -521,14 +542,15 @@ fn open_at_time(
             *reopens += 1;
         }
         let (address, at) = source::seek_at_time(source, secs);
-        match source::open(&address, http.clone()).and_then(Decoder::open) {
+        let offset_ms = (at.max(0.0) * 1_000.0).round() as u64;
+        match source::open(&address, http.clone()).and_then(|o| Decoder::open_at(o, offset_ms)) {
             Ok(decoder) => return Ok((decoder, at)),
             Err(f) if mendable(&f) => {
                 if *reopens >= REOPENS {
                     return Err(f);
                 }
                 log::warn!("could not open the stream again at {secs:.1} s ({f}); trying again");
-                if !pause(http) {
+                if !pause(http, (*reopens).max(1)) {
                     return Err(f);
                 }
                 counted = true;
@@ -543,14 +565,23 @@ fn mendable(failure: &Failure) -> bool {
     failure.reopen || failure.status == Some(503)
 }
 
-// Waits `http.reopen_wait`, false when the deck is let go meanwhile.
-fn pause(http: &HttpOptions) -> bool {
-    let until = std::time::Instant::now() + http.reopen_wait;
+// Exponential backoff for reopen retries: 1x, 2x, 4x of `base` (1 s, 2 s, 4 s
+// with the default 1 s `reopen_wait`).
+fn backoff_wait(base: Duration, attempt: u32) -> Duration {
+    let shift = attempt.saturating_sub(1).min(2);
+    base.saturating_mul(1u32 << shift)
+}
+
+// Waits with exponential backoff from `http.reopen_wait`, returning false when
+// the deck is let go meanwhile.
+fn pause(http: &HttpOptions, attempt: u32) -> bool {
+    let wait = backoff_wait(http.reopen_wait, attempt);
+    let until = std::time::Instant::now() + wait;
     while std::time::Instant::now() < until {
         if http.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
             return false;
         }
-        thread::sleep(Duration::from_millis(10).min(http.reopen_wait));
+        thread::sleep(Duration::from_millis(10).min(wait));
     }
     true
 }
@@ -970,5 +1001,82 @@ mod tests {
         let frames = all.len() / 2;
         assert!(frames.abs_diff(rate as usize / 2) <= 4_096, "{frames}");
         assert!(starts.load(Ordering::SeqCst) >= 1, "opened again from its first byte");
+    }
+
+    #[test]
+    fn backoff_wait_doubles_across_attempts() {
+        let base = Duration::from_secs(1);
+        assert_eq!(backoff_wait(base, 1), Duration::from_secs(1));
+        assert_eq!(backoff_wait(base, 2), Duration::from_secs(2));
+        assert_eq!(backoff_wait(base, 3), Duration::from_secs(4));
+        assert_eq!(backoff_wait(base, 5), Duration::from_secs(4));
+    }
+
+    // Four dropouts spread across a single long transcoded track (each separated
+    // by >30 s of good decoded audio) must all recover cleanly instead of
+    // hitting the lifetime 3-reopen cap on the 4th dropout.
+    #[test]
+    fn four_spread_out_dropouts_in_one_track_recover_cleanly() {
+        use std::io::Write;
+        use std::sync::atomic::AtomicUsize;
+
+        fn wav_for(rate: u32, secs: usize) -> Vec<u8> {
+            let pcm_len = (rate as u32) * 2 * 2 * (secs as u32);
+            let mut wav = Vec::with_capacity(44 + pcm_len as usize);
+            wav.extend_from_slice(b"RIFF");
+            wav.extend_from_slice(&(36 + pcm_len).to_le_bytes());
+            wav.extend_from_slice(b"WAVE");
+            wav.extend_from_slice(b"fmt ");
+            wav.extend_from_slice(&16u32.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+            wav.extend_from_slice(&2u16.to_le_bytes()); // stereo
+            wav.extend_from_slice(&rate.to_le_bytes());
+            wav.extend_from_slice(&(rate * 4).to_le_bytes());
+            wav.extend_from_slice(&4u16.to_le_bytes());
+            wav.extend_from_slice(&16u16.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&pcm_len.to_le_bytes());
+            wav.resize(44 + pcm_len as usize, 0);
+            wav
+        }
+
+        let rate = 8_000u32;
+        let total_secs = 132usize;
+        let bytes_per_sec = (rate as usize) * 4;
+        let drops = Arc::new(AtomicUsize::new(0));
+        let drops_seen = Arc::clone(&drops);
+        let server = crate::testing::http_server::ScriptServer::start(move |asked, conn, _| {
+            let from = asked
+                .target
+                .split(['?', '&'])
+                .find_map(|p| p.strip_prefix("timeOffset="))
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0)
+                .min(total_secs);
+            let remaining_secs = total_secs.saturating_sub(from).max(1);
+            let body = wav_for(rate, remaining_secs);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = conn.write_all(head.as_bytes());
+            // Drop cleanly after ~32 s of audio on the first 4 requests (> 30 s
+            // reset threshold each time), then serve the final tail to EOF.
+            let n = drops_seen.fetch_add(1, Ordering::SeqCst);
+            let sent = if n < 4 {
+                (44 + 32 * bytes_per_sec).min(body.len() - 4)
+            } else {
+                body.len()
+            };
+            let _ = conn.write_all(&body[..sent]);
+        });
+
+        let deck = Deck::open(1, server.url("/rest/stream?id=1&format=opus"), 0.0, quick_reopen());
+        wait_ready(&deck);
+        let (all, failure) = read_all(&deck);
+        assert!(failure.is_none(), "expected all 4 spread-out dropouts to recover: {failure:?}");
+        let frames = all.len() / 2;
+        assert!(frames.abs_diff(rate as usize * total_secs) <= rate as usize * 2, "decoded frames: {frames}");
+        assert!(drops.load(Ordering::SeqCst) >= 5, "expected initial open + 4 reopens");
     }
 }
