@@ -20,7 +20,7 @@ use symphonia::core::io::MediaSource;
 
 use crate::error::{ErrorKind, Failure};
 use crate::live::Live;
-use crate::source::http::{Answer, HttpOptions, follow};
+use crate::source::http::{Answer, CancelScope, HttpOptions, follow};
 use crate::source::ts::TsDemuxer;
 use crate::source::{Opened, Periods};
 
@@ -136,6 +136,7 @@ fn start(url: String, media: Media, http: HttpOptions) -> Result<Opened, Failure
         seeks_cheaply: false,
         live: true,
         periods: Some(Box::new(HlsPeriods { shared })),
+        duration_ms: None,
     })
 }
 
@@ -582,6 +583,7 @@ fn wait_again(shared: &Shared, failures: u32) -> bool {
 // A playlist or a segment, through the engine's own redirect following, and
 // the address that answered.
 fn get(url: &str, range: Option<(u64, u64)>, opts: &HttpOptions) -> Result<(Answer, String), Failure> {
+    let _scope = CancelScope::enter(opts.cancel.clone());
     let mut extra = Vec::new();
     if let Some((offset, len)) = range {
         let end = offset
@@ -603,6 +605,7 @@ fn fetch_bytes(
     range: Option<(u64, u64)>,
     opts: &HttpOptions,
 ) -> Result<(Vec<u8>, String), Failure> {
+    let _scope = CancelScope::enter(opts.cancel.clone());
     let (response, at) = get(url, range, opts)?;
     let mut bytes = Vec::new();
     response

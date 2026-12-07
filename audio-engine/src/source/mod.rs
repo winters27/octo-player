@@ -29,6 +29,8 @@ pub struct Opened {
     pub live: bool,
     /// The parts after the first that each need a fresh decoder.
     pub periods: Option<Box<dyn Periods>>,
+    /// Duration announced by the server in response headers, when present.
+    pub duration_ms: Option<u64>,
 }
 
 /// The parts of a stream that each need a fresh decoder, such as the
@@ -68,6 +70,7 @@ pub fn open(source: &str, http: HttpOptions) -> Result<Opened, Failure> {
         seeks_cheaply: true,
         live: false,
         periods: None,
+        duration_ms: None,
     })
 }
 
@@ -84,7 +87,16 @@ fn open_stream(source: &str, http: HttpOptions, hops: u32) -> Result<Opened, Fai
     }
     let hint = stream.content_type().and_then(extension_for_type).or_else(|| url_extension(source));
     let seeks_cheaply = stream.answered_with_range();
-    Ok(Opened { source: Box::new(stream), hint, remote: true, seeks_cheaply, live, periods: None })
+    let duration_ms = stream.duration_ms();
+    Ok(Opened {
+        source: Box::new(stream),
+        hint,
+        remote: true,
+        seeks_cheaply,
+        live,
+        periods: None,
+        duration_ms,
+    })
 }
 
 // Whether a stream starts `#EXTM3U`, after any byte order mark and white

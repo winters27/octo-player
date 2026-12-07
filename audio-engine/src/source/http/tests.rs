@@ -1420,3 +1420,61 @@ fn a_part_of_another_file_ends_the_read_as_changed() {
     assert_eq!(failure.kind, ErrorKind::FileChanged);
     assert_eq!(server.asked().len(), 2, "the other file was asked for again");
 }
+
+#[test]
+fn cancel_aborts_blocked_open_immediately() {
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accepted = Arc::new(AtomicBool::new(false));
+    let accepted_bg = accepted.clone();
+    let server = thread::spawn(move || {
+        if let Ok((mut conn, _)) = listener.accept() {
+            accepted_bg.store(true, Ordering::SeqCst);
+            let mut req_buf = [0u8; 512];
+            let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
+            let _ = conn.read(&mut req_buf);
+            // Hold the connection open without sending response headers until peer closes.
+            let mut sink = [0u8; 64];
+            let _ = conn.read(&mut sink);
+        }
+    });
+    let flag = Arc::new(AtomicBool::new(false));
+    let opts = HttpOptions { cancel: Some(flag.clone()), ..quick() };
+    let url = format!("http://{addr}/slow");
+    let started = Instant::now();
+    let opener = thread::spawn(move || HttpSource::open(&url, opts));
+    let wait_accept = Instant::now() + Duration::from_secs(2);
+    while !accepted.load(Ordering::SeqCst) && Instant::now() < wait_accept {
+        thread::sleep(Duration::from_millis(5));
+    }
+    thread::sleep(Duration::from_millis(30));
+    cancel(&flag);
+    let result = opener.join().unwrap();
+    let elapsed = started.elapsed();
+    assert!(result.is_err(), "cancelled open should return Err");
+    assert!(elapsed < Duration::from_secs(2), "cancelled open hung for {elapsed:?}");
+    let _ = server.join();
+}
+
+#[test]
+fn header_duration_ms_reads_octo_and_content_duration_headers() {
+    use ureq::http::{HeaderMap, HeaderValue};
+    let mut headers = HeaderMap::new();
+    assert_eq!(header_duration_ms(&headers), None);
+
+    headers.insert("x-content-duration", HeaderValue::from_static("215.4"));
+    assert_eq!(header_duration_ms(&headers), Some(215_400));
+
+    headers.insert("x-octo-duration-ms", HeaderValue::from_static("215432"));
+    assert_eq!(header_duration_ms(&headers), Some(215_432));
+
+    let mut seconds = HeaderMap::new();
+    seconds.insert("x-octo-seconds", HeaderValue::from_static("180.0"));
+    assert_eq!(header_duration_ms(&seconds), Some(180_000));
+
+    let mut invalid = HeaderMap::new();
+    invalid.insert("x-octo-duration-ms", HeaderValue::from_static("0"));
+    invalid.insert("x-content-duration", HeaderValue::from_static("-5"));
+    assert_eq!(header_duration_ms(&invalid), None);
+}

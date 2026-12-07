@@ -10,10 +10,12 @@
 //! sought, a new connection carries on from wherever the server is now, and
 //! its in-stream titles are taken out of the audio.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::net::{Shutdown, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,7 +27,9 @@ use crate::live::Live;
 use crate::source::hls;
 use crate::source::icy::{IcySplitter, IcyStatus, StreamMeta};
 use crate::source::trust::{PinnedTls, Trust};
-use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTimeout, Transport};
+use ureq::unversioned::transport::{
+    Buffers, ConnectionDetails, Connector, Either, LazyBuffers, NextTimeout, Transport,
+};
 
 /// How a stream is fetched.
 #[derive(Clone)]
@@ -178,7 +182,7 @@ fn agent_with_parts(
     idle: Duration,
     resolver: impl ureq::unversioned::resolver::Resolver,
 ) -> ureq::Agent {
-    use ureq::unversioned::transport::{ConnectProxyConnector, Connector, TcpConnector};
+    use ureq::unversioned::transport::{ConnectProxyConnector, Connector};
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         // A redirect comes back as an answer: `follow` takes each hop, and
@@ -189,15 +193,313 @@ fn agent_with_parts(
         .timeout_recv_response(Some(Duration::from_secs(15)))
         .user_agent("Octo")
         .build();
-    // ureq's usual chain, with TLS that also knows the pins, old SHOUTcast
-    // servers' ICY answers read as HTTP, and a limit on a quiet read.
+    // ureq's usual chain, with a cancellable TCP socket, TLS that also knows
+    // the pins, old SHOUTcast servers' ICY answers read as HTTP, and a limit
+    // on a quiet read.
     let connector =
         ().chain(ConnectProxyConnector::default())
-            .chain(TcpConnector::default())
+            .chain(CancelTcpConnector)
             .chain(PinnedTls::new(trust))
             .chain(IcyStatus)
             .chain(IdleLimit(idle));
     ureq::Agent::with_parts(config, connector, resolver)
+}
+
+thread_local! {
+    static CANCEL_FLAGS: RefCell<Vec<Arc<AtomicBool>>> = const { RefCell::new(Vec::new()) };
+}
+
+struct ActiveSocket {
+    id: u64,
+    flags: Vec<Arc<AtomicBool>>,
+    stream: TcpStream,
+}
+
+fn active_sockets() -> &'static Mutex<Vec<ActiveSocket>> {
+    static SOCKETS: OnceLock<Mutex<Vec<ActiveSocket>>> = OnceLock::new();
+    SOCKETS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+static NEXT_SOCKET_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Marks `flag` cancelled and immediately shuts down every active HTTP socket
+/// running under it so blocked opens and reads abort right away instead of
+/// holding server slots until timeout.
+pub fn cancel(flag: &Arc<AtomicBool>) {
+    flag.store(true, Ordering::SeqCst);
+    shutdown_cancelled();
+}
+
+fn shutdown_cancelled() {
+    let doomed: Vec<TcpStream> = {
+        let mut sockets = active_sockets().lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < sockets.len() {
+            if sockets[i].flags.iter().any(|f| f.load(Ordering::SeqCst)) {
+                out.push(sockets.swap_remove(i).stream);
+            } else {
+                i += 1;
+            }
+        }
+        out
+    };
+    for stream in doomed {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
+}
+
+pub(crate) struct CancelScope {
+    pushed: bool,
+}
+
+impl CancelScope {
+    pub(crate) fn enter(flag: Option<Arc<AtomicBool>>) -> Self {
+        match flag {
+            Some(flag) => {
+                CANCEL_FLAGS.with(|cell| cell.borrow_mut().push(flag));
+                Self { pushed: true }
+            }
+            None => Self { pushed: false },
+        }
+    }
+}
+
+impl Drop for CancelScope {
+    fn drop(&mut self) {
+        if self.pushed {
+            CANCEL_FLAGS.with(|cell| {
+                cell.borrow_mut().pop();
+            });
+        }
+    }
+}
+
+fn current_cancel_flags() -> Vec<Arc<AtomicBool>> {
+    CANCEL_FLAGS.with(|cell| cell.borrow().clone())
+}
+
+fn current_cancelled() -> bool {
+    CANCEL_FLAGS.with(|cell| cell.borrow().iter().any(|f| f.load(Ordering::SeqCst)))
+}
+
+fn cancelled_error() -> ureq::Error {
+    ureq::Error::Io(io::Error::new(io::ErrorKind::ConnectionAborted, "cancelled"))
+}
+
+struct SocketCancelGuard {
+    id: Option<u64>,
+    flags: Vec<Arc<AtomicBool>>,
+}
+
+impl SocketCancelGuard {
+    fn enter(stream: &TcpStream) -> Result<Self, ureq::Error> {
+        let flags = current_cancel_flags();
+        if flags.is_empty() {
+            return Ok(Self { id: None, flags });
+        }
+        let mut sockets = active_sockets().lock().unwrap_or_else(|e| e.into_inner());
+        if flags.iter().any(|f| f.load(Ordering::SeqCst)) {
+            drop(sockets);
+            let _ = stream.shutdown(Shutdown::Both);
+            return Err(cancelled_error());
+        }
+        let id = NEXT_SOCKET_ID.fetch_add(1, Ordering::Relaxed);
+        if let Ok(cloned) = stream.try_clone() {
+            sockets.push(ActiveSocket { id, flags: flags.clone(), stream: cloned });
+            Ok(Self { id: Some(id), flags })
+        } else {
+            Ok(Self { id: None, flags })
+        }
+    }
+
+    fn was_cancelled(&self) -> bool {
+        self.flags.iter().any(|f| f.load(Ordering::SeqCst))
+    }
+}
+
+impl Drop for SocketCancelGuard {
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            let mut sockets = active_sockets().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(pos) = sockets.iter().position(|s| s.id == id) {
+                sockets.swap_remove(pos);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct CancelTcpConnector;
+
+impl<In: Transport> Connector<In> for CancelTcpConnector {
+    type Out = Either<In, CancelTcpTransport>;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<In>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        if let Some(transport) = chained {
+            return Ok(Some(Either::A(transport)));
+        }
+        if current_cancelled() {
+            return Err(cancelled_error());
+        }
+        let timeout = effective_timeout(details.timeout)?;
+        let mut last_err = None;
+        for &addr in details.addrs.iter() {
+            if current_cancelled() {
+                return Err(cancelled_error());
+            }
+            let connected = match timeout {
+                Some(wait) => TcpStream::connect_timeout(&addr, wait),
+                None => TcpStream::connect(addr),
+            };
+            match connected {
+                Ok(stream) => {
+                    let _ = stream.set_nodelay(true);
+                    if current_cancelled() {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        return Err(cancelled_error());
+                    }
+                    let buffers = LazyBuffers::new(
+                        details.config.input_buffer_size(),
+                        details.config.output_buffer_size(),
+                    );
+                    return Ok(Some(Either::B(CancelTcpTransport { stream, buffers, closed: false })));
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        match last_err {
+            Some(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {
+                Err(ureq::Error::Timeout(details.timeout.reason))
+            }
+            Some(e) => Err(ureq::Error::Io(e)),
+            None => Err(ureq::Error::HostNotFound),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CancelTcpTransport {
+    stream: TcpStream,
+    buffers: LazyBuffers,
+    closed: bool,
+}
+
+impl Transport for CancelTcpTransport {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        &mut self.buffers
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        if self.closed {
+            return Err(cancelled_error());
+        }
+        let wait = effective_timeout(timeout)?;
+        let _ = self.stream.set_write_timeout(wait);
+        let guard = SocketCancelGuard::enter(&self.stream)?;
+        let output = &self.buffers.output()[..amount];
+        let res = self.stream.write_all(output);
+        let cancelled = guard.was_cancelled();
+        drop(guard);
+        match res {
+            Ok(()) => Ok(()),
+            Err(_) if cancelled => {
+                self.closed = true;
+                Err(cancelled_error())
+            }
+            Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {
+                self.closed = true;
+                Err(ureq::Error::Timeout(timeout.reason))
+            }
+            Err(e) => {
+                self.closed = true;
+                Err(ureq::Error::Io(e))
+            }
+        }
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        if self.closed {
+            return Err(cancelled_error());
+        }
+        let wait = effective_timeout(timeout)?;
+        let _ = self.stream.set_read_timeout(wait);
+        let guard = SocketCancelGuard::enter(&self.stream)?;
+        let input = self.buffers.input_append_buf();
+        let res = self.stream.read(input);
+        let cancelled = guard.was_cancelled();
+        drop(guard);
+        match res {
+            Ok(0) if cancelled => {
+                self.closed = true;
+                Err(cancelled_error())
+            }
+            Ok(0) => {
+                self.buffers.input_appended(0);
+                Ok(false)
+            }
+            Ok(n) => {
+                self.buffers.input_appended(n);
+                Ok(true)
+            }
+            Err(_) if cancelled => {
+                self.closed = true;
+                Err(cancelled_error())
+            }
+            Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {
+                self.closed = true;
+                Err(ureq::Error::Timeout(timeout.reason))
+            }
+            Err(e) => {
+                self.closed = true;
+                Err(ureq::Error::Io(e))
+            }
+        }
+    }
+
+    fn is_open(&mut self) -> bool {
+        if self.closed {
+            return false;
+        }
+        if self.stream.set_nonblocking(true).is_err() {
+            self.closed = true;
+            return false;
+        }
+        let mut probe = [0u8; 1];
+        let open = match self.stream.peek(&mut probe) {
+            Ok(0) => false,
+            Ok(_) => true,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => true,
+            Err(_) => false,
+        };
+        if self.stream.set_nonblocking(false).is_err() {
+            self.closed = true;
+            return false;
+        }
+        if !open {
+            self.closed = true;
+        }
+        open
+    }
+
+    fn is_tls(&self) -> bool {
+        false
+    }
+}
+
+fn effective_timeout(timeout: NextTimeout) -> Result<Option<Duration>, ureq::Error> {
+    if timeout.after.is_not_happening() {
+        return Ok(None);
+    }
+    let wait = *timeout.after;
+    if wait.is_zero() {
+        return Err(ureq::Error::Timeout(timeout.reason));
+    }
+    Ok(Some(wait))
 }
 
 /// The longest a connection may give nothing while it is read. With no
@@ -279,6 +581,7 @@ struct Shared {
     url: String,
     opts: HttpOptions,
     len: Option<u64>,
+    duration_ms: Option<u64>,
     content_type: Option<String>,
     // The first answer was a range (206 with Content-Range).
     partial: bool,
@@ -294,6 +597,8 @@ struct State {
     reader_pos: u64,
     // Each fetch thread writes only while its generation is current.
     generation: u64,
+    // Cancelled when the stream drops or restarts, aborting the active fetch socket.
+    gen_cancel: Arc<AtomicBool>,
     ranges: bool,
     eof: bool,
     failure: Option<Failure>,
@@ -357,11 +662,14 @@ impl HttpSource {
             return Err(Failure::sign_in_page(status));
         }
         let metaint = if live { metaint(&response) } else { None };
+        let duration_ms = if live { None } else { header_duration_ms(response.headers()) };
+        let gen_cancel = Arc::new(AtomicBool::new(false));
         let counted = Live::new(opts.stream_count);
         let shared = Arc::new(Shared {
             url: url.to_string(),
             opts,
             len,
+            duration_ms,
             content_type,
             partial: status == 206 && !live,
             state: Mutex::new(State {
@@ -369,6 +677,7 @@ impl HttpSource {
                 buf_start: 0,
                 reader_pos: 0,
                 generation: 0,
+                gen_cancel: gen_cancel.clone(),
                 ranges,
                 eof: false,
                 failure: None,
@@ -382,13 +691,18 @@ impl HttpSource {
             _live: counted,
         });
         let body = response.into_body().into_reader();
-        spawn_fetch(shared.clone(), 0, 0, Some((body, metaint)));
+        spawn_fetch(shared.clone(), 0, gen_cancel, 0, Some((body, metaint)));
         Ok(Self { shared, pos: 0 })
     }
 
     /// The type the server gave, like "audio/flac".
     pub fn content_type(&self) -> Option<&str> {
         self.shared.content_type.as_deref()
+    }
+
+    /// The duration announced by the server in response headers, when present.
+    pub fn duration_ms(&self) -> Option<u64> {
+        self.shared.duration_ms
     }
 
     /// Whether the server answers range requests.
@@ -405,9 +719,13 @@ impl HttpSource {
 
 impl Drop for HttpSource {
     fn drop(&mut self) {
-        let mut state = self.shared.lock();
-        state.closed = true;
-        state.generation += 1;
+        let old_cancel = {
+            let mut state = self.shared.lock();
+            state.closed = true;
+            state.generation += 1;
+            state.gen_cancel.clone()
+        };
+        cancel(&old_cancel);
         self.shared.wake.notify_all();
     }
 }
@@ -478,6 +796,9 @@ impl Read for HttpSource {
                     // a new request sends, so the deck opens it at its time.
                     log::warn!("a stream made on the way stalled");
                     state.generation += 1;
+                    let old_cancel =
+                        std::mem::replace(&mut state.gen_cancel, Arc::new(AtomicBool::new(false)));
+                    cancel(&old_cancel);
                     state.failure = Some(Failure::reopen_at_time("the stream stopped arriving"));
                 } else if state.stalls > shared.opts.max_retries {
                     state.failure = Some(Failure::new(ErrorKind::Network, "the stream stopped arriving"));
@@ -711,31 +1032,51 @@ impl Shared {
 // Starts over at `pos`, dropping what is held.
 fn restart(shared: &Arc<Shared>, state: &mut State, pos: u64) {
     state.generation += 1;
+    let next_cancel = Arc::new(AtomicBool::new(false));
+    let old_cancel = std::mem::replace(&mut state.gen_cancel, next_cancel.clone());
+    cancel(&old_cancel);
     state.buf.clear();
     state.buf_start = pos;
     state.eof = false;
     state.failure = None;
     state.last_progress = Instant::now();
-    spawn_fetch(shared.clone(), state.generation, pos, None);
+    spawn_fetch(shared.clone(), state.generation, next_cancel, pos, None);
 }
 
 // Carries on from `pos`, the end of what is held.
 fn resume(shared: &Arc<Shared>, state: &mut State, pos: u64) {
     state.generation += 1;
+    let next_cancel = Arc::new(AtomicBool::new(false));
+    let old_cancel = std::mem::replace(&mut state.gen_cancel, next_cancel.clone());
+    cancel(&old_cancel);
     state.last_progress = Instant::now();
-    spawn_fetch(shared.clone(), state.generation, pos, None);
+    spawn_fetch(shared.clone(), state.generation, next_cancel, pos, None);
 }
 
-fn spawn_fetch(shared: Arc<Shared>, generation: u64, offset: u64, body: Option<Body>) {
+fn spawn_fetch(
+    shared: Arc<Shared>,
+    generation: u64,
+    gen_cancel: Arc<AtomicBool>,
+    offset: u64,
+    body: Option<Body>,
+) {
     let spawned = thread::Builder::new()
         .name("octo-http".into())
-        .spawn(move || fetch(shared, generation, offset, body));
+        .spawn(move || fetch(shared, generation, gen_cancel, offset, body));
     if let Err(e) = spawned {
         log::error!("could not start a fetch thread: {e}");
     }
 }
 
-fn fetch(shared: Arc<Shared>, generation: u64, mut offset: u64, mut body: Option<Body>) {
+fn fetch(
+    shared: Arc<Shared>,
+    generation: u64,
+    gen_cancel: Arc<AtomicBool>,
+    mut offset: u64,
+    mut body: Option<Body>,
+) {
+    let _opts_scope = CancelScope::enter(shared.opts.cancel.clone());
+    let _gen_scope = CancelScope::enter(Some(gen_cancel));
     let live = shared.opts.live;
     let mut failures = 0u32;
     let mut chunk = vec![0u8; CHUNK];
@@ -904,6 +1245,7 @@ fn backoff(shared: &Shared, generation: u64, failures: u32) -> bool {
 // Asks for the stream from byte `from`, at the stream's own address each
 // time: an address a redirect gave before is never asked straight away.
 fn request(url: &str, opts: &HttpOptions, from: u64) -> Result<Answer, Failure> {
+    let _scope = CancelScope::enter(opts.cancel.clone());
     let extra = if opts.live {
         // A live stream has no ranges; its server may send titles.
         ("Icy-MetaData", "1".to_string())
@@ -937,6 +1279,9 @@ pub(crate) fn follow(
     let mut at = url.to_string();
     let mut hops = 0;
     loop {
+        if current_cancelled() {
+            return Err(Failure::new(ErrorKind::Network, "cancelled"));
+        }
         let mut req = agent.get(at.as_str());
         let own = home.as_ref().zip(origin(&at)).filter(|(home, to)| same_server(home, to));
         if let Some((_, to)) = own {
@@ -1097,6 +1442,31 @@ fn is_final(failure: &Failure) -> bool {
 // A content type without its parameters, in lowercase.
 fn plain_type(content_type: &str) -> String {
     content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
+}
+
+// Duration announced by the server, in milliseconds, from X-Octo-Duration-Ms,
+// X-Content-Duration (seconds), or X-Octo-Seconds (seconds).
+fn header_duration_ms(headers: &ureq::http::HeaderMap) -> Option<u64> {
+    if let Some(ms) = header_values(headers, "x-octo-duration-ms")
+        .next()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+    {
+        return Some(ms);
+    }
+    for name in ["x-content-duration", "x-octo-seconds"] {
+        if let Some(secs) = header_values(headers, name)
+            .next()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|&s| s.is_finite() && s > 0.0)
+        {
+            let ms = (secs * 1_000.0).round() as u64;
+            if ms > 0 {
+                return Some(ms);
+            }
+        }
+    }
+    None
 }
 
 // How many audio bytes a live server puts between its in-stream titles.

@@ -250,7 +250,7 @@ impl Deck {
 
 impl Drop for Deck {
     fn drop(&mut self) {
-        self.shared.cancel.store(true, Ordering::Relaxed);
+        crate::source::http::cancel(&self.shared.cancel);
         let mut state = self.shared.lock();
         state.stop = true;
         self.shared.wake.notify_all();

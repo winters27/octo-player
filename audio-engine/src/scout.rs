@@ -168,7 +168,7 @@ impl ScoutJob {
 
 impl Drop for ScoutJob {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        crate::source::http::cancel(&self.cancel);
     }
 }
 

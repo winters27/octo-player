@@ -16,7 +16,7 @@ use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Tr
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::{MetadataOptions, StandardTag};
 use symphonia::core::packet::Packet;
-use symphonia::core::units::{Time, TimeBase, Timestamp};
+use symphonia::core::units::{Duration as SymphoniaDuration, Time, TimeBase, Timestamp};
 
 use crate::error::{ErrorKind, Failure};
 use crate::sound::replaygain::{self, ReplayGainInfo};
@@ -86,6 +86,8 @@ struct Track {
     time_base: Option<TimeBase>,
     opus_time: Option<(TimeBase, i64)>,
     sample_rate: u32,
+    container_sample_rate: u32,
+    he_aac_core: bool,
     channels: usize,
     bits_per_sample: Option<u32>,
 }
@@ -97,12 +99,22 @@ impl Decoder {
         if let Some(ext) = &opened.hint {
             hint.with_extension(ext);
         }
+        let header_duration_ms = opened.duration_ms;
         let format = probe(&hint, opened.source, opened.remote)?;
         let mut decoder = Self::with_format(format, hint, opened.remote, opened.live)?;
         decoder.periods = opened.periods;
         if decoder.live {
             // Whatever a live stream's header guesses, it has no end.
             decoder.info.duration_ms = None;
+        } else if let Some(server_ms) = header_duration_ms.filter(|&ms| ms > 0) {
+            // Prefer server-announced duration when the container carries none
+            // (chunked transcodes) or a partial fragmented-MP4 header reports
+            // less than half the real track length.
+            let container_too_short =
+                opened.remote && decoder.info.duration_ms.is_some_and(|d| d < server_ms / 2);
+            if decoder.info.duration_ms.is_none() || container_too_short {
+                decoder.info.duration_ms = Some(server_ms);
+            }
         }
         Ok(decoder)
     }
@@ -121,10 +133,14 @@ impl Decoder {
         let sample_rate = parts.sample_rate;
         let short_name = parts.decoder.codec_info().short_name.to_string();
         let lossless = ["flac", "alac", "pcm", "wav"].iter().any(|n| short_name.starts_with(n));
-        let duration_ms = track.num_frames.map(|frames| frames * 1_000 / sample_rate as u64).or_else(|| {
-            let (tb, dur) = (track.time_base?, track.duration?);
-            tb.calc_duration(dur).map(|t| (t.as_secs_f64() * 1_000.0) as u64)
-        });
+        let duration_ms = track_duration_ms(
+            track.num_frames,
+            track.time_base,
+            track.duration,
+            parts.container_sample_rate,
+            sample_rate,
+            parts.he_aac_core,
+        );
         let info = TrackInfo {
             codec: short_name,
             lossless,
@@ -318,8 +334,11 @@ impl Decoder {
 
 // Reads a stream's header into a format reader.
 fn probe(hint: &Hint, source: Box<dyn MediaSource>, remote: bool) -> Result<Box<dyn FormatReader>, Failure> {
-    // Streams read in bigger steps, so fewer small reads wait on the network.
-    let buffer_len = if remote { 256 << 10 } else { 64 << 10 };
+    // HttpSource already reads ahead 4 MiB in its background thread, so a
+    // 64 KiB probe buffer lets remote headers finish probing on the first
+    // network chunks instead of stalling until 256 KiB arrives.
+    let _ = remote;
+    let buffer_len = 64 << 10;
     let failed = Arc::new(Mutex::new(None));
     let watched = Watched { inner: source, failed: failed.clone() };
     let mss = MediaSourceStream::new(Box::new(watched), MediaSourceStreamOptions { buffer_len });
@@ -393,7 +412,8 @@ fn audio_track(format: &mut dyn FormatReader, live: bool) -> Result<Track, Failu
     let Some(CodecParameters::Audio(params)) = track.codec_params.as_ref() else {
         return Err(Failure::new(ErrorKind::Unsupported, "the audio track has no codec"));
     };
-    let params = aac_core(params);
+    let orig_sample_rate = params.sample_rate.filter(|&r| r > 0);
+    let (params, he_aac_core) = aac_core(params);
     let decoder = codecs()
         .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(!live))
         .map_err(|e| failure("no decoder for this codec", e))?;
@@ -401,6 +421,7 @@ fn audio_track(format: &mut dyn FormatReader, live: bool) -> Result<Track, Failu
     // may give the full rate while the decoder plays the core at half of it.
     let own = decoder.codec_params();
     let sample_rate = own.sample_rate.or(params.sample_rate).filter(|&r| r > 0).unwrap_or(44_100);
+    let container_sample_rate = orig_sample_rate.unwrap_or(sample_rate);
     let channels = own.channels.as_ref().or(params.channels.as_ref()).map(|c| c.count()).unwrap_or(2).max(1);
     // Opus whose packets are not timed in 48 kHz frames (WebM times them in
     // milliseconds): its pre-skip, from the OpusHead the track carries.
@@ -417,23 +438,49 @@ fn audio_track(format: &mut dyn FormatReader, live: bool) -> Result<Track, Failu
         time_base: track.time_base,
         opus_time,
         sample_rate,
+        container_sample_rate,
+        he_aac_core,
         channels,
         bits_per_sample: params.bits_per_sample,
     })
 }
 
+// Computes the track's duration in milliseconds. For HE-AAC whose SBR/PS
+// extension was stripped to its half-rate AAC-LC core, the container's
+// `num_frames` is still counted at the full rate, so dividing by the halved
+// decoder rate would double the reported length.
+pub(crate) fn track_duration_ms(
+    num_frames: Option<u64>,
+    time_base: Option<TimeBase>,
+    duration: Option<SymphoniaDuration>,
+    container_sample_rate: u32,
+    decoder_sample_rate: u32,
+    he_aac_core: bool,
+) -> Option<u64> {
+    let from_time_base = || {
+        let (tb, dur) = (time_base?, duration?);
+        tb.calc_duration(dur).map(|t| (t.as_secs_f64() * 1_000.0) as u64)
+    };
+    let rate = container_sample_rate.max(decoder_sample_rate).max(1) as u64;
+    if he_aac_core {
+        return from_time_base().or_else(|| num_frames.map(|frames| frames * 1_000 / rate));
+    }
+    num_frames.map(|frames| frames * 1_000 / rate).or_else(from_time_base)
+}
+
 // HE-AAC described in full (SBR or PS in the AudioSpecificConfig) as its
 // AAC-LC core, which the AAC decoder plays: the same sound without the
 // rebuilt high band, at half the rate. Anything else is left as it is.
-fn aac_core(params: &AudioCodecParameters) -> AudioCodecParameters {
+fn aac_core(params: &AudioCodecParameters) -> (AudioCodecParameters, bool) {
     let mut params = params.clone();
     if params.codec != CODEC_ID_AAC {
-        return params;
+        return (params, false);
     }
     if let Some(core) = params.extra_data.as_deref().and_then(lc_core_config) {
         params.extra_data = Some(Box::new(core));
+        return (params, true);
     }
-    params
+    (params, false)
 }
 
 // The two-byte AAC-LC AudioSpecificConfig of an HE-AAC one, or `None` when
@@ -590,4 +637,33 @@ fn failure(what: &str, e: DecodeError) -> Failure {
         _ => ErrorKind::Decode,
     };
     Failure::new(kind, format!("{what}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn he_aac_core_does_not_double_duration() {
+        let tb_full = TimeBase::new(NonZeroU32::new(1).unwrap(), NonZeroU32::new(44_100).unwrap());
+        let dur_full = Some(SymphoniaDuration::from(8_820_000u64));
+        // 200 seconds at 44,100 Hz full rate, decoded as 22,050 Hz AAC-LC core.
+        assert_eq!(
+            track_duration_ms(Some(8_820_000), Some(tb_full), dur_full, 44_100, 22_050, true),
+            Some(200_000)
+        );
+        // Even if container reported 22,050 in stsd while mdhd time_base is 1/44100.
+        assert_eq!(
+            track_duration_ms(Some(8_820_000), Some(tb_full), dur_full, 22_050, 22_050, true),
+            Some(200_000)
+        );
+        // Even without time_base, container full rate avoids 2x doubling.
+        assert_eq!(track_duration_ms(Some(8_820_000), None, None, 44_100, 22_050, true), Some(200_000));
+        // Standard non-HE-AAC track unchanged.
+        assert_eq!(
+            track_duration_ms(Some(8_820_000), Some(tb_full), dur_full, 44_100, 44_100, false),
+            Some(200_000)
+        );
+    }
 }

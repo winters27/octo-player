@@ -655,10 +655,9 @@ impl Player {
             return;
         }
         let playing = self
-            .mixer
-            .as_ref()
-            .and_then(|m| m.lane())
-            .map(|l| l.current().key())
+            .lost_at
+            .map(|m| m.key)
+            .or_else(|| self.mixer.as_ref().and_then(|m| m.lane()).map(|l| l.current().key()))
             .or_else(|| self.current_entry().map(|e| e.key));
         let old = std::mem::take(&mut self.queue);
         self.queue = self.reuse_entries(old, items);
@@ -776,21 +775,30 @@ impl Player {
         let previous = self.heard.and_then(|k| self.index_of(k));
         let loudness = self.loudness(index, previous);
         // A stream waits until `start_after` of it is decoded (or all of it,
-        // when shorter); a file starts at once.
+        // when shorter); a file starts at once. Reuse an already-prepared
+        // upcoming deck for the same key at 0.0 s instead of dropping it and
+        // reopening the stream cold.
         let entry = &self.queue[index];
-        self.gated = self.start_after > 0.0 && crate::source::is_remote(&entry.item.source);
-        let deck = if self.gated {
-            Deck::open_ahead(
-                entry.key,
-                entry.item.source.clone(),
-                secs,
-                self.http_for(index),
-                self.start_after,
-            )
+        let key = entry.key;
+        let reused = if secs == 0.0
+            && self
+                .upcoming
+                .as_ref()
+                .is_some_and(|u| u.key == key && !matches!(u.deck.status(), DeckStatus::Failed(_)))
+        {
+            self.upcoming.take().map(|u| u.deck)
         } else {
-            self.open_deck(index, secs)
+            None
         };
-        let key = self.queue[index].key;
+        self.gated =
+            reused.is_none() && self.start_after > 0.0 && crate::source::is_remote(&entry.item.source);
+        let deck = match reused {
+            Some(deck) => deck,
+            None if self.gated => {
+                Deck::open_ahead(key, entry.item.source.clone(), secs, self.http_for(index), self.start_after)
+            }
+            None => self.open_deck(index, secs),
+        };
         self.drop_prepared();
         self.flush_output(Moment { key, secs });
         let rate = self.out.as_ref().map(|o| o.opened.rate()).unwrap_or(48_000);
