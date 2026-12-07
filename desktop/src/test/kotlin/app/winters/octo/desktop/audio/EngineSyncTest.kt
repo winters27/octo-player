@@ -654,4 +654,47 @@ class EngineSyncTest {
         engine.emit(EngineEvent.TrackStarted(itemId(p.key("s2")), 1u, null))
         assertEquals("s2", p.state.value.current?.song?.id)
     }
+
+    @Test
+    fun rapidDoubleSkipIgnoresLatePositionsFromFirstTrack() {
+        val (p, engine) = setUp()
+        p.play(songs)
+        engine.emit(EngineEvent.TrackStarted(itemId(p.key("s1")), 0u, null))
+        p.next() // s1 -> s2
+        p.next() // s2 -> s3
+        assertEquals("s3", p.state.value.current?.song?.id)
+        // Even after the normal expect window passes, a late tick from s1 (the
+        // first skipped track) must not snap the UI back from s3.
+        now += 5_000
+        engine.emit(EngineEvent.Position(itemId(p.key("s1")), 12_000.0))
+        assertEquals("s3", p.state.value.current?.song?.id)
+        engine.emit(EngineEvent.Position(itemId(p.key("s2")), 0.0))
+        assertEquals("s3", p.state.value.current?.song?.id)
+    }
+
+    @Test
+    fun trackStartedForNextSongIsNotSuppressedByStaleBufferingFlag() {
+        val (p, engine) = setUp()
+        p.play(songs)
+        engine.emit(EngineEvent.TrackStarted(itemId(p.key("s1")), 0u, null))
+        p.next() // expecting s2
+        engine.emit(EngineEvent.Buffering(itemId(p.key("s2"))))
+        // s2 failed silently or auto-advanced to s3 after the expect window;
+        // buffering must not suppress TrackStarted(s3) forever.
+        now += 5_000
+        engine.emit(EngineEvent.TrackStarted(itemId(p.key("s3")), 2u, null))
+        assertEquals("s3", p.state.value.current?.song?.id)
+    }
+
+    @Test
+    fun globalErrorClearsExpectingSoSubsequentTrackStartsFollow() {
+        val (p, engine) = setUp()
+        p.play(songs)
+        engine.emit(EngineEvent.TrackStarted(itemId(p.key("s1")), 0u, null))
+        p.next() // expecting s2
+        engine.emit(EngineEvent.Error(ErrorKind.DEVICE, "output failed", null))
+        // Immediately after a global error, whatever track actually starts wins.
+        engine.emit(EngineEvent.TrackStarted(itemId(p.key("s3")), 2u, null))
+        assertEquals("s3", p.state.value.current?.song?.id)
+    }
 }

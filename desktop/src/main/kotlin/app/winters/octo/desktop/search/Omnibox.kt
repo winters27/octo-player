@@ -77,13 +77,16 @@ fun omniSections(text: String, found: SearchFound?, commands: List<Command>, rec
         val outside = found?.outside
         if (outside != null && !outside.isEmpty) {
             val songs = outside.songs
-            add(
-                OmniSection(
-                    "Not in your library",
-                    songs.take(OUTSIDE).mapIndexed { i, song -> OmniItem.SongHit(song, songs, i, outside = true) } +
-                        outside.albums.take(1).map { OmniItem.AlbumHit(it, outside = true) },
-                ),
-            )
+            val seenAlbums = HashSet<String>()
+            val albums = (outside.albums.take(1) + outside.partAlbums.take(1)).filter { seenAlbums.add(it.id) }
+            val outsideItems = buildList<OmniItem> {
+                songs.take(OUTSIDE).forEachIndexed { i, song -> add(OmniItem.SongHit(song, songs, i, outside = true)) }
+                outside.artists.take(1).forEach { add(OmniItem.ArtistHit(it, outside = true)) }
+                albums.forEach { add(OmniItem.AlbumHit(it, outside = true)) }
+            }
+            if (outsideItems.isNotEmpty()) {
+                add(OmniSection("Not in your library", outsideItems))
+            }
         }
         if (found != null) add(OmniSection("", listOf(OmniItem.SeeAll(typed))))
     }

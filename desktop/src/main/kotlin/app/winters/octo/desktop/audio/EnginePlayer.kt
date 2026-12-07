@@ -155,7 +155,7 @@ class EnginePlayer(
     // buffering does not expire the wait.
     private var expecting: Long? = null
     private var expectingSince = 0L
-    private var skippedFrom: Long? = null
+    private val skippedFrom = LinkedHashSet<Long>()
 
     // The last position shown for the current entry, for the moment the
     // engine is already heard on the next one before its news arrives.
@@ -643,7 +643,7 @@ class EnginePlayer(
             mirror = emptyList()
             forgetGone()
             pending = null
-            expecting = null
+            clearExpecting()
             engine.load(emptyList(), 0, 0, false)
             return
         }
@@ -657,7 +657,7 @@ class EnginePlayer(
             mirror = emptyList()
             forgetGone()
             pending = null
-            expecting = null
+            clearExpecting()
             lastShown = 0
             engine.load(emptyList(), 0, 0, false)
             return
@@ -765,23 +765,26 @@ class EnginePlayer(
     }
 
     private fun expect(key: Long, from: Long? = null) {
+        expecting?.takeIf { it != key }?.let { skippedFrom.add(it) }
+        from?.takeIf { it != key }?.let { skippedFrom.add(it) }
+        skippedFrom.remove(key)
         expecting = key
         expectingSince = clock()
-        skippedFrom = from?.takeIf { it != key }
     }
 
     private fun clearExpecting() {
         expecting = null
-        skippedFrom = null
+        skippedFrom.clear()
     }
 
     // A jump's song is awaited, and not for so long that it never came.
-    // Late events from the outgoing track we skipped away from never snap the
-    // UI back, and active buffering keeps waiting while the stream opens.
-    private fun stillExpecting(candidateKey: Long? = null): Boolean {
+    // Late events from any outgoing track we skipped away from never snap the
+    // UI back, and active buffering keeps waiting for position ticks while the
+    // stream opens.
+    private fun stillExpecting(candidateKey: Long? = null, extendWhileBuffering: Boolean = true): Boolean {
         if (expecting == null) return false
-        if (candidateKey != null && candidateKey == skippedFrom) return true
-        return buffering || clock() - expectingSince < EXPECT_MS
+        if (candidateKey != null && candidateKey in skippedFrom) return true
+        return (extendWhileBuffering && buffering) || clock() - expectingSince < EXPECT_MS
     }
 
     private fun setPending(key: Long, ms: Long) {
@@ -853,7 +856,7 @@ class EnginePlayer(
                     } else {
                         if (failed == null || failed.key == current) soundPlaying = false
                         problem = PlayProblem(plainWords(event.kind, failed?.song?.isExternal == true), failed?.song, event.message.takeIf(String::isNotBlank))
-                        if (keyOfItem(event.itemId) == expecting) clearExpecting()
+                        if (event.itemId == null || keyOfItem(event.itemId) == expecting) clearExpecting()
                     }
                 }
                 is EngineEvent.StreamTitle -> {
@@ -914,7 +917,7 @@ class EnginePlayer(
         if (key == null || queue.songs.none { it.key == key }) return
         val waiting = expecting
         if (waiting != null && key != waiting) {
-            if (stillExpecting(key)) return
+            if (stillExpecting(key, extendWhileBuffering = false)) return
             // The song a jump went for never came: what is heard wins.
             clearExpecting()
         }

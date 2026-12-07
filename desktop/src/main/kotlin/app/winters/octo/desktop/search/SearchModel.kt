@@ -19,6 +19,7 @@ import app.winters.octo.subsonic.Playlist
 import app.winters.octo.subsonic.SearchResult
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -289,8 +290,19 @@ class SearchModel(
             if (pause) delay(SEARCH_AFTER_MS)
             val sent = try {
                 ask(query, filter)
-            } catch (e: SubsonicException) {
-                state = if (local != null && online) SearchState.Done(SearchFound(local, OutsideResults()), OnlinePhase.Failed(e.userMessage())) else if (local != null) SearchState.Done(SearchFound(local, OutsideResults())) else SearchState.Failed(e.userMessage())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = (e as? SubsonicException)?.userMessage()
+                    ?: e.message?.takeIf(String::isNotBlank)
+                    ?: "Search failed."
+                state = if (local != null && online) {
+                    SearchState.Done(SearchFound(local, OutsideResults()), OnlinePhase.Failed(message))
+                } else if (local != null) {
+                    SearchState.Done(SearchFound(local, OutsideResults()))
+                } else {
+                    SearchState.Failed(message)
+                }
                 return@launch
             }
             val shown = (state as? SearchState.Done)?.found?.library

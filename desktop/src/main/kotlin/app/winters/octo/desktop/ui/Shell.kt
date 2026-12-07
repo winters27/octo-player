@@ -101,9 +101,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import app.winters.octo.ui.downloads.onTheWayCount
 import app.winters.octo.design.AccentAction
 import app.winters.octo.design.Ambience
 import app.winters.octo.design.ControlHeight
@@ -257,6 +259,7 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
             // While the full player shows, the pop-ups frost it, not the
             // window's colours under it.
             val playerBackdrop = rememberHazeState()
+            var downloadsBeside by remember { mutableStateOf(true) }
             val shown = LocalWindowShown.current && !covered
             CompositionLocalProvider(LocalWindowShown provides shown) {
                 // The colours the glass frosts. Chrome (title bar, sidebar,
@@ -284,7 +287,9 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                     }
                 } else {
                     CompositionLocalProvider(LocalWindowShown provides shown) {
-                        Box(Modifier.fillMaxSize().drawnUnless(covered)) { SignedInFrame(app, chromeBackdrop, backdrop, parts) }
+                        Box(Modifier.fillMaxSize().drawnUnless(covered)) {
+                            SignedInFrame(app, chromeBackdrop, backdrop, parts, onDownloadsBeside = { downloadsBeside = it })
+                        }
                     }
                     AnimatedVisibility(player, enter = fadeIn(motionFade()), exit = fadeOut(motionFade())) {
                         OverArt { FullPlayer(app, Modifier.fillMaxSize().hazeSource(playerBackdrop).part(parts, parts.full, app), top = FrameSize.TitleBar) }
@@ -294,8 +299,33 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                 OverArt(enabled = overArt) { Box(Modifier.part(parts, parts.title, app)) { TitleBar(app, frame, onClose) } }
             }
             // A pop-up keeps the look it opened with until it closes.
-            OverArt(enabled = overArt) { HoldLook(app.popups.open) { PopupLayer(app.popups, if (playerShows && connection != null) playerBackdrop else backdrop) } }
-            OverArt(enabled = connection == null) { DragLabel(drag) }
+            val activeBackdrop = if (playerShows && connection != null) playerBackdrop else backdrop
+            OverArt(enabled = overArt) { HoldLook(app.popups.open) { PopupLayer(app.popups, activeBackdrop) } }
+            val downloadsDrawer = app.downloads?.takeIf { it.supported == true }
+            val downloadRows by (downloadsDrawer?.rows?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+            val downloadsVisible = downloadsDrawer != null && pillShows(app, onTheWayCount(downloadRows))
+            val noticeBottom = noticeBottomDp(
+                beside = downloadsBeside,
+                downloadsVisible = downloadsVisible,
+                fullPlayer = playerShows,
+                signedIn = connection != null,
+            )
+            // Notices live at the top shell layer so they stay visible above
+            // the full player, sign-in page, and pop-ups, and clear the
+            // downloads pill whenever narrow windows stack it above the bar.
+            app.notice?.let {
+                OverArt(enabled = overArt) {
+                    Notice(
+                        it, app.noticeDetail, app.actionFor(it), activeBackdrop,
+                        onHover = { over -> app.noticeHovered = over },
+                        onClose = { app.notice = null; app.noticeDetail = null; app.noticeHovered = false },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(start = PageSide, end = PageSide, bottom = noticeBottom),
+                    )
+                }
+            }
+            OverArt(enabled = overArt) { DragLabel(drag) }
             if (frame != null) ResizeEdges(frame)
         }
     }
@@ -530,9 +560,33 @@ internal class SlotFocus {
 @Composable
 private fun motionFade() = tween<Float>(motionScale().ms(OctoDuration.Neutral))
 
+// Bottom inset of the floating DownloadsPill relative to the page foot.
+internal fun downloadsPillBottomDp(beside: Boolean): Dp =
+    if (beside) FrameSize.PlayerGap + (FrameSize.Player - DownloadsPillHeight) / 2
+    else FrameSize.PlayerGap + FrameSize.Player + Space.M
+
+// Bottom inset of top-level Notice toasts so they clear PlayerBar and,
+// on narrow windows, a stacked DownloadsPill.
+internal fun noticeBottomDp(
+    beside: Boolean,
+    downloadsVisible: Boolean,
+    fullPlayer: Boolean,
+    signedIn: Boolean,
+): Dp = when {
+    !signedIn || fullPlayer -> Space.Page
+    !beside && downloadsVisible -> downloadsPillBottomDp(beside = false) + DownloadsPillHeight + Space.S
+    else -> FrameSize.Player + FrameSize.PlayerGap + Space.M
+}
+
 // The frame and the page inside it.
 @Composable
-private fun SignedInFrame(app: AppState, chromeBackdrop: HazeState, backdrop: HazeState, parts: FrameFocus) {
+private fun SignedInFrame(
+    app: AppState,
+    chromeBackdrop: HazeState,
+    backdrop: HazeState,
+    parts: FrameFocus,
+    onDownloadsBeside: (Boolean) -> Unit = {},
+) {
     val settings by app.settings.state.collectAsState()
     val saved = settings.frame
     // Widths follow a drag at once, and are saved when it ends.
@@ -675,18 +729,6 @@ private fun SignedInFrame(app: AppState, chromeBackdrop: HazeState, backdrop: Ha
                                     },
                             ) { PageHost(app) }
                         }
-                        // The notice floats over the page, above the player, so its coming and
-                        // going never moves the page.
-                        app.notice?.let {
-                            Notice(
-                                it, app.noticeDetail, app.actionFor(it), backdrop,
-                                onHover = { over -> app.noticeHovered = over },
-                                onClose = { app.notice = null; app.noticeDetail = null; app.noticeHovered = false },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(start = PageSide, end = PageSide, bottom = LocalBottomRoom.current + Space.M),
-                            )
-                        }
                     }
                 }
                 if (openPanel != null && panelFit?.panel != null) {
@@ -756,7 +798,8 @@ private fun SignedInFrame(app: AppState, chromeBackdrop: HazeState, backdrop: Ha
                 // with the player where there is room beside it, else just
                 // above it, so it never covers the player.
                 val beside = (shown.page - ends) / 2 >= DownloadsPillRoom
-                val pillBottom = if (beside) FrameSize.PlayerGap + (FrameSize.Player - DownloadsPillHeight) / 2 else FrameSize.PlayerGap + FrameSize.Player + Space.M
+                SideEffect { onDownloadsBeside(beside) }
+                val pillBottom = downloadsPillBottomDp(beside)
                 DownloadsPill(app, backdrop, Modifier.align(Alignment.BottomEnd).padding(end = Space.Page, bottom = pillBottom))
             }
         }

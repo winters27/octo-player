@@ -2,7 +2,7 @@ package app.winters.octo.radio
 
 import app.winters.octo.catalog.SongIdentity
 import app.winters.octo.catalog.searchKey
-import app.winters.octo.discovery.knownLengthMs
+import app.winters.octo.discovery.listedLengthMs
 import app.winters.octo.server.serverTime
 import app.winters.octo.subsonic.Song
 
@@ -46,7 +46,7 @@ fun Song.radioSong(rating: Int = userRating ?: 0): RadioSong = RadioSong(
     album = albumId ?: album,
     genres = genres.ifEmpty { listOfNotNull(genre?.trim()?.takeIf(String::isNotEmpty)) },
     year = year,
-    durationMs = knownLengthMs(this),
+    durationMs = listedLengthMs(this),
     composers = displayComposer?.split(',', ';', '/')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty(),
     liked = starred != null,
     rating = rating,
