@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 // The read grants on cover addresses that one playback service gives the
 // apps that browse it (a car's screen, a Bluetooth stereo). Nothing those
@@ -27,7 +29,8 @@ class CarArtGrants(
         require(maxPerPackage > 0 && maxPackages > 0)
     }
 
-    private val lock = Any()
+    private val lock = ReentrantLock()
+    private val drained = lock.newCondition()
     private var closed = false
     private var inFlight = 0
     private val granted = LinkedHashMap<String, LinkedHashSet<Uri>>()
@@ -44,7 +47,7 @@ class CarArtGrants(
         val batch = uris.distinct().take(maxPerPackage)
         val toGrant = ArrayList<Uri>()
         val toRevoke = ArrayList<Pair<String, Uri>>()
-        synchronized(lock) {
+        lock.withLock {
             if (closed) return
             val seen = granted.remove(packageName) ?: LinkedHashSet()
             granted[packageName] = seen
@@ -80,9 +83,9 @@ class CarArtGrants(
             for (uri in toGrant) grantOne(packageName, uri)
             for ((pkg, uri) in toRevoke) revokeOne(pkg, uri)
         } finally {
-            synchronized(lock) {
+            lock.withLock {
                 inFlight--
-                if (inFlight == 0) (lock as Object).notifyAll()
+                if (inFlight == 0) drained.signalAll()
             }
         }
     }
@@ -91,11 +94,11 @@ class CarArtGrants(
     // grant/revoke IPC finishes.
     fun close() {
         var shouldRevoke = false
-        synchronized(lock) {
+        lock.withLock {
             if (closed) return
             closed = true
             while (inFlight > 0) {
-                runCatching { (lock as Object).wait() }
+                runCatching { drained.await() }
             }
             granted.clear()
             packagesHeld.set(0)

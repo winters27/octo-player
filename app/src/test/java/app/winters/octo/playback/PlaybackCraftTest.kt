@@ -1,6 +1,6 @@
 package app.winters.octo.playback
 
-import android.net.TestUri
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
@@ -16,12 +16,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.io.IOException
 
 @OptIn(UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
 class PlaybackCraftTest {
     private fun httpError(code: Int): HttpDataSource.InvalidResponseCodeException {
-        val spec = DataSpec.Builder().setUri(TestUri("https://music.example.com/rest/stream?id=1")).build()
+        val spec = DataSpec.Builder().setUri(Uri.parse("https://music.example.com/rest/stream?id=1")).build()
         return HttpDataSource.InvalidResponseCodeException(code, "HTTP $code", null, emptyMap(), spec, ByteArray(0))
     }
 

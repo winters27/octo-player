@@ -1025,7 +1025,7 @@ mod tests {
         use std::sync::atomic::AtomicUsize;
 
         fn wav_for(rate: u32, secs: usize) -> Vec<u8> {
-            let pcm_len = (rate as u32) * 2 * 2 * (secs as u32);
+            let pcm_len = rate * 2 * 2 * (secs as u32);
             let mut wav = Vec::with_capacity(44 + pcm_len as usize);
             wav.extend_from_slice(b"RIFF");
             wav.extend_from_slice(&(36 + pcm_len).to_le_bytes());

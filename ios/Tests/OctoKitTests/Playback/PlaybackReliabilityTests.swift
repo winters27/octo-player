@@ -107,7 +107,10 @@ import Testing
         #expect(try SourceText.at("StreamCache.shared.read(", in: readSaved) < SourceText.at("condition.lock()", in: readSaved))
 
         // After readSaved releases and re-acquires condition, read() re-checks EOF and clamps end.
-        let readMethod = try SourceText.slice(byteSource, from: "    func read(at offset: Int64,", to: "\n    }\n")
+        let readMethod = try SourceText.slice(
+            byteSource,
+            from: "    func read(at offset: Int64, into buffer: UnsafeMutableRawPointer, count: Int) throws -> Int {\n        condition.lock()",
+            to: "\n    }\n")
         let afterReadSaved = try SourceText.slice(readMethod, from: "if let saved = readSaved(", to: "if let failure")
         #expect(afterReadSaved.contains("if let total, offset >= total { return 0 }"))
         #expect(afterReadSaved.contains("end = total.map { min(offset + Int64(count), $0) } ?? offset + Int64(count)"))
