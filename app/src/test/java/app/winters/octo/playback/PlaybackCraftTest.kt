@@ -3,10 +3,12 @@ package app.winters.octo.playback
 import android.net.TestUri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import app.winters.octo.sound.MixTuning
+import app.winters.octo.subsonic.gateway.SignInPageAnswer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -89,5 +91,36 @@ class PlaybackCraftTest {
     @Test
     fun mixerWatchdogDefaultRecoversFasterThanTenSeconds() {
         assertEquals(4_000L, MixTuning().watchdogMs)
+    }
+
+    @Test
+    fun offlineNetworkErrorsWaitInPlaceWhileSongSpecificErrorsSkip() {
+        val unavailable = PlaybackException(
+            "offline",
+            StreamUnavailable("No connection"),
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        )
+        val netDrop = PlaybackException(
+            "drop",
+            IOException("Network is unreachable"),
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        )
+        assertEquals(PlaybackErrorAction.WaitOffline, playbackErrorAction(unavailable, online = false))
+        assertEquals(PlaybackErrorAction.WaitOffline, playbackErrorAction(netDrop, online = false))
+        // When online, network errors follow normal skip/retry behavior.
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(netDrop, online = true))
+
+        // Song-specific failures (404, 410, sign-in page, missing local file, unsupported format)
+        // must always skip and count toward the skip cap even if offline.
+        val missing404 = PlaybackException("404", httpError(404), PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        val gone410 = PlaybackException("410", httpError(410), PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        val signIn = PlaybackException("signin", SignInPageAnswer(null, 200), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+        val unsupported = PlaybackException("fmt", null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED)
+        val localMissing = PlaybackException("file", null, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(missing404, online = false))
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(gone410, online = false))
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(signIn, online = false))
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(unsupported, online = false))
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(localMissing, online = false))
     }
 }

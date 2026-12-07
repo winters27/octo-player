@@ -81,7 +81,9 @@ class CarArtGrantsTest {
         val granting = thread { grants.grant("car", listOf(cover("a"))) }
         assertTrue(inside.await(5, TimeUnit.SECONDS))
         val closing = thread { grants.close() }
-        waitUntil("the close waits for the grant") { closing.state == Thread.State.BLOCKED || !closing.isAlive }
+        waitUntil("the close waits for the grant") {
+            closing.state == Thread.State.BLOCKED || closing.state == Thread.State.WAITING || !closing.isAlive
+        }
         goOn.countDown()
         granting.join(5_000)
         closing.join(5_000)
@@ -195,6 +197,36 @@ class CarArtGrantsTest {
             ),
             calls,
         )
+    }
+
+    @Test
+    fun concurrentGrantsDoNotHoldLockDuringSlowIpc() {
+        val firstInside = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val secondDone = CountDownLatch(1)
+        val grants = CarArtGrants(
+            grantOne = { p, u ->
+                if (p == "car.slow") {
+                    firstInside.countDown()
+                    releaseFirst.await(5, TimeUnit.SECONDS)
+                }
+                calls += "grant $p $u"
+            },
+            revokeEvery = { calls += "revoke $it" },
+            root = root,
+        )
+        val slow = thread { grants.grant("car.slow", listOf(cover("a"))) }
+        assertTrue(firstInside.await(5, TimeUnit.SECONDS))
+        val fast = thread {
+            grants.grant("car.fast", listOf(cover("b")))
+            secondDone.countDown()
+        }
+        assertTrue("second grant must not block while first is in IPC", secondDone.await(2, TimeUnit.SECONDS))
+        releaseFirst.countDown()
+        slow.join(5_000)
+        fast.join(5_000)
+        assertTrue(calls.contains("grant car.fast ${cover("b")}"))
+        assertTrue(calls.contains("grant car.slow ${cover("a")}"))
     }
 
     @Test

@@ -39,4 +39,12 @@ class CarArtGrantsSourceTest {
         val end = between(service, "override fun onDestroy()", "private fun showButtons(")
         assertTrue("ending keeps the grants", end.contains("grants.close()"))
     }
+
+    @Test
+    fun queueCoverGrantsStayCappedAtQueueWindow() {
+        val service = source("playback/OctoPlaybackService.kt")
+        val body = between(service, "private fun playingArtUris(): List<Uri>", "private fun grantArtNow(")
+        assertTrue("playingArtUris must cap at QUEUE_WINDOW", body.contains("QUEUE_WINDOW"))
+        assertFalse("playingArtUris must not fill MAX_PER_PACKAGE", body.contains("MAX_PER_PACKAGE"))
+    }
 }

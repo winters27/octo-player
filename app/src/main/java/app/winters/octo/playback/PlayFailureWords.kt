@@ -48,3 +48,31 @@ fun tlsFailureIn(error: Throwable): Boolean = generateSequence(error) { it.cause
 // Whether a sign-in page answered in place of the server, anywhere in this
 // error's causes.
 fun signInPageIn(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(16).any { it is SignInPageAnswer }
+
+// Shown calmly when a streamed song stalls because connectivity dropped (e.g.
+// driving through a tunnel) and will resume automatically once back online.
+const val WAITING_FOR_CONNECTION = "Waiting for a connection"
+
+// How OctoPlaybackService reacts to a song load/play error while playing.
+enum class PlaybackErrorAction { WaitOffline, SkipSong }
+
+// True when a stream failed due to being offline (not a song-specific 404/410,
+// sign-in page, or unsupported/damaged format).
+fun isOfflineNetworkError(error: PlaybackException, online: Boolean): Boolean {
+    if (online) return false
+    if (signInPageIn(error) || permanentHttpErrorIn(error)) return false
+    if (generateSequence<Throwable>(error) { it.cause }.take(16).any { it is StreamUnavailable }) return true
+    return when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        -> true
+        else -> false
+    }
+}
+
+// Offline network errors pause and wait in place instead of skipping through
+// the queue; only song-specific failures skip and count toward the skip cap.
+fun playbackErrorAction(error: PlaybackException, online: Boolean): PlaybackErrorAction =
+    if (isOfflineNetworkError(error, online)) PlaybackErrorAction.WaitOffline else PlaybackErrorAction.SkipSong

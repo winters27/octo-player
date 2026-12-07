@@ -177,6 +177,7 @@ class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var deviceMedia: DeviceMedia
     @Inject lateinit var feedback: Feedback
     @Inject lateinit var offlineDownloads: OfflineDownloads
+    @Inject lateinit var offlineMarks: app.winters.octo.offline.OfflineMarksSource
     @Inject lateinit var switcher: ServerSwitch
     @Inject lateinit var sessions: SessionRepository
     @Inject lateinit var security: app.winters.octo.connection.ConnectionSecurity
@@ -267,6 +268,8 @@ class OctoPlaybackService : MediaLibraryService() {
     private var closed = false
     // A song paused on a changed server certificate, until it is answered.
     private var waitingOnCertificate = false
+    // A streamed song paused while offline, until connectivity returns.
+    private var waitingForConnection = false
     // The home screen widgets: what they show, and what their buttons do.
     private val widgets by lazy { WidgetUpdates(this, scope) }
     private val widgetRemote by lazy { WidgetRemote(this, player, quickPicks) { spec, shuffle -> window.play(PlayRequest(spec, null, shuffle)) } }
@@ -463,6 +466,16 @@ class OctoPlaybackService : MediaLibraryService() {
                 player.play()
             }
         }
+        // A streamed song paused while offline resumes from the same spot
+        // automatically once connectivity returns.
+        scope.launch {
+            offlineMarks.online.collect { up ->
+                if (!up || !waitingForConnection) return@collect
+                waitingForConnection = false
+                player.prepare()
+                player.play()
+            }
+        }
         // A list that joined is in the server's copy of the queue too, even
         // when the window around the song playing did not change.
         scope.launch { window.rejoined.collect { queueChangedForServer() } }
@@ -601,7 +614,8 @@ class OctoPlaybackService : MediaLibraryService() {
 
     // Snapshots the playing queue's ArtworkProvider URIs on the main thread,
     // prioritized around the current item (current, upcoming, then preceding),
-    // deduplicated and capped to CarArtGrants.MAX_PER_PACKAGE.
+    // deduplicated and capped to QUEUE_WINDOW so browse pages do not evict
+    // active queue covers under CarArtGrants.MAX_PER_PACKAGE.
     private fun playingArtUris(): List<Uri> {
         if (!::player.isInitialized) return emptyList()
         val count = player.mediaItemCount
@@ -609,7 +623,7 @@ class OctoPlaybackService : MediaLibraryService() {
         val cur = player.currentMediaItemIndex.coerceIn(0, count - 1)
         val seen = LinkedHashSet<Uri>()
         fun addAt(index: Int) {
-            if (seen.size >= CarArtGrants.MAX_PER_PACKAGE) return
+            if (seen.size >= QUEUE_WINDOW) return
             val uri = player.getMediaItemAt(index).mediaMetadata.artworkUri
             if (uri != null && uri.scheme == "content" && uri.authority == ArtworkProvider.AUTHORITY) {
                 seen.add(uri)
@@ -617,11 +631,11 @@ class OctoPlaybackService : MediaLibraryService() {
         }
         addAt(cur)
         for (i in cur + 1 until count) {
-            if (seen.size >= CarArtGrants.MAX_PER_PACKAGE) break
+            if (seen.size >= QUEUE_WINDOW) break
             addAt(i)
         }
         for (i in cur - 1 downTo 0) {
-            if (seen.size >= CarArtGrants.MAX_PER_PACKAGE) break
+            if (seen.size >= QUEUE_WINDOW) break
             addAt(i)
         }
         return seen.toList()
@@ -883,6 +897,7 @@ class OctoPlaybackService : MediaLibraryService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             reopened = null
+            waitingForConnection = false
             tellPlaying()
             val endedStation = lastId?.takeIf(::isRadio)
             val endedAt = lastIndex
@@ -958,6 +973,14 @@ class OctoPlaybackService : MediaLibraryService() {
                 player.pause()
                 return
             }
+            // Offline on a streamed song: pause in place and wait for the
+            // connection to come back instead of skipping through the queue.
+            if (playbackErrorAction(error, streams.online()) == PlaybackErrorAction.WaitOffline) {
+                waitingForConnection = true
+                player.pause()
+                feedback.show(WAITING_FOR_CONNECTION)
+                return
+            }
             failedInARow++
             val title = player.currentMediaItem?.mediaMetadata?.title?.toString()?.takeIf(String::isNotBlank) ?: "a song"
             val why = playFailureWords(error, player.currentMediaItem?.mediaId.orEmpty().let { isFind(it) && it !in owned })
@@ -980,6 +1003,7 @@ class OctoPlaybackService : MediaLibraryService() {
             updateStationOnAir()
             if (playbackState == Player.STATE_READY) {
                 failedInARow = 0
+                waitingForConnection = false
                 learnLength()
             } else if (playbackState == Player.STATE_ENDED) {
                 learnLength(ended = true)
@@ -1007,6 +1031,7 @@ class OctoPlaybackService : MediaLibraryService() {
 
         // A pause keeps the server's copy of the queue exact.
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) waitingForConnection = false
             if (!playWhenReady) queueChangedForServer(paused = true)
             updateStationOnAir()
         }

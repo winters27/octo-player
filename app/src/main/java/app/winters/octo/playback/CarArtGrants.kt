@@ -29,61 +29,79 @@ class CarArtGrants(
 
     private val lock = Any()
     private var closed = false
+    private var inFlight = 0
     private val granted = LinkedHashMap<String, LinkedHashSet<Uri>>()
 
     // Lets `packageName` read each of `uris` in priority order, capped to
     // `maxPerPackage`, unless the service has ended. A cover granted before
     // adds nothing the system keeps and is refreshed in LRU order, while the
     // oldest covers or packages past the cap are revoked individually.
+    // All system binder IPC runs outside `lock` so concurrent callers never
+    // stall on slow grant/revoke calls, while `close()` waits for in-flight
+    // IPC to finish before revoking the authority root.
     fun grant(packageName: String, uris: List<Uri>) {
         if (uris.isEmpty()) return
         val batch = uris.distinct().take(maxPerPackage)
-        for (uri in batch) {
-            synchronized(lock) {
-                if (closed) return
-                val seen = granted.remove(packageName) ?: LinkedHashSet()
-                granted[packageName] = seen
+        val toGrant = ArrayList<Uri>()
+        val toRevoke = ArrayList<Pair<String, Uri>>()
+        synchronized(lock) {
+            if (closed) return
+            val seen = granted.remove(packageName) ?: LinkedHashSet()
+            granted[packageName] = seen
+            for (uri in batch) {
                 val fresh = !seen.remove(uri)
                 if (fresh) {
-                    grantOne(packageName, uri)
+                    toGrant += uri
                     seen.add(uri)
                     while (seen.size > maxPerPackage) {
                         val evicted = seen.iterator().next()
                         seen.remove(evicted)
-                        revokeOne(packageName, evicted)
+                        toRevoke += packageName to evicted
                     }
                 } else {
                     seen.add(uri)
                 }
-                while (granted.size > maxPackages) {
-                    val eldest = granted.entries.iterator().next()
-                    granted.remove(eldest.key)
-                    eldest.value.forEach { u -> revokeOne(eldest.key, u) }
-                }
-                packagesHeld.set(granted.size)
             }
-        }
-        synchronized(lock) {
-            if (closed) return
-            val seen = granted[packageName] ?: return
+            while (granted.size > maxPackages) {
+                val eldest = granted.entries.iterator().next()
+                granted.remove(eldest.key)
+                eldest.value.forEach { u -> toRevoke += eldest.key to u }
+            }
             for (uri in batch.asReversed()) {
                 if (seen.remove(uri)) seen.add(uri)
+            }
+            packagesHeld.set(granted.size)
+            if (toGrant.isNotEmpty() || toRevoke.isNotEmpty()) {
+                inFlight++
+            }
+        }
+        if (toGrant.isEmpty() && toRevoke.isEmpty()) return
+        try {
+            for (uri in toGrant) grantOne(packageName, uri)
+            for ((pkg, uri) in toRevoke) revokeOne(pkg, uri)
+        } finally {
+            synchronized(lock) {
+                inFlight--
+                if (inFlight == 0) (lock as Object).notifyAll()
             }
         }
     }
 
-    // Takes back every grant under the authority, once.
+    // Takes back every grant under the authority, once, after any in-flight
+    // grant/revoke IPC finishes.
     fun close() {
+        var shouldRevoke = false
         synchronized(lock) {
             if (closed) return
             closed = true
-            try {
-                revokeEvery(root)
-            } finally {
-                granted.clear()
-                packagesHeld.set(0)
+            while (inFlight > 0) {
+                runCatching { (lock as Object).wait() }
             }
+            granted.clear()
+            packagesHeld.set(0)
+            shouldRevoke = true
         }
+        if (shouldRevoke) revokeEvery(root)
     }
 
     companion object {
