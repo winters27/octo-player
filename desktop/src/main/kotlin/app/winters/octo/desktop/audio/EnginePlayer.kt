@@ -26,7 +26,7 @@ import app.winters.octo.desktop.player.libraryFormat
 import app.winters.octo.desktop.player.lineupStep
 import app.winters.octo.desktop.player.liveNow
 import app.winters.octo.desktop.player.shownLive
-import app.winters.octo.discovery.knownLengthMs
+import app.winters.octo.discovery.listedLengthMs
 import app.winters.octo.connection.GatewayWords
 import app.winters.octo.playback.PlayFailure
 import app.winters.octo.playback.QueueSource
@@ -150,9 +150,12 @@ class EnginePlayer(
     private var moves = 0
 
     // After a jump, news of other songs starting is stale until this one
-    // does (or a moment has passed).
+    // does (or a moment has passed). Stale ticks from the track we explicitly
+    // skipped away from (`skippedFrom`) never revert the skip, and active
+    // buffering does not expire the wait.
     private var expecting: Long? = null
     private var expectingSince = 0L
+    private var skippedFrom: Long? = null
 
     // The last position shown for the current entry, for the moment the
     // engine is already heard on the next one before its news arrives.
@@ -234,7 +237,7 @@ class EnginePlayer(
         val current = queue.currentEntry ?: return 0
         val here = heard.takeIf { keyOfItem(it.itemId) == current.key }
         val engineMs = measured?.takeIf { it.first == current.key }?.second ?: here?.durationMs
-        return playingLengthMs(knownLengthMs(current.song), engineMs, here?.positionMs?.toLong() ?: 0)
+        return playingLengthMs(listedLengthMs(current.song), engineMs, here?.positionMs?.toLong() ?: 0)
     }
 
     // Takes the engine's length of an entry's song. A listing more than a
@@ -244,7 +247,7 @@ class EnginePlayer(
     // the queue changed.
     private fun learnLength(key: Long?, engineMs: Long?): Boolean {
         val entry = queue.songs.firstOrNull { it.key == key } ?: return false
-        val ms = lengths.learn(entry.song.id, knownLengthMs(entry.song), engineMs) ?: return false
+        val ms = lengths.learn(entry.song.id, listedLengthMs(entry.song), engineMs) ?: return false
         if (!queue.updateSong(entry.song.id) { it.withLengthMs(ms) }) return false
         val current = queue.currentEntry
         if (current != null && current.key in mirror) {
@@ -665,7 +668,7 @@ class EnginePlayer(
         // A live stream starts where its station is.
         val start = if (live) 0 else startMs
         engine.load(ordered.map { itemOf(it, replaceIdentity = true) }, mirror.indexOf(current.key), start, play)
-        expect(current.key)
+        expect(current.key, from = publishedKey)
         setPending(current.key, start)
         askProfiles()
     }
@@ -683,7 +686,7 @@ class EnginePlayer(
         syncRepeat()
         engine.skipTo(index)
         if (play) engine.play()
-        expect(current.key)
+        expect(current.key, from = publishedKey)
         setPending(current.key, 0)
         syncQueue()
         askProfiles()
@@ -761,13 +764,25 @@ class EnginePlayer(
         return queueItem(entry, address)
     }
 
-    private fun expect(key: Long) {
+    private fun expect(key: Long, from: Long? = null) {
         expecting = key
         expectingSince = clock()
+        skippedFrom = from?.takeIf { it != key }
+    }
+
+    private fun clearExpecting() {
+        expecting = null
+        skippedFrom = null
     }
 
     // A jump's song is awaited, and not for so long that it never came.
-    private fun stillExpecting(): Boolean = expecting != null && clock() - expectingSince < EXPECT_MS
+    // Late events from the outgoing track we skipped away from never snap the
+    // UI back, and active buffering keeps waiting while the stream opens.
+    private fun stillExpecting(candidateKey: Long? = null): Boolean {
+        if (expecting == null) return false
+        if (candidateKey != null && candidateKey == skippedFrom) return true
+        return buffering || clock() - expectingSince < EXPECT_MS
+    }
 
     private fun setPending(key: Long, ms: Long) {
         moves++
@@ -838,7 +853,7 @@ class EnginePlayer(
                     } else {
                         if (failed == null || failed.key == current) soundPlaying = false
                         problem = PlayProblem(plainWords(event.kind, failed?.song?.isExternal == true), failed?.song, event.message.takeIf(String::isNotBlank))
-                        if (keyOfItem(event.itemId) == expecting) expecting = null
+                        if (keyOfItem(event.itemId) == expecting) clearExpecting()
                     }
                 }
                 is EngineEvent.StreamTitle -> {
@@ -858,13 +873,13 @@ class EnginePlayer(
                     }
                     val stateMoved = when {
                         key == expecting -> {
-                            expecting = null
+                            clearExpecting()
                             true
                         }
                         // Heard on another song with no word of it
                         // starting, and nothing awaited (or the song a
                         // jump went for never came): follow it.
-                        key != queue.currentEntry?.key && !stillExpecting() -> {
+                        key != queue.currentEntry?.key && !stillExpecting(key) -> {
                             started(key)
                             true
                         }
@@ -899,11 +914,11 @@ class EnginePlayer(
         if (key == null || queue.songs.none { it.key == key }) return
         val waiting = expecting
         if (waiting != null && key != waiting) {
-            if (stillExpecting()) return
+            if (stillExpecting(key)) return
             // The song a jump went for never came: what is heard wins.
-            expecting = null
+            clearExpecting()
         }
-        if (key == waiting) expecting = null
+        if (key == waiting) clearExpecting()
         if (queue.currentEntry?.key != key) {
             if (queue.currentEntry != null && outgoingPositionMs == null) {
                 outgoingPositionMs = lastShown

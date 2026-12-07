@@ -5,7 +5,7 @@ import app.winters.octo.desktop.server.Connection
 import app.winters.octo.desktop.server.OCTO_LYRICS
 import app.winters.octo.desktop.settings.LyricsPrefs
 import app.winters.octo.desktop.settings.SettingsStore
-import app.winters.octo.discovery.knownLengthMs
+import app.winters.octo.discovery.listedLengthMs
 import app.winters.octo.lyrics.Lyrics
 import app.winters.octo.lyrics.LyricsSource
 import app.winters.octo.lyrics.OnlineCopy
@@ -201,7 +201,7 @@ class LyricsSources(
     // playing it found the listing wrong, else the listed one, unless that
     // is Octo's guess. Read when the online library is asked, after the
     // server, by when the song playing has usually opened.
-    private fun lengthOf(song: Song): Long = lengths.lengthMs(song.id, knownLengthMs(song))
+    private fun lengthOf(song: Song): Long = lengths.lengthMs(song.id, listedLengthMs(song))
 
     private suspend fun <T> attempt(fetch: suspend () -> T?): T? = try {
         fetch()

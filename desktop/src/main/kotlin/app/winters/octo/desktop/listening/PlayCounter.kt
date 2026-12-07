@@ -1,7 +1,7 @@
 package app.winters.octo.desktop.listening
 
 import app.winters.octo.desktop.player.PlayerState
-import app.winters.octo.discovery.knownLengthMs
+import app.winters.octo.discovery.listedLengthMs
 import app.winters.octo.playback.countsAsPlay
 import app.winters.octo.playback.isRadio
 import app.winters.octo.playback.msLeftToCount
@@ -52,7 +52,7 @@ class PlayCounter(
         }
         if (current == null) return
         // The player's length is the sound's own once it has opened.
-        durationMs = state.durationMs.takeIf { it > 0 } ?: knownLengthMs(current.song)
+        durationMs = state.durationMs.takeIf { it > 0 } ?: listedLengthMs(current.song)
         val hearing = state.playing && !state.buffering
         if (hearing && hearingSince == null) {
             hearingSince = clock()

@@ -41,7 +41,7 @@ import app.winters.octo.desktop.ui.onRightClick
 import app.winters.octo.desktop.ui.rememberLibraryCopies
 import app.winters.octo.discovery.SEARCH_TOP_SHOWN
 import app.winters.octo.discovery.TOP_CHART_SHOWN
-import app.winters.octo.discovery.knownLengthMs
+import app.winters.octo.discovery.listedLengthMs
 import app.winters.octo.discovery.playsText
 import app.winters.octo.discovery.rankedBy
 import app.winters.octo.subsonic.Song
@@ -154,7 +154,7 @@ internal fun RankedSong(app: AppState, ranked: List<Song>, index: Int, entry: To
             )
             if (about.isNotEmpty()) Txt(about.joinToString(" · "), OctoType.caption, OctoColors.TextMuted)
         }
-        Txt(lengthText(app.realSeconds(song) ?: (knownLengthMs(song) / 1000).toInt()), OctoType.caption, OctoColors.TextMuted, Modifier.width(52.dp))
+        Txt(lengthText(app.realSeconds(song) ?: (listedLengthMs(song) / 1000).toInt()), OctoType.caption, OctoColors.TextMuted, Modifier.width(52.dp))
         LibraryMark(app, song, outside)
     }
 }

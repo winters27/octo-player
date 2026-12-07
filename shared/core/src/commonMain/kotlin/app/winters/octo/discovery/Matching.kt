@@ -27,9 +27,16 @@ private val WithinTenSeconds = SongMatchOptions(lengthToleranceSeconds = SAME_LE
 
 private val Extras = Regex("""\s*[(\[][^)\]]*[)\]]""")
 
-// The length the server gave, or zero when it only guessed.
+// The length the server gave, or zero when it only guessed (used for
+// discovery/matching and external songs where legacy servers send 180 s).
 fun knownLengthMs(song: Song): Long =
     if (song.duration <= 0 || song.duration == GUESSED_SECONDS) 0 else song.duration * 1000L
+
+// The length to use for playback and display: external songs still drop the
+// legacy 180 s placeholder, while genuine 3:00 (180 s) library songs keep
+// their real length.
+fun listedLengthMs(song: Song): Long =
+    if (song.isExternal) knownLengthMs(song) else song.duration.coerceAtLeast(0) * 1000L
 
 // The keys a title is looked up by in the library's search keys: as
 // written, without bracketed extras like "(feat. X)" or "[Remastered]", and

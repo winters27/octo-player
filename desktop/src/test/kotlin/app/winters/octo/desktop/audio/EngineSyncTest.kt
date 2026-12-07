@@ -63,13 +63,22 @@ class EngineSyncTest {
 
     // Octo lists many songs found online at 3:00, a guess. The engine is
     // left to read the length from the file, and that length is the one
-    // shown and sought within.
+    // shown and sought within. Genuine 3:00 library songs keep their length.
     @Test
     fun aGuessedLengthIsLeftToTheFile() {
         val (p, engine) = setUp()
-        p.play(listOf(Song("f", "Found online", duration = 180), Song("l", "Listed", duration = 240)), 0, shuffle = false)
+        p.play(
+            listOf(
+                Song("f", "Found online", duration = 180, isExternal = true),
+                Song("l", "Listed", duration = 240),
+                Song("lib3m", "Genuine three-minute library song", duration = 180, isExternal = false),
+            ),
+            0,
+            shuffle = false,
+        )
         assertNull(engine.queue[0].durationMs)
         assertEquals(240_000uL, engine.queue[1].durationMs)
+        assertEquals(180_000uL, engine.queue[2].durationMs)
         engine.heard = Heard(engine.queue[0].id, 0.0, 713_000)
         p.seekTo(400_000)
         assertEquals("seek 400000", engine.calls.last())
@@ -388,6 +397,35 @@ class EngineSyncTest {
         // Nothing is awaited now, so the next song is followed at once.
         engine.emit(EngineEvent.TrackStarted(itemId(p.key("s3")), 2u, null))
         assertEquals("s3", p.state.value.current?.song?.id)
+    }
+
+    @Test
+    fun aSlowSkipNeverSnapsBackToTheOutgoingSong() {
+        val (p, engine) = setUp()
+        p.play(songs)
+        val s1 = p.key("s1")
+        val s2 = p.key("s2")
+        engine.emit(EngineEvent.TrackStarted(itemId(s1), 0u, null))
+        p.next()
+        assertEquals("s2", p.state.value.current?.song?.id)
+        // New stream takes longer than 3 seconds to open while a stale tick from s1 arrives.
+        now += 5_000
+        engine.emit(EngineEvent.Position(itemId(s1), 12_000.0))
+        assertEquals("s2", p.state.value.current?.song?.id)
+        // Once s2 actually starts, it takes over cleanly.
+        engine.emit(EngineEvent.TrackStarted(itemId(s2), 1u, null))
+        assertEquals("s2", p.state.value.current?.song?.id)
+    }
+
+    @Test
+    fun aSkipThatIsStillBufferingDoesNotExpireAfterThreeSeconds() {
+        val (p, engine) = setUp()
+        p.play(songs)
+        p.skipTo(p.key("s4"))
+        engine.emit(EngineEvent.StateChanged(PlaybackState.BUFFERING))
+        now += 5_000
+        engine.emit(EngineEvent.Position(itemId(p.key("s2")), 3_000.0))
+        assertEquals("s4", p.state.value.current?.song?.id)
     }
 
     @Test

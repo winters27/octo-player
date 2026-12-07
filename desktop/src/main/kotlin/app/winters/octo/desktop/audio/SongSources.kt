@@ -7,7 +7,7 @@ import app.winters.octo.audio.ReplayGainInfo
 import app.winters.octo.desktop.player.QueueEntry
 import app.winters.octo.desktop.system.isOpenedFile
 import app.winters.octo.desktop.system.openedFileOf
-import app.winters.octo.discovery.knownLengthMs
+import app.winters.octo.discovery.listedLengthMs
 import app.winters.octo.playback.isRadio
 import app.winters.octo.playback.radioOf
 import app.winters.octo.subsonic.Song
@@ -192,7 +192,7 @@ fun queueItem(entry: QueueEntry, address: SongAddress?): QueueItem {
         source = address?.source ?: UNREACHABLE,
         albumId = song.albumId,
         albumOrder = albumOrder(song),
-        durationMs = knownLengthMs(song).takeIf { it > 0 && !live }?.toULong(),
+        durationMs = listedLengthMs(song).takeIf { it > 0 && !live }?.toULong(),
         replayGain = gain,
         headers = address?.headers.orEmpty().map { (name, value) -> HttpHeader(name, value) },
         secureHeaders = address?.secureHeaders.orEmpty().map { (name, value) -> HttpHeader(name, value) },

@@ -7,14 +7,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MatchingTest {
-    private fun song(id: String, title: String, artist: String, seconds: Int = 180, suffix: String = "m4a") =
-        Song(id = id, title = title, artist = artist, album = title, albumId = "alb$id", duration = seconds, suffix = suffix, bitRate = 128, coverArt = id)
+    private fun song(
+        id: String,
+        title: String,
+        artist: String,
+        seconds: Int = 180,
+        suffix: String = "m4a",
+        isExternal: Boolean = false,
+    ) = Song(
+        id = id,
+        title = title,
+        artist = artist,
+        album = title,
+        albumId = "alb$id",
+        duration = seconds,
+        suffix = suffix,
+        bitRate = 128,
+        coverArt = id,
+        isExternal = isExternal,
+    )
 
     @Test
     fun aGuessedLengthCountsAsUnknown() {
         assertEquals(0, knownLengthMs(song("x", "A", "B", seconds = 180)))
         assertEquals(0, knownLengthMs(song("x", "A", "B", seconds = 0)))
         assertEquals(215_000, knownLengthMs(song("x", "A", "B", seconds = 215)))
+        // Genuine 3:00 library songs keep their length for playback/display; only external songs treat 180 s as unknown.
+        assertEquals(180_000, listedLengthMs(song("x", "A", "B", seconds = 180, isExternal = false)))
+        assertEquals(0, listedLengthMs(song("x", "A", "B", seconds = 180, isExternal = true)))
     }
 
     @Test
