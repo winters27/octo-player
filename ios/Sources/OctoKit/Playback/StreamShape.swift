@@ -47,3 +47,26 @@ public func streamShapeOf(status: Int, contentType: String?, contentRange: Strin
 public func findStreamRef(sourceId: String, serverId: String, mimeType: String?) -> StreamRef {
     StreamRef(sourceId: sourceId, serverId: serverId, mimeType: mimeType, bitrate: nil)
 }
+
+/// Duration announced by the server in stream response headers (`X-Octo-Duration-Ms`,
+/// `X-Content-Duration`, or `X-Octo-Seconds`), in milliseconds.
+public func headerDurationMs(_ headers: [String: [String]]) -> Int? {
+    func firstValue(_ name: String) -> String? {
+        for (key, values) in headers where key.caseInsensitiveCompare(name) == .orderedSame {
+            if let value = values.first?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
+    if let text = firstValue("X-Octo-Duration-Ms"), let ms = Int(text), ms > 0 {
+        return ms
+    }
+    for name in ["X-Content-Duration", "X-Octo-Seconds"] {
+        if let text = firstValue(name), let secs = Double(text), secs.isFinite, secs > 0 {
+            let ms = Int((secs * 1_000.0).rounded())
+            if ms > 0 { return ms }
+        }
+    }
+    return nil
+}

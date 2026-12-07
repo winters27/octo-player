@@ -44,10 +44,16 @@ final class SongDecoder: SongDecoding {
     private var ext: ExtAudioFileRef?
     private let list: UnsafeMutableAudioBufferListPointer
 
-    /// The song's length in milliseconds, when known.
+    /// The song's length in milliseconds, when known. Prefers an authoritative server header
+    /// when the container reports no length or only a partial fragmented-MP4 segment (< 50%).
     var durationMs: Int? {
-        guard fileFrames > 0, fileSampleRate > 0 else { return nil }
-        return Int(Double(fileFrames) * 1000 / fileSampleRate)
+        let serverMs = box.source.serverDurationMs.flatMap { $0 > 0 ? $0 : nil }
+        let fileMs: Int? = (fileFrames > 0 && fileSampleRate > 0) ? Int(Double(fileFrames) * 1000 / fileSampleRate) : nil
+        if let serverMs {
+            if let fileMs, fileMs >= serverMs / 2 { return fileMs }
+            return serverMs
+        }
+        return fileMs
     }
 
     init(source: ByteSource, mimeType: String?, outputRate: Double) throws {

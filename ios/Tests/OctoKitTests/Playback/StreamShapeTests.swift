@@ -58,4 +58,24 @@ import Testing
     @Test func anotherFileMidSongIsNotShownAsItsOwnFailure() {
         #expect(playFailureOf(PlayError(.sourceChanged)) == .other)
     }
+
+    @Test func headerDurationMsReadsOctoAndContentDurationHeaders() {
+        #expect(headerDurationMs([:]) == nil)
+        #expect(headerDurationMs(["X-Content-Duration": ["215.4"]]) == 215_400)
+        #expect(headerDurationMs(["x-octo-duration-ms": ["252000"], "X-Content-Duration": ["215.4"]]) == 252_000)
+        #expect(headerDurationMs(["X-Octo-Seconds": ["180.0"]]) == 180_000)
+        #expect(headerDurationMs(["X-Octo-Duration-Ms": ["0"], "X-Content-Duration": ["-5"]]) == nil)
+    }
+
+    @Test func chooseMeasuredLengthMsGuardsAgainstFragmentGuessesAndPrefersServerHeader() {
+        // Server header wins over partial fragment guess.
+        #expect(chooseMeasuredLengthMs(listedMs: 210_000, playerMs: 10_000, serverMs: 252_000, ended: false) == 252_000)
+        // Bogus short/long container estimate at open is withheld before EOF.
+        #expect(chooseMeasuredLengthMs(listedMs: 210_000, playerMs: 10_000, serverMs: nil, ended: false) == nil)
+        #expect(chooseMeasuredLengthMs(listedMs: 210_000, playerMs: 450_000, serverMs: nil, ended: false) == nil)
+        // Confirmed EOF length is trusted.
+        #expect(chooseMeasuredLengthMs(listedMs: 210_000, playerMs: 252_000, serverMs: nil, ended: true) == 252_000)
+        // Small normal drift is still learned immediately.
+        #expect(chooseMeasuredLengthMs(listedMs: 296_000, playerMs: 291_000, serverMs: nil, ended: false) == 291_000)
+    }
 }

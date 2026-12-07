@@ -9,8 +9,14 @@ protocol ByteSource: AnyObject, Sendable {
     func read(at offset: Int64, into buffer: UnsafeMutableRawPointer, count: Int) throws -> Int
     /// The type the source says its bytes are, once known.
     var contentType: String? { get }
+    /// The track duration announced in server stream headers, when present.
+    var serverDurationMs: Int? { get }
     /// Stops every read, now and later.
     func cancel()
+}
+
+extension ByteSource {
+    var serverDurationMs: Int? { nil }
 }
 
 /// A file on the phone.
@@ -59,6 +65,7 @@ final class SavedCopy: ByteSource, @unchecked Sendable {
     }
 
     var contentType: String? { file.contentType }
+    var serverDurationMs: Int? { lock.withLock { fallback?.serverDurationMs } }
 
     func length() throws -> Int64 { try file.length() }
 
@@ -87,6 +94,37 @@ final class SavedCopy: ByteSource, @unchecked Sendable {
     }
 }
 
+/// Adapts a chunked `RemoteFile` (unknown `Content-Length`) into a progressive sequential
+/// `LiveByteSource` so `LiveStreamDecoder` decodes bytes as they arrive instead of blocking until
+/// 100% EOF.
+final class ProgressiveByteSource: LiveByteSource, @unchecked Sendable {
+    private let remote: RemoteFile
+    private let lock = NSLock()
+    private var offset: Int64 = 0
+
+    init(_ remote: RemoteFile) { self.remote = remote }
+
+    var contentType: String? { remote.contentType }
+    var serverDurationMs: Int? { remote.serverDurationMs }
+
+    func length() throws -> Int64 { try remote.length() }
+
+    func read(at offset: Int64, into buffer: UnsafeMutableRawPointer, count: Int) throws -> Int {
+        try remote.read(at: offset, into: buffer, count: count)
+    }
+
+    func next(_ count: Int) throws -> Data {
+        let pos = lock.withLock { offset }
+        let chunk = try remote.readNext(at: pos, maxCount: count)
+        if !chunk.isEmpty {
+            lock.withLock { offset += Int64(chunk.count) }
+        }
+        return chunk
+    }
+
+    func cancel() { remote.cancel() }
+}
+
 /// A song read from the server by parts: what is asked for downloads into a file of its own on
 /// the phone, from the place a read needs onwards, so the player can jump about and a part read
 /// once is not fetched again. Each request is signed as it goes out (`sign`), so no address is
@@ -95,7 +133,7 @@ final class SavedCopy: ByteSource, @unchecked Sendable {
 /// it is known by) is refused at once and not asked again. Any other failed request is tried
 /// again after 0, 1 and 2 seconds; a refusal to load at all (no connection, no server) fails at
 /// once.
-final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked Sendable {
+final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
     private let sign: @Sendable () throws -> SignedStream
     /// The name the song is saved under among the songs kept on the phone, when it is kept.
     private let savedKey: String?
@@ -133,6 +171,11 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
     private var served = false
     /// The video the server named for this song's stream (a song found online), once it did.
     private var video: String?
+    /// Server-announced track duration in milliseconds from response headers, when present.
+    private var announcedDurationMs: Int?
+    /// Active range-probe task and semaphore, signalled immediately on `cancel()`.
+    private var probeTask: URLSessionDataTask?
+    private var probeDone: DispatchSemaphore?
     /// Writes the song's saved copy in order, under the generation of its saved copies when this
     /// file was made: once they are dropped (a version picked for the song), nothing it writes or
     /// describes lands. Nil when the song is not kept.
@@ -140,18 +183,6 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
 
     private let file: URL
     private let handle: FileHandle
-    private lazy var session: URLSession = {
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 1
-        queue.qualityOfService = .userInitiated
-        let config = URLSessionConfiguration.default.namingOcto(Session.appVersion)
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.urlCache = nil
-        // Cookies are kept by the signing client's own store, never by the system.
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        return URLSession(configuration: config, delegate: self, delegateQueue: queue)
-    }()
 
     /// How far ahead of the download a read may land before a new request starts there.
     private static let jumpAhead: Int64 = 512 * 1024
@@ -184,11 +215,77 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         return type
     }
 
+    var serverDurationMs: Int? {
+        condition.lock()
+        defer { condition.unlock() }
+        return announcedDurationMs
+    }
+
+    /// The whole byte length if already known without waiting for network EOF.
+    var knownLength: Int64? {
+        condition.lock()
+        defer { condition.unlock() }
+        return total
+    }
+
     /// The headers of the first answer, once there is one.
     var headers: [String: [String]] {
         condition.lock()
         defer { condition.unlock() }
         return responseHeaders
+    }
+
+    /// Waits for the initial HTTP response headers (or saved copy length) without blocking until
+    /// EOF when a transcoded stream omits `Content-Length`. Returns the total byte length if
+    /// known, or `nil` for a chunked stream that should decode progressively.
+    func waitForResponse() throws -> Int64? {
+        condition.lock()
+        defer { condition.unlock() }
+        lookAtSaved()
+        while true {
+            if cancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
+            if let failure { throw failure }
+            if let total {
+                if savedPartly && !answered && !ignoreSaved && online() {
+                    if task == nil { try start(from: lengthAskFrom()) }
+                    condition.wait(until: Date().addingTimeInterval(0.5))
+                    continue
+                }
+                served = true
+                return total
+            }
+            if answered {
+                served = true
+                return nil
+            }
+            if task == nil { try start(from: lengthAskFrom()) }
+            condition.wait(until: Date().addingTimeInterval(0.5))
+        }
+    }
+
+    /// Reads the next contiguous bytes starting at `offset` as soon as they arrive (for
+    /// progressive decoding of chunked streams). Returns empty `Data` cleanly at EOF.
+    func readNext(at offset: Int64, maxCount: Int) throws -> Data {
+        condition.lock()
+        defer { condition.unlock() }
+        lookAtSaved()
+        served = true
+        while true {
+            if cancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
+            if let total, offset >= total { return Data() }
+            let avail = held.contiguous(from: offset)
+            if avail > 0 {
+                let want = Int(min(avail, Int64(maxCount)))
+                var buf = [UInt8](repeating: 0, count: want)
+                let got = buf.withUnsafeMutableBytes { raw in
+                    readHeld(offset, want, raw.baseAddress!)
+                }
+                return Data(buf.prefix(got))
+            }
+            if let failure { throw failure }
+            if task == nil { try start(from: offset) }
+            condition.wait(until: Date().addingTimeInterval(0.5))
+        }
     }
 
     func length() throws -> Int64 {
@@ -266,7 +363,7 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
             condition.unlock()
             return false
         }
-        let probe = session.dataTask(with: request) { _, response, _ in
+        let probe = RemoteFilePool.shared.probeTask(for: self, with: request) { _, response, _ in
             if let http = response as? HTTPURLResponse {
                 storeCookies(of: http, in: signed.cookies, scope: signed.scope)
                 var headers: [String: [String]] = [:]
@@ -276,12 +373,19 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
             done.signal()
         }
         asked[probe.taskIdentifier] = signed
+        probeTask = probe
+        probeDone = done
         condition.unlock()
         probe.resume()
         _ = done.wait(timeout: .now() + 20)
         probe.cancel()
+        RemoteFilePool.shared.unregister(probe.taskIdentifier)
         condition.lock()
         asked[probe.taskIdentifier] = nil
+        if probeTask === probe {
+            probeTask = nil
+            probeDone = nil
+        }
         condition.unlock()
         return answer.ranged
     }
@@ -289,12 +393,18 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
     func cancel() {
         condition.lock()
         cancelled = true
-        task?.cancel()
+        let active = task
         task = nil
+        let probe = probeTask
+        let done = probeDone
+        probeTask = nil
+        probeDone = nil
         condition.broadcast()
         condition.unlock()
+        active?.cancel()
+        probe?.cancel()
+        done?.signal()
         savedWriter?.close()
-        session.invalidateAndCancel()
     }
 
     /// The share of the song held, for a progress line.
@@ -403,7 +513,7 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         var request = signed.request
         request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
         request.timeoutInterval = 30
-        let next = session.dataTask(with: request)
+        let next = RemoteFilePool.shared.dataTask(for: self, with: request)
         asked[next.taskIdentifier] = signed
         task = next
         taskStart = offset
@@ -411,20 +521,10 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         next.resume()
     }
 
-    // MARK: Session delegate
+    // MARK: Pooled session callbacks
 
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
-        async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        ServerTrust.shared.answer(challenge)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge)
-        async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        ServerTrust.shared.answer(challenge)
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+    func handleResponse(dataTask: URLSessionDataTask, response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         condition.lock()
         defer { condition.unlock() }
         // The answer's sign-in page cookies are kept whatever it is, in the store of the client
@@ -507,6 +607,9 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         if responseHeaders.isEmpty {
             for (key, value) in http.allHeaderFields { responseHeaders["\(key)"] = ["\(value)"] }
         }
+        if announcedDurationMs == nil {
+            announcedDurationMs = headerDurationMs(responseHeaders)
+        }
         if type == nil { type = http.mimeType }
         if video == nil { video = answer.video }
         if http.statusCode == 206, let range = http.value(forHTTPHeaderField: "Content-Range"),
@@ -529,7 +632,7 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         completionHandler(.allow)
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    func handleData(dataTask: URLSessionDataTask, data: Data) {
         condition.lock()
         defer { condition.unlock() }
         guard dataTask === task else { return }
@@ -548,8 +651,8 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         condition.broadcast()
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest) async -> URLRequest? {
+    func handleRedirect(task: URLSessionTask, response: HTTPURLResponse,
+                        newRequest request: URLRequest) -> URLRequest? {
         // Each hop keeps the server's rules for headers and its sign-in page's cookies, in the
         // store of the client that signed the request, and gets that client's sign-in page
         // headers at a gateway address.
@@ -563,7 +666,7 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
         condition.withLock { asked[task.taskIdentifier] }
     }
 
-    func urlSession(_ session: URLSession, task finished: URLSessionTask, didCompleteWithError error: Error?) {
+    func remoteTask(_ finished: URLSessionTask, didCompleteWithError error: Error?) {
         ServerTrust.shared.noteEnd(of: finished.originalRequest, error)
         condition.lock()
         defer { condition.unlock() }
@@ -594,5 +697,89 @@ final class RemoteFile: NSObject, ByteSource, URLSessionDataDelegate, @unchecked
             }
         }
         condition.broadcast()
+    }
+}
+
+private typealias StreamJob = URLSessionDataTask
+
+/// Shared pooled `URLSession` for all `RemoteFile` streams so plays and skips reuse TCP/TLS/HTTP2
+/// connections instead of paying a cold handshake per song, while keeping per-task delegate,
+/// cookie-store, and redirect isolation intact.
+private final class RemoteFilePool: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    static let shared = RemoteFilePool()
+
+    private struct WeakOwner {
+        weak var value: RemoteFile?
+    }
+
+    private let lock = NSLock()
+    private var owners: [Int: WeakOwner] = [:]
+    private lazy var session: URLSession = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
+        let config = URLSessionConfiguration.default.namingOcto(Session.appVersion)
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        // Cookies are kept by the signing client's own store, never by the system.
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: config, delegate: self, delegateQueue: queue)
+    }()
+
+    func dataTask(for owner: RemoteFile, with request: URLRequest) -> StreamJob {
+        let task = session.dataTask(with: request)
+        lock.withLock { owners[task.taskIdentifier] = WeakOwner(value: owner) }
+        return task
+    }
+
+    func probeTask(for owner: RemoteFile, with request: URLRequest,
+                   completionHandler: @escaping @Sendable (Data?, URLResponse?, Error?) -> Void) -> StreamJob {
+        let task = session.dataTask(with: request, completionHandler: completionHandler)
+        lock.withLock { owners[task.taskIdentifier] = WeakOwner(value: owner) }
+        return task
+    }
+
+    func unregister(_ taskIdentifier: Int) {
+        lock.withLock { owners[taskIdentifier] = nil }
+    }
+
+    private func owner(of task: URLSessionTask) -> RemoteFile? {
+        lock.withLock { owners[task.taskIdentifier]?.value }
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
+        async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await ServerTrust.shared.answer(challenge)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge)
+        async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await ServerTrust.shared.answer(challenge)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let owner = owner(of: dataTask) else {
+            completionHandler(.cancel)
+            return
+        }
+        owner.handleResponse(dataTask: dataTask, response: response, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        owner(of: dataTask)?.handleData(dataTask: dataTask, data: data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        guard let owner = owner(of: task) else { return nil }
+        return owner.handleRedirect(task: task, response: response, newRequest: request)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let owner = lock.withLock { owners.removeValue(forKey: task.taskIdentifier)?.value }
+        owner?.remoteTask(task, didCompleteWithError: error)
     }
 }

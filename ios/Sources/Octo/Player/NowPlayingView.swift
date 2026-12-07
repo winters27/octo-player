@@ -827,11 +827,12 @@ struct NowPlayingView: View {
             withAnimation(.octoSpring(0.8, 400)) { swipe.offset = 0 }
         case .next, .previous:
             let way: CGFloat = result == .next ? -1 : 1
+            // Commit the skip immediately so a second rapid swipe mid-animation never cancels it.
+            if result == .next { player.next() } else { player.previous() }
             withAnimation(.octoTween(fixed: 120)) {
                 swipe.offset = way * width / 2
             } completion: {
                 guard token == book.settle else { return }
-                if result == .next { player.next() } else { player.previous() }
                 var still = Transaction()
                 still.disablesAnimations = true
                 withTransaction(still) { swipe.offset = -way * width * 0.2 }

@@ -283,7 +283,7 @@ final class LiveBytes: NSObject, LiveByteSource, URLSessionDataDelegate, @unchec
 final class LiveStreamDecoder: SongDecoding {
     let fileSampleRate: Double
     let channels: Int
-    let durationMs: Int? = nil
+    let durationMs: Int?
     let codecMime: String?
     let bitDepth: Int? = nil
     let bitrate: Int?
@@ -332,6 +332,7 @@ final class LiveStreamDecoder: SongDecoding {
         self.parser = parser
         self.fileSampleRate = fileSampleRate
         self.channels = channels
+        self.durationMs = bytes.serverDurationMs
         self.codecMime = codecMime
         self.bitrate = bitrate
         self.converter = made

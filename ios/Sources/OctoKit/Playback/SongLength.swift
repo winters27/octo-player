@@ -38,6 +38,18 @@ public func correctedLengthMs(listedMs: Int, playerMs: Int?) -> Int? {
     return measured
 }
 
+/// Picks the measured length to trust and teach `RealLengths` / `FindLengths`:
+/// - An authoritative server duration header (`serverMs`) always wins when present.
+/// - Otherwise, an unconfirmed open-time container/VBR guess (`ended == false`) that is more than
+///   2x away from a known non-zero listing is withheld until EOF confirms the real frame count,
+///   preventing fragmented-M4A or VBR-MP3 guesses from poisoning the stored duration.
+public func chooseMeasuredLengthMs(listedMs: Int, playerMs: Int?, serverMs: Int?, ended: Bool = false) -> Int? {
+    if let serverMs, serverMs > 0 { return serverMs }
+    guard let measured = measuredLengthMs(playerMs) else { return nil }
+    if !ended && listedMs > 0 && (measured < listedMs / 2 || measured > listedMs * 2) { return nil }
+    return measured
+}
+
 extension Song {
     /// The song listed with this length, in the whole seconds a listing has.
     public func withLength(ms: Int) -> Song {

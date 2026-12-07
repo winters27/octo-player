@@ -90,16 +90,18 @@ final class Prefetcher {
         ahead = []
     }
 
-    /// The server songs among the next ones in play order, finds left out.
+    /// The server songs among the next ones in play order, including at most the immediate next
+    /// external ("find") track so radio/discovery skips start fast without overloading server slots.
     private func upcoming() async -> [PrefetchEntry] {
         guard !queue.casting else { return [] }
         let count = prefetchCount(cacheEnabled: await cache.enabled, onWifi: connectivity.onWifi, online: connectivity.online,
                                   prefs: settings.offline, lowData: connectivity.lowData)
         let entries = queue.entries
-        let places = prefetchAhead(playOrder: queue.playOrder, current: queue.current, repeatMode: queue.repeatMode,
-                                   playing: queue.playing, count: count) { place in
-            place < entries.count
-                && prefetchFetchable(trackId: entries[place].trackId, isServerStream: parseStreamUri(entries[place].uri) != nil)
+        let places = prefetchUpcoming(playOrder: queue.playOrder, current: queue.current, repeatMode: queue.repeatMode,
+                                      playing: queue.playing, count: count, maxExternal: 1) { place in
+            guard place < entries.count else { return nil }
+            let entry = entries[place]
+            return (entry.trackId, parseStreamUri(entry.uri) != nil)
         }
         return places.map { entries[$0] }
     }

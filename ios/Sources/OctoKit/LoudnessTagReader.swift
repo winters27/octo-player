@@ -376,6 +376,26 @@ public enum LoudnessTagReader {
     }
 
     static func box(_ type: String, in range: Range<Int64>, read: Read) -> Range<Int64>? {
-        boxes(in: range, read: read).first { $0.type == type }?.body
+        var at = range.lowerBound
+        var seen = 0
+        while at + 8 <= range.upperBound, seen < 4_096 {
+            guard let head = read(at, 16), head.count >= 8 else { break }
+            var size = Int64(bigEndian(head[0..<4]))
+            var start = at + 8
+            if size == 1 {
+                guard head.count == 16 else { break }
+                size = Int64(bigEndian(head[8..<16]))
+                start = at + 16
+            } else if size == 0 {
+                size = range.upperBound - at
+            }
+            guard size >= start - at, at + size <= range.upperBound else { break }
+            if String(decoding: head[4..<8], as: UTF8.self) == type {
+                return start..<(at + size)
+            }
+            at += size
+            seen += 1
+        }
+        return nil
     }
 }

@@ -132,15 +132,50 @@ struct StreamContext: Sendable {
                             headers: { client.headers(for: $0) })
     }
 
-    /// Before a song found online opens from the server in use while a copy of it is saved: the
-    /// server's list of songs given another version is read (one read at a time, waited for here;
-    /// offline, or with nothing saved, nothing is asked), and what it lists has its copies dropped,
-    /// so a copy of a file the server no longer sends never plays.
+    /// Refreshes the server's stream-version change feed asynchronously so a slow RPC never
+    /// head-of-line blocks opening or skipping across cached external songs.
     func beforeOpening(_ ref: StreamRef) {
         guard keeping, OnlineWatch.shared.online, let sourceId, ref.sourceId == nil || ref.sourceId == sourceId else { return }
         let id = ref.serverId
-        guard (try? blocking({ await StreamCache.shared.holdsSong(sourceId, id) })) == true else { return }
-        _ = try? blocking { await StreamVersionFeed.shared.refresh(opening: id) }
+        Task.detached(priority: .utility) {
+            guard await StreamCache.shared.holdsSong(sourceId, id) else { return }
+            await StreamVersionFeed.shared.refresh(opening: id)
+        }
+    }
+
+    /// Batches pinning, saved-key lookup, sign-in-page eviction, and saved-file check into a
+    /// single actor hop to cut serial startup latency.
+    func prepareCache(_ ref: StreamRef) -> (pinned: StreamRef, savedKey: String?, saved: (url: URL, mimeType: String?)?) {
+        guard keeping, let source = ref.sourceId ?? sourceId else {
+            var pinnedRef = ref
+            if pinnedRef.pinned == nil, let src = ref.sourceId ?? sourceId {
+                pinnedRef = ref.pin(ref.request(quality))
+                pinnedRef.sourceId = src
+            }
+            return (pinnedRef, nil, nil)
+        }
+        let quality = quality
+        let bundled = try? blocking {
+            var pinnedRef = ref
+            if pinnedRef.pinned == nil {
+                let picked = await StreamCache.shared.pick(source, ref, quality).request
+                pinnedRef = ref.pin(picked)
+                pinnedRef.sourceId = source
+            }
+            let key = await StreamCache.shared.savedKey(source, pinnedRef, pinnedRef.request(quality))
+            await StreamCache.shared.dropPage(key)
+            let file = await StreamCache.shared.savedFile(key)
+            return Unchecked((pinnedRef, key, file))
+        }
+        if let bundled {
+            return bundled.value
+        }
+        var fallback = ref
+        if fallback.pinned == nil {
+            fallback = ref.pin(ref.request(quality))
+            fallback.sourceId = source
+        }
+        return (fallback, nil, nil)
     }
 }
 
@@ -195,10 +230,8 @@ enum SongOpener {
             if let ref = parseStreamUri(uri) {
                 guard OnlineWatch.shared.online || context.keeping else { throw PlayError(.ioUnspecified, detail: "No connection") }
                 if find { context.beforeOpening(ref) }
-                let pinned = context.pinned(ref)
-                let savedKey = context.savedKey(pinned)
-                if let key = savedKey,
-                   let saved = try? blocking({ await StreamCache.shared.savedFile(key) }),
+                let (pinned, savedKey, saved) = context.prepareCache(ref)
+                if let saved,
                    let file = try? LocalFile(url: saved.url, contentType: saved.mimeType) {
                     // A saved copy that fails part way is passed over for the server's.
                     let copy = SavedCopy(file) {
@@ -213,7 +246,19 @@ enum SongOpener {
                 token.adopt(remote)
                 if scouting && !remote.answersRanges() { throw NotSeekable() }
                 if token.isCancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
-                return OpenedSong(decoder: try SongDecoder(source: remote, mimeType: pinned.request(context.quality).mimeType(pinned.mimeType),
+                let hintedMime = pinned.request(context.quality).mimeType(pinned.mimeType)
+                // Chunked transcodes omit Content-Length; decode progressively via AudioFileStream
+                // instead of blocking SongDecoder.init until 100% EOF.
+                if try remote.waitForResponse() == nil {
+                    let progressive = ProgressiveByteSource(remote)
+                    let decoder = try LiveStreamDecoder(
+                        bytes: progressive,
+                        mimeType: remote.contentType ?? hintedMime,
+                        outputRate: outputRate,
+                    )
+                    return OpenedSong(decoder: decoder, bytes: remote)
+                }
+                return OpenedSong(decoder: try SongDecoder(source: remote, mimeType: hintedMime,
                                                            outputRate: outputRate), bytes: remote)
             }
             // A server song's address that cannot be read names no song to ask for.
@@ -249,6 +294,15 @@ enum SongOpener {
                     return .outside(URLRequest(url: url))
                 }
                 token.adopt(remote)
+                if try remote.waitForResponse() == nil {
+                    let progressive = ProgressiveByteSource(remote)
+                    let decoder = try LiveStreamDecoder(
+                        bytes: progressive,
+                        mimeType: remote.contentType ?? mime,
+                        outputRate: outputRate,
+                    )
+                    return OpenedSong(decoder: decoder, bytes: remote)
+                }
                 return OpenedSong(decoder: try SongDecoder(source: remote, mimeType: mime, outputRate: outputRate), bytes: remote)
             default:
                 // A song of the phone's media library.

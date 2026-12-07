@@ -12,9 +12,16 @@ private let withinTenSeconds = SongMatchOptions(lengthToleranceSeconds: sameLeng
 
 private let extras = try! NSRegularExpression(pattern: #"\s*[(\[][^)\]]*[)\]]"#)
 
-/// The length the server gave, or zero when it only guessed.
+/// The length the server gave, or zero when it only guessed (used for discovery/matching and
+/// external songs where legacy servers send 180 s).
 public func knownLengthMs(_ song: Song) -> Int64 {
     song.duration <= 0 || song.duration == guessedSeconds ? 0 : Int64(song.duration) * 1_000
+}
+
+/// The length to use for playback and display: external songs drop the legacy 180 s placeholder,
+/// while genuine 3:00 (180 s) library songs keep their real length.
+public func listedLengthMs(_ song: Song) -> Int64 {
+    song.isExternal ? knownLengthMs(song) : Int64(max(song.duration, 0)) * 1_000
 }
 
 /// The keys a title is looked up by in the library's search keys: as written, without bracketed

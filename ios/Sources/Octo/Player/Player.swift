@@ -766,8 +766,9 @@ final class Player {
 
     /// Where the song is at a moment between reads, for anything that moves smoothly (lyrics).
     func position(at date: Date) -> TimeInterval {
-        guard isPlaying else { return elapsed }
-        return elapsed + date.timeIntervalSince(tickedAt) * Double(engine.pace.speed)
+        guard isPlaying, !isWaiting else { return elapsed }
+        let advanced = elapsed + date.timeIntervalSince(tickedAt) * Double(engine.pace.speed)
+        return duration > 0 ? min(advanced, duration) : advanced
     }
 
     // MARK: The lock screen's heart and download

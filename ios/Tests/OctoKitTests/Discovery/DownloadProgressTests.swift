@@ -641,14 +641,16 @@ private struct Away: Error {}
 }
 
 @Suite struct MatchingTests {
-    private func song(_ id: String, _ title: String, _ artist: String, seconds: Int = 180) -> Song {
-        Song(id: id, title: title, artist: artist, album: title, duration: seconds, coverArt: id, suffix: "m4a")
+    private func song(_ id: String, _ title: String, _ artist: String, seconds: Int = 180, isExternal: Bool = false) -> Song {
+        Song(id: id, title: title, artist: artist, album: title, duration: seconds, coverArt: id, suffix: "m4a", isExternal: isExternal)
     }
 
     @Test func aGuessedLengthCountsAsUnknown() {
         #expect(knownLengthMs(song("x", "A", "B", seconds: 180)) == 0)
         #expect(knownLengthMs(song("x", "A", "B", seconds: 0)) == 0)
         #expect(knownLengthMs(song("x", "A", "B", seconds: 215)) == 215_000)
+        #expect(listedLengthMs(song("x", "A", "B", seconds: 180, isExternal: false)) == 180_000)
+        #expect(listedLengthMs(song("x", "A", "B", seconds: 180, isExternal: true)) == 0)
     }
 
     @Test func titleKeysIncludeTheBareTitle() {

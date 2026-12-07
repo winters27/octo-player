@@ -54,4 +54,14 @@ import Testing
         #expect(prefetchCount(cacheEnabled: true, onWifi: true, online: false, prefs: prefs, lowData: true) == 0)
         #expect(prefetchCount(cacheEnabled: true, onWifi: true, online: true, prefs: prefs, lowData: false) == 5)
     }
+
+    @Test func prefetchUpcomingAllowsOnlyImmediateNextExternalTrack() {
+        #expect(prefetchStartAfterMs == 1_500)
+        let ids = ["a", "find:b", "find:c", "d"]
+        let places = prefetchUpcoming(playOrder: [0, 1, 2, 3], current: 0, repeatMode: .off, count: 3, maxExternal: 1) { place in
+            (ids[place], true)
+        }
+        // Step 0 ("find:b") is warmed, step 1 ("find:c") is skipped, step 2 ("d") is warmed.
+        #expect(places == [1, 3])
+    }
 }
