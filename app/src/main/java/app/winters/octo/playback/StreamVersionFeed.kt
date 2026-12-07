@@ -78,6 +78,16 @@ class StreamVersionFeed internal constructor(
         read.join()
     }
 
+    // Triggers a refresh asynchronously on the feed's own scope without
+    // blocking the caller (used on the hot play-open path so a slow RPC never
+    // stalls skips across cached external songs).
+    fun refreshInBackground() {
+        synchronized(lock) {
+            if (running?.isActive == true) return
+            running = scope.async { read() }
+        }
+    }
+
     private suspend fun read() {
         val server = port.server() ?: return
         val stored = port.cursor(server)

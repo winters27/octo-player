@@ -10,13 +10,22 @@ import app.winters.octo.subsonic.VIDEO_HEADER
 import java.io.IOException
 import java.util.Locale
 
+import kotlin.math.roundToLong
+
 // What a server answered a song's stream with: its type and the whole
 // file's length, each when it said. A server can send a song as another
 // file than it listed (a whole FLAC for a listed preview), so what is held
 // or saved of one file is never continued with another's bytes.
 // `video` is the YouTube video an Octo server made an outside song's answer
 // from (X-Octo-Video), when it says.
-data class StreamShape(val type: String?, val total: Long?, val video: String? = null) {
+// `durationMs` is the authoritative track duration announced in stream
+// headers (X-Octo-Duration-Ms, X-Content-Duration, or X-Octo-Seconds).
+data class StreamShape(
+    val type: String?,
+    val total: Long?,
+    val video: String? = null,
+    val durationMs: Long? = null,
+) {
     // Whether two answers are of different files: both name a type and the
     // types differ, both give a whole length and the lengths differ, or both
     // name a video and the videos differ. What one leaves out is no
@@ -51,7 +60,20 @@ fun streamShapeOf(headers: Map<String, List<String>>): StreamShape {
         plainType(header("Content-Type")),
         total?.takeIf { it > 0 },
         header(VIDEO_HEADER)?.trim()?.takeIf(String::isNotEmpty),
+        headerDurationMs(::header),
     )
+}
+
+internal fun headerDurationMs(header: (String) -> String?): Long? {
+    header("X-Octo-Duration-Ms")?.trim()?.toLongOrNull()?.takeIf { it > 0 }?.let { return it }
+    for (name in arrayOf("X-Content-Duration", "X-Octo-Seconds")) {
+        val secs = header(name)?.trim()?.toDoubleOrNull()
+        if (secs != null && secs.isFinite() && secs > 0.0) {
+            val ms = (secs * 1_000.0).roundToLong()
+            if (ms > 0) return ms
+        }
+    }
+    return null
 }
 
 // What the saved copies know of the file each was saved from.
@@ -101,7 +123,12 @@ class ShapeGuardDataSource(
             key?.let { shapes?.drop(it) }
             throw StreamChanged()
         }
-        seen = StreamShape(before?.type ?: now.type, before?.total ?: now.total, before?.video ?: now.video)
+        seen = StreamShape(
+            before?.type ?: now.type,
+            before?.total ?: now.total,
+            before?.video ?: now.video,
+            before?.durationMs ?: now.durationMs,
+        )
         if (key != null) shapes?.note(key, now)
         return length
     }

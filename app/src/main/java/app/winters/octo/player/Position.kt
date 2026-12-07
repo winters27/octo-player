@@ -37,7 +37,7 @@ fun rememberPositionMs(now: NowPlaying, positionMs: () -> Long, lengthPx: Float 
     val length by rememberUpdatedState(lengthPx)
     val ticker = LocalFrameTicker.current
     val shared = ticker != null && ticker.running && everyMs == 0L
-    LaunchedEffect(now.trackId, now.isPlaying, now.durationMs, everyMs, shared) {
+    LaunchedEffect(now.entryId ?: now.trackId, now.isPlaying, now.durationMs, everyMs, shared) {
         position.longValue = positionMs()
         if (shared && now.isPlaying && ticker != null) {
             var last = 0L

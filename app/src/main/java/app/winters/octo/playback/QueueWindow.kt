@@ -1562,7 +1562,7 @@ class QueueWindow(
 
     // Whether a press or a song's end is still being stepped past the
     // window's edge, or the window is being made again.
-    internal val stepping: Boolean get() = presses > 0 || edging || rebuilding?.isActive == true || reordering?.isActive == true
+    internal val stepping: Boolean get() = edgeStepping || edgePresses.isNotEmpty() || edging || rebuilding?.isActive == true || reordering?.isActive == true
 
     // The window for `entry`: up to `behind` before it and `ahead` after it
     // in the order that plays, stopping at a list still being written. Taken
@@ -1614,18 +1614,21 @@ class QueueWindow(
         if (forward && atLogicalEnd && _listenerRepeat != Player.REPEAT_MODE_ALL) return null
         if (!forward && atLogicalStart && _listenerRepeat != Player.REPEAT_MODE_ALL) return null
         val done = SettableFuture.create<Unit>()
-        presses++
-        if (presses == 1) {
+        val start = !edgeStepping && edgePresses.isEmpty()
+        edgePresses.addLast(forward)
+        if (start) {
+            edgeStepping = true
             scope.launch {
                 try {
-                    while (presses > 0) {
+                    while (edgePresses.isNotEmpty()) {
+                        val dir = edgePresses.removeFirst()
                         val pressed = System.nanoTime()
-                        if (!stepPastEdge(forward)) break
+                        if (!stepPastEdge(dir)) break
                         fill.hooks.nextWaited((System.nanoTime() - pressed) / 1_000_000)
-                        presses--
                     }
                 } finally {
-                    presses = 0
+                    edgeStepping = false
+                    edgePresses.clear()
                     edgeWaiters.forEach { it.set(Unit) }
                     edgeWaiters.clear()
                     done.set(Unit)
@@ -1637,8 +1640,10 @@ class QueueWindow(
         return done
     }
 
-    // Next presses while one waits at the edge, applied in turn.
-    private var presses = 0
+    // Edge presses queued while one waits at the edge, each keeping its own
+    // forward/backward direction and applied in turn.
+    private var edgeStepping = false
+    private val edgePresses = ArrayDeque<Boolean>()
     private val edgeWaiters = ArrayList<SettableFuture<Unit>>()
 
     // The song after the window's last (or before its first): a list in

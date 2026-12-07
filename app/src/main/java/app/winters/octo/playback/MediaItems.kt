@@ -173,9 +173,28 @@ fun albumKey(item: MediaItem): String? {
 }
 
 // How long a song is: what a Media3 player measured of its sound
-// (C.TIME_UNSET while it has not), else `listedMs`.
-fun songLengthMs(listedMs: Long, playerMs: Long): Long =
-    playingLengthMs(listedMs, playerMs.takeIf { it != C.TIME_UNSET })
+// (C.TIME_UNSET while it has not), else `listedMs`, stretching to
+// `positionMs` if playback runs past an underestimated length.
+fun songLengthMs(listedMs: Long, playerMs: Long, positionMs: Long = 0): Long =
+    playingLengthMs(listedMs, playerMs.takeIf { it != C.TIME_UNSET }, positionMs)
+
+// Selects the duration to persist in RealLengths / FindLengths:
+// - Authoritative server duration header (`serverMs`) always wins when present.
+// - Otherwise, an unconfirmed player estimate at start (`!ended`) that is more
+//   than 2x off a known non-zero catalog listing is ignored until EOF confirms
+//   the real length, preventing VBR/fragmented-container guesses from poisoning
+//   the stored duration.
+internal fun chooseMeasuredLengthMs(
+    listedMs: Long,
+    playerMs: Long?,
+    serverMs: Long?,
+    ended: Boolean = false,
+): Long? {
+    if (serverMs != null && serverMs > 0) return serverMs
+    val measured = playerMs?.takeIf { it > 0 } ?: return null
+    if (!ended && listedMs > 0 && (measured < listedMs / 2 || measured > listedMs * 2)) return null
+    return measured
+}
 
 // The type the player's item names: the listed one, or none for a song
 // whose bytes may be another file than listed, so the player goes by them.

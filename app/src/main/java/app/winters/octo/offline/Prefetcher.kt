@@ -26,8 +26,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 // How long a new song plays before the next ones are fetched, so the song
-// itself gets the connection first.
-private const val START_AFTER_MS = 5_000L
+// itself gets the connection first without delaying skip-readiness for 5 s.
+private const val START_AFTER_MS = 1_500L
+
+// At most one upcoming external ("find") track is warmed ahead so radio and
+// discovery skips feel instant without overloading server preview slots.
+private const val MAX_PREFETCH_FINDS = 1
 
 // While music plays, fetches the next few server songs of the queue into
 // the saved songs, so they start at once and still play if the connection
@@ -121,7 +125,8 @@ class Prefetcher @Inject constructor(
     }
 
     // The addresses of the server songs among the next `count` in play
-    // order, songs found online left out.
+    // order, including at most the immediate next external ("find") track so
+    // radio/discovery skips start fast without hammering server slots.
     private fun upcoming(player: Player, count: Int): List<String> {
         if (count <= 0) return emptyList()
         val timeline = player.currentTimeline
@@ -130,12 +135,19 @@ class Prefetcher @Inject constructor(
         val repeat = if (player.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else player.repeatMode
         val uris = ArrayList<String>()
         var index = player.currentMediaItemIndex
-        repeat(count) {
+        var finds = 0
+        repeat(count) { step ->
             index = timeline.getNextWindowIndex(index, repeat, player.shuffleModeEnabled)
             if (index == C.INDEX_UNSET || index == player.currentMediaItemIndex) return uris
             val item = player.getMediaItemAt(index)
             val uri = item.localConfiguration?.uri?.toString()
-            if (uri != null && !isFind(item.mediaId) && parseStreamUri(uri) != null) uris += uri
+            if (uri != null && parseStreamUri(uri) != null) {
+                val external = isFind(item.mediaId)
+                if (!external || (step == 0 && finds < MAX_PREFETCH_FINDS)) {
+                    uris += uri
+                    if (external) finds++
+                }
+            }
         }
         return uris
     }

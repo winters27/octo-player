@@ -190,6 +190,7 @@ class DeckMixer(
     private var intentPlaying = true
     private var playerPaused = false
     private var holding = false
+    private var holdingSince = 0L
     private var playerVolume = 1f
     private var lastHeadMix = 0L
     private var lastPresented = 0L
@@ -409,9 +410,13 @@ class DeckMixer(
 
     // OctoPlayer's pause (and pause-and-hold): the real output pauses at once.
     fun pause(hold: Boolean) = post {
+        val now = loop.nanoTime()
         playerPaused = true
-        if (hold) holding = true
-        lifecycle(loop.nanoTime())
+        if (hold) {
+            if (!holding) holdingSince = now
+            holding = true
+        }
+        lifecycle(now)
     }
 
     // OctoPlayer's intent: whether the person wants music now.
@@ -435,8 +440,10 @@ class DeckMixer(
     // real output pauses and holds only when B's frames are in it.
     fun holdIfHandedOver(generation: Long) = post {
         if (commitWord.stateOf(generation) == CommitState.ACKED) {
+            val now = loop.nanoTime()
+            if (!holding) holdingSince = now
             holding = true
-            lifecycle(loop.nanoTime())
+            lifecycle(now)
         }
     }
 
@@ -446,6 +453,7 @@ class DeckMixer(
     fun holdDone() = post {
         if (!holding) return@post
         holding = false
+        holdingSince = 0L
         wake(-1L)
     }
 
@@ -621,7 +629,10 @@ class DeckMixer(
         }
         // The operation behind a hold released its deck's output: the hold
         // is lifted, the clear above done first.
-        if (holding && !d.parked) holding = false
+        if (holding && !d.parked) {
+            holding = false
+            holdingSince = 0L
+        }
         wake(-1L)
     }
 
@@ -2382,6 +2393,11 @@ class DeckMixer(
     // A playing deck whose unmixed frames are not taken for the watchdog's
     // span fails through its next write; a dry ring is buffering.
     private fun watchdog(now: Long) {
+        if (holding && !playerPaused && holdingSince > 0L && now - holdingSince > tuning.watchdogMs * 1_000_000) {
+            holding = false
+            holdingSince = 0L
+            probe?.note("watchdog hold timeout", mixPoint)
+        }
         for (d in decks) {
             val o = d.out ?: continue
             if (!o.playing || !d.on || d.parked || d.held || holding || d.endDrop || o.ended || heldAtBoundary(d, o)) {

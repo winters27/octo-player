@@ -146,4 +146,22 @@ class StreamVersionFeedTest {
         assertFalse(feed.firstOpen("e1.0"))
         assertTrue(feed.firstOpen("e1.1"))
     }
+
+    @Test
+    fun backgroundRefreshReturnsImmediatelyWithoutBlockingOnSlowServer() = runTest {
+        val port = Port()
+        val dropper = Dropper()
+        val feed = StreamVersionFeed(port, dropper, backgroundScope)
+        val gate = CompletableDeferred<StreamVersionChanges>()
+        port.answer = { gate.await() }
+        feed.refreshInBackground()
+        feed.refreshInBackground()
+        runCurrent()
+        assertEquals(1, port.asked.size)
+        assertTrue(dropper.all.isEmpty())
+        gate.complete(StreamVersionChanges("e1", 5, true, listOf(StreamVersionChange(5, listOf("ext-9")))))
+        runCurrent()
+        assertEquals(listOf("server:a"), dropper.all)
+        assertEquals("server:a" to setOf("ext-9"), dropper.dropped.last())
+    }
 }

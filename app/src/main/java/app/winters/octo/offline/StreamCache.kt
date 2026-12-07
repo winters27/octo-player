@@ -183,10 +183,11 @@ class StreamCache @Inject constructor(
             val type = metadata.get(FILE_TYPE, null as String?)
             val total = ContentMetadata.getContentLength(metadata).takeIf { it > 0 }
             val video = metadata.get(FILE_VIDEO, null as String?)
-            return if (type == null && total == null && video == null) null else StreamShape(type, total, video)
+            val durationMs = metadata.get(FILE_DURATION_MS, -1L).takeIf { it > 0 }
+            return if (type == null && total == null && video == null && durationMs == null) null else StreamShape(type, total, video, durationMs)
         }
 
-        // The type and the video, each once: the first answer's.
+        // The type, video, and server duration, each once: the first answer's.
         override fun note(key: String, shape: StreamShape) {
             if (!_enabled.value) return
             val metadata = cache.getContentMetadata(key)
@@ -198,6 +199,10 @@ class StreamCache @Inject constructor(
             }
             if (shape.video != null && metadata.get(FILE_VIDEO, null as String?) == null) {
                 changes.set(FILE_VIDEO, shape.video)
+                any = true
+            }
+            if (shape.durationMs != null && shape.durationMs > 0 && metadata.get(FILE_DURATION_MS, -1L) <= 0) {
+                changes.set(FILE_DURATION_MS, shape.durationMs)
                 any = true
             }
             if (!any) return
@@ -212,7 +217,14 @@ class StreamCache @Inject constructor(
         // another reader still holds a part of it open.
         override fun drop(key: String) {
             try {
-                cache.applyContentMetadataMutations(key, ContentMetadataMutations().remove(FILE_TYPE).remove(FILE_VIDEO).remove(ContentMetadata.KEY_CONTENT_LENGTH))
+                cache.applyContentMetadataMutations(
+                    key,
+                    ContentMetadataMutations()
+                        .remove(FILE_TYPE)
+                        .remove(FILE_VIDEO)
+                        .remove(FILE_DURATION_MS)
+                        .remove(ContentMetadata.KEY_CONTENT_LENGTH),
+                )
             } catch (e: Cache.CacheException) {
                 // The copy going below leaves nothing to describe.
             }
@@ -242,6 +254,9 @@ private const val FILE_TYPE = "octo_file_type"
 
 // The video an outside song's saved copy was made from, as the server named it.
 private const val FILE_VIDEO = "octo_file_video"
+
+// The server-announced track duration in milliseconds for a saved copy.
+private const val FILE_DURATION_MS = "octo_file_duration_ms"
 
 // Lets the least recently played songs go once the store is over its size,
 // and takes a new size at any time. Each size is a fresh least-recently-used

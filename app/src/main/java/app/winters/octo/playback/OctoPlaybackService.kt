@@ -725,11 +725,18 @@ class OctoPlaybackService : MediaLibraryService() {
     // plays are counted by, and a listing more than a second off is
     // corrected for the queue, the rows and, for a find, in storage. A TV
     // or speaker's idea of the length is not trusted for this.
-    private fun learnLength() {
+    private fun learnLength(ended: Boolean = false) {
         if (player.isRemote || player.isCurrentMediaItemLive) return
         val item = player.currentMediaItem ?: return
         val listed = item.mediaMetadata.durationMs ?: 0
-        val measured = player.duration.takeIf { it != C.TIME_UNSET }
+        val serverMs = item.localConfiguration?.uri?.toString()?.let(::parseStreamUri)?.let(streams::serverDurationMs)
+        val playerMs = if (ended) {
+            maxOf(player.duration.takeIf { it != C.TIME_UNSET } ?: 0L, player.currentPosition.coerceAtLeast(0))
+                .takeIf { it > 0 }
+        } else {
+            player.duration.takeIf { it != C.TIME_UNSET }
+        }
+        val measured = chooseMeasuredLengthMs(listedMs = listed, playerMs = playerMs, serverMs = serverMs, ended = ended)
         tracker.lengthFound(item.mediaId, playingLengthMs(realLengths.lengthMs(item.mediaId, listed), measured))
         if (measured == null) return
         scope.launch {
@@ -973,6 +980,8 @@ class OctoPlaybackService : MediaLibraryService() {
             if (playbackState == Player.STATE_READY) {
                 failedInARow = 0
                 learnLength()
+            } else if (playbackState == Player.STATE_ENDED) {
+                learnLength(ended = true)
             }
             // Equalizer apps let go once the music has stopped, not at a pause.
             if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || player.isRemote) audioSession.close()

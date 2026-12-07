@@ -29,6 +29,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import app.winters.octo.catalog.SourceTrackEntity
 import app.winters.octo.connection.ConnectionSecurity
 import app.winters.octo.data.KeptServers
@@ -180,8 +181,10 @@ class Streams internal constructor(
     fun scoutSourceFactory(): DataSource.Factory =
         StableUriDataSource.Factory(dataSourceFactory(RangeGuardDataSource.Factory(scoutNetworkFactory()), scout = true))
 
-    // A made-on-the-way MP3 has no seek table, so seek by its steady bitrate.
-    fun extractors(): DefaultExtractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+    // Index-based seeking builds an accurate seek map as MP3 frames decode
+    // without letting CBR first-frame bitrate guesses poison VBR durations.
+    fun extractors(): DefaultExtractorsFactory =
+        DefaultExtractorsFactory().setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
 
     // `scout`: the scout's chain, whose reads never stand for a play's first
     // read (see freshen).
@@ -271,6 +274,10 @@ class Streams internal constructor(
     // of the saved copy really sends, whatever was asked.
     fun savedType(ref: StreamRef): String? = cacheKey(ref)?.let { saved.shapes.shape(it)?.type }
 
+    // The server-announced duration (X-Octo-Duration-Ms / X-Content-Duration)
+    // captured for this stream, when present.
+    fun serverDurationMs(ref: StreamRef): Long? = cacheKey(pinned(ref))?.let { saved.shapes.shape(it)?.durationMs }
+
     // Lets a server song's saved copy go when it is an HTML page, a sign-in
     // page's answer saved before such answers were refused, so the song is
     // fetched from the server next time. True when it went.
@@ -333,23 +340,18 @@ class Streams internal constructor(
         return streamUri(pinned(ref)).toUri()
     }
 
-    // A play of a song found online with a saved copy waits, once, before
-    // it reads, for the server's list of songs whose chosen version changed
-    // (or for that call to fail), so a saved copy of a video the server no
-    // longer plays goes first; a drop that waited for this song to stop
-    // playing goes then too, since this play has read nothing yet. A scout
-    // read checks once on its own (keyed apart), so it never uses up the
-    // play's check, and lets no waiting drop go, since the play may be
-    // reading. With no connection it goes on at once and the saved copy
-    // plays.
+    // A play of a song found online with a saved copy applies any already
+    // queued version drop right away and refreshes the change feed in the
+    // background rather than blocking stream open on a shared HTTP RPC (which
+    // would stall skips across cached external songs when the network is slow).
     private fun freshen(ref: StreamRef, scout: Boolean) {
         if (!ref.find) return
         val play = playTokenOf(ref, restarts::of) ?: return
         if (!feed.firstOpen(if (scout) "$play scout" else play)) return
         val song = songOf(ref) ?: return
         if (!online() || !saved.hasSong(song)) return
-        runBlocking { feed.refresh() }
         if (!scout) drops.opening(song)
+        feed.refreshInBackground()
     }
 
     // Runs on the loading thread, each time a stream opens. A play's own
@@ -448,10 +450,22 @@ internal class Retries(private val online: () -> Boolean) : DefaultLoadErrorHand
 }
 
 // Whether a failed load of a song is not worth trying again: no connection
-// or no server, another file for the song, or a sign-in page answering in
-// place of the server, which only the listener can get past.
+// or no server, another file for the song, a sign-in page answering in place
+// of the server, or a permanent missing-song HTTP status (404/410). Auth
+// refusals (401/403) that are not sign-in pages still retry so token refresh
+// can recover them.
 internal fun finalLoadError(error: IOException, online: Boolean): Boolean =
-    error is StreamUnavailable || error is StreamChanged || !online || signInPageIn(error)
+    error is StreamUnavailable ||
+        error is StreamChanged ||
+        !online ||
+        signInPageIn(error) ||
+        permanentHttpErrorIn(error)
+
+internal fun permanentHttpErrorIn(error: Throwable): Boolean =
+    generateSequence(error) { it.cause }.take(16).any {
+        it is HttpDataSource.InvalidResponseCodeException &&
+            (it.responseCode == 404 || it.responseCode == 410)
+    }
 
 // A station's stream is opened again after it drops, a few times, waiting
 // longer each time, even with no connection for a moment. A stream that

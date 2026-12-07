@@ -11,7 +11,7 @@ class MixTuning(
     // One mix block.
     val blockMs: Int = 10,
     // A deck whose unmixed frames are not taken this long fails.
-    val watchdogMs: Long = 10_000,
+    val watchdogMs: Long = 4_000,
     // Main's message lag is probed this often while a deck plays.
     val probeMs: Long = 250,
     // Each lag term: the largest of the last `lagSpanMs` plus `lagExtraMs`,

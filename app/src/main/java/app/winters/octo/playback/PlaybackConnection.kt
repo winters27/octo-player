@@ -572,7 +572,7 @@ open class PlaybackConnection @Inject constructor(
             quality = audioQuality(meta?.extra(EXTRA_MIME), player.currentTracks)
                 ?.playingAt(if (player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) null else outputRate()),
             isPlaying = player.isPlaying,
-            durationMs = songLengthMs(listedLengthMs(item), player.duration),
+            durationMs = songLengthMs(listedLengthMs(item), player.duration, player.currentPosition.coerceAtLeast(0)),
             shuffle = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
             casting = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE,
