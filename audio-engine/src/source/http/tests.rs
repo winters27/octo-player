@@ -1478,3 +1478,34 @@ fn header_duration_ms_reads_octo_and_content_duration_headers() {
     invalid.insert("x-content-duration", HeaderValue::from_static("-5"));
     assert_eq!(header_duration_ms(&invalid), None);
 }
+
+#[test]
+fn remote_probe_skips_trailing_ape_eof_seeks() {
+    // 1.2 MB valid 16-bit stereo 44.1 kHz WAV (> 512 KiB RANGE_JUMP).
+    let pcm_len: u32 = 1_200_000;
+    let mut wav = Vec::with_capacity(44 + pcm_len as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    wav.extend_from_slice(&44_100u32.to_le_bytes());
+    wav.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&pcm_len.to_le_bytes());
+    wav.resize(44 + pcm_len as usize, 0);
+
+    let server = TestServer::start(wav, Behaviour { content_type: "audio/wav", ..Default::default() });
+    let opened = crate::source::open(&server.url(), quick()).unwrap();
+    let decoder = crate::decode::Decoder::open(opened).unwrap();
+    assert_eq!(decoder.sample_rate(), 44_100);
+    assert_eq!(
+        server.requests(),
+        1,
+        "remote probe must not issue trailing EOF range seeks (ranges asked: {:?})",
+        server.ranges_asked()
+    );
+}

@@ -212,7 +212,7 @@ thread_local! {
 struct ActiveSocket {
     id: u64,
     flags: Vec<Arc<AtomicBool>>,
-    stream: TcpStream,
+    stream: Arc<TcpStream>,
 }
 
 fn active_sockets() -> &'static Mutex<Vec<ActiveSocket>> {
@@ -231,7 +231,7 @@ pub fn cancel(flag: &Arc<AtomicBool>) {
 }
 
 fn shutdown_cancelled() {
-    let doomed: Vec<TcpStream> = {
+    let doomed: Vec<Arc<TcpStream>> = {
         let mut sockets = active_sockets().lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
         let mut i = 0;
@@ -293,7 +293,7 @@ struct SocketCancelGuard {
 }
 
 impl SocketCancelGuard {
-    fn enter(stream: &TcpStream) -> Result<Self, ureq::Error> {
+    fn enter(stream: &TcpStream, cancel_handle: Option<&Arc<TcpStream>>) -> Result<Self, ureq::Error> {
         let flags = current_cancel_flags();
         if flags.is_empty() {
             return Ok(Self { id: None, flags });
@@ -304,9 +304,9 @@ impl SocketCancelGuard {
             let _ = stream.shutdown(Shutdown::Both);
             return Err(cancelled_error());
         }
-        let id = NEXT_SOCKET_ID.fetch_add(1, Ordering::Relaxed);
-        if let Ok(cloned) = stream.try_clone() {
-            sockets.push(ActiveSocket { id, flags: flags.clone(), stream: cloned });
+        if let Some(handle) = cancel_handle {
+            let id = NEXT_SOCKET_ID.fetch_add(1, Ordering::Relaxed);
+            sockets.push(ActiveSocket { id, flags: flags.clone(), stream: handle.clone() });
             Ok(Self { id: Some(id), flags })
         } else {
             Ok(Self { id: None, flags })
@@ -347,13 +347,20 @@ impl<In: Transport> Connector<In> for CancelTcpConnector {
             return Err(cancelled_error());
         }
         let timeout = effective_timeout(details.timeout)?;
+        let deadline = timeout.map(|w| Instant::now() + w);
         let mut last_err = None;
         for &addr in details.addrs.iter() {
             if current_cancelled() {
                 return Err(cancelled_error());
             }
-            let connected = match timeout {
-                Some(wait) => TcpStream::connect_timeout(&addr, wait),
+            let connected = match deadline {
+                Some(end) => {
+                    let remaining = end.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(ureq::Error::Timeout(details.timeout.reason));
+                    }
+                    TcpStream::connect_timeout(&addr, remaining)
+                }
                 None => TcpStream::connect(addr),
             };
             match connected {
@@ -363,11 +370,17 @@ impl<In: Transport> Connector<In> for CancelTcpConnector {
                         let _ = stream.shutdown(Shutdown::Both);
                         return Err(cancelled_error());
                     }
+                    let cancel_handle = stream.try_clone().ok().map(Arc::new);
                     let buffers = LazyBuffers::new(
                         details.config.input_buffer_size(),
                         details.config.output_buffer_size(),
                     );
-                    return Ok(Some(Either::B(CancelTcpTransport { stream, buffers, closed: false })));
+                    return Ok(Some(Either::B(CancelTcpTransport {
+                        stream,
+                        cancel_handle,
+                        buffers,
+                        closed: false,
+                    })));
                 }
                 Err(e) => last_err = Some(e),
             }
@@ -385,6 +398,9 @@ impl<In: Transport> Connector<In> for CancelTcpConnector {
 #[derive(Debug)]
 struct CancelTcpTransport {
     stream: TcpStream,
+    // Pre-cloned handle shared with ActiveSocket during I/O so reads/writes
+    // avoid per-call OS handle duplication (`dup`/`WSADuplicateSocketW`).
+    cancel_handle: Option<Arc<TcpStream>>,
     buffers: LazyBuffers,
     closed: bool,
 }
@@ -400,17 +416,17 @@ impl Transport for CancelTcpTransport {
         }
         let wait = effective_timeout(timeout)?;
         let _ = self.stream.set_write_timeout(wait);
-        let guard = SocketCancelGuard::enter(&self.stream)?;
+        let guard = SocketCancelGuard::enter(&self.stream, self.cancel_handle.as_ref())?;
         let output = &self.buffers.output()[..amount];
         let res = self.stream.write_all(output);
         let cancelled = guard.was_cancelled();
         drop(guard);
+        if cancelled {
+            self.closed = true;
+            return Err(cancelled_error());
+        }
         match res {
             Ok(()) => Ok(()),
-            Err(_) if cancelled => {
-                self.closed = true;
-                Err(cancelled_error())
-            }
             Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {
                 self.closed = true;
                 Err(ureq::Error::Timeout(timeout.reason))
@@ -428,16 +444,16 @@ impl Transport for CancelTcpTransport {
         }
         let wait = effective_timeout(timeout)?;
         let _ = self.stream.set_read_timeout(wait);
-        let guard = SocketCancelGuard::enter(&self.stream)?;
+        let guard = SocketCancelGuard::enter(&self.stream, self.cancel_handle.as_ref())?;
         let input = self.buffers.input_append_buf();
         let res = self.stream.read(input);
         let cancelled = guard.was_cancelled();
         drop(guard);
+        if cancelled {
+            self.closed = true;
+            return Err(cancelled_error());
+        }
         match res {
-            Ok(0) if cancelled => {
-                self.closed = true;
-                Err(cancelled_error())
-            }
             Ok(0) => {
                 self.buffers.input_appended(0);
                 Ok(false)
@@ -445,10 +461,6 @@ impl Transport for CancelTcpTransport {
             Ok(n) => {
                 self.buffers.input_appended(n);
                 Ok(true)
-            }
-            Err(_) if cancelled => {
-                self.closed = true;
-                Err(cancelled_error())
             }
             Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {
                 self.closed = true;

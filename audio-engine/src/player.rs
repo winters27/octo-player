@@ -467,7 +467,15 @@ pub fn run(driven: Driven) {
         p.produce();
         p.follow_heard();
         p.publish();
-        let wait = if p.playing { Duration::from_millis(10) } else { Duration::from_millis(50) };
+        let wait = if p.playing {
+            Duration::from_millis(10)
+        } else if cfg!(test) {
+            Duration::from_millis(50)
+        } else if p.device_running {
+            Duration::from_millis(500)
+        } else {
+            DEFAULT_DEVICE_CHECK
+        };
         thread::park_timeout(wait);
     }
 }
@@ -776,20 +784,12 @@ impl Player {
         let loudness = self.loudness(index, previous);
         // A stream waits until `start_after` of it is decoded (or all of it,
         // when shorter); a file starts at once. Reuse an already-prepared
-        // upcoming deck for the same key at 0.0 s instead of dropping it and
-        // reopening the stream cold.
+        // deck for the same key at 0.0 s (from `upcoming`, a planned crossfade,
+        // or the gapless `lane.next()`) instead of tearing down a warm stream
+        // and reopening cold.
+        let key = self.queue[index].key;
+        let reused = if secs == 0.0 { self.reclaim_prepared(key) } else { None };
         let entry = &self.queue[index];
-        let key = entry.key;
-        let reused = if secs == 0.0
-            && self
-                .upcoming
-                .as_ref()
-                .is_some_and(|u| u.key == key && !matches!(u.deck.status(), DeckStatus::Failed(_)))
-        {
-            self.upcoming.take().map(|u| u.deck)
-        } else {
-            None
-        };
         self.gated =
             reused.is_none() && self.start_after > 0.0 && crate::source::is_remote(&entry.item.source);
         let deck = match reused {
@@ -945,6 +945,37 @@ impl Player {
     }
 
     // Forgets the song lined up after the current one.
+    // Reclaims an already-opened warm deck for `key` (still in `upcoming`,
+    // lined up in `mixer.planned`, or queued as `lane.next()`), resetting a
+    // non-zero Automix entry back to 0.0 s so manual skips start from the top.
+    fn reclaim_prepared(&mut self, key: u64) -> Option<Deck> {
+        if self
+            .upcoming
+            .as_ref()
+            .is_some_and(|u| u.key == key && !matches!(u.deck.status(), DeckStatus::Failed(_)))
+        {
+            return self.upcoming.take().map(|u| u.deck);
+        }
+        if let Some(lined) = self.lined.as_ref().filter(|l| l.to == key) {
+            let entry_secs = lined.entry_secs;
+            if let Some(deck) = self.mixer.as_mut().and_then(|m| m.cancel_planned_fade())
+                && deck.key() == key
+                && !matches!(deck.status(), DeckStatus::Failed(_))
+            {
+                if entry_secs > 0.0 {
+                    deck.seek(0.0);
+                }
+                return Some(deck);
+            }
+        }
+        if let Some(lane) = self.mixer.as_mut().and_then(|m| m.lane_mut())
+            && lane.next().is_some_and(|n| n.key() == key && !matches!(n.status(), DeckStatus::Failed(_)))
+        {
+            return lane.take_next();
+        }
+        None
+    }
+
     fn drop_prepared(&mut self) {
         self.prepared = None;
         self.upcoming = None;

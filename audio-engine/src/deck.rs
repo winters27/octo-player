@@ -271,7 +271,8 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
         let (address, landed) = source::at_time(&source, start);
         offset = landed;
         shared.lock().head_secs = landed;
-        match source::open(&address, http.clone()).and_then(Decoder::open) {
+        let offset_ms = (landed.max(0.0) * 1_000.0).round() as u64;
+        match source::open(&address, http.clone()).and_then(|o| Decoder::open_at(o, offset_ms)) {
             // Broken off before it could be read: opened again at its time,
             // one of the song's reopens.
             Err(f) if f.reopen => {

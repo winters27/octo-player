@@ -2,6 +2,7 @@
 //! decoding with the encoder's delay and padding trimmed (gapless),
 //! sample-accurate seeking, and the loudness tags.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
@@ -95,6 +96,13 @@ struct Track {
 impl Decoder {
     /// Reads the song's header and gets ready to decode.
     pub fn open(opened: Opened) -> Result<Self, Failure> {
+        Self::open_at(opened, 0)
+    }
+
+    /// Reads the song's header for a stream opened at `offset_ms` (e.g., a
+    /// `by_time` transcode resumed mid-song), keeping total track duration
+    /// truthful instead of replacing it with remaining-only length.
+    pub fn open_at(opened: Opened, offset_ms: u64) -> Result<Self, Failure> {
         let mut hint = Hint::new();
         if let Some(ext) = &opened.hint {
             hint.with_extension(ext);
@@ -106,15 +114,9 @@ impl Decoder {
         if decoder.live {
             // Whatever a live stream's header guesses, it has no end.
             decoder.info.duration_ms = None;
-        } else if let Some(server_ms) = header_duration_ms.filter(|&ms| ms > 0) {
-            // Prefer server-announced duration when the container carries none
-            // (chunked transcodes) or a partial fragmented-MP4 header reports
-            // less than half the real track length.
-            let container_too_short =
-                opened.remote && decoder.info.duration_ms.is_some_and(|d| d < server_ms / 2);
-            if decoder.info.duration_ms.is_none() || container_too_short {
-                decoder.info.duration_ms = Some(server_ms);
-            }
+        } else {
+            decoder.info.duration_ms =
+                resolved_duration_ms(decoder.info.duration_ms, header_duration_ms, offset_ms, opened.remote);
         }
         Ok(decoder)
     }
@@ -332,15 +334,38 @@ impl Decoder {
     }
 }
 
+// Resolves the final track duration in milliseconds from container headers,
+// server response headers, and any `by_time` mid-song start offset.
+pub(crate) fn resolved_duration_ms(
+    container_ms: Option<u64>,
+    header_ms: Option<u64>,
+    offset_ms: u64,
+    remote: bool,
+) -> Option<u64> {
+    let server_ms = header_ms.filter(|&ms| ms > 0);
+    if offset_ms > 0 {
+        if let Some(ms) = server_ms {
+            return Some(ms);
+        }
+        return container_ms.map(|remaining| remaining.saturating_add(offset_ms));
+    }
+    if let Some(ms) = server_ms {
+        let container_too_short = remote && container_ms.is_some_and(|d| d < ms / 2);
+        if container_ms.is_none() || container_too_short {
+            return Some(ms);
+        }
+    }
+    container_ms
+}
+
 // Reads a stream's header into a format reader.
 fn probe(hint: &Hint, source: Box<dyn MediaSource>, remote: bool) -> Result<Box<dyn FormatReader>, Failure> {
     // HttpSource already reads ahead 4 MiB in its background thread, so a
     // 64 KiB probe buffer lets remote headers finish probing on the first
     // network chunks instead of stalling until 256 KiB arrives.
-    let _ = remote;
     let buffer_len = 64 << 10;
     let failed = Arc::new(Mutex::new(None));
-    let watched = Watched { inner: source, failed: failed.clone() };
+    let watched = Watched { inner: source, failed: failed.clone(), remote, read_any: AtomicBool::new(false) };
     let mss = MediaSourceStream::new(Box::new(watched), MediaSourceStreamOptions { buffer_len });
     symphonia::default::get_probe()
         .probe(hint, mss, FormatOptions::default(), MetadataOptions::default())
@@ -352,14 +377,20 @@ fn probe(hint: &Hint, source: Box<dyn MediaSource>, remote: bool) -> Result<Box<
         })
 }
 
-// A source that keeps the failure behind its last failed read.
+// A source that keeps the failure behind its last failed read. On remote
+// streams, hides `byte_len()` until the first byte-0 read happens so
+// Symphonia's trailing-tag probe (`ApeReader`) does not issue 2 wasted EOF
+// range seeks and abort the initial socket before header probing begins.
 struct Watched {
     inner: Box<dyn MediaSource>,
     failed: Arc<Mutex<Option<Failure>>>,
+    remote: bool,
+    read_any: AtomicBool,
 }
 
 impl std::io::Read for Watched {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.read_any.store(true, Ordering::Relaxed);
         self.inner.read(buf).inspect_err(|e| {
             if let Some(f) = e.get_ref().and_then(|inner| inner.downcast_ref::<Failure>()) {
                 *self.failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(f.clone());
@@ -380,6 +411,9 @@ impl MediaSource for Watched {
     }
 
     fn byte_len(&self) -> Option<u64> {
+        if self.remote && !self.read_any.load(Ordering::Relaxed) {
+            return None;
+        }
         self.inner.byte_len()
     }
 }
@@ -665,5 +699,16 @@ mod tests {
             track_duration_ms(Some(8_820_000), Some(tb_full), dur_full, 44_100, 44_100, false),
             Some(200_000)
         );
+    }
+
+    #[test]
+    fn by_time_resume_offset_preserves_total_duration() {
+        // Resuming a 5:00 transcode at 2:00 with a server header keeps 5:00.
+        assert_eq!(resolved_duration_ms(Some(180_000), Some(300_000), 120_000, true), Some(300_000));
+        // Without a server header, add the resume offset to remaining container duration.
+        assert_eq!(resolved_duration_ms(Some(180_000), None, 120_000, true), Some(300_000));
+        // Fresh start at 0 keeps server header when container is missing or truncated.
+        assert_eq!(resolved_duration_ms(None, Some(300_000), 0, true), Some(300_000));
+        assert_eq!(resolved_duration_ms(Some(10_000), Some(300_000), 0, true), Some(300_000));
     }
 }
