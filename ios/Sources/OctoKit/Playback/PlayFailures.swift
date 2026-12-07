@@ -81,3 +81,36 @@ public func playFailureOf(_ code: PlayErrorCode, httpStatus: Int? = nil, outside
 public func playFailureOf(_ error: PlayError, outside: Bool = false) -> PlayFailure {
     playFailureOf(error.code, httpStatus: error.httpStatus, outside: outside)
 }
+
+/// Shown when playback pauses in place because the device lost its connection instead of skipping
+/// through the rest of the queue.
+public let waitingForConnectionText = "Waiting for a connection"
+
+/// What the player does when a song fails to play.
+public enum PlaybackErrorAction: Sendable, Equatable {
+    /// Pause in place and resume automatically once the device is back online.
+    case waitOffline
+    /// Skip to the next song (or stop if none can play).
+    case skipSong
+}
+
+/// Whether `error` is a connection drop while the device is offline, rather than a song-specific
+/// failure (404/410, sign-in page, damaged/unsupported file, missing local copy).
+public func isOfflineNetworkError(_ error: PlayError, online: Bool) -> Bool {
+    guard !online else { return false }
+    switch error.code {
+    case .networkConnectionFailed, .networkConnectionTimeout, .timeout:
+        return true
+    case .ioUnspecified:
+        return error.detail == "No connection"
+    case .badHttpStatus, .fileNotFound, .decodingFormatUnsupported, .decodingFormatExceedsCapabilities,
+         .parsingContainerUnsupported, .parsingManifestUnsupported, .parsingContainerMalformed,
+         .parsingManifestMalformed, .decodingFailed, .audioTrackInitFailed, .audioTrackWriteFailed,
+         .sourceChanged, .signInPage, .unspecified:
+        return false
+    }
+}
+
+public func playbackErrorAction(_ error: PlayError, online: Bool) -> PlaybackErrorAction {
+    isOfflineNetworkError(error, online: online) ? .waitOffline : .skipSong
+}

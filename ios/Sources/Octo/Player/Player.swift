@@ -144,6 +144,8 @@ final class Player {
     @ObservationIgnored private let queueStore = QueueStore(rows: QueueFile.standard, parked: ParkedQueues(PlayerTexts()))
     @ObservationIgnored private let shared: PlayerShared
     @ObservationIgnored private var failuresInARow = 0
+    @ObservationIgnored private var waitingForConnection = false
+    @ObservationIgnored private var onlineObserver: UUID?
     /// The queue entry last opened again because the server began sending another file for it.
     @ObservationIgnored private var reopenedEntry: String?
     /// The songs' transition profiles from the server in use, let go for songs given another version.
@@ -252,6 +254,11 @@ final class Player {
         followSettings()
         listenForApp()
         attachVersionFeed()
+        onlineObserver = OnlineWatch.shared.observe { [weak self] online in
+            guard let self, online, self.waitingForConnection else { return }
+            self.waitingForConnection = false
+            self.engine.play()
+        }
         Task { await restoreSaved() }
     }
 
@@ -296,6 +303,7 @@ final class Player {
     }
 
     private func load(_ items: [QueueItem], startIndex: Int, shuffled: Bool) {
+        waitingForConnection = false
         headset.forgetLoss()
         // Shuffled, the queue starts at the first song of its random order.
         engine.setQueue(items, startIndex: shuffled ? -1 : startIndex, shuffled: shuffled, play: true)
@@ -821,6 +829,7 @@ final class Player {
         engine.onIsPlayingChange = { [weak self] playing in self?.isPlayingChanged(playing) }
         engine.onPlayWhenReadyChange = { [weak self] playWhenReady, endOfSong in
             guard let self else { return }
+            if playWhenReady { self.waitingForConnection = false }
             // Any pause or playing again forgets when the output went away; a pause because it
             // went away notes the time again after this.
             self.headset.forgetLoss()
@@ -839,7 +848,10 @@ final class Player {
         engine.onFailure = { [weak self] item, error in self?.failed(item, error) }
         engine.onStateChange = { [weak self] state in
             guard let self else { return }
-            if state == .ready { self.failuresInARow = 0 }
+            if state == .ready {
+                self.failuresInARow = 0
+                self.waitingForConnection = false
+            }
             if state == .ended { self.stopPlaybackReports() }
             self.publishState()
             self.autoplay?.check()
@@ -863,6 +875,7 @@ final class Player {
     }
 
     private func songChanged(_ reason: SongChange) {
+        waitingForConnection = false
         timeEvents += 1
         publishQueue()
         publishPosition()
@@ -954,6 +967,12 @@ final class Player {
            triesAnotherCopy(trackId: item.trackId, uri: item.uri, isFind: item.isFind, code: error.code) {
             PlayableItems.unplayableCopies.insert(item.uri)
             Task { await playOtherCopy(item, entry: entry, error) }
+            return
+        }
+        if playbackErrorAction(error, online: OnlineWatch.shared.online) == .waitOffline {
+            waitingForConnection = true
+            announce(waitingForConnectionText)
+            engine.pause()
             return
         }
         skip(item, error)

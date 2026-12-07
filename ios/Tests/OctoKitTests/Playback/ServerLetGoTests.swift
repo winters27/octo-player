@@ -19,4 +19,11 @@ import Testing
         // A place past the end is never asked again.
         #expect(refusalAction(status: 416, offset: 9_000_000, errorsInARow: 1, online: true) == .fail)
     }
+
+    @Test func permanentMissingStatusesFailImmediatelyWithoutRetry() {
+        #expect(refusalAction(status: 404, offset: 0, errorsInARow: 1, online: true) == .fail)
+        #expect(refusalAction(status: 404, offset: 4_096, errorsInARow: 1, online: true) == .fail)
+        #expect(refusalAction(status: 410, offset: 0, errorsInARow: 1, online: true) == .fail)
+        #expect(refusalAction(status: 410, offset: 4_096, errorsInARow: 1, online: true) == .fail)
+    }
 }

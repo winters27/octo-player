@@ -1,5 +1,6 @@
 import Foundation
 import OctoKit
+import Synchronization
 
 /// Server songs played lately, kept on the phone so they play again without the network: a
 /// rolling store that lets the least recently played go once it is full. Downloads are separate
@@ -20,6 +21,8 @@ actor StreamCache {
     private var saving: Task<Void, Never>?
     /// Each song's write generation: a write begun before its copies were dropped lands nowhere.
     private var writes = StreamWriteFence()
+    /// Keys scheduled for asynchronous drop from non-actor callers, flushed before any cache read.
+    private nonisolated let pendingDrops = Mutex<Set<String>>([])
 
     /// How long the list waits after a change before it is written.
     private static let saveAfter: Duration = .seconds(2)
@@ -157,6 +160,7 @@ actor StreamCache {
     /// Lets a saved song go, file and all: its server let go of the file it was saved from. The
     /// song's write generation moves on first, so nothing a play began before brings it back.
     func drop(_ key: String) {
+        pendingDrops.withLock { _ = $0.remove(key) }
         let song = savedSongOf(key)
         let bar = song.firstIndex(of: "|") ?? song.endIndex
         let serverId = bar < song.endIndex ? String(song[song.index(after: bar)...]) : ""
@@ -165,6 +169,16 @@ actor StreamCache {
         index.remove([key])
         dirty = true
         save()
+    }
+
+    /// Schedules dropping a saved copy off the caller's thread (such as the shared URLSession
+    /// delegate queue) while immediately fencing `key` so any subsequent cache read drops it
+    /// before returning stale bytes.
+    nonisolated func dropDetached(_ key: String) {
+        pendingDrops.withLock { _ = $0.insert(key) }
+        Task.detached(priority: .userInitiated) {
+            await self.drop(key)
+        }
     }
 
     /// The server answered for a saved song: a saved copy of another file (another type, whole
@@ -294,12 +308,27 @@ actor StreamCache {
 
     /// Forgets a song whose file is no longer there, as after the system cleared the caches.
     private func dropIfGone(_ key: String) {
+        if pendingDrops.withLock({ $0.remove(key) != nil }) {
+            drop(key)
+            return
+        }
         guard index.entries[key] != nil, !FileManager.default.fileExists(atPath: file(key).path) else { return }
         index.fileGone(key)
         if index.entries[key] == nil { changed() }
     }
 
+    private func flushPendingDrops() {
+        let keys = pendingDrops.withLock { set -> [String] in
+            guard !set.isEmpty else { return [] }
+            let all = Array(set)
+            set.removeAll()
+            return all
+        }
+        for key in keys { drop(key) }
+    }
+
     private func dropAllGone() {
+        flushPendingDrops()
         for key in Array(index.entries.keys) { dropIfGone(key) }
     }
 

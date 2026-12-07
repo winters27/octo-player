@@ -257,7 +257,11 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
             if let failure { throw failure }
             if let total {
                 if savedPartly && !answered && !ignoreSaved && online() {
-                    if task == nil { try start(from: lengthAskFrom()) }
+                    if task == nil {
+                        let askFrom = lengthAskFrom()
+                        if cancelled || failure != nil { continue }
+                        if task == nil { try start(from: askFrom) }
+                    }
                     condition.wait(until: Date().addingTimeInterval(0.5))
                     continue
                 }
@@ -268,7 +272,11 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
                 served = true
                 return nil
             }
-            if task == nil { try start(from: lengthAskFrom()) }
+            if task == nil {
+                let askFrom = lengthAskFrom()
+                if cancelled || failure != nil || total != nil || answered { continue }
+                if task == nil { try start(from: askFrom) }
+            }
             condition.wait(until: Date().addingTimeInterval(0.5))
         }
     }
@@ -307,7 +315,11 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
                 // A song saved in part is checked with the server first (when it can be reached):
                 // the server may send another file for it now.
                 if savedPartly && !answered && !ignoreSaved && failure == nil && !cancelled && online() {
-                    if task == nil { try start(from: lengthAskFrom()) }
+                    if task == nil {
+                        let askFrom = lengthAskFrom()
+                        if cancelled || failure != nil || answered || ignoreSaved { continue }
+                        if task == nil { try start(from: askFrom) }
+                    }
                     condition.wait(until: Date().addingTimeInterval(0.5))
                     continue
                 }
@@ -316,7 +328,11 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
             }
             if cancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
             if let failure { throw failure }
-            if task == nil { try start(from: lengthAskFrom()) }
+            if task == nil {
+                let askFrom = lengthAskFrom()
+                if cancelled || failure != nil || total != nil { continue }
+                if task == nil { try start(from: askFrom) }
+            }
             condition.wait(until: Date().addingTimeInterval(0.5))
         }
     }
@@ -334,6 +350,7 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
                 return readHeld(offset, Int(end - offset), buffer)
             }
             if let saved = readSaved(offset, end, buffer) { return saved }
+            if cancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
             if held.covers(offset..<end) {
                 return readHeld(offset, Int(end - offset), buffer)
             }
@@ -427,42 +444,62 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
     // MARK: Inside, with the condition held
 
     /// What the saved songs know of this song (its whole length and type) is taken once, so a song
-    /// saved in part opens without the server.
+    /// saved in part opens without the server. Releases `condition` across the `StreamCache` query
+    /// so pooled URLSession delegate callbacks never stall on the lock.
     private func lookAtSaved() {
         guard !savedLooked, let savedKey else { return }
         savedLooked = true
-        let info = (try? blocking { await StreamCache.shared.info(savedKey).map { Unchecked($0) } }) ?? nil
-        if total == nil, let length = info?.value.length, length > 0 { total = length }
-        if type == nil { type = info?.value.mimeType }
-        if video == nil { video = info?.value.video }
-        if let total {
-            let run = (try? blocking { await StreamCache.shared.savedRun(savedKey, from: 0) }) ?? 0
+        let hadTotal = total != nil
+        condition.unlock()
+        let snapshot = (try? blocking {
+            let info = await StreamCache.shared.info(savedKey)
+            let needRun = hadTotal || (info?.length ?? 0) > 0
+            let run = needRun ? await StreamCache.shared.savedRun(savedKey, from: 0) : 0
+            return Unchecked((info, run))
+        })?.value
+        condition.lock()
+        guard !cancelled, !ignoreSaved else { return }
+        let info = snapshot?.0
+        if total == nil, let length = info?.length, length > 0 { total = length }
+        if type == nil { type = info?.mimeType }
+        if video == nil { video = info?.video }
+        if let total, let run = snapshot?.1 {
             savedPartly = run > 0 && run < total
         }
     }
 
     /// Where to ask the server from to learn the song's length: from its start, or, when the saved
     /// songs hold its start but not its length, from the last saved byte, so only what is missing
-    /// comes down.
+    /// comes down. Releases `condition` across the `StreamCache` hop so network callbacks never
+    /// stall on the lock.
     private func lengthAskFrom() -> Int64 {
         guard let savedKey, !ignoreSaved else { return 0 }
+        condition.unlock()
         let run = (try? blocking { await StreamCache.shared.savedRun(savedKey, from: 0) }) ?? 0
+        condition.lock()
+        guard !ignoreSaved else { return 0 }
         return max(0, run - 1)
     }
 
     /// Answers a read from the saved songs when they hold it. A read they hold all of is copied
     /// straight out; one they hold the start of has that start put with the bytes held here, so
     /// only the rest is asked of the server. A saved copy that cannot be read is passed over for
-    /// the server's from then on.
+    /// the server's from then on. Releases `condition` across the `StreamCache` read so pooled
+    /// network callbacks never stall behind disk I/O.
     private func readSaved(_ offset: Int64, _ end: Int64, _ buffer: UnsafeMutableRawPointer) -> Int? {
         guard let savedKey, !ignoreSaved else { return nil }
-        let run = (try? blocking { await StreamCache.shared.savedRun(savedKey, from: offset) }) ?? 0
-        guard run > 0 else { return nil }
         let wanted = Int(end - offset)
-        let length = Int(min(run, max(Int64(wanted), Self.savedPiece)))
-        guard let data = (try? blocking({ await StreamCache.shared.read(savedKey, offset: offset, length: length) })) ?? nil,
-              data.count == length
-        else {
+        condition.unlock()
+        let (run, length, fetchedData) = (try? blocking {
+            let run = await StreamCache.shared.savedRun(savedKey, from: offset)
+            guard run > 0 else { return Unchecked((Int64(0), 0, Data?.none)) }
+            let length = Int(min(run, max(Int64(wanted), Self.savedPiece)))
+            let data = await StreamCache.shared.read(savedKey, offset: offset, length: length)
+            return Unchecked((run, length, data))
+        })?.value ?? (0, 0, nil)
+        condition.lock()
+        guard !cancelled, !ignoreSaved, run > 0 else { return nil }
+        guard let data = fetchedData, data.count == length else {
             ignoreSaved = true
             return nil
         }
@@ -562,12 +599,12 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
             errorsInARow += 1
             switch refusalAction(status: http.statusCode, offset: taskStart, errorsInARow: errorsInARow, online: online()) {
             case .reopen:
-                // The server let go of the file the song was read from: the saved copy goes before
-                // the player opens the song again (so the reopen never reads the old bytes), from
-                // the file the server has now, at its place.
+                // The server let go of the file the song was read from: the saved copy is fenced
+                // immediately and dropped off the shared URLSession delegate queue so other active
+                // streams never stall while the reopen opens the new file from its place.
                 ignoreSaved = true
                 if let savedKey {
-                    _ = try? blocking { await StreamCache.shared.drop(savedKey) }
+                    StreamCache.shared.dropDetached(savedKey)
                 }
                 failure = PlayError(.sourceChanged, detail: "the server let go of the song's file")
             case .retry:
@@ -643,13 +680,19 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
     }
 
     func handleData(dataTask: URLSessionDataTask, data: Data) {
+        var toCancel: StreamJob?
         condition.lock()
-        defer { condition.unlock() }
+        defer {
+            condition.unlock()
+            toCancel?.cancel()
+        }
         guard dataTask === task else { return }
         do {
             try handle.seek(toOffset: UInt64(writeAt))
             try handle.write(contentsOf: data)
         } catch {
+            toCancel = task
+            task = nil
             failure = PlayError(.ioUnspecified, detail: "no room for the song")
             condition.broadcast()
             return

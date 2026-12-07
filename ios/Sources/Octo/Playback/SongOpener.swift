@@ -10,18 +10,39 @@ final class OnlineWatch: @unchecked Sendable {
     private let monitor = NWPathMonitor()
     private let isOnline = Atomic<Bool>(true)
     private let isMobile = Atomic<Bool>(false)
+    private let observers = Mutex<[UUID: @MainActor @Sendable (Bool) -> Void]>([:])
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
             let online = path.status == .satisfied
-            self?.isOnline.store(online, ordering: .relaxed)
-            self?.isMobile.store(online && !path.usesInterfaceType(.wifi) && !path.usesInterfaceType(.wiredEthernet), ordering: .relaxed)
+            let previous = self.isOnline.exchange(online, ordering: .relaxed)
+            self.isMobile.store(online && !path.usesInterfaceType(.wifi) && !path.usesInterfaceType(.wiredEthernet), ordering: .relaxed)
+            guard previous != online else { return }
+            let callbacks = self.observers.withLock { Array($0.values) }
+            guard !callbacks.isEmpty else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    for callback in callbacks { callback(online) }
+                }
+            }
         }
         monitor.start(queue: DispatchQueue(label: "app.winters.octo.playback.network"))
     }
 
     var online: Bool { isOnline.load(ordering: .relaxed) }
     var onMobileData: Bool { isMobile.load(ordering: .relaxed) }
+
+    @discardableResult
+    func observe(_ onChange: @escaping @MainActor @Sendable (Bool) -> Void) -> UUID {
+        let id = UUID()
+        observers.withLock { $0[id] = onChange }
+        return id
+    }
+
+    func removeObserver(_ id: UUID) {
+        observers.withLock { _ = $0.removeValue(forKey: id) }
+    }
 }
 
 /// Everything opening a song needs from the app, taken on the main actor as the song loads:

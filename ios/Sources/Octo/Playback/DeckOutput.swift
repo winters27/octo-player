@@ -11,14 +11,14 @@ import OctoKit
 /// changes.
 @MainActor
 final class DeckOutput {
-    let engine = AVAudioEngine()
+    private(set) var engine = AVAudioEngine()
     let mix: PhoneMix
     #if DEBUG
     /// The debug build's tap on the mix, held here (the mix only points at it).
     let tap = MixTap()
     #endif
     private let decks: [Deck]
-    private let limiter: AVAudioUnitEffect?
+    private var limiter: AVAudioUnitEffect?
     /// Whether the engine should be running: music plays, or it waits silent a while after a pause.
     private var wanted = false
     /// The engine stopped by itself (a new output, a reset): the next start resets both time-pitch
@@ -26,6 +26,7 @@ final class DeckOutput {
     private var resetSinceStart = false
     private var stopTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    private var configObserver: NSObjectProtocol?
     /// Whether the graph reaches the output yet: it is joined at the first start (`wire`).
     private var wired = false
 
@@ -177,6 +178,47 @@ final class DeckOutput {
         mix.noteLatency()
     }
 
+    private func observeConfigurationChange() {
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+        }
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main, using: { [weak self] _ in
+                MainActor.assumeIsolated {
+                    // The output changed under the engine (a new device, another rate): it stopped and
+                    // reset its stages, so the limiter is reconnected at the new format, and the engine
+                    // starts again when it should be running.
+                    guard let self, self.wired, !self.engine.isRunning else { return }
+                    self.resetSinceStart = true
+                    self.connectOutput()
+                    guard self.wanted else { return }
+                    try? self.startEngine()
+                    self.updateDelays()
+                }
+            })
+    }
+
+    /// Recreates the audio engine, limiter, deck nodes, and configuration-change observer after
+    /// `mediaServicesWereReset` per Apple QA1749. Leaves `wired = false` so the next `start()`
+    /// re-applies `AVAudioSession` category/activation and wires the fresh graph.
+    private func rebuildEngine() {
+        engine.stop()
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+            self.configObserver = nil
+        }
+        engine = AVAudioEngine()
+        limiter = OctoEffectUnit.node(OctoEffectUnit.mixLimiter, name: "mix limiter", renderer: MixLimiterRender(mix))
+        for deck in decks {
+            deck.rebuildNodes()
+            attach(deck)
+        }
+        if let limiter { engine.attach(limiter) }
+        wired = false
+        resetSinceStart = true
+        observeConfigurationChange()
+    }
+
     private func listen() {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -196,25 +238,11 @@ final class DeckOutput {
                 self.onRouteChange?(reason, AVAudioSession.sharedInstance().currentRoute.outputs, before)
             }
         })
-        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                // The output changed under the engine (a new device, another rate): it stopped and
-                // reset its stages, so the limiter is reconnected at the new format, and the engine
-                // starts again when it should be running.
-                guard let self, self.wired, !self.engine.isRunning else { return }
-                self.resetSinceStart = true
-                self.connectOutput()
-                guard self.wanted else { return }
-                try? self.startEngine()
-                self.updateDelays()
-            }
-        })
+        observeConfigurationChange()
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.wired else { return }
-                self.engine.stop()
-                self.resetSinceStart = true
-                self.connectOutput()
+                self.rebuildEngine()
                 if self.wanted { self.start() }
             }
         })

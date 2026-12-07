@@ -23,11 +23,11 @@ enum DeckEvent {
 final class Deck {
     let name: String
     let render: DeckRender
-    let node: AVAudioSourceNode
-    let timePitch = AVAudioUnitTimePitch()
+    private(set) var node: AVAudioSourceNode
+    private(set) var timePitch = AVAudioUnitTimePitch()
     /// The deck's level after its time-pitch stage, where the blend's leave and fade ramps land on
     /// their exact frames; nil when the unit could not be made.
-    let level: AVAudioUnitEffect?
+    private(set) var level: AVAudioUnitEffect?
     var processor: DeckProcessor { render.processor }
 
     private(set) var current: DeckSource?
@@ -51,6 +51,15 @@ final class Deck {
         self.render = render
         node = Self.sourceNode(render)
         level = OctoEffectUnit.node(OctoEffectUnit.deckLevel, name: "deck level", renderer: DeckLevelRender(render))
+    }
+
+    /// Recreates the deck's audio graph nodes after `mediaServicesWereReset` (Apple QA1749),
+    /// preserving the current speed and pitch configuration.
+    func rebuildNodes() {
+        node = Self.sourceNode(render)
+        timePitch = AVAudioUnitTimePitch()
+        level = OctoEffectUnit.node(OctoEffectUnit.deckLevel, name: "deck level", renderer: DeckLevelRender(render))
+        setPace(pace)
     }
 
     /// Each new song's stream is judged for loudness as it starts. Made outside the main actor: the
