@@ -134,12 +134,16 @@ public struct Discovered: Sendable, Hashable {
     public var albums: [OnlineAlbum]
     public var artists: [OnlineArtist]
     public var partAlbums: [OnlineAlbum]
+    /// Server-side library song ids returned in search that are not yet in the local catalog store.
+    public var arrivingSongIds: [String]
 
-    public init(songs: [LibraryTrack], albums: [OnlineAlbum], artists: [OnlineArtist], partAlbums: [OnlineAlbum] = []) {
+    public init(songs: [LibraryTrack], albums: [OnlineAlbum], artists: [OnlineArtist], partAlbums: [OnlineAlbum] = [],
+                arrivingSongIds: [String] = []) {
         self.songs = songs
         self.albums = albums
         self.artists = artists
         self.partAlbums = partAlbums
+        self.arrivingSongIds = arrivingSongIds
     }
 
     public var isEmpty: Bool { notInLibraryEmpty && partAlbums.isEmpty }

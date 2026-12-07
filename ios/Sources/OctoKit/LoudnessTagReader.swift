@@ -363,14 +363,17 @@ public enum LoudnessTagReader {
             var start = at + 8
             if size == 1 {
                 guard head.count == 16 else { break }
-                size = Int64(bigEndian(head[8..<16]))
+                let wide = bigEndian(head[8..<16])
+                guard wide <= UInt64(Int64.max) else { break }
+                size = Int64(wide)
                 start = at + 16
             } else if size == 0 {
                 size = range.upperBound - at
             }
-            guard size >= start - at, at + size <= range.upperBound else { break }
-            found.append(Box(type: String(decoding: head[4..<8], as: UTF8.self), body: start..<(at + size)))
-            at += size
+            let (end, overflow) = at.addingReportingOverflow(size)
+            guard !overflow, size >= start - at, end <= range.upperBound else { break }
+            found.append(Box(type: String(decoding: head[4..<8], as: UTF8.self), body: start..<end))
+            at = end
         }
         return found
     }
@@ -384,16 +387,19 @@ public enum LoudnessTagReader {
             var start = at + 8
             if size == 1 {
                 guard head.count == 16 else { break }
-                size = Int64(bigEndian(head[8..<16]))
+                let wide = bigEndian(head[8..<16])
+                guard wide <= UInt64(Int64.max) else { break }
+                size = Int64(wide)
                 start = at + 16
             } else if size == 0 {
                 size = range.upperBound - at
             }
-            guard size >= start - at, at + size <= range.upperBound else { break }
+            let (end, overflow) = at.addingReportingOverflow(size)
+            guard !overflow, size >= start - at, end <= range.upperBound else { break }
             if String(decoding: head[4..<8], as: UTF8.self) == type {
-                return start..<(at + size)
+                return start..<end
             }
-            at += size
+            at = end
             seen += 1
         }
         return nil

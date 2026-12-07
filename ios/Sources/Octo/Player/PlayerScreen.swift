@@ -109,12 +109,14 @@ final class StatusBarHost: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window2 == nil, let scene = window?.windowScene else { return }
+        guard window2 == nil, let below = window, let scene = below.windowScene else { return }
         let overlay = PassThroughWindow(windowScene: scene)
-        overlay.windowLevel = .normal + 1
+        // Sit below ToastWindow (+0.5) so toast notices always stay topmost.
+        overlay.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 0.25)
         overlay.backgroundColor = .clear
         overlay.isUserInteractionEnabled = false
         overlay.accessibilityElementsHidden = true
+        controller.below = below
         controller.dark = dark
         overlay.rootViewController = controller
         overlay.isHidden = false
@@ -133,8 +135,19 @@ private final class PassThroughWindow: UIWindow {
 }
 
 private final class StatusBarController: UIViewController {
+    weak var below: UIWindow?
     var dark = false {
         didSet { setNeedsStatusBarAppearanceUpdate() }
+    }
+
+    /// Defers to any modal sheet presented over the player so light sheets keep legible status bar
+    /// icons instead of being overridden by the player's own backdrop style.
+    private var presentedOverRoot: UIViewController? {
+        guard let root = below?.rootViewController, var top = root.presentedViewController, !top.isBeingDismissed else {
+            return nil
+        }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        return top
     }
 
     override func loadView() {
@@ -144,6 +157,7 @@ private final class StatusBarController: UIViewController {
         self.view = view
     }
 
+    override var childForStatusBarStyle: UIViewController? { presentedOverRoot }
     override var preferredStatusBarStyle: UIStatusBarStyle { dark ? .darkContent : .lightContent }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 }

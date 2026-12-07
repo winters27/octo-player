@@ -90,6 +90,14 @@ enum ShellMeasures {
     static let clearance: CGFloat = 120
 }
 
+/// Centralized z-index scale for shell overlays so concurrent surfaces never collide or invert.
+enum OctoLayer: Double {
+    case selectionBar = 0.8
+    case player = 1.0
+    case coverFlight = 1.2
+    case trustSheet = 2.0
+}
+
 extension EnvironmentValues {
     /// Shared by the bar's small player and the full player's artwork card, so the cover flies
     /// between them. The id is the same whatever song is on.
@@ -178,7 +186,14 @@ struct MainShell: View {
                 DownloadsPill()
             }
             .opacity(playerOpen && hasTrack ? 0 : 1)
+            .allowsHitTesting(!(playerOpen && hasTrack))
             .animation(.octoTween(fixed: 300), value: playerOpen && hasTrack)
+
+            // Over the tab bar, beneath the full player so it never floats above Now Playing.
+            SelectionBarHost()
+                .opacity(playerOpen && hasTrack ? 0 : 1)
+                .allowsHitTesting(!(playerOpen && hasTrack))
+                .zIndex(OctoLayer.selectionBar.rawValue)
 
             if playerMounted && hasTrack {
                 PlayerHost(dismiss: closePlayer)
@@ -188,17 +203,14 @@ struct MainShell: View {
                     .animation(.octoTween(fixed: 300), value: playerOpen)
                     .allowsHitTesting(playerOpen)
                     .transition(.asymmetric(insertion: .opacity.animation(.octoTween(fixed: 400)), removal: .identity))
-                    .zIndex(1)
+                    .zIndex(OctoLayer.player.rawValue)
             }
             // The cover flying between the bar and the player, above both.
             CoverFlightLayer()
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                .zIndex(1.2)
-
-            // Over the bar and even the player.
-            SelectionBarHost().zIndex(1.5)
+                .zIndex(OctoLayer.coverFlight.rawValue)
 
             // A host of the server in use showing another certificate than the one trusted
             // there, asked about again over everything.
@@ -209,7 +221,7 @@ struct MainShell: View {
                     session.answerCertificateChange(trusted: false)
                 }
                 .transition(.opacity)
-                .zIndex(2)
+                .zIndex(OctoLayer.trustSheet.rawValue)
             }
         }
         .animation(.easeOut(duration: 0.2), value: session.certificateChange)

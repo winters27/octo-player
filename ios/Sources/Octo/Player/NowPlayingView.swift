@@ -236,7 +236,7 @@ struct NowPlayingView: View {
     /// The wash slows to 10 frames a second while a card is open over it or the app is not in
     /// front.
     private var focused: Bool {
-        scenePhase == .active && !(showsSleep || showsSpeed || showsTiming || showsChooser || showsStationInfo || showsStations || showsVersions)
+        scenePhase == .active && !(showsQueue || showsSleep || showsSpeed || showsTiming || showsChooser || showsStationInfo || showsStations || showsVersions)
     }
 
     // MARK: Layouts

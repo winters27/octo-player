@@ -271,9 +271,19 @@ public struct QueueStateRow: TableRow, Hashable {
 /// What a find's id starts with: "find:<server id>".
 public let findPrefix = "find:"
 
-public func findId(_ serverId: String) -> String { findPrefix + serverId }
+public func findId(_ serverId: String) -> String { findPrefix + findServerId(serverId) }
 
 public func isFind(_ trackId: String) -> Bool { trackId.hasPrefix(findPrefix) }
+
+/// Strips any leading `"find:"` prefix(es) so server API calls and download tracking always use
+/// the bare server song id (preventing double-prefixed `find:find:...` ids).
+public func findServerId(_ id: String) -> String {
+    var current = id
+    while current.hasPrefix(findPrefix) {
+        current = String(current.dropFirst(findPrefix.count))
+    }
+    return current
+}
 
 /// A song the server found online that is not in the library: in search, radio and stations.
 /// Kept so a queue holding one still plays after a restart, and so a download asked for can be

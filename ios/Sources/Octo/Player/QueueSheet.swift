@@ -49,6 +49,7 @@ struct QueueSheet: View {
         let upcoming = QueueEntry.of(player.upNextSlots, player).filter { !removed.contains($0.id) }
         let now = upcoming.first
         let coming = drawn(Array(upcoming.dropFirst()))
+        let comingOffsets = Dictionary(uniqueKeysWithValues: coming.enumerated().map { ($0.element.id, $0.offset) })
         let runs = sourceRuns(coming) { $0.source }
         // A single unnamed list needs no heading under "Up next".
         let headed = runs.count > 1 || runs.first.map { $0.source != QueueSource.none } ?? false
@@ -80,7 +81,7 @@ struct QueueSheet: View {
                                     .padding(.bottom, 4)
                             }
                             ForEach(run.items) { entry in
-                                comingRow(entry, offset: coming.firstIndex(of: entry) ?? 0, count: coming.count)
+                                comingRow(entry, offset: comingOffsets[entry.id] ?? 0, count: coming.count)
                             }
                         }
                     }
@@ -343,16 +344,21 @@ struct QueueSheet: View {
         saving = false
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        let ids = (player.playedSlots + player.upNextSlots).compactMap { slot -> String? in
-            guard player.items.indices.contains(slot.index) else { return nil }
-            let item = player.items[slot.index]
-            guard item.source != .autoplay, !item.isFind, !item.trackId.hasPrefix("radio:"), !item.trackId.hasPrefix("file:")
-            else { return nil }
-            return item.trackId
+        guard !trimmed.isEmpty else { return }
+        let ids = QueuePlaylistFilter.libraryIds(slots: player.playedSlots + player.upNextSlots, items: player.items)
+        guard !ids.isEmpty else {
+            router.show("No library songs in the queue to save.")
+            return
         }
         guard let data else { return }
-        data.playlists.create(trimmed, trackIds: ids)
-        router.show("Saved as \(trimmed)")
+        Task {
+            do {
+                _ = try await data.playlists.createAndWait(trimmed, trackIds: ids)
+                router.done("Saved as \(trimmed)")
+            } catch {
+                router.show("Could not save playlist.")
+            }
+        }
     }
 }
 

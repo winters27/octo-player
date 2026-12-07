@@ -94,7 +94,7 @@ public func radioSong(_ song: Song, rating: Int = 0, plays: Int = 0, lastPlayedA
         album: song.albumId ?? song.album,
         genres: genre.map { $0.isEmpty ? [] : [$0] } ?? [],
         year: song.year,
-        durationMs: Int(knownLengthMs(song)),
+        durationMs: Int(listedLengthMs(song)),
         composers: composers.flatMap { $0.split(whereSeparator: { ",;/".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) } }
             .filter { !$0.isEmpty },
         liked: song.starred != nil,

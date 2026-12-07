@@ -247,9 +247,10 @@ enum SongOpener {
                 if scouting && !remote.answersRanges() { throw NotSeekable() }
                 if token.isCancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
                 let hintedMime = pinned.request(context.quality).mimeType(pinned.mimeType)
-                // Chunked transcodes omit Content-Length; decode progressively via AudioFileStream
-                // instead of blocking SongDecoder.init until 100% EOF.
-                if try remote.waitForResponse() == nil {
+                // Chunked MP3/AAC transcodes omit Content-Length; decode progressively via
+                // AudioFileStream instead of blocking SongDecoder.init until 100% EOF.
+                // Container formats (FLAC, Ogg, WAV, fMP4) stay on SongDecoder.
+                if try remote.waitForResponse() == nil, isProgressiveStreamMime(remote.contentType ?? hintedMime) {
                     let progressive = ProgressiveByteSource(remote)
                     let decoder = try LiveStreamDecoder(
                         bytes: progressive,

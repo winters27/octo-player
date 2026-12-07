@@ -44,10 +44,13 @@ private struct AddButton: View {
     /// 60%.
     private var quiet: Double { titleIcons?.alpha ?? 0.6 }
 
+    /// The bare server id, stripping any `"find:"` prefix carried from a queue item.
+    private var serverId: String { findServerId(song.id) }
+
     /// For a family member whose songs are saved rather than added: a heart that saves the song or
     /// takes it off Saved.
     private var saveHeart: some View {
-        let id = song.id.hasPrefix("find:") ? song.id : findId(song.id)
+        let id = findId(serverId)
         let saved = accounts.family.isSaved(id)
         let words = ink ?? palette.color(.textPrimary)
         return Button { accounts.family.toggleSaved(id, title: song.title) } label: {
@@ -63,14 +66,14 @@ private struct AddButton: View {
 
     @ViewBuilder
     private var addButton: some View {
-        let phase = downloads.phase(song.id)
+        let phase = downloads.phase(serverId)
         let onItsWay = phase.state == .requested
         let follows = onItsWay && downloads.keepsLog
         let failed = isFailed(phase)
         let enabled = phase == .none || failed || follows
         Button {
             if follows {
-                router.showServerDownloads(songId: song.id)
+                router.showServerDownloads(songId: serverId)
             } else {
                 ask()
             }
@@ -92,7 +95,7 @@ private struct AddButton: View {
         }
         .buttonStyle(NoPress())
         .disabled(!enabled)
-        .id(song.id)
+        .id(serverId)
         // Only a failed one has a long press: it says why, in place of the tap.
         .highPriorityGesture(LongPressGesture().onEnded { _ in explain() }, including: failed ? .all : .subviews)
         .accessibilityLabel("Add to your library")
@@ -102,28 +105,30 @@ private struct AddButton: View {
                 Button("Try again") { ask() }
                 Button("Why") { explain() }
             } else if follows {
-                Button("Follow it") { router.showServerDownloads(songId: song.id) }
+                Button("Follow it") { router.showServerDownloads(songId: serverId) }
             }
         }
-        .onAppear { release = downloads.showing(song.id) }
+        .onAppear { release = downloads.showing(serverId) }
         .onDisappear {
             release?()
             release = nil
         }
-        .onChange(of: song.id) { _, id in
+        .onChange(of: serverId) { _, id in
             release?()
             release = downloads.showing(id)
         }
     }
 
     private func ask() {
-        let phase = downloads.phase(song.id)
+        let phase = downloads.phase(serverId)
         guard phase == .none || isFailed(phase) else { return }
-        Task { _ = await downloads.request(song) }
+        var normalized = song
+        normalized.id = serverId
+        Task { _ = await downloads.request(normalized) }
     }
 
     private func explain() {
-        if case .failed(let reason) = downloads.phase(song.id) { router.show("Could not download: \(reason)") }
+        if case .failed(let reason) = downloads.phase(serverId) { router.show("Could not download: \(reason)") }
     }
 
     private func isFailed(_ phase: DownloadPhase) -> Bool {

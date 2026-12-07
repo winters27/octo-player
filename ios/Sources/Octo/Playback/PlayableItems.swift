@@ -150,7 +150,7 @@ struct PlayableItems {
             // A find has no album or artist in the library to open.
             fileMime: find.mimeType, artwork: onlineArtwork(find.sourceId, find.coverId), albumId: "",
             artistId: "", explicit: find.explicit ?? false, source: source, isFind: true)
-        let song = Song(id: find.id, title: find.title, artist: find.artist, album: find.album, albumId: nil,
+        let song = Song(id: find.nativeId, title: find.title, artist: find.artist, album: find.album, albumId: nil,
                         duration: Int((find.durationMs + 500) / 1_000), coverArt: find.coverId, isExternal: true)
         item.song = song
         return item
@@ -213,9 +213,11 @@ struct PlayableItems {
 
     /// A library song as the screens show it.
     func songOf(_ track: LibraryTrack, id: String) -> Song {
-        var song = Song(id: id, title: track.title, artist: track.artist, album: track.album, albumId: track.albumId,
+        let external = isFind(id)
+        let songId = external ? findServerId(id) : id
+        var song = Song(id: songId, title: track.title, artist: track.artist, album: track.album, albumId: track.albumId,
                         duration: Int((track.durationMs + 500) / 1_000), coverArt: Self.coverId(track.artwork),
-                        isExternal: isFind(id))
+                        isExternal: external)
         song.artistId = track.artistId
         song.track = track.trackNo
         song.discNumber = track.discNo

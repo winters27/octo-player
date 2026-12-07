@@ -156,9 +156,14 @@ struct SongMenuItems<Extras: View>: View {
                 let saved = family.isSaved(track.id)
                 item(saved ? "Remove from Saved" : save, saved ? .liked : .like) { family.toggleSaved(track.id, title: track.title) }
             } else {
-                let adding = downloads.state(song.id)
-                item(downloadLabel(adding), adding == .done ? .check : .addToLibrary) { Task { _ = await downloads.request(song) } }
-                    .disabled(adding != .none)
+                let serverId = findServerId(song.id)
+                let adding = downloads.state(serverId)
+                item(downloadLabel(adding), adding == .done ? .check : .addToLibrary) {
+                    var normalized = song
+                    normalized.id = serverId
+                    Task { _ = await downloads.request(normalized) }
+                }
+                .disabled(adding != .none)
             }
         case .requestCopy:
             item(FamilyText.requestACopy, .download) { family.ask(track.id, title: track.title) }

@@ -114,14 +114,25 @@ final class PlaylistStore {
         let id = UUID().uuidString.lowercased()
         let findsGoIn = sync.findsGoIn
         Task {
-            let now = epochNowMs()
-            let store = library.store
-            try? await store.insertPlaylist(PlaylistRow(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), createdAt: now, updatedAt: now))
-            if let folderId { await folders.place([PlaylistFolderTree.localKey(id)], in: folderId) }
-            let songs = trackIds.isEmpty ? [] : (findsGoIn ? await library.songs(ids: trackIds) : await library.tracks(ids: trackIds))
-            if !songs.isEmpty { _ = try? await store.addToPlaylist(id, tracks: songs, now: now) }
-            if songs.contains(where: { isFind($0.id) }) { sync.savedForFinds(id) } else { sync.created(id) }
+            _ = try? await createWithId(id, name: name, trackIds: trackIds, in: folderId, findsGoIn: findsGoIn)
         }
+        return id
+    }
+
+    /// Creates a playlist and awaits persistence so callers can verify success or report failure.
+    func createAndWait(_ name: String, trackIds: [String] = [], in folderId: String? = nil) async throws -> String {
+        let id = UUID().uuidString.lowercased()
+        return try await createWithId(id, name: name, trackIds: trackIds, in: folderId, findsGoIn: sync.findsGoIn)
+    }
+
+    private func createWithId(_ id: String, name: String, trackIds: [String], in folderId: String?, findsGoIn: Bool) async throws -> String {
+        let now = epochNowMs()
+        let store = library.store
+        try await store.insertPlaylist(PlaylistRow(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), createdAt: now, updatedAt: now))
+        if let folderId { await folders.place([PlaylistFolderTree.localKey(id)], in: folderId) }
+        let songs = trackIds.isEmpty ? [] : (findsGoIn ? await library.songs(ids: trackIds) : await library.tracks(ids: trackIds))
+        if !songs.isEmpty { _ = try await store.addToPlaylist(id, tracks: songs, now: now) }
+        if songs.contains(where: { isFind($0.id) }) { sync.savedForFinds(id) } else { sync.created(id) }
         return id
     }
 

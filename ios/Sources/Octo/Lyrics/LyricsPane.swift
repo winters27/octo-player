@@ -73,27 +73,32 @@ struct LyricsPane: View {
             FadedEdges {
                 Group {
                     if lyrics.instrumental {
-                        QuietLyrics(text: "Instrumental")
+                        QuietLyrics(text: "Instrumental", ink: ink)
                     } else if lyrics.synced && flowing {
                         FlowingHost(lyrics: lyrics, songOffsetMs: songOffset, outputOffsetMs: outputOffset, ink: ink,
                                     calm: calm)
                     } else if lyrics.synced {
-                        ClassicLyrics(lyrics: lyrics, offsetMs: totalOffset(songMs: songOffset, outputMs: outputOffset))
+                        ClassicLyrics(lyrics: lyrics, offsetMs: totalOffset(songMs: songOffset, outputMs: outputOffset), ink: ink)
                     } else {
-                        PlainLyrics(lyrics: lyrics)
+                        PlainLyrics(lyrics: lyrics, ink: ink)
                     }
                 }
             }
             .padding(.horizontal, flowing ? -edgeBleed : 0)
         case .none:
-            QuietLyrics(text: "No lyrics for this song")
+            QuietLyrics(text: "No lyrics for this song", ink: ink)
         case .failed(let trackId):
             // Not "no lyrics": the lookup could not finish. It is tried again on its own when the
             // network comes back, or here with a tap.
-            QuietLyrics(text: "Couldn't load lyrics, tap to retry") { store.retry(trackId) }
+            QuietLyrics(text: "Couldn't load lyrics, tap to retry", ink: ink) { store.retry(trackId) }
         case .hiddenForSong:
-            QuietLyrics(text: "Lyrics are hidden for this song")
-        case .loading, .hidden:
+            QuietLyrics(text: "Lyrics are hidden for this song", ink: ink)
+        case .loading:
+            ProgressView()
+                .tint(ink.opacity(0.6))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("Loading lyrics")
+        case .hidden:
             Color.clear
         }
     }
@@ -111,8 +116,17 @@ private struct StateKey: Hashable {
         case .none: key = "none"
         case .failed(let id): key = "failed:\(id)"
         case .found(let id, let lyrics):
-            let whole = (try? JSONEncoder().encode(lyrics)).map { $0.hashValue } ?? 0
-            key = "found:\(id):\(whole)"
+            var hasher = Hasher()
+            hasher.combine(lyrics.synced)
+            hasher.combine(lyrics.instrumental)
+            hasher.combine(lyrics.lines.count)
+            for line in lyrics.lines {
+                hasher.combine(line.startMs)
+                hasher.combine(line.text)
+                hasher.combine(line.translation)
+                hasher.combine(line.words.count)
+            }
+            key = "found:\(id):\(hasher.finalize())"
         }
     }
 }
@@ -149,6 +163,7 @@ private struct FlowingHost: View {
 /// A quiet line in the middle of the pane; a tap does something when it says so.
 struct QuietLyrics: View {
     let text: String
+    var ink: Color? = nil
     var tap: (() -> Void)?
 
     var body: some View {
@@ -168,7 +183,7 @@ struct QuietLyrics: View {
     private var label: some View {
         Text(text)
             .font(.octoBody)
-            .foregroundStyle(OctoColor.textMuted)
+            .foregroundStyle(ink?.opacity(0.6) ?? OctoColor.textMuted)
             .multilineTextAlignment(.center)
     }
 }
@@ -222,6 +237,7 @@ private struct RefreshRateReader: UIViewRepresentable {
 /// Lyrics with no timing: text to scroll.
 private struct PlainLyrics: View {
     let lyrics: Lyrics
+    let ink: Color
     /// 20 points, following the phone's text size.
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 20
 
@@ -236,7 +252,7 @@ private struct PlainLyrics: View {
                             .font(.system(size: size, weight: .bold))
                             .tracking(-0.2)
                             .lineSpacing(max(0, size * 1.2 - UIFont.systemFont(ofSize: size, weight: .bold).lineHeight))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(ink.opacity(0.85))
                             .padding(.vertical, 4)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -272,10 +288,12 @@ private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b 
 private struct ClassicLyrics: View {
     let lyrics: Lyrics
     let offsetMs: Int
+    let ink: Color
     @Environment(Player.self) private var player
     @State private var following = true
     @State private var placed = false
     @State private var resume: Task<Void, Never>?
+    @State private var holdTask: Task<Void, Never>?
     @State private var heldAt: Int?
 
     var body: some View {
@@ -291,7 +309,7 @@ private struct ClassicLyrics: View {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(lines.indices, id: \.self) { index in
                                 ClassicRow(line: lines[index], end: lines.endOf(index), active: current == index, position: position,
-                                           width: box.size.width) { at in seek(at) }
+                                           width: box.size.width, ink: ink) { at in seek(at) }
                                     .id(index)
                             }
                         }
@@ -322,19 +340,28 @@ private struct ClassicLyrics: View {
                     }
                 }
                 .onChange(of: time.date) { _, _ in
-                    if let held = heldAt, abs(Int((player.livePosition * 1000).rounded()) - (held + offsetMs)) < 500 { heldAt = nil }
+                    if let held = heldAt, abs(Int((player.livePosition * 1000).rounded()) - (held + offsetMs)) < 500 {
+                        holdTask?.cancel()
+                        heldAt = nil
+                    }
                 }
             }
+        }
+        .onDisappear {
+            resume?.cancel()
+            holdTask?.cancel()
         }
     }
 
     /// A tap plays from where the line is heard, not where it is written.
     private func seek(_ at: Int) {
+        holdTask?.cancel()
         heldAt = at
         following = true
         player.seek(to: Double(heardAt(at, offsetMs)) / 1000)
-        Task {
+        holdTask = Task {
             try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             heldAt = nil
         }
     }
@@ -348,12 +375,13 @@ private struct ClassicRow: View {
     let active: Bool
     let position: Int
     let width: CGFloat
+    let ink: Color
     let seek: (Int) -> Void
     @State private var emphasis: CGFloat = 0
     @State private var placed = false
 
     var body: some View {
-        ClassicRowBody(line: line, end: end, active: active, position: position, width: width, seek: seek, emphasis: emphasis)
+        ClassicRowBody(line: line, end: end, active: active, position: position, width: width, ink: ink, seek: seek, emphasis: emphasis)
             .onChange(of: active, initial: true) { _, now in
                 // The first look shows the line as it is; only later changes move.
                 guard placed else {
@@ -372,6 +400,7 @@ private struct ClassicRowBody: View, Animatable {
     let active: Bool
     let position: Int
     let width: CGFloat
+    let ink: Color
     let seek: (Int) -> Void
     var emphasis: CGFloat
 
@@ -382,7 +411,7 @@ private struct ClassicRowBody: View, Animatable {
 
     var body: some View {
         if line.isGap {
-            GapDots(line: line, end: end, active: active, emphasis: emphasis, position: position) { seek(line.startMs) }
+            GapDots(line: line, end: end, active: active, emphasis: emphasis, position: position, ink: ink) { seek(line.startMs) }
         } else {
             let shown = min(max(emphasis, 0), 1)
             let size = lerp(OTHER_LINE_PT, SUNG_LINE_PT, emphasis)
@@ -390,18 +419,19 @@ private struct ClassicRowBody: View, Animatable {
             VStack(alignment: alignRight ? .trailing : .leading, spacing: 0) {
                 if line.background {
                     TimedText(text: line.text, words: line.words, size: size * 0.8, alignRight: alignRight, emphasis: shown, lineEnd: end,
-                              position: position, width: width, sung: BACKING_SUNG_ALPHA, unsung: BACKING_ALPHA, resting: BACKING_RESTING_ALPHA) {
+                              position: position, width: width, ink: ink, sung: BACKING_SUNG_ALPHA, unsung: BACKING_ALPHA,
+                              resting: BACKING_RESTING_ALPHA) {
                         seek($0?.startMs ?? line.startMs)
                     }
                 } else {
                     TimedText(text: line.text, words: line.words, size: size, alignRight: alignRight, emphasis: shown, lineEnd: end,
-                              position: position, width: width, sung: SUNG_ALPHA, unsung: UNSUNG_ALPHA, resting: RESTING_ALPHA) {
+                              position: position, width: width, ink: ink, sung: SUNG_ALPHA, unsung: UNSUNG_ALPHA, resting: RESTING_ALPHA) {
                         seek($0?.startMs ?? line.startMs)
                     }
                 }
                 if !line.backingText.trimmingCharacters(in: .whitespaces).isEmpty {
                     TimedText(text: line.backingText, words: line.backing, size: size * 0.7, alignRight: alignRight, emphasis: shown,
-                              lineEnd: end, position: position, width: width, sung: BACKING_SUNG_ALPHA, unsung: BACKING_ALPHA,
+                              lineEnd: end, position: position, width: width, ink: ink, sung: BACKING_SUNG_ALPHA, unsung: BACKING_ALPHA,
                               resting: BACKING_RESTING_ALPHA) {
                         seek($0?.startMs ?? line.startMs)
                     }
@@ -410,7 +440,7 @@ private struct ClassicRowBody: View, Animatable {
                 if let translation = line.translation {
                     Text(translation)
                         .font(.octoBody)
-                        .foregroundStyle(.white.opacity(Double(lerp(0.3, 0.6, shown))))
+                        .foregroundStyle(ink.opacity(Double(lerp(0.3, 0.6, shown))))
                         .multilineTextAlignment(alignRight ? .trailing : .leading)
                         .frame(maxWidth: .infinity, alignment: alignRight ? .trailing : .leading)
                         .padding(.top, 4)
@@ -433,6 +463,7 @@ private struct TimedText: View {
     let lineEnd: Int?
     let position: Int
     let width: CGFloat
+    let ink: Color
     let sung: CGFloat
     let unsung: CGFloat
     let resting: CGFloat
@@ -440,8 +471,9 @@ private struct TimedText: View {
 
     var body: some View {
         let block = ClassicBlock(text, size: size, width: width, alignRight: alignRight)
+        let uiInk = UIColor(ink)
         Canvas { context, _ in
-            context.withCGContext { cg in draw(block, cg) }
+            context.withCGContext { cg in draw(block, cg, ink: uiInk) }
         }
         .frame(width: width, height: block.height)
         .contentShape(Rectangle())
@@ -454,10 +486,10 @@ private struct TimedText: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    private func draw(_ block: ClassicBlock, _ cg: CGContext) {
+    private func draw(_ block: ClassicBlock, _ cg: CGContext, ink: UIColor) {
         let base = lerp(resting, words.isEmpty ? sung : unsung, emphasis)
         if words.isEmpty || emphasis <= 0.01 {
-            block.draw(cg, alpha: base)
+            block.draw(cg, alpha: base, ink: ink)
             return
         }
         let area = sungArea(block)
@@ -467,12 +499,12 @@ private struct TimedText: View {
         outside.addPath(area)
         cg.addPath(outside)
         cg.clip(using: .evenOdd)
-        block.draw(cg, alpha: base)
+        block.draw(cg, alpha: base, ink: ink)
         cg.restoreGState()
         cg.saveGState()
         cg.addPath(area)
         cg.clip()
-        block.draw(cg, alpha: lerp(resting, sung, emphasis))
+        block.draw(cg, alpha: lerp(resting, sung, emphasis), ink: ink)
         cg.restoreGState()
     }
 
@@ -543,12 +575,12 @@ private struct ClassicBlock {
         self.origins = origins.map { CGPoint(x: $0.x, y: top - $0.y) }
     }
 
-    func draw(_ cg: CGContext, alpha: CGFloat) {
+    func draw(_ cg: CGContext, alpha: CGFloat, ink: UIColor) {
         cg.saveGState()
         cg.textMatrix = .identity
         cg.translateBy(x: 0, y: height + 1)
         cg.scaleBy(x: 1, y: -1)
-        cg.setFillColor(UIColor.white.withAlphaComponent(alpha).cgColor)
+        cg.setFillColor(ink.withAlphaComponent(alpha).cgColor)
         CTFrameDraw(frame, cg)
         cg.restoreGState()
     }
@@ -585,6 +617,7 @@ private struct GapDots: View {
     let active: Bool
     let emphasis: CGFloat
     let position: Int
+    let ink: Color
     let tap: () -> Void
 
     var body: some View {
@@ -597,7 +630,7 @@ private struct GapDots: View {
                     let gone = end.map { stop in CGFloat(position - line.startMs) / CGFloat(max(stop - line.startMs, 1)) } ?? 0
                     let lit = gone >= CGFloat(dot + 1) / 3
                     Circle()
-                        .fill(.white)
+                        .fill(ink)
                         .frame(width: 8, height: 8)
                         .scaleEffect(lerp(0.75, 1, shown))
                         .offset(y: -abs(sin(phase)) * 4 * shown)

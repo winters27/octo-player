@@ -287,6 +287,7 @@ final class LiveStreamDecoder: SongDecoding {
     let codecMime: String?
     let bitDepth: Int? = nil
     let bitrate: Int?
+    let supportsSeek = false
 
     private let bytes: any LiveByteSource
     private let parser: PacketParser

@@ -84,9 +84,9 @@ private struct DownloadListPage: View {
                 Text(serverDownloadsTitle)
                     .font(.octoSection)
                     .foregroundStyle(OctoColor.textPrimary)
-                    // One line at every text size: it shrinks to fit rather than wrap.
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.1)
+                    // Allow up to two lines at accessible text sizes instead of shrinking unreadable.
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
                     .accessibilityAddTraits(.isHeader)
                 let summary = drawerSummary(rows)
                 if !summary.isEmpty {

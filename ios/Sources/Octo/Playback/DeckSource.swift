@@ -153,6 +153,7 @@ final class DeckSource: @unchecked Sendable {
         }
         var songFrame: Int64 = 0
         var ended = false
+        var unappliedSeek = false
         let skipper = SilenceSkipper(sampleRate: outputRate)
         let block = PCMRing.chunkFrames
         let scratch = (0..<PCMRing.channels).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: block) }
@@ -176,6 +177,11 @@ final class DeckSource: @unchecked Sendable {
 
             if let target = pending {
                 pending = nil
+                if !decoder.supportsSeek {
+                    unappliedSeek = true
+                    jumpMs.store(Int(Double(songFrame) * 1000 / outputRate), ordering: .relaxed)
+                    continue
+                }
                 do {
                     try decoder.seek(toMs: target)
                 } catch {
@@ -213,8 +219,10 @@ final class DeckSource: @unchecked Sendable {
             if read == 0 {
                 // Confirm the true decoded track length at EOF so fragmented M4As and
                 // chunked transcodes publish exact duration without open-time poisoning.
+                // Never overwrite an authoritative server header or poison duration after
+                // an unapplied seek on a non-seekable decoder.
                 let finalMs = Int(Double(songFrame) * 1000 / outputRate)
-                if finalMs > 0 {
+                if finalMs > 0, !unappliedSeek, song.bytes?.serverDurationMs == nil {
                     condition.withLock { _measuredMs = finalMs }
                 }
                 guard waitForChunk() != nil else { return }

@@ -61,10 +61,12 @@ public func queueItems(_ songs: [Song], sourceId: String?, quality: StreamQualit
 /// The song a queue item shows, made from the item when it carries none.
 public func songOf(_ item: QueueItem) -> Song {
     if var song = item.song {
+        if song.isExternal && isFind(song.id) { song.id = findServerId(song.id) }
         if item.durationMs > 0, item.durationMs / 1_000 != song.duration { song.duration = (item.durationMs + 500) / 1_000 }
         return song
     }
-    var song = Song(id: item.trackId, title: item.title, artist: item.artist, album: item.album.isEmpty ? nil : item.album,
+    let songId = item.isFind ? findServerId(item.trackId) : item.trackId
+    var song = Song(id: songId, title: item.title, artist: item.artist, album: item.album.isEmpty ? nil : item.album,
                     albumId: item.albumId, duration: (item.durationMs + 500) / 1_000, coverArt: item.artwork)
     song.artistId = item.artistId
     song.track = item.trackNo
@@ -74,4 +76,37 @@ public func songOf(_ item: QueueItem) -> Song {
     song.isExternal = item.isFind
     song.contentType = item.fileMime
     return song
+}
+
+/// Whether a chunked stream with this MIME type can be decoded progressively packet-by-packet via
+/// `AudioFileStream` (`LiveStreamDecoder`). Container formats such as FLAC, Ogg, WAV, and
+/// fragmented MP4 must use the regular file decoder instead.
+public func isProgressiveStreamMime(_ mime: String?) -> Bool {
+    guard let raw = mime?.split(separator: ";").first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+          !raw.isEmpty
+    else { return false }
+    switch raw {
+    case "audio/mpeg", "audio/mp3", "audio/aac", "audio/aacp", "audio/x-aac":
+        return true
+    default:
+        return false
+    }
+}
+
+/// Filters queue slots down to library track ids suitable for saving as a playlist,
+/// excluding Autoplay additions, online finds, live radio streams, and opened local files.
+public enum QueuePlaylistFilter {
+    public static func libraryIds(slots: [QueueSlot], items: [QueueItem]) -> [String] {
+        slots.compactMap { slot -> String? in
+            guard items.indices.contains(slot.index) else { return nil }
+            let item = items[slot.index]
+            guard item.source != .autoplay,
+                  !item.isFind,
+                  !isFind(item.trackId),
+                  !item.trackId.hasPrefix("radio:"),
+                  !item.trackId.hasPrefix("file:")
+            else { return nil }
+            return item.trackId
+        }
+    }
 }

@@ -177,4 +177,14 @@ import Testing
         #expect(abs(info.trackGain! + 3.5) < 1e-4)
         #expect(maxReadEnd <= Int64(prefix.count), "must stop as soon as moov is found instead of scanning mdat to EOF")
     }
+
+    @Test func malformedExtendedMp4BoxSizeDoesNotOverflowOrCrash() {
+        let ftyp = box("ftyp", Array("M4A ".utf8) + be(0, 4))
+        // Extended 64-bit box header (size == 1) with UInt64.max (0xFFFF_FFFF_FFFF_FFFF)
+        // and Int64.max (0x7FFF_FFFF_FFFF_FFFF) payloads that previously trapped in `at + size`.
+        let hugeMax: [UInt8] = [0, 0, 0, 1] + Array("free".utf8) + [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+        let hugeSigned: [UInt8] = [0, 0, 0, 1] + Array("free".utf8) + [0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+        #expect(read(ftyp + hugeMax) == nil)
+        #expect(read(ftyp + hugeSigned) == nil)
+    }
 }

@@ -12,12 +12,14 @@ import OctoKit
 final class ServerDiscovery {
     private let session: Session
     private let library: Library
+    private weak var sync: ServerSync?
     /// Which of Octo's radio sources suggested each song, as its last radio answer said.
     let suggested = Suggestions()
 
-    init(session: Session, library: Library) {
+    init(session: Session, library: Library, sync: ServerSync? = nil) {
         self.session = session
         self.library = library
+        self.sync = sync
     }
 
     /// The source of the server in use, while one is signed in.
@@ -38,15 +40,32 @@ final class ServerDiscovery {
         guard let (client, sourceId) = server() else { return nil }
         let found = try await client.search(query.trimmingCharacters(in: .whitespacesAndNewlines), artists: discoverySearchArtists,
                                             albums: discoverySearchAlbums, songs: discoverySearchSongs)
-        let songs = await resolveFromServer(found.song)
         let store = library.store
+        let serverLibraryIds = distinct(found.song.filter { !$0.isExternal }.map(\.id))
+        let linkedIds = Set(((try? await store.libraryLinks(sourceId, serverLibraryIds)) ?? []).map(\.serverId))
+        let arriving = serverLibraryIds.filter { !linkedIds.contains($0) }
+        let songs = await resolveFromServer(found.song)
         let known = Set((try? await store.knownAlbums(sourceId, found.album.map(\.id))) ?? [])
         let named = (try? await store.albumsWithKeys(albumLookupKeys(found.album))) ?? []
         let albums = albumsNotInLibrary(found.album, known: known, library: named)
         let knownArtists = Set((try? await store.knownArtists(artistRowIds(found.artist, sourceId: sourceId))) ?? [])
         let namedArtists = (try? await store.artistsWithKeys(artistLookupKeys(found.artist))) ?? []
         let artists = artistsNotInLibrary(found.artist, sourceId: sourceId, known: knownArtists, library: namedArtists)
-        return discovered(songs: songs, albums: albums, artists: artists, sourceId: sourceId)
+        var result = discovered(songs: songs, albums: albums, artists: artists, sourceId: sourceId)
+        result.arrivingSongIds = arriving
+        return result
+    }
+
+    /// Takes in server library songs seen in search that are not yet in the local catalog store,
+    /// returning true if any new song landed locally so search results can refresh immediately.
+    func takeIn(_ found: Discovered) async -> Bool {
+        guard let sync, !found.arrivingSongIds.isEmpty else { return false }
+        var adopted = false
+        for serverId in found.arrivingSongIds.prefix(12) {
+            guard !Task.isCancelled else { break }
+            if await sync.takeInSong(serverId) != nil { adopted = true }
+        }
+        return adopted
     }
 
     /// The song first, then up to 50 songs like it, each once.

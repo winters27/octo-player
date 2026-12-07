@@ -97,6 +97,10 @@ final class Discovery {
     /// Songs, albums and artists the server has beyond the library. Nil with no server.
     func search(_ query: String) async throws -> Discovered? { try await online.search(query) }
 
+    /// Pulls server library songs seen in search into the local catalog so newly acquired songs
+    /// appear in the library section immediately without waiting for a full sync.
+    func takeIn(_ found: Discovered) async -> Bool { await online.takeIn(found) }
+
     // MARK: Ranked lists
 
     /// Whether the server ranks songs: it lists octoTopSongs, or, running Octo, says so when asked.

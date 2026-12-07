@@ -154,8 +154,6 @@ final class SearchModel {
         discoverTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(discoverAfterMs))
             guard !Task.isCancelled, let self else { return }
-            // The library is searched again each time the server is asked anew.
-            self.searchLibrary(wait: false)
             #if DEBUG
             if Self.driveOnline == "hold" { return }
             if Self.driveOnline == "fail" {
@@ -170,6 +168,10 @@ final class SearchModel {
                 if Self.driveOnline == "empty" { found = found.map { _ in Discovered(songs: [], albums: [], artists: []) } }
                 #endif
                 self.discover = found.map { .done($0) } ?? .idle
+                if let found, await discovery.takeIn(found) {
+                    guard !Task.isCancelled else { return }
+                    self.searchLibrary(wait: false)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.discoverWhy = userMessage(error)

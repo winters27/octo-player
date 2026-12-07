@@ -116,7 +116,7 @@ final class Downloads {
     /// The source of the server in use, while one is signed in.
     private var sourceInUse: String? { session.client == nil ? nil : session.active?.sourceId }
 
-    func phase(_ songId: String) -> DownloadPhase { phases[songId] ?? .none }
+    func phase(_ songId: String) -> DownloadPhase { phases[findServerId(songId)] ?? .none }
 
     /// Called after a song or an album was asked for, so the server downloads list looks now.
     @ObservationIgnored var onAsk: (@MainActor () -> Void)?
@@ -184,7 +184,7 @@ final class Downloads {
     /// often. A button on screen also means the app is in front.
     func showing(_ songId: String) -> @Sendable () -> Void {
         tracker.foreground = true
-        return tracker.show(songId)
+        return tracker.show(findServerId(songId))
     }
 
     /// Whether the app is in front. The server is asked less often while it is not.
@@ -196,16 +196,18 @@ final class Downloads {
         guard let client = session.client, let source = sourceInUse else {
             return DownloadAskResult(asked: false, error: downloadServerUnreachable)
         }
+        var normalized = song
+        normalized.id = findServerId(song.id)
         do {
-            try await client.star(songId: song.id)
+            try await client.star(songId: normalized.id)
         } catch {
             return DownloadAskResult(asked: false, error: userMessage(error))
         }
-        await keep([song], source: source, requestedAt: epochNowMs())
+        await keep([normalized], source: source, requestedAt: epochNowMs())
         SearchModel.hintAdded()
-        arrivals.askedSong(song.id, title: song.title)
+        arrivals.askedSong(normalized.id, title: normalized.title)
         onAsk?()
-        tracker.retry(song.id)
+        tracker.retry(normalized.id)
         follow()
         return DownloadAskResult(asked: true, error: nil)
     }
@@ -343,7 +345,11 @@ final class Downloads {
     /// asked for.
     private func keep(_ songs: [Song], source: String, requestedAt: Int64) async {
         let now = epochNowMs()
-        let finds = songs.map { $0.toFind(sourceId: source, now: now) }
+        let finds = songs.map { song -> OnlineSong in
+            var normalized = song
+            normalized.id = findServerId(song.id)
+            return normalized.toFind(sourceId: source, now: now)
+        }
         let store = library.store
         _ = try? await store.keepFinds(finds)
         for find in finds { try? await store.setRequested(find.id, at: requestedAt) }

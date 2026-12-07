@@ -58,7 +58,7 @@ final class DataServices {
         library = Library(store: opened.store)
         connectivity = Connectivity()
         serverSync = ServerSync(session: session, library: library, activity: activity)
-        discovery = ServerDiscovery(session: session, library: library)
+        discovery = ServerDiscovery(session: session, library: library, sync: serverSync)
         listening = ListeningSync(session: session, library: library, sync: serverSync)
         favoriteSync = FavoriteSync(session: session, library: library, sync: serverSync)
         downloads = Downloads(session: session, library: library, sync: serverSync, announce: announce)

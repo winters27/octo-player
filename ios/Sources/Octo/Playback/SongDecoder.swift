@@ -20,7 +20,13 @@ protocol SongDecoding: AnyObject {
     func read(into buffers: [UnsafeMutablePointer<Float>], frames: Int) throws -> Int
     /// Moves to a place in the song.
     func seek(toMs ms: Int) throws
+    /// Whether `seek(toMs:)` moves playback to the requested offset (false for sequential streams).
+    var supportsSeek: Bool { get }
     func close()
+}
+
+extension SongDecoding {
+    var supportsSeek: Bool { true }
 }
 
 /// Turns a song's bytes into sound through the system's file reader.

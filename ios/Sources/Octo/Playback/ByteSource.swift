@@ -205,6 +205,16 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
 
     deinit {
         savedWriter?.close()
+        if let active = task {
+            RemoteFilePool.shared.unregister(active.taskIdentifier)
+            active.cancel()
+        }
+        let probe = probeTask
+        if let probe {
+            RemoteFilePool.shared.unregister(probe.taskIdentifier)
+            probe.cancel()
+        }
+        probeDone?.signal()
         try? handle.close()
         try? FileManager.default.removeItem(at: file)
     }
@@ -716,7 +726,9 @@ private final class RemoteFilePool: NSObject, URLSessionDataDelegate, @unchecked
     private var owners: [Int: WeakOwner] = [:]
     private lazy var session: URLSession = {
         let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 4
+        // Serial delegate queue guarantees chunks for every task arrive in strict
+        // byte order so handleData never interleaves or transposes writes.
+        queue.maxConcurrentOperationCount = 1
         queue.qualityOfService = .userInitiated
         let config = URLSessionConfiguration.default.namingOcto(Session.appVersion)
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -769,7 +781,11 @@ private final class RemoteFilePool: NSObject, URLSessionDataDelegate, @unchecked
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        owner(of: dataTask)?.handleData(dataTask: dataTask, data: data)
+        guard let owner = owner(of: dataTask) else {
+            dataTask.cancel()
+            return
+        }
+        owner.handleData(dataTask: dataTask, data: data)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
