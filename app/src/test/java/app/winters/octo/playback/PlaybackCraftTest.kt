@@ -5,7 +5,9 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import app.winters.octo.sound.MixTuning
 import app.winters.octo.subsonic.gateway.SignInPageAnswer
@@ -117,10 +119,34 @@ class PlaybackCraftTest {
         val signIn = PlaybackException("signin", SignInPageAnswer(null, 200), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
         val unsupported = PlaybackException("fmt", null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED)
         val localMissing = PlaybackException("file", null, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+        val noServer = PlaybackException(
+            "no-server",
+            StreamUnavailable("No server signed in"),
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        )
+        val otherServer = PlaybackException(
+            "other-server",
+            StreamUnavailable("Another server's song"),
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        )
+        val localFileIo = PlaybackException(
+            "local-io",
+            FileDataSource.FileDataSourceException(IOException("EIO"), PlaybackException.ERROR_CODE_IO_UNSPECIFIED),
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        )
+        val contentIo = PlaybackException(
+            "content-io",
+            ContentDataSource.ContentDataSourceException(IOException("revoked"), PlaybackException.ERROR_CODE_IO_UNSPECIFIED),
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        )
         assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(missing404, online = false))
         assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(gone410, online = false))
         assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(signIn, online = false))
         assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(unsupported, online = false))
         assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(localMissing, online = false))
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(noServer, online = false))
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(otherServer, online = false))
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(localFileIo, online = false))
+        assertEquals(PlaybackErrorAction.SkipSong, playbackErrorAction(contentIo, online = false))
     }
 }

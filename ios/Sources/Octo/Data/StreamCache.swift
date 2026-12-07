@@ -171,13 +171,21 @@ actor StreamCache {
         save()
     }
 
+    /// Drops `key` only if it is still marked pending (so a cache read or `generation` call that
+    /// already flushed the pending drop is never followed by a second drop of the reopened song's
+    /// newly cached bytes).
+    private func dropIfPending(_ key: String) {
+        guard pendingDrops.withLock({ $0.remove(key) != nil }) else { return }
+        drop(key)
+    }
+
     /// Schedules dropping a saved copy off the caller's thread (such as the shared URLSession
     /// delegate queue) while immediately fencing `key` so any subsequent cache read drops it
     /// before returning stale bytes.
     nonisolated func dropDetached(_ key: String) {
         pendingDrops.withLock { _ = $0.insert(key) }
         Task.detached(priority: .userInitiated) {
-            await self.drop(key)
+            await self.dropIfPending(key)
         }
     }
 
@@ -226,7 +234,10 @@ actor StreamCache {
     }
 
     /// The generation writes for the song saved under `key` are made at now.
-    func generation(_ key: String) -> Int { writes.generation(of: key) }
+    func generation(_ key: String) -> Int {
+        dropIfGone(key)
+        return writes.generation(of: key)
+    }
 
     /// Moves a song's write generation on, so nothing begun before lands; its copies stay for now
     /// (the song plays from them).

@@ -1,6 +1,8 @@
 package app.winters.octo.playback
 
 import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.ContentDataSource
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import app.winters.octo.connection.GatewayWords
 import app.winters.octo.subsonic.gateway.SignInPageAnswer
@@ -57,11 +59,21 @@ const val WAITING_FOR_CONNECTION = "Waiting for a connection"
 enum class PlaybackErrorAction { WaitOffline, SkipSong }
 
 // True when a stream failed due to being offline (not a song-specific 404/410,
-// sign-in page, or unsupported/damaged format).
+// sign-in page, local file error, non-connection StreamUnavailable, or
+// unsupported/damaged format).
 fun isOfflineNetworkError(error: PlaybackException, online: Boolean): Boolean {
     if (online) return false
     if (signInPageIn(error) || permanentHttpErrorIn(error)) return false
-    if (generateSequence<Throwable>(error) { it.cause }.take(16).any { it is StreamUnavailable }) return true
+    val causes = generateSequence<Throwable>(error) { it.cause }.take(16).toList()
+    val unavailable = causes.firstOrNull { it is StreamUnavailable } as? StreamUnavailable
+    if (unavailable != null) return unavailable.message == "No connection"
+    if (causes.any {
+            it is FileDataSource.FileDataSourceException ||
+                it is ContentDataSource.ContentDataSourceException
+        }
+    ) {
+        return false
+    }
     return when (error.errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,

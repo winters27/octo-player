@@ -345,12 +345,14 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
         while true {
             if cancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
             if let total, offset >= total { return 0 }
-            let end = total.map { min(offset + Int64(count), $0) } ?? offset + Int64(count)
+            var end = total.map { min(offset + Int64(count), $0) } ?? offset + Int64(count)
             if held.covers(offset..<end) {
                 return readHeld(offset, Int(end - offset), buffer)
             }
             if let saved = readSaved(offset, end, buffer) { return saved }
             if cancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
+            if let total, offset >= total { return 0 }
+            end = total.map { min(offset + Int64(count), $0) } ?? offset + Int64(count)
             if held.covers(offset..<end) {
                 return readHeld(offset, Int(end - offset), buffer)
             }

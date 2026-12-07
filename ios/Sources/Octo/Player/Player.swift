@@ -145,7 +145,7 @@ final class Player {
     @ObservationIgnored private let shared: PlayerShared
     @ObservationIgnored private var failuresInARow = 0
     @ObservationIgnored private var waitingForConnection = false
-    @ObservationIgnored private var onlineObserver: UUID?
+    @ObservationIgnored private nonisolated let onlineObserver = Mutex<UUID?>(nil)
     /// The queue entry last opened again because the server began sending another file for it.
     @ObservationIgnored private var reopenedEntry: String?
     /// The songs' transition profiles from the server in use, let go for songs given another version.
@@ -254,12 +254,19 @@ final class Player {
         followSettings()
         listenForApp()
         attachVersionFeed()
-        onlineObserver = OnlineWatch.shared.observe { [weak self] online in
+        let observerId = OnlineWatch.shared.observe { [weak self] online in
             guard let self, online, self.waitingForConnection else { return }
             self.waitingForConnection = false
             self.engine.play()
         }
+        onlineObserver.withLock { $0 = observerId }
         Task { await restoreSaved() }
+    }
+
+    deinit {
+        if let id = onlineObserver.withLock({ $0 }) {
+            OnlineWatch.shared.removeObserver(id)
+        }
     }
 
     // MARK: Playing
@@ -467,6 +474,7 @@ final class Player {
 
     /// A queue coming back is paused anyway, so a pause never waits.
     func pause() {
+        waitingForConnection = false
         headset.forgetLoss()
         engine.pause()
     }
@@ -483,6 +491,7 @@ final class Player {
 
     /// Nothing playing and nothing queued, as after signing out.
     func stop() {
+        waitingForConnection = false
         stopPlaybackReports()
         tracker.flush()
         sleepTimer.cancel()
@@ -497,6 +506,7 @@ final class Player {
     /// Close, from the lock screen: the queue is kept, the timer goes, the music stops and the
     /// lock screen lets go of it.
     func close() {
+        waitingForConnection = false
         saveQueue()
         sleepTimer.cancel()
         engine.pause()

@@ -39,6 +39,12 @@ import Testing
         #expect(failed.contains("engine.pause()"))
         #expect(player.contains("OnlineWatch.shared.observe { [weak self] online in"))
         #expect(player.contains("guard let self, online, self.waitingForConnection else { return }"))
+        let close = try SourceText.slice(player, from: "    func close() {", to: "\n    }\n")
+        #expect(close.contains("waitingForConnection = false"))
+        let stop = try SourceText.slice(player, from: "    func stop() {", to: "\n    }\n")
+        #expect(stop.contains("waitingForConnection = false"))
+        let gone = try SourceText.slice(player, from: "    deinit {", to: "\n    }\n")
+        #expect(gone.contains("OnlineWatch.shared.removeObserver(id)"))
     }
 
     @Test func releasingConditionDuringSlowCacheReadNeverBlocksSharedDelegateQueue() {
@@ -100,6 +106,20 @@ import Testing
         #expect(try SourceText.at("condition.unlock()", in: readSaved) < SourceText.at("StreamCache.shared.read(", in: readSaved))
         #expect(try SourceText.at("StreamCache.shared.read(", in: readSaved) < SourceText.at("condition.lock()", in: readSaved))
 
+        // After readSaved releases and re-acquires condition, read() re-checks EOF and clamps end.
+        let readMethod = try SourceText.slice(byteSource, from: "    func read(at offset: Int64,", to: "\n    }\n")
+        let afterReadSaved = try SourceText.slice(readMethod, from: "if let saved = readSaved(", to: "if let failure")
+        #expect(afterReadSaved.contains("if let total, offset >= total { return 0 }"))
+        #expect(afterReadSaved.contains("end = total.map { min(offset + Int64(count), $0) } ?? offset + Int64(count)"))
+
+        // StreamCache.dropDetached uses dropIfPending (no double drop) and generation flushes pending drops.
+        let cache = try MemorySourceTests.code("Octo/Data/StreamCache.swift")
+        let dropDetached = try SourceText.slice(cache, from: "    nonisolated func dropDetached(", to: "\n    }\n")
+        #expect(dropDetached.contains("await self.dropIfPending(key)"))
+        #expect(!dropDetached.contains("await self.drop(key)"))
+        let generation = try SourceText.slice(cache, from: "    func generation(_ key: String) -> Int {", to: "\n    }\n")
+        #expect(generation.contains("dropIfGone(key)"))
+
         let handleResponse = try SourceText.slice(byteSource, from: "    func handleResponse(", to: "\n    }\n")
         #expect(handleResponse.contains("StreamCache.shared.dropDetached(savedKey)"))
         #expect(!handleResponse.contains("blocking {"))
@@ -119,6 +139,7 @@ import Testing
         #expect(rebuild.contains("observeConfigurationChange()"))
 
         let reset = try SourceText.slice(output, from: "forName: AVAudioSession.mediaServicesWereResetNotification", to: "})")
+        #expect(reset.contains("guard let self else { return }"))
         #expect(reset.contains("self.rebuildEngine()"))
         #expect(reset.contains("if self.wanted { self.start() }"))
     }

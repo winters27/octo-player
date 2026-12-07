@@ -719,6 +719,7 @@ class OctoPlaybackService : MediaLibraryService() {
     // Close: the music stops, the queue is kept for next time, the
     // notification goes, and the service stops once the app lets go of it.
     private fun close() {
+        waitingForConnection = false
         // A play still on its way from the server no longer starts.
         player.markReplaced()
         saveQueue()
@@ -1171,7 +1172,10 @@ class OctoPlaybackService : MediaLibraryService() {
                 DOWNLOAD -> downloadCurrent()
                 CLOSE -> close()
                 // A station stops, and lets its stream go.
-                STOP -> player.pause()
+                STOP -> {
+                    waitingForConnection = false
+                    player.pause()
+                }
                 SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
                 REPEAT -> player.repeatMode = nextRepeatMode(player.repeatMode)
                 // A list played or added by what it is; answered once it plays

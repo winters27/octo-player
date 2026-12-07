@@ -497,6 +497,7 @@ fn reopen_from_start(
     secs: f64,
     reopens: &mut u32,
 ) -> Result<(Decoder, f64), Failure> {
+    let mut wait_attempt = 0u32;
     loop {
         if *reopens >= REOPENS {
             return Err(Failure::new(crate::error::ErrorKind::Network, "the stream kept breaking off"));
@@ -511,8 +512,9 @@ fn reopen_from_start(
             // A server busy for a moment (restarting, say): a pause, then another try, while the
             // song has reopens left.
             Err(f) if mendable(&f) && *reopens < REOPENS => {
+                wait_attempt += 1;
                 log::warn!("could not open the song again at {secs:.1} s ({f}); trying again");
-                if !pause(http, *reopens) {
+                if !pause(http, wait_attempt) {
                     return Err(f);
                 }
             }
@@ -534,6 +536,7 @@ fn open_at_time(
     free_first: bool,
 ) -> Result<(Decoder, f64), Failure> {
     let mut counted = !free_first;
+    let mut wait_attempt = 0u32;
     loop {
         if counted {
             if *reopens >= REOPENS {
@@ -549,8 +552,9 @@ fn open_at_time(
                 if *reopens >= REOPENS {
                     return Err(f);
                 }
+                wait_attempt += 1;
                 log::warn!("could not open the stream again at {secs:.1} s ({f}); trying again");
-                if !pause(http, (*reopens).max(1)) {
+                if !pause(http, wait_attempt) {
                     return Err(f);
                 }
                 counted = true;
@@ -1063,11 +1067,7 @@ mod tests {
             // Drop cleanly after ~32 s of audio on the first 4 requests (> 30 s
             // reset threshold each time), then serve the final tail to EOF.
             let n = drops_seen.fetch_add(1, Ordering::SeqCst);
-            let sent = if n < 4 {
-                (44 + 32 * bytes_per_sec).min(body.len() - 4)
-            } else {
-                body.len()
-            };
+            let sent = if n < 4 { (44 + 32 * bytes_per_sec).min(body.len() - 4) } else { body.len() };
             let _ = conn.write_all(&body[..sent]);
         });
 

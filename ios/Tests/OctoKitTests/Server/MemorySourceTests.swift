@@ -113,8 +113,13 @@ import Testing
         #expect(SourceText.squashed(delays).contains("func updateDelays() { guard wired else { return }"))
         let changed = try SourceText.slice(code, from: "forName: .AVAudioEngineConfigurationChange", to: "})")
         #expect(changed.contains("guard let self, self.wired, !self.engine.isRunning else { return }"))
+        let rebuild = try SourceText.slice(code, from: "    private func rebuildEngine() {", to: "\n    }\n")
+        for name in ["outputNode", "mainMixerNode", "connectOutput(", "prepare(", ".connect("] {
+            #expect(!rebuild.contains(name), "rebuildEngine names \(name)")
+        }
         let reset = try SourceText.slice(code, from: "forName: AVAudioSession.mediaServicesWereResetNotification", to: "})")
-        #expect(reset.contains("guard let self, self.wired else { return }"))
+        #expect(reset.contains("self.rebuildEngine()"))
+        #expect(reset.contains("if self.wanted { self.start() }"))
     }
 
     /// Red when the render could read the queue item for a song's start, or a station's deck could

@@ -70,7 +70,7 @@ class OfflineMarksSource @Inject constructor(
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                trySend(true)
+                trySend(now())
             }
 
             override fun onLost(network: Network) {

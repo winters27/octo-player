@@ -241,7 +241,7 @@ final class DeckOutput {
         observeConfigurationChange()
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.wired else { return }
+                guard let self else { return }
                 self.rebuildEngine()
                 if self.wanted { self.start() }
             }
