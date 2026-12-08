@@ -33,8 +33,12 @@ class DesignResourceLeakTest {
         assertTrue("LineSlider.kt should contain drawBehind", drawBehindStart >= 0)
         val drawBehindBody = source.substring(drawBehindStart)
         assertFalse(
-            "LineSlider.kt must not allocate MaskFilter.makeBlur inside drawBehind",
-            drawBehindBody.contains("MaskFilter.makeBlur"),
+            "LineSlider.kt must not use Skia MaskFilter blur masks",
+            source.contains("MaskFilter"),
+        )
+        assertFalse(
+            "LineSlider.kt must not drop into skiaCanvas in drawBehind",
+            drawBehindBody.contains("skiaCanvas"),
         )
         assertFalse(
             "LineSlider.kt must not remember a per-slider Skia Paint",

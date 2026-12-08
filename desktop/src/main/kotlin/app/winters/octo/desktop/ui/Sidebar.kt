@@ -146,7 +146,7 @@ private val YourPlaces = listOf(
 @Composable
 fun Sidebar(
     app: AppState,
-    backdrop: HazeState,
+    backdrop: HazeState?,
     modifier: Modifier = Modifier,
     rail: Boolean = app.settings.current.frame.sidebarRail,
     list: LazyListState = rememberLazyListState(),

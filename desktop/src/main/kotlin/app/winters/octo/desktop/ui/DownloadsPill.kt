@@ -70,7 +70,7 @@ val DownloadsPillRoom = DownloadsPillMax + Space.Page
 internal fun pillShows(app: AppState, running: Int): Boolean = running > 0 && app.shownPanel != SidePanel.Downloads
 
 @Composable
-fun DownloadsPill(app: AppState, backdrop: HazeState, modifier: Modifier = Modifier) {
+fun DownloadsPill(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier) {
     val drawer = app.downloads?.takeIf { it.supported == true } ?: return
     val rows by drawer.rows.collectAsState()
     // A download waiting for the person is not on its way.

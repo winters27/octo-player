@@ -27,10 +27,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.skiaCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -42,20 +40,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.snap
 import kotlin.math.roundToInt
-import org.jetbrains.skia.FilterBlurMode
-import org.jetbrains.skia.MaskFilter
-import org.jetbrains.skia.Paint
-import org.jetbrains.skia.PaintMode
-import org.jetbrains.skia.PaintStrokeCap
 
-private val wideGlowBlur by lazy { MaskFilter.makeBlur(FilterBlurMode.NORMAL, 10f) }
-private val tightGlowBlur by lazy { MaskFilter.makeBlur(FilterBlurMode.NORMAL, 4f) }
-private val glowPaint by lazy {
-    Paint().apply {
-        isAntiAlias = true
-        mode = PaintMode.STROKE
-        strokeCap = PaintStrokeCap.ROUND
-    }
+// Draws one translucent glow capsule expanded by `pad` around the played bar.
+// Layering analytic rounded rects matches the soft halo of a blurred stroke
+// without rasterizing unique Skia blur-mask textures on every scrub tick.
+private fun DrawScope.drawGlowCapsule(
+    color: Color,
+    end: Float,
+    y: Float,
+    stroke: Float,
+    pad: Float,
+    alpha: Float,
+) {
+    val half = stroke / 2f + pad
+    val h = half * 2f
+    drawRoundRect(
+        color = color.copy(alpha = alpha),
+        topLeft = Offset(-half, y - half),
+        size = Size(end + h, h),
+        cornerRadius = CornerRadius(half, half),
+    )
 }
 
 // A line that glows along the part already filled, for song progress and
@@ -194,21 +198,13 @@ fun LineSlider(
                 val end = size.width * (if (dragging) dragFraction else current().coerceIn(0f, 1f))
                 drawLine(trackColor, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
                 if (end > 0f) {
-                    // Soft passes of the same line make the glow: wide and
-                    // faint, then a tighter one. Garnish, not a light.
-                    drawIntoCanvas { canvas ->
-                        val skia = canvas.skiaCanvas
-                        glowPaint.color = color.copy(alpha = glowAlpha / 3f).toArgb()
-                        glowPaint.strokeWidth = stroke
-                        try {
-                            for (filter in arrayOf(wideGlowBlur, tightGlowBlur)) {
-                                glowPaint.maskFilter = filter
-                                skia.drawLine(0f, y, end, y, glowPaint)
-                            }
-                        } finally {
-                            glowPaint.maskFilter = null
-                        }
-                    }
+                    // Layered translucent capsules make the soft halo: wide
+                    // and faint outside, tightening toward the bar. Garnish,
+                    // not a light, and uses Skia's analytic RRect fast path.
+                    drawGlowCapsule(color, end, y, stroke, 7.dp.toPx(), glowAlpha * 0.045f)
+                    drawGlowCapsule(color, end, y, stroke, 4.5.dp.toPx(), glowAlpha * 0.075f)
+                    drawGlowCapsule(color, end, y, stroke, 2.5.dp.toPx(), glowAlpha * 0.12f)
+                    drawGlowCapsule(color, end, y, stroke, 1.dp.toPx(), glowAlpha * 0.18f)
                     drawLine(color, Offset(0f, y), Offset(end, y), stroke, StrokeCap.Round)
                 }
                 if (thumb > 0.dp) drawCircle(color, thumb.toPx(), Offset(end, y))

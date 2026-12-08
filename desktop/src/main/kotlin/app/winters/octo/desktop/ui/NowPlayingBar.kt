@@ -155,7 +155,7 @@ private const val LINE_STEP_MS = 200L
 // the song's title. When `compact` (a narrow page), the panel buttons move
 // into More and the song takes all the room the transport leaves.
 @Composable
-fun PlayerBar(app: AppState, backdrop: HazeState, modifier: Modifier = Modifier, compact: Boolean = false) {
+fun PlayerBar(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier, compact: Boolean = false) {
     val state by app.player.state.collectAsState()
     val song = state.current?.song
     // Songs dragged here go to the end of the queue; the player lights

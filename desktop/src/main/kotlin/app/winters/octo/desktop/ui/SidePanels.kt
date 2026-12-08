@@ -135,7 +135,7 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 // actions sit on the tabs' line before Close: the lyrics' menu, the
 // queue's menu, the downloads' way back and theirs.
 @Composable
-fun ContextPanel(app: AppState, panel: SidePanel, backdrop: HazeState, modifier: Modifier = Modifier) {
+fun ContextPanel(app: AppState, panel: SidePanel, backdrop: HazeState?, modifier: Modifier = Modifier) {
     Column(modifier.chromeFilm(backdrop).padding(top = Space.M)) {
         Row(Modifier.fillMaxWidth().padding(start = Space.L, end = Space.S), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
             // The downloads drawer is a sheet of its own, under its name; the

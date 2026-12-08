@@ -298,7 +298,7 @@ internal fun BoxScope.Specular(shape: Shape, sharp: Color, soft: Color, strength
 // dark halo all round and a faint light hairline just inside the rim.
 @Composable
 fun FloatingGlaze(
-    backdrop: HazeState,
+    backdrop: HazeState?,
     modifier: Modifier = Modifier,
     shape: Shape = CircleShape,
     film: Color = GlazeTint,

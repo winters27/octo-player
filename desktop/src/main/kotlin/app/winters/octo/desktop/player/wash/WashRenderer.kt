@@ -63,6 +63,12 @@ class WashRenderer(
     private val final = RuntimeEffect.makeForShader(FinalShader).use { RuntimeShaderBuilder(it) }
     private val squareBounds = IRect.makeWH(WashSize, WashSize)
     private val placement = FloatArray(6 * WashCopies.size)
+    private val mNames = Array(WashCopies.size) { "m$it" }
+    private val oNames = Array(WashCopies.size) { "o$it" }
+    private val placeMatrix = Matrix33(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+    private var boundsWidth = Float.NaN
+    private var boundsHeight = Float.NaN
+    private var boundsRect: Rect = Rect.makeWH(0f, 0f)
     private val smooth: SamplingMode = FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE)
     private val paint = Paint()
     private var oldCover: Image? = null
@@ -130,22 +136,24 @@ class WashRenderer(
     // kept; any change of input lets the kept frame go and draws live.
     fun draw(canvas: Canvas, width: Float, height: Float, motion: WashMotion, fade: Float, zoom: Float, alpha: Float, still: Boolean = false, software: Boolean = false): Boolean {
         if (newCover == null || width <= 0f || height <= 0f) return false
-        val key = StillKey.of(oldCover, newCover, width, height, motion, fade, zoom, software)
-        kept?.let { frame ->
-            if (!frame.key.sameAs(key)) {
-                kept = null
-                closer(frame)
+        if (still || kept != null || lastStill != null || failedKey != null) {
+            val key = StillKey.of(oldCover, newCover, width, height, motion, fade, zoom, software)
+            kept?.let { frame ->
+                if (!frame.key.sameAs(key)) {
+                    kept = null
+                    closer(frame)
+                }
             }
-        }
-        failedKey?.let { if (!it.sameAs(key)) failedKey = null }
-        val again = lastStill?.sameAs(key) == true
-        lastStill = if (still) key else null
-        if (keep && still && again && failedKey == null && keptArea(width, height)) {
-            val frame = kept ?: makeKept(key, width, height, motion, fade, zoom)
-            if (frame != null) {
-                frame.draw(canvas, width, height, paint, alpha)
-                WashCounters.drewKept()
-                return true
+            failedKey?.let { if (!it.sameAs(key)) failedKey = null }
+            val again = lastStill?.sameAs(key) == true
+            lastStill = if (still) key else null
+            if (keep && still && again && failedKey == null && keptArea(width, height)) {
+                val frame = kept ?: makeKept(key, width, height, motion, fade, zoom)
+                if (frame != null) {
+                    frame.draw(canvas, width, height, paint, alpha)
+                    WashCounters.drewKept()
+                    return true
+                }
             }
         }
         drawLive(canvas, width, height, motion, fade, zoom, alpha, seeds())
@@ -160,7 +168,7 @@ class WashRenderer(
         val made = try {
             val recorder = PictureRecorder()
             val picture = try {
-                drawLive(recorder.beginRecording(Rect.makeWH(width, height)), width, height, motion, fade, zoom, 1f, seeds())
+                drawLive(recorder.beginRecording(boundsFor(width, height)), width, height, motion, fade, zoom, 1f, seeds())
                 recorder.finishRecordingAsPicture()
             } finally {
                 recorder.close()
@@ -185,8 +193,8 @@ class WashRenderer(
         WashCopies.forEachIndexed { i, copy -> copyPlacement(copy, motion.time, motion.rotation, b, placement, i * 6) }
         for (i in WashCopies.indices) {
             val at = i * 6
-            composite.uniform("m$i", placement[at], placement[at + 1], placement[at + 2], placement[at + 3])
-            composite.uniform("o$i", placement[at + 4], placement[at + 5])
+            composite.uniform(mNames[i], placement[at], placement[at + 1], placement[at + 2], placement[at + 3])
+            composite.uniform(oNames[i], placement[at + 4], placement[at + 5])
         }
         composite.uniform("rotation", motion.rotation)
         composite.uniform("warp", motion.warpPhase)
@@ -204,13 +212,9 @@ class WashRenderer(
             square = ImageFilter.makeShader(shader, false, squareBounds)
             blurred = ImageFilter.makeBlur(spreadAcross, spreadDown, FilterTileMode.MIRROR, square, squareBounds)
             // Step 3: magnified 2b about its centre and turned in its own space,
-            // stretched over the area.
-            val magnify = 2f * b * zoom
-            val place = Matrix33.makeTranslate(width / 2f, height / 2f)
-                .makeConcat(Matrix33.makeScale(magnify * width / WashSize, magnify * height / WashSize))
-                .makeConcat(turned(motion.turn))
-                .makeConcat(Matrix33.makeTranslate(-WashSize / 2f, -WashSize / 2f))
-            placed = ImageFilter.makeMatrixTransform(place, smooth, blurred)
+            // stretched over the area, written directly into the reused matrix.
+            fillPlaceMatrix(width, height, 2f * b * zoom, motion.turn, placeMatrix.mat)
+            placed = ImageFilter.makeMatrixTransform(placeMatrix, smooth, blurred)
             washed = ImageFilter.makeRuntimeShader(final, "wash", placed)
             chainsBuilt++
             paint.imageFilter = washed
@@ -218,9 +222,10 @@ class WashRenderer(
             // The chain is worked out over the clip it is drawn in, so it is
             // clipped to the area: the same pixels in any window or target,
             // and the same as the kept frame, which is recorded over the area.
+            val bounds = boundsFor(width, height)
             canvas.save()
-            canvas.clipRect(Rect.makeWH(width, height))
-            canvas.saveLayer(Rect.makeWH(width, height), paint)
+            canvas.clipRect(bounds)
+            canvas.saveLayer(bounds, paint)
             canvas.restore()
             canvas.restore()
         } finally {
@@ -243,6 +248,41 @@ class WashRenderer(
         paint.close()
         composite.close()
         final.close()
+    }
+
+    // Writes T(w/2, h/2) * S(magnify * w / WashSize, magnify * h / WashSize) *
+    // R(turn) * T(-WashSize/2, -WashSize/2) into `out` without allocating
+    // intermediate Matrix33 or FloatArray objects.
+    internal fun fillPlaceMatrix(width: Float, height: Float, magnify: Float, turn: Float, out: FloatArray) {
+        val tx = width / 2f
+        val ty = height / 2f
+        val sx = magnify * width / WashSize
+        val sy = magnify * height / WashSize
+        val c = cos(turn)
+        val s = sin(turn)
+        val half = -WashSize / 2f
+        val m0 = sx * c
+        val m1 = -sx * s
+        val m3 = sy * s
+        val m4 = sy * c
+        out[0] = m0
+        out[1] = m1
+        out[2] = m0 * half + m1 * half + tx
+        out[3] = m3
+        out[4] = m4
+        out[5] = m3 * half + m4 * half + ty
+        out[6] = 0f
+        out[7] = 0f
+        out[8] = 1f
+    }
+
+    private fun boundsFor(width: Float, height: Float): Rect {
+        if (width != boundsWidth || height != boundsHeight) {
+            boundsWidth = width
+            boundsHeight = height
+            boundsRect = Rect.makeWH(width, height)
+        }
+        return boundsRect
     }
 
     // A turn by `radians`, built by hand: this Skia's Matrix33.makeRotate

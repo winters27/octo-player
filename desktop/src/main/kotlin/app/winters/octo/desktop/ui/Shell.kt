@@ -264,9 +264,11 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
             CompositionLocalProvider(LocalWindowShown provides shown) {
                 // The colours the glass frosts. Chrome (title bar, sidebar,
                 // side panel) reads `chromeBackdrop` alone so page scrolling
-                // and swap fades never re-blur the frame.
-                Box(Modifier.fillMaxSize().drawnUnless(covered).hazeSource(chromeBackdrop)) {
-                    Box(Modifier.fillMaxSize().hazeSource(backdrop)) {
+                // and swap fades never re-blur the frame. While `covered` is
+                // true, detach both hidden Haze sources so no offscreen GPU
+                // capture layers or frame observers stay alive under FullPlayer.
+                Box(Modifier.fillMaxSize().drawnUnless(covered).then(if (covered) Modifier else Modifier.hazeSource(chromeBackdrop))) {
+                    Box(Modifier.fillMaxSize().then(if (covered) Modifier else Modifier.hazeSource(backdrop))) {
                         OverArt(enabled = connection == null) { AmbientGlow(app) }
                     }
                 }
@@ -288,7 +290,13 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                 } else {
                     CompositionLocalProvider(LocalWindowShown provides shown) {
                         Box(Modifier.fillMaxSize().drawnUnless(covered)) {
-                            SignedInFrame(app, chromeBackdrop, backdrop, parts, onDownloadsBeside = { downloadsBeside = it })
+                            SignedInFrame(
+                                app,
+                                chromeBackdrop.takeUnless { covered },
+                                backdrop.takeUnless { covered },
+                                parts,
+                                onDownloadsBeside = { downloadsBeside = it },
+                            )
                         }
                     }
                     AnimatedVisibility(player, enter = fadeIn(motionFade()), exit = fadeOut(motionFade())) {
@@ -582,8 +590,8 @@ internal fun noticeBottomDp(
 @Composable
 private fun SignedInFrame(
     app: AppState,
-    chromeBackdrop: HazeState,
-    backdrop: HazeState,
+    chromeBackdrop: HazeState?,
+    backdrop: HazeState?,
     parts: FrameFocus,
     onDownloadsBeside: (Boolean) -> Unit = {},
 ) {
@@ -706,7 +714,7 @@ private fun SignedInFrame(
                             Modifier
                                 .fillMaxSize()
                                 .clipToBounds()
-                                .hazeSource(backdrop)
+                                .then(if (backdrop != null) Modifier.hazeSource(backdrop) else Modifier)
                                 .pageShade(shade, FrameSize.TitleBar + FrameSize.Hairline)
                                 .part(parts, parts.page, app),
                         ) {

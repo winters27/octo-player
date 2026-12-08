@@ -15,6 +15,7 @@ import app.winters.octo.desktop.sound.EqCurve
 import app.winters.octo.desktop.system.taskbarIconColour
 import app.winters.octo.desktop.system.taskbarIconPixels
 import app.winters.octo.player.immersive.WashMotion
+import app.winters.octo.player.immersive.WashSize
 import app.winters.octo.sound.GraphicBands
 import app.winters.octo.sound.SoundSettings
 import app.winters.octo.theme.AccentChoice
@@ -27,6 +28,7 @@ import coil3.size.Scale
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
@@ -205,5 +207,76 @@ class DesktopSkiaResourceTest {
         assertTrue("drawnStationPicture must close encoded Data via .use", liveRadio.contains("encodeToData(EncodedImageFormat.PNG)?.use"))
         val covers = File(mainRoot, "library/Covers.kt").readText()
         assertTrue("webPicture must close encoded Data via .use", covers.contains("encodeToData(EncodedImageFormat.PNG)?.use"))
+    }
+
+    @Test
+    fun washRendererPlaceMatrixMatchesConcatChainAndAvoidsPerFrameChurn() {
+        val rendererSource = File(mainRoot, "player/wash/WashRenderer.kt").readText()
+        val drawLiveStart = rendererSource.indexOf("private fun drawLive(")
+        val drawLiveEnd = rendererSource.indexOf("override fun close()", drawLiveStart)
+        assertTrue("WashRenderer.kt should contain drawLive", drawLiveStart >= 0 && drawLiveEnd > drawLiveStart)
+        val drawLiveBody = rendererSource.substring(drawLiveStart, drawLiveEnd)
+        assertFalse("drawLive must not format uniform names per frame", drawLiveBody.contains("\"m\$i\"") || drawLiveBody.contains("\"o\$i\""))
+        assertFalse("drawLive must not allocate intermediate Matrix33 via makeConcat", drawLiveBody.contains("makeConcat"))
+        assertFalse("drawLive must reuse cached bounds Rect instead of calling Rect.makeWH per frame", drawLiveBody.contains("Rect.makeWH"))
+
+        val drawStart = rendererSource.indexOf("fun draw(")
+        val drawEnd = rendererSource.indexOf("private fun makeKept(", drawStart)
+        val drawBody = rendererSource.substring(drawStart, drawEnd)
+        assertTrue(
+            "draw must skip StillKey.of on live frames when no still state is held",
+            drawBody.contains("if (still || kept != null || lastStill != null || failedKey != null)"),
+        )
+
+        val cases = listOf(
+            Triple(1920f, 1080f, 0f),
+            Triple(1440f, 900f, 0.7853982f),
+            Triple(800f, 600f, 1.5707964f),
+            Triple(2560f, 1440f, -1.73f),
+            Triple(512f, 512f, 4.91f),
+        )
+        val magnifies = listOf(1.0f, 1.75f, 2.2f)
+        WashRenderer().use { renderer ->
+            val reused = FloatArray(9)
+            for ((width, height, turn) in cases) {
+                for (magnify in magnifies) {
+                    val expected = Matrix33.makeTranslate(width / 2f, height / 2f)
+                        .makeConcat(Matrix33.makeScale(magnify * width / WashSize, magnify * height / WashSize))
+                        .makeConcat(renderer.turned(turn))
+                        .makeConcat(Matrix33.makeTranslate(-WashSize / 2f, -WashSize / 2f))
+                        .mat
+                    renderer.fillPlaceMatrix(width, height, magnify, turn, reused)
+                    for (i in 0 until 9) {
+                        assertEquals(
+                            "mat[$i] mismatch for ${width}x$height magnify=$magnify turn=$turn",
+                            expected[i],
+                            reused[i],
+                            1e-5f,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun shellReleasesHiddenHazeSourcesAndBackdropsWhenCoveredByFullPlayer() {
+        val shell = File(mainRoot, "ui/Shell.kt").readText()
+        assertTrue(
+            "Shell ambient chromeBackdrop hazeSource must detach while covered",
+            shell.contains("if (covered) Modifier else Modifier.hazeSource(chromeBackdrop)"),
+        )
+        assertTrue(
+            "Shell ambient backdrop hazeSource must detach while covered",
+            shell.contains("if (covered) Modifier else Modifier.hazeSource(backdrop)"),
+        )
+        assertTrue(
+            "SignedInFrame must receive null backdrops while covered",
+            shell.contains("chromeBackdrop.takeUnless { covered }") && shell.contains("backdrop.takeUnless { covered }"),
+        )
+        assertTrue(
+            "Page hazeSource must detach when backdrop is null",
+            shell.contains("if (backdrop != null) Modifier.hazeSource(backdrop) else Modifier"),
+        )
     }
 }
