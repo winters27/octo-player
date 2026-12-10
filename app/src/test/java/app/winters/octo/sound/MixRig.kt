@@ -101,8 +101,8 @@ class FakeSystemMixer(
     val bufferFrames: Int = 24_000,
     val pauseCycles: Int = 1,
     val latencyCycles: Int = 3,
-    // The gap before each cycle, in ms, repeated.
     val spacingMs: DoubleArray = doubleArrayOf(40.0),
+    val recordSamples: Boolean = true,
 ) {
     val tracks = ArrayList<FakeTrack>()
     var cycles = 0L
@@ -234,9 +234,11 @@ class FakeTrack(private val mixer: FakeSystemMixer, val id: Int, override val bu
         check(!released) { "write after release" }
         val room = (min(bufferFrames, sizeInUse) - (written - head)).toInt().coerceAtLeast(0)
         val n = min(frames, room)
-        for (i in 0 until n * 2) data += samples[offset * 2 + i]
+        if (mixer.recordSamples) {
+            for (i in 0 until n * 2) data += samples[offset * 2 + i]
+            if (n > 0) writes += mixer.sched.now
+        }
         written += n
-        if (n > 0) writes += mixer.sched.now
         return n
     }
 
@@ -302,16 +304,21 @@ class FakeTrack(private val mixer: FakeSystemMixer, val id: Int, override val bu
         val quantum = mixer.take()
         val take = min(quantum.toLong(), unplayed).toInt()
         val fade = if (!playing && pausing > 0) pausing.toFloat() / (mixer.pauseCycles + 1) else 1f
-        for (k in 0 until take) {
-            val f = head + k
-            var g = if (sessionVolumes != null) sessionVolumes[min(k, sessionVolumes.size - 1)] else volume
-            if (!playing && sessionVolumes == null) g *= fade * (1f - k.toFloat() / take)
-            mixer.heard += FakeSystemMixer.Played(id, nanos, f, left(f) * g, right(f) * g)
+        if (mixer.recordSamples) {
+            for (k in 0 until take) {
+                val f = head + k
+                var g = if (sessionVolumes != null) sessionVolumes[min(k, sessionVolumes.size - 1)] else volume
+                if (!playing && sessionVolumes == null) g *= fade * (1f - k.toFloat() / take)
+                mixer.heard += FakeSystemMixer.Played(id, nanos, f, left(f) * g, right(f) * g)
+            }
         }
         if (take > 0 && firstCycleNanos < 0) firstCycleNanos = nanos
         head += take
-        steps += longArrayOf(nanos, head)
-        if (head <= stampsUpTo) presented += longArrayOf(nanos + mixer.latencyCycles * (mixer.spacingMs[0] * 1_000_000).toLong(), head)
+        if (mixer.recordSamples) steps += longArrayOf(nanos, head)
+        if (head <= stampsUpTo) {
+            presented += longArrayOf(nanos + mixer.latencyCycles * (mixer.spacingMs[0] * 1_000_000).toLong(), head)
+            if (!mixer.recordSamples && presented.size > 16) presented.removeAt(0)
+        }
         if (take < quantum && playing) {
             underrunCount++
             filling = true
@@ -346,19 +353,19 @@ class FakeTrack(private val mixer: FakeSystemMixer, val id: Int, override val bu
 
     override fun setVolume(volume: Float) {
         this.volume = volume
-        volumeCalls += mixer.sched.now to volume
+        if (mixer.recordSamples) volumeCalls += mixer.sched.now to volume
         mixer.lastVolumeSet = this
     }
 
     override fun setStartThreshold(frames: Int): Int {
         threshold = max(1, frames)
-        thresholdCalls += longArrayOf(mixer.sched.now, threshold.toLong())
+        if (mixer.recordSamples) thresholdCalls += longArrayOf(mixer.sched.now, threshold.toLong())
         return threshold
     }
 
     override fun setBufferSize(frames: Int): Int {
         sizeInUse = min(bufferFrames, max(1, frames))
-        sizeCalls += longArrayOf(mixer.sched.now, sizeInUse.toLong())
+        if (mixer.recordSamples) sizeCalls += longArrayOf(mixer.sched.now, sizeInUse.toLong())
         return sizeInUse
     }
 
@@ -452,12 +459,20 @@ class MixRig(
     val tuning: MixTuning = MixTuning(watchdogMs = 2_000),
     latencyCycles: Int = 3,
     sdk: Int = 35,
-    // Route measures the mixer keeps by device key; a test may store some.
     val routes: MutableMap<String, RouteMeasure> = HashMap(),
     pauseCycles: Int = 1,
+    val recordSamples: Boolean = true,
 ) {
     val sched = Sched()
-    val system = FakeSystemMixer(sched, quantum = quantum, bufferFrames = rate / 2, spacingMs = spacingMs, latencyCycles = latencyCycles, pauseCycles = pauseCycles)
+    val system = FakeSystemMixer(
+        sched,
+        quantum = quantum,
+        bufferFrames = rate / 2,
+        spacingMs = spacingMs,
+        latencyCycles = latencyCycles,
+        pauseCycles = pauseCycles,
+        recordSamples = recordSamples,
+    )
     val builder = FakeBuilder(system)
     val list = FakeList(builder, sched)
     val mixLoop = sched.loop("mix")
@@ -483,12 +498,12 @@ class MixRig(
         toMain = { mainLoop.post(it) },
         listener = object : MixListener {
             override fun onBlendEvent(event: MixEvent) {
-                events += event
+                if (recordSamples) events += event
                 onEvent(event)
             }
 
             override fun onGateBound(record: GateRecord) {
-                gateBounds += record
+                if (recordSamples) gateBounds += record
             }
         },
         tuning = tuning,
@@ -512,7 +527,7 @@ class MixRig(
     val tap = MixTapRecorder()
 
     init {
-        mixer.probe = tap
+        if (recordSamples) mixer.probe = tap
     }
 
     fun deck(slot: Int, songRate: Int = rate): TestDeck = TestDeck(this, slot, songRate)

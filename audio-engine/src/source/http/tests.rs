@@ -1509,3 +1509,30 @@ fn remote_probe_skips_trailing_ape_eof_seeks() {
         server.ranges_asked()
     );
 }
+
+#[test]
+fn select_connect_addrs_interleaves_dual_stack_families() {
+    let mut addrs: Vec<SocketAddr> = (1..=6)
+        .map(|i| format!("[2001:db8::{i}]:443").parse().unwrap())
+        .collect();
+    addrs.push("198.51.100.1:443".parse().unwrap());
+    addrs.push("198.51.100.2:443".parse().unwrap());
+
+    let picked = select_connect_addrs(&addrs, MAX_CONNECT_ADDRS);
+    assert_eq!(picked.len(), MAX_CONNECT_ADDRS);
+    assert_eq!(
+        picked,
+        vec![
+            "[2001:db8::1]:443".parse().unwrap(),
+            "198.51.100.1:443".parse().unwrap(),
+            "[2001:db8::2]:443".parse().unwrap(),
+            "198.51.100.2:443".parse().unwrap(),
+        ]
+    );
+
+    let v4_only: Vec<SocketAddr> = (1..=5)
+        .map(|i| format!("198.51.100.{i}:80").parse().unwrap())
+        .collect();
+    assert_eq!(select_connect_addrs(&v4_only, MAX_CONNECT_ADDRS), v4_only[..4]);
+    assert!(select_connect_addrs(&[], MAX_CONNECT_ADDRS).is_empty());
+}

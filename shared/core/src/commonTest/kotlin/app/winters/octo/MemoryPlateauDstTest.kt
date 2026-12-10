@@ -109,7 +109,7 @@ class MemoryPlateauDstTest {
                 ask = { AnimatedArtAnswer.NotNow },
                 now = clock::get,
             )
-            val heapLimit = 24L * 1024 * 1024
+            val heapLimit = 12L * 1024 * 1024
             for (i in 0 until 2_000) {
                 book.art("burst-album-$i")
                 assertTrue(book.leftAloneCount() <= LEFT_ALONE_KEPT)
@@ -146,7 +146,7 @@ class MemoryPlateauDstTest {
                 servers = { listOf("http://radio.local/") },
                 now = clock::get,
             )
-            val heapLimit = 24L * 1024 * 1024
+            val heapLimit = 12L * 1024 * 1024
             for (i in 0 until 2_000) {
                 val lat = 10.0 + (i / 100) * 0.05
                 val lon = -120.0 + (i % 100) * 0.05
@@ -276,17 +276,18 @@ class MemoryPlateauDstTest {
             }
 
             repeat(2_000) { step() }
+            ahead.stop()
             var warmupHeap = settledJvmHeapBytes()
             repeat(8_000) { step() }
             ahead.stop()
             var endHeap = settledJvmHeapBytes()
 
-            val heapLimit = 32L * 1024 * 1024
+            val heapLimit = 12L * 1024 * 1024
             var attempt = 0
             while (endHeap - warmupHeap > heapLimit && attempt < 2) {
                 attempt++
                 warmupHeap = settledJvmHeapBytes()
-                repeat(4_000) { step() }
+                repeat(8_000) { step() }
                 ahead.stop()
                 endHeap = settledJvmHeapBytes()
             }

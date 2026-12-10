@@ -3122,7 +3122,7 @@ class DeckMixer(
         routeOrder.remove(key)
         routeOrder.addLast(key)
         while (routes.size > MAX_ROUTES) {
-            val evicted = routeOrder.removeFirstOrNull() ?: routes.keys.firstOrNull() ?: break
+            val evicted = routeOrder.removeFirstOrNull() ?: routes.keys.firstOrNull { it != key } ?: break
             if (evicted != key) routes.remove(evicted)
         }
     }

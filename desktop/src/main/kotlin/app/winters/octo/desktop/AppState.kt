@@ -513,33 +513,102 @@ class AppState(
         }
     }
 
+    private fun clearOverrides() {
+        synchronized(starOrder) {
+            starOverrides.clear()
+            starOrder.clear()
+        }
+        synchronized(ratingOrder) {
+            ratingOverrides.clear()
+            ratingOrder.clear()
+        }
+    }
+
     private fun reconcileOverrides(index: LibraryIndex) {
-        if (starOverrides.isNotEmpty()) {
-            val songStars = index.songs.associate { it.id to (it.starred != null) }
-            val albumStars = index.albums.associate { "album:${it.id}" to (it.starred != null) }
-            val artistStars = index.artists.associate { "artist:${it.id}" to (it.starred != null) }
-            synchronized(starOrder) {
-                val matched = starOverrides.entries.filter { (key, value) ->
-                    val serverValue = when {
-                        key.startsWith("album:") -> albumStars[key]
-                        key.startsWith("artist:") -> artistStars[key]
-                        else -> songStars[key]
+        val starSnapshot: Map<String, Boolean> = synchronized(starOrder) {
+            if (starOverrides.isEmpty()) emptyMap() else HashMap(starOverrides)
+        }
+        val ratingSnapshot: Map<String, Int> = synchronized(ratingOrder) {
+            if (ratingOverrides.isEmpty()) emptyMap() else HashMap(ratingOverrides)
+        }
+        if (starSnapshot.isEmpty() && ratingSnapshot.isEmpty()) return
+
+        val matchedStars = ArrayList<String>()
+        val matchedRatings = ArrayList<String>()
+        var remainingSongStars = 0
+        var remainingAlbumStars = 0
+        var remainingArtistStars = 0
+        for (key in starSnapshot.keys) {
+            when {
+                key.startsWith("album:") -> remainingAlbumStars++
+                key.startsWith("artist:") -> remainingArtistStars++
+                else -> remainingSongStars++
+            }
+        }
+        var remainingRatings = ratingSnapshot.size
+
+        if (remainingSongStars > 0 || remainingRatings > 0) {
+            for (song in index.songs) {
+                if (remainingSongStars > 0) {
+                    val expected = starSnapshot[song.id]
+                    if (expected != null) {
+                        if ((song.starred != null) == expected) matchedStars += song.id
+                        remainingSongStars--
                     }
-                    serverValue == value
-                }.map { it.key }
-                matched.forEach { key ->
-                    starOverrides.remove(key)
-                    starOrder.remove(key)
+                }
+                if (remainingRatings > 0) {
+                    val expected = ratingSnapshot[song.id]
+                    if (expected != null) {
+                        if (cleanRating(song.userRating) == expected) matchedRatings += song.id
+                        remainingRatings--
+                    }
+                }
+                if (remainingSongStars == 0 && remainingRatings == 0) break
+            }
+        }
+        if (remainingAlbumStars > 0) {
+            val albumOverrides = HashMap<String, Boolean>(remainingAlbumStars)
+            for ((key, value) in starSnapshot) {
+                if (key.startsWith("album:")) albumOverrides[key.removePrefix("album:")] = value
+            }
+            for (album in index.albums) {
+                val expected = albumOverrides[album.id]
+                if (expected != null) {
+                    if ((album.starred != null) == expected) matchedStars += "album:${album.id}"
+                    if (--remainingAlbumStars == 0) break
                 }
             }
         }
-        if (ratingOverrides.isNotEmpty()) {
-            val songRatings = index.songs.associate { it.id to cleanRating(it.userRating) }
+        if (remainingArtistStars > 0) {
+            val artistOverrides = HashMap<String, Boolean>(remainingArtistStars)
+            for ((key, value) in starSnapshot) {
+                if (key.startsWith("artist:")) artistOverrides[key.removePrefix("artist:")] = value
+            }
+            for (artist in index.artists) {
+                val expected = artistOverrides[artist.id]
+                if (expected != null) {
+                    if ((artist.starred != null) == expected) matchedStars += "artist:${artist.id}"
+                    if (--remainingArtistStars == 0) break
+                }
+            }
+        }
+        if (matchedStars.isNotEmpty()) {
+            synchronized(starOrder) {
+                for (key in matchedStars) {
+                    if (starOverrides[key] == starSnapshot[key]) {
+                        starOverrides.remove(key)
+                        starOrder.remove(key)
+                    }
+                }
+            }
+        }
+        if (matchedRatings.isNotEmpty()) {
             synchronized(ratingOrder) {
-                val matched = ratingOverrides.entries.filter { (id, value) -> songRatings[id] == value }.map { it.key }
-                matched.forEach { id ->
-                    ratingOverrides.remove(id)
-                    ratingOrder.remove(id)
+                for (id in matchedRatings) {
+                    if (ratingOverrides[id] == ratingSnapshot[id]) {
+                        ratingOverrides.remove(id)
+                        ratingOrder.remove(id)
+                    }
                 }
             }
         }
@@ -791,14 +860,13 @@ class AppState(
         val oldLibrary = library
         val oldHome = home
         val oldSearch = search
+        offline.clearServerState()
+        washCovers.clear()
+        clearOverrides()
         together {
             show(connection, views)
             notice = note
             noticeDetail = null
-            starOverrides.clear()
-            synchronized(starOrder) { starOrder.clear() }
-            ratingOverrides.clear()
-            synchronized(ratingOrder) { ratingOrder.clear() }
             failedSongs.clear()
             failedOrder.clear()
             playlistViews.clear()
@@ -813,8 +881,6 @@ class AppState(
         oldLibrary?.close()
         oldHome?.close()
         oldSearch?.close()
-        offline.clearServerState()
-        washCovers.clear()
         startReading(views)
         startListening(connection)
         crash?.signedIn()
@@ -1046,8 +1112,6 @@ class AppState(
         library?.close()
         home?.close()
         search?.close()
-        offline.clearServerState()
-        washCovers.clear()
         together {
             signInForm = form
             connection = null
@@ -1066,10 +1130,6 @@ class AppState(
             playlists = emptyList()
             folderTree = PlaylistFolderTree.Empty
             fullPlayer = false
-            starOverrides.clear()
-            synchronized(starOrder) { starOrder.clear() }
-            ratingOverrides.clear()
-            synchronized(ratingOrder) { ratingOrder.clear() }
             failedSongs.clear()
             failedOrder.clear()
             playlistViews.clear()
@@ -1078,6 +1138,9 @@ class AppState(
             infoSong = null
             navigator.startOver()
         }
+        clearOverrides()
+        washCovers.clear()
+        offline.clearServerState()
     }
 
     // Fills the sign-in page with a kept server, asking for its password;

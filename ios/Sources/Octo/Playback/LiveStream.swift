@@ -158,25 +158,30 @@ final class LiveBytes: NSObject, LiveByteSource, URLSessionDataDelegate, @unchec
         if shouldInvalidate { session.invalidateAndCancel() }
     }
 
-    /// Fails for good. Called with the lock held.
-    private func failNow(_ why: PlayError) {
+    private func failNow(_ why: PlayError) -> Bool {
         task?.cancel()
         task = nil
         if failure == nil { failure = why }
         let shouldInvalidate = !sessionInvalidated
         sessionInvalidated = true
         condition.broadcast()
-        if shouldInvalidate { session.invalidateAndCancel() }
+        return shouldInvalidate
     }
 
-    /// The connection in use stopped: asks again after the next wait, or fails once the waits
-    /// are used up or the answer refused the stream. Called with the lock held.
-    private func lost(_ why: PlayError) {
+    private func invalidateSessionAsync(_ shouldInvalidate: Bool) {
+        guard shouldInvalidate else { return }
+        let activeSession = session
+        DispatchQueue.global(qos: .utility).async {
+            activeSession.invalidateAndCancel()
+        }
+    }
+
+    private func lost(_ why: PlayError) -> Bool {
         task = nil
-        guard !cancelled, failure == nil else { return }
+        guard !cancelled, failure == nil else { return false }
         switch reconnect.lost(status: why.code == .badHttpStatus ? why.httpStatus : nil) {
         case .fail:
-            failNow(why)
+            return failNow(why)
         case .again(let wait):
             playbackLog.info("live stream lost (\(why.detail, privacy: .public)), again in \(wait, privacy: .public) s")
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + wait) { [weak self] in
@@ -185,13 +190,13 @@ final class LiveBytes: NSObject, LiveByteSource, URLSessionDataDelegate, @unchec
                     if !self.cancelled && self.failure == nil && self.task == nil { self.connect() }
                 }
             }
+            return false
         }
     }
 
-    /// The station answered with a playlist: stops, naming it. Called with the lock held.
-    private func answeredWithPlaylist() {
+    private func answeredWithPlaylist() -> Bool {
         playlist = answeredFrom ?? request.url
-        failNow(PlayError(.parsingManifestUnsupported, detail: "a playlist"))
+        return failNow(PlayError(.parsingManifestUnsupported, detail: "a playlist"))
     }
 
     // MARK: Session delegate
@@ -208,30 +213,27 @@ final class LiveBytes: NSObject, LiveByteSource, URLSessionDataDelegate, @unchec
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        condition.lock()
-        defer { condition.unlock() }
-        guard dataTask === task else {
-            completionHandler(.cancel)
-            return
+        let outcome: (disposition: URLSession.ResponseDisposition, shouldInvalidate: Bool) = condition.withLock {
+            guard dataTask === task else {
+                return (.cancel, false)
+            }
+            answeredFrom = response.url
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                return (.cancel, lost(PlayError(.badHttpStatus, httpStatus: http.statusCode, detail: "HTTP \(http.statusCode)")))
+            }
+            if !heardAny, isHlsPlaylistType(response.mimeType) {
+                return (.cancel, answeredWithPlaylist())
+            }
+            if let http = response as? HTTPURLResponse,
+               let every = http.value(forHTTPHeaderField: "icy-metaint").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }),
+               every > 0 {
+                icy = IcyReader(interval: every)
+            }
+            if type == nil { type = response.mimeType }
+            return (.allow, false)
         }
-        answeredFrom = response.url
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            completionHandler(.cancel)
-            lost(PlayError(.badHttpStatus, httpStatus: http.statusCode, detail: "HTTP \(http.statusCode)"))
-            return
-        }
-        if !heardAny, isHlsPlaylistType(response.mimeType) {
-            completionHandler(.cancel)
-            answeredWithPlaylist()
-            return
-        }
-        if let http = response as? HTTPURLResponse,
-           let every = http.value(forHTTPHeaderField: "icy-metaint").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }),
-           every > 0 {
-            icy = IcyReader(interval: every)
-        }
-        if type == nil { type = response.mimeType }
-        completionHandler(.allow)
+        completionHandler(outcome.disposition)
+        invalidateSessionAsync(outcome.shouldInvalidate)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -243,8 +245,9 @@ final class LiveBytes: NSObject, LiveByteSource, URLSessionDataDelegate, @unchec
         }
         if !heardAny && startsLikePlaylist(data) {
             dataTask.cancel()
-            answeredWithPlaylist()
+            let shouldInvalidate = answeredWithPlaylist()
             condition.unlock()
+            invalidateSessionAsync(shouldInvalidate)
             return
         }
         if var reader = icy {
@@ -273,17 +276,18 @@ final class LiveBytes: NSObject, LiveByteSource, URLSessionDataDelegate, @unchec
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        condition.lock()
-        defer { condition.unlock() }
-        guard task === self.task else { return }
-        if let error {
-            let urlError = error as? URLError
-            if urlError?.code == .cancelled { return }
-            let code: PlayErrorCode = urlError?.code == .timedOut ? .networkConnectionTimeout : .networkConnectionFailed
-            lost(PlayError(code, detail: urlError.map { "\($0.code.rawValue)" } ?? "network"))
-        } else {
-            lost(PlayError(.networkConnectionFailed, detail: "the stream ended"))
+        let shouldInvalidate = condition.withLock { () -> Bool in
+            guard task === self.task else { return false }
+            if let error {
+                let urlError = error as? URLError
+                if urlError?.code == .cancelled { return false }
+                let code: PlayErrorCode = urlError?.code == .timedOut ? .networkConnectionTimeout : .networkConnectionFailed
+                return lost(PlayError(code, detail: urlError.map { "\($0.code.rawValue)" } ?? "network"))
+            } else {
+                return lost(PlayError(.networkConnectionFailed, detail: "the stream ended"))
+            }
         }
+        invalidateSessionAsync(shouldInvalidate)
     }
 }
 

@@ -8,7 +8,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import app.winters.octo.catalog.OnlineSongEntity
 import app.winters.octo.connection.MemoryPrefs
+import app.winters.octo.data.CredentialVault
+import app.winters.octo.data.KeptServers
 import app.winters.octo.data.Session
+import app.winters.octo.data.SessionState
+import app.winters.octo.data.SessionStore
+import app.winters.octo.data.StoredServer
 import app.winters.octo.data.installTestKeystore
 import app.winters.octo.data.testSessions
 import app.winters.octo.device.TagReader
@@ -24,6 +29,7 @@ import app.winters.octo.lyrics.LyricsChoices
 import app.winters.octo.lyrics.LyricsFiles
 import app.winters.octo.lyrics.LyricsRepository
 import app.winters.octo.lyrics.LyricsSong
+import app.winters.octo.lyrics.MAX_KEEPS_CHOICES
 import app.winters.octo.lyrics.MAX_REVISIONS
 import app.winters.octo.lyrics.MAX_SERVER_PICKS
 import app.winters.octo.lyrics.OnlineLyrics
@@ -122,7 +128,8 @@ private fun syntheticAndroidHttp(): OkHttpClient {
             val body = when (endpoint) {
                 "getCharts" -> """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"octo","openSubsonic":true,"charts":{"country":"$country","chart":[{"id":"34","name":"Top","label":"Top","kind":"overall","on":true}],"countries":["us","jp","gb","de"]}}}"""
                 "getTopChart" -> """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"octo","openSubsonic":true,"topSongs":{"artist":null,"source":"apple","chart":"$chart","country":"$country","entry":[]}}}"""
-                "getLyricsBySongId" -> """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"octo","openSubsonic":true,"lyricsList":{"structuredLyrics":[]}}}"""
+                "getOpenSubsonicExtensions" -> """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"octo","openSubsonic":true,"openSubsonicExtensions":[{"name":"songLyrics","versions":[1]},{"name":"octoTopSongs","versions":[1,2,3]}]}}"""
+                "getLyricsBySongId" -> """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"octo","openSubsonic":true,"lyricsList":{"structuredLyrics":[{"displayArtist":"Artist","displayTitle":"Title","lang":"en","synced":true,"line":[{"start":0,"value":"Line one"}]}]}}}"""
                 else -> """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"octo","openSubsonic":true}}"""
             }
             Response.Builder()
@@ -155,7 +162,21 @@ class MemoryPlateauDstTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val http = syntheticAndroidHttp()
         val db = openTestCatalog(temp.newFolder("catalog"))
-        val sessions = testSessions(http = http)
+        val vault = CredentialVault()
+        val sessionStore = SessionStore(MemoryPrefs())
+        val stored = StoredServer(
+            serverUrl = "http://octo.local/",
+            username = "anna",
+            passwordSealed = vault.seal("secret"),
+            serverType = "octo",
+            serverVersion = "1.13.0",
+            isOcto = true,
+            extensions = setOf("songLyrics:1", "octoTopSongs:1", "octoTopSongs:2", "octoTopSongs:3"),
+            id = "srv-dst",
+        )
+        sessionStore.update { KeptServers(listOf(stored), active = stored.id) }
+        val sessions = testSessions(store = sessionStore, vault = vault, http = http)
+        assertTrue(sessions.state.value is SessionState.SignedIn)
         val settings = PlayerSettings(MemoryPrefs())
         val repo = LyricsRepository(
             context = context,
@@ -171,15 +192,7 @@ class MemoryPlateauDstTest {
             lengths = RealLengths(),
         )
         val clock = AtomicLong(1_700_000_000_000L)
-        val session = Session(
-            client = SubsonicClient("http://octo.local/".toHttpUrl(), Credentials("anna", "secret"), http),
-            serverType = "octo",
-            serverVersion = "1.13.0",
-            isOcto = true,
-            adminReachable = false,
-            extensions = setOf("octoTopSongs:1", "octoTopSongs:2", "octoTopSongs:3"),
-            id = "srv-dst",
-        )
+        val session = (sessions.state.value as SessionState.SignedIn).session
         val charts = ChartLists(
             signedIn = { session },
             resolve = { songs -> songs.map { null } },
@@ -191,7 +204,7 @@ class MemoryPlateauDstTest {
             fetch = { id -> if (id.endsWith("0")) null else androidProfileAnswer(id) },
             now = clock::get,
         )
-        val rig = MixRig()
+        val rig = MixRig(recordSamples = false)
         val deck = rig.deck(0)
         deck.signal = { 0.1f }
         deck.play()
@@ -207,12 +220,26 @@ class MemoryPlateauDstTest {
             var shuffle: androidx.media3.exoplayer.source.ShuffleOrder = QueueShuffleOrder((0 until 64).toList().toIntArray(), Random(7))
 
             suspend fun runLyricsStep(i: Int) {
-                val songId = "song-$i"
+                val songId = "find:song-$i"
                 repo.notePin(songId, "kugou:$i")
                 repo.retry(songId)
-                if (i % 20 == 0) {
+                if (i % 50 == 0) {
                     val ans = repo.answerFor(LyricsSong(songId, "Title $i", "Artist", "Album", 180_000L))
-                    assertTrue(ans is LyricsAnswer.None || ans is LyricsAnswer.Found || ans is LyricsAnswer.Failed)
+                    assertTrue("Expected Found lyrics with serverPick for $songId, got $ans", ans is LyricsAnswer.Found && ans.lyrics.serverPick == "kugou:$i")
+                }
+                if (i % 25 == 0) {
+                    val hostIndex = (i / 25) % 100
+                    val probeSession = Session(
+                        client = SubsonicClient("http://srv-$hostIndex.local/".toHttpUrl(), Credentials("anna", "secret"), http),
+                        serverType = "octo",
+                        serverVersion = "1.13.0",
+                        isOcto = true,
+                        adminReachable = false,
+                        extensions = emptySet(),
+                        id = "srv-$hostIndex",
+                    )
+                    assertFalse(repo.keepsChoices(probeSession))
+                    assertTrue(repo.keepsChoicesCount() <= MAX_KEEPS_CHOICES)
                 }
                 assertTrue(repo.serverPicksCount() <= MAX_SERVER_PICKS)
                 assertTrue(repo.revisionsCount() <= MAX_REVISIONS)
@@ -280,55 +307,48 @@ class MemoryPlateauDstTest {
                 }
             }
 
-            for (i in 0 until 2_000) {
-                runLyricsStep(i)
-                if (i < 1_000) runChartsStep(i)
-                if (i < 1_000) runDownloadStep(i)
-                runQueueStep(i)
-                profiles.profile("prof-$i")
-                if (i < 100) {
-                    track.reroute("route-$i")
-                    rig.runFor(2.0)
-                    assertTrue(rig.routes.size <= DeckMixer.MAX_ROUTES)
+            suspend fun runRange(range: IntRange, doCharts: Boolean, doDownloads: Boolean, doRoutes: Boolean) {
+                for (i in range) {
+                    runLyricsStep(i)
+                    if (doCharts && i % 2 == 0) runChartsStep(i)
+                    if (doDownloads && i % 2 == 0) runDownloadStep(i)
+                    runQueueStep(i)
+                    profiles.profile("prof-$i")
+                    assertTrue(profiles.readyCount() <= PROFILES_KEPT)
+                    assertTrue(profiles.missingCount() <= PROFILES_KEPT * 4)
+                    if (doRoutes && i % 10 == 0) {
+                        track.reroute("route-$i")
+                        rig.runFor(2.0)
+                        assertTrue(rig.routes.size <= DeckMixer.MAX_ROUTES)
+                    }
+                    blurOf((i % 500) * 0.25f + 0.25f)
+                    assertTrue(blurCacheSize() <= 64)
+                    clock.addAndGet(5L)
                 }
-                blurOf((i % 200) * 0.5f + 0.5f)
-                assertTrue(blurCacheSize() <= 64)
-                clock.addAndGet(5L)
             }
 
+            runRange(0 until 2_000, doCharts = true, doDownloads = true, doRoutes = true)
             val warmupHeap = androidSettledHeapBytes()
 
-            for (i in 2_000 until 10_000) {
-                runLyricsStep(i)
-                if (i < 6_000) runChartsStep(i)
-                if (i < 6_000) runDownloadStep(i)
-                runQueueStep(i)
-                profiles.profile("prof-$i")
-                assertTrue(profiles.readyCount() <= PROFILES_KEPT)
-                assertTrue(profiles.missingCount() <= PROFILES_KEPT * 4)
-                if (i < 2_300) {
-                    track.reroute("route-$i")
-                    rig.runFor(2.0)
-                    assertTrue(rig.routes.size <= DeckMixer.MAX_ROUTES)
-                }
-                blurOf((i % 500) * 0.25f + 0.25f)
-                assertTrue(blurCacheSize() <= 64)
-                clock.addAndGet(5L)
-            }
+            runRange(2_000 until 6_000, doCharts = true, doDownloads = true, doRoutes = true)
+            val pass1Heap = androidSettledHeapBytes()
 
-            val endHeap = androidSettledHeapBytes()
+            runRange(6_000 until 10_000, doCharts = true, doDownloads = true, doRoutes = true)
+            val pass2Heap = androidSettledHeapBytes()
 
             assertEquals(MAX_SERVER_PICKS, repo.serverPicksCount())
+            assertEquals(MAX_KEEPS_CHOICES, repo.keepsChoicesCount())
             assertEquals(MAX_REVISIONS, repo.revisionsCount())
             assertEquals(MAX_CHART_LISTS, charts.listsCount())
             assertEquals(MAX_CHART_CHOICES, charts.choicesCount())
             assertTrue(progress.lastSeenCount() <= MAX_FAILED_SEEN)
             assertEquals(0, progress.passedOverCount())
-            assertTrue(rig.routes.size <= DeckMixer.MAX_ROUTES)
+            assertEquals(DeckMixer.MAX_ROUTES, rig.routes.size)
             assertTrue(blurCacheSize() <= 64)
 
             repo.clearCache()
             assertEquals(0, repo.serverPicksCount())
+            assertEquals(0, repo.keepsChoicesCount())
             assertEquals(0, repo.revisionsCount())
 
             clock.addAndGet(25 * 60 * 60 * 1000L)
@@ -337,13 +357,15 @@ class MemoryPlateauDstTest {
             assertEquals(1, charts.listsCount())
             assertEquals(1, charts.choicesCount())
 
-            val heapLimit = 48L * 1024 * 1024
-            val delta = (endHeap - warmupHeap).coerceAtLeast(0L)
-            println("ANDROID_DST_PLATEAU lyrics=10000 charts=5000 downloads=5000 routes=${rig.routes.size} heap_warmup=$warmupHeap heap_end=$endHeap heap_delta=$delta")
-            assertTrue("Android DST heap delta $delta exceeded $heapLimit", delta <= heapLimit)
+            val heapLimit = 12L * 1024 * 1024
+            val pass2Delta = (pass2Heap - pass1Heap).coerceAtLeast(0L)
+            val warmupToEndDelta = (pass2Heap - warmupHeap).coerceAtLeast(0L)
+            println("ANDROID_DST_PLATEAU lyrics=10000 charts=5000 downloads=5000 routes=${rig.routes.size} heap_warmup=$warmupHeap heap_pass1=$pass1Heap heap_pass2=$pass2Heap pass2_delta=$pass2Delta total_delta=$warmupToEndDelta")
+            assertTrue("Android DST pass2 heap delta $pass2Delta exceeded $heapLimit", pass2Delta <= heapLimit)
         } finally {
             repo.close()
             db.close()
+            File(context.cacheDir, "lyrics").deleteRecursively()
             http.dispatcher.executorService.shutdown()
             http.connectionPool.evictAll()
         }

@@ -290,7 +290,6 @@ internal class LinePictures(
     }
 
     companion object {
-        // One thread for every lyrics view, below the window's in priority.
         private val BlurWorker: Executor by lazy {
             Executors.newSingleThreadExecutor { task ->
                 Thread(task, "Octo lyrics blur").apply {
@@ -298,6 +297,12 @@ internal class LinePictures(
                     priority = Thread.NORM_PRIORITY - 1
                 }
             }
+        }
+
+        internal fun drainBlurWorker() {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            BlurWorker.execute { latch.countDown() }
+            latch.await()
         }
     }
 }

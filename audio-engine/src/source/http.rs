@@ -226,7 +226,34 @@ const MAX_CONCURRENT_CONNECTS: usize = 32;
 const CONNECT_POLL_STEP: Duration = Duration::from_millis(25);
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECT_ADDRS: usize = 4;
-const PER_ADDR_CONNECT_CAP: Duration = Duration::from_secs(4);
+const PER_ADDR_CONNECT_CAP: Duration = Duration::from_millis(2500);
+
+fn select_connect_addrs(addrs: &[SocketAddr], max: usize) -> Vec<SocketAddr> {
+    let mut out = Vec::with_capacity(addrs.len().min(max));
+    let Some(&first) = addrs.first() else {
+        return out;
+    };
+    let primary_v6 = first.is_ipv6();
+    let mut primary = addrs.iter().copied().filter(|a| a.is_ipv6() == primary_v6);
+    let mut secondary = addrs.iter().copied().filter(|a| a.is_ipv6() != primary_v6);
+    while out.len() < max {
+        let mut pushed = false;
+        if let Some(a) = primary.next() {
+            out.push(a);
+            pushed = true;
+        }
+        if out.len() < max
+            && let Some(a) = secondary.next()
+        {
+            out.push(a);
+            pushed = true;
+        }
+        if !pushed {
+            break;
+        }
+    }
+    out
+}
 
 struct ConnectLimiter {
     active: Mutex<usize>,
@@ -398,19 +425,19 @@ impl<In: Transport> Connector<In> for CancelTcpConnector {
         }
         let timeout = effective_timeout(details.timeout)?;
         let overall_deadline = Instant::now() + timeout.unwrap_or(DEFAULT_CONNECT_TIMEOUT);
-        let addrs = &details.addrs[..details.addrs.len().min(MAX_CONNECT_ADDRS)];
+        let addrs = select_connect_addrs(&details.addrs, MAX_CONNECT_ADDRS);
         let mut last_err = None;
-        for &addr in addrs {
+        for &addr in &addrs {
             if current_cancelled() {
                 return Err(cancelled_error());
             }
+            let _slot = ConnectSlotGuard::acquire(overall_deadline, details.timeout.reason)?;
             let remaining = overall_deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(ureq::Error::Timeout(details.timeout.reason));
             }
             let addr_budget = if addrs.len() > 1 { remaining.min(PER_ADDR_CONNECT_CAP) } else { remaining };
             let addr_deadline = Instant::now() + addr_budget;
-            let _slot = ConnectSlotGuard::acquire(addr_deadline, details.timeout.reason)?;
             match connect_cancellable(addr, addr_deadline, details.timeout.reason) {
                 Ok(stream) => {
                     let _ = stream.set_nodelay(true);
@@ -605,6 +632,7 @@ fn connect_cancellable(
     const O_NONBLOCK: i32 = 0x0004;
     const SOL_SOCKET: i32 = 0xffff;
     const SO_ERROR: i32 = 0x1007;
+    const SO_NOSIGPIPE: i32 = 0x1022;
     const EINPROGRESS: i32 = 36;
     const POLLOUT: i16 = 0x0004;
 
@@ -640,6 +668,7 @@ fn connect_cancellable(
         fn connect(fd: i32, addr: *const u8, len: u32) -> i32;
         fn poll(fds: *mut PollFd, nfds: u32, timeout: i32) -> i32;
         fn getsockopt(fd: i32, level: i32, optname: i32, optval: *mut u8, optlen: *mut u32) -> i32;
+        fn setsockopt(fd: i32, level: i32, optname: i32, optval: *const u8, optlen: u32) -> i32;
     }
 
     let domain = match addr {
@@ -652,6 +681,19 @@ fn connect_cancellable(
     }
     let owned = unsafe { OwnedFd::from_raw_fd(raw_fd) };
     if unsafe { fcntl(owned.as_raw_fd(), F_SETFD, FD_CLOEXEC) } < 0 {
+        return Err(ureq::Error::Io(io::Error::last_os_error()));
+    }
+    let nosigpipe: i32 = 1;
+    if unsafe {
+        setsockopt(
+            owned.as_raw_fd(),
+            SOL_SOCKET,
+            SO_NOSIGPIPE,
+            (&raw const nosigpipe).cast::<u8>(),
+            std::mem::size_of::<i32>() as u32,
+        )
+    } < 0
+    {
         return Err(ureq::Error::Io(io::Error::last_os_error()));
     }
     let flags = unsafe { fcntl(owned.as_raw_fd(), F_GETFL) };
@@ -761,6 +803,8 @@ fn connect_cancellable(
     const SO_ERROR: i32 = 0x1007;
     const WSAEWOULDBLOCK: i32 = 10035;
     const WSAEINPROGRESS: i32 = 10036;
+    const WSA_FLAG_OVERLAPPED: u32 = 0x01;
+    const WSA_FLAG_NO_HANDLE_INHERIT: u32 = 0x80;
     const INVALID_SOCKET: usize = !0usize;
 
     #[repr(C)]
@@ -794,8 +838,15 @@ fn connect_cancellable(
 
     #[link(name = "ws2_32")]
     unsafe extern "system" {
-        fn WSAStartup(version_requested: u16, wsa_data: *mut [u8; 512]) -> i32;
-        fn socket(af: i32, ty: i32, protocol: i32) -> usize;
+        fn WSAStartup(version_requested: u16, wsa_data: *mut [u64; 64]) -> i32;
+        fn WSASocketW(
+            af: i32,
+            ty: i32,
+            protocol: i32,
+            protocol_info: *mut u8,
+            g: u32,
+            flags: u32,
+        ) -> usize;
         fn ioctlsocket(s: usize, cmd: i32, argp: *mut u32) -> i32;
         fn connect(s: usize, name: *const u8, namelen: i32) -> i32;
         fn WSAGetLastError() -> i32;
@@ -811,7 +862,7 @@ fn connect_cancellable(
 
     static WSA_INIT: OnceLock<()> = OnceLock::new();
     WSA_INIT.get_or_init(|| {
-        let mut data = [0u8; 512];
+        let mut data = [0u64; 64];
         let _ = unsafe { WSAStartup(0x0202, &raw mut data) };
     });
 
@@ -819,7 +870,16 @@ fn connect_cancellable(
         SocketAddr::V4(_) => AF_INET,
         SocketAddr::V6(_) => AF_INET6,
     };
-    let raw = unsafe { socket(domain, SOCK_STREAM, IPPROTO_TCP) };
+    let raw = unsafe {
+        WSASocketW(
+            domain,
+            SOCK_STREAM,
+            IPPROTO_TCP,
+            std::ptr::null_mut(),
+            0,
+            WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT,
+        )
+    };
     if raw == INVALID_SOCKET {
         let code = unsafe { WSAGetLastError() };
         return Err(ureq::Error::Io(io::Error::from_raw_os_error(code)));

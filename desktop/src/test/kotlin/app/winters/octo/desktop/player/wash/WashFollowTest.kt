@@ -2,19 +2,36 @@ package app.winters.octo.desktop.player.wash
 
 import app.winters.octo.desktop.FakeServer
 import app.winters.octo.desktop.library.CoverArrivals
+import app.winters.octo.desktop.ui.LateClose
 import app.winters.octo.player.immersive.WashTuning
+import app.winters.octo.subsonic.Credentials
+import app.winters.octo.subsonic.SubsonicClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 // Brandon: songs played without their covers, and a cover that came in
@@ -135,5 +152,66 @@ class WashFollowTest {
         val pixel = org.jetbrains.skia.Bitmap.makeFromImage(mixed).getColor(4, 4)
         assertEquals(191f, (pixel shr 16 and 0xFF).toFloat(), 2f)
         assertEquals(64f, (pixel and 0xFF).toFloat(), 2f)
+    }
+
+    @Test
+    fun activeFollowAndPrepareSurviveConcurrentClearWithoutReturningRetiredCover() = runBlocking {
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val calls = AtomicInteger(0)
+        val pngType = "image/png".toMediaType()
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val attempt = calls.incrementAndGet()
+                if (attempt == 1) {
+                    firstEntered.countDown()
+                    releaseFirst.await(5, TimeUnit.SECONDS)
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(red.toResponseBody(pngType))
+                    .build()
+            }
+            .build()
+        val client = SubsonicClient("http://wash-race.local/".toHttpUrl(), Credentials("u", "p"), http)
+        val covers = WashCovers(http, retryMs = emptyList(), holdMs = 0)
+        try {
+            val followJob = async(Dispatchers.Default) {
+                covers.follow(client, "cov-race", WashTuning()).first()
+            }
+            val prepareJob = async(Dispatchers.Default) {
+                covers.prepare(client, "cov-race", WashTuning())
+            }
+            assertTrue("first fetch must enter HTTP interceptor", firstEntered.await(5, TimeUnit.SECONDS))
+            covers.clear()
+            releaseFirst.countDown()
+
+            val fromFollow = withTimeout(5_000) { followJob.await() }
+            val fromPrepare = withTimeout(5_000) { prepareJob.await() }
+            LateClose.frameDrawn()
+            LateClose.frameDrawn()
+
+            assertTrue("retry under new generation must issue second fetch", calls.get() >= 2)
+            assertFalse("follow must never emit a retired cover", fromFollow.retired)
+            assertFalse("follow must never emit a closed cover", fromFollow.closed)
+            assertFalse("prepare must never return a retired cover", fromPrepare.retired)
+            assertFalse("prepare must never return a closed cover", fromPrepare.closed)
+            val held = fromFollow.hold()
+            assertNotNull("emitted cover must still be usable", held)
+            held?.close()
+
+            covers.close()
+            assertTrue(covers.follow(client, "cov-closed", WashTuning()).toList().isEmpty())
+            assertTrue(covers.followPoster(client, File("nonexistent-poster.png"), "cov-closed", WashTuning()).toList().isEmpty())
+        } finally {
+            covers.close()
+            LateClose.frameDrawn()
+            LateClose.frameDrawn()
+            http.dispatcher.executorService.shutdown()
+            http.connectionPool.evictAll()
+        }
     }
 }

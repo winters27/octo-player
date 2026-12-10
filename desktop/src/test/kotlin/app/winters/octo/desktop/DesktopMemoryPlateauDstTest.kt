@@ -6,8 +6,8 @@ import app.winters.octo.covers.coverFileName
 import app.winters.octo.covers.seededPalette
 import app.winters.octo.desktop.library.LibraryState
 import app.winters.octo.desktop.library.PlaylistArtStore
-import app.winters.octo.desktop.listening.PlayReporter
 import app.winters.octo.desktop.lyrics.FlowingLyrics
+import app.winters.octo.desktop.lyrics.LinePictures
 import app.winters.octo.desktop.lyrics.blurCacheSize
 import app.winters.octo.desktop.lyrics.blurOf
 import app.winters.octo.desktop.offline.DesktopOffline
@@ -19,6 +19,7 @@ import app.winters.octo.desktop.server.Connection
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.SavedServer
 import app.winters.octo.desktop.settings.SettingsStore
+import app.winters.octo.desktop.system.readCheapHeap
 import app.winters.octo.desktop.ui.LateClose
 import app.winters.octo.lyrics.LyricLine
 import app.winters.octo.lyrics.LyricWord
@@ -28,8 +29,12 @@ import app.winters.octo.lyrics.LyricsSource
 import app.winters.octo.lyrics.OnlineLyrics
 import app.winters.octo.player.immersive.WashTuning
 import app.winters.octo.subsonic.Credentials
+import app.winters.octo.subsonic.PlaylistWithSongs
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicClient
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.Platform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,9 +48,11 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Graphics
+import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Surface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -75,19 +82,41 @@ private fun desktopSettledHeapBytes(): Long {
     return lowest
 }
 
-private fun linuxRssBytesOrNull(): Long? {
-    val file = File("/proc/self/status")
-    if (!file.isFile) return null
-    return runCatching {
-        file.readLines()
-            .firstOrNull { it.startsWith("VmRSS:") }
-            ?.removePrefix("VmRSS:")
-            ?.trim()
-            ?.removeSuffix("kB")
-            ?.trim()
-            ?.toLong()
-            ?.times(1024L)
-    }.getOrNull()
+private object DesktopNativeHeap {
+    private interface LibC : Library {
+        fun malloc_trim(pad: Long): Int
+    }
+
+    private val libc: LibC by lazy { Native.load("libc.so.6", LibC::class.java) }
+
+    fun settledBytesOrNull(): Long? {
+        if (!Platform.isWindows() && !Platform.isLinux()) return null
+        return (1..3).minOf {
+            settle()
+            bytesNow()
+        }
+    }
+
+    private fun bytesNow(): Long = if (Platform.isWindows()) windowsAllocated() else linuxResident()
+
+    private fun windowsAllocated(): Long = checkNotNull(readCheapHeap()) { "process heap could not be read" }.allocatedBytes
+
+    private fun linuxResident(): Long {
+        libc.malloc_trim(0)
+        val rss = File("/proc/self/status").readLines().first { it.startsWith("VmRSS:") }
+        return rss.removePrefix("VmRSS:").trim().removeSuffix("kB").trim().toLong() * 1024L
+    }
+
+    private fun settle() {
+        val dropped = WeakReference(Paint())
+        val until = System.nanoTime() + 10_000_000_000L
+        while (dropped.get() != null) {
+            check(System.nanoTime() < until) { "garbage collector did not run within 10 s" }
+            System.gc()
+            Thread.sleep(20)
+        }
+        Thread.sleep(50)
+    }
 }
 
 private fun okSubsonic(payload: String = ""): String {
@@ -188,7 +217,6 @@ class DesktopMemoryPlateauDstTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val http = fastSubsonicHttp()
         val clock = AtomicLong(10_000L)
-        val wall = AtomicLong(1_700_000_000_000L)
         val settings = SettingsStore(File(temp.root, "settings-queue.json"), 0)
         val player = SilentPlayer(clock = clock::get)
         val accounts = Accounts(settings, SessionOnlySecrets(), http)
@@ -204,19 +232,9 @@ class DesktopMemoryPlateauDstTest {
             restored = conn,
             listeningRoot = File(temp.root, "listening"),
         )
-        val reporter = PlayReporter(
-            player = player,
-            settings = settings,
-            connection = { conn },
-            root = File(temp.root, "plays"),
-            scope = scope,
-            clock = clock::get,
-            wallClock = wall::get,
-        )
-        reporter.start()
         try {
             val catalog = List(64) { idx -> Song(id = "trk-$idx", title = "Track $idx", artist = "Artist", album = "Album", duration = 20) }
-            val heapLimit = 48L * 1024 * 1024
+            val heapLimit = 16L * 1024 * 1024
 
             fun runOp(step: Int) {
                 val song = catalog[step % catalog.size]
@@ -226,7 +244,6 @@ class DesktopMemoryPlateauDstTest {
                     2 -> player.playNext(listOf(song))
                     3 -> {
                         clock.addAndGet(25_000L)
-                        wall.addAndGet(25_000L)
                         player.tick()
                     }
                     else -> {
@@ -236,6 +253,10 @@ class DesktopMemoryPlateauDstTest {
                             player.remove(upcoming.take(4).map { it.key })
                         }
                     }
+                }
+                if (step % 100 == 0) {
+                    val plId = "pl-${step / 100}"
+                    app.putPlaylistView(plId, PlaylistView(conn.client, PlaylistWithSongs(plId, "Playlist $plId")))
                 }
             }
 
@@ -247,8 +268,7 @@ class DesktopMemoryPlateauDstTest {
             val threadsAfter = Thread.activeCount()
 
             assertTrue(player.state.value.queue.size <= 32)
-            assertTrue(app.failedSongs.size <= FAILED_SONGS_KEPT)
-            assertTrue(app.playlistViews.size <= MAX_PLAYLIST_VIEWS)
+            assertEquals(MAX_PLAYLIST_VIEWS, app.playlistViews.size)
             val delta = (endHeap - warmupHeap).coerceAtLeast(0L)
             val threadDelta = threadsAfter - threadsWarmup
             println("DESKTOP_QUEUE_DST_PLATEAU ops=10000 heap_warmup=$warmupHeap heap_end=$endHeap heap_delta=$delta threads_warmup=$threadsWarmup threads_after=$threadsAfter threads_delta=$threadDelta")
@@ -356,15 +376,10 @@ class DesktopMemoryPlateauDstTest {
 
     @Test
     fun fiveThousandOverridesOfflineChurnAndPlaylistPaletteTrimStayBounded() = runBlocking {
-        val songPayload = AtomicInteger(0)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val http = fastSubsonicHttp(
             songPayload = {
-                if (songPayload.get() == 0) {
-                    """"song":[{"id":"s-match","title":"Match","artist":"A","album":"B","starred":"2026-12-10T00:00:00Z","userRating":4},{"id":"s-diff","title":"Diff","artist":"A","album":"B","userRating":1}]"""
-                } else {
-                    """"song":[{"id":"s-match","title":"Match","artist":"A","album":"B","starred":"2026-12-10T00:00:00Z","userRating":4},{"id":"s-diff","title":"Diff","artist":"A","album":"B","userRating":1}]"""
-                }
+                """"song":[{"id":"s-match","title":"Match","artist":"A","album":"B","starred":"2026-12-10T00:00:00Z","userRating":4},{"id":"s-diff","title":"Diff","artist":"A","album":"B","userRating":1}]"""
             },
         )
         val settings = SettingsStore(File(temp.root, "settings-overrides.json"), 60_000)
@@ -405,7 +420,6 @@ class DesktopMemoryPlateauDstTest {
             app.setRating(listOf(matchSong), 4)
             app.setRating(listOf(diffSong), 5)
 
-            songPayload.incrementAndGet()
             app.library!!.load()
             waitUntil {
                 !app.ratingOverrides.containsKey("s-match") &&
@@ -414,19 +428,22 @@ class DesktopMemoryPlateauDstTest {
             assertFalse(app.isStarred(matchSong.copy(starred = null)))
             assertTrue(app.isStarred(diffSong.copy(starred = null)))
 
+            var lastBatch: List<Song> = emptyList()
             for (batch in 0 until 500) {
                 val songs = (0 until 10).map { j ->
                     val idx = batch * 10 + j
                     Song(id = "off-$idx", title = "Offline $idx")
                 }
+                lastBatch = songs
                 app.offline.keep(songs, true)
-                if (batch % 2 == 0) app.offline.keep(songs, false)
                 songs.forEach { s -> app.offline.markSniffed("srv/Artist/Album/${s.id}.flac") }
                 assertTrue(app.offline.pickedCount() <= DesktopOffline.MAX_PICKED)
                 assertTrue(app.offline.sniffedCount() <= DesktopOffline.MAX_SNIFFED)
             }
-            assertTrue(app.offline.pickedCount() <= 2_500)
+            assertEquals(DesktopOffline.MAX_PICKED, app.offline.pickedCount())
             assertEquals(DesktopOffline.MAX_SNIFFED, app.offline.sniffedCount())
+            app.offline.keep(lastBatch, false)
+            assertEquals(DesktopOffline.MAX_PICKED - lastBatch.size, app.offline.pickedCount())
             app.offline.clearServerState()
             assertEquals(0, app.offline.pickedCount())
             assertEquals(0, app.offline.sniffedCount())
@@ -478,31 +495,45 @@ class DesktopMemoryPlateauDstTest {
             )
         }
         try {
-            repeat(150) {
-                scene.render(nanos).close()
-                nanos += frameStep
+            fun renderFrames(count: Int) {
+                repeat(count) {
+                    scene.render(nanos).close()
+                    LateClose.frameDrawn()
+                    nanos += frameStep
+                }
             }
-            Graphics.purgeResourceCache()
-            val warmupHeap = desktopSettledHeapBytes()
-            val warmupRss = linuxRssBytesOrNull()
 
-            repeat(450) {
-                scene.render(nanos).close()
-                nanos += frameStep
+            fun settleMemory(): Pair<Long, Long?> {
+                LinePictures.drainBlurWorker()
+                LateClose.frameDrawn()
+                LateClose.frameDrawn()
+                Graphics.purgeResourceCache()
+                val jvm = desktopSettledHeapBytes()
+                val native = DesktopNativeHeap.settledBytesOrNull()
+                return jvm to native
             }
-            Graphics.purgeResourceCache()
-            val endHeap = desktopSettledHeapBytes()
-            val endRss = linuxRssBytesOrNull()
 
-            val heapDelta = (endHeap - warmupHeap).coerceAtLeast(0L)
-            val rssDelta = if (warmupRss != null && endRss != null) (endRss - warmupRss).coerceAtLeast(0L) else -1L
-            println("DESKTOP_LYRICS_DST_PLATEAU frames=600 heap_delta=$heapDelta rss_delta=$rssDelta")
-            assertTrue("FlowingLyrics heap delta $heapDelta exceeded 32 MB", heapDelta <= 32L * 1024 * 1024)
-            if (rssDelta >= 0L) {
-                assertTrue("FlowingLyrics native RSS delta $rssDelta exceeded 48 MB", rssDelta <= 48L * 1024 * 1024)
+            renderFrames(540)
+            renderFrames(300)
+            val (w1Heap, w1Native) = settleMemory()
+
+            renderFrames(300)
+            val (w2Heap, w2Native) = settleMemory()
+
+            val heapDelta = (w2Heap - w1Heap).coerceAtLeast(0L)
+            val nativeDelta = if (w1Native != null && w2Native != null) (w2Native - w1Native).coerceAtLeast(0L) else -1L
+            println("DESKTOP_LYRICS_DST_PLATEAU warmup=540 window1=300 window2=300 heap_w1=$w1Heap heap_w2=$w2Heap heap_delta=$heapDelta native_w1=$w1Native native_w2=$w2Native native_delta=$nativeDelta")
+            val heapLimit = 8L * 1024 * 1024
+            assertTrue("FlowingLyrics heap delta $heapDelta exceeded $heapLimit", heapDelta <= heapLimit)
+            if (Platform.isLinux() || Platform.isWindows()) {
+                assertNotNull("native heap baseline unavailable", w1Native)
+                assertNotNull("native heap end unavailable", w2Native)
+                val nativeLimit = if (Platform.isWindows()) 8L * 1024 * 1024 else 16L * 1024 * 1024
+                assertTrue("FlowingLyrics native delta $nativeDelta exceeded $nativeLimit", nativeDelta <= nativeLimit)
             }
         } finally {
             scene.close()
+            LinePictures.drainBlurWorker()
             LateClose.frameDrawn()
             LateClose.frameDrawn()
         }

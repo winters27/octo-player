@@ -176,7 +176,9 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
     private val triedAt = HashMap<String, Long>()
     private val lastSeen = LinkedHashMap<String, Acquisition>()
     private val failedSeenOrder = ArrayDeque<String>()
-    private val passedOver = HashMap<String, Acquisition>()
+    private val passedOver = LinkedHashMap<String, Acquisition>()
+    private val passedOverGen = HashMap<String, Long>()
+    private var pollGen = 0L
     private val unseenSince = HashMap<String, Long>()
     private val onScreen = HashMap<String, Int>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -211,7 +213,16 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
     // lists is passed over, and its progress starts from nothing.
     fun retry(findId: String) {
         synchronized(lock) {
-            lastSeen[findId]?.takeIf { it.stage == AcquisitionStage.Failed }?.let { passedOver[findId] = it }
+            lastSeen[findId]?.takeIf { it.stage == AcquisitionStage.Failed }?.let { failed ->
+                passedOver.remove(findId)
+                passedOver[findId] = failed
+                passedOverGen[findId] = pollGen
+                while (passedOver.size > MAX_FAILED_SEEN) {
+                    val oldest = passedOver.keys.firstOrNull() ?: break
+                    passedOver.remove(oldest)
+                    passedOverGen.remove(oldest)
+                }
+            }
             highest.remove(findId)
             tries.remove(findId)
             triedAt.remove(findId)
@@ -259,11 +270,15 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
 
     // One question to the server, and what it means for each find.
     private suspend fun poll(canArrive: Boolean): Poll {
+        val startGen = synchronized(lock) { ++pollGen }
         val waiting = host.waiting()
         if (waiting.isEmpty()) {
-            synchronized(lock) { prune(emptySet(), listed = null) }
+            val hadRetry = synchronized(lock) {
+                prune(emptySet(), listed = null, startGen = startGen)
+                passedOverGen.values.any { it >= startGen }
+            }
             _live.value = emptyMap()
-            return Poll.Idle
+            return if (hadRetry) Poll.Asked(emptyList()) else Poll.Idle
         }
         val askedAt = clock()
         val list = try {
@@ -310,22 +325,36 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
                     else -> pending = true
                 }
             }
-            prune(waiting.mapTo(HashSet()) { it.id }, list.toHashSet())
+            prune(waiting.mapTo(HashSet()) { it.id }, list.toHashSet(), startGen)
+            if (passedOverGen.values.any { it >= startGen }) pending = true
         }
         _live.value = next
         _listedSince.value = askedAt
         return if (pending || due.isNotEmpty()) Poll.Asked(due) else Poll.Idle
     }
 
-    private fun prune(waitingIds: Set<String>, listed: Set<Acquisition>?) {
+    private fun prune(waitingIds: Set<String>, listed: Set<Acquisition>?, startGen: Long) {
+        val protected = passedOverGen.entries.filter { it.value >= startGen }.mapTo(HashSet()) { it.key }
         highest.keys.retainAll(waitingIds)
         tries.keys.retainAll(waitingIds)
         triedAt.keys.retainAll(waitingIds)
         unseenSince.keys.retainAll(waitingIds)
-        passedOver.keys.retainAll(waitingIds)
-        if (listed != null) passedOver.values.removeAll { it !in listed }
+        val iterator = passedOver.entries.iterator()
+        while (iterator.hasNext()) {
+            val (id, entry) = iterator.next()
+            if (id in protected) continue
+            val stillWaiting = id in waitingIds
+            val stillListed = listed == null || entry in listed
+            if (!stillWaiting || !stillListed) {
+                iterator.remove()
+                passedOverGen.remove(id)
+            }
+        }
+        passedOverGen.keys.retainAll(passedOver.keys)
         lastSeen.entries.removeAll { (id, entry) ->
-            id !in waitingIds && !(entry.stage == AcquisitionStage.Failed && (listed == null || entry in listed))
+            id !in waitingIds &&
+                id !in protected &&
+                !(entry.stage == AcquisitionStage.Failed && (listed == null || entry in listed))
         }
         failedSeenOrder.removeAll { id ->
             id in waitingIds || lastSeen[id]?.stage != AcquisitionStage.Failed
@@ -337,7 +366,7 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
         }
         while (failedSeenOrder.size > MAX_FAILED_SEEN) {
             val evicted = failedSeenOrder.removeFirst()
-            if (evicted !in waitingIds) lastSeen.remove(evicted)
+            if (evicted !in waitingIds && evicted !in protected) lastSeen.remove(evicted)
         }
     }
 

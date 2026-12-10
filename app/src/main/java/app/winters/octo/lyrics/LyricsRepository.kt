@@ -57,7 +57,7 @@ private const val SESSION_WAIT_MS = 3_000L
 private const val RECHECK_CHOICES_MS = 30 * 60 * 1000L
 internal const val MAX_SERVER_PICKS = 512
 internal const val MAX_REVISIONS = 512
-private const val MAX_KEEPS_CHOICES = 64
+internal const val MAX_KEEPS_CHOICES = 64
 
 // What is known about the song on now, for the lookups that go by name.
 data class LyricsSong(
@@ -194,6 +194,8 @@ class LyricsRepository @Inject constructor(
     }
 
     internal fun serverPicksCount(): Int = synchronized(serverPicks) { serverPicks.size }
+
+    internal fun keepsChoicesCount(): Int = synchronized(keepsChoices) { keepsChoices.size }
 
     internal fun revisionsCount(): Int = revisions.value.size
 
@@ -505,7 +507,7 @@ class LyricsRepository @Inject constructor(
     // listed at sign-in, or by asking, since it may have been updated or
     // had its lookups switched on since. A "no" learned from the server
     // itself stands over what it listed at sign-in, for a while.
-    private suspend fun keepsChoices(session: Session): Boolean {
+    internal suspend fun keepsChoices(session: Session): Boolean {
         val now = System.currentTimeMillis()
         synchronized(keepsChoices) {
             keepsChoices[session.sourceId]?.let { (yes, at) -> if (now - at < RECHECK_CHOICES_MS) return yes }

@@ -2,6 +2,7 @@ package app.winters.octo.discovery
 
 import app.winters.octo.catalog.OnlineSongEntity
 import app.winters.octo.subsonic.Acquisition
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -39,6 +40,7 @@ private class FakeHost(vararg finds: OnlineSongEntity) : AcquisitionHost {
     val calls = mutableListOf<String>()
     var asked = 0
     var answer: () -> List<Acquisition>? = { emptyList() }
+    var onAcquisitions: (suspend () -> Unit)? = null
     var library = mapOf<String, String>()
     var onSync: () -> Unit = {}
 
@@ -46,6 +48,7 @@ private class FakeHost(vararg finds: OnlineSongEntity) : AcquisitionHost {
 
     override suspend fun acquisitions(): List<Acquisition>? {
         asked++
+        onAcquisitions?.invoke()
         return answer()
     }
 
@@ -494,6 +497,48 @@ class DownloadProgressTest {
         assertEquals(0, watch.held("passedOver"))
         // Only the find still waiting has an entry.
         assertEquals(1, watch.held("lastSeen"))
+        run.cancel()
+    }
+
+    @Test
+    fun concurrentRetryDuringSuspendedPollKeepsPassedOverAndDoesNotFlashOldFailure() = runTest {
+        val findA = find("a", "Nightcall")
+        val findB = find("b", "Roadgame")
+        val host = FakeHost(findA, findB)
+        val oldFailure = entry("a", "failed", error = "No source had this song", startedAt = "2026-09-26T17:00:00Z")
+        val downloadingB = entry("b", "downloading", 0.3f, title = "Roadgame")
+        host.answer = { listOf(oldFailure, downloadingB) }
+        val watch = watchOf(host)
+        val run = backgroundScope.async { watch.run() }
+        runCurrent()
+        assertEquals(DownloadPhase.Failed("No source had this song"), watch.live.value["find:a"])
+
+        val enteredPoll2 = CompletableDeferred<Unit>()
+        val releasePoll2 = CompletableDeferred<Unit>()
+        host.finds.removeAll { it.id == "find:a" }
+        host.onAcquisitions = {
+            if (host.asked == 2) {
+                enteredPoll2.complete(Unit)
+                releasePoll2.await()
+            }
+        }
+
+        advanceTimeBy(POLL_MS)
+        runCurrent()
+        enteredPoll2.await()
+
+        host.finds.add(findA)
+        watch.retry("find:a")
+        releasePoll2.complete(Unit)
+        runCurrent()
+
+        assertEquals(1, watch.held("passedOver"))
+        assertNull(watch.live.value["find:a"])
+
+        advanceTimeBy(POLL_MS)
+        runCurrent()
+        assertEquals(1, watch.held("passedOver"))
+        assertNull(watch.live.value["find:a"])
         run.cancel()
     }
 }
