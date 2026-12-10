@@ -149,13 +149,11 @@ class DesktopOffline(
     private var worker: Job? = null
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
-    // Songs picked by hand, as they were picked, so they are fetched without
-    // asking the server about each again.
-    private val picked = java.util.concurrent.ConcurrentHashMap<String, Song>()
+    private val picked = object : LinkedHashMap<String, Song>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Song>): Boolean = size > MAX_PICKED
+    }
 
-    // Kept files already looked at this run for a sign-in page kept in a
-    // song's place, by path.
-    private val sniffed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val sniffed = LinkedHashSet<String>()
 
     var files by mutableStateOf<List<KeptFile>>(emptyList())
         private set
@@ -217,12 +215,32 @@ class DesktopOffline(
 
     fun isKeptByHand(songId: String): Boolean = songId in choices().byHand
 
-    // Keeps these songs by hand, or lets them go.
     fun keep(songs: List<Song>, on: Boolean) = change { kept ->
-        if (on) songs.forEach { picked[it.id] = it }
+        synchronized(picked) {
+            if (on) {
+                songs.forEach { picked[it.id] = it }
+            } else {
+                songs.forEach { picked.remove(it.id) }
+            }
+        }
         val ids = songs.map { it.id }
         kept.copy(byHand = if (on) (kept.byHand + ids).distinct() else kept.byHand - ids.toSet())
     }
+
+    fun clearServerState() {
+        synchronized(picked) { picked.clear() }
+        synchronized(sniffed) { sniffed.clear() }
+    }
+
+    fun close() {
+        worker?.cancel()
+        worker = null
+        clearServerState()
+    }
+
+    internal fun pickedCount(): Int = synchronized(picked) { picked.size }
+
+    internal fun sniffedCount(): Int = synchronized(sniffed) { sniffed.size }
 
     fun keepLiked(on: Boolean) = change { it.copy(liked = on) }
 
@@ -286,9 +304,9 @@ class DesktopOffline(
         }
     }
 
-    // Lets every kept song of the server in use go, and stops keeping any.
     fun removeAll() {
         val server = connection()?.server?.id ?: return
+        synchronized(picked) { picked.clear() }
         scope.launch(Dispatchers.IO) { lock.withLock { loops?.removeAll(server) } }
         settings.update { it.copy(offline = it.offline.copy(servers = it.offline.servers - server)) }
         poke()
@@ -327,7 +345,7 @@ class DesktopOffline(
         val songs = HashMap<String, Song>()
         // What the server says of each song now, for checking kept files.
         val now = HashMap<String, Song>()
-        songs.putAll(picked)
+        synchronized(picked) { songs.putAll(picked) }
         liked()?.forEach {
             songs[it.id] = it
             now[it.id] = it
@@ -355,6 +373,7 @@ class DesktopOffline(
             val going = mine.filter { it.id in plan.remove }
             going.forEach { File(folder, it.path).delete() }
             files = files - going.toSet()
+            pruneSniffed()
             writeIndex(files)
         }
         if (plan.fetch.isEmpty()) {
@@ -465,15 +484,31 @@ class DesktopOffline(
         pages.forEach { File(folder, it).delete() }
         if (changed || going.isNotEmpty() || pages.isNotEmpty()) {
             files = checked - going
+            pruneSniffed()
             writeIndex(files)
         }
     }
 
-    // The paths of `server`'s kept files that hold a sign-in page instead of
-    // a song. Each file is looked at once a run.
-    private fun storedPages(server: String): Set<String> =
-        files.filter { it.server == server && sniffed.add(it.path) && looksLikeHtmlFile(firstBytes(File(folder, it.path))) }
+    private fun storedPages(server: String): Set<String> {
+        pruneSniffed()
+        return files.filter { it.server == server && markSniffed(it.path) && looksLikeHtmlFile(firstBytes(File(folder, it.path))) }
             .mapTo(HashSet()) { it.path }
+    }
+
+    internal fun markSniffed(path: String): Boolean = synchronized(sniffed) {
+        if (!sniffed.add(path)) return false
+        val oldest = sniffed.iterator()
+        while (sniffed.size > MAX_SNIFFED && oldest.hasNext()) {
+            oldest.next()
+            oldest.remove()
+        }
+        true
+    }
+
+    private fun pruneSniffed() {
+        val active = files.mapTo(HashSet(files.size)) { it.path }
+        synchronized(sniffed) { sniffed.retainAll(active) }
+    }
 
     // The start of a file: 64 bytes tell a page from a song; a type is told
     // from more, past any tag at its start.
@@ -510,7 +545,8 @@ class DesktopOffline(
     companion object {
         const val INDEX = "octo-offline.json"
 
-        // How much of a download is read to tell its type.
         private const val HEAD_BYTES = 4096
+        internal const val MAX_PICKED = 4_096
+        internal const val MAX_SNIFFED = 4_096
     }
 }

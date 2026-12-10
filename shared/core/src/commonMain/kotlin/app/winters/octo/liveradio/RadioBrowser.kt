@@ -158,7 +158,9 @@ class RadioBrowser(
     // The server in use, and the list it was picked from.
     @Volatile private var chosen: String? = null
     @Volatile private var pickedFrom: List<String> = emptyList()
-    private val kept = HashMap<String, Pair<Long, List<LiveStation>>>()
+    private val kept = object : LinkedHashMap<String, Pair<Long, List<LiveStation>>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<LiveStation>>>): Boolean = size > MAX_KEPT
+    }
 
     // The stations around `place` within `radiusMeters`, those this app
     // can play (`playable`) only, ordered by `sort`. A place without
@@ -215,12 +217,15 @@ class RadioBrowser(
         }
     }
 
-    // An answer kept for `key` that is still fresh.
     private fun keptFor(key: String): List<LiveStation>? = synchronized(kept) {
-        kept[key]?.takeIf { now() - it.first < KEEP_MS }?.second
+        val entry = kept[key] ?: return null
+        if (now() - entry.first >= KEEP_MS) {
+            kept.remove(key)
+            return null
+        }
+        entry.second
     }
 
-    // Keeps an answer, and lets go of the ones gone stale.
     private fun keep(key: String, stations: List<LiveStation>) = synchronized(kept) {
         val at = now()
         kept.entries.removeAll { at - it.value.first >= KEEP_MS }
@@ -310,9 +315,10 @@ class RadioBrowser(
         )
     }
 
-    private companion object {
+    internal companion object {
         const val KEEP_MS = 6 * 60 * 60 * 1000L
         const val SEARCH_LIMIT = 200
+        const val MAX_KEPT = 64
     }
 }
 

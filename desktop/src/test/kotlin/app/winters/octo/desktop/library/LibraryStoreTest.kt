@@ -44,8 +44,7 @@ class LibraryStoreTest {
         Song("s2", "Atmosphere", artist = "Joy Division", albumId = "a2", genre = "Post-punk"),
     )
 
-    // Waits for every load started so far to finish.
-    private fun settle() = runBlocking { withTimeout(10_000) { job.children.forEach { it.join() } } }
+    private fun settle() = runBlocking { withTimeout(10_000) { job.children.flatMap { it.children }.forEach { it.join() } } }
 
     private fun ready(store: LibraryStore): LibraryIndex = runBlocking {
         withTimeout(10_000) { (store.state.first { it is LibraryState.Ready } as LibraryState.Ready).index }

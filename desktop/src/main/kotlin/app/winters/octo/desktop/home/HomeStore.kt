@@ -23,6 +23,9 @@ import app.winters.octo.subsonic.TopSongs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -35,11 +38,18 @@ import kotlinx.coroutines.withContext
 @Stable
 class HomeStore(
     private val connection: Connection,
-    private val scope: CoroutineScope,
+    parent: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val kept: HomeShelfStore<KeptShelves>? = null,
     private val sections: () -> List<HomeSectionEntry> = { DefaultHomeSections },
 ) {
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+
+    internal val active: Boolean get() = scope.isActive
+
+    fun close() {
+        scope.cancel()
+    }
     var data by mutableStateOf<HomeData?>(null)
         private set
 

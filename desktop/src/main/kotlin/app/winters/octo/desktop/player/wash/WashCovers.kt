@@ -18,13 +18,16 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jetbrains.skia.Bitmap
@@ -112,9 +115,7 @@ class WashCovers(
     private val retryMs: List<Long> = WASH_RETRY_MS,
     private val holdMs: Long = WASH_HOLD_MS,
     private val images: () -> ImageLoader? = { null },
-) {
-    // Whoever draws a kept cover draws from a hold of their own, so the one
-    // let go here closes.
+) : AutoCloseable {
     private val kept = object : LinkedHashMap<String, WashCover>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WashCover>?): Boolean {
             if (size <= 4) return false
@@ -123,9 +124,39 @@ class WashCovers(
         }
     }
 
-    // One fetch per cover at a time, however many places draw it.
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val fetching = HashMap<String, Deferred<Made>>()
+    private val generation = AtomicLong()
+
+    @Volatile private var closed = false
+
+    internal val active: Boolean get() = work.isActive && !closed
+
+    internal fun cachedCount(): Int = synchronized(kept) { kept.size } + synchronized(standIns) { standIns.size }
+
+    fun clear() {
+        generation.incrementAndGet()
+        val inFlight = synchronized(fetching) {
+            val copy = fetching.values.toList()
+            fetching.clear()
+            copy
+        }
+        inFlight.forEach { it.cancel() }
+        synchronized(kept) {
+            kept.values.forEach(WashCover::retire)
+            kept.clear()
+        }
+        synchronized(standIns) {
+            standIns.values.forEach(WashCover::retire)
+            standIns.clear()
+        }
+    }
+
+    override fun close() {
+        closed = true
+        work.cancel()
+        clear()
+    }
 
     // A cover made ready, and whether it is the real one: false while the
     // server has not sent it, and the blend stands in.
@@ -157,6 +188,7 @@ class WashCovers(
     // cannot be read, the song's still cover stands in, followed as `follow`
     // follows it, never the blend.
     fun followPoster(client: SubsonicClient?, poster: File, coverId: String?, tuning: WashTuning): Flow<WashCover> = flow {
+        val gen = generation.get()
         val modified = withContext(Dispatchers.IO) { poster.lastModified() }
         val key = "poster|${poster.path}|$modified|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
         synchronized(kept) { kept[key] }?.let { emit(it); return@flow }
@@ -170,7 +202,18 @@ class WashCovers(
         } finally {
             image.close()
         }
-        synchronized(kept) { kept.put(key, cover)?.takeIf { it !== cover }?.retire() }
+        val stored = synchronized(kept) {
+            if (closed || generation.get() != gen) {
+                false
+            } else {
+                kept.put(key, cover)?.takeIf { it !== cover }?.retire()
+                true
+            }
+        }
+        if (!stored) {
+            cover.retire()
+            return@flow
+        }
         emit(cover)
     }
 
@@ -186,6 +229,7 @@ class WashCovers(
     }
 
     private suspend fun fetch(key: String, client: SubsonicClient?, coverId: String?, tuning: WashTuning): Made {
+        val gen = generation.get()
         val loader = images()
         val image = when {
             client == null || coverId == null -> null
@@ -196,34 +240,47 @@ class WashCovers(
                 }
             }.getOrNull()?.let { runCatching { Image.makeFromEncoded(it) }.getOrNull() }
         }
-        // With no cover to ask for, the blend is the answer, and is kept.
         val real = image != null || client == null || coverId == null
-        // The blend standing in for a cover not sent yet is the same for
-        // every cover, so one is made for each tuning and kept.
         if (!real) return Made(standIn(tuning), false)
         val cover = try {
             withContext(Dispatchers.Default) { prepared(key, image, tuning) }
         } finally {
             image?.close()
         }
-        synchronized(kept) { kept.put(key, cover)?.takeIf { it !== cover }?.retire() }
+        val stored = synchronized(kept) {
+            if (closed || generation.get() != gen) {
+                false
+            } else {
+                kept.put(key, cover)?.takeIf { it !== cover }?.retire()
+                true
+            }
+        }
+        if (!stored) cover.retire()
         return Made(cover, true)
     }
 
     private val standIns = HashMap<String, WashCover>()
 
     private suspend fun standIn(tuning: WashTuning): WashCover {
+        val gen = generation.get()
         val key = "blend|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
         synchronized(standIns) { standIns[key] }?.let { return it }
         val made = withContext(Dispatchers.Default) { prepared(key, null, tuning) }
-        return synchronized(standIns) {
-            standIns[key] ?: made.also {
-                // A tuning changed in Settings leaves the one before.
-                standIns.values.forEach(WashCover::retire)
-                standIns.clear()
-                standIns[key] = it
+        var retireMade = false
+        val chosen = synchronized(standIns) {
+            if (closed || generation.get() != gen) {
+                retireMade = true
+                made
+            } else {
+                standIns[key] ?: made.also {
+                    standIns.values.forEach(WashCover::retire)
+                    standIns.clear()
+                    standIns[key] = it
+                }
             }
-        }.also { if (it !== made) made.square.close() }
+        }
+        if (retireMade) made.retire() else if (chosen !== made) made.square.close()
+        return chosen
     }
 
     companion object {

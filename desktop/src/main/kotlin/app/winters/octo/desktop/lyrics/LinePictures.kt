@@ -26,7 +26,6 @@ import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.RTreeFactory
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -41,12 +40,17 @@ private const val HOLD_NANOS = 100_000_000L
 // Copies kept for one drawing of a line, at different strengths.
 private const val COPIES_KEPT = 3
 
-// The blur Compose draws a layer with, at `radius` pixels, one per size so
-// moving lines reuse them. Asked for from the window's thread and from the
-// copy worker.
-private val blurs = ConcurrentHashMap<Float, RenderEffect>()
+private const val MAX_BLURS = 64
 
-internal fun blurOf(radius: Float): RenderEffect = blurs.getOrPut(radius) { BlurEffect(radius, radius, TileMode.Decal) }
+private val blurs = object : LinkedHashMap<Float, RenderEffect>(16, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Float, RenderEffect>): Boolean = size > MAX_BLURS
+}
+
+internal fun blurOf(radius: Float): RenderEffect = synchronized(blurs) {
+    blurs.getOrPut(radius) { BlurEffect(radius, radius, TileMode.Decal) }
+}
+
+internal fun blurCacheSize(): Int = synchronized(blurs) { blurs.size }
 
 // A line's blur as drawn, in pixels.
 internal fun blurPx(st: LineState, density: Float): Float = shownBlur(st.blur).toFloat() * density

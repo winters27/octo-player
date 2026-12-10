@@ -39,6 +39,7 @@ import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 // What a designed cover is made from: the list's id, name, its light line
 // and foot line, and the covers its colours come from, with `quarters` when
@@ -84,7 +85,8 @@ class PlaylistArtStore(
     // fonts), and one thread also keeps a sidebar of playlists off every core.
     private val drawing = Semaphore(1)
     private val fonts by lazy { createFontFamilyResolver() }
-    private var written = 0
+    private val written = AtomicInteger()
+    private val palettesWritten = AtomicInteger()
 
     fun knownPalette(key: String): CoverPalette? = synchronized(palettes) { palettes[key] }
 
@@ -108,7 +110,7 @@ class PlaylistArtStore(
             if (order.quarters && pictures.size == 1) quarterSwatches(pictures[0]!!, SampleSize) else pictures.map { coverSwatches(it!!) }
         }
         val palette = coverPalette(swatches, order.id)
-        if (file != null) withContext(Dispatchers.IO) { runCatching { file.parentFile.mkdirs(); file.writeText(writePalette(palette)) } }
+        if (file != null) withContext(Dispatchers.IO) { savePalette(file, palette) }
         return remember(key, palette)
     }
 
@@ -168,10 +170,17 @@ class PlaylistArtStore(
             temp.writeBytes(png)
             if (!temp.renameTo(file)) temp.delete()
         }
-        if (++written % TrimEvery == 0) trim(file.parentFile)
+        if (written.incrementAndGet() % TrimEvery == 0) trim(file.parentFile)
     }
 
-    // Keeps the folder under its budget, the oldest pictures going first.
+    private fun savePalette(file: File, palette: CoverPalette) {
+        runCatching {
+            file.parentFile.mkdirs()
+            file.writeText(writePalette(palette))
+        }
+        if (palettesWritten.incrementAndGet() % TrimEvery == 0) trimPalettes(file.parentFile)
+    }
+
     private fun trim(folder: File) {
         val files = folder.listFiles { f -> f.isFile && f.name.endsWith(".png") }?.sortedBy { it.lastModified() } ?: return
         var total = files.sumOf { it.length() }
@@ -179,6 +188,16 @@ class PlaylistArtStore(
             if (total <= DiskBytes) break
             total -= f.length()
             f.delete()
+        }
+        folder.parentFile?.let { File(it, "palettes") }?.takeIf(File::isDirectory)?.let(::trimPalettes)
+    }
+
+    internal fun trimPalettes(palettesFolder: File) {
+        val files = palettesFolder.listFiles { f -> f.isFile && f.name.endsWith(".txt") }?.sortedBy { it.lastModified() } ?: return
+        val excess = files.size - PaletteFilesMax
+        if (excess <= 0) return
+        for (i in 0 until excess) {
+            files[i].delete()
         }
     }
 
@@ -194,6 +213,7 @@ class PlaylistArtStore(
         private const val DiskBytes = 96L * 1024 * 1024
         private const val TrimEvery = 40
         private const val PalettesKept = 256
+        internal const val PaletteFilesMax = 512
 
         // Covers are looked at this small: plenty for their colours.
         const val SampleSize = 64

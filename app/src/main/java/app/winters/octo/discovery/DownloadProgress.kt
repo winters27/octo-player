@@ -32,6 +32,7 @@ const val ARRIVAL_RETRY_MS = 20_000L
 
 // A download the server has not listed for this long is no longer followed.
 const val UNSEEN_MS = 10 * 60_000L
+internal const val MAX_FAILED_SEEN = 64
 
 // What a find's download button shows.
 sealed interface DownloadPhase {
@@ -173,7 +174,8 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
     private val highest = HashMap<String, Float>()
     private val tries = HashMap<String, Int>()
     private val triedAt = HashMap<String, Long>()
-    private val lastSeen = HashMap<String, Acquisition>()
+    private val lastSeen = LinkedHashMap<String, Acquisition>()
+    private val failedSeenOrder = ArrayDeque<String>()
     private val passedOver = HashMap<String, Acquisition>()
     private val unseenSince = HashMap<String, Long>()
     private val onScreen = HashMap<String, Int>()
@@ -287,6 +289,7 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
                     continue
                 }
                 unseenSince.remove(find.id)
+                lastSeen.remove(find.id)
                 lastSeen[find.id] = entry
                 next[find.id] = steady(find.id, phaseOf(entry))
                 when (entry.stage) {
@@ -314,21 +317,33 @@ class ProgressWatch(private val host: AcquisitionHost, private val clock: () -> 
         return if (pending || due.isNotEmpty()) Poll.Asked(due) else Poll.Idle
     }
 
-    // Keeps only what a later poll or retry can still read: the progress,
-    // tries and unseen times of finds still waiting; the last entry seen of
-    // those, and of failures the server still lists (a retry passes those
-    // over); and the failures passed over that the server still lists.
-    // `listed` is null when the server was not asked. Called holding `lock`.
     private fun prune(waitingIds: Set<String>, listed: Set<Acquisition>?) {
         highest.keys.retainAll(waitingIds)
         tries.keys.retainAll(waitingIds)
         triedAt.keys.retainAll(waitingIds)
         unseenSince.keys.retainAll(waitingIds)
+        passedOver.keys.retainAll(waitingIds)
+        if (listed != null) passedOver.values.removeAll { it !in listed }
         lastSeen.entries.removeAll { (id, entry) ->
             id !in waitingIds && !(entry.stage == AcquisitionStage.Failed && (listed == null || entry in listed))
         }
-        if (listed != null) passedOver.values.removeAll { it !in listed }
+        failedSeenOrder.removeAll { id ->
+            id in waitingIds || lastSeen[id]?.stage != AcquisitionStage.Failed
+        }
+        for ((id, entry) in lastSeen) {
+            if (id !in waitingIds && entry.stage == AcquisitionStage.Failed && id !in failedSeenOrder) {
+                failedSeenOrder.addLast(id)
+            }
+        }
+        while (failedSeenOrder.size > MAX_FAILED_SEEN) {
+            val evicted = failedSeenOrder.removeFirst()
+            if (evicted !in waitingIds) lastSeen.remove(evicted)
+        }
     }
+
+    internal fun lastSeenCount(): Int = synchronized(lock) { lastSeen.size }
+
+    internal fun passedOverCount(): Int = synchronized(lock) { passedOver.size }
 
     // Progress never goes back: a lower or unknown figure keeps the highest
     // one seen for this find.

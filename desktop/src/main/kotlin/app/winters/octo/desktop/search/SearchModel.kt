@@ -22,7 +22,10 @@ import app.winters.octo.subsonic.SubsonicException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 // Which kind of result a search shows: everything, or one kind in full.
@@ -235,14 +238,17 @@ class SearchModel(
     private val connection: Connection,
     private val index: () -> LibraryIndex?,
     private val playlists: () -> List<Playlist>,
-    private val scope: CoroutineScope,
-    // Whether "Library songs only" is on.
+    parent: CoroutineScope,
     private val libraryOnly: () -> Boolean = { false },
-    // Takes the server's own music a search found that the library lacks
-    // into the library (LibraryStore.takeIn), answering whether any of it
-    // is in now.
     private val takeIn: suspend (Arriving) -> Boolean = { false },
 ) {
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+
+    internal val active: Boolean get() = scope.isActive
+
+    fun close() {
+        scope.cancel()
+    }
     var text by mutableStateOf("")
         private set
     var filter by mutableStateOf(SearchFilter.All)

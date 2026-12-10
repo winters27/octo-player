@@ -28,6 +28,7 @@ import app.winters.octo.desktop.audio.SoundTarget
 import app.winters.octo.desktop.health.HealthModel
 import app.winters.octo.desktop.home.HomeStore
 import app.winters.octo.desktop.home.KeptShelves
+import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.library.LibraryState
 import app.winters.octo.home.HomeShelfStore
 import app.winters.octo.home.homeSectionOrder
@@ -153,6 +154,8 @@ const val FAILED_SONGS_KEPT = 500
 
 // How many open playlist views are kept in memory at once.
 internal const val MAX_PLAYLIST_VIEWS = 24
+
+internal const val MAX_OVERRIDES = 2_048
 
 // The panel that can open on the right of the main area.
 enum class SidePanel(val key: String) {
@@ -470,12 +473,77 @@ class AppState(
     // listener should know once (never a stack of toasts).
     var notice by mutableStateOf<String?>(null)
 
-    // Hearts set or cleared here, shown before the server's lists catch up.
     private val starOverrides = mutableStateMapOf<String, Boolean>()
+    private val starOrder = ArrayDeque<String>()
 
-    // Ratings set here, from 0 (none) to 5 stars, shown the same way. The
-    // menus read and set them through ratingOf and setRating (SongActions.kt).
     internal val ratingOverrides = mutableStateMapOf<String, Int>()
+    private val ratingOrder = ArrayDeque<String>()
+
+    internal fun starOverridesCount(): Int = starOverrides.size
+
+    private fun putStarOverride(key: String, value: Boolean) {
+        synchronized(starOrder) {
+            starOverrides[key] = value
+            starOrder.remove(key)
+            starOrder.addLast(key)
+            while (starOrder.size > MAX_OVERRIDES) starOverrides.remove(starOrder.removeFirst())
+        }
+    }
+
+    private fun removeStarOverride(key: String) {
+        synchronized(starOrder) {
+            starOverrides.remove(key)
+            starOrder.remove(key)
+        }
+    }
+
+    internal fun putRatingOverride(id: String, value: Int) {
+        synchronized(ratingOrder) {
+            ratingOverrides[id] = value
+            ratingOrder.remove(id)
+            ratingOrder.addLast(id)
+            while (ratingOrder.size > MAX_OVERRIDES) ratingOverrides.remove(ratingOrder.removeFirst())
+        }
+    }
+
+    internal fun removeRatingOverride(id: String) {
+        synchronized(ratingOrder) {
+            ratingOverrides.remove(id)
+            ratingOrder.remove(id)
+        }
+    }
+
+    private fun reconcileOverrides(index: LibraryIndex) {
+        if (starOverrides.isNotEmpty()) {
+            val songStars = index.songs.associate { it.id to (it.starred != null) }
+            val albumStars = index.albums.associate { "album:${it.id}" to (it.starred != null) }
+            val artistStars = index.artists.associate { "artist:${it.id}" to (it.starred != null) }
+            synchronized(starOrder) {
+                val matched = starOverrides.entries.filter { (key, value) ->
+                    val serverValue = when {
+                        key.startsWith("album:") -> albumStars[key]
+                        key.startsWith("artist:") -> artistStars[key]
+                        else -> songStars[key]
+                    }
+                    serverValue == value
+                }.map { it.key }
+                matched.forEach { key ->
+                    starOverrides.remove(key)
+                    starOrder.remove(key)
+                }
+            }
+        }
+        if (ratingOverrides.isNotEmpty()) {
+            val songRatings = index.songs.associate { it.id to cleanRating(it.userRating) }
+            synchronized(ratingOrder) {
+                val matched = ratingOverrides.entries.filter { (id, value) -> songRatings[id] == value }.map { it.key }
+                matched.forEach { id ->
+                    ratingOverrides.remove(id)
+                    ratingOrder.remove(id)
+                }
+            }
+        }
+    }
 
     // The search box at the top of the sidebar: open or not, and its line.
     val omnibox = OmniboxState()
@@ -699,55 +767,74 @@ class AppState(
         }
     }
 
-    // Puts plays and the queue away before Octo quits.
     fun beforeQuit() {
         plays.flush()
         if (listeningRoot != null) queueKeeper.saveNow()
         liveLists.saveNow()
+        libraryWatch?.cancel()
+        libraryWatch = null
+        library?.close()
+        home?.close()
+        search?.close()
+        upgrades?.close()
+        downloads?.close()
+        fetches?.close()
+        offline.close()
+        washCovers.close()
     }
 
-    // Signed in to a server: its library, search, Home, queue and live lists.
-    // `page` is where the window starts over. The new server, its notice and
-    // the fresh start all show at once: nothing (a frame, another thread)
-    // can see the new server without its notice, or the old notice with it.
     fun signedIn(connection: Connection, note: String? = null, page: Page = Page.Home) {
         val views = viewsOf(connection)
         val old = upgrades
         val oldDownloads = downloads
         val oldFetches = fetches
+        val oldLibrary = library
+        val oldHome = home
+        val oldSearch = search
         together {
             show(connection, views)
             notice = note
             noticeDetail = null
             starOverrides.clear()
+            synchronized(starOrder) { starOrder.clear() }
             ratingOverrides.clear()
+            synchronized(ratingOrder) { ratingOrder.clear() }
             failedSongs.clear()
             failedOrder.clear()
             playlistViews.clear()
             playlistViewOrder.clear()
             playlistSaves.clear()
             infoSong = null
-            // Back and forward start afresh for this account.
             navigator.startOver(page)
         }
         old?.close()
         oldDownloads?.close()
         oldFetches?.close()
+        oldLibrary?.close()
+        oldHome?.close()
+        oldSearch?.close()
+        offline.clearServerState()
+        washCovers.clear()
         startReading(views)
         startListening(connection)
         crash?.signedIn()
     }
 
-    // The pages' view of the server, read afresh through this connection.
     private fun useConnection(connection: Connection) {
         val views = viewsOf(connection)
         val old = upgrades
         val oldDownloads = downloads
         val oldFetches = fetches
+        val oldLibrary = library
+        val oldHome = home
+        val oldSearch = search
         together { show(connection, views) }
         old?.close()
         oldDownloads?.close()
         oldFetches?.close()
+        oldLibrary?.close()
+        oldHome?.close()
+        oldSearch?.close()
         startReading(views)
     }
 
@@ -795,7 +882,7 @@ class AppState(
     // again, and its heart is as the server has it now.
     private fun downloadRemoved(id: String) {
         fetches?.forgetAsked(listOf(id))
-        starOverrides.remove(id)
+        removeStarOverride(id)
     }
 
     // Songs the server took on for a higher quality copy: said in passing,
@@ -875,6 +962,7 @@ class AppState(
         libraryWatch?.cancel()
         libraryWatch = scope.launch {
             views.library.state.filterIsInstance<LibraryState.Ready>().collect { ready ->
+                reconcileOverrides(ready.index)
                 offline.poke()
                 views.fetches?.forgetGone(ready.index::hasSong)
             }
@@ -955,6 +1043,11 @@ class AppState(
         upgrades?.close()
         downloads?.close()
         fetches?.close()
+        library?.close()
+        home?.close()
+        search?.close()
+        offline.clearServerState()
+        washCovers.clear()
         together {
             signInForm = form
             connection = null
@@ -974,7 +1067,9 @@ class AppState(
             folderTree = PlaylistFolderTree.Empty
             fullPlayer = false
             starOverrides.clear()
+            synchronized(starOrder) { starOrder.clear() }
             ratingOverrides.clear()
+            synchronized(ratingOrder) { ratingOrder.clear() }
             failedSongs.clear()
             failedOrder.clear()
             playlistViews.clear()
@@ -1238,14 +1333,13 @@ class AppState(
     fun setStarred(songs: List<Song>, starred: Boolean) {
         val client = connection?.client ?: return
         val ids = songs.map { it.id }.distinct()
-        ids.forEach { starOverrides[it] = starred }
+        ids.forEach { putStarOverride(it, starred) }
         scope.launch {
             try {
                 if (starred) client.star(ids) else client.unstar(ids)
-                // Kept Liked songs follow.
                 offline.poke()
             } catch (e: SubsonicException) {
-                ids.forEach { starOverrides.remove(it) }
+                ids.forEach { removeStarOverride(it) }
                 notice = "Couldn't change favorites: ${e.userMessage()}"
             }
         }
@@ -1267,12 +1361,12 @@ class AppState(
 
     private fun starWhole(key: String, starred: Boolean, call: suspend (app.winters.octo.subsonic.SubsonicClient) -> Unit) {
         val client = connection?.client ?: return
-        starOverrides[key] = starred
+        putStarOverride(key, starred)
         scope.launch {
             try {
                 call(client)
             } catch (e: SubsonicException) {
-                starOverrides.remove(key)
+                removeStarOverride(key)
                 notice = "Couldn't change favorites: ${e.userMessage()}"
             }
         }

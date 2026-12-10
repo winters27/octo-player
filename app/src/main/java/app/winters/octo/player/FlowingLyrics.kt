@@ -226,6 +226,7 @@ fun FlowingLyrics(
         val currentCopies by rememberUpdatedState(copies)
         val rests = remember(shown, textColor, calm, look) { LineRests() }
         val drawDensity by rememberUpdatedState(density)
+        val layerPaint = remember { Paint() }
 
         // The one frame loop. It stops while the app is in the background
         // and starts fresh when it comes back.
@@ -255,7 +256,7 @@ fun FlowingLyrics(
                                     val st = engine.states[index]
                                     val area = Size(shown.width.toFloat(), lineNodeHeight(st.line, shown.lines[index], shown).toFloat())
                                     copyScope.draw(drawDensity, LayoutDirection.Ltr, ComposeCanvas(canvas), area) {
-                                        drawLyricLine(engine, st, shown.lines[index], shown, textColor, calm)
+                                        drawLyricLine(engine, st, shown.lines[index], shown, textColor, calm, layerPaint)
                                     }
                                 },
                             )
@@ -291,7 +292,7 @@ fun FlowingLyrics(
                 val range = engine.shown.value
                 for (index in range) {
                     key(index) {
-                        LineNode(engine, index, shown, copies, rests.line(index), textColor, calm, onTap = tap, onLongPress = { stamp = it })
+                        LineNode(engine, index, shown, copies, rests.line(index), layerPaint, textColor, calm, onTap = tap, onLongPress = { stamp = it })
                     }
                 }
                 stamp?.let { TimeStamp(engine, it, shown, totalOffset(offset, outputOffset)) }
@@ -341,6 +342,7 @@ private fun LineNode(
     shown: LyricsLayout,
     copies: LyricCopies?,
     rest: IntState,
+    layerPaint: Paint,
     color: Color,
     calm: Boolean,
     onTap: (Int) -> Unit,
@@ -397,7 +399,7 @@ private fun LineNode(
                 if (blurred != null) {
                     drawIntoCanvas { blurred.draw(it.nativeCanvas) }
                 } else {
-                    drawLyricLine(engine, st, box, shown, color, calm, if (words) WordPass.Resting else WordPass.All)
+                    drawLyricLine(engine, st, box, shown, color, calm, layerPaint, if (words) WordPass.Resting else WordPass.All)
                 }
             },
     ) {
@@ -408,7 +410,7 @@ private fun LineNode(
                     .graphicsLayer()
                     .drawBehind {
                         st.drawVersion.intValue
-                        if (copy?.value == null) drawLyricLine(engine, st, box, shown, color, calm, WordPass.Moving)
+                        if (copy?.value == null) drawLyricLine(engine, st, box, shown, color, calm, layerPaint, WordPass.Moving)
                     },
             )
         }
@@ -428,10 +430,17 @@ private fun describe(line: SyncLine): String = when {
     else -> listOfNotNull(line.text, line.translation).joinToString(". ")
 }
 
-// Blur effects by size, so moving lines reuse them.
-private val blurs = HashMap<Float, RenderEffect>()
+private const val MAX_BLURS = 64
 
-private fun blurOf(radius: Float): RenderEffect = blurs.getOrPut(radius) { BlurEffect(radius, radius, TileMode.Decal) }
+private val blurs = object : LinkedHashMap<Float, RenderEffect>(16, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Float, RenderEffect>): Boolean = size > MAX_BLURS
+}
+
+internal fun blurOf(radius: Float): RenderEffect = synchronized(blurs) {
+    blurs.getOrPut(radius) { BlurEffect(radius, radius, TileMode.Decal) }
+}
+
+internal fun blurCacheSize(): Int = synchronized(blurs) { blurs.size }
 
 // A line's place, size, opacity and blur for this frame. A line drawn from
 // a blurred copy is not blurred again, and its opacity goes on the copy
@@ -475,7 +484,7 @@ private fun GraphicsLayerScope.placeLine(engine: LyricEngine, st: LineState, box
 // text whole, then any translation or romanization under it.
 // `pass` draws all of it, only what holds still now (`Resting`), or only
 // the words moving now (`Moving`).
-private fun DrawScope.drawLyricLine(engine: LyricEngine, st: LineState, box: LineBox, shown: LyricsLayout, color: Color, calm: Boolean, pass: WordPass = WordPass.All) {
+private fun DrawScope.drawLyricLine(engine: LyricEngine, st: LineState, box: LineBox, shown: LyricsLayout, color: Color, calm: Boolean, layerPaint: Paint, pass: WordPass = WordPass.All) {
     val line = st.line
     if (line.isInterlude) {
         if (pass != WordPass.Moving) drawDots(engine, st, shown, color, calm)
@@ -489,7 +498,7 @@ private fun DrawScope.drawLyricLine(engine: LyricEngine, st: LineState, box: Lin
             drawText(piece.layout, color, Offset(piece.x, piece.y), alpha)
         }
     }
-    if (box.words.isNotEmpty()) drawWords(engine, st, box, color, calm, pair.bright.toFloat() * voice, pair.dark.toFloat() * voice, pass)
+    if (box.words.isNotEmpty()) drawWords(engine, st, box, color, calm, pair.bright.toFloat() * voice, pair.dark.toFloat() * voice, layerPaint, pass)
     if (pass != WordPass.Moving) box.extras.forEach { drawText(it.layout, color, Offset(it.x, it.y), EXTRA_ALPHA) }
 }
 
@@ -507,7 +516,7 @@ internal fun wordMoves(t: Double, word: SyncWord): Boolean {
 
 private const val WORD_MOTION_LEAD_S = 0.5
 
-private fun DrawScope.drawWords(engine: LyricEngine, st: LineState, box: LineBox, color: Color, calm: Boolean, bright: Float, dark: Float, pass: WordPass) {
+private fun DrawScope.drawWords(engine: LyricEngine, st: LineState, box: LineBox, color: Color, calm: Boolean, bright: Float, dark: Float, layerPaint: Paint, pass: WordPass) {
     val line = st.line
     val look = engine.look
     val t = engine.lyricTime
@@ -538,13 +547,11 @@ private fun DrawScope.drawWords(engine: LyricEngine, st: LineState, box: LineBox
         when {
             progress <= 0.0 -> paint(dark)
             progress >= 1.0 -> paint(bright)
-            else -> fillWord(wb, box.em, progress, shape, line.rtl, bright, dark, paint)
+            else -> fillWord(wb, box.em, progress, shape, line.rtl, bright, dark, layerPaint, paint)
         }
     }
 }
 
-// A word part sung: drawn in full into its own layer, then an alpha mask
-// slid across it keeps the sung side bright and the rest dark.
 private fun DrawScope.fillWord(
     wb: WordBox,
     em: Float,
@@ -553,6 +560,7 @@ private fun DrawScope.fillWord(
     rtl: Boolean,
     bright: Float,
     dark: Float,
+    layerPaint: Paint,
     paint: DrawScope.(Float) -> Unit,
 ) {
     if (wb.width <= 0f) return
@@ -570,7 +578,7 @@ private fun DrawScope.fillWord(
         Brush.horizontalGradient(0f to lit, near to lit, far to unlit, 1f to unlit, startX = left, endX = right)
     }
     val canvas = drawContext.canvas
-    canvas.saveLayer(area, Paint())
+    canvas.saveLayer(area, layerPaint)
     paint(1f)
     drawRect(mask, topLeft = area.topLeft, size = area.size, blendMode = BlendMode.DstIn)
     canvas.restore()

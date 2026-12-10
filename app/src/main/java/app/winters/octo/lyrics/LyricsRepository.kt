@@ -12,6 +12,7 @@ import app.winters.octo.catalog.isFind
 import app.winters.octo.data.Session
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.data.accountId
 import app.winters.octo.device.DEVICE
 import app.winters.octo.device.TagReader
 import app.winters.octo.playback.RealLengths
@@ -24,17 +25,22 @@ import app.winters.octo.subsonic.OCTO_LYRICS
 import app.winters.octo.subsonic.SubsonicException
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -49,6 +55,9 @@ private const val SESSION_WAIT_MS = 3_000L
 // How long what the server said about keeping lyrics choices is believed
 // before it is asked again.
 private const val RECHECK_CHOICES_MS = 30 * 60 * 1000L
+internal const val MAX_SERVER_PICKS = 512
+internal const val MAX_REVISIONS = 512
+private const val MAX_KEEPS_CHOICES = 64
 
 // What is known about the song on now, for the lookups that go by name.
 data class LyricsSong(
@@ -150,18 +159,43 @@ class LyricsRepository @Inject constructor(
     // Real lengths learned by playing, which the online library matches by.
     private val lengths: RealLengths,
 ) {
+    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     private val answers = LyricsAnswers(LyricsCache(File(context.cacheDir, "lyrics")))
 
-    // The copy the server has pinned for a song, by song, as far as this
-    // phone has heard, so its lyrics can say where they are from.
-    private val serverPicks = HashMap<String, String>()
+    private val serverPicks = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>): Boolean = size > MAX_SERVER_PICKS
+    }
 
-    // Whether each server keeps lyrics choices, and when that was learned.
-    private val keepsChoices = HashMap<String, Pair<Boolean, Long>>()
+    private val keepsChoices = object : LinkedHashMap<String, Pair<Boolean, Long>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Boolean, Long>>): Boolean = size > MAX_KEEPS_CHOICES
+    }
 
-    // Goes up for a song each time its lyrics must be fetched again though
-    // the listener's choice on this phone stayed the same.
     private val revisions = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    init {
+        sessionScope.launch {
+            sessions.state
+                .map { it.accountId }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { clearCache() }
+        }
+    }
+
+    fun clearCache() {
+        synchronized(serverPicks) { serverPicks.clear() }
+        synchronized(keepsChoices) { keepsChoices.clear() }
+        revisions.value = emptyMap()
+    }
+
+    internal fun close() {
+        sessionScope.cancel()
+    }
+
+    internal fun serverPicksCount(): Int = synchronized(serverPicks) { serverPicks.size }
+
+    internal fun revisionsCount(): Int = revisions.value.size
 
     fun revisionOf(songId: String): Flow<Int> = revisions.map { it[songId] ?: 0 }.distinctUntilChanged()
 
@@ -447,14 +481,21 @@ class LyricsRepository @Inject constructor(
     // Forgets a song's answer, in memory and in the cache folder.
     private suspend fun forget(songId: String) = answers.forget(songId)
 
-    // Tells whoever shows the song's lyrics to fetch them again.
     private fun refresh(songId: String) {
-        revisions.update { it + (songId to (it[songId] ?: 0) + 1) }
+        revisions.update { current ->
+            val next = LinkedHashMap<String, Int>(current)
+            val updated = (next.remove(songId) ?: 0) + 1
+            next[songId] = updated
+            val oldest = next.keys.iterator()
+            while (next.size > MAX_REVISIONS && oldest.hasNext()) {
+                oldest.next()
+                oldest.remove()
+            }
+            next
+        }
     }
 
-    // Remembers what the server has the song set to, for where its lyrics
-    // are from.
-    private fun notePin(songId: String, choice: String) {
+    internal fun notePin(songId: String, choice: String) {
         synchronized(serverPicks) {
             if (choice == LYRICS_AUTO || choice == LYRICS_NONE) serverPicks.remove(songId) else serverPicks[songId] = choice
         }

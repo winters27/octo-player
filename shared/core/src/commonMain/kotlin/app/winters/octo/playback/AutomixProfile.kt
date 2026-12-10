@@ -97,7 +97,7 @@ class TransitionProfile(
 const val PROFILE_RETRY_MS = 60_000L
 
 // How many songs' profiles are kept.
-private const val PROFILES_KEPT = 64
+const val PROFILES_KEPT = 64
 
 // The transition profiles of the songs about to blend, asked of the server
 // once and kept. `fetch` asks the server for one song by its id there, and
@@ -115,6 +115,10 @@ class TransitionProfiles(
 
     // The song's profile when it is already here.
     fun cached(id: String): TransitionProfile? = synchronized(this) { ready[id] }
+
+    fun readyCount(): Int = synchronized(this) { ready.size }
+
+    fun missingCount(): Int = synchronized(this) { missing.size }
 
     // Goes up at each forget and clear, so an answer asked for before one is
     // never kept: it may be of the file the song streamed as before.

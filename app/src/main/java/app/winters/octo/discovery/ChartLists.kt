@@ -20,6 +20,8 @@ import javax.inject.Singleton
 // charts a country has.
 private const val CHART_KEPT_MS = 60 * 60 * 1000L
 private const val CHOICES_KEPT_MS = 24 * 60 * 60 * 1000L
+internal const val MAX_CHART_LISTS = 128
+internal const val MAX_CHART_CHOICES = 64
 
 // A chart as the app shows it: which chart, its name, who ranked it, the
 // country it is for, and its songs.
@@ -55,19 +57,36 @@ data class ChoicesAnswer(val choices: ChartChoices?, val refusal: String? = null
 class ChartLists internal constructor(
     private val signedIn: () -> Session?,
     private val resolve: suspend (List<Song>) -> List<TrackEntity?>,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     @Inject constructor(sessions: SessionRepository, discovery: Discovery) : this(
         { (sessions.state.value as? SessionState.SignedIn)?.session },
         { songs -> discovery.resolveInPlace(songs) },
     )
 
-    // The reads of other countries on their way: a server still loading
-    // some is asked again when one finishes.
     private val reads = CountryReads()
     private val offered = ConcurrentHashMap<String, Boolean>()
     private val countriesOffered = ConcurrentHashMap<String, Boolean>()
-    private val lists = ConcurrentHashMap<String, Pair<Long, ChartList>>()
-    private val choices = ConcurrentHashMap<String, Pair<Long, ChartChoices>>()
+    private val lists = object : LinkedHashMap<String, Pair<Long, ChartList>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ChartList>>): Boolean = size > MAX_CHART_LISTS
+    }
+    private val choices = object : LinkedHashMap<String, Pair<Long, ChartChoices>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ChartChoices>>): Boolean = size > MAX_CHART_CHOICES
+    }
+
+    internal fun listsCount(): Int = synchronized(lists) { lists.size }
+
+    internal fun choicesCount(): Int = synchronized(choices) { choices.size }
+
+    private fun putList(key: String, now: Long, value: ChartList) = synchronized(lists) {
+        lists.entries.removeAll { (_, entry) -> now - entry.first >= CHART_KEPT_MS }
+        lists[key] = now to value
+    }
+
+    private fun putChoices(key: String, now: Long, value: ChartChoices) = synchronized(choices) {
+        choices.entries.removeAll { (_, entry) -> now - entry.first >= CHOICES_KEPT_MS }
+        choices[key] = now to value
+    }
 
     // Whether the server in use has charts.
     suspend fun offered(): Boolean {
@@ -92,8 +111,8 @@ class ChartLists internal constructor(
     suspend fun choicesAnswer(country: String? = null, fresh: Boolean = false): ChoicesAnswer {
         val session = session() ?: return ChoicesAnswer(null)
         val key = choicesKey(session, country)
-        val now = System.currentTimeMillis()
-        val keptPair = choices[key]
+        val now = clock()
+        val keptPair = synchronized(choices) { choices[key] }
         val kept = keptPair?.takeIf { (at, _) -> now - at < CHOICES_KEPT_MS }?.second
         if (kept != null && !fresh) return ChoicesAnswer(kept)
         if (!offers(session)) return ChoicesAnswer(null)
@@ -104,38 +123,32 @@ class ChartLists internal constructor(
         }
         if (session()?.id != session.id) return ChoicesAnswer(null)
         if (country == null) ownAnswered(session, keptPair?.second, got)
-        choices[key] = now to got
+        putChoices(key, now, got)
         return ChoicesAnswer(got)
     }
 
-    // The listener's own charts as the server says them now. When their
-    // country changed elsewhere (another device, the dashboard), the charts
-    // kept for the old one are let go, so they are asked for again.
     private fun ownAnswered(session: Session, before: ChartChoices?, got: ChartChoices) {
         val now = got.country ?: return
         val own = "${serverKey(session)}||"
-        val changed = before?.country?.equals(now, ignoreCase = true) == false ||
-            lists.any { (key, kept) -> key.startsWith(own) && kept.second.country?.equals(now, ignoreCase = true) == false }
-        if (changed) lists.keys.removeAll { it.startsWith(own) }
+        synchronized(lists) {
+            val changed = before?.country?.equals(now, ignoreCase = true) == false ||
+                lists.any { (key, kept) -> key.startsWith(own) && kept.second.country?.equals(now, ignoreCase = true) == false }
+            if (changed) lists.keys.removeAll { it.startsWith(own) }
+        }
     }
 
-    // The charts a country has as kept, without asking: what the page shows
-    // while the server is asked again.
     fun keptChoices(country: String? = null): ChartChoices? {
         val session = session() ?: return null
-        return choices[choicesKey(session, country)]?.second
+        return synchronized(choices) { choices[choicesKey(session, country)]?.second }
     }
 
-    // A chart's songs, kept an hour per server, country and chart: its songs
-    // are matched to that server's library. Null when there is none to give.
     suspend fun chart(chart: String, country: String? = null): ChartList? = (answer(chart, country) as? ChartAnswer.Got)?.list
 
-    // The same, telling a server without charts from one that did not answer.
     suspend fun answer(chart: String, country: String? = null): ChartAnswer {
         val session = session() ?: return ChartAnswer.Failed()
         val key = "${serverKey(session)}|${country.orEmpty()}|$chart"
-        val now = System.currentTimeMillis()
-        lists[key]?.let { (at, kept) -> if (now - at < CHART_KEPT_MS) return ChartAnswer.Got(kept) }
+        val now = clock()
+        synchronized(lists) { lists[key] }?.let { (at, kept) -> if (now - at < CHART_KEPT_MS) return ChartAnswer.Got(kept) }
         when (offersIfKnown(session)) {
             null -> return ChartAnswer.Failed()
             false -> return ChartAnswer.None
@@ -146,16 +159,12 @@ class ChartLists internal constructor(
         } catch (e: SubsonicException) {
             return ChartAnswer.Failed(chartRefusal(e))
         }
-        // Another server in use by the time it came: not this one's chart.
         if (session()?.id != session.id) return ChartAnswer.Failed()
         val entries = list.entry.filter { it.song != null }
         val songs = rankTracks(entries, resolve(entries.map { it.song!! }))
         val got = ChartList(chart, list.name, list.source, list.country, songs)
-        // The listener's own chart that came for a country no longer their
-        // own (it changed while this was on its way) is not kept, so the
-        // next ask goes to the server.
-        val own = if (country == null) choices[choicesKey(session, null)]?.second?.country else null
-        if (own == null || got.country == null || got.country.equals(own, ignoreCase = true)) lists[key] = now to got
+        val own = if (country == null) synchronized(choices) { choices[choicesKey(session, null)]?.second?.country } else null
+        if (own == null || got.country == null || got.country.equals(own, ignoreCase = true)) putList(key, now, got)
         return ChartAnswer.Got(got)
     }
 
@@ -179,9 +188,9 @@ class ChartLists internal constructor(
         }
         if (session()?.id != session.id) return Result.failure(IllegalStateException("Another server is in use"))
         val server = "${serverKey(session)}|"
-        lists.keys.removeAll { it.startsWith(server) }
-        choices.keys.removeAll { it.startsWith(server) }
-        choices[choicesKey(session, null)] = System.currentTimeMillis() to got
+        synchronized(lists) { lists.keys.removeAll { it.startsWith(server) } }
+        synchronized(choices) { choices.keys.removeAll { it.startsWith(server) } }
+        putChoices(choicesKey(session, null), clock(), got)
         return Result.success(got)
     }
 

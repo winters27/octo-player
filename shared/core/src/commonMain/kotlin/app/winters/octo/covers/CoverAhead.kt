@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 const val COVERS_AHEAD = 2
 
 // How many covers fetched ahead are remembered, so they are not fetched again.
-private const val REMEMBERED = 64
+internal const val REMEMBERED = 64
 
 // Fetches the covers the player shows now and next, all at once, and marks
 // them urgent in `lanes` so they never wait behind other covers. Each
@@ -53,6 +53,10 @@ class CoverAhead(
             running.clear()
         }
     }
+
+    internal fun rememberedCount(): Int = synchronized(lock) { done.size }
+
+    internal fun runningCount(): Int = synchronized(lock) { running.size }
 
     private suspend fun fetchOne(cover: String) {
         val me = currentCoroutineContext()[Job]

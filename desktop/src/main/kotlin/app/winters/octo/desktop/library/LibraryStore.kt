@@ -27,9 +27,12 @@ import app.winters.octo.subsonic.readLibrary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -190,14 +193,21 @@ internal fun reading(run: CopyRunState, progress: ReadProgress): CopyRunState {
 // given; `server` names the server in the read's first step.
 class LibraryStore(
     private val read: suspend (onProgress: (ReadProgress) -> Unit) -> Library,
-    private val scope: CoroutineScope,
+    parent: CoroutineScope,
     private val client: SubsonicClient? = null,
-    // A clock that only goes forward, in milliseconds.
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val server: String = "",
 ) {
-    constructor(client: SubsonicClient, scope: CoroutineScope, server: String = "") :
-        this({ onProgress -> client.readLibrary(onProgress = onProgress) }, scope, client, server = server)
+    constructor(client: SubsonicClient, parent: CoroutineScope, server: String = "") :
+        this({ onProgress -> client.readLibrary(onProgress = onProgress) }, parent, client, server = server)
+
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+
+    internal val active: Boolean get() = scope.isActive
+
+    fun close() {
+        scope.cancel()
+    }
 
     private val _state = MutableStateFlow<LibraryState>(LibraryState.Idle)
     val state: StateFlow<LibraryState> = _state

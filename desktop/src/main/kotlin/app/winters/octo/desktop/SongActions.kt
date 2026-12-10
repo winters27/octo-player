@@ -44,7 +44,7 @@ fun AppState.setRating(songs: List<Song>, rating: Int) {
     val stars = cleanRating(rating)
     val ids = songs.map { it.id }.distinct()
     val before = ids.associateWith { ratingOverrides[it] }
-    ids.forEach { ratingOverrides[it] = stars }
+    ids.forEach { putRatingOverride(it, stars) }
     scope.launch {
         var failure: SubsonicException? = null
         ids.forEach { id ->
@@ -52,10 +52,9 @@ fun AppState.setRating(songs: List<Song>, rating: Int) {
                 client.setRating(id, stars)
             } catch (e: SubsonicException) {
                 failure = e
-                // Unless a later rating has already replaced this one.
                 if (ratingOverrides[id] == stars) {
                     val old = before[id]
-                    if (old == null) ratingOverrides.remove(id) else ratingOverrides[id] = old
+                    if (old == null) removeRatingOverride(id) else putRatingOverride(id, old)
                 }
             }
         }

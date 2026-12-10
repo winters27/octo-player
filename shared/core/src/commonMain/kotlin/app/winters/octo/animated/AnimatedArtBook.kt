@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 // How many albums' answers are kept, newest use last.
 private const val KEPT = 512
 
+internal const val LEFT_ALONE_KEPT = 256
+
 // How long an album the server could not answer for is left alone.
 const val NOT_NOW_PAUSE_MS = 2 * 60_000L
 
@@ -54,7 +56,7 @@ class AnimatedArtBook(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AnimatedArt?>?) = size > KEPT
     }
     private val asking = HashMap<String, Deferred<AnimatedArt?>>()
-    private val leftAlone = HashMap<String, Long>()
+    private val leftAlone = LinkedHashMap<String, Long>()
 
     // Whether the server offers animated art, and until when that holds.
     private var offeredAnswer: Boolean? = null
@@ -127,19 +129,40 @@ class AnimatedArtBook(
         synchronized(lock) {
             asking.remove(albumId)
             when (answer) {
-                is AnimatedArtAnswer.Found -> known[albumId] = answer.art
-                AnimatedArtAnswer.None -> known[albumId] = null
+                is AnimatedArtAnswer.Found -> {
+                    known[albumId] = answer.art
+                    leftAlone.remove(albumId)
+                }
+                AnimatedArtAnswer.None -> {
+                    known[albumId] = null
+                    leftAlone.remove(albumId)
+                }
                 AnimatedArtAnswer.Off -> {
                     offeredAnswer = false
                     offeredUntil = now() + SERVER_OFF_PAUSE_MS
                 }
-                AnimatedArtAnswer.NotNow -> leftAlone[albumId] = now() + NOT_NOW_PAUSE_MS
+                AnimatedArtAnswer.NotNow -> {
+                    leftAlone.remove(albumId)
+                    leftAlone[albumId] = now() + NOT_NOW_PAUSE_MS
+                }
             }
-            if (leftAlone.size > KEPT) leftAlone.entries.removeAll { it.value <= now() }
+            if (leftAlone.size > LEFT_ALONE_KEPT) {
+                val current = now()
+                leftAlone.entries.removeAll { it.value <= current }
+                val oldest = leftAlone.entries.iterator()
+                while (leftAlone.size > LEFT_ALONE_KEPT && oldest.hasNext()) {
+                    oldest.next()
+                    oldest.remove()
+                }
+            }
         }
         _version.value++
         return art
     }
+
+    internal fun knownCount(): Int = synchronized(lock) { known.size }
+
+    internal fun leftAloneCount(): Int = synchronized(lock) { leftAlone.size }
 
     // Whether the server offers animated art, asked once and kept for a
     // while; a server that could not be asked is asked again a minute later.

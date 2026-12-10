@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaPaint
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -94,6 +95,7 @@ import app.winters.octo.player.LyricsLayout
 import app.winters.octo.player.LyricsSpec
 import app.winters.octo.player.WordBox
 import app.winters.octo.player.measureLine
+import app.winters.octo.desktop.ui.LateClose
 import app.winters.octo.desktop.ui.LocalWindowShown
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.channels.Channel
@@ -231,6 +233,10 @@ fun FlowingLyrics(
             onDispose { pictures.close() }
         }
         val currentPictures by rememberUpdatedState(pictures)
+        val layerPaint = remember { Paint() }
+        DisposableEffect(layerPaint) {
+            onDispose { LateClose.close(layerPaint.skiaPaint) }
+        }
 
         // The one frame loop, while the lyrics are on screen. Once nothing
         // has moved for a while (time for the resting lines' blurred copies
@@ -295,7 +301,7 @@ fun FlowingLyrics(
                 val range = engine.shown.value
                 for (index in range) {
                     key(index) {
-                        LineNode(engine, index, shown, pictures, textColor, calm, onTap = tap, onHold = { stamp = it }, onPress = { wake.trySend(Unit) })
+                        LineNode(engine, index, shown, pictures, layerPaint, textColor, calm, onTap = tap, onHold = { stamp = it }, onPress = { wake.trySend(Unit) })
                     }
                 }
                 stamp?.let { TimeStamp(engine, it, shown, offset + outputOffset) }
@@ -350,6 +356,7 @@ private fun LineNode(
     index: Int,
     shown: LyricsLayout,
     pictures: LinePictures,
+    layerPaint: Paint,
     color: Color,
     calm: Boolean,
     onTap: (Int) -> Unit,
@@ -410,7 +417,7 @@ private fun LineNode(
                     } else {
                         val version = st.drawVersion.intValue
                         val picture = pictures.record(line, version, size, this@drawBehind, layoutDirection) {
-                            drawLyricLine(engine, st, box, shown, color, calm)
+                            drawLyricLine(engine, st, box, shown, color, calm, layerPaint)
                         }
                         canvas.nativeCanvas.drawPicture(picture)
                     }
@@ -462,7 +469,7 @@ private fun GraphicsLayerScope.placeLine(engine: LyricEngine, st: LineState, box
 
 // Draws a line: its dots, its words with their fill, lift and bloom, or its
 // text whole, then any translation or romanization under it.
-private fun DrawScope.drawLyricLine(engine: LyricEngine, st: LineState, box: LineBox, shown: LyricsLayout, color: Color, calm: Boolean) {
+private fun DrawScope.drawLyricLine(engine: LyricEngine, st: LineState, box: LineBox, shown: LyricsLayout, color: Color, calm: Boolean, layerPaint: Paint) {
     val line = st.line
     if (line.isInterlude) {
         drawDots(engine, st, shown, color, calm)
@@ -474,11 +481,11 @@ private fun DrawScope.drawLyricLine(engine: LyricEngine, st: LineState, box: Lin
         val alpha = if (line.isCredit) CREDIT_ALPHA else pair.bright.toFloat() * voice
         drawText(piece.layout, color, Offset(piece.x, piece.y), alpha)
     }
-    if (box.words.isNotEmpty()) drawWords(engine, st, box, color, calm, pair.bright.toFloat() * voice, pair.dark.toFloat() * voice)
+    if (box.words.isNotEmpty()) drawWords(engine, st, box, color, calm, pair.bright.toFloat() * voice, pair.dark.toFloat() * voice, layerPaint)
     box.extras.forEach { drawText(it.layout, color, Offset(it.x, it.y), EXTRA_ALPHA) }
 }
 
-private fun DrawScope.drawWords(engine: LyricEngine, st: LineState, box: LineBox, color: Color, calm: Boolean, bright: Float, dark: Float) {
+private fun DrawScope.drawWords(engine: LyricEngine, st: LineState, box: LineBox, color: Color, calm: Boolean, bright: Float, dark: Float, layerPaint: Paint) {
     val line = st.line
     val look = engine.look
     val t = engine.lyricTime
@@ -507,13 +514,11 @@ private fun DrawScope.drawWords(engine: LyricEngine, st: LineState, box: LineBox
         when {
             progress <= 0.0 -> paint(dark)
             progress >= 1.0 -> paint(bright)
-            else -> fillWord(wb, box.em, progress, shape, line.rtl, bright, dark, paint)
+            else -> fillWord(wb, box.em, progress, shape, line.rtl, bright, dark, layerPaint, paint)
         }
     }
 }
 
-// A word part sung: drawn in full into its own layer, then an alpha mask
-// slid across it keeps the sung side bright and the rest dark.
 private fun DrawScope.fillWord(
     wb: WordBox,
     em: Float,
@@ -522,6 +527,7 @@ private fun DrawScope.fillWord(
     rtl: Boolean,
     bright: Float,
     dark: Float,
+    layerPaint: Paint,
     paint: DrawScope.(Float) -> Unit,
 ) {
     if (wb.width <= 0f) return
@@ -539,7 +545,7 @@ private fun DrawScope.fillWord(
         Brush.horizontalGradient(0f to lit, near to lit, far to unlit, 1f to unlit, startX = left, endX = right)
     }
     val canvas = drawContext.canvas
-    canvas.saveLayer(area, Paint())
+    canvas.saveLayer(area, layerPaint)
     paint(1f)
     drawRect(mask, topLeft = area.topLeft, size = area.size, blendMode = BlendMode.DstIn)
     canvas.restore()
