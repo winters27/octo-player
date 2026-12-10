@@ -30,7 +30,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.util.concurrent.atomic.AtomicLong
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jetbrains.skia.Bitmap
@@ -123,6 +122,8 @@ class WashCovers(
     private val holdMs: Long = WASH_HOLD_MS,
     private val images: () -> ImageLoader? = { null },
 ) : AutoCloseable {
+    private val stateLock = Any()
+
     private val kept = object : LinkedHashMap<String, WashCover>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WashCover>?): Boolean {
             if (size <= 4) return false
@@ -133,37 +134,62 @@ class WashCovers(
 
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val fetching = HashMap<String, Deferred<FetchResult>>()
-    private val generation = AtomicLong()
+    private val standIns = HashMap<String, WashCover>()
+    private var generation = 0L
 
     @Volatile private var closed = false
 
     internal val active: Boolean get() = work.isActive && !closed
 
-    internal fun cachedCount(): Int = synchronized(kept) { kept.size } + synchronized(standIns) { standIns.size }
+    internal fun cachedCount(): Int = synchronized(stateLock) { kept.size + standIns.size }
+
+    private class Drained(
+        val kept: List<WashCover>,
+        val standIns: List<WashCover>,
+        val inFlight: List<Deferred<FetchResult>>,
+    )
+
+    private fun drainLocked(): Drained {
+        generation++
+        val oldKept = kept.values.toList()
+        kept.clear()
+        val oldStandIns = standIns.values.toList()
+        standIns.clear()
+        val inFlight = fetching.values.toList()
+        fetching.clear()
+        return Drained(oldKept, oldStandIns, inFlight)
+    }
+
+    private fun retireAndCancel(drained: Drained) {
+        drained.kept.forEach(WashCover::retire)
+        drained.standIns.forEach(WashCover::retire)
+        drained.inFlight.forEach { it.cancel() }
+    }
 
     fun clear() {
-        val inFlight = synchronized(fetching) {
-            generation.incrementAndGet()
-            val copy = fetching.values.toList()
-            fetching.clear()
-            copy
-        }
-        inFlight.forEach { it.cancel() }
-        synchronized(kept) {
-            kept.values.forEach(WashCover::retire)
-            kept.clear()
-        }
-        synchronized(standIns) {
-            standIns.values.forEach(WashCover::retire)
-            standIns.clear()
-        }
+        val drained = synchronized(stateLock) { drainLocked() }
+        retireAndCancel(drained)
     }
 
     override fun close() {
-        closed = true
-        clear()
+        val drained = synchronized(stateLock) {
+            closed = true
+            drainLocked()
+        }
+        retireAndCancel(drained)
         work.cancel()
     }
+
+    private suspend fun prepareCover(key: String, source: Image?, tuning: WashTuning): WashCover =
+        withContext(Dispatchers.Default) {
+            val built = prepared(key, source, tuning)
+            if (!coroutineContext.isActive) {
+                built.retire()
+                coroutineContext.ensureActive()
+                throw CancellationException("WashCover preparation cancelled")
+            }
+            built
+        }
 
     private sealed interface FetchResult {
         class Made(val cover: WashCover, val real: Boolean, val gen: Long) : FetchResult
@@ -192,20 +218,34 @@ class WashCovers(
         while (true) {
             if (closed) return@flow
             currentCoroutineContext().ensureActive()
-            val gen = generation.get()
             val modified = withContext(Dispatchers.IO) { poster.lastModified() }
             val key = "poster|${poster.path}|$modified|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
-            val cached = synchronized(kept) {
-                if (closed || generation.get() != gen) null else kept[key]
+            var gen = 0L
+            var cached: WashCover? = null
+            val isClosed = synchronized(stateLock) {
+                if (closed) {
+                    true
+                } else {
+                    gen = generation
+                    cached = kept[key]?.takeIf { !it.retired && !it.closed }
+                    false
+                }
             }
-            if (closed) return@flow
-            if (cached != null && !cached.retired && !cached.closed) {
-                emit(cached)
+            if (isClosed) return@flow
+            val hit = cached
+            if (hit != null) {
+                emit(hit)
                 return@flow
             }
             val image = withContext(Dispatchers.IO) {
                 try {
-                    Image.makeFromEncoded(poster.readBytes())
+                    val decoded = Image.makeFromEncoded(poster.readBytes())
+                    if (!coroutineContext.isActive) {
+                        decoded.close()
+                        coroutineContext.ensureActive()
+                        return@withContext null
+                    }
+                    decoded
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -221,23 +261,32 @@ class WashCovers(
                 return@flow
             }
             val cover = try {
-                withContext(Dispatchers.Default) { prepared(key, image, tuning) }
+                prepareCover(key, image, tuning)
             } finally {
                 image.close()
             }
-            val stored = synchronized(kept) {
-                if (closed || generation.get() != gen) {
+            var replaced: WashCover? = null
+            val stored = synchronized(stateLock) {
+                if (closed || generation != gen) {
                     false
                 } else {
-                    kept.put(key, cover)?.takeIf { it !== cover }?.retire()
+                    replaced = kept.put(key, cover)?.takeIf { it !== cover }
                     true
                 }
             }
-            if (stored && !cover.retired && !cover.closed && generation.get() == gen) {
-                emit(cover)
-                return@flow
+            replaced?.retire()
+            if (stored) {
+                val stillValid = synchronized(stateLock) {
+                    !closed && !cover.retired && !cover.closed && generation == gen
+                }
+                if (stillValid) {
+                    emit(cover)
+                    return@flow
+                }
+                if (closed) return@flow
+                continue
             }
-            if (!stored) cover.retire()
+            cover.retire()
             if (closed) return@flow
         }
     }
@@ -247,43 +296,47 @@ class WashCovers(
         while (true) {
             if (closed) return null
             currentCoroutineContext().ensureActive()
-            val hit = synchronized(kept) {
-                if (closed) {
-                    null
-                } else {
-                    kept[key]?.let { FetchResult.Made(it, true, generation.get()) }
-                }
-            }
-            if (closed) return null
-            if (hit != null && !hit.cover.retired && !hit.cover.closed && generation.get() == hit.gen) return hit
-            val job = synchronized(fetching) {
-                if (closed) {
-                    null
-                } else {
-                    val gen = generation.get()
-                    fetching.getOrPut(key) {
-                        work.async { fetch(key, client, coverId, tuning, gen) }.also { created ->
-                            created.invokeOnCompletion {
-                                synchronized(fetching) { if (fetching[key] === created) fetching.remove(key) }
+            var hit: FetchResult.Made? = null
+            var job: Deferred<FetchResult>? = null
+            synchronized(stateLock) {
+                if (!closed) {
+                    val gen = generation
+                    val cached = kept[key]?.takeIf { !it.retired && !it.closed }
+                    if (cached != null) {
+                        hit = FetchResult.Made(cached, true, gen)
+                    } else {
+                        job = fetching.getOrPut(key) {
+                            work.async { fetch(key, client, coverId, tuning, gen) }.also { created ->
+                                created.invokeOnCompletion {
+                                    synchronized(stateLock) {
+                                        if (fetching[key] === created) fetching.remove(key)
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            } ?: return null
+            }
+            val found = hit
+            if (found != null) return found
+            val activeJob = job ?: return null
             val outcome = try {
-                job.await()
+                activeJob.await()
             } catch (_: CancellationException) {
                 currentCoroutineContext().ensureActive()
                 if (closed) return null
                 FetchResult.Stale
             } finally {
-                synchronized(fetching) { if (fetching[key] === job && job.isCompleted) fetching.remove(key) }
+                synchronized(stateLock) {
+                    if (fetching[key] === activeJob && activeJob.isCompleted) fetching.remove(key)
+                }
             }
             when (outcome) {
                 is FetchResult.Made -> {
-                    if (!closed && !outcome.cover.retired && !outcome.cover.closed && generation.get() == outcome.gen) {
-                        return outcome
+                    val valid = synchronized(stateLock) {
+                        !closed && !outcome.cover.retired && !outcome.cover.closed && generation == outcome.gen
                     }
+                    if (valid) return outcome
                     if (closed) return null
                 }
                 FetchResult.Stale -> if (closed) return null
@@ -292,7 +345,7 @@ class WashCovers(
     }
 
     private suspend fun fetch(key: String, client: SubsonicClient?, coverId: String?, tuning: WashTuning, gen: Long): FetchResult {
-        if (closed || generation.get() != gen) return FetchResult.Stale
+        if (synchronized(stateLock) { closed || generation != gen }) return FetchResult.Stale
         val loader = images()
         val image = when {
             client == null || coverId == null -> null
@@ -316,21 +369,23 @@ class WashCovers(
         }
         try {
             currentCoroutineContext().ensureActive()
-            if (closed || generation.get() != gen) return FetchResult.Stale
+            if (synchronized(stateLock) { closed || generation != gen }) return FetchResult.Stale
             val real = image != null || client == null || coverId == null
             if (!real) {
                 val fallback = standIn(tuning, gen) ?: return FetchResult.Stale
                 return FetchResult.Made(fallback, false, gen)
             }
-            val cover = withContext(Dispatchers.Default) { prepared(key, image, tuning) }
-            val stored = synchronized(kept) {
-                if (closed || generation.get() != gen) {
+            val cover = prepareCover(key, image, tuning)
+            var replaced: WashCover? = null
+            val stored = synchronized(stateLock) {
+                if (closed || generation != gen) {
                     false
                 } else {
-                    kept.put(key, cover)?.takeIf { it !== cover }?.retire()
+                    replaced = kept.put(key, cover)?.takeIf { it !== cover }
                     true
                 }
             }
+            replaced?.retire()
             if (!stored) {
                 cover.retire()
                 return FetchResult.Stale
@@ -341,28 +396,28 @@ class WashCovers(
         }
     }
 
-    private val standIns = HashMap<String, WashCover>()
-
     private suspend fun standIn(tuning: WashTuning, gen: Long): WashCover? {
         val key = "blend|${tuning.contrast}|${tuning.saturation}|${tuning.brightnessCap}"
-        synchronized(standIns) {
-            if (closed || generation.get() != gen) return null
+        synchronized(stateLock) {
+            if (closed || generation != gen) return null
             standIns[key]?.takeIf { !it.retired && !it.closed }?.let { return it }
         }
-        val made = withContext(Dispatchers.Default) { prepared(key, null, tuning) }
+        val made = prepareCover(key, null, tuning)
         var retireMade = false
-        val chosen = synchronized(standIns) {
-            if (closed || generation.get() != gen) {
+        var oldStandIns: List<WashCover> = emptyList()
+        val chosen = synchronized(stateLock) {
+            if (closed || generation != gen) {
                 retireMade = true
                 null
             } else {
                 standIns[key]?.takeIf { !it.retired && !it.closed } ?: made.also {
-                    standIns.values.forEach(WashCover::retire)
+                    oldStandIns = standIns.values.toList()
                     standIns.clear()
                     standIns[key] = it
                 }
             }
         }
+        oldStandIns.forEach(WashCover::retire)
         if (retireMade) {
             made.retire()
             return null
