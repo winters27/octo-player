@@ -49,11 +49,20 @@ pub fn scout_section(
     cancel: &AtomicBool,
     sink: &mut dyn PcmSink,
 ) -> Result<(), Failure> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Failure::new(ErrorKind::Other, "cancelled"));
+    }
     let opened = source::open(source, http)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(Failure::new(ErrorKind::Other, "cancelled"));
+    }
     if matches!(part, SectionPart::Tail { .. }) && !opened.seeks_cheaply {
         return Err(Failure::new(ErrorKind::Unsupported, "the stream cannot jump to its end"));
     }
     let mut decoder = Decoder::open(opened)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(Failure::new(ErrorKind::Other, "cancelled"));
+    }
     let rate = decoder.sample_rate();
     let (from, secs) = match part {
         SectionPart::Head { secs } => (0.0, secs),
@@ -112,6 +121,9 @@ impl ScoutJob {
         let result = Arc::new(Mutex::new(None));
         let (c, r) = (cancel.clone(), result.clone());
         let spawned = thread::Builder::new().name("octo-scout".into()).spawn(move || {
+            if c.load(Ordering::Acquire) {
+                return;
+            }
             let kind = match part {
                 SectionPart::Head { .. } => SectionKind::Head,
                 SectionPart::Tail { .. } => SectionKind::Tail,

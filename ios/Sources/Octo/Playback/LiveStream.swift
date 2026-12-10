@@ -58,6 +58,7 @@ final class LiveBytes: NSObject, LiveByteSource, URLSessionDataDelegate, @unchec
     private var titleQueue = IcyTitleQueue()
     private var failure: PlayError?
     private var cancelled = false
+    private var sessionInvalidated = false
     private var held = false
     private var type: String?
     private var task: URLSessionDataTask?
@@ -129,12 +130,13 @@ final class LiveBytes: NSObject, LiveByteSource, URLSessionDataDelegate, @unchec
                 let taken = Data(buffer.prefix(count))
                 buffer.removeFirst(taken.count)
                 soundRead += Int64(taken.count)
-                if let onTitle, !titleQueue.isEmpty {
-                    for meta in titleQueue.due(read: soundRead) { onTitle(meta) }
-                }
+                let due = titleQueue.isEmpty ? [] : titleQueue.due(read: soundRead)
                 if held && buffer.count < Self.carryOnBelow {
                     held = false
                     task?.resume()
+                }
+                if let onTitle {
+                    for meta in due { onTitle(meta) }
                 }
                 return taken
             }
@@ -144,20 +146,27 @@ final class LiveBytes: NSObject, LiveByteSource, URLSessionDataDelegate, @unchec
     }
 
     func cancel() {
+        let shouldInvalidate: Bool
         condition.lock()
         cancelled = true
         task?.cancel()
         task = nil
+        shouldInvalidate = !sessionInvalidated
+        sessionInvalidated = true
         condition.broadcast()
         condition.unlock()
-        session.invalidateAndCancel()
+        if shouldInvalidate { session.invalidateAndCancel() }
     }
 
     /// Fails for good. Called with the lock held.
     private func failNow(_ why: PlayError) {
+        task?.cancel()
         task = nil
         if failure == nil { failure = why }
+        let shouldInvalidate = !sessionInvalidated
+        sessionInvalidated = true
         condition.broadcast()
+        if shouldInvalidate { session.invalidateAndCancel() }
     }
 
     /// The connection in use stopped: asks again after the next wait, or fails once the waits

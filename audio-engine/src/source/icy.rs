@@ -8,6 +8,9 @@ use ureq::unversioned::transport::{
     Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, Transport,
 };
 
+/// Maximum queued in-stream titles retained ahead of the reader.
+pub const MAX_ICY_TITLES: usize = 128;
+
 /// Splits a live stream's bytes into its audio and its metadata blocks, in
 /// pieces of any size, so a block may arrive across several reads.
 pub struct IcySplitter {

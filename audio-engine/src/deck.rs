@@ -14,7 +14,7 @@ use crate::fifo::Fifo;
 use crate::source::{
     self,
     http::{HttpOptions, TitleSlot},
-    icy::StreamMeta,
+    icy::{MAX_ICY_TITLES, StreamMeta},
 };
 
 /// How many times one song's time-seeking stream may be opened again in a
@@ -264,7 +264,9 @@ impl Drop for Deck {
 }
 
 fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) {
-    // A transcode is opened at its start time rather than sought into.
+    if shared.cancel.load(Ordering::Acquire) || shared.lock().stop {
+        return;
+    }
     let by_time = source::seeks_by_time(&source);
     let mut offset = 0.0;
     // How often this song's stream has been opened again since the last
@@ -315,6 +317,9 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
     };
     {
         let mut state = shared.lock();
+        if state.stop || shared.cancel.load(Ordering::Acquire) {
+            return;
+        }
         let rate = decoder.sample_rate() as f64;
         state.steady = (rate * AHEAD_SECS) as usize;
         state.capacity = (rate * first_secs) as usize;
@@ -395,6 +400,9 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
             }
             generation = state.seek_generation;
         }
+        if shared.cancel.load(Ordering::Acquire) {
+            return;
+        }
         let result = decoder.next_block(&mut block);
         let mut state = shared.lock();
         if state.seek_generation != generation || state.seek.is_some() {
@@ -424,8 +432,10 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
                     reopens = 0;
                 }
                 state.pcm.push(&block);
-                // A title the stream reached while this was read starts with it.
                 if let Some(title) = http.titles.as_ref().and_then(|slot| slot.take()) {
+                    while state.titles.len() >= MAX_ICY_TITLES {
+                        state.titles.pop_front();
+                    }
                     state.titles.push_back((block_secs, title));
                 }
             }
@@ -499,6 +509,9 @@ fn reopen_from_start(
 ) -> Result<(Decoder, f64), Failure> {
     let mut wait_attempt = 0u32;
     loop {
+        if http.cancel.as_ref().is_some_and(|c| c.load(Ordering::Acquire)) {
+            return Err(Failure::new(crate::error::ErrorKind::Network, "cancelled"));
+        }
         if *reopens >= REOPENS {
             return Err(Failure::new(crate::error::ErrorKind::Network, "the stream kept breaking off"));
         }
@@ -538,6 +551,9 @@ fn open_at_time(
     let mut counted = !free_first;
     let mut wait_attempt = 0u32;
     loop {
+        if http.cancel.as_ref().is_some_and(|c| c.load(Ordering::Acquire)) {
+            return Err(Failure::new(crate::error::ErrorKind::Network, "cancelled"));
+        }
         if counted {
             if *reopens >= REOPENS {
                 return Err(Failure::new(crate::error::ErrorKind::Network, "the stream kept breaking off"));

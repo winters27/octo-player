@@ -75,12 +75,13 @@ final class ArtworkColorStore {
     private(set) var colors: [String: ArtworkColors] = [:]
     /// Covers whose colors could not be read, and when: Quiet stands in for them, uncached, and
     /// they are read again when asked for after a while.
-    private var failed: [String: Date] = [:]
+    private var failed = CappedMap<String, Date>(capacity: ArtworkColorStore.maxFailed)
     @ObservationIgnored private var order: [String] = []
     @ObservationIgnored private var loading: Set<String> = []
     @ObservationIgnored private let session: Session
 
     private static let retryAfter: TimeInterval = 30
+    private static let maxFailed = 128
 
     init(session: Session) { self.session = session }
 
@@ -106,7 +107,13 @@ final class ArtworkColorStore {
                 failed[coverId] = nil
                 keep(coverId, found)
             } else {
-                failed[coverId] = Date()
+                let now = Date()
+                for key in failed.keys {
+                    if let when = failed[key], now.timeIntervalSince(when) >= Self.retryAfter {
+                        failed[key] = nil
+                    }
+                }
+                failed[coverId] = now
             }
         }
     }

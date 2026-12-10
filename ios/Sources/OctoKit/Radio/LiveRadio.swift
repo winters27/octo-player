@@ -482,9 +482,18 @@ public let liveCacheMs: Int64 = 6 * 60 * 60 * 1000
 
 /// The stations found lately, by place and radius, each for six hours.
 public struct LiveStationCache: Sendable {
-    private var entries: [String: (at: Int64, stations: [LiveStation])] = [:]
+    public static let defaultMaxEntries = 64
 
-    public init() {}
+    public let maxEntries: Int
+    private var entries: CappedMap<String, (at: Int64, stations: [LiveStation])>
+
+    public init(maxEntries: Int = defaultMaxEntries) {
+        let cap = max(1, maxEntries)
+        self.maxEntries = cap
+        self.entries = CappedMap(capacity: cap)
+    }
+
+    public var count: Int { entries.count }
 
     public func get(_ key: String, now: Int64) -> [LiveStation]? {
         guard let entry = entries[key], now - entry.at < liveCacheMs, now >= entry.at else { return nil }
@@ -492,7 +501,11 @@ public struct LiveStationCache: Sendable {
     }
 
     public mutating func put(_ key: String, _ stations: [LiveStation], now: Int64) {
-        entries = entries.filter { now - $0.value.at < liveCacheMs }
+        for existing in entries.keys {
+            if let entry = entries[existing], now - entry.at >= liveCacheMs || now < entry.at {
+                entries[existing] = nil
+            }
+        }
         entries[key] = (now, stations)
     }
 }

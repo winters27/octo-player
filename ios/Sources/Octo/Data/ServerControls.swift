@@ -24,7 +24,7 @@ final class ServerControls {
     @ObservationIgnored private var watch: Watch<SignedInUser?>?
     /// Each library song's server id for sharing, once looked up; dropped when the server or the
     /// library changes.
-    @ObservationIgnored private var shareLookups: [String: ShareLookup] = [:]
+    @ObservationIgnored private var shareLookups = CappedMap<String, ShareLookup>(capacity: 256)
     /// Goes up whenever the looked-up ids are dropped, so the menus that read them ask again.
     private var shareLookupEpoch = 0
     @ObservationIgnored private var copiesWatch: Watch<Int>?
@@ -115,7 +115,7 @@ final class ServerControls {
 
     private func dropShareLookups() {
         guard !shareLookups.isEmpty else { return }
-        shareLookups = [:]
+        shareLookups.removeAll()
         shareLookupEpoch += 1
     }
 

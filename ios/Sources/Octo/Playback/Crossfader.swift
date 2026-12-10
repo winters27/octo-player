@@ -232,9 +232,9 @@ final class Crossfader {
     /// skip, new items, a stop, an edit that leaves another song on now): only it drops those kept
     /// frames. Every caller calls `followUp()` once its own change has applied.
     func interrupt(_ reason: BlendDisarm = .edit, releasing: Bool = true) {
-        let wasRegistered = registered >= 0
+        let g = registered
         main.interrupt(reason, releasing: releasing)
-        if wasRegistered { clearRegistration() }
+        if g >= 0 { clearRegistration(g) }
         dropPlan()
         unloadSpare()
         schedule(0)
@@ -284,8 +284,9 @@ final class Crossfader {
     /// and a parked spare at its plan's. A start registered and not handed over is undone first,
     /// before any deck's rate or latency moves; during a blend the session hears of it.
     func paceChanged(_ pace: Pace) {
+        let g = registered
         if main.paceChanged(Double(pace.speed)) {
-            clearRegistration()
+            if g >= 0 { clearRegistration(g) }
             followUp()
             dropPlan()
             unloadSpare()
@@ -317,6 +318,7 @@ final class Crossfader {
         upkeep.removeAll()
         disarm(.edit)
         finishFade()
+        quietStarts.removeAll()
         tail?.job?.cancel()
         head?.job?.cancel()
         reading?.job?.cancel()
@@ -441,9 +443,7 @@ final class Crossfader {
         case .handedOver:
             handOver(g)
         case .cancelled:
-            // The render cancelled the start itself (at its commit deadline): the playing song goes
-            // on and the rest of it is planned again.
-            clearRegistration()
+            clearRegistration(g)
             dropPlan()
             idle()
             schedule(0)
@@ -451,10 +451,10 @@ final class Crossfader {
     }
 
     private func canceled(_ g: Int64, _ cause: BlendCause) {
+        quietStarts.remove(g)
         if g == registered {
             playbackLog.info("automix: the blend was cancelled (\(cause.rawValue, privacy: .public))")
             forgetRegistration()
-            // A deck's own pause undid it: what the playing song plays after its end is told now.
             if cause == .paused { main.send(.followUp(generation: g, pass: followUpPass())) }
             dropPlan()
             unloadSpare()
@@ -468,14 +468,15 @@ final class Crossfader {
 
     /// Forgets the registered generation, its word left cancelled unless main acknowledged it.
     private func forgetRegistration() {
-        let wasRegistered = registered >= 0
+        let g = registered
         main.forget()
-        if wasRegistered { clearRegistration() }
+        if g >= 0 { clearRegistration(g) }
     }
 
     /// The registered generation is gone: the playing song's part in a start that did not happen,
     /// and its plan and next song.
-    private func clearRegistration() {
+    private func clearRegistration(_ generation: Int64) {
+        quietStarts.remove(generation)
         player.deck.processor.arm(nil)
         registeredPlan = nil
         registeredNext = nil
@@ -484,9 +485,9 @@ final class Crossfader {
     /// Main's side of the phase rule (`PhoneBlendMain.disarm`): a registered start is undone, a
     /// handed-over one has its old song leave.
     private func disarm(_ reason: BlendDisarm) {
-        let wasRegistered = registered >= 0
+        let g = registered
         main.disarm(reason)
-        if wasRegistered { clearRegistration() }
+        if g >= 0 { clearRegistration(g) }
     }
 
     /// What the outgoing deck plays after its end: nothing when it stops there, else the follower
@@ -515,17 +516,17 @@ final class Crossfader {
             // instead, once, and the spare is not loaded with it again for this transition.
             if let entry = loadedFor { failed.failed(entry) }
             playbackLog.info("automix: the next song could not start in the spare")
-            if registered >= 0 {
+            let g = registered
+            if g >= 0 {
                 main.failedBeforeHandover(.b, followUp: followUpPass())
-                clearRegistration()
+                clearRegistration(g)
             }
             unloadSpare()
             schedule(0)
         } else if deck === player.deck && registered >= 0 {
-            // The playing song failed before the handover: the start is undone, and the player's
-            // own failure handling plays the next song once on this deck.
+            let g = registered
             main.failedBeforeHandover(.a, followUp: blendNoAnswer)
-            clearRegistration()
+            clearRegistration(g)
             dropPlan()
             unloadSpare()
         }
@@ -876,8 +877,10 @@ final class Crossfader {
         registeredNext = (entryId: nextItem.entryId, uri: nextItem.uri)
         if quiet { quietStarts.insert(g) }
         #if DEBUG
-        MixTapReport.shared.planned(generation: g, startMs: Double(p.startMs), entryMs: Double(p.entryMs), rate: p.incomingRate(),
-                                    pace: Double(player.pace.speed), outgoing: deck.render.index)
+        if player.output.tap.enabled.load(ordering: .acquiring) {
+            MixTapReport.shared.planned(generation: g, startMs: Double(p.startMs), entryMs: Double(p.entryMs), rate: p.incomingRate(),
+                                        pace: Double(player.pace.speed), outgoing: deck.render.index)
+        }
         #endif
         // The playing song's follower is there before the start, whatever its own rule.
         player.loadFollowingNow()

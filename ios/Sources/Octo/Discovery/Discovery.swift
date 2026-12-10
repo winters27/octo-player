@@ -45,8 +45,8 @@ final class Discovery {
     /// again when one finishes.
     @ObservationIgnored private let countryReads = CountryReads()
     @ObservationIgnored private var chart: (server: String, at: Date, list: RankedSongs<Song>)?
-    @ObservationIgnored private var choices: [String: (at: Date, value: ChartChoices)] = [:]
-    @ObservationIgnored private var chartLists: [String: (at: Date, value: ChartList<Song>)] = [:]
+    @ObservationIgnored private var choices = CappedMap<String, (at: Date, value: ChartChoices)>(capacity: 64)
+    @ObservationIgnored private var chartLists = CappedMap<String, (at: Date, value: ChartList<Song>)>(capacity: 128)
     @ObservationIgnored private var albumTops = CappedMap<String, [TopSongRef]>(capacity: 200)
 
     /// Counts the times the listener's own charts became another country's (a save, or a change
@@ -174,7 +174,7 @@ final class Discovery {
         guard session.activeId == asked else { return nil }
         // The listener's own country changed elsewhere: their own charts kept here are another's.
         if country == nil, let old = choices[key]?.value, old.country != value.country {
-            chartLists = chartLists.filter { !isOwnChartKey($0.key, server: asked) }
+            for existing in chartLists.keys where isOwnChartKey(existing, server: asked) { chartLists[existing] = nil }
             if chart?.server == asked { chart = nil }
             ownChartsChanged += 1
         }
@@ -207,8 +207,8 @@ final class Discovery {
     /// After a save the listener's own lists and playlists are others: every chart kept for that
     /// server goes, and the answer is kept as their own charts.
     private func savedCharts(_ value: ChartChoices, asked: String) -> ChartChoices? {
-        choices = choices.filter { !isChartKey($0.key, server: asked) }
-        chartLists = chartLists.filter { !isChartKey($0.key, server: asked) }
+        for existing in choices.keys where isChartKey(existing, server: asked) { choices[existing] = nil }
+        for existing in chartLists.keys where isChartKey(existing, server: asked) { chartLists[existing] = nil }
         if chart?.server == asked { chart = nil }
         guard session.activeId == asked else { return nil }
         choices[chartChoicesKey(server: asked, country: nil)] = (Date(), value)

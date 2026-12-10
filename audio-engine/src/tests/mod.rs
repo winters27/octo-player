@@ -6,4 +6,5 @@ mod events;
 mod lane;
 mod live;
 mod mixer;
+mod plateau_dst;
 mod timeline;

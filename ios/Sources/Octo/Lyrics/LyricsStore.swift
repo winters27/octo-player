@@ -25,9 +25,10 @@ final class LyricsStore {
     @ObservationIgnored private weak var player: Player?
     @ObservationIgnored let choices = LyricsChoices(DefaultsValues(suite: "lyrics_choices"))
     @ObservationIgnored private let answers: LyricsAnswers
-    @ObservationIgnored private var serverPicks: [String: String] = [:]
+    @ObservationIgnored private var serverPicks = CappedMap<String, String>(capacity: 512)
     @ObservationIgnored private var keepsChoices: [String: (yes: Bool, at: Date)] = [:]
-    @ObservationIgnored private var revisions: [String: Int] = [:]
+    @ObservationIgnored private var revisions = CappedMap<String, Int>(capacity: 512)
+    @ObservationIgnored private var serverWatch: Watch<String?>?
     @ObservationIgnored private let network = NetworkWatch()
     @ObservationIgnored private var feed: LyricsFeed?
     @ObservationIgnored private var songId: String?
@@ -54,6 +55,10 @@ final class LyricsStore {
         self.library = library
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("lyrics")
         answers = LyricsAnswers(LyricsCache(folder))
+        serverWatch = Watch({ [weak session] in session?.activeId }) { [weak self] _ in
+            self?.serverPicks.removeAll()
+            self?.revisions.removeAll()
+        }
         if let player {
             attach(player)
             followSong()
@@ -172,7 +177,7 @@ final class LyricsStore {
     func retry(_ songId: String) { refresh(songId) }
 
     private func refresh(_ songId: String) {
-        revisions[songId, default: 0] += 1
+        revisions[songId] = (revisions[songId] ?? 0) + 1
         choicesVersion += 1
         refollow()
     }

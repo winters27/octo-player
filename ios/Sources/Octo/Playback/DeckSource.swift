@@ -126,12 +126,11 @@ final class DeckSource: @unchecked Sendable {
     // MARK: The decode thread
 
     private func run(startMs: Int) {
+        defer { token.cancel() }
         let song: OpenedSong
         do {
             song = try open(token)
         } catch {
-            // Whatever the opening started (a stream on its way) stops with it.
-            token.cancel()
             fail(error)
             return
         }
@@ -229,6 +228,7 @@ final class DeckSource: @unchecked Sendable {
                 ring.publish(frames: 0, songFrame: songFrame, end: true, gen: gen)
                 ended = true
                 decodedToEnd.store(true, ordering: .relaxed)
+                if !decoder.supportsSeek { return }
                 continue
             }
             if decoder.channels == 1 { scratch[1].update(from: scratch[0], count: read) }

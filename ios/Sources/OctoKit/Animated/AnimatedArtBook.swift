@@ -32,7 +32,8 @@ public final class AnimatedArtBook: @unchecked Sendable {
     private var known: [String: AnimatedArt?] = [:]
     private var order: [String] = []
     private var asking: [String: Task<AnimatedArt?, Never>] = [:]
-    private var leftAlone: [String: Int64] = [:]
+    private var leftAlone = CappedMap<String, Int64>(capacity: AnimatedArtBook.kept)
+    private var lastLeftAlonePrune: Int64 = .min
 
     /// Whether the server offers animated art, and until when that holds.
     private var offeredAnswer: Bool?
@@ -54,6 +55,10 @@ public final class AnimatedArtBook: @unchecked Sendable {
 
     /// Counts up each time an answer arrives.
     public var version: Int { lock.withLock { counted } }
+
+    internal var knownCount: Int { lock.withLock { known.count } }
+
+    internal var leftAloneCount: Int { lock.withLock { leftAlone.count } }
 
     /// What is known of the album right now, without asking.
     public func peek(_ albumId: String) -> KnownArt {
@@ -128,18 +133,23 @@ public final class AnimatedArtBook: @unchecked Sendable {
             switch answer {
             case .found(let found):
                 art = found
+                leftAlone[albumId] = nil
                 store(albumId, found)
             case .none:
+                leftAlone[albumId] = nil
                 store(albumId, nil)
             case .off:
                 offeredAnswer = false
                 offeredUntil = now() + animatedServerOffPauseMs
             case .notNow:
-                leftAlone[albumId] = now() + animatedNotNowPauseMs
-            }
-            if leftAlone.count > Self.kept {
                 let at = now()
-                leftAlone = leftAlone.filter { $0.value > at }
+                if leftAlone.count >= Self.kept && (lastLeftAlonePrune == .min || at - lastLeftAlonePrune >= 1_000) {
+                    lastLeftAlonePrune = at
+                    for key in leftAlone.keys {
+                        if let until = leftAlone[key], until <= at { leftAlone[key] = nil }
+                    }
+                }
+                leftAlone[albumId] = at + animatedNotNowPauseMs
             }
             counted += 1
         }

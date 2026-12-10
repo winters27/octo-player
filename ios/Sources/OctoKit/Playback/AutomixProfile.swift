@@ -241,6 +241,10 @@ public final class TransitionProfiles: @unchecked Sendable {
         lock.withLock { touch(id) }
     }
 
+    internal var cacheCounts: (ready: Int, missing: Int) {
+        lock.withLock { (ready.count, missing.count) }
+    }
+
     /// The song's profile, asking the server unless it has lately said there is none. Nil when
     /// there is none to have.
     public func profile(_ id: String) async -> TransitionProfile? {

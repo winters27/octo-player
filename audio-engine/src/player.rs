@@ -3,7 +3,7 @@
 //! gapless join or a crossfade, and turns what the listener actually hears
 //! into events.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -50,9 +50,7 @@ const PREPARE_SECS: f64 = 20.0;
 /// How long the scout may take before a blend is planned without it.
 const SCOUT_LIMIT: Duration = Duration::from_secs(20);
 
-// How many songs' transition profiles are kept before those no longer
-// queued are let go.
-const PROFILES_KEPT: usize = 64;
+pub(crate) const PROFILES_KEPT: usize = 64;
 
 /// The latest a waiting blend is decided: this long, in song time, before
 /// the longest blend or intro at the end of the song would have to start
@@ -167,6 +165,9 @@ pub struct Shared {
     /// How many track infos the player holds, for tests.
     #[cfg(test)]
     pub infos_len: std::sync::atomic::AtomicUsize,
+    /// How many transition profiles the player holds, for tests.
+    #[cfg(test)]
+    pub profiles_len: std::sync::atomic::AtomicUsize,
     /// While set, no scout counts as done, so a decision waits for its
     /// deadline.
     #[cfg(test)]
@@ -204,6 +205,8 @@ impl Shared {
             planner: Mutex::new(None),
             #[cfg(test)]
             infos_len: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            profiles_len: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             scouts_held: std::sync::atomic::AtomicBool::new(false),
             track_info_count,
@@ -336,6 +339,79 @@ impl Scouting {
     }
 }
 
+struct ProfileCache {
+    entries: HashMap<String, (Arc<TransitionProfile>, u64)>,
+    order: VecDeque<(String, u64)>,
+    next_stamp: u64,
+    capacity: usize,
+}
+
+impl ProfileCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            next_stamp: 0,
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn get(&self, id: &str) -> Option<&Arc<TransitionProfile>> {
+        self.entries.get(id).map(|(profile, _)| profile)
+    }
+
+    fn insert(&mut self, id: String, profile: Arc<TransitionProfile>) {
+        let stamp = self.next_stamp;
+        self.next_stamp = self.next_stamp.wrapping_add(1);
+        self.entries.insert(id.clone(), (profile, stamp));
+        self.order.push_back((id, stamp));
+        while self.entries.len() > self.capacity {
+            let Some((old_id, old_stamp)) = self.order.pop_front() else { break };
+            if self.entries.get(&old_id).is_some_and(|(_, current)| *current == old_stamp) {
+                self.entries.remove(&old_id);
+            }
+        }
+        self.compact_order();
+    }
+
+    fn remove(&mut self, id: &str) {
+        if self.entries.remove(id).is_some() {
+            self.compact_order();
+        }
+    }
+
+    fn retain_queued(&mut self, queued: &HashSet<&str>) {
+        if queued.is_empty() {
+            self.clear();
+            return;
+        }
+        self.entries.retain(|id, _| queued.contains(id.as_str()));
+        self.order
+            .retain(|(id, stamp)| self.entries.get(id).is_some_and(|(_, current)| current == stamp));
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn compact_order(&mut self) {
+        if self.order.len() > self.capacity.saturating_mul(2) + 16 {
+            self.order
+                .retain(|(id, stamp)| self.entries.get(id).is_some_and(|(_, current)| current == stamp));
+        }
+    }
+}
+
 struct Out {
     opened: OpenedOutput,
     shared: Arc<OutputShared>,
@@ -355,8 +431,7 @@ struct Player {
     settings: SoundSettings,
     crossfade_ms: u32,
     automix: AutomixSettings,
-    // Transition profiles from the app, by queue item id.
-    profiles: HashMap<String, Arc<TransitionProfile>>,
+    profiles: ProfileCache,
     upcoming: Option<Upcoming>,
     lined: Option<Lined>,
     scouting: Scouting,
@@ -414,7 +489,7 @@ pub fn run(driven: Driven) {
         settings: SoundSettings::default(),
         crossfade_ms: 0,
         automix: AutomixSettings::default(),
-        profiles: HashMap::new(),
+        profiles: ProfileCache::new(PROFILES_KEPT),
         upcoming: None,
         lined: None,
         scouting: Scouting::default(),
@@ -548,18 +623,13 @@ impl Player {
                 }
                 self.drop_prepared();
             }
-            Command::SetProfile { item_id, profile } => match profile {
-                Some(profile) => {
-                    self.profiles.insert(item_id, profile);
-                    if self.profiles.len() > PROFILES_KEPT {
-                        let queued: Vec<&str> = self.queue.iter().map(|e| e.item.id.as_str()).collect();
-                        self.profiles.retain(|id, _| queued.contains(&id.as_str()));
-                    }
+            Command::SetProfile { item_id, profile } => {
+                match profile {
+                    Some(profile) => self.profiles.insert(item_id, profile),
+                    None => self.profiles.remove(&item_id),
                 }
-                None => {
-                    self.profiles.remove(&item_id);
-                }
-            },
+                self.sync_profiles_len();
+            }
             Command::SetAutomix(settings) => {
                 self.automix = settings;
                 if let Some(m) = &mut self.mixer {
@@ -755,6 +825,7 @@ impl Player {
         self.queue = items.into_iter().map(|i| self.entry(i)).collect();
         self.publish_queue();
         self.forget_unqueued_infos();
+        self.prune_profiles();
         if self.queue.is_empty() {
             self.stop(EndReason::Skipped);
             return;
@@ -942,6 +1013,7 @@ impl Player {
         }
         self.publish_queue();
         self.forget_unqueued_infos();
+        self.prune_profiles();
     }
 
     // Forgets the song lined up after the current one.
@@ -1888,14 +1960,30 @@ impl Player {
         self.shared.lock_status()
     }
 
-    // What the decoder found out about songs no longer queued is let go.
     fn forget_unqueued_infos(&mut self) {
-        let heard = self.heard;
-        let queue = &self.queue;
-        self.infos.retain(|key, _| Some(*key) == heard || queue.iter().any(|e| e.key == *key));
+        if !self.infos.is_empty() {
+            let heard = self.heard;
+            let queued: HashSet<u64> = self.queue.iter().map(|e| e.key).collect();
+            self.infos.retain(|key, _| Some(*key) == heard || queued.contains(key));
+        }
         self.infos_count.set(self.infos.len());
         #[cfg(test)]
         self.shared.infos_len.store(self.infos.len(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn prune_profiles(&mut self) {
+        if self.queue.is_empty() {
+            self.profiles.clear();
+        } else if !self.profiles.is_empty() {
+            let queued: HashSet<&str> = self.queue.iter().map(|e| e.item.id.as_str()).collect();
+            self.profiles.retain_queued(&queued);
+        }
+        self.sync_profiles_len();
+    }
+
+    fn sync_profiles_len(&self) {
+        #[cfg(test)]
+        self.shared.profiles_len.store(self.profiles.len(), std::sync::atomic::Ordering::Relaxed);
     }
 
     fn publish_queue(&self) {
@@ -1927,6 +2015,10 @@ impl Player {
     }
 
     fn shutdown(&mut self) {
+        self.drop_prepared();
+        self.scouting = Scouting::default();
+        self.profiles.clear();
+        self.sync_profiles_len();
         self.mixer = None;
         self.driver.close();
         self.out = None;

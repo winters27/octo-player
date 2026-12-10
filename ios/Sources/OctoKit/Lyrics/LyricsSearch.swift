@@ -126,6 +126,8 @@ public final class LyricsAnswers {
     /// The 32 answers used most lately stay in memory.
     public static let kept = 32
 
+    internal var memoryCount: Int { recent.count }
+
     public nonisolated init(_ cache: LyricsCache, clock: @escaping @Sendable () -> Int = { Int(Date().timeIntervalSince1970 * 1000) }) {
         self.cache = cache
         self.clock = clock

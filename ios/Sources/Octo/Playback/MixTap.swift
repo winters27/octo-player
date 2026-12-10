@@ -156,7 +156,7 @@ final class MixTapReport {
     var periodMs = 500.0
     /// The plans registered and not yet reported: generation, start, entry, rate and pace, and
     /// which deck played out.
-    private var plans: [Int64: (startMs: Double, entryMs: Double, rate: Double, pace: Double, outgoing: Int)] = [:]
+    private var plans = CappedMap<Int64, (startMs: Double, entryMs: Double, rate: Double, pace: Double, outgoing: Int)>(capacity: 64)
     /// Each kind's number in the written log, by its place among the kinds.
     private let actionCodes = Dictionary(uniqueKeysWithValues: BlendActionKind.allCases.enumerated().map { ($1, $0) })
     private let eventCodes = Dictionary(uniqueKeysWithValues: BlendEventKind.allCases.enumerated().map { ($1, $0) })

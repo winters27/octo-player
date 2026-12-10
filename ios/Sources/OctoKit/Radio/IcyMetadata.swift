@@ -76,25 +76,51 @@ public struct IcyMark: Sendable, Equatable {
 /// song it names starts to play instead of when its bytes arrive. Positions count every sound
 /// byte the stream has given, across reconnects.
 public struct IcyTitleQueue: Sendable {
-    private var waiting: [(at: Int64, meta: IcyMeta)] = []
+    public static let defaultMaxEntries = 128
 
-    public init() {}
+    public let maxEntries: Int
+    private var waiting: [(at: Int64, meta: IcyMeta)] = []
+    private var head = 0
+
+    public init(maxEntries: Int = defaultMaxEntries) {
+        self.maxEntries = max(1, maxEntries)
+    }
 
     /// Holds a title that comes after `at` sound bytes of the stream.
     public mutating func hold(_ meta: IcyMeta, at: Int64) {
-        waiting.append((at, meta))
+        if count >= maxEntries {
+            waiting[waiting.count - 1] = (at, meta)
+        } else {
+            waiting.append((at, meta))
+        }
     }
 
     /// The titles whose sound before them has all been read once `read` bytes have, in order.
     public mutating func due(read: Int64) -> [IcyMeta] {
-        guard let first = waiting.first, first.at <= read else { return [] }
-        let count = waiting.prefix { $0.at <= read }.count
-        let ready = waiting.prefix(count).map(\.meta)
-        waiting.removeFirst(count)
+        guard head < waiting.count, waiting[head].at <= read else { return [] }
+        var end = head
+        while end < waiting.count && waiting[end].at <= read {
+            end += 1
+        }
+        let ready = waiting[head..<end].map(\.meta)
+        head = end
+        compactIfNeeded()
         return ready
     }
 
-    public var isEmpty: Bool { waiting.isEmpty }
+    public var count: Int { waiting.count - head }
+
+    public var isEmpty: Bool { head >= waiting.count }
+
+    private mutating func compactIfNeeded() {
+        if head >= waiting.count {
+            waiting.removeAll(keepingCapacity: true)
+            head = 0
+        } else if head >= maxEntries {
+            waiting.removeFirst(head)
+            head = 0
+        }
+    }
 }
 
 /// What one ICY metadata block names: its StreamTitle, trimmed, and the address sent with it

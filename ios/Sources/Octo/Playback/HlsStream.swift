@@ -14,6 +14,7 @@ final class HlsBytes: LiveByteSource, @unchecked Sendable {
     private var failure: PlayError?
     private var finished = false
     private var cancelled = false
+    private var sessionInvalidated = false
     private var kind: HlsSound?
     private var plain: URL?
     private var reading: Task<Void, Never>?
@@ -34,6 +35,11 @@ final class HlsBytes: LiveByteSource, @unchecked Sendable {
 
     init(url: URL) {
         reading = Task.detached(priority: .userInitiated) { [weak self] in await self?.read(from: url) }
+    }
+
+    deinit {
+        reading?.cancel()
+        invalidateSession()
     }
 
     var contentType: String? { condition.withLock { kind?.rawValue } }
@@ -71,7 +77,16 @@ final class HlsBytes: LiveByteSource, @unchecked Sendable {
             condition.broadcast()
         }
         reading?.cancel()
-        session.invalidateAndCancel()
+        invalidateSession()
+    }
+
+    private func invalidateSession() {
+        let shouldInvalidate = condition.withLock { () -> Bool in
+            guard !sessionInvalidated else { return false }
+            sessionInvalidated = true
+            return true
+        }
+        if shouldInvalidate { session.invalidateAndCancel() }
     }
 
     private var stopped: Bool { condition.withLock { cancelled } }
@@ -81,6 +96,7 @@ final class HlsBytes: LiveByteSource, @unchecked Sendable {
             if failure == nil { failure = error }
             condition.broadcast()
         }
+        invalidateSession()
     }
 
     private func add(_ sound: Data, _ found: HlsSound) {
@@ -99,6 +115,7 @@ final class HlsBytes: LiveByteSource, @unchecked Sendable {
     }
 
     private func read(from start: URL) async {
+        defer { invalidateSession() }
         var playlist = start
         var follower = HlsFollower()
         var reconnect = LiveReconnect()
@@ -135,6 +152,7 @@ final class HlsBytes: LiveByteSource, @unchecked Sendable {
                             finished = true
                             condition.broadcast()
                         }
+                        invalidateSession()
                         return
                     case .stalled:
                         throw PlayError(.networkConnectionFailed, detail: "the playlist stopped growing")

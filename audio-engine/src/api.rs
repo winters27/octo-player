@@ -655,6 +655,12 @@ impl Engine {
         self.shared.infos_len.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// How many transition profiles the player holds.
+    #[cfg(test)]
+    pub fn profiles_len(&self) -> usize {
+        self.shared.profiles_len.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn send(&self, command: Command) -> Result<(), EngineError> {
         self.commands.send(command).map_err(|_| EngineError::Failed {
             kind: ErrorKind::Other,
