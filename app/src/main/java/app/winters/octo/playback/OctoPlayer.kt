@@ -170,6 +170,10 @@ class OctoPlayer(
         if (fader.busy) fader.deferUpkeep(write) else write()
     }
 
+    override fun whenNotBlending(write: () -> Unit) {
+        if (fader.blendingNow) fader.deferBlend(write) else write()
+    }
+
     // How transitions between songs are made: the longest blend (0 for
     // none) and how it is planned.
     var automix: AutomixSettings

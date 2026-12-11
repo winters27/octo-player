@@ -107,7 +107,12 @@ sealed interface ListSpec {
     // too, and an album's leaves the album's own songs out.
     @Serializable
     @SerialName("radio")
-    data class Radio(val seedId: String, val source: String? = null, val around: RadioAround? = null) : ListSpec
+    data class Radio(
+        val seedId: String,
+        val source: String? = null,
+        val around: RadioAround? = null,
+        val discoveryPercent: Int? = null,
+    ) : ListSpec
 
     // The songs a search found, as the search screen ran it.
     @Serializable

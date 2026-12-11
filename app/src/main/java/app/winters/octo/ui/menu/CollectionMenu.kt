@@ -14,6 +14,8 @@ import app.winters.octo.catalog.PlaylistSummary
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.catalog.rawQuery
 import app.winters.octo.data.AlbumUpgrade
+import app.winters.octo.data.SessionRepository
+import app.winters.octo.data.SessionState
 import app.winters.octo.data.Upgrades
 import app.winters.octo.design.PopupPages
 import app.winters.octo.favourites.FavouriteStore
@@ -34,6 +36,8 @@ import kotlinx.coroutines.flow.stateIn
 import app.winters.octo.playback.RadioSeeds
 import app.winters.octo.playback.Shown
 import app.winters.octo.playback.queueAddWords
+import app.winters.octo.player.PlayerSettings
+import app.winters.octo.radio.discoveryQuickStartPercent
 import app.winters.octo.ui.common.Feedback
 import app.winters.octo.ui.paging.SqlValue
 import app.winters.octo.ui.paging.tableChanges
@@ -89,7 +93,7 @@ class CollectionMenuState {
 
 // The choices in a collection's menu, in the order shown.
 enum class CollectionAction {
-    Play, Shuffle, PlayNext, AddToQueue, AddToPlaylist, Download, FindFlac, StartRadio,
+    Play, Shuffle, PlayNext, AddToQueue, AddToPlaylist, Download, FindFlac, StartRadio, DiscoveryRadio,
     AddToFavourites, RemoveFromFavourites, PinToHome, Unpin, MoveToFront,
     GoToArtist, Rename, Duplicate, MakePublic, MakePrivate, Delete, MoveToFolder,
 }
@@ -124,9 +128,13 @@ fun albumActions(
     pin: PinSpot = PinSpot.None,
     radio: Boolean = false,
     lossy: Int = 0,
+    discoveryRadio: Boolean = false,
 ): List<CollectionAction> = buildList {
     addAll(Playing)
-    if (radio) add(CollectionAction.StartRadio)
+    if (radio) {
+        add(CollectionAction.StartRadio)
+        if (discoveryRadio) add(CollectionAction.DiscoveryRadio)
+    }
     add(CollectionAction.AddToPlaylist)
     if (canDownload) add(CollectionAction.Download)
     if (lossy > 0) add(CollectionAction.FindFlac)
@@ -136,9 +144,17 @@ fun albumActions(
 }
 
 // A radio needs a server signed in.
-fun artistActions(radio: Boolean, favourite: Boolean = false, pin: PinSpot = PinSpot.None): List<CollectionAction> = buildList {
+fun artistActions(
+    radio: Boolean,
+    favourite: Boolean = false,
+    pin: PinSpot = PinSpot.None,
+    discoveryRadio: Boolean = false,
+): List<CollectionAction> = buildList {
     addAll(Playing)
-    if (radio) add(CollectionAction.StartRadio)
+    if (radio) {
+        add(CollectionAction.StartRadio)
+        if (discoveryRadio) add(CollectionAction.DiscoveryRadio)
+    }
     favourite(favourite)
     pin(pin)
 }
@@ -167,7 +183,7 @@ fun playlistActions(
 // How a collection's menu groups its actions: playing it, keeping it,
 // Home, going to its artist, and last, renaming, copying and deleting.
 private val CollectionMenuOrder = listOf(
-    listOf(CollectionAction.Play, CollectionAction.Shuffle, CollectionAction.PlayNext, CollectionAction.AddToQueue, CollectionAction.StartRadio),
+    listOf(CollectionAction.Play, CollectionAction.Shuffle, CollectionAction.PlayNext, CollectionAction.AddToQueue, CollectionAction.StartRadio, CollectionAction.DiscoveryRadio),
     listOf(CollectionAction.AddToPlaylist, CollectionAction.AddToFavourites, CollectionAction.RemoveFromFavourites, CollectionAction.Download, CollectionAction.FindFlac),
     listOf(CollectionAction.PinToHome, CollectionAction.Unpin, CollectionAction.MoveToFront),
     listOf(CollectionAction.GoToArtist),
@@ -210,7 +226,12 @@ class CollectionMenuViewModel @Inject constructor(
     private val db: CatalogDatabase,
     folders: PlaylistFolderStore,
     private val playlistSync: app.winters.octo.playlists.PlaylistSync,
+    private val settings: PlayerSettings,
+    sessions: SessionRepository,
 ) : ViewModel() {
+    val discoveryRadioAvailable: StateFlow<Boolean> = combine(settings.prefs, sessions.state) { p, s ->
+        !p.libraryOnly && s is SessionState.SignedIn
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val publicPlaylists: StateFlow<Map<String, Boolean>> = playlistSync.publicPlaylists
 
     fun setPlaylistPublic(serverId: String, public: Boolean) {
@@ -329,30 +350,45 @@ class CollectionMenuViewModel @Inject constructor(
     // counts have it, else its first, playing at once; then songs like the
     // album, leaving the rest of the album out.
     fun startAlbumRadio(albumId: String) {
-        viewModelScope.launch {
-            val seed = seeds.of(PlayedIn.Album(albumId))
-            if (seed == null) {
-                feedback.show("No songs to start a radio from")
-                return@launch
-            }
-            val album = catalog.album(albumId).first()
-            playRadio(seed, playback, RadioAround.Album(albumId), Shown(album?.title ?: seed.album, album?.artist, album?.artwork))
-        }
+        viewModelScope.launch { launchAlbumRadio(albumId, discoveryPercent = null) }
     }
 
     // A radio from the artist's most played song, or their first song when
     // none has been played yet, playing at once; then songs like theirs,
     // theirs among them.
     fun startRadio(artistId: String) {
+        viewModelScope.launch { launchArtistRadio(artistId, discoveryPercent = null) }
+    }
+
+    fun startDiscoveryRadio(target: CollectionTarget) {
         viewModelScope.launch {
-            val seed = seeds.of(PlayedIn.Artist(artistId))
-            if (seed == null) {
-                feedback.show("No songs to start a radio from")
-                return@launch
+            val percent = discoveryQuickStartPercent(settings.prefs.first().radioDiscoveryPercent)
+            when (target) {
+                is CollectionTarget.Album -> launchAlbumRadio(target.id, discoveryPercent = percent)
+                is CollectionTarget.Artist -> launchArtistRadio(target.id, discoveryPercent = percent)
+                is CollectionTarget.Playlist -> Unit
             }
-            val artist = catalog.artist(artistId).first()
-            playRadio(seed, playback, RadioAround.Artist(artistId), Shown(artist?.name ?: seed.artist, null, artist?.artwork))
         }
+    }
+
+    private suspend fun launchAlbumRadio(albumId: String, discoveryPercent: Int?) {
+        val seed = seeds.of(PlayedIn.Album(albumId))
+        if (seed == null) {
+            feedback.show("No songs to start a radio from")
+            return
+        }
+        val album = catalog.album(albumId).first()
+        playRadio(seed, playback, RadioAround.Album(albumId), Shown(album?.title ?: seed.album, album?.artist, album?.artwork), discoveryPercent)
+    }
+
+    private suspend fun launchArtistRadio(artistId: String, discoveryPercent: Int?) {
+        val seed = seeds.of(PlayedIn.Artist(artistId))
+        if (seed == null) {
+            feedback.show("No songs to start a radio from")
+            return
+        }
+        val artist = catalog.artist(artistId).first()
+        playRadio(seed, playback, RadioAround.Artist(artistId), Shown(artist?.name ?: seed.artist, null, artist?.artwork), discoveryPercent)
     }
 }
 

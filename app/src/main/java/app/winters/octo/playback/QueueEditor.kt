@@ -31,6 +31,8 @@ interface EditableQueue : Player {
     // under way or being set up, once it is over. `write` checks its own
     // guards again when it runs.
     fun upkeep(write: () -> Unit) = write()
+
+    fun whenNotBlending(write: () -> Unit) = write()
 }
 
 // A queue edit that can be taken back.

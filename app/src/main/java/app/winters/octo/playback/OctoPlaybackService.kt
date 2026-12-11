@@ -41,6 +41,7 @@ import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.FindLengths
 import app.winters.octo.discovery.OwnedFinds
 import app.winters.octo.discovery.asTrack
+import app.winters.octo.listening.TotalsFailed
 import app.winters.octo.liveradio.LiveLookup
 import app.winters.octo.offline.OfflineDownloads
 import app.winters.octo.offline.Prefetcher
@@ -50,6 +51,11 @@ import app.winters.octo.output.OutputSwitch
 import app.winters.octo.output.Outputs
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.PlayerSettings
+import app.winters.octo.radio.DEFAULT_RADIO_DISCOVERY_PERCENT
+import app.winters.octo.radio.RadioSessionKind
+import app.winters.octo.radio.clampDiscoveryPercent
+import app.winters.octo.radio.effectiveDiscoveryPercent
+import app.winters.octo.radio.partitionUpcomingForRetune
 import app.winters.octo.server.PHONE_LIBRARY
 import app.winters.octo.server.QueueSync
 import app.winters.octo.server.ServerSync
@@ -197,6 +203,8 @@ class OctoPlaybackService : MediaLibraryService() {
     private var pendingColdResumeIds: List<String>? = null
     @Inject lateinit var drops: VersionDrops
     @Inject lateinit var listChanges: CarListChanges
+    @Inject lateinit var radioSessions: RadioSessionController
+    @Inject lateinit var libraryRadio: LibraryRadio
 
     companion object {
         // Whether music plays now, as the service's own player says. The
@@ -323,6 +331,7 @@ class OctoPlaybackService : MediaLibraryService() {
             say = { feedback.show(it) },
             startingPlays = startingPlays,
             finds = finds,
+            radioSessions = radioSessions,
         )
         editor.attachWindow(window)
         // Each group of a save may have renamed songs the queue holds: those
@@ -448,6 +457,31 @@ class OctoPlaybackService : MediaLibraryService() {
         scope.launch {
             playerSettings.streamPrefs.map { it.startAfter.ms }.distinctUntilChanged().collect { ms -> loads.forEach { it.startAfterMs = ms } }
         }
+        scope.launch {
+            playerSettings.prefs.map { it.libraryOnly }.distinctUntilChanged().drop(1).collect { libraryOnly ->
+                val current = radioSessions.session.value
+                autoplay.clearDoneFor(recheck = current == null)
+                if (current == null) return@collect
+                val currentPrefs = playerSettings.prefs.first()
+                val target = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, current.overridePercent, libraryOnly)
+                if (current.needsRetune(target)) {
+                    retuneActiveRadio(target, overridePercent = current.overridePercent)
+                }
+            }
+        }
+        scope.launch {
+            playerSettings.prefs.map { it.radioDiscoveryPercent }.distinctUntilChanged().drop(1).collect { globalPercent ->
+                val current = radioSessions.session.value
+                if (current != null && current.overridePercent != null) return@collect
+                autoplay.clearDoneFor(recheck = current == null)
+                if (current == null) return@collect
+                val currentPrefs = playerSettings.prefs.first()
+                val target = effectiveDiscoveryPercent(globalPercent, null, currentPrefs.libraryOnly)
+                if (current.needsRetune(target)) {
+                    retuneActiveRadio(target, overridePercent = null)
+                }
+            }
+        }
         // Headphones connecting can start the music again. The listener lives
         // as long as the service, which keeps its foreground place for
         // Media3's foreground timeout after a pause (RESUME_WINDOW_MS);
@@ -478,7 +512,18 @@ class OctoPlaybackService : MediaLibraryService() {
         }
         // A list that joined is in the server's copy of the queue too, even
         // when the window around the song playing did not change.
-        scope.launch { window.rejoined.collect { queueChangedForServer() } }
+        scope.launch {
+            window.rejoined.collect {
+                queueChangedForServer()
+                autoplay.check()
+            }
+        }
+        scope.launch {
+            combine(window.building.map { it.isEmpty() }, window.atLogicalEndFlow) { idle, atEnd -> idle && atEnd }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { autoplay.check() }
+        }
         // A car hears of changes to the lists it has open, each list of what
         // it reads; a change to the library alone waits for a copy to end.
         scope.launch { car.inputs.collect { notifier.changed(it) } }
@@ -530,6 +575,7 @@ class OctoPlaybackService : MediaLibraryService() {
         coversAhead.detach()
         editor.detach()
         window.release()
+        radioSessions.clear()
         startingPlays.clear()
         autoplay.detach()
         stationRefill.detach()
@@ -710,6 +756,7 @@ class OctoPlaybackService : MediaLibraryService() {
     private fun sessionCommands() = ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
         .add(LIKE).add(DOWNLOAD).add(CLOSE).add(STOP).add(SHUFFLE).add(REPEAT).add(PLAY_FROM_SEARCH).add(START_RADIO).add(PLAY_NEXT_ITEM)
         .add(PLAY_LIST).add(ADD_NEXT).add(ADD_LAST).add(PLAY_ENTRY).add(MOVE_ENTRY).add(REMOVE_ENTRIES).add(RESTART_FRESH)
+        .add(RETUNE_RADIO).add(SAVE_RADIO_DEFAULT).add(APPLY_GLOBAL_RADIO)
         .build()
 
     private fun updateStationOnAir() {
@@ -1060,6 +1107,166 @@ class OctoPlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun retuneActiveRadio(targetPercent: Int, overridePercent: Int?) {
+        val session = radioSessions.session.value ?: return
+        val activeQueueId = window.queueId
+        if (activeQueueId == 0L || (session.queueId != 0L && session.queueId != activeQueueId)) {
+            radioSessions.clearIfQueueChanged(activeQueueId)
+            return
+        }
+        val clampedTarget = clampDiscoveryPercent(targetPercent)
+        val clampedOverride = overridePercent?.let(::clampDiscoveryPercent)
+        if (!session.needsRetune(clampedTarget)) {
+            if (session.overridePercent != clampedOverride) {
+                radioSessions.setOverride(session.sessionId, clampedOverride)
+            }
+            return
+        }
+        val retuneGen = radioSessions.markRetuning(session.sessionId, clampedOverride) ?: return
+        autoplay.check()
+        val around = radioSessions.activeAround
+        val job = scope.launch {
+            try {
+                val currentPrefs = playerSettings.prefs.first()
+                val effectiveTarget = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, clampedOverride, currentPrefs.libraryOnly)
+                val isAutoplay = session.kind == RadioSessionKind.AutoplayRadio
+                val expectedSource = QueueSource.Played(session.sourceName.ifEmpty { null })
+                val sourceWord = if (isAutoplay) QueueSource.Autoplay.encoded() else expectedSource.encoded()
+                val isReplaceable: (MediaItem) -> Boolean = if (isAutoplay) {
+                    { it.isAutoplay }
+                } else {
+                    { it.queueSource == expectedSource || it.isAutoplay }
+                }
+                val currentIdx = player.currentMediaItemIndex
+                val timeline = player.currentTimeline
+                val shuffled = player.shuffleModeEnabled
+                val playedIds = ArrayList<String>()
+                if (!timeline.isEmpty && currentIdx in 0 until player.mediaItemCount) {
+                    var p = timeline.getPreviousWindowIndex(currentIdx, Player.REPEAT_MODE_OFF, shuffled)
+                    while (p != C.INDEX_UNSET) {
+                        playedIds += player.getMediaItemAt(p).mediaId
+                        p = timeline.getPreviousWindowIndex(p, Player.REPEAT_MODE_OFF, shuffled)
+                    }
+                    playedIds.reverse()
+                    playedIds += player.getMediaItemAt(currentIdx).mediaId
+                }
+                val upcomingItems = ArrayList<MediaItem>()
+                if (!timeline.isEmpty && currentIdx in 0 until player.mediaItemCount) {
+                    var u = timeline.getNextWindowIndex(currentIdx, Player.REPEAT_MODE_OFF, shuffled)
+                    while (u != C.INDEX_UNSET) {
+                        upcomingItems += player.getMediaItemAt(u)
+                        u = timeline.getNextWindowIndex(u, Player.REPEAT_MODE_OFF, shuffled)
+                    }
+                }
+                val partition = partitionUpcomingForRetune(upcomingItems, isReplaceable)
+                val beforeIds = (playedIds + partition.leadingPinned.map { it.mediaId }).takeLast(30)
+                val pinnedIds = (playedIds + partition.leadingPinned.map { it.mediaId } + partition.trailingPinned.map { it.mediaId }).toHashSet()
+                val desiredCount = if (isAutoplay) AUTOPLAY_BATCH else RADIO_LENGTH
+
+                val seeds = withContext(Dispatchers.IO) {
+                    val base = builds.radioSeeds(session.seedId, around)
+                    if (isAutoplay && base.isNotEmpty()) {
+                        val anchorIds = playedIds.filter { it != session.seedId }.takeLast(10).reversed()
+                        val own = queue.db.dao().tracksByIdsUnordered(anchorIds).associateBy { it.id }
+                        (base + anchorIds.mapNotNull(own::get)).distinctBy { it.id }
+                    } else {
+                        base
+                    }
+                }
+                if (seeds.isEmpty()) {
+                    radioSessions.clearRetuningIfCurrent(session.sessionId, retuneGen)
+                    return@launch
+                }
+
+                var cache = session.cache
+                val seed = seeds.first()
+                if (cache.needsOutsideFetch(effectiveTarget)) {
+                    libraryRadio.fetchSuggestions(seed, effectiveTarget)?.let { (outside, library) ->
+                        cache = cache.recordServerFetch(effectiveTarget, outside, library) { it.id }
+                    }
+                }
+                if (cache.needsLibraryFetch(effectiveTarget)) {
+                    libraryRadio.fetchSuggestions(seed, 0)?.let { (outside, library) ->
+                        cache = cache.recordServerFetch(0, outside, library) { it.id }
+                    }
+                }
+
+                val latest = radioSessions.session.value
+                if (latest == null || latest.sessionId != session.sessionId || latest.retuneGen != retuneGen) return@launch
+
+                val excludedSet = (session.excludeIds + pinnedIds).toHashSet()
+                val excluded: suspend (List<String>) -> Set<String> = { ids ->
+                    val base = ids.filterTo(HashSet()) { it in excludedSet }
+                    if (around is RadioAround.Album) base + builds.albumMembers(around.albumId, ids) else base
+                }
+                val mix = libraryRadio.songsLikeDetailed(
+                    seeds = seeds,
+                    count = desiredCount,
+                    excluded = excluded,
+                    before = beforeIds,
+                    overridePercent = effectiveTarget,
+                    preloadedSuggested = cache.suggestionsFor(effectiveTarget) { it.id },
+                )
+
+                val stillCurrent = radioSessions.session.value
+                if (stillCurrent == null || stillCurrent.sessionId != session.sessionId || stillCurrent.retuneGen != retuneGen) return@launch
+
+                val wasEnded = player.playbackState == Player.STATE_ENDED
+                val replaced = window.replaceRadioUpcoming(
+                    expectedQueueId = activeQueueId,
+                    isReplaceable = isReplaceable,
+                    newTrackIds = mix.ids,
+                    source = sourceWord,
+                    autoplay = isAutoplay,
+                    isStillValid = {
+                        radioSessions.session.value?.let {
+                            it.sessionId == session.sessionId && it.retuneGen == retuneGen
+                        } == true
+                    },
+                )
+                if (!replaced) {
+                    radioSessions.clearRetuningIfCurrent(session.sessionId, retuneGen)
+                    return@launch
+                }
+
+                val notice = radioShortfallNotice(effectiveTarget, mix.ids.size, desiredCount)
+                radioSessions.updateAfterRetune(
+                    sessionId = session.sessionId,
+                    retuneGen = retuneGen,
+                    targetPercent = effectiveTarget,
+                    cache = cache,
+                    shortfallNotice = notice,
+                )
+                if (mix.ids.isEmpty() && notice != null) {
+                    feedback.show(notice)
+                }
+                if (wasEnded && mix.ids.isNotEmpty()) {
+                    val nextIndex = player.currentTimeline.getNextWindowIndex(
+                        player.currentMediaItemIndex,
+                        Player.REPEAT_MODE_OFF,
+                        player.shuffleModeEnabled,
+                    )
+                    if (nextIndex != C.INDEX_UNSET) {
+                        player.seekTo(nextIndex, 0L)
+                        player.play()
+                    }
+                }
+                Log.i("Octo", "radio: retuned session=${session.sessionId} gen=$retuneGen target=$effectiveTarget picks=${mix.ids.size}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: TotalsFailed) {
+                radioSessions.clearRetuningIfCurrent(session.sessionId, retuneGen)
+                feedback.show(e.words)
+            } catch (e: Exception) {
+                Log.w("Octo", "radio: retune failed: ${e.javaClass.simpleName}")
+                radioSessions.clearRetuningIfCurrent(session.sessionId, retuneGen)
+            } finally {
+                autoplay.check()
+            }
+        }
+        radioSessions.trackRetuneJob(job)
+    }
+
     // What a car or the app is told when a choice does not play, in the
     // phone's words: the app shows them itself; a car shows the session's
     // passing error, while the music goes on.
@@ -1206,6 +1413,39 @@ class OctoPlaybackService : MediaLibraryService() {
                     val entry = args.getString(ARG_ENTRY_KEY)
                     val done = entry != null && restartFresh(entry)
                     return Futures.immediateFuture(SessionResult(if (done) SessionResult.RESULT_SUCCESS else SessionError.ERROR_BAD_VALUE))
+                }
+                RETUNE_RADIO -> {
+                    if (controller.packageName != packageName) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
+                    val requested = clampDiscoveryPercent(args.getInt(ARG_DISCOVERY_PERCENT, DEFAULT_RADIO_DISCOVERY_PERCENT))
+                    scope.launch {
+                        val currentPrefs = playerSettings.prefs.first()
+                        val target = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, requested, currentPrefs.libraryOnly)
+                        retuneActiveRadio(target, overridePercent = requested)
+                    }
+                }
+                SAVE_RADIO_DEFAULT -> {
+                    if (controller.packageName != packageName) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
+                    val overridePct = radioSessions.session.value?.overridePercent
+                    if (overridePct != null) {
+                        scope.launch {
+                            playerSettings.setRadioDiscoveryPercent(overridePct)
+                            radioSessions.onSavedAsDefault(overridePct)
+                        }
+                    }
+                }
+                APPLY_GLOBAL_RADIO -> {
+                    if (controller.packageName != packageName) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
+                    scope.launch {
+                        val currentPrefs = playerSettings.prefs.first()
+                        val target = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, null, currentPrefs.libraryOnly)
+                        retuneActiveRadio(target, overridePercent = null)
+                    }
                 }
                 START_RADIO -> return scope.future { startRadio(args.getString(MediaConstants.EXTRA_KEY_MEDIA_ID)) }
                 PLAY_NEXT_ITEM -> return scope.future { playNextFromCar(args.getString(MediaConstants.EXTRA_KEY_MEDIA_ID)) }

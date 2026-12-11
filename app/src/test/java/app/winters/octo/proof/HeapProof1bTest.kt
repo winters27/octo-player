@@ -688,7 +688,7 @@ class HeapProof1bTest {
             steps.started(w.db)
             val seed = w.db.dao().tracksByIdsUnordered(w.db.read("SELECT id FROM track ORDER BY rowid LIMIT 1 OFFSET 777") { it.getString(0) }).single()
             steps.step("song radio") {
-                val radio = LibraryRadio(w.db, totals, { _, _ -> emptyList() }, flowOf(PlayerPrefs()))
+                val radio = LibraryRadio(w.db, totals, { _, _, _ -> emptyList() }, flowOf(PlayerPrefs()))
                 assertEquals(RADIO_LENGTH, radio.songsLike(listOf(seed), RADIO_LENGTH, random = Random(3)).size)
             }
             steps.step("a live list of 150,000 songs") {
@@ -1025,7 +1025,7 @@ class HeapProof1bTest {
                 }
                 val seed = w.db.read("SELECT id FROM track WHERE albumId = ? ORDER BY rowid LIMIT 1 OFFSET 500", unknown) { it.getString(0) }.single()
                 steps.step("Autoplay after a song of the 100,000-song artist") {
-                    val radio = LibraryRadio(w.db, car.totals.totals, { _, _ -> emptyList() }, flowOf(PlayerPrefs()))
+                    val radio = LibraryRadio(w.db, car.totals.totals, { _, _, _ -> emptyList() }, flowOf(PlayerPrefs()))
                     val picker = AutoplayPicker(radio, w.db, car.merge, car.totals.history, QueueStore(w.db)).also { it.random = Random(5) }
                     val picks = timed("Autoplay's picks", "no bound") { picker.picksAfter(seed, before = emptyList(), anchors = emptyList(), held = emptySet()) }
                     val fallbacks = timed("Autoplay's fallbacks, the artist's albums and genre walked", "no bound") { picker.fallbacks(w.db.dao().track(seed)!!) { emptySet() } }

@@ -255,6 +255,17 @@ class SongActionsTest {
     }
 
     @Test
+    fun discoveryRadioFollowsStartRadioWhenAvailable() {
+        val actions = songActions(find = false, radio = true, discoveryRadio = true)
+        assertEquals(
+            listOf(PlayNext, AddToQueue, StartRadio, SongAction.DiscoveryRadio, AddToPlaylist, Like, Rate, GoToAlbum, GoToArtist, Info),
+            actions,
+        )
+        assertEquals(listOf(PlayNext, AddToQueue, StartRadio, SongAction.DiscoveryRadio), songMenuGroups(actions)[0])
+        assertFalse(SongAction.DiscoveryRadio in songActions(find = false, radio = false, discoveryRadio = true))
+    }
+
+    @Test
     fun theGateNeedsAnOctoServerListingStreamVersions() {
         assertTrue(offersStreamVersions(isOcto = true, extensions = setOf("octoStreamVersions:1", "octoStreamVersionChanges:1")))
         // A family's Listener or Kid gets only the changes.

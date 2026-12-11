@@ -2,8 +2,11 @@ package app.winters.octo.player
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,10 +14,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.design.LocalOctoSurfaces
 import app.winters.octo.design.Spinner
+import app.winters.octo.radio.ActiveRadioSession
+import app.winters.octo.radio.effectiveDiscoveryPercent
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -92,7 +107,14 @@ private const val PLAYED_ALPHA = 0.5f
 // one of its songs and the name form for saving the queue as a playlist,
 // each a glass card floating over it. `backdrop` is what the cards frost.
 @Composable
-fun QueueSheets(model: PlayerViewModel, shuffle: Boolean, visible: Boolean, onDismiss: () -> Unit, backdrop: HazeState) {
+fun QueueSheets(
+    model: PlayerViewModel,
+    shuffle: Boolean,
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    backdrop: HazeState,
+    onOpenRadioMix: () -> Unit = {},
+) {
     // The song whose menu is open, kept after closing so it can slide away.
     var menuOpen by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<QueueMenuFor?>(null) }
@@ -111,6 +133,9 @@ fun QueueSheets(model: PlayerViewModel, shuffle: Boolean, visible: Boolean, onDi
         val tail by model.tail.collectAsStateWithLifecycle()
         val head by model.head.collectAsStateWithLifecycle()
         val tailCount by model.tailCount.collectAsStateWithLifecycle()
+        val activeRadio by model.activeRadio.collectAsStateWithLifecycle()
+        val globalDiscoveryPercent by model.globalDiscoveryPercent.collectAsStateWithLifecycle()
+        val libraryOnly by model.libraryOnly.collectAsStateWithLifecycle()
         QueueSheet(
             played = played,
             queue = upNext,
@@ -131,6 +156,9 @@ fun QueueSheets(model: PlayerViewModel, shuffle: Boolean, visible: Boolean, onDi
                 save = { saving = true },
             ),
             suggestedBy = model::suggestedBy,
+            activeRadio = activeRadio,
+            radioEffectivePercent = effectiveDiscoveryPercent(globalDiscoveryPercent, activeRadio?.overridePercent, libraryOnly),
+            onOpenRadioMix = onOpenRadioMix,
         )
     }
     GlassPopup(
@@ -208,6 +236,9 @@ fun ColumnScope.QueueSheet(
     // The queue past the songs the player holds, read as the list reaches it.
     past: QueuePast = QueuePast(),
     suggestedBy: (String) -> String? = { null },
+    activeRadio: ActiveRadioSession<TrackEntity>? = null,
+    radioEffectivePercent: Int = 0,
+    onOpenRadioMix: () -> Unit = {},
 ) {
     val current = queue.firstOrNull()
     val upcoming = queue.drop(1)
@@ -257,6 +288,14 @@ fun ColumnScope.QueueSheet(
         )
         QuietIconAction(OctoIcons.Playback, "Show the song playing", enabled = current != null, onClick = { scope.launch { listState.animateScrollToItem(currentSongListIndex(past.head.size, played.size)) } })
         HeaderMore(queueMore(upcoming.isNotEmpty(), played.isNotEmpty(), current != null, actions), quiet = true, backdrop = backdrop)
+    }
+    if (activeRadio != null) {
+        RadioMixBar(
+            effectivePercent = radioEffectivePercent,
+            isRetuning = activeRadio.isRetuning,
+            hasNotice = activeRadio.shortfallNotice != null,
+            onClick = onOpenRadioMix,
+        )
     }
     LazyColumn(
         Modifier.weight(1f, fill = false),
@@ -540,3 +579,55 @@ private fun SongLine(entry: QueueEntry, modifier: Modifier = Modifier, handle: M
 // played entries (`played`).
 internal fun currentSongListIndex(pastHeadSize: Int, playedSize: Int): Int =
     (pastHeadSize + playedSize).coerceAtLeast(0)
+
+@Composable
+private fun RadioMixBar(
+    effectivePercent: Int,
+    isRetuning: Boolean,
+    hasNotice: Boolean,
+    onClick: () -> Unit,
+) {
+    val light = LocalOctoSurfaces.current.light
+    val fill = if (light) OctoColors.BackgroundTertiary else OctoColors.TextPrimary.copy(alpha = 0.07f)
+    val edge = if (light) OctoColors.Edge.copy(alpha = 0.7f) else Color.Transparent
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 4.dp)
+            .heightIn(min = 38.dp)
+            .clip(RowShape)
+            .background(fill, RowShape)
+            .border(1.dp, edge, RowShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            painterResource(OctoIcons.Radio),
+            contentDescription = null,
+            tint = OctoColors.AccentWords,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = radioMixBarLabel(effectivePercent),
+            style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+            color = OctoColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (hasNotice) {
+            Box(Modifier.size(6.dp).background(OctoColors.Accent, CircleShape))
+        }
+        if (isRetuning) {
+            Spinner(size = 12.dp, color = OctoColors.TextMuted)
+        }
+        Icon(
+            painterResource(OctoIcons.Chevron),
+            contentDescription = null,
+            tint = OctoColors.TextMuted,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}

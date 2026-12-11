@@ -425,6 +425,18 @@ open class PlaybackConnection @Inject constructor(
         tracked(c.sendCustomCommand(RESTART_FRESH, Bundle().apply { putString(ARG_ENTRY_KEY, entryKey) }))
     }
 
+    fun retuneRadio(percent: Int) = withController { c ->
+        tracked(c.sendCustomCommand(RETUNE_RADIO, Bundle().apply { putInt(ARG_DISCOVERY_PERCENT, percent) }))
+    }
+
+    fun saveRadioDefault() = withController { c ->
+        tracked(c.sendCustomCommand(SAVE_RADIO_DEFAULT, Bundle.EMPTY))
+    }
+
+    fun applyGlobalRadio() = withController { c ->
+        tracked(c.sendCustomCommand(APPLY_GLOBAL_RADIO, Bundle.EMPTY))
+    }
+
     // ---- Up next past the songs the player holds ----
 
     // Up to `limit` of the queue's songs after (or before) the entry

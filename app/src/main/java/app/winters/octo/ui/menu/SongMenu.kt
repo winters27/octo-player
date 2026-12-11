@@ -37,6 +37,7 @@ import app.winters.octo.playback.RatingStore
 import app.winters.octo.playback.queueAddWords
 import app.winters.octo.player.PlayerSettings
 import app.winters.octo.player.SwipeAction
+import app.winters.octo.radio.discoveryQuickStartPercent
 import app.winters.octo.server.ServerControls
 import app.winters.octo.sound.SoundEngine
 import app.winters.octo.ui.common.Feedback
@@ -49,6 +50,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -144,7 +147,7 @@ val LocalSongMenu = staticCompositionLocalOf<SongMenuState> { error("No song men
 
 // The choices in a song's menu, in the order shown.
 enum class SongAction {
-    PlayNext, AddToQueue, StartRadio, Download, RequestCopy, AddToLastPlaylist, AddToPlaylist, RemoveFromPlaylist, Select, KeepOffline, FindFlac, ShareFile, Share, Like,
+    PlayNext, AddToQueue, StartRadio, DiscoveryRadio, Download, RequestCopy, AddToLastPlaylist, AddToPlaylist, RemoveFromPlaylist, Select, KeepOffline, FindFlac, ShareFile, Share, Like,
     Rate, GoToAlbum, GoToArtist, SetAsSound, DeleteFromPhone, RemoveFromMyLibrary, DeleteFromDisk, Info, FindSongs, TryAnotherVersion,
     Cast, Sound,
 }
@@ -212,10 +215,14 @@ fun songActions(
     streamVersions: Boolean = false,
     // The server keeps songs found online in playlists (octoPlaylistSongs).
     playlistAdds: Boolean = false,
+    discoveryRadio: Boolean = false,
 ): List<SongAction> = buildList {
     add(SongAction.PlayNext)
     add(SongAction.AddToQueue)
-    if (radio) add(SongAction.StartRadio)
+    if (radio) {
+        add(SongAction.StartRadio)
+        if (discoveryRadio) add(SongAction.DiscoveryRadio)
+    }
     if (find) {
         if (!owned) {
             add(SongAction.Download)
@@ -262,7 +269,7 @@ fun songActions(
 // it away, and last, in the player, where the music plays and how it
 // sounds. A hairline parts the groups.
 private val SongMenuOrder = listOf(
-    listOf(SongAction.PlayNext, SongAction.AddToQueue, SongAction.StartRadio),
+    listOf(SongAction.PlayNext, SongAction.AddToQueue, SongAction.StartRadio, SongAction.DiscoveryRadio),
     listOf(SongAction.AddToLastPlaylist, SongAction.AddToPlaylist, SongAction.Like, SongAction.Rate, SongAction.Download, SongAction.RequestCopy, SongAction.KeepOffline, SongAction.FindFlac),
     listOf(SongAction.GoToAlbum, SongAction.GoToArtist),
     listOf(SongAction.Share, SongAction.ShareFile, SongAction.SetAsSound, SongAction.Info, SongAction.FindSongs, SongAction.TryAnotherVersion, SongAction.Select),
@@ -334,11 +341,14 @@ class SongMenuViewModel @Inject constructor(
     // What adding a song found online does in a family, and its requests.
     val family: FamilyHub,
     sound: SoundEngine,
-    playerSettings: PlayerSettings,
+    private val playerSettings: PlayerSettings,
     // Finds a start plays before their rows are written.
     private val finds: FindMap,
     sessions: SessionRepository,
 ) : ViewModel() {
+    val discoveryRadioAvailable: StateFlow<Boolean> = combine(playerSettings.prefs, sessions.state) { prefs, state ->
+        !prefs.libraryOnly && state is SessionState.SignedIn
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     // Whether the signed-in server lets this listener choose an outside
     // song's version.
     val streamVersions: StateFlow<Boolean> = sessions.state
@@ -455,6 +465,13 @@ class SongMenuViewModel @Inject constructor(
 
     // Plays the song at once and then songs like it, in place of the queue.
     fun startRadio(track: TrackEntity) = playRadio(track, playback)
+
+    fun startDiscoveryRadio(track: TrackEntity) {
+        viewModelScope.launch {
+            val percent = discoveryQuickStartPercent(playerSettings.prefs.first().radioDiscoveryPercent)
+            playRadio(track, playback, discoveryPercent = percent)
+        }
+    }
 }
 
 // Plays `seed` at once in place of the queue, then songs like it once they
@@ -463,10 +480,15 @@ class SongMenuViewModel @Inject constructor(
 // artist, their first songs shape the likeness too, and an album's own
 // songs are left out. With none found, or while the play counts cannot be
 // brought up to date, the seed plays and the words say so.
-internal fun playRadio(seed: TrackEntity, playback: PlaybackConnection, around: RadioAround? = null, shown: Shown? = null) =
-    playback.playList(
-        ListSpec.Radio(seed.id, "${seed.title} radio", around),
-        source = "${seed.title} radio",
-        shown = shown ?: Shown(seed.title, seed.artist, seed.artwork),
-    )
+internal fun playRadio(
+    seed: TrackEntity,
+    playback: PlaybackConnection,
+    around: RadioAround? = null,
+    shown: Shown? = null,
+    discoveryPercent: Int? = null,
+) = playback.playList(
+    ListSpec.Radio(seed.id, "${seed.title} radio", around, discoveryPercent),
+    source = "${seed.title} radio",
+    shown = shown ?: Shown(seed.title, seed.artist, seed.artwork),
+)
 

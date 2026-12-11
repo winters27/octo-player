@@ -22,6 +22,9 @@ import app.winters.octo.playback.restoredBetweenSongs
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.StreamPrefs
 import app.winters.octo.playlists.BYTE_ORDER_MARK
+import app.winters.octo.radio.clampDiscoveryPercent
+import app.winters.octo.radio.legacyRadioDiscoveryMirror
+import app.winters.octo.radio.resolveRadioDiscoveryPercent
 import app.winters.octo.sound.SoundSettings
 import app.winters.octo.theme.ThemeSettings
 import app.winters.octo.theme.themeSettings
@@ -209,6 +212,9 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         fields[SMART_TRANSITIONS] = JsonPrimitive(mirrors.smartTransitions)
         fields[SETTINGS_VERSION] = JsonPrimitive(BETWEEN_SONGS_SETTINGS_VERSION)
         if (value.prefs.betweenSongsStored) fields[BETWEEN_SONGS] = JsonPrimitive(value.prefs.betweenSongs.stored)
+        val discoveryPct = clampDiscoveryPercent(value.prefs.radioDiscoveryPercent)
+        fields["radioDiscoveryPercent"] = JsonPrimitive(discoveryPct)
+        fields["radioDiscovery"] = JsonPrimitive(legacyRadioDiscoveryMirror(discoveryPct).name)
         value.theme?.let { fields["theme"] = JsonPrimitive(it) }
         value.themeLight?.let { fields["themeLight"] = JsonPrimitive(it) }
         value.themeDark?.let { fields["themeDark"] = JsonPrimitive(it) }
@@ -222,6 +228,7 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         fun text(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
         fun flag(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
         fun number(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+        val resolvedDiscovery = resolveRadioDiscoveryPercent(number("radioDiscoveryPercent"), text("radioDiscovery"))
         val prefs = json.json.decodeFromJsonElement(PlayerPrefs.serializer(), fields)
         val saved = StoredBetweenSongs(
             betweenSongs = text(BETWEEN_SONGS),
@@ -233,11 +240,19 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
             crossfadeCurve = text("crossfadeCurve"),
         )
         val restored = when (val between = restoredBetweenSongs(number(SETTINGS_VERSION), saved)) {
-            RestoredBetweenSongs.Untouched -> prefs.copy(betweenSongs = BetweenSongs.Automix, betweenSongsStored = false, matchTempo = true)
+            RestoredBetweenSongs.Untouched -> prefs.copy(
+                betweenSongs = BetweenSongs.Automix,
+                betweenSongsStored = false,
+                matchTempo = true,
+                radioDiscoveryPercent = resolvedDiscovery,
+                radioDiscovery = legacyRadioDiscoveryMirror(resolvedDiscovery),
+            )
             is RestoredBetweenSongs.Chosen -> prefs.copy(
                 betweenSongs = between.write.choice,
                 betweenSongsStored = true,
                 matchTempo = between.write.matchTempo ?: prefs.matchTempo,
+                radioDiscoveryPercent = resolvedDiscovery,
+                radioDiscovery = legacyRadioDiscoveryMirror(resolvedDiscovery),
             )
         }
         return PlayerBackup(

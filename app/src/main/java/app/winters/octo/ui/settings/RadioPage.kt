@@ -7,17 +7,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation3.runtime.NavKey
+import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.playback.PlaybackConnection
+import app.winters.octo.playback.RadioSessionController
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.PlayerSettings
+import app.winters.octo.radio.ActiveRadioSession
 import app.winters.octo.radio.LIVE_RADIO_ABOUT
 import app.winters.octo.radio.RadioAdventure
-import app.winters.octo.radio.RadioDiscovery
 import app.winters.octo.radio.RadioVariety
 import app.winters.octo.radio.SONG_RADIO
 import app.winters.octo.radio.SONG_RADIO_ABOUT
-import app.winters.octo.radio.discoveryRowLook
+import app.winters.octo.radio.settingsDiscoveryConflict
 import app.winters.octo.ui.common.Choice
 import app.winters.octo.ui.common.ChoiceRequest
 import app.winters.octo.ui.common.LocalChoiceSheet
@@ -39,15 +42,19 @@ import kotlinx.coroutines.launch
 class RadioSettingsViewModel @Inject constructor(
     private val settings: PlayerSettings,
     sessions: SessionRepository,
+    radioSessions: RadioSessionController,
+    private val playback: PlaybackConnection,
 ) : ViewModel() {
     val prefs: StateFlow<PlayerPrefs> = settings.prefs.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerPrefs())
     val session: StateFlow<SessionState> = sessions.state
+    val activeRadio: StateFlow<ActiveRadioSession<TrackEntity>?> = radioSessions.session
 
     private fun change(block: suspend PlayerSettings.() -> Unit) {
         viewModelScope.launch { settings.block() }
     }
 
-    fun setDiscovery(discovery: RadioDiscovery) = change { setRadioDiscovery(discovery) }
+    fun setDiscoveryPercent(percent: Int) = change { setRadioDiscoveryPercent(percent) }
+    fun applyGlobalRadioNow() = playback.applyGlobalRadio()
     fun setAdventure(adventure: RadioAdventure) = change { setRadioAdventure(adventure) }
     fun setVariety(variety: RadioVariety) = change { setRadioVariety(variety) }
     fun setFavorites(on: Boolean) = change { setRadioFavorites(on) }
@@ -60,26 +67,18 @@ class RadioSettingsViewModel @Inject constructor(
 fun RadioPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?, vm: RadioSettingsViewModel = hiltViewModel()) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val session by vm.session.collectAsStateWithLifecycle()
+    val activeRadio by vm.activeRadio.collectAsStateWithLifecycle()
     val sheet = LocalChoiceSheet.current
 
     SettingsPageFrame(SettingsPage.Radio.title, onBack, highlight) {
         SettingsGroup(title = SONG_RADIO, footer = SONG_RADIO_ABOUT) {
-            val discoveries = RadioDiscovery.entries
-            val discovery = discoveryRowLook(prefs.radioDiscovery, prefs.libraryOnly, where = "Library settings")
-            ChoiceRow(
-                SettingsIndex.RadioDiscovery,
-                value = discovery.value,
-                enabled = discovery.choosable,
-                helper = discovery.helper,
-                answers = discoveries.map { it.label },
-                helpers = if (discovery.choosable) discoveries.map { it.detail } else emptyList(),
-                onClick = {
-                    sheet.show(
-                        ChoiceRequest(SettingsIndex.RadioDiscovery.title, discoveries.map { Choice(it.label, it.detail) }, discoveries.indexOf(prefs.radioDiscovery)) {
-                            vm.setDiscovery(discoveries[it])
-                        },
-                    )
-                },
+            DiscoverySliderControl(
+                percent = prefs.radioDiscoveryPercent,
+                libraryOnly = prefs.libraryOnly,
+                onCommit = vm::setDiscoveryPercent,
+                entry = SettingsIndex.RadioDiscovery,
+                conflict = settingsDiscoveryConflict(prefs.radioDiscoveryPercent, activeRadio, prefs.libraryOnly),
+                onApplyNow = vm::applyGlobalRadioNow,
             )
             val adventures = RadioAdventure.entries
             ChoiceRow(SettingsIndex.RadioAdventure, value = prefs.radioAdventure.label, helper = prefs.radioAdventure.detail, answers = adventures.map { it.label }, helpers = adventures.map { it.detail }, onClick = {

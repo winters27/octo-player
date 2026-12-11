@@ -20,6 +20,9 @@ import app.winters.octo.listening.PlayHistory
 import app.winters.octo.listening.TotalsFailed
 import app.winters.octo.output.OutputSwitch
 import app.winters.octo.player.PlayerSettings
+import app.winters.octo.radio.ALL_NEW_EMPTY_NOTICE
+import app.winters.octo.radio.DEFAULT_RADIO_DISCOVERY_PERCENT
+import app.winters.octo.radio.RadioSessionKind
 import app.winters.octo.ui.common.Feedback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,21 +83,45 @@ fun autoplayDue(enabled: Boolean, repeatMode: Int, hasNext: Boolean, remainingMs
 class Autoplay internal constructor(
     // Whether the setting is on, as it changes.
     private val turnedOn: Flow<Boolean>,
-    // The songs to add after a seed: the queue's last songs, the listener's
-    // own among them, and every song the queue holds.
-    private val picksAfter: suspend (String, List<String>, List<String>, Set<String>) -> List<String>,
+    private val picksDetailed: suspend (String, List<String>, List<String>, Set<String>, Int?) -> LibraryRadio.MixResult,
     // The songs the player can play, for ids.
     private val playable: suspend (List<String>) -> List<MediaItem>,
     private val stations: StationRefill,
     // Words for the listener.
     private val show: (String) -> Unit,
+    private val radioSessions: RadioSessionController?,
 ) {
-    @Inject constructor(settings: PlayerSettings, picker: AutoplayPicker, playable: PlayableSongs, stations: StationRefill, feedback: Feedback) : this(
+    internal constructor(
+        turnedOn: Flow<Boolean>,
+        picksAfter: suspend (String, List<String>, List<String>, Set<String>) -> List<String>,
+        playable: suspend (List<String>) -> List<MediaItem>,
+        stations: StationRefill,
+        show: (String) -> Unit,
+    ) : this(
+        turnedOn,
+        { seed, before, anchors, held, _ ->
+            LibraryRadio.MixResult(picksAfter(seed, before, anchors, held), DEFAULT_RADIO_DISCOVERY_PERCENT, emptyList(), emptyList())
+        },
+        playable,
+        stations,
+        show,
+        null,
+    )
+
+    @Inject constructor(
+        settings: PlayerSettings,
+        picker: AutoplayPicker,
+        playable: PlayableSongs,
+        stations: StationRefill,
+        feedback: Feedback,
+        radioSessions: RadioSessionController,
+    ) : this(
         settings.prefs.map { it.autoplay },
-        picker::picksAfter,
+        picker::picksAfterDetailed,
         playable::items,
         stations,
         { words -> feedback.show(words) },
+        radioSessions,
     )
 
     private var player: OutputSwitch? = null
@@ -130,11 +157,28 @@ class Autoplay internal constructor(
         scope = null
     }
 
+    fun clearDoneFor(recheck: Boolean = true) {
+        doneFor = null
+        if (recheck) check()
+    }
+
+    private fun standsDown(): Boolean {
+        val currentWindow = window
+        if (currentWindow != null && (currentWindow.building.value.isNotEmpty() || !currentWindow.atLogicalEnd)) return true
+        val active = radioSessions?.session?.value ?: return false
+        if (active.isRetuning) return true
+        val currentQueueId = currentWindow?.queueId ?: 0L
+        return active.queueId == currentQueueId &&
+            active.appliedPercent == 100 &&
+            active.shortfallNotice == ALL_NEW_EMPTY_NOTICE
+    }
+
     fun check() {
         val player = player ?: return
         val item = player.currentMediaItem
         val key = item?.entryId
         val last = enabled && key != null && key != doneFor && !isRadio(item.mediaId) && !stations.keepsGoing(item) &&
+            !standsDown() &&
             player.repeatMode == Player.REPEAT_MODE_OFF && !player.hasNextMediaItem() &&
             (player.isPlaying || player.playbackState == Player.STATE_ENDED)
         if (!last) {
@@ -167,18 +211,23 @@ class Autoplay internal constructor(
         val entries = List(player.mediaItemCount) { player.getMediaItemAt(it) }
         val tail = entries.takeLast(30)
         val anchors = tail.filterNot { it.isAutoplay }.map { it.mediaId }.filter { it != seedId }.takeLast(10).reversed()
-        val picked = try {
-            picksAfter(seedId, tail.map { it.mediaId }, anchors, entries.mapTo(HashSet()) { it.mediaId })
+        val activeOverride = radioSessions?.session?.value
+            ?.takeIf { it.queueId == (window?.queueId ?: 0L) }
+            ?.overridePercent
+        if (standsDown()) return
+        val mix = try {
+            picksDetailed(seedId, tail.map { it.mediaId }, anchors, entries.mapTo(HashSet()) { it.mediaId }, activeOverride)
         } catch (e: TotalsFailed) {
             doneFor = key
             Log.i("Octo", "autoplay: play counts failed")
             show(e.words)
             return
         }
-        val items = playable(picked).map { it.markedAutoplay() }
+        val items = playable(mix.ids).map { it.markedAutoplay() }
+        if (standsDown()) return
         // Tried once for this song, whatever came of it.
         doneFor = key
-        if (items.isEmpty()) {
+        if (items.isEmpty() && mix.effectivePercent != 100) {
             Log.i("Octo", "autoplay: nothing to add")
             return
         }
@@ -186,10 +235,76 @@ class Autoplay internal constructor(
         // waits. Either way, only if the song is still the last one and the
         // setting still on.
         player.upkeep {
-            if (!enabled || player.currentMediaItem?.entryId != key || player.hasNextMediaItem()) return@upkeep
+            if (!enabled || standsDown() || player.currentMediaItem?.entryId != key || player.hasNextMediaItem()) return@upkeep
+            val existing = radioSessions?.session?.value
+            val currentQueueId = window?.queueId ?: 0L
+            val notice = radioShortfallNotice(mix.effectivePercent, items.size, AUTOPLAY_BATCH)
+            if (items.isEmpty()) {
+                show(ALL_NEW_EMPTY_NOTICE)
+                if (existing == null || existing.queueId != currentQueueId) {
+                    radioSessions?.beginSession(
+                        queueId = currentQueueId,
+                        kind = RadioSessionKind.AutoplayRadio,
+                        seedId = seedId,
+                        sourceName = "Autoplay",
+                        around = null,
+                        excludeIds = setOf(seedId),
+                        overridePercent = null,
+                        appliedPercent = mix.effectivePercent,
+                        fetchedOutside = mix.fetchedOutside,
+                        fetchedLibrary = mix.fetchedLibrary,
+                        shortfallNotice = ALL_NEW_EMPTY_NOTICE,
+                        serverFetched = mix.serverFetched,
+                    )
+                } else if (!existing.isRetuning) {
+                    val nextCache = if (mix.serverFetched) {
+                        existing.cache.recordServerFetch(mix.effectivePercent, mix.fetchedOutside, mix.fetchedLibrary) { it.id }
+                    } else {
+                        existing.cache
+                    }
+                    radioSessions.updateAfterRetune(
+                        sessionId = existing.sessionId,
+                        retuneGen = existing.retuneGen,
+                        targetPercent = mix.effectivePercent,
+                        cache = nextCache,
+                        shortfallNotice = ALL_NEW_EMPTY_NOTICE,
+                    )
+                }
+                Log.i("Octo", "autoplay: no unowned songs found at 100%")
+                return@upkeep
+            }
             val first = player.mediaItemCount
             val window = window
             if (window != null) window.addAtEnd(items, autoplay = true, source = QueueSource.Autoplay.encoded()) else player.addMediaItems(first, items)
+            if (existing == null || existing.queueId != currentQueueId) {
+                radioSessions?.beginSession(
+                    queueId = currentQueueId,
+                    kind = RadioSessionKind.AutoplayRadio,
+                    seedId = seedId,
+                    sourceName = "Autoplay",
+                    around = null,
+                    excludeIds = setOf(seedId),
+                    overridePercent = null,
+                    appliedPercent = mix.effectivePercent,
+                    fetchedOutside = mix.fetchedOutside,
+                    fetchedLibrary = mix.fetchedLibrary,
+                    shortfallNotice = notice,
+                    serverFetched = mix.serverFetched,
+                )
+            } else if (existing.kind == RadioSessionKind.AutoplayRadio && !existing.isRetuning) {
+                val nextCache = if (mix.serverFetched) {
+                    existing.cache.recordServerFetch(mix.effectivePercent, mix.fetchedOutside, mix.fetchedLibrary) { it.id }
+                } else {
+                    existing.cache
+                }
+                radioSessions.updateAfterRetune(
+                    sessionId = existing.sessionId,
+                    retuneGen = existing.retuneGen,
+                    targetPercent = mix.effectivePercent,
+                    cache = nextCache,
+                    shortfallNotice = notice,
+                )
+            }
             // The song already ended while the server answered: carry on.
             if (player.playbackState == Player.STATE_ENDED) {
                 player.seekTo(first, 0)
@@ -237,17 +352,27 @@ class AutoplayPicker @Inject constructor(
     // database). `before` are the queue's last songs, oldest first. While the
     // play counts cannot be brought up to date it waits for nothing and
     // throws TotalsFailed, with their words, at once.
-    suspend fun picksAfter(seedId: String, before: List<String>, anchors: List<String>, held: Set<String>): List<String> {
-        val seed = seedTrack(seedId) ?: return emptyList()
+    suspend fun picksAfterDetailed(
+        seedId: String,
+        before: List<String>,
+        anchors: List<String>,
+        held: Set<String>,
+        overridePercent: Int? = null,
+    ): LibraryRadio.MixResult {
+        val seed = seedTrack(seedId) ?: return LibraryRadio.MixResult(emptyList(), 0, emptyList(), emptyList(), serverFetched = false)
         val recent = history.recentlyPlayedIds(RECENT_PLAYS)
         val skip = (recent + seed.id).toHashSet()
         val excluded: suspend (List<String>) -> Set<String> = { ids -> ids.filterTo(HashSet()) { it in skip || it in held } + queuedAmong(ids) }
         val own = catalog.tracksByIdsUnordered(anchors).associateBy { it.id }
         val seeds = listOf(seed) + anchors.mapNotNull(own::get)
-        val mixed = radio.songsLike(seeds, AUTOPLAY_BATCH, excluded, before = before, random = random)
-        if (mixed.isNotEmpty()) return mixed
-        return fallbacks(seed, excluded)
+        val mix = radio.songsLikeDetailed(seeds, AUTOPLAY_BATCH, excluded, before = before, random = random, overridePercent = overridePercent)
+        if (mix.ids.isNotEmpty()) return mix
+        if (mix.effectivePercent == 100) return mix
+        return mix.copy(ids = fallbacks(seed, excluded))
     }
+
+    suspend fun picksAfter(seedId: String, before: List<String>, anchors: List<String>, held: Set<String>): List<String> =
+        picksAfterDetailed(seedId, before, anchors, held).ids
 
     // Which of these songs the queue in use holds, past the player's window
     // too: one read of the queue's rows, never a job of the queue's worker.

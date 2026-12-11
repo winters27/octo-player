@@ -7,11 +7,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.room.withTransaction
+import app.winters.octo.catalog.QUEUE_DELETE_RANGE_SQL
 import app.winters.octo.catalog.QUEUE_HOLDING_SQL
 import app.winters.octo.catalog.QueueAccountEntity
 import app.winters.octo.catalog.QueueEntryEntity
 import app.winters.octo.catalog.QueueListEntity
 import app.winters.octo.catalog.queueQuery
+import app.winters.octo.radio.partitionUpcomingForRetune
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CompletableDeferred
@@ -177,6 +179,7 @@ class QueueWindow(
     private val startingPlays: StartingPlays? = null,
     // The finds a start plays before their rows are written.
     private val finds: FindMap? = null,
+    private val radioSessions: RadioSessionController? = null,
 ) : QueueMirror {
     private val dao = store.dao
     private val apply = QueueApply(store)
@@ -367,6 +370,7 @@ class QueueWindow(
             return PlayAnswer(false, refusal = if (whole == null) NOTHING_TO_PLAY else null)
         }
         handing(listId)
+        if (request.spec !is ListSpec.Radio) radioSessions?.clear()
         postFirstRows(listId) { store.writeList(whole.list, whole.rows) }
         starting[listId] = queueId
         learned(listId, whole.played[whole.start])
@@ -408,6 +412,7 @@ class QueueWindow(
             return PlayAnswer(false, refusal = if (big == null) NOTHING_TO_PLAY else null)
         }
         handing(listId)
+        if (request.spec !is ListSpec.Radio) radioSessions?.clear()
         openBig(big, request.spec.fromServer)
         learned(listId, big.item)
         setPlayer(listOf(big.item), listOf(big.row), 0, read.positionMs, request.shuffle, request.playWhenReady)
@@ -939,6 +944,7 @@ class QueueWindow(
     private fun adopt(generation: Long, now: Player, place: Place? = null) {
         val old = queueId
         queueId = generation
+        radioSessions?.clearIfQueueChanged(generation)
         floors = Floors.NONE
         version++
         places.clear()
@@ -1946,6 +1952,7 @@ class QueueWindow(
         saveState()
         store.cancelBuilders(queueId)
         queueId = 0L
+        radioSessions?.clear()
         places.clear()
         publishPlaces()
         floors = Floors.NONE
@@ -1977,6 +1984,7 @@ class QueueWindow(
         }
         heldForUndo = old
         queueId = fresh
+        radioSessions?.clear()
         floors = Floors.NONE
         places.clear()
         publishPlaces()
@@ -2144,6 +2152,168 @@ class QueueWindow(
         val rows = items.mapIndexed { i, item -> NewRow(entryOf(listId, i.toLong()), item.mediaId, listId, item.mediaMetadata.durationMs ?: 0) }
         val played = items.mapIndexed { i, item -> item.withEntry(entryKey(rows[i].entry)).let { if (autoplay) it.markedAutoplay() else it } }
         insertRun(rows, played, next = false, list = StoredList(listId, source, autoplay = autoplay), autoplay = autoplay)
+    }
+
+    suspend fun replaceRadioUpcoming(
+        expectedQueueId: Long,
+        isReplaceable: (MediaItem) -> Boolean,
+        newTrackIds: List<String>,
+        source: String,
+        autoplay: Boolean,
+        isStillValid: () -> Boolean = { true },
+    ): Boolean {
+        if (queueId != expectedQueueId || expectedQueueId == 0L || !isStillValid()) return false
+        val candidatePlayIds = (places.values.filter { it.play }.map { it.listId } +
+            pendingPlaces.values.filter { it.play }.map { it.listId }).distinct()
+        val cancelledRadioListIds = ArrayList<Long>()
+        for (listId in candidatePlayIds) {
+            val isRadioList = withContext(Dispatchers.IO) {
+                dao.list(listId)?.spec?.let { runCatching { ListSpec.fromJson(it) }.getOrNull() } is ListSpec.Radio
+            }
+            if (!isRadioList) continue
+            val job = store.builderOf(listId)
+            store.cancelBuilder(listId)
+            withContext(Dispatchers.IO) { job?.join() }
+            places.remove(listId)
+            pendingPlaces.remove(listId)
+            cancelledRadioListIds += listId
+        }
+        if (cancelledRadioListIds.isNotEmpty()) publishPlaces()
+        if (queueId != expectedQueueId || !isStillValid()) return false
+
+        val (resolvedItems, lengths) = withContext(Dispatchers.IO) {
+            val followed = renamedSongs(store.db, newTrackIds.map { store.followed(it) })
+            val loaded = items(followed)
+            val lens = songLengths(store, followed)
+            followed.indices.mapNotNull { i -> loaded[i]?.let { followed[i] to it } } to lens
+        }
+        if (queueId != expectedQueueId || !isStillValid()) return false
+
+        val committed = CompletableDeferred<Boolean>()
+        inner().whenNotBlending {
+            if (!committed.isActive || !isStillValid()) {
+                committed.complete(false)
+                return@whenNotBlending
+            }
+            if (queueId != expectedQueueId) {
+                committed.complete(false)
+                return@whenNotBlending
+            }
+            val now = inner()
+            val currentIdx = now.currentMediaItemIndex
+            val currentItem = now.currentMediaItem
+            if (currentItem == null || currentIdx !in 0 until now.mediaItemCount) {
+                committed.complete(false)
+                return@whenNotBlending
+            }
+            val timeline = now.currentTimeline
+            val shuffled = now.shuffleModeEnabled
+            val playedEntries = ArrayList<Long>()
+            var p = timeline.getPreviousWindowIndex(currentIdx, Player.REPEAT_MODE_OFF, shuffled)
+            while (p != C.INDEX_UNSET) {
+                entryOfKey(now.getMediaItemAt(p).entryId)?.let(playedEntries::add)
+                p = timeline.getPreviousWindowIndex(p, Player.REPEAT_MODE_OFF, shuffled)
+            }
+            playedEntries.reverse()
+            val currentEntry = entryOfKey(currentItem.entryId)
+            val upcoming = ArrayList<Pair<Int, MediaItem>>()
+            var idx = timeline.getNextWindowIndex(currentIdx, Player.REPEAT_MODE_OFF, shuffled)
+            while (idx != C.INDEX_UNSET) {
+                upcoming += idx to now.getMediaItemAt(idx)
+                idx = timeline.getNextWindowIndex(idx, Player.REPEAT_MODE_OFF, shuffled)
+            }
+            val partition = partitionUpcomingForRetune(upcoming) { isReplaceable(it.second) }
+            val leadingEntries = partition.leadingPinned.mapNotNull { entryOfKey(it.second.entryId) }
+            val trailingEntries = partition.trailingPinned.mapNotNull { entryOfKey(it.second.entryId) }
+            val removedEntries = partition.replaceable.mapNotNull { entryOfKey(it.second.entryId) }
+            val anchorEntry = entryOfKey(partition.leadingPinned.lastOrNull()?.second?.entryId ?: currentItem.entryId)
+
+            val newListId = store.claimListNow()
+            val newRows = resolvedItems.mapIndexed { i, (id, item) ->
+                NewRow(entryOf(newListId, i.toLong()), id, newListId, lengths[id] ?: item.mediaMetadata.durationMs ?: 0L)
+            }
+            val newMediaItems = resolvedItems.mapIndexed { i, (_, item) ->
+                val stamped = item.withEntry(entryKey(newRows[i].entry))
+                if (autoplay) stamped.markedAutoplay() else stamped.withSource(source)
+            }
+
+            val replaceableIndices = partition.replaceable.map { it.first }
+            if (replaceableIndices.isNotEmpty()) {
+                now.removeRuns(removalRuns(replaceableIndices))
+            }
+            val anchorIndex = anchorEntry?.let { e ->
+                (0 until now.mediaItemCount).firstOrNull { entryOfKey(now.getMediaItemAt(it).entryId) == e }
+            } ?: now.currentMediaItemIndex
+            val insertAt = (anchorIndex + 1).coerceIn(0, now.mediaItemCount)
+            if (newMediaItems.isNotEmpty()) {
+                now.addMediaItems(insertAt, newMediaItems)
+            }
+            if (shuffled && now.mediaItemCount > 0) {
+                val indexByEntry = HashMap<Long, Int>(now.mediaItemCount)
+                for (i in 0 until now.mediaItemCount) {
+                    entryOfKey(now.getMediaItemAt(i).entryId)?.let { indexByEntry[it] = i }
+                }
+                val used = BooleanArray(now.mediaItemCount)
+                val order = ArrayList<Int>(now.mediaItemCount)
+                fun addEntry(entry: Long?) {
+                    val at = entry?.let(indexByEntry::get) ?: return
+                    if (!used[at]) {
+                        used[at] = true
+                        order += at
+                    }
+                }
+                playedEntries.forEach(::addEntry)
+                addEntry(currentEntry)
+                leadingEntries.forEach(::addEntry)
+                newRows.forEach { addEntry(it.entry) }
+                trailingEntries.forEach(::addEntry)
+                for (i in 0 until now.mediaItemCount) {
+                    if (!used[i]) order += i
+                }
+                now.setPlayOrder(order.toIntArray())
+            }
+
+            val insertEdit = if (newRows.isNotEmpty()) {
+                val anchorSpot = if (anchorEntry != null) Spot(after = anchorEntry) else Spot.END
+                QueueEdit.Insert(newRows, anchorSpot, anchorSpot, StoredList(newListId, source, autoplay))
+            } else {
+                null
+            }
+            store.post {
+                store.db.withTransaction {
+                    for (cancelledListId in cancelledRadioListIds) {
+                        dao.joined(cancelledListId)
+                        store.db.openHelper.writableDatabase.execSQL(
+                            QUEUE_DELETE_RANGE_SQL,
+                            arrayOf<Any?>(expectedQueueId, entryOf(cancelledListId, 0), lastEntryOf(cancelledListId)),
+                        )
+                        for (row in dao.pending(cancelledListId)) {
+                            val edit = queueEditOf(row.body)
+                            if (edit !is QueueEdit.AddList) apply.apply(expectedQueueId, edit)
+                        }
+                        dao.deletePending(cancelledListId)
+                    }
+                    if (removedEntries.isNotEmpty()) {
+                        apply.apply(expectedQueueId, QueueEdit.Remove(removedEntries))
+                    }
+                    if (insertEdit != null) {
+                        apply.apply(expectedQueueId, insertEdit)
+                    }
+                }
+                if (insertEdit != null) {
+                    val rows = newRows.map { it.entry }.chunked(900).flatMap { dao.entries(expectedQueueId, it) }
+                    scope.launch { if (this@QueueWindow.queueId == expectedQueueId) know(rows.filter { indexOf(it.entry) != null }) }
+                }
+            }
+            afterEdit()
+            refreshSummary()
+            committed.complete(true)
+        }
+        return try {
+            committed.await()
+        } finally {
+            committed.cancel()
+        }
     }
 
     // ---- Up next past the window ----

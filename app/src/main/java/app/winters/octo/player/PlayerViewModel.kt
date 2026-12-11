@@ -23,9 +23,12 @@ import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.playback.PlaylistStore
 import app.winters.octo.playback.QueueEditor
 import app.winters.octo.playback.QueueEntry
+import app.winters.octo.playback.RadioSessionController
 import app.winters.octo.playback.SleepState
 import app.winters.octo.playback.SleepTimer
 import app.winters.octo.playback.isRadio
+import app.winters.octo.radio.ActiveRadioSession
+import app.winters.octo.radio.DEFAULT_RADIO_DISCOVERY_PERCENT
 import app.winters.octo.player.immersive.BackgroundMode
 import app.winters.octo.player.immersive.LoopPosters
 import app.winters.octo.player.immersive.WashArtwork
@@ -84,11 +87,25 @@ class PlayerViewModel @Inject constructor(
     finds: FindMap,
     private val loopPosters: LoopPosters,
     private val discovery: app.winters.octo.discovery.Discovery,
+    radioSessions: RadioSessionController,
 ) : ViewModel() {
     fun suggestedBy(trackId: String): String? = discovery.suggestedBy(trackId)
     val now: StateFlow<NowPlaying> = playback.now
     val upNext: StateFlow<List<QueueEntry>> = playback.upNext
     val played: StateFlow<List<QueueEntry>> = playback.played
+    val activeRadio: StateFlow<ActiveRadioSession<TrackEntity>?> = radioSessions.session
+    val globalDiscoveryPercent: StateFlow<Int> = settings.prefs
+        .map { it.radioDiscoveryPercent }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DEFAULT_RADIO_DISCOVERY_PERCENT)
+    val libraryOnly: StateFlow<Boolean> = settings.prefs
+        .map { it.libraryOnly }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun retuneRadio(percent: Int) = playback.retuneRadio(percent)
+    fun saveRadioDefault() = playback.saveRadioDefault()
+    fun applyGlobalRadio() = playback.applyGlobalRadio()
 
     // A play just asked for, shown at once until its first song plays.
     val starting: StateFlow<app.winters.octo.playback.StartingPlay?> = playback.starting

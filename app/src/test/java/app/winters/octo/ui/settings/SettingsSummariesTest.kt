@@ -111,9 +111,20 @@ class SettingsSummariesTest {
     }
 
     @Test
+    fun radio() {
+        assertEquals("Song radio balanced (50%) · Live radio", radioSummary(PlayerPrefs()))
+        assertEquals("Song radio from your library · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 0)))
+        assertEquals("Song radio from your library · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 80, libraryOnly = true)))
+        assertEquals("Song radio discovery (75%) · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 75)))
+        assertEquals("Song radio all new (100%) · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 100)))
+        assertEquals("Song radio 35% new · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 35)))
+    }
+
+    @Test
     fun linesUseTheMiddleDotAndNoDashes() {
         val lines = listOf(
             playbackSummary(PlayerPrefs(betweenSongs = BetweenSongs.Crossfade, speed = 1.5f)),
+            radioSummary(PlayerPrefs(radioDiscoveryPercent = 75)),
             streamingSummary(StreamPrefs(), OfflinePrefs()),
             serverStatus(false, Place.Home, now, now),
         )

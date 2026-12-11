@@ -20,10 +20,15 @@ import app.winters.octo.catalog.isFind
 import app.winters.octo.catalog.megabytes
 import app.winters.octo.catalog.queueQuery
 import app.winters.octo.data.spaceWords
+import app.winters.octo.discovery.asTrack
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.listening.PlayTotals
 import app.winters.octo.listening.TotalsFailed
 import app.winters.octo.livelists.LivePicks
+import app.winters.octo.radio.ALL_NEW_EMPTY_NOTICE
+import app.winters.octo.radio.DEFAULT_RADIO_DISCOVERY_PERCENT
+import app.winters.octo.radio.LIBRARY_ONLY_EMPTY_NOTICE
+import app.winters.octo.radio.RadioSessionKind
 import app.winters.octo.ui.library.health.HealthBuild
 import app.winters.octo.ui.paging.ListLoader
 import app.winters.octo.ui.paging.ListLoaders
@@ -94,6 +99,8 @@ class QueueBuilds @Inject constructor(
     private val freeSpace: FreeSpace,
     private val owners: WorkOwners,
     private val radio: Lazy<LibraryRadio>,
+    private val finds: FindMap? = null,
+    private val radioSessions: RadioSessionController? = null,
 ) : QueueFill {
     private val db = store.db
     private val dao = store.dao
@@ -474,13 +481,59 @@ class QueueBuilds @Inject constructor(
             is RadioAround.Album -> { ids -> albumMembers(around.albumId, ids) }
             else -> { _ -> emptySet() }
         }
-        val picks = try {
-            val draw = pool ?: { s, c, e, b -> radio.get().songsLike(s, c, e, b) }
-            draw(seeds, RADIO_LENGTH, excluded, listOf(seedRow.trackId))
+        val mix = try {
+            val draw = pool
+            if (draw != null) {
+                val ids = draw(seeds, RADIO_LENGTH, excluded, listOf(seedRow.trackId))
+                LibraryRadio.MixResult(ids, spec.discoveryPercent ?: DEFAULT_RADIO_DISCOVERY_PERCENT, emptyList(), emptyList(), serverFetched = false)
+            } else {
+                radio.get().songsLikeDetailed(
+                    seeds = seeds,
+                    count = RADIO_LENGTH,
+                    excluded = excluded,
+                    before = listOf(seedRow.trackId),
+                    overridePercent = spec.discoveryPercent,
+                )
+            }
         } catch (e: TotalsFailed) {
             return e.words
         }
-        if (picks.isEmpty()) return "No similar songs found"
+        coroutineContext.ensureActive()
+        val picks = mix.ids
+        val notice = radioShortfallNotice(mix.effectivePercent, picks.size, RADIO_LENGTH)
+        val kind = when (spec.around) {
+            is RadioAround.Album -> RadioSessionKind.AlbumRadio
+            is RadioAround.Artist -> RadioSessionKind.ArtistRadio
+            null -> RadioSessionKind.SongRadio
+        }
+        val excludeIds = when (val around = spec.around) {
+            is RadioAround.Album -> dao.albumFirst(around.albumId, RADIO_SEEDS).mapTo(HashSet()) { it.id } + seedRow.trackId
+            else -> setOf(seedRow.trackId)
+        }
+        val sourceName = spec.source ?: (queueSourceOf(list.source) as? QueueSource.Played)?.name.orEmpty()
+        if (list.queueId !in store.retired()) {
+            radioSessions?.beginSession(
+                queueId = list.queueId,
+                kind = kind,
+                seedId = seedRow.trackId,
+                sourceName = sourceName,
+                around = spec.around,
+                excludeIds = excludeIds,
+                overridePercent = spec.discoveryPercent,
+                appliedPercent = mix.effectivePercent,
+                fetchedOutside = mix.fetchedOutside,
+                fetchedLibrary = mix.fetchedLibrary,
+                shortfallNotice = notice,
+                serverFetched = mix.serverFetched,
+            )
+        }
+        if (picks.isEmpty()) {
+            return when (mix.effectivePercent) {
+                100 -> ALL_NEW_EMPTY_NOTICE
+                0 -> LIBRARY_ONLY_EMPTY_NOTICE
+                else -> "No similar songs found"
+            }
+        }
         val lengths = lengthsOf(picks)
         val rows = picks.filter { it != seedRow.trackId }.distinct().mapIndexed { i, id ->
             val qk = playKey(i + 1L)
@@ -497,8 +550,12 @@ class QueueBuilds @Inject constructor(
 
     // The songs a radio draws its features from: its seed and, for an
     // album's or an artist's radio, their first songs, at most a page.
-    private suspend fun radioSeeds(seedId: String, around: RadioAround?): List<TrackEntity> {
-        val seed = db.dao().track(seedId) ?: return emptyList()
+    internal suspend fun radioSeeds(seedId: String, around: RadioAround?): List<TrackEntity> {
+        val seed = if (isFind(seedId)) {
+            (db.onlineDao().byIds(listOf(seedId)).firstOrNull() ?: finds?.get(seedId))?.asTrack()
+        } else {
+            db.dao().track(seedId)
+        } ?: return emptyList()
         val more = when (around) {
             is RadioAround.Album -> dao.albumFirst(around.albumId, RADIO_SEEDS)
             is RadioAround.Artist -> dao.artistFirst(around.artistId, RADIO_SEEDS)
@@ -508,7 +565,7 @@ class QueueBuilds @Inject constructor(
     }
 
     // Which of these songs are on an album, a chunk at a time.
-    private suspend fun albumMembers(albumId: String, ids: List<String>): Set<String> =
+    internal suspend fun albumMembers(albumId: String, ids: List<String>): Set<String> =
         ids.chunked(900).flatMapTo(HashSet()) { dao.onAlbum(albumId, it) }
 
     // The listed lengths of a page's songs, library and found ones.

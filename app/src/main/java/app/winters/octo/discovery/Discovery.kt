@@ -245,10 +245,10 @@ class Discovery @Inject constructor(
     suspend fun takeIn(found: Discovered): Boolean = !found.arriving.isEmpty && sync.get().takeInArriving(found.arriving)
 
     // The song first, then songs like it.
-    suspend fun radio(seed: TrackEntity, count: Int = RADIO_SONGS): List<TrackEntity> {
+    suspend fun radio(seed: TrackEntity, count: Int = RADIO_SONGS, discoveryPercent: Int? = null): List<TrackEntity> {
         val (client, sourceId) = server() ?: return emptyList()
         val seedId = serverIdOf(client, seed) ?: return emptyList()
-        val similar = resolve(client, sourceId, client.similarSongs(seedId, count))
+        val similar = resolve(client, sourceId, client.similarSongs(seedId, count, discoveryPercent))
         return (listOf(seed) + similar).distinctBy { it.id }
     }
 

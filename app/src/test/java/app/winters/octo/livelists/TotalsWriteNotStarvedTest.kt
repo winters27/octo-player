@@ -92,7 +92,7 @@ class TotalsWriteNotStarvedTest {
                 }
             }
         }
-        val radio = LibraryRadio(db, totals, { _, _ -> emptyList() }, flowOf(PlayerPrefs()), RADIO_PAGE) { NOW }
+        val radio = LibraryRadio(db, totals, { _, _, _ -> emptyList() }, flowOf(PlayerPrefs()), RADIO_PAGE) { NOW }
         radio.hooks = object : RadioHooks() {
             override suspend fun reading() {
                 if (currentCoroutineContext()[HoldsReadHold] != null) events += "radio hold entered"
@@ -137,7 +137,7 @@ class TotalsWriteNotStarvedTest {
         repeat(10) { db.playOn("device:s$it", NOW - it * 1_000L) }
         val rig = LiveRig(db, merge, page = 5).started()
         val totals = rig.totals.totals
-        val radio = LibraryRadio(db, totals, { _, _ -> emptyList() }, flowOf(PlayerPrefs()), RADIO_PAGE) { NOW }
+        val radio = LibraryRadio(db, totals, { _, _, _ -> emptyList() }, flowOf(PlayerPrefs()), RADIO_PAGE) { NOW }
         val seed = db.dao().tracksByIdsUnordered(listOf("device:s1")).single()
         val events = CopyOnWriteArrayList<String>()
         val pageHeld = CompletableDeferred<Unit>()

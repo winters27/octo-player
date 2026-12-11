@@ -72,6 +72,8 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.onStart
 import app.winters.octo.catalog.splitLines
 import app.winters.octo.catalog.isFind
+import app.winters.octo.data.SessionRepository
+import app.winters.octo.data.SessionState
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
@@ -91,6 +93,7 @@ import app.winters.octo.playback.LibraryRadio
 import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.playback.RadioAround
 import app.winters.octo.playback.Shown
+import app.winters.octo.radio.discoveryQuickStartPercent
 import app.winters.octo.sort.SortList
 import app.winters.octo.sort.SortOrder
 import app.winters.octo.sort.Sorted
@@ -101,11 +104,14 @@ import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.rowAlbum
 import app.winters.octo.ui.common.BackButton
 import app.winters.octo.ui.common.CHECK_SETTLE_MS
+import app.winters.octo.ui.common.Choice
+import app.winters.octo.ui.common.ChoiceRequest
 import app.winters.octo.ui.common.DetailTopGap
 import app.winters.octo.ui.common.FavouriteHeart
 import app.winters.octo.ui.common.Feedback
 import app.winters.octo.ui.common.HeaderButton
 import app.winters.octo.ui.common.HeaderControlLine
+import app.winters.octo.ui.common.LocalChoiceSheet
 import app.winters.octo.ui.common.NotInLibraryText
 import app.winters.octo.ui.common.PlayShuffleButtons
 import app.winters.octo.ui.common.QuietButton
@@ -115,6 +121,7 @@ import app.winters.octo.ui.common.SongRow
 import app.winters.octo.ui.common.SortBar
 import app.winters.octo.ui.common.TopOnNewOrder
 import app.winters.octo.ui.common.albums
+import app.winters.octo.ui.common.choiceAnchor
 import app.winters.octo.ui.common.screenPadding
 import app.winters.octo.ui.common.songs
 import app.winters.octo.ui.menu.SongMenuContext
@@ -138,6 +145,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -154,7 +162,8 @@ class ArtistViewModel @AssistedInject constructor(
     private val libraryRadio: LibraryRadio,
     private val feedback: Feedback,
     downloads: Downloads,
-    player: PlayerSettings,
+    private val player: PlayerSettings,
+    sessions: SessionRepository,
     private val loaders: ListLoaders,
     private val reads: LibraryReads,
     db: CatalogDatabase,
@@ -231,6 +240,10 @@ class ArtistViewModel @AssistedInject constructor(
     // Whether there can be a radio: always, since the library alone can make one.
     val radio: StateFlow<Boolean> = MutableStateFlow(true)
 
+    val discoveryRadioAvailable: StateFlow<Boolean> = combine(player.prefs, sessions.state) { prefs, state ->
+        !prefs.libraryOnly && state is SessionState.SignedIn
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     // Plays all their songs in the order shown, or shuffled.
     fun play(shuffle: Boolean) {
         playback.playList(spec, null, shuffle, artist.value?.name)
@@ -245,6 +258,20 @@ class ArtistViewModel @AssistedInject constructor(
         viewModelScope.launch {
             val seed = firstSongs(1).firstOrNull()?.row ?: return@launch
             playRadio(seed, playback, RadioAround.Artist(id), Shown(artist.value?.name ?: seed.artist, null, artist.value?.artwork))
+        }
+    }
+
+    fun startDiscoveryRadio() {
+        viewModelScope.launch {
+            val seed = firstSongs(1).firstOrNull()?.row ?: return@launch
+            val percent = discoveryQuickStartPercent(player.prefs.first().radioDiscoveryPercent)
+            playRadio(
+                seed,
+                playback,
+                RadioAround.Artist(id),
+                Shown(artist.value?.name ?: seed.artist, null, artist.value?.artwork),
+                discoveryPercent = percent,
+            )
         }
     }
 
@@ -302,6 +329,8 @@ fun ArtistScreen(
     val outside = extras?.outside.orEmpty()
     val ownSongs by vm.songs.collectAsStateWithLifecycle()
     val radio by vm.radio.collectAsStateWithLifecycle()
+    val discoveryRadioAvailable by vm.discoveryRadioAvailable.collectAsStateWithLifecycle()
+    val sheet = LocalChoiceSheet.current
     var allSongs by rememberSaveable { mutableStateOf(false) }
     PageArtwork(ArtistRoute(id), artist?.artwork)
     val grid = rememberLazyGridState()
@@ -337,7 +366,32 @@ fun ArtistScreen(
                         factsLine(listOf(albums(a.albumCount), songs(a.songCount))),
                         control = { FavouriteHeart(FavouriteKind.Artist, id) },
                         actions = if (ownSongs.isEmpty()) null else ({
-                            if (radio) HeaderButton(OctoIcons.Radio, "Radio", vm::startRadio)
+                            if (radio) {
+                                HeaderButton(
+                                    OctoIcons.Radio,
+                                    "Radio",
+                                    onClick = {
+                                        if (discoveryRadioAvailable) {
+                                            sheet.show(
+                                                ChoiceRequest(
+                                                    title = "Radio",
+                                                    choices = listOf(
+                                                        Choice("Start radio", "Use your default radio mix"),
+                                                        Choice("Discovery radio", "Lean heavily toward new songs"),
+                                                    ),
+                                                    selected = -1,
+                                                    onPick = { picked ->
+                                                        if (picked == 1) vm.startDiscoveryRadio() else vm.startRadio()
+                                                    },
+                                                ),
+                                            )
+                                        } else {
+                                            vm.startRadio()
+                                        }
+                                    },
+                                    modifier = Modifier.choiceAnchor(sheet),
+                                )
+                            }
                             PlayShuffleButtons({ vm.play(shuffle = false) }, { vm.play(shuffle = true) })
                         }),
                     )

@@ -13,7 +13,7 @@ import app.winters.octo.playback.StreamQuality
 import app.winters.octo.playback.speedLabel
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.StreamPrefs
-import app.winters.octo.radio.RadioDiscovery
+import app.winters.octo.radio.radioDiscoverySummary
 import app.winters.octo.server.CopyRunState
 import app.winters.octo.server.copyStatus
 import app.winters.octo.theme.ThemeChoice
@@ -56,7 +56,7 @@ fun playbackSummary(prefs: PlayerPrefs): String = line(
 
 // Radio's two parts, with how song radio is tuned when it is not as it came.
 fun radioSummary(prefs: PlayerPrefs): String = line(
-    if (prefs.libraryOnly || prefs.radioDiscovery == RadioDiscovery.LibraryOnly) "Song radio from your library" else "Song radio ${prefs.radioDiscovery.label.lowercase()}",
+    radioDiscoverySummary(prefs.radioDiscoveryPercent, prefs.libraryOnly),
     "Live radio",
 )
 

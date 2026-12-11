@@ -40,10 +40,15 @@ import app.winters.octo.playback.readBetweenSongs
 import app.winters.octo.playback.restoredBetweenSongs
 import app.winters.octo.playback.snapSpeed
 import app.winters.octo.player.immersive.BackgroundPrefs
+import app.winters.octo.radio.DEFAULT_RADIO_DISCOVERY_PERCENT
 import app.winters.octo.radio.RadioAdventure
 import app.winters.octo.radio.RadioDiscovery
 import app.winters.octo.radio.RadioTuning
 import app.winters.octo.radio.RadioVariety
+import app.winters.octo.radio.clampDiscoveryPercent
+import app.winters.octo.radio.legacyRadioDiscoveryMirror
+import app.winters.octo.radio.needsDiscoveryReconcile
+import app.winters.octo.radio.resolveRadioDiscoveryPercent
 import app.winters.octo.theme.AccentChoice
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -92,8 +97,8 @@ data class PlayerPrefs(
     val skipSilence: Boolean = false,
     // Similar songs keep playing once the queue runs out.
     val autoplay: Boolean = true,
-    // How Octo's radio is tuned (see RadioTuning).
-    val radioDiscovery: RadioDiscovery = RadioDiscovery.Balanced,
+    val radioDiscoveryPercent: Int = DEFAULT_RADIO_DISCOVERY_PERCENT,
+    val radioDiscovery: RadioDiscovery = legacyRadioDiscoveryMirror(DEFAULT_RADIO_DISCOVERY_PERCENT),
     val radioAdventure: RadioAdventure = RadioAdventure.Balanced,
     val radioVariety: RadioVariety = RadioVariety.Normal,
     val radioFavorites: Boolean = false,
@@ -142,7 +147,7 @@ data class PlayerPrefs(
     val paceIsDefault: Boolean get() = speed == 1f && keepPitch && pitchSemitones == 0
 
     // How radio and Autoplay pick their songs.
-    val radioTuning: RadioTuning get() = RadioTuning(radioDiscovery, radioAdventure, radioVariety, radioFavorites)
+    val radioTuning: RadioTuning get() = RadioTuning(radioDiscoveryPercent, radioAdventure, radioVariety, radioFavorites)
 }
 
 // Where songs play from when a server is connected, and how big a stream
@@ -185,7 +190,7 @@ sealed interface BetweenSongsChange {
 }
 
 // What the player's settings need done when they are first read.
-internal val playerMigrations: List<DataMigration<Preferences>> = listOf(BetweenSongsFirstRead)
+internal val playerMigrations: List<DataMigration<Preferences>> = listOf(BetweenSongsFirstRead, RadioDiscoveryReconcile)
 
 private val Context.playerPrefs by preferencesDataStore("player", produceMigrations = { playerMigrations })
 private val LIVE_BACKGROUND = booleanPreferencesKey("live_background")
@@ -209,6 +214,7 @@ private val PITCH_SEMITONES = intPreferencesKey("pitch_semitones")
 private val SKIP_SILENCE = booleanPreferencesKey("skip_silence")
 private val AUTOPLAY = booleanPreferencesKey("autoplay")
 private val RADIO_DISCOVERY = stringPreferencesKey("radio_discovery")
+private val RADIO_DISCOVERY_PERCENT = intPreferencesKey("radio_discovery_percent")
 private val RADIO_ADVENTURE = stringPreferencesKey("radio_adventure")
 private val RADIO_VARIETY = stringPreferencesKey("radio_variety")
 private val RADIO_FAVORITES = booleanPreferencesKey("radio_favorites")
@@ -300,6 +306,24 @@ internal object BetweenSongsFirstRead : DataMigration<Preferences> {
     override suspend fun cleanUp() = Unit
 }
 
+internal object RadioDiscoveryReconcile : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        needsDiscoveryReconcile(currentData[RADIO_DISCOVERY_PERCENT], currentData[RADIO_DISCOVERY])
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        val rawPct = currentData[RADIO_DISCOVERY_PERCENT]
+        val rawLegacy = currentData[RADIO_DISCOVERY]
+        if (!needsDiscoveryReconcile(rawPct, rawLegacy)) return currentData
+        val resolved = resolveRadioDiscoveryPercent(rawPct, rawLegacy)
+        return currentData.toMutablePreferences().apply {
+            this[RADIO_DISCOVERY_PERCENT] = resolved
+            this[RADIO_DISCOVERY] = legacyRadioDiscoveryMirror(resolved).name
+        }.toPreferences()
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
 @Singleton
 class PlayerSettings internal constructor(private val store: DataStore<Preferences>) {
     @Inject constructor(@ApplicationContext context: Context) : this(context.playerPrefs)
@@ -331,7 +355,10 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
                 .coerceIn(-PITCH_RANGE_SEMITONES, PITCH_RANGE_SEMITONES),
             skipSilence = stored[SKIP_SILENCE] ?: defaults.skipSilence,
             autoplay = stored[AUTOPLAY] ?: defaults.autoplay,
-            radioDiscovery = choice(stored[RADIO_DISCOVERY], defaults.radioDiscovery),
+            radioDiscoveryPercent = resolveRadioDiscoveryPercent(stored[RADIO_DISCOVERY_PERCENT], stored[RADIO_DISCOVERY]),
+            radioDiscovery = legacyRadioDiscoveryMirror(
+                resolveRadioDiscoveryPercent(stored[RADIO_DISCOVERY_PERCENT], stored[RADIO_DISCOVERY]),
+            ),
             radioAdventure = choice(stored[RADIO_ADVENTURE], defaults.radioAdventure),
             radioVariety = choice(stored[RADIO_VARIETY], defaults.radioVariety),
             radioFavorites = stored[RADIO_FAVORITES] ?: defaults.radioFavorites,
@@ -420,8 +447,12 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
         store.edit { it[AUTOPLAY] = on }
     }
 
-    suspend fun setRadioDiscovery(discovery: RadioDiscovery) {
-        store.edit { it[RADIO_DISCOVERY] = discovery.name }
+    suspend fun setRadioDiscoveryPercent(percent: Int) {
+        val clamped = clampDiscoveryPercent(percent)
+        store.edit {
+            it[RADIO_DISCOVERY_PERCENT] = clamped
+            it[RADIO_DISCOVERY] = legacyRadioDiscoveryMirror(clamped).name
+        }
     }
 
     suspend fun setRadioAdventure(adventure: RadioAdventure) {
@@ -521,7 +552,9 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
             it[PITCH_SEMITONES] = player.pitchSemitones.coerceIn(-PITCH_RANGE_SEMITONES, PITCH_RANGE_SEMITONES)
             it[SKIP_SILENCE] = player.skipSilence
             it[AUTOPLAY] = player.autoplay
-            it[RADIO_DISCOVERY] = player.radioDiscovery.name
+            val discoveryPct = clampDiscoveryPercent(player.radioDiscoveryPercent)
+            it[RADIO_DISCOVERY_PERCENT] = discoveryPct
+            it[RADIO_DISCOVERY] = legacyRadioDiscoveryMirror(discoveryPct).name
             it[RADIO_ADVENTURE] = player.radioAdventure.name
             it[RADIO_VARIETY] = player.radioVariety.name
             it[RADIO_FAVORITES] = player.radioFavorites

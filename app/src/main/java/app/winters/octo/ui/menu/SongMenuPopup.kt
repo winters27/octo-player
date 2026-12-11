@@ -171,6 +171,7 @@ private fun SongActionsPage(
     val downloads by vm.downloadStates.collectAsStateWithLifecycle()
     val keptRow by remember(trackId) { vm.kept(trackId) }.collectAsStateWithLifecycle(null)
     val radio by vm.radio.collectAsStateWithLifecycle()
+    val discoveryRadioAvailable by vm.discoveryRadioAvailable.collectAsStateWithLifecycle()
     val canUpgrade by vm.canUpgrade.collectAsStateWithLifecycle()
     val canFindSongs by vm.canFindSongs.collectAsStateWithLifecycle()
     val offersVersions by vm.streamVersions.collectAsStateWithLifecycle()
@@ -198,6 +199,7 @@ private fun SongActionsPage(
         owned = trackId in LocalOwnedFinds.current,
         streamVersions = offersVersions && vm.playingEntry(trackId) != null,
         playlistAdds = vm.playlistAdds,
+        discoveryRadio = radio && discoveryRadioAvailable,
     )
     // A family member whose songs are saved rather than added.
     val saves = vm.family.outside.addLabel != null
@@ -221,6 +223,10 @@ private fun SongActionsPage(
                 SongAction.StartRadio -> GlassMenuAction(OctoIcons.Radio, "Start radio", onClick = {
                     state.close()
                     vm.startRadio(song)
+                })
+                SongAction.DiscoveryRadio -> GlassMenuAction(OctoIcons.Radio, "Discovery radio", onClick = {
+                    state.close()
+                    vm.startDiscoveryRadio(song)
                 })
                 SongAction.Download -> if (saves) {
                     val saved = vm.family.isSaved(trackId)

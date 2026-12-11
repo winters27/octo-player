@@ -100,13 +100,21 @@ private fun AlbumMenu(target: CollectionTarget.Album, state: CollectionMenuState
     // From the row as it stands, so the menu opens on the right choice.
     val spot by remember(target) { vm.spotOf(pin) }.collectAsStateWithLifecycle(pinSpot(vm.pinned.value, pin))
     val radio by vm.radio.collectAsStateWithLifecycle()
+    val discoveryRadioAvailable by vm.discoveryRadioAvailable.collectAsStateWithLifecycle()
     val canUpgrade by vm.canUpgrade.collectAsStateWithLifecycle()
     // Read again when the album's songs change, as after a FLAC lands.
     val lossy by produceState(0, target, canUpgrade, changes) {
         value = if (canUpgrade) vm.upgradableInAlbum(target.id).count else 0
     }
     val shown = album ?: return
-    val actions = albumActions(canDownload = canDownload, favourite = target.id in favourites, pin = spot, radio = radio, lossy = lossy)
+    val actions = albumActions(
+        canDownload = canDownload,
+        favourite = target.id in favourites,
+        pin = spot,
+        radio = radio,
+        lossy = lossy,
+        discoveryRadio = radio && discoveryRadioAvailable,
+    )
     CollectionActionsPage(
         shown.title,
         shown.artist,
@@ -121,6 +129,7 @@ private fun AlbumMenu(target: CollectionTarget.Album, state: CollectionMenuState
             CollectionAction.Download -> vm.downloadAlbum(target.id)
             CollectionAction.GoToArtist -> onOpen(ArtistRoute(shown.artistId))
             CollectionAction.StartRadio -> vm.startAlbumRadio(target.id)
+            CollectionAction.DiscoveryRadio -> vm.startDiscoveryRadio(target)
             else -> favouriteOrPin(action, vm, FavouriteKind.Album, pin)
         }
     }
@@ -130,13 +139,23 @@ private fun AlbumMenu(target: CollectionTarget.Album, state: CollectionMenuState
 private fun ArtistMenu(target: CollectionTarget.Artist, state: CollectionMenuState, vm: CollectionMenuViewModel) {
     val artist by remember(target) { vm.artist(target.id) }.collectAsStateWithLifecycle(null)
     val radio by vm.radio.collectAsStateWithLifecycle()
+    val discoveryRadioAvailable by vm.discoveryRadioAvailable.collectAsStateWithLifecycle()
     val favourites by vm.favouriteArtists.collectAsStateWithLifecycle()
     val pin = PinKey(PinKind.Artist, target.id)
     val spot by remember(target) { vm.spotOf(pin) }.collectAsStateWithLifecycle(pinSpot(vm.pinned.value, pin))
     val shown = artist ?: return
-    val actions = artistActions(radio, favourite = target.id in favourites, pin = spot)
+    val actions = artistActions(
+        radio = radio,
+        favourite = target.id in favourites,
+        pin = spot,
+        discoveryRadio = radio && discoveryRadioAvailable,
+    )
     CollectionActionsPage(shown.name, albums(shown.albumCount), { Artwork(shown.artwork, 40.dp, shape = CircleShape) }, target, actions, state, vm) { action ->
-        if (action == CollectionAction.StartRadio) vm.startRadio(target.id) else favouriteOrPin(action, vm, FavouriteKind.Artist, pin)
+        when (action) {
+            CollectionAction.StartRadio -> vm.startRadio(target.id)
+            CollectionAction.DiscoveryRadio -> vm.startDiscoveryRadio(target)
+            else -> favouriteOrPin(action, vm, FavouriteKind.Artist, pin)
+        }
     }
 }
 
@@ -227,6 +246,7 @@ private fun CollectionActionsPage(
                 CollectionAction.Download -> OctoIcons.Download to "Download"
                 CollectionAction.FindFlac -> OctoIcons.Lossless to findHigherQualityLabel(lossy)
                 CollectionAction.StartRadio -> OctoIcons.Radio to "Start radio"
+                CollectionAction.DiscoveryRadio -> OctoIcons.Radio to "Discovery radio"
                 CollectionAction.AddToFavourites -> OctoIcons.Like to "Add to favorites"
                 CollectionAction.RemoveFromFavourites -> OctoIcons.Liked to "Remove from favorites"
                 CollectionAction.PinToHome -> OctoIcons.Pin to "Pin to Home"

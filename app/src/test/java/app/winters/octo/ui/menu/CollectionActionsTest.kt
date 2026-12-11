@@ -87,6 +87,18 @@ class CollectionActionsTest {
     }
 
     @Test
+    fun discoveryRadioFollowsStartRadioOnAlbumsAndArtists() {
+        assertEquals(
+            listOf(Play, Shuffle, PlayNext, AddToQueue, StartRadio, CollectionAction.DiscoveryRadio, AddToPlaylist, AddToFavourites, PinToHome, GoToArtist),
+            albumActions(canDownload = false, radio = true, discoveryRadio = true),
+        )
+        assertEquals(
+            listOf(Play, Shuffle, PlayNext, AddToQueue, StartRadio, CollectionAction.DiscoveryRadio, AddToFavourites, PinToHome),
+            artistActions(radio = true, discoveryRadio = true),
+        )
+    }
+
+    @Test
     fun aPinsSpotComesFromTheRowHomeShows() {
         val a = PinKey(PinKind.Album, "a")
         val b = PinKey(PinKind.Artist, "b")

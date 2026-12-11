@@ -185,10 +185,16 @@ internal class Crossfader(
     private var upkeepPosted = false
     private val runUpkeep = Runnable { applyUpkeep() }
 
+    private val blendWait = ArrayList<() -> Unit>()
+    private var blendWaitPosted = false
+    private val runBlendWait = Runnable { applyBlendWait() }
+
     // Whether a blend is under way or being set up: a spare loaded, a
     // generation registered or handed over. The app's own queue upkeep
     // waits while it is.
     val busy: Boolean get() = loadedFor != C.INDEX_UNSET || registered >= 0 || handedOver >= 0
+
+    val blendingNow: Boolean get() = outgoing != null || handedOver >= 0
 
     // Whether a blend's start is registered and not yet handed over.
     internal val armed: Boolean get() = registered >= 0
@@ -369,10 +375,35 @@ internal class Crossfader(
         idle()
     }
 
+    fun deferBlend(write: () -> Unit) {
+        if (!blendingNow) {
+            write()
+            return
+        }
+        blendWait += write
+    }
+
+    private fun scheduleBlendDrain() {
+        if (blendingNow || blendWait.isEmpty() || blendWaitPosted) return
+        blendWaitPosted = true
+        handler.post(runBlendWait)
+    }
+
+    private fun applyBlendWait() {
+        blendWaitPosted = false
+        if (blendingNow || blendWait.isEmpty()) return
+        val queued = blendWait.toList()
+        blendWait.clear()
+        queued.forEach { it() }
+    }
+
     fun release() {
         handler.removeCallbacks(check)
         handler.removeCallbacks(runUpkeep)
+        handler.removeCallbacks(runBlendWait)
         upkeep.clear()
+        blendWait.clear()
+        blendWaitPosted = false
         disarm(BlendDisarm.EDIT)
         finishFade()
         tail?.job?.cancel()
@@ -1081,6 +1112,7 @@ internal class Crossfader(
         if (g >= 0) mixer?.outgoingStopped(g)
         lastPosition = -1
         player.endFade()
+        scheduleBlendDrain()
         idle()
         schedule(0)
     }

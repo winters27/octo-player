@@ -16,10 +16,11 @@ internal class RadioRig(
     val merge: CatalogMerge = db.testMerge(null),
     page: Int = RADIO_PAGE,
     prefs: PlayerPrefs = PlayerPrefs(),
+    owned: () -> Set<String> = { emptySet() },
 ) {
     val totals = TotalsRig(db, merge)
     var suggestions: List<TrackEntity> = emptyList()
-    val radio = LibraryRadio(db, totals.totals, { _, _ -> suggestions }, flowOf(prefs), page) { NOW }
+    val radio = LibraryRadio(db, totals.totals, { _, _, _ -> suggestions }, flowOf(prefs), page, owned) { NOW }
 
     suspend fun started(): RadioRig = apply { totals.started() }
 }

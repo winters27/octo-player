@@ -102,6 +102,8 @@ class OutputSwitch(private val local: OctoPlayer, private val mirror: () -> Queu
 
     override fun upkeep(write: () -> Unit) = active.upkeep(write)
 
+    override fun whenNotBlending(write: () -> Unit) = active.whenNotBlending(write)
+
     override fun putBack(runs: List<Pair<Int, List<MediaItem>>>, order: IntArray) {
         active.putBack(runs, order)
         mirror()?.added(runs.flatMap { it.second }, playing)

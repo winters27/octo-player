@@ -146,12 +146,15 @@ import app.winters.octo.design.rememberIconAccent
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.design.Spinner
 import app.winters.octo.design.elevation3
 import app.winters.octo.playback.AudioQuality
 import app.winters.octo.playback.NowPlaying
 import app.winters.octo.playback.SleepState
 import app.winters.octo.playback.sleepSummary
 import app.winters.octo.playback.speedLabel
+import app.winters.octo.radio.effectiveDiscoveryPercent
+import app.winters.octo.radio.radioDiscoveryLabel
 import app.winters.octo.player.immersive.CoverFadeMs
 import app.winters.octo.player.immersive.PlayerBackground
 import app.winters.octo.player.immersive.movingBackgroundFps
@@ -213,6 +216,9 @@ fun AnimatedVisibilityScope.PlayerOverlay(
     val prefs by model.prefs.collectAsStateWithLifecycle()
     val animated by model.animatedArt.collectAsStateWithLifecycle()
     val lyricsWanted by model.lyricsOpen.collectAsStateWithLifecycle()
+    val activeRadio by model.activeRadio.collectAsStateWithLifecycle()
+    val globalDiscoveryPercent by model.globalDiscoveryPercent.collectAsStateWithLifecycle()
+    val libraryOnly by model.libraryOnly.collectAsStateWithLifecycle()
     val configuration = LocalConfiguration.current
     val upright = configuration.screenHeightDp >= configuration.screenWidthDp
     // The tall loop's poster, which the background and the words follow,
@@ -263,6 +269,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
     // Lyrics cover the tall loop with the background, so it holds meanwhile.
     val tallPlay = rememberLoopPlay(open && !lyricsOpen)
     var showQueue by remember { mutableStateOf(false) }
+    var showRadioMix by remember { mutableStateOf(false) }
     // The sleep timer and the speed share one glass card: speed opens from
     // the timer as its next page, or on its own from the speed mark.
     var showTime by remember { mutableStateOf(false) }
@@ -381,6 +388,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
                     onOpenArtist,
                     onOpenAlbum,
                     onOpenQueue = { showQueue = true },
+                    onOpenRadioMix = { showRadioMix = true },
                     onOpenSleep = {
                         timePages.reset(TimePage.Sleep)
                         showTime = true
@@ -393,13 +401,29 @@ fun AnimatedVisibilityScope.PlayerOverlay(
                 )
             }
         }
-        QueueSheets(model, now.shuffle, visible = showQueue, onDismiss = { showQueue = false }, backdrop = backdrop)
+        QueueSheets(
+            model,
+            now.shuffle,
+            visible = showQueue,
+            onDismiss = { showQueue = false },
+            backdrop = backdrop,
+            onOpenRadioMix = { showRadioMix = true },
+        )
         LyricsChooserPanel(
             visible = showLyricsChooser,
             now = now,
             model = model,
             backdrop = backdrop,
             onDismiss = { showLyricsChooser = false },
+        )
+        RadioMixSheet(
+            visible = showRadioMix,
+            session = activeRadio,
+            globalPercent = globalDiscoveryPercent,
+            libraryOnly = libraryOnly,
+            onRetune = model::retuneRadio,
+            onSaveDefault = model::saveRadioDefault,
+            onDismiss = { showRadioMix = false },
         )
         GlassPopup(
             visible = showTime,
@@ -431,6 +455,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
     onOpenArtist: (String) -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenQueue: () -> Unit,
+    onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
     onOpenSpeed: () -> Unit,
     onChooseLyrics: () -> Unit,
@@ -448,7 +473,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
         CompositionLocalProvider(LocalContentColor provides (topInk ?: LocalContentColor.current)) { TopLine(now, model, onClose, onOpenAlbum) }
     }
     val controls: @Composable (Boolean) -> Unit = { roomy ->
-        with(player) { Controls(now, model, lyricsOpen, onClose, onOpenArtist, onOpenQueue, onOpenSleep, onOpenSpeed, roomy) }
+        with(player) { Controls(now, model, lyricsOpen, onClose, onOpenArtist, onOpenQueue, onOpenRadioMix, onOpenSleep, onOpenSpeed, roomy) }
     }
     val lyricsBar: @Composable () -> Unit = { LyricsBar(now, model, onChooseLyrics, onClose, Modifier.bleed(LyricsBarBleed)) }
     BoxWithConstraints(
@@ -516,7 +541,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
                     UprightPlayer(
                         now, model, calm, folded = lyricsOpen, shown = { shown },
                         header = header, artModifier = artModifier,
-                        onClose = onClose, onOpenArtist = onOpenArtist, onOpenQueue = onOpenQueue, onOpenSleep = onOpenSleep, onOpenSpeed = onOpenSpeed,
+                        onClose = onClose, onOpenArtist = onOpenArtist, onOpenQueue = onOpenQueue, onOpenRadioMix = onOpenRadioMix, onOpenSleep = onOpenSleep, onOpenSpeed = onOpenSpeed,
                     )
                 }
                 AnimatedVisibility(
@@ -743,6 +768,7 @@ private fun AnimatedVisibilityScope.Controls(
     onClose: () -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenQueue: () -> Unit,
+    onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
     onOpenSpeed: () -> Unit,
     roomy: Boolean,
@@ -759,7 +785,7 @@ private fun AnimatedVisibilityScope.Controls(
             Volume(model)
         }
         Spacer(Modifier.height(gap))
-        SwitchRow(now, model, lyricsOpen, onOpenQueue, onOpenSleep)
+        SwitchRow(now, model, lyricsOpen, onOpenQueue, onOpenRadioMix, onOpenSleep)
         Spacer(Modifier.height(gap))
     }
 }
@@ -781,6 +807,7 @@ private fun AnimatedVisibilityScope.UprightPlayer(
     onClose: () -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenQueue: () -> Unit,
+    onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
     onOpenSpeed: () -> Unit,
 ) {
@@ -796,7 +823,7 @@ private fun AnimatedVisibilityScope.UprightPlayer(
         Box(look) { BarBlock(now, model, onOpenSpeed) }
         Box(look) { Transport(now, model) }
         Box(look) { Volume(model) }
-        Box(look) { SwitchRow(now, model, false, onOpenQueue, onOpenSleep) }
+        Box(look) { SwitchRow(now, model, false, onOpenQueue, onOpenRadioMix, onOpenSleep) }
     }
 }
 
@@ -923,55 +950,130 @@ private fun BarBlock(now: NowPlaying, model: PlayerViewModel, onOpenSpeed: () ->
 // shuffle or repeat: its queue button lists the stations being surfed, and
 // the sleep timer stays.
 @Composable
-private fun SwitchRow(now: NowPlaying, model: PlayerViewModel, lyricsOpen: Boolean, onOpenQueue: () -> Unit, onOpenSleep: () -> Unit) {
+private fun SwitchRow(
+    now: NowPlaying,
+    model: PlayerViewModel,
+    lyricsOpen: Boolean,
+    onOpenQueue: () -> Unit,
+    onOpenRadioMix: () -> Unit,
+    onOpenSleep: () -> Unit,
+) {
     val live = now.live
-    Row(
+    val activeRadio by model.activeRadio.collectAsStateWithLifecycle()
+    val globalDiscoveryPercent by model.globalDiscoveryPercent.collectAsStateWithLifecycle()
+    val libraryOnly by model.libraryOnly.collectAsStateWithLifecycle()
+    val session = activeRadio
+    Column(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (live != null) {
-            if (live.lineup.shows) {
-                val sheet = LocalChoiceSheet.current
+        if (live == null && session != null) {
+            val effective = effectiveDiscoveryPercent(globalDiscoveryPercent, session.overridePercent, libraryOnly)
+            RadioMixPill(
+                effectivePercent = effective,
+                isRetuning = session.isRetuning,
+                hasNotice = session.shortfallNotice != null,
+                onClick = onOpenRadioMix,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+        ) {
+            if (live != null) {
+                if (live.lineup.shows) {
+                    val sheet = LocalChoiceSheet.current
+                    ActionButton(
+                        icon = OctoIcons.Queue,
+                        description = "Stations",
+                        on = false,
+                        onClick = { sheet.show(stationList(live.lineup, model::playAt)) },
+                    )
+                }
+                SleepCircle(model, onClick = onOpenSleep)
+            } else {
+                ActionButton(
+                    icon = OctoIcons.Lyrics,
+                    description = "Lyrics",
+                    on = lyricsOpen,
+                    state = if (lyricsOpen) "Showing" else "Hidden",
+                    onClick = model::toggleLyrics,
+                )
                 ActionButton(
                     icon = OctoIcons.Queue,
-                    description = "Stations",
+                    description = "Up next",
                     on = false,
-                    onClick = { sheet.show(stationList(live.lineup, model::playAt)) },
+                    onClick = onOpenQueue,
+                )
+                SleepCircle(model, onClick = onOpenSleep)
+                ActionButton(
+                    icon = OctoIcons.Shuffle,
+                    description = "Shuffle",
+                    on = now.shuffle,
+                    onClick = model::toggleShuffle,
+                )
+                ActionButton(
+                    icon = if (now.repeatMode == Player.REPEAT_MODE_ONE) OctoIcons.RepeatOne else OctoIcons.Repeat,
+                    description = "Repeat",
+                    on = now.repeatMode != Player.REPEAT_MODE_OFF,
+                    state = when (now.repeatMode) {
+                        Player.REPEAT_MODE_ALL -> "All songs"
+                        Player.REPEAT_MODE_ONE -> "This song"
+                        else -> "Off"
+                    },
+                    onClick = model::cycleRepeat,
                 )
             }
-            SleepCircle(model, onClick = onOpenSleep)
-        } else {
-            ActionButton(
-                icon = OctoIcons.Lyrics,
-                description = "Lyrics",
-                on = lyricsOpen,
-                state = if (lyricsOpen) "Showing" else "Hidden",
-                onClick = model::toggleLyrics,
+        }
+    }
+}
+
+@Composable
+private fun RadioMixPill(
+    effectivePercent: Int,
+    isRetuning: Boolean,
+    hasNotice: Boolean,
+    onClick: () -> Unit,
+) {
+    Glaze(
+        Modifier
+            .height(28.dp)
+            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics {
+                contentDescription = "Radio mix, ${radioDiscoveryLabel(effectivePercent)}, $effectivePercent percent"
+            },
+        backdrop = LocalHaze.current,
+        film = GlazeClearFilm,
+        picture = LocalGlassBackdrop.current,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                painterResource(OctoIcons.Radio),
+                contentDescription = null,
+                tint = LocalContentColor.current,
+                modifier = Modifier.size(13.dp),
             )
-            ActionButton(
-                icon = OctoIcons.Queue,
-                description = "Up next",
-                on = false,
-                onClick = onOpenQueue,
+            Text(
+                text = "Radio mix · $effectivePercent%",
+                style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                color = LocalContentColor.current,
+                maxLines = 1,
             )
-            SleepCircle(model, onClick = onOpenSleep)
-            ActionButton(
-                icon = OctoIcons.Shuffle,
-                description = "Shuffle",
-                on = now.shuffle,
-                onClick = model::toggleShuffle,
-            )
-            ActionButton(
-                icon = if (now.repeatMode == Player.REPEAT_MODE_ONE) OctoIcons.RepeatOne else OctoIcons.Repeat,
-                description = "Repeat",
-                on = now.repeatMode != Player.REPEAT_MODE_OFF,
-                state = when (now.repeatMode) {
-                    Player.REPEAT_MODE_ALL -> "All songs"
-                    Player.REPEAT_MODE_ONE -> "This song"
-                    else -> "Off"
-                },
-                onClick = model::cycleRepeat,
-            )
+            if (hasNotice) {
+                Box(
+                    Modifier
+                        .size(5.dp)
+                        .background(accentInk, CircleShape),
+                )
+            }
+            if (isRetuning) {
+                Spinner(size = 11.dp, color = LocalContentColor.current)
+            }
         }
     }
 }
