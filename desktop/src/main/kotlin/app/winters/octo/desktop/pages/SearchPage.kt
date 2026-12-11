@@ -193,7 +193,7 @@ private fun look(online: OnlinePhase, wanted: Boolean, count: Int): OutsideLook 
 )
 
 // Whether the server is asked for what it found online at all.
-private fun AppState.wantsOnline(): Boolean = connection?.acquires == true && !settings.current.libraryOnly
+private fun AppState.wantsOnline(): Boolean = connection?.acquires == true && !libraryOnlyNow
 
 // Above the songs: nothing found, or the artists (the library's, then
 // those found online, when the library has some) and the songs' heading.

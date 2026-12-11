@@ -253,7 +253,7 @@ class RadioRetuneAndMigrationTest {
         assertEquals(setOf("new1", "new2", "e1"), upcomingAtAllNew.map { it.song.id }.toSet())
 
         app.settings.update { it.copy(playback = it.playback.copy(radioDiscoveryPercent = 30)) }
-        val conflict = settingsDiscoveryConflict(30, app.activeRadioSession, app.settings.current.libraryOnly)
+        val conflict = settingsDiscoveryConflict(30, app.activeRadioSession, app.libraryOnlyNow)
         assertNotNull(conflict)
         assertEquals("Active radio stays at 100% for this session", conflict?.message)
         assertEquals(100, app.activeRadioSession?.appliedPercent)

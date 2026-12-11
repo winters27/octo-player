@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.leaveFoundSongs
 import app.winters.octo.desktop.home.AlbumShelf
 import app.winters.octo.desktop.home.SHELF_SIZE
 import app.winters.octo.desktop.home.pinnedFirst
@@ -348,6 +349,9 @@ private fun ResumeCard(app: AppState, offer: ResumeOffer) {
             offer.artist?.let { Txt(it, OctoType.bodySmall, OctoColors.TextSecondary) }
         }
         GlazeCapsule(null, "Not now", { app.queueSync.dismiss(offer) })
-        GlazeCapsule(OctoIcons.Play, "Resume", { app.queueSync.take(offer) }, lit = true)
+        GlazeCapsule(OctoIcons.Play, "Resume", {
+            app.queueSync.take(offer)
+            app.leaveFoundSongs()
+        }, lit = true)
     }
 }

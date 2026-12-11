@@ -1,7 +1,9 @@
 package app.winters.octo.desktop.ui
 
 import app.winters.octo.ui.family.SAVE
-import app.winters.octo.ui.family.outsideActions
+import app.winters.octo.desktop.addOutside
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.refusalNote
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -90,10 +92,12 @@ fun FetchButton(
     tint: Color = OctoColors.TextPrimary.copy(alpha = 0.7f),
     ink: Color = OctoColors.TextPrimary,
 ) {
-    // A family member who saves songs rather than adding them gets a heart.
-    if (outsideActions(app.family.me).addLabel != null) {
-        SaveHeart(app, song, size, iconSize, tint)
-        return
+    // An account whose add saves gets a heart; one with no add on this
+    // server, a quiet globe that says why.
+    when (app.outside.add) {
+        OutsideAdd.Save -> return SaveHeart(app, song, size, iconSize, tint)
+        OutsideAdd.None -> return OutsideNoteMark(app, size, iconSize)
+        OutsideAdd.Download -> Unit
     }
     val fetches = app.fetches ?: return
     val phases by fetches.phases.collectAsState()
@@ -111,7 +115,7 @@ fun FetchButton(
             Modifier
                 .size(size)
                 .hoverLift(CircleShape, clickable = canAsk || canFollow)
-                .clickable(enabled = canAsk || canFollow) { if (canAsk) fetches.request(song.id) else app.followDownload(song.id) }
+                .clickable(enabled = canAsk || canFollow) { if (canAsk) app.addOutside(song) else app.followDownload(song.id) }
                 .semantics {
                     contentDescription = "Add to your library"
                     stateDescription = phaseText(phase)
@@ -140,7 +144,7 @@ private fun SaveHeart(app: AppState, song: Song, size: Dp, iconSize: Dp, tint: C
             Modifier
                 .size(size)
                 .hoverLift(CircleShape)
-                .clickable { app.setStarred(listOf(song), !saved) }
+                .clickable { app.addOutside(song) }
                 .semantics {
                     contentDescription = SAVE
                     stateDescription = if (saved) "Saved" else "Not saved"
@@ -148,6 +152,18 @@ private fun SaveHeart(app: AppState, song: Song, size: Dp, iconSize: Dp, tint: C
             contentAlignment = Alignment.Center,
         ) {
             Glyph(if (saved) OctoIcons.Liked else OctoIcons.Like, size = iconSize, tint = if (saved) OctoColors.Accent else tint)
+        }
+    }
+}
+
+// Where the plus would be for an account that cannot add on this server: a
+// quiet globe whose hover says why.
+@Composable
+private fun OutsideNoteMark(app: AppState, size: Dp, iconSize: Dp) {
+    val note = refusalNote(app.outsideMusic, app.outside.add)
+    OctoTooltip(note) {
+        Box(Modifier.size(size).semantics { contentDescription = note }, contentAlignment = Alignment.Center) {
+            Glyph(OctoIcons.Globe, size = iconSize, tint = OctoColors.TextMuted)
         }
     }
 }

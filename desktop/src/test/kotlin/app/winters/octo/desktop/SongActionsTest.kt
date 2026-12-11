@@ -386,7 +386,7 @@ class SongActionsTest {
     fun libraryOnlyGivesAnOnlineArtistNoSongs() {
         artistWith("found-a" to true)
         val app = app()
-        app.settings.update { it.copy(libraryOnly = true) }
+        app.settings.update { it.copy(libraryOnlyChoice = true) }
         val songs = runBlocking { app.artistSongs("ar1") }
         assertEquals(emptyList<Song>(), songs)
     }

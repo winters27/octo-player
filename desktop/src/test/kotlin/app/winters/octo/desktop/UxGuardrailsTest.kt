@@ -79,6 +79,23 @@ class UxGuardrailsTest {
         assertTrue(outsidePartSection.items.any { it is OmniItem.AlbumHit && it.outside })
     }
 
+    // Fetches' download asks take a grant only OutsideAdds.kt holds, so
+    // every ask goes through the dispatcher; counted, never `contains`.
+    @Test
+    fun outsideDownloadsAreAskedOnlyThroughTheDispatcher() {
+        val sources = root.walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .associate { it.relativeTo(root).invariantSeparatorsPath to it.readText() }
+        fun count(text: String, pattern: String) = Regex(pattern).findAll(text).count()
+        fun filesWith(pattern: String) = sources.filterValues { count(it, pattern) > 0 }.keys
+        assertEquals(setOf("OutsideAdds.kt"), filesWith("""\bDownloadGranted\b"""))
+        assertEquals(setOf("OutsideAdds.kt"), filesWith("""(object|class)\s+\w+[^\n{]*:\s*OutsideDownloadOk\b"""))
+        val dispatcher = sources.getValue("OutsideAdds.kt")
+        assertEquals(3, count(dispatcher, """\.request(Album)?\([^\n]*DownloadGranted\)"""))
+        assertEquals(1, sources.values.sumOf { count(it, """\bdownloadGrantForTests\(""") })
+        assertEquals(1, sources.values.sumOf { count(it, """\boutsideActions\(""") })
+        assertEquals(1, count(sources.getValue("AppState.kt"), """\boutsideActions\("""))
+    }
+
     @Test
     fun playQueueCachesSnapshotsBetweenMutations() {
         val queue = PlayQueue()

@@ -86,6 +86,11 @@ import app.winters.octo.desktop.search.SearchFilter
 import app.winters.octo.desktop.liveradio.FoundSong
 import app.winters.octo.desktop.liveradio.LiveHeart
 import app.winters.octo.desktop.search.FetchPhase
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.ReturnReads
+import app.winters.octo.server.refusalNote
+import app.winters.octo.ui.family.OutsideActions
 import app.winters.octo.ui.family.outsideActions
 import app.winters.octo.ui.family.upgradeAllowed
 import app.winters.octo.playback.stoppedLine
@@ -356,18 +361,26 @@ class AppState(
         find = { query -> search?.search(query, SearchFilter.Songs)?.let { found -> found.library.songs.map { FoundSong(it, true) } + found.outside.songs.map { FoundSong(it, false) } } },
         star = { song, on -> setStarred(listOf(fetches?.landedId(song.id)?.let { id -> song.copy(id = id) } ?: song), on) },
         missed = { _, query -> searchFor(query) },
-        // Octo downloads a song found online once asked; a family member
-        // who saves songs saves it instead.
-        add = { song ->
-            val fetching = fetches
-            if (fetching != null && outsideActions(family.me).addLabel == null) fetching.request(song.id) else setStarred(listOf(song), true)
-        },
+        add = { song -> addOutside(song) },
         landed = { song -> fetches?.phase(song.id) == FetchPhase.Done },
+        outsideAdd = { outside.add },
     )
 
     // Family, on an Octo server with it on: the account's abilities, which song actions and
     // the Family page follow.
     val family = FamilyModel({ connection?.client }, { connection?.family == true }, scope)
+
+    // The server's Outside music, as the connection in use reports it; an
+    // older server, or none, streams and saves.
+    val outsideMusic: OutsideMusic get() = connection?.outsideMusic ?: OutsideMusic.Unreported
+
+    // What a song found online offers this account on this server: the one
+    // value every add, menu and button reads.
+    val outside: OutsideActions get() = outsideActions(family.me.takeIf { connection?.family == true }, outsideMusic)
+
+    // Library songs only as it holds now: the person's choice, or a server
+    // with songs found online off.
+    val libraryOnlyNow: Boolean get() = settings.current.libraryOnly(outsideMusic)
 
     // The animated art kept with downloaded albums.
     private val keptLoops: KeptLoops = KeptLoops(http) { offline.folder }
@@ -772,7 +785,7 @@ class AppState(
                 .map { it.song }
                 .takeLast(10)
                 .reversed()
-            val libOnly = settings.current.libraryOnly
+            val libOnly = libraryOnlyNow
             val baseTuning = settings.current.playback.radioTuning
             val effPct = effectiveDiscoveryPercent(baseTuning.clampedDiscoveryPercent, activeRadioSession?.overridePercent, libOnly)
             val tuning = baseTuning.copy(discoveryPercent = effPct)
@@ -797,7 +810,7 @@ class AppState(
             effectiveDiscoveryPercent(
                 settings.current.playback.radioDiscoveryPercent,
                 activeRadioSession?.overridePercent,
-                settings.current.libraryOnly,
+                libraryOnlyNow,
             )
         },
         onCommitted = { seed, songs, effPct ->
@@ -829,6 +842,10 @@ class AppState(
     internal var extensionsAsked: Job? = null
         private set
 
+    // When the server's extensions were last read on coming back to the
+    // window; the start's own read counts.
+    private val returnReads = ReturnReads()
+
     init {
         scope.launch { player.lengths.corrected.collect { realLengths = it } }
         if (listeningRoot != null) {
@@ -858,9 +875,34 @@ class AppState(
     // shows what it gained. The pages read it afresh only when its list
     // changed, and only while it is still the one shown.
     private fun refreshExtensions(restored: Connection) {
+        returnReads.sent(System.currentTimeMillis())
         extensionsAsked = scope.launch {
             val fresh = accounts.refreshExtensions(restored) ?: return@launch
-            if (connection === restored) useConnection(fresh)
+            if (connection !== restored) return@launch
+            useConnection(fresh)
+            if (!fresh.outsideMusic.showsOutside) leaveFoundSongs()
+        }
+    }
+
+    // The window came back: what the server offers is read again, at most
+    // once a minute, counted from the last read sent, so a change to its
+    // Outside music shows without signing in again. The pages are read
+    // afresh only when the mode changed; another change to the list is
+    // kept. Answers the read, or null when none was sent (`nowMs` is the
+    // clock, for tests).
+    fun refreshOnReturn(nowMs: Long = System.currentTimeMillis()): Job? {
+        val asked = connection ?: return null
+        if (!returnReads.due(nowMs)) return null
+        returnReads.sent(nowMs)
+        return scope.launch {
+            val fresh = accounts.refreshExtensions(asked) ?: return@launch
+            if (connection !== asked) return@launch
+            if (fresh.outsideMusic == asked.outsideMusic) {
+                connection = fresh
+                return@launch
+            }
+            useConnection(fresh)
+            if (!fresh.outsideMusic.showsOutside) leaveFoundSongs()
         }
     }
 
@@ -917,14 +959,14 @@ class AppState(
 
     private fun followRadioSession() {
         scope.launch {
-            settings.state.map { it.libraryOnly }.distinctUntilChanged().drop(1).collect { libraryOnly ->
+            settings.state.map { it.libraryOnlyChoice }.distinctUntilChanged().drop(1).collect {
                 val session = activeRadioSession
                 autoplay.clearDoneFor(recheck = session == null)
                 if (session == null) return@collect
                 val target = effectiveDiscoveryPercent(
                     settings.current.playback.radioDiscoveryPercent,
                     session.overridePercent,
-                    libraryOnly,
+                    libraryOnlyNow,
                 )
                 retuneActiveRadio(target, isSessionOverride = false)
             }
@@ -1060,8 +1102,15 @@ class AppState(
         val store = LibraryStore(connection.client, scope, connection.server.name)
         return ServerViews(
             store,
-            if (connection.acquires) Fetches(connection.client, scope, onArrived = { store.load() }, onAsked = { downloads?.wake() }).also { it.resume() } else null,
-            SearchModel(connection, { store.index }, { playlists }, scope, { settings.current.libraryOnly }, store::takeIn),
+            if (connection.acquires) {
+                Fetches(
+                    connection.client, scope, onArrived = { store.load() }, onAsked = { downloads?.wake() },
+                    outsideAdd = { outside.add }, mode = { connection.outsideMusic }, onRefused = { passingNotice(it) },
+                ).also { it.resume() }
+            } else {
+                null
+            },
+            SearchModel(connection, { store.index }, { playlists }, scope, { settings.current.libraryOnly(connection.outsideMusic) }, store::takeIn),
             HomeStore(connection, scope, kept = keptShelves, sections = { homeSectionOrder(settings.current.appearance.homeSections) }),
             // Any Octo server: whether it can look for FLACs is asked live,
             // since the extensions saved at sign-in may be older than it.
@@ -1071,7 +1120,7 @@ class AppState(
                 UpgradeModel(
                     connection.client, scope, reload = { store.load() }, notify = { notice = it },
                     asked = ::upgradeAsked, done = ::upgradeDone, health = health,
-                    mayUpgrade = { !connection.family || upgradeAllowed(family.me) },
+                    mayUpgrade = { upgradeAllowed(family.me.takeIf { connection.family }, connection.outsideMusic) },
                 )
             } else {
                 null
@@ -1131,6 +1180,7 @@ class AppState(
 
     // Opens the downloads drawer on Find songs for one song.
     fun findSongs(song: Song) {
+        if (!outsideMusic.savesOutside) return passingNotice(refusalNote(outsideMusic, OutsideAdd.None))
         val drawer = downloads?.takeIf { it.supported == true } ?: return
         drawer.find(song.id, song.title)
         showSidePanel(SidePanel.Downloads)
@@ -1217,6 +1267,7 @@ class AppState(
                 queueKeeper.restore()?.let {
                     queueSync.restored(it)
                     queueSync.putBack()
+                    leaveFoundSongs()
                 }
             }
             queueSync.check(force = true)

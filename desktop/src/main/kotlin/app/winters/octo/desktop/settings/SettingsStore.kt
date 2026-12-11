@@ -16,6 +16,8 @@ import app.winters.octo.livelists.accountKey
 import app.winters.octo.liveradio.LIVE_RADIUS_DEFAULT_INDEX
 import app.winters.octo.liveradio.LivePlace
 import app.winters.octo.liveradio.LiveSort
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.effectiveLibraryOnly
 import app.winters.octo.server.serverName
 import app.winters.octo.server.settleServers
 import app.winters.octo.subsonic.AuthMode
@@ -113,8 +115,10 @@ data class AppSettings(
     // Looking for new versions of Octo, and how they are put in.
     val updates: UpdatePrefs = UpdatePrefs(),
     // Only songs in the library: albums, search, artists and radio leave
-    // out songs found online.
-    val libraryOnly: Boolean = false,
+    // out songs found online. The person's choice; read through
+    // libraryOnly(mode), which a server with songs found online off also
+    // turns on.
+    @SerialName("libraryOnly") val libraryOnlyChoice: Boolean = false,
     // Crash reports go to the person's own Octo server unless this is off.
     val crash: CrashPrefs = CrashPrefs(),
     // This install's id, made once, which its own server tells it apart
@@ -130,7 +134,10 @@ data class AppSettings(
     // Where each server's list of songs given another version was read to,
     // by server id, as "<seq> <epoch>" (see StreamVersionFeed).
     val versionCursors: Map<String, String> = emptyMap(),
-)
+) {
+    // Library songs only as it holds on a server in `mode`.
+    fun libraryOnly(mode: OutsideMusic): Boolean = effectiveLibraryOnly(libraryOnlyChoice, mode)
+}
 
 // The Live radio page as the listener left it: what they typed in Where
 // (a postal code, or a city with its state after a comma), the country

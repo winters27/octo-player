@@ -215,7 +215,7 @@ private suspend fun AppState.finishRadioStart(
     overridePercent: Int?,
 ) {
     val index = library?.index
-    val libraryOnly = settings.state.value.libraryOnly
+    val libraryOnly = libraryOnlyNow
     val baseTuning = settings.current.playback.radioTuning
     val cleanOverride = overridePercent?.let(::clampDiscoveryPercent)
     val effectivePct = effectiveDiscoveryPercent(baseTuning.clampedDiscoveryPercent, cleanOverride, libraryOnly)
@@ -287,7 +287,7 @@ fun AppState.startArtistRadio(artistId: String, name: String, overridePercent: I
     val sessionId = ++radioSessionSeq
     val cleanOverride = overridePercent?.let(::clampDiscoveryPercent)
     radioJob = scope.launch {
-        val libraryOnly = settings.state.value.libraryOnly
+        val libraryOnly = libraryOnlyNow
         val baseTuning = settings.current.playback.radioTuning
         val effectivePct = effectiveDiscoveryPercent(baseTuning.clampedDiscoveryPercent, cleanOverride, libraryOnly)
         val tuning = baseTuning.copy(discoveryPercent = effectivePct)
@@ -413,7 +413,7 @@ fun AppState.startAlbumRadio(albumId: String, overridePercent: Int? = null) {
 fun AppState.retuneActiveRadio(targetPercent: Int, isSessionOverride: Boolean = true) {
     val session = activeRadioSession ?: return
     val radioSource = activeRadioSource ?: return
-    val libraryOnly = settings.state.value.libraryOnly
+    val libraryOnly = libraryOnlyNow
     val clampedTarget = clampDiscoveryPercent(targetPercent)
     val nextOverride = if (isSessionOverride) clampedTarget else session.overridePercent
     val effectivePct = effectiveDiscoveryPercent(
@@ -608,7 +608,7 @@ suspend fun AppState.artistSongs(id: String): List<Song> {
     // their own plays the songs credited to them, never the online ones.
     val index = library?.index
     val known = index?.hasArtist(id) == true
-    val albums = sortAlbums(artistPlayAlbums(client.artist(id).album, settings.state.value.libraryOnly, known), SortList.ArtistAlbums.default)
+    val albums = sortAlbums(artistPlayAlbums(client.artist(id).album, libraryOnlyNow, known), SortList.ArtistAlbums.default)
     if (albums.isEmpty() && index != null && known) return creditedSongs(index, id)
     return coroutineScope { albums.map { async { client.album(it.id).song } }.awaitAll().flatten() }
 }

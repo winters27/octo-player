@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.search
 
 import app.winters.octo.desktop.FakeServer
+import app.winters.octo.desktop.downloadGrantForTests
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,14 +35,14 @@ class FetchesRemovedTest {
         server.answer("star")
         server.answer("getAcquisitions", """"acquisitions":{"acquisition":[{"id":"ext1","state":"downloading","progress":0.4,"startedAt":"2026-09-27T10:00:00Z"}]}""")
         val fetches = Fetches(server.client(), scope, pollMs = 50)
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         withTimeout(5_000) { fetches.phases.first { it["ext1"] is FetchPhase.Downloading } }
 
         fetches.forgetAsked(listOf("ext1", "never-asked"))
         assertEquals(FetchPhase.None, fetches.phase("ext1"))
         assertEquals(FetchPhase.None, fetches.phase("never-asked"))
 
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         assertEquals(FetchPhase.Waiting, fetches.phase("ext1"))
         withTimeout(5_000) { while (server.calls.count { it.url.pathSegments.last() == "star" } < 2) kotlinx.coroutines.delay(20) }
     }
@@ -51,7 +52,7 @@ class FetchesRemovedTest {
         server.answer("star")
         server.answer("getAcquisitions", """"acquisitions":{"acquisition":[{"id":"ext1","state":"done","libraryId":"lib1","startedAt":"2026-09-27T10:00:00Z"}]}""")
         val fetches = Fetches(server.client(), scope, pollMs = 50)
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         withTimeout(5_000) { fetches.phases.first { it["ext1"] == FetchPhase.Done } }
 
         fetches.forgetAsked(listOf("ext1"))
@@ -64,7 +65,7 @@ class FetchesRemovedTest {
         server.answer("star")
         server.answer("getAcquisitions", """"acquisitions":{"acquisition":[{"id":"ext1","state":"downloading","progress":0.4,"startedAt":"2026-09-27T10:00:00Z"}]}""")
         val fetches = Fetches(server.client(), scope, pollMs = 20)
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         withTimeout(5_000) { fetches.phases.first { it["ext1"] is FetchPhase.Downloading } }
 
         fetches.close()
@@ -85,7 +86,7 @@ class FetchesRemovedTest {
         server.answer("star")
         server.answer("getAcquisitions", """"acquisitions":{"acquisition":[]}""")
         val fetches = Fetches(server.client(), scope, pollMs = 30, clock = { clock.addAndGet(10) })
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         withTimeout(5_000) { fetches.phases.first { "ext1" !in it } }
         assertEquals(FetchPhase.None, fetches.phase("ext1"))
         assertEquals("askedAt must drop timed-out keys", 0, fetches.askedCount)
@@ -137,19 +138,19 @@ class FetchesRemovedTest {
         assertTrue("landedCount ${fetches.landedCount} must be <= $MAX_LANDED", fetches.landedCount <= MAX_LANDED)
 
         // Cap _albums while keeping albums that still have an in-flight song.
-        fetches.requestAlbum("active-album", listOf(Song("active-1", "Active")), setOf("active-1"))
+        fetches.requestAlbum("active-album", listOf(Song("active-1", "Active")), setOf("active-1"), downloadGrantForTests())
         for (i in 1..(MAX_ALBUMS + 20)) {
-            fetches.requestAlbum("done-album-$i", emptyList(), emptySet())
+            fetches.requestAlbum("done-album-$i", emptyList(), emptySet(), downloadGrantForTests())
         }
         assertTrue("albums size ${fetches.albums.value.size} must be <= $MAX_ALBUMS", fetches.albums.value.size <= MAX_ALBUMS)
         assertTrue("album with in-flight song must survive eviction", "active-album" in fetches.albums.value)
 
         // Cap _albumFailures at MAX_ALBUM_FAILURES.
         server.answer("getAlbum", """"album":{"id":"empty","name":"Empty","song":[]}""")
-        fetches.requestAlbum("fail-1", null)
+        fetches.requestAlbum("fail-1", null, downloadGrantForTests())
         withTimeout(5_000) { fetches.albumFailures.first { "fail-1" in it } }
         for (i in 2..(MAX_ALBUM_FAILURES + 15)) {
-            fetches.requestAlbum("fail-$i", null)
+            fetches.requestAlbum("fail-$i", null, downloadGrantForTests())
         }
         withTimeout(10_000) {
             while (fetches.askingAlbums.value.isNotEmpty() || fetches.albumFailures.value.size < MAX_ALBUM_FAILURES) {

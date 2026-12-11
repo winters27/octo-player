@@ -1,8 +1,12 @@
 package app.winters.octo.desktop.ui
 
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.STREAM_ONLY_NOTE
 import app.winters.octo.ui.upgrade.findHigherQualityLabel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 // What each menu offers, group by group, in the words shown.
@@ -90,6 +94,24 @@ class MenuActionsTest {
         // Not for library songs, nor on a server that cannot fetch.
         assertEquals(false, songMenuActions(1, SongPlace.Library, canAdd = true).flatten().contains(SongAction.AddToLibrary))
         assertEquals(false, songMenuActions(1, SongPlace.Library, outside = true).flatten().contains(SongAction.AddToLibrary))
+    }
+
+    @Test
+    fun aSongFoundOnlineFollowsTheServersOutsideMusic() {
+        val none = songMenuActions(1, SongPlace.Library, outside = true, canAdd = true, canRequest = true, canFind = true, outsideAdd = OutsideAdd.None, savesOutside = false).flatten()
+        assertTrue(SongAction.OutsideNote in none)
+        assertFalse(SongAction.AddToLibrary in none)
+        assertFalse(SongAction.RequestCopy in none)
+        assertFalse(SongAction.FindSongs in none)
+        assertEquals(STREAM_ONLY_NOTE, songActionLabel(SongAction.OutsideNote, false))
+        val save = songMenuActions(1, SongPlace.Library, outside = true, canAdd = true, outsideAdd = OutsideAdd.Save, savesOutside = false).flatten()
+        assertTrue(SongAction.AddToLibrary in save)
+        assertFalse(SongAction.OutsideNote in save)
+        val library = songMenuActions(1, SongPlace.Library, canUpgrade = true, canFind = true, savesOutside = false).flatten()
+        assertFalse(SongAction.FindFlac in library)
+        assertFalse(SongAction.FindSongs in library)
+        val saving = songMenuActions(1, SongPlace.Library, canUpgrade = true, canFind = true).flatten()
+        assertTrue(SongAction.FindFlac in saving && SongAction.FindSongs in saving)
     }
 
     @Test

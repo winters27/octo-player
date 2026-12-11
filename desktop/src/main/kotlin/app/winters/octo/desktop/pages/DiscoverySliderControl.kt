@@ -60,6 +60,8 @@ import app.winters.octo.radio.SettingsDiscoveryConflict
 import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.discoveryRatioCopy
 import app.winters.octo.radio.discoveryRowLook
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.effectiveLibraryOnly
 import app.winters.octo.radio.snapDiscoveryPercent
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -72,6 +74,7 @@ private const val STEP_DEBOUNCE_MS = 250L
 fun DiscoverySliderControl(
     percent: Int,
     libraryOnly: Boolean,
+    mode: OutsideMusic,
     where: String,
     onCommit: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -81,7 +84,7 @@ fun DiscoverySliderControl(
     onApplyNow: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val locked = libraryOnly
+    val locked = effectiveLibraryOnly(libraryOnly, mode)
     val rowsOff = LocalRowsOff.current
     var draftPercent by remember { mutableIntStateOf(clampDiscoveryPercent(percent)) }
     var debounceJob by remember { mutableStateOf<Job?>(null) }
@@ -93,7 +96,7 @@ fun DiscoverySliderControl(
     }
 
     val shownPercent = if (locked) 0 else draftPercent
-    val look = discoveryRowLook(shownPercent, libraryOnly = locked, where = where)
+    val look = discoveryRowLook(shownPercent, libraryOnly = libraryOnly, mode = mode, where = where)
     val ratioText = if (locked) look.helper else discoveryRatioCopy(draftPercent)
 
     Column(

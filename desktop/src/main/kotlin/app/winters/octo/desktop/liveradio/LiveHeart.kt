@@ -12,6 +12,7 @@ import app.winters.octo.liveradio.liveSongButton
 import app.winters.octo.liveradio.OnAir
 import app.winters.octo.liveradio.heartMatch
 import app.winters.octo.liveradio.heartQuery
+import app.winters.octo.server.OutsideAdd
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +55,10 @@ class LiveHeart(
     private val add: (Song) -> Unit = { star(it, true) },
     // Whether a song asked for has landed in the library.
     private val landed: (Song) -> Boolean = { false },
+    // What an add on a song found online does for this account: Download
+    // brings it in, Save toggles it on Family's Saved, None opens the
+    // search, as for a song Octo is not sure of.
+    private val outsideAdd: () -> OutsideAdd = { OutsideAdd.Download },
 ) {
     // The song on air the heart is for, and where it is.
     var onAir by mutableStateOf(OnAir.Nothing)
@@ -168,17 +173,35 @@ class LiveHeart(
             starred = starredNow || asked,
             inLibrary = fetch == FetchPhase.Done,
             adding = inFlight || (asked && found?.inLibrary == false),
+            add = outsideAdd(),
         )
     }
 
     private fun settle() {
         val pick = match
-        if (pick == null) {
-            phase = HeartPhase.Idle
-            missed(onAir, heartQuery(onAir))
-        } else {
-            if (pick.inLibrary) star(pick.song, true) else add(pick.song)
-            phase = HeartPhase.Starred(pick.song)
+        when {
+            pick == null -> {
+                phase = HeartPhase.Idle
+                missed(onAir, heartQuery(onAir))
+            }
+            pick.inLibrary -> {
+                star(pick.song, true)
+                phase = HeartPhase.Starred(pick.song)
+            }
+            else -> when (outsideAdd()) {
+                OutsideAdd.Download -> {
+                    add(pick.song)
+                    phase = HeartPhase.Starred(pick.song)
+                }
+                OutsideAdd.Save -> {
+                    add(pick.song)
+                    phase = HeartPhase.Idle
+                }
+                OutsideAdd.None -> {
+                    phase = HeartPhase.Idle
+                    missed(onAir, heartQuery(onAir))
+                }
+            }
         }
     }
 

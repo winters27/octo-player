@@ -663,7 +663,7 @@ private fun RadioMixBar(app: AppState, session: ActiveRadioSession<*>) {
     val effective = effectiveDiscoveryPercent(
         settings.playback.radioDiscoveryPercent,
         session.overridePercent,
-        settings.libraryOnly,
+        settings.libraryOnly(app.outsideMusic),
     )
     val label = radioDiscoveryLabel(effective)
     val reading = if (label.endsWith("%")) label else "$label ($effective%)"
@@ -734,7 +734,7 @@ private fun ColumnScope.RadioMixPopover(app: AppState, close: () -> Unit) {
         return
     }
     val settings by app.settings.state.collectAsState()
-    val libraryOnly = settings.libraryOnly
+    val libraryOnly = settings.libraryOnly(app.outsideMusic)
     val globalPercent = settings.playback.radioDiscoveryPercent
     val effective = effectiveDiscoveryPercent(globalPercent, session.overridePercent, libraryOnly)
     MenuTitle("Radio mix")
@@ -757,7 +757,8 @@ private fun ColumnScope.RadioMixPopover(app: AppState, close: () -> Unit) {
         }
         DiscoverySliderControl(
             percent = effective,
-            libraryOnly = libraryOnly,
+            libraryOnly = settings.libraryOnlyChoice,
+            mode = app.outsideMusic,
             where = "Playback",
             onCommit = { pct -> app.retuneActiveRadio(pct, isSessionOverride = true) },
             title = null,

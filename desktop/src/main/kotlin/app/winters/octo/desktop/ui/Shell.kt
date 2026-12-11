@@ -878,16 +878,18 @@ private fun TitleBar(app: AppState, frame: Frame?, onClose: () -> Unit) {
             IconAction(OctoIcons.Back, "Back", { back() }, size = ControlHeight.S, iconSize = IconSize.Toolbar, enabled = app.inSettings || app.navigator.canGoBack, tint = ink ?: OctoColors.TextPrimary)
             IconAction(OctoIcons.Forward, "Forward", { app.navigator.forward() }, size = ControlHeight.S, iconSize = IconSize.Toolbar, enabled = app.navigator.canGoForward, tint = ink ?: OctoColors.TextPrimary)
             val settings by app.settings.state.collectAsState()
-            IconAction(
-                OctoIcons.Library,
-                LIBRARY_ONLY_SETTING,
-                { app.setLibraryOnly(!settings.libraryOnly) },
-                size = ControlHeight.S,
-                iconSize = IconSize.Toolbar,
-                tint = ink ?: OctoColors.TextPrimary,
-                toggled = settings.libraryOnly,
-                filledWhenOn = true,
-            )
+            if (app.outsideMusic.showsOutside) {
+                IconAction(
+                    OctoIcons.Library,
+                    LIBRARY_ONLY_SETTING,
+                    { app.setLibraryOnly(!settings.libraryOnlyChoice) },
+                    size = ControlHeight.S,
+                    iconSize = IconSize.Toolbar,
+                    tint = ink ?: OctoColors.TextPrimary,
+                    toggled = settings.libraryOnlyChoice,
+                    filledWhenOn = true,
+                )
+            }
         }
         Box(Modifier.weight(1f).fillMaxHeight().then(if (frame != null) Modifier.dragsWindow(frame) else Modifier))
         if (frame != null) WindowButtons(frame, onClose, ink)

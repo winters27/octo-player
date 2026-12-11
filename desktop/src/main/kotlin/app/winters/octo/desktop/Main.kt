@@ -468,6 +468,7 @@ fun main(args: Array<String>) {
                         override fun windowGainedFocus(e: WindowEvent?) {
                             app.queueSync.check()
                             app.library?.look()
+                            app.refreshOnReturn()
                             Thread {
                                 val calm = systemReducesMotion(os)
                                 val text = systemTextScale(os)
