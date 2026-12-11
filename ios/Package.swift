@@ -79,10 +79,10 @@ let package = Package(
         // by name), so the linker is told to keep the file it is in.
         .target(name: "OctoShare", dependencies: ["ShareInbox"],
                 linkerSettings: [.unsafeFlags(["-Xlinker", "-u", "-Xlinker", "_octo_share_extension"])]),
-        // The home screen widgets. A widget extension starts at the `main` its widget bundle
-        // makes, not at the entry point other app extensions are given, so the linker is told
-        // to start there, which also keeps the widgets' code.
+        // The home screen widgets. Like every app extension they start at `_NSExtensionMain`, as
+        // Xcode links them and App Store Connect requires (ITMS-90898); the `main` the widget
+        // bundle makes is named to the linker so its code is kept.
         .target(name: "OctoWidgets", dependencies: ["OctoSystem", "OctoIntents"],
-                linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_main"])]),
+                linkerSettings: [.unsafeFlags(["-Xlinker", "-u", "-Xlinker", "_main"])]),
     ])
 )
