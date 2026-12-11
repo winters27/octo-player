@@ -12,7 +12,7 @@ import app.winters.octo.subsonic.StreamVersions
 
 // The song a Choose the version sheet was opened for: the queue entry
 // playing it, its id as it streams, and what to call it.
-data class VersionsSong(val entryId: String, val songId: String, val title: String, val artist: String)
+data class VersionsSong(val entryId: String? = null, val songId: String, val title: String, val artist: String)
 
 // What the Choose the version sheet shows. It changes only through `on`, so
 // every app's sheet behaves the same.
@@ -67,7 +67,8 @@ sealed interface StreamVersionsSheetState {
         val emptyText: String? get() = if (picksOpen && answer.version.isEmpty()) StreamVersionWords.NOTHING else null
 
         // Whether the player's current entry is still this sheet's song.
-        fun playingHere(entryId: String?, songId: String?): Boolean = entryId == song.entryId && songId == song.songId
+        fun playingHere(entryId: String?, songId: String?): Boolean =
+            song.entryId == null || (entryId == song.entryId && songId == song.songId)
     }
 }
 
@@ -106,7 +107,7 @@ fun StreamVersionsSheetState.on(event: StreamVersionsEvent): StreamVersionsSheet
     StreamVersionsEvent.Close -> StreamVersionsSheetState.Closed
     is StreamVersionsEvent.EntryChanged -> {
         val current = song
-        if (current == null || current.entryId == event.entryId) this else StreamVersionsSheetState.Closed
+        if (current == null || current.entryId == null || current.entryId == event.entryId) this else StreamVersionsSheetState.Closed
     }
     is StreamVersionsEvent.Listed ->
         if (this is StreamVersionsSheetState.Looking && event.answer.id == song.songId) listed(song, event.answer) else this

@@ -876,6 +876,37 @@ class SubsonicClient(
             StreamVersionChanges.serializer(),
         )
 
+    suspend fun songFixOptions(id: String): SongFixOptions =
+        get("getSongFixOptions", mapOf("id" to id), "songFixOptions", SongFixOptions.serializer())
+
+    suspend fun fixSong(
+        id: String,
+        action: String,
+        issue: FixIssue? = null,
+        mismatch: WrongVersionKind? = null,
+        manualPick: Boolean = false,
+        note: String? = null,
+    ): SongFixSnapshot {
+        val params = buildList {
+            add("id" to id)
+            add("action" to action)
+            issue?.let { add("issue" to it.wire) }
+            mismatch?.let { add("mismatch" to it.wire) }
+            if (manualPick) add("manualPick" to "true")
+            note?.trim()?.takeIf(String::isNotEmpty)?.let { add("note" to it) }
+        }
+        val answer = postForm("fixSong", params)
+        return withContext(Dispatchers.Default) { decode(answer, "songFix", SongFixSnapshot.serializer(), null) }
+    }
+
+    suspend fun songFixStatus(fixId: String? = null, songId: String? = null): SongFixSnapshot {
+        val params = buildMap {
+            fixId?.trim()?.takeIf(String::isNotEmpty)?.let { put("fixId", it) }
+            songId?.trim()?.takeIf(String::isNotEmpty)?.let { put("id", it) }
+        }
+        return get("getSongFixStatus", params, "songFix", SongFixSnapshot.serializer())
+    }
+
     // The older lyrics call, found by artist and title: plain text, or null
     // when the server has none.
     suspend fun lyrics(artist: String, title: String): String? =

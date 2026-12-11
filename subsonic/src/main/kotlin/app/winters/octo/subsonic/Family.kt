@@ -44,7 +44,14 @@ enum class RequestQuality {
 enum class FamilyPlace { Home, Away }
 
 @Serializable
-enum class FamilyRequestKind { Song, Album, Upgrade, Import, PlaylistAdd }
+enum class FamilyRequestKind { Song, Album, Upgrade, Import, PlaylistAdd, Fix }
+
+@Serializable
+data class FixRequestSpec(
+    val issue: String = "",
+    val mismatch: String? = null,
+    val songId: String? = null,
+)
 
 @Serializable
 enum class FamilyRequestState { Pending, Approved, Declined, Cancelled, Done, Failed }
@@ -213,6 +220,7 @@ data class FamilyRequest(
     val librarySongId: String? = null,
     // Set once it is Done.
     val outcome: FamilyRequestOutcome? = null,
+    val fix: FixRequestSpec? = null,
 )
 
 @Serializable

@@ -1,5 +1,6 @@
 package app.winters.octo.ui.family
 
+import app.winters.octo.songfix.SongFixWords
 import app.winters.octo.subsonic.AddToLibrary
 import app.winters.octo.subsonic.FamilyAbilities
 import app.winters.octo.subsonic.FamilyDevice
@@ -199,12 +200,17 @@ fun outcomeLine(outcome: FamilyRequestOutcome?): String = when (outcome) {
 
 // What a request asks for: "Song", "Album" and so on, with its quality.
 fun requestKindLine(request: FamilyRequest): String {
+    if (request.kind == FamilyRequestKind.Fix) {
+        val detail = SongFixWords.fixRequestIssueLabel(request.fix)
+        return if (detail.isNotEmpty()) "${SongFixWords.SONG_FIX_REQUEST_KIND} · $detail" else SongFixWords.SONG_FIX_REQUEST_KIND
+    }
     val kind = when (request.kind) {
         FamilyRequestKind.Song -> "Song"
         FamilyRequestKind.Album -> "Album"
         FamilyRequestKind.Upgrade -> "Better copy"
         FamilyRequestKind.Import -> "Imported list"
         FamilyRequestKind.PlaylistAdd -> "Family playlist"
+        FamilyRequestKind.Fix -> SongFixWords.SONG_FIX_REQUEST_KIND
     }
     return "$kind · ${qualityLabel(request.quality)}"
 }
