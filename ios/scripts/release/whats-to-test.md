@@ -9,5 +9,7 @@ Please try:
 - Download a playlist and play it with no connection.
 - Open the lyrics in the player.
 - Try Automix (Settings, Playback, Between songs) and a theme (Settings, Appearance).
+- On an Octo server, start a station and move the Discovery slider while it plays.
+- On an Octo server that offers it, open a song's menu and try Fix this song.
 
 Something not right? Take a screenshot in Octo to send it as TestFlight feedback, or open an issue at github.com/winters27/octo.

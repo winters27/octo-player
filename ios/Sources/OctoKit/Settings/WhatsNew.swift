@@ -4,7 +4,7 @@ import Foundation
 /// as markdown. Both are rewritten with each update.
 public enum WhatsNew {
     /// The one line the card on Home shows. Kept short.
-    public static let summary = "Add albums from covers, live rings, crash reports"
+    public static let summary = "Radio discovery slider, Fix this song, fewer crashes"
 
     /// Whether the card about what is new should show: once after each new version, not again
     /// for a later build of the same version (TestFlight raises the build on every upload), and
@@ -26,20 +26,23 @@ public enum WhatsNew {
     }
 
     public static let notes = """
-    **Add an album right from its cover**, **live seven-stage download rings**, **animated cover washes**, and **on-device crash reports**.
+    **Choose how much new music radio plays**, **fix a song that came in wrong**, and **a steadier app**.
 
     ## Playing
 
-    - **Smooth handoff from outside songs.** When a song you started playing from outside your library finishes downloading, it hands off quietly to your library copy without interrupting playback.
+    - **Discovery slider for radio.** Set how much of a station comes from your library and how much is new to you, from Library only to All new, and change it while the station plays. Needs the next Octo server update.
+    - **Steadier streaming.** Songs recover from a dropped connection instead of skipping, an offline queue passes over songs that aren't downloaded, and long converted songs start sooner.
 
     ## Your server
 
-    - **Add an album from its cover.** Outside and partly owned album cards carry a glass plus button in the bottom-right corner that asks your Octo server for the album or its missing songs, fills a progress ring, flashes a checkmark, and fades away once it lands.
-    - **Live download rings everywhere.** Song and album add buttons show every stage of the download with real progress. Needs Octo server 2026.12.05 for live YouTube byte progress.
+    - **Fix this song.** When a song came in wrong (no vocals, the wrong version, glitchy, or wrong tags), pick what's wrong from its menu and Octo finds a better copy, with Put back if you change your mind. Shows when your Octo server offers it.
+    - **Listen first counts real listening.** With the next Octo server update, time spent paused no longer counts toward a play.
+    - **Family members fix their own library.** Listed Family members can fix Library health findings in their own library. Deleting from disk stays with the admin.
 
     ## Your phone
 
-    - **Crash reports.** Settings > About > Crash reports collects MetricKit crashes, hangs and launch loops, strips names, paths, addresses and tokens, opens a pre-filled or matching GitHub issue only when you press Report on GitHub, and can optionally send scrubbed reports to your own Octo server.
+    - **Fewer crashes.** Octo no longer crashes when it reopens to a page you left, starts clean on Home after two quick failed launches, and keeps widget crashes out of the app's own crash reports.
+    - **Memory stays flat.** Long listening, big libraries and live radio no longer make Octo grow over time.
 
     ## Lyrics
 
@@ -51,10 +54,10 @@ public enum WhatsNew {
 
     ## Look
 
-    - **Animated cover washes.** The player color wash follows an animated cover's poster frame.
+    - The look is the same as before.
 
     ## iPhone
 
-    - Add buttons and progress rings carry clear VoiceOver labels for each download stage.
+    - Playlist menus show only what your server allows, and a failed action says what went wrong instead of doing nothing.
     """
 }
