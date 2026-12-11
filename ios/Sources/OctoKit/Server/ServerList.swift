@@ -174,16 +174,26 @@ public func serverKind(_ type: String?, _ version: String?) -> String {
     return parts.isEmpty ? "Subsonic server" : parts.joined(separator: " ")
 }
 
-/// What it brings beyond the music, or nil when nothing.
-public func serverOffers(lyrics: Bool, adds: Bool) -> String? {
-    let offers = [lyrics ? "synced lyrics" : nil, adds ? "adding songs you find online to your library" : nil].compactMap { $0 }
-    return offers.isEmpty ? nil : "Offers \(offers.joined(separator: " and "))."
+/// What it brings beyond the music, or nil when nothing. Adding songs found online is offered only
+/// while the server saves them; Stream only and Off say what they do instead.
+public func serverOffers(lyrics: Bool, adds: Bool, mode: OutsideMusic) -> String? {
+    let offers = [lyrics ? "synced lyrics" : nil, adds && mode.savesOutside ? "adding songs you find online to your library" : nil]
+        .compactMap { $0 }
+    let first = offers.isEmpty ? nil : "Offers \(offers.joined(separator: " and "))."
+    let outside: String? = switch mode {
+    case .streamOnly: STREAM_ONLY_OFFERS
+    case .off: OUTSIDE_OFF_NOTE
+    case .streamAndSave, .unreported: nil
+    }
+    let parts = [first, outside].compactMap { $0 }
+    return parts.isEmpty ? nil : parts.joined(separator: " ")
 }
 
 /// What the server offers beyond the music, from the extensions it lists.
 public func offersOf(_ extensions: [String]) -> String? {
     serverOffers(lyrics: extensions.contains { $0.hasPrefix("songLyrics:") || $0.hasPrefix("octoLyrics:") },
-                 adds: extensions.contains { $0.hasPrefix("octoAcquisitions:") })
+                 adds: extensions.contains { $0.hasPrefix("octoAcquisitions:") },
+                 mode: outsideMusicOf(extensions))
 }
 
 /// How much it holds: "1,204 songs, 96 albums, 41 artists and 12 playlists". A count not known

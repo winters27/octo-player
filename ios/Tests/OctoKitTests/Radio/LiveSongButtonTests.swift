@@ -7,8 +7,18 @@ import Testing
     let outside = HeartCandidate(id: "find:1", title: "Petal", artist: "Ariana Grande", inLibrary: false)
 
     func button(_ onAir: OnAir? = nil, match: HeartCandidate? = nil, looked: Bool = true, starred: Bool = false, now: Bool = false,
-                adding: Bool = false) -> LiveSongButton {
-        liveSongButton(onAir ?? petal, match: match, looked: looked, starred: starred, inLibrary: now, adding: adding)
+                adding: Bool = false, add: OutsideAdd = .download) -> LiveSongButton {
+        liveSongButton(onAir ?? petal, match: match, looked: looked, starred: starred, inLibrary: now, adding: adding, add: add)
+    }
+
+    @Test func anOutsideSongFollowsWhatTheAccountCanDoWithIt() {
+        #expect(button(match: outside, add: .save) == .save(saved: false))
+        #expect(button(match: outside, adding: true, add: .save) == .save(saved: true))
+        #expect(liveSongButtonLabel(.save(saved: false), petal) == "Save Petal by Ariana Grande")
+        #expect(liveSongButtonLabel(.save(saved: true), petal) == "Remove Petal by Ariana Grande from Saved")
+        #expect(button(match: outside, add: .none) == .search)
+        #expect(button(match: inLibrary, add: .none) == .heart(starred: false), "a library song keeps its heart")
+        #expect(button(match: outside, starred: true, now: true, add: .none) == .heart(starred: true))
     }
 
     @Test func aLibrarySongGetsTheHeart() {

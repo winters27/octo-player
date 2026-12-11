@@ -7,6 +7,9 @@ public enum SongAction: CaseIterable, Sendable {
     case playNext, addToQueue, startRadio, discoveryRadio, download, requestCopy, addToLastPlaylist, addToPlaylist, removeFromPlaylist, select
     case keepOffline, findFlac, shareFile, share, like, rate, goToAlbum, goToArtist, setAsSound, deleteFromPhone
     case removeFromMyLibrary, deleteFromDisk, info, fixSong, findSongs
+    /// A song found online on a server that does not save them: the quiet line saying so, where
+    /// the add would be.
+    case outsideNote
 }
 
 /// Where the menu was opened, as the choices care about it.
@@ -66,18 +69,21 @@ public func menuPlace(_ context: SongMenuContext, albumId: String, artistId: Str
 /// search again. `disk` is a server that lets this user delete its copy. `requestCopy` and
 /// `removeFromMine` are for family members.
 /// `findsToPlaylists` is a server listing octoPlaylistSongs, where a song found online goes in
-/// the listener's playlists too.
+/// the listener's playlists too. `outsideAdd` is what an add on a song found online does for this
+/// account (none puts the note in its place), and `savesOutside` is false on a server that does not
+/// save songs found online, where looking for better copies and Find songs are left out.
 public func songActions(
     find: Bool, radio: Bool, share: Bool = false, offline: Bool = false, place: MenuPlace = MenuPlace(), phone: Bool = false,
     lastPlaylist: Bool = false, upgrade: Bool = false, findSongs: Bool = false, disk: Bool = false, requestCopy: Bool = false,
-    removeFromMine: Bool = false, findsToPlaylists: Bool = false, discoveryRadio: Bool = false, fixSong: Bool = false
+    removeFromMine: Bool = false, findsToPlaylists: Bool = false, discoveryRadio: Bool = false, fixSong: Bool = false,
+    outsideAdd: OutsideAdd = .download, savesOutside: Bool = true
 ) -> [SongAction] {
     var out: [SongAction] = [.playNext, .addToQueue]
     if radio { out.append(.startRadio) }
     if radio && discoveryRadio { out.append(.discoveryRadio) }
     if find {
-        out.append(.download)
-        if requestCopy { out.append(.requestCopy) }
+        out.append(outsideAdd == .none ? .outsideNote : .download)
+        if requestCopy && outsideAdd != .none { out.append(.requestCopy) }
         if findsToPlaylists {
             if lastPlaylist { out.append(.addToLastPlaylist) }
             out.append(.addToPlaylist)
@@ -90,7 +96,7 @@ public func songActions(
         if place.inPlaylist { out.append(.removeFromPlaylist) }
         if place.selectable { out.append(.select) }
         if offline { out.append(.keepOffline) }
-        if upgrade { out.append(.findFlac) }
+        if upgrade && savesOutside { out.append(.findFlac) }
         if phone { out.append(.shareFile) }
         if share { out.append(.share) }
         out.append(.like)
@@ -106,24 +112,28 @@ public func songActions(
     }
     out.append(.info)
     if fixSong { out.append(.fixSong) }
-    if findSongs { out.append(.findSongs) }
+    if findSongs && savesOutside { out.append(.findSongs) }
     return out
 }
 
 private let songMenuOrder: [[SongAction]] = [
     [.playNext, .addToQueue, .startRadio, .discoveryRadio],
-    [.addToLastPlaylist, .addToPlaylist, .like, .rate, .download, .requestCopy, .keepOffline, .findFlac],
+    [.addToLastPlaylist, .addToPlaylist, .like, .rate, .download, .outsideNote, .requestCopy, .keepOffline, .findFlac],
     [.goToAlbum, .goToArtist],
     [.share, .shareFile, .setAsSound, .info, .fixSong, .findSongs, .select],
     [.removeFromPlaylist, .deleteFromPhone, .removeFromMyLibrary, .deleteFromDisk],
 ]
 
+/// Whether Fix this song is offered. While the server does not save songs found online
+/// (`savesOutside` false) a library song keeps its details fix and a song found online only its
+/// stream versions, since every other fix fetches a copy.
 public func offersSongFix(
     extensions: [String],
     signedIn: Bool,
     hasServerCopy: Bool,
     isFind: Bool,
     isStation: Bool,
+    savesOutside: Bool,
     isOpenedFile: Bool = false,
     familyMe: FamilyMe? = nil
 ) -> Bool {
@@ -137,7 +147,7 @@ public func offersSongFix(
     let hasSongFix = extensions.contains("\(songFixExtension):1")
     let hasStreamVersions = extensions.contains("\(STREAM_VERSIONS_EXTENSION):1")
     if isFind {
-        return hasSongFix || hasStreamVersions
+        return hasStreamVersions || (hasSongFix && savesOutside)
     }
     return hasSongFix
 }

@@ -29,11 +29,15 @@ public func curveRowLook(_ curve: FadeCurve, smartTransitions: Bool) -> RowLook 
         : RowLook(choosable: true, value: curve.label, helper: curve.detail)
 }
 
-/// The Discovery row. With Library songs only on, no song from outside the library plays
-/// anywhere, radio included, so Discovery is held to 0%; the line names that setting and `where`
-/// it is (the page of Settings that holds it).
-public func discoveryRowLook(_ discoveryPercent: Int, libraryOnly: Bool, where place: String) -> RowLook {
-    if libraryOnly {
+/// The Discovery row. With songs found online off on the server, or Library songs only on, no song
+/// from outside the library plays anywhere, radio included, so Discovery is held to 0%; the line
+/// names the server, or that setting and `where` it is (the page of Settings that holds it).
+public func discoveryRowLook(_ discoveryPercent: Int, libraryOnly: Bool, mode: OutsideMusic, where place: String) -> RowLook {
+    let lock = discoveryHelperCause(mode, choice: libraryOnly)
+    if lock == .server {
+        return RowLook(choosable: false, value: "0% (\(RadioDiscoveryMode.library.label))", helper: OUTSIDE_OFF_NOTE)
+    }
+    if lock == .setting {
         return RowLook(
             choosable: false,
             value: "0% (\(RadioDiscoveryMode.library.label))",

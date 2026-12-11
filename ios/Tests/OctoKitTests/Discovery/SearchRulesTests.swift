@@ -228,6 +228,15 @@ private func libraryArtist(_ id: String, _ name: String) -> LibraryArtist {
         #expect(rowAddSign(isFind: false, adopted: false, offersAdd: false) == AddSign.none)
     }
 
+    @Test func aRowShowsNoAddButtonWhereTheAccountCannotAdd() {
+        #expect(rowAddSign(isFind: true, adopted: false, offersAdd: true, add: .none) == .spoken)
+        #expect(rowAddSign(isFind: true, adopted: true, offersAdd: true, add: .none) == AddSign.none)
+        #expect(rowAddSign(isFind: true, adopted: false, offersAdd: true, add: .save) == .button)
+        #expect(rowAddSign(isFind: true, adopted: false, offersAdd: true, add: .download) == .button)
+        #expect(nextFindFace(.find, adopted: true, offersAdd: true, add: .none) == .library)
+        #expect(nextFindFace(.find, adopted: true, offersAdd: true, add: .download) == .check)
+    }
+
     @Test func rowsBesideAddButtonsKeepTheirSpace() {
         #expect(rowKeepsAddSpace(.none, librarySpace: true))
         #expect(!rowKeepsAddSpace(.button, librarySpace: true))

@@ -15,20 +15,20 @@ import Testing
     }
 
     @Test func discoveryShowsThePercentAndWhatItMeans() {
-        #expect(discoveryRowLook(0, libraryOnly: false, where: "Library") ==
+        #expect(discoveryRowLook(0, libraryOnly: false, mode: .streamAndSave, where: "Library") ==
             RowLook(choosable: true, value: "0% (Library)", helper: discoveryRatioCopy(0)))
-        #expect(discoveryRowLook(50, libraryOnly: false, where: "Library") ==
+        #expect(discoveryRowLook(50, libraryOnly: false, mode: .streamAndSave, where: "Library") ==
             RowLook(choosable: true, value: "50% (Balanced)", helper: discoveryRatioCopy(50)))
-        #expect(discoveryRowLook(75, libraryOnly: false, where: "Library") ==
+        #expect(discoveryRowLook(75, libraryOnly: false, mode: .streamAndSave, where: "Library") ==
             RowLook(choosable: true, value: "75% (Discovery)", helper: discoveryRatioCopy(75)))
-        #expect(discoveryRowLook(100, libraryOnly: false, where: "Library") ==
+        #expect(discoveryRowLook(100, libraryOnly: false, mode: .streamAndSave, where: "Library") ==
             RowLook(choosable: true, value: "100% (All New)", helper: discoveryRatioCopy(100)))
-        #expect(discoveryRowLook(60, libraryOnly: false, where: "Library") ==
+        #expect(discoveryRowLook(60, libraryOnly: false, mode: .streamAndSave, where: "Library") ==
             RowLook(choosable: true, value: "60%", helper: discoveryRatioCopy(60)))
     }
 
     @Test func libraryOnlyTakesDiscoveryOverAndSaysWhereToTurnItOff() {
-        let look = discoveryRowLook(60, libraryOnly: true, where: "Library")
+        let look = discoveryRowLook(60, libraryOnly: true, mode: .streamAndSave, where: "Library")
         #expect(!look.choosable)
         #expect(look.value == "0% (Library)")
         #expect(look.helper.hasPrefix("\(LibraryOnlyWords.setting) is on in Library"))
@@ -59,13 +59,13 @@ import Testing
 
     @Test func theRadioLineSaysHowSongRadioIsTuned() {
         var prefs = PlayerPrefs()
-        #expect(SettingsSummaries.radio(prefs) == "Song radio balanced (50%) · Live radio")
+        #expect(SettingsSummaries.radio(prefs, mode: .streamAndSave) == "Song radio balanced (50%) · Live radio")
         prefs.radioDiscoveryPercent = 75
-        #expect(SettingsSummaries.radio(prefs) == "Song radio discovery (75%) · Live radio")
+        #expect(SettingsSummaries.radio(prefs, mode: .streamAndSave) == "Song radio discovery (75%) · Live radio")
         prefs.radioDiscoveryPercent = 65
-        #expect(SettingsSummaries.radio(prefs) == "Song radio 65% new · Live radio")
-        prefs.libraryOnly = true
-        #expect(SettingsSummaries.radio(prefs) == "Song radio from your library · Live radio")
+        #expect(SettingsSummaries.radio(prefs, mode: .streamAndSave) == "Song radio 65% new · Live radio")
+        prefs.libraryOnlyChoice = true
+        #expect(SettingsSummaries.radio(prefs, mode: .streamAndSave) == "Song radio from your library · Live radio")
     }
 
     @Test func noLongDashesOrBritishSpellingInTheNewWords() {

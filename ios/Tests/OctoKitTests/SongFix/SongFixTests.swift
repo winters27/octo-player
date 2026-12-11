@@ -273,38 +273,38 @@ import Testing
         let fixOnly = ["octoSongFix:1"]
         let versionsOnly = ["octoStreamVersions:1"]
 
-        #expect(!offersSongFix(extensions: both, signedIn: false, hasServerCopy: true, isFind: false, isStation: false))
-        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: false, isFind: false, isStation: false))
-        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: true, isFind: false, isStation: true))
-        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, isOpenedFile: true))
+        #expect(!offersSongFix(extensions: both, signedIn: false, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true))
+        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: false, isFind: false, isStation: false, savesOutside: true))
+        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: true, isFind: false, isStation: true, savesOutside: true))
+        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true, isOpenedFile: true))
 
         let kid = familyMember(role: .kid, add: .request)
-        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, familyMe: kid))
-        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, familyMe: kid))
+        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true, familyMe: kid))
+        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: true, familyMe: kid))
 
         let saveOnlyListener = familyMember(role: .listener, add: .saveOnly)
-        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, familyMe: saveOnlyListener))
-        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, familyMe: saveOnlyListener))
+        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true, familyMe: saveOnlyListener))
+        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: true, familyMe: saveOnlyListener))
 
         let requestListener = familyMember(role: .listener, add: .request)
-        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, familyMe: requestListener))
-        #expect(!offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, familyMe: requestListener))
-        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, familyMe: requestListener))
+        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true, familyMe: requestListener))
+        #expect(!offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true, familyMe: requestListener))
+        #expect(!offersSongFix(extensions: both, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: true, familyMe: requestListener))
 
         let saveOnlyMember = familyMember(role: .member, add: .saveOnly)
-        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, familyMe: saveOnlyMember))
-        #expect(offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, familyMe: saveOnlyMember))
+        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true, familyMe: saveOnlyMember))
+        #expect(offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: true, familyMe: saveOnlyMember))
 
         let member = familyMember(role: .member, add: .direct)
-        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, familyMe: member))
-        #expect(offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, familyMe: member))
+        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true, familyMe: member))
+        #expect(offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: true, familyMe: member))
 
         let owner = familyMember(role: .owner, add: .direct)
-        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, familyMe: owner))
-        #expect(!offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, familyMe: owner))
-        #expect(offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, familyMe: owner))
-        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, familyMe: owner))
-        #expect(!offersSongFix(extensions: [], signedIn: true, hasServerCopy: false, isFind: true, isStation: false, familyMe: owner))
+        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true, familyMe: owner))
+        #expect(!offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: true, familyMe: owner))
+        #expect(offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: true, familyMe: owner))
+        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: true, familyMe: owner))
+        #expect(!offersSongFix(extensions: [], signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: true, familyMe: owner))
     }
 
     @Test func songActionsIncludesFixSongInInfoGroupWhenEnabled() {

@@ -52,9 +52,9 @@ public enum SettingsSummaries {
     }
 
     /// Radio's two parts, with how song radio is tuned.
-    public static func radio(_ prefs: PlayerPrefs) -> String {
+    public static func radio(_ prefs: PlayerPrefs, mode: OutsideMusic) -> String {
         line(
-            radioDiscoverySummary(prefs.radioDiscoveryPercent, libraryOnly: prefs.libraryOnly),
+            radioDiscoverySummary(prefs.radioDiscoveryPercent, libraryOnly: prefs.libraryOnly(mode)),
             RadioWords.liveRadio
         )
     }
