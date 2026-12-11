@@ -119,6 +119,19 @@ class SubsonicClient(
             default = emptyList(),
         )
 
+    // The extensions, asked once more when the first answer lists none or
+    // fails: a server still starting, or a proxy in front of one, can answer
+    // empty once, and an empty list would read as an older server. The
+    // second answer stands, a failure included.
+    suspend fun extensionsWithRetry(): List<Extension> {
+        val first = try {
+            extensions()
+        } catch (e: SubsonicException) {
+            emptyList()
+        }
+        return first.ifEmpty { extensions() }
+    }
+
     // Whether the server lists an extension at this version. A server that
     // cannot say which extensions it has lists none, and so does one that
     // could not be asked; see supportsIfKnown for telling those apart.

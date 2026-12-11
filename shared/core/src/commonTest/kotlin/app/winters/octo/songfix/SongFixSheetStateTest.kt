@@ -1,5 +1,6 @@
 package app.winters.octo.songfix
 
+import app.winters.octo.server.OCTO_OUTSIDE_MUSIC
 import app.winters.octo.subsonic.AddToLibrary
 import app.winters.octo.subsonic.FamilyAbilities
 import app.winters.octo.subsonic.FamilyMe
@@ -552,6 +553,22 @@ class SongFixSheetStateTest {
         assertFalse(offersSongFix(hasServerCopy = false, isFind = true, familyMe = listenerSaveOnly, extensions = both))
         assertFalse(offersSongFix(hasServerCopy = true, isFind = false, familyMe = kid, extensions = both))
         assertFalse(offersSongFix(hasServerCopy = false, isFind = true, familyMe = kid, extensions = both))
+    }
+
+    @Test
+    fun fixThisSongOnAServerThatSavesNothingKeepsOnlyWhatFetchesNothing() {
+        val songFixOnly = setOf("$SONG_FIX_EXTENSION:1")
+        val both = setOf("$SONG_FIX_EXTENSION:1", "$STREAM_VERSIONS_EXTENSION:1")
+        for (mode in listOf("1", "2")) {
+            val saves = setOf("$OCTO_OUTSIDE_MUSIC:$mode")
+            assertTrue(offersSongFix(hasServerCopy = true, isFind = false, extensions = songFixOnly + saves))
+            assertFalse(offersSongFix(hasServerCopy = false, isFind = true, extensions = songFixOnly + saves))
+            assertTrue(offersSongFix(hasServerCopy = false, isFind = true, extensions = both + saves))
+        }
+        assertTrue(offersSongFix(hasServerCopy = false, isFind = true, extensions = songFixOnly + "$OCTO_OUTSIDE_MUSIC:3"))
+        assertFalse(
+            offersSongFix(hasServerCopy = false, isFind = true, hasSongFixExtension = true, hasStreamVersionsExtension = false, savesOutside = false),
+        )
     }
 
     @Test
