@@ -1450,15 +1450,14 @@ def subsonic_ping(host: str, user: str, password: str, opener=None) -> bool:
 
 
 OUTSIDE_MUSIC_EXTENSION = "octoOutsideMusic"
-OUTSIDE_MUSIC_MODES = {1: (True, "Off"), 2: (True, "Stream only"), 3: (False, "Stream and save")}
-NO_OCTO = "no Octo extensions, so no songs found online"
+OUTSIDE_MUSIC_MODES = {1: (False, "Off"), 2: (True, "Stream only"), 3: (False, "Stream and save")}
+NO_OCTO = "no Octo extensions, so it is not Octo"
 OLD_OCTO = "an Octo server too old to say, which saves songs found online"
 
 
 def outside_music_report(response: dict) -> tuple[bool, str]:
-    """Whether a getOpenSubsonicExtensions answer shows a server that never saves songs found
-    online, and what it shows. A plain Subsonic server lists no Octo extension and has no songs
-    found online; an Octo server reports its Outside music mode, Off and Stream only passing."""
+    """Whether a getOpenSubsonicExtensions answer shows an Octo server set to Stream only, and
+    what it shows instead when it does not."""
     if response.get("status") != "ok":
         return False, "a failed answer"
     listed = response.get("openSubsonicExtensions")
@@ -1469,7 +1468,7 @@ def outside_music_report(response: dict) -> tuple[bool, str]:
     entries = [e for e in listed if e.get("name") == OUTSIDE_MUSIC_EXTENSION]
     if not entries:
         octo = any(isinstance(e.get("name"), str) and e["name"].startswith("octo") for e in listed)
-        return (False, OLD_OCTO) if octo else (True, NO_OCTO)
+        return False, OLD_OCTO if octo else NO_OCTO
     versions = entries[0].get("versions")
     if len(entries) != 1 or not isinstance(versions, list) or len(versions) != 1:
         return False, "an unknown value"
@@ -1479,12 +1478,12 @@ def outside_music_report(response: dict) -> tuple[bool, str]:
     return OUTSIDE_MUSIC_MODES[version]
 
 
-def no_outside_saves(host: str, user: str, password: str, opener=None) -> tuple[bool, str]:
-    """Whether the demo server never saves songs found online, and what it reports."""
+def stream_only(host: str, user: str, password: str, opener=None) -> tuple[bool, str]:
+    """Whether the demo server reports Outside music as Stream only, and what it reports."""
     return outside_music_report(subsonic_post(host, "getOpenSubsonicExtensions", user, password, opener))
 
 
-def external_problems(api, cfg: dict, build: dict, commit: str, ping=subsonic_ping, mode=no_outside_saves,
+def external_problems(api, cfg: dict, build: dict, commit: str, ping=subsonic_ping, mode=stream_only,
                       is_ancestor=None) -> list[str]:
     problems = []
     app_id = cfg["app_id"]
@@ -1510,9 +1509,9 @@ def external_problems(api, cfg: dict, build: dict, commit: str, ping=subsonic_pi
         if not ping(host, user, password):
             problems.append("the demo account cannot sign in to the demo server")
         else:
-            kept_out, what = mode(host, user, password)
-            if not kept_out:
-                problems.append(f"the demo server may save songs found online (it reports {what})")
+            stream_only_set, what = mode(host, user, password)
+            if not stream_only_set:
+                problems.append(f"the demo server is not set to Stream only (it reports {what})")
     required = cfg.get("requires_commit")
     if not required:
         problems.append("config has no requires_commit (set-review sets the commit the review build must contain)")
