@@ -1450,14 +1450,14 @@ def subsonic_ping(host: str, user: str, password: str, opener=None) -> bool:
 
 
 OUTSIDE_MUSIC_EXTENSION = "octoOutsideMusic"
-OUTSIDE_MUSIC_MODES = {1: (False, "Off"), 2: (True, "Stream only"), 3: (False, "Stream and save")}
+OUTSIDE_MUSIC_MODES = {1: (True, "Off"), 2: (True, "Stream only"), 3: (False, "Stream and save")}
 NO_OCTO = "no Octo extensions, so it is not Octo"
 OLD_OCTO = "an Octo server too old to say, which saves songs found online"
 
 
 def outside_music_report(response: dict) -> tuple[bool, str]:
-    """Whether a getOpenSubsonicExtensions answer shows an Octo server set to Stream only, and
-    what it shows instead when it does not."""
+    """Whether a getOpenSubsonicExtensions answer shows an Octo server that never saves songs
+    found online (Outside music Off or Stream only), and what it shows."""
     if response.get("status") != "ok":
         return False, "a failed answer"
     listed = response.get("openSubsonicExtensions")
@@ -1478,12 +1478,12 @@ def outside_music_report(response: dict) -> tuple[bool, str]:
     return OUTSIDE_MUSIC_MODES[version]
 
 
-def stream_only(host: str, user: str, password: str, opener=None) -> tuple[bool, str]:
-    """Whether the demo server reports Outside music as Stream only, and what it reports."""
+def never_saves(host: str, user: str, password: str, opener=None) -> tuple[bool, str]:
+    """Whether the demo server reports Outside music as Off or Stream only, and what it reports."""
     return outside_music_report(subsonic_post(host, "getOpenSubsonicExtensions", user, password, opener))
 
 
-def external_problems(api, cfg: dict, build: dict, commit: str, ping=subsonic_ping, mode=stream_only,
+def external_problems(api, cfg: dict, build: dict, commit: str, ping=subsonic_ping, mode=never_saves,
                       is_ancestor=None) -> list[str]:
     problems = []
     app_id = cfg["app_id"]
@@ -1509,9 +1509,9 @@ def external_problems(api, cfg: dict, build: dict, commit: str, ping=subsonic_pi
         if not ping(host, user, password):
             problems.append("the demo account cannot sign in to the demo server")
         else:
-            stream_only_set, what = mode(host, user, password)
-            if not stream_only_set:
-                problems.append(f"the demo server is not set to Stream only (it reports {what})")
+            kept_out, what = mode(host, user, password)
+            if not kept_out:
+                problems.append(f"the demo server is not set to Off or Stream only (it reports {what})")
     required = cfg.get("requires_commit")
     if not required:
         problems.append("config has no requires_commit (set-review sets the commit the review build must contain)")

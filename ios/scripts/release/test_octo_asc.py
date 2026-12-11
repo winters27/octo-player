@@ -836,11 +836,11 @@ class PublishTests(Home):
             asc.cmd_external(again, 1, **self.checks())
         self.assertNotIn("POST", again.methods())
 
-    def test_the_outside_music_report_passes_only_stream_only(self):
+    def test_the_outside_music_report_passes_only_off_and_stream_only(self):
         octo_rows = [{"name": "octoAcquisitions", "versions": [1]}, {"name": "formPost", "versions": [1]}]
         cases = [
             ([{"name": "octoOutsideMusic", "versions": [2]}], (True, "Stream only")),
-            ([{"name": "octoOutsideMusic", "versions": [1]}], (False, "Off")),
+            ([{"name": "octoOutsideMusic", "versions": [1]}], (True, "Off")),
             ([{"name": "octoOutsideMusic", "versions": [3]}], (False, "Stream and save")),
             (octo_rows + [{"name": "octoOutsideMusic", "versions": [2]}], (True, "Stream only")),
             ([{"name": "formPost", "versions": [1]}, {"name": "transcodeOffset", "versions": [1]}], (False, asc.NO_OCTO)),
@@ -861,18 +861,18 @@ class PublishTests(Home):
             if entries is None:
                 del answer["subsonic-response"]["openSubsonicExtensions"]
             opener = FakeOpener(answer)
-            self.assertEqual(asc.stream_only("demo.example.test", "reviewer", self.PASSWORD, opener), expected, entries)
+            self.assertEqual(asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, opener), expected, entries)
         failed = FakeOpener(extensions_answer([{"name": "octoOutsideMusic", "versions": [2]}], status="failed"))
-        self.assertEqual(asc.stream_only("demo.example.test", "reviewer", self.PASSWORD, failed),
+        self.assertEqual(asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, failed),
                          (False, "a failed answer"))
-        self.assertEqual(asc.stream_only("demo.example.test", "reviewer", self.PASSWORD, FakeOpener({})),
+        self.assertEqual(asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, FakeOpener({})),
                          (False, "a failed answer"))
 
     def test_the_outside_music_check_posts_a_form_and_keeps_every_secret(self):
         opener = FakeOpener(extensions_answer([{"name": "octoOutsideMusic", "versions": [2]}]))
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            asc.stream_only("demo.example.test", "reviewer", self.PASSWORD, opener)
+            asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, opener)
         (req,) = opener.requests
         self.assertEqual(req.get_method(), "POST")
         self.assertEqual(req.full_url, "https://demo.example.test/rest/getOpenSubsonicExtensions.view")
@@ -889,38 +889,38 @@ class PublishTests(Home):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 with self.assertRaises(asc.Refused) as caught:
-                    asc.stream_only("demo.example.test", "reviewer", self.PASSWORD, opener)
+                    asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, opener)
             text = str(caught.exception) + out.getvalue() + err.getvalue()
             self.assertNotIn("demo.example.test", text)
             self.assertNotIn(self.PASSWORD, text)
 
-    def test_external_passes_a_stream_only_server_with_the_real_check(self):
+    def test_external_passes_an_off_or_stream_only_server_with_the_real_check(self):
         cfg = asc.load_config()
         build = builds_route([1])["data"][0]
-        opener = FakeOpener(extensions_answer([{"name": "formPost", "versions": [1]},
-                                               {"name": "octoOutsideMusic", "versions": [2]}]))
-        problems = asc.external_problems(
-            FakeApi(self.base_routes()), cfg, build, "b" * 40, ping=lambda h, u, p: True,
-            mode=lambda h, u, p: asc.stream_only(h, u, p, opener), is_ancestor=lambda a, b: True)
-        self.assertEqual(problems, [])
+        for version in (1, 2):
+            opener = FakeOpener(extensions_answer([{"name": "formPost", "versions": [1]},
+                                                   {"name": "octoOutsideMusic", "versions": [version]}]))
+            problems = asc.external_problems(
+                FakeApi(self.base_routes()), cfg, build, "b" * 40, ping=lambda h, u, p: True,
+                mode=lambda h, u, p: asc.never_saves(h, u, p, opener), is_ancestor=lambda a, b: True)
+            self.assertEqual(problems, [], version)
 
     def test_external_names_what_any_other_server_reports(self):
         cfg = asc.load_config()
         build = builds_route([1])["data"][0]
         for entries, what in (([{"name": "octoOutsideMusic", "versions": [3]}], "Stream and save"),
-                              ([{"name": "octoOutsideMusic", "versions": [1]}], "Off"),
                               ([{"name": "formPost", "versions": [1]}], asc.NO_OCTO),
                               ([{"name": "octoAcquisitions", "versions": [1]}], asc.OLD_OCTO)):
             opener = FakeOpener(extensions_answer(entries))
             problems = asc.external_problems(
                 FakeApi(self.base_routes()), cfg, build, "b" * 40, ping=lambda h, u, p: True,
-                mode=lambda h, u, p: asc.stream_only(h, u, p, opener), is_ancestor=lambda a, b: True)
-            self.assertIn(f"the demo server is not set to Stream only (it reports {what})", problems)
+                mode=lambda h, u, p: asc.never_saves(h, u, p, opener), is_ancestor=lambda a, b: True)
+            self.assertIn(f"the demo server is not set to Off or Stream only (it reports {what})", problems)
 
     def test_external_preconditions(self):
         cases = [
             (dict(ping=False), "cannot sign in"),
-            (dict(mode=False), "not set to Stream only"),
+            (dict(mode=False), "not set to Off or Stream only"),
             (dict(ancestor=False), "does not contain"),
         ]
         for checks, text in cases:
