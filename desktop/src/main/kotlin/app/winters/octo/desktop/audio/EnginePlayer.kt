@@ -613,12 +613,50 @@ class EnginePlayer(
         }
     }
 
-    // The songs' kept profiles go; the playing entry and the next are asked
-    // about again.
+    override fun reloadCurrent(preservePosition: Boolean) {
+        val heard = engine.heard()
+        synchronized(lock) {
+            val current = queue.currentEntry ?: return
+            if (isRadio(current.song.id)) return
+            val wasPlaying = playing
+            val savedPosMs = positionLocked(heard)
+            restarts[current.key] = (restarts[current.key] ?: 0) + 1
+            reopened.remove(current.key)
+            profiles?.forgetEntry(current.key)
+            decoded = decoded?.takeUnless { it.first == current.key }
+            measured = measured?.takeUnless { it.first == current.key }
+            soundPlaying = false
+            queueEnded = false
+            problem = null
+            load(startMs = if (preservePosition) savedPosMs else 0L, play = wasPlaying)
+            publish()
+        }
+    }
+
     override fun filesChanged(ids: Set<String>?) {
-        val profiles = profiles ?: return
-        profiles.forget(ids)
-        synchronized(lock) { askProfiles() }
+        profiles?.forget(ids)
+        synchronized(lock) {
+            val current = queue.currentEntry
+            if (current != null && current.key in mirror && (ids == null || ids.isNotEmpty())) {
+                val bumpedKeys = HashSet<Long>()
+                for (entry in queue.songs) {
+                    if (entry.key == current.key) continue
+                    val matches = ids == null ||
+                        entry.song.id in ids ||
+                        playIdentities[entry.key]?.first?.let { it in ids } == true ||
+                        sources.serverIdOf(entry.song)?.let { it in ids } == true
+                    if (matches) {
+                        restarts[entry.key] = (restarts[entry.key] ?: 0) + 1
+                        reopened.remove(entry.key)
+                        bumpedKeys += entry.key
+                    }
+                }
+                if (bumpedKeys.isNotEmpty()) {
+                    engine.replaceQueue(engineOrder().map { itemOf(it, replaceIdentity = it.key in bumpedKeys) }, mirror.indexOf(current.key))
+                }
+            }
+            askProfiles()
+        }
     }
 
     // The repeat the engine plays by: the listener's, and off while a

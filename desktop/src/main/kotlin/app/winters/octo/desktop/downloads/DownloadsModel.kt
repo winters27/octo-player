@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReference
 
 // How long after a server out of reach it is asked again whether it keeps
 // logs.
@@ -90,9 +91,14 @@ class DownloadsModel(
 
     private val logWatch = DownloadLogWatch({ client.acquisition(it, keepsAnyway, removesToo) }, scope)
 
+    private val pendingFollowSearch = AtomicReference<Pair<String, String>?>(null)
+
     private val findWatch = FindSongsWatch(
         object : FindSource {
-            override suspend fun start(id: String): FoundSongs = client.findSongs(id)
+            override suspend fun start(id: String): FoundSongs {
+                val searchId = pendingFollowSearch.getAndSet(null)?.takeIf { it.first == id }?.second
+                return if (searchId != null) client.foundSongs(searchId) else client.findSongs(id)
+            }
 
             override suspend fun get(search: String): FoundSongs = client.foundSongs(search)
 
@@ -196,12 +202,14 @@ class DownloadsModel(
     }
 
     fun showList() {
+        pendingFollowSearch.set(null)
         logWatch.close()
         findWatch.close()
         view = DrawerView.List
     }
 
     fun showLog(key: String) {
+        pendingFollowSearch.set(null)
         findWatch.close()
         logWatch.follow(key)
         view = DrawerView.Log(key)
@@ -209,12 +217,21 @@ class DownloadsModel(
 
     // Find songs for a song, from a download's row or a song's menu.
     fun find(id: String, title: String, from: String? = null) {
+        pendingFollowSearch.set(null)
         logWatch.close()
         findWatch.search(id)
         view = DrawerView.Find(id, title, from)
     }
 
+    fun follow(songId: String, title: String, searchId: String, from: String? = null) {
+        logWatch.close()
+        pendingFollowSearch.set(songId to searchId)
+        findWatch.search(songId)
+        view = DrawerView.Find(songId, title, from)
+    }
+
     fun searchAgain() {
+        pendingFollowSearch.set(null)
         (view as? DrawerView.Find)?.let { findWatch.search(it.id) }
     }
 
@@ -281,6 +298,7 @@ class DownloadsModel(
 
     // The server is left: nothing more is asked of it.
     fun close() {
+        pendingFollowSearch.set(null)
         watch.stop()
         logWatch.close()
         findWatch.close()

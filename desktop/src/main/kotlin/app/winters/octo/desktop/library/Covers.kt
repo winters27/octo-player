@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -333,6 +334,38 @@ object CoverArrivals {
     }
 }
 
+object CoverRevisions {
+    private val versions = mutableStateMapOf<String, Int>()
+
+    fun versionOf(coverId: String): Int = versions[coverId] ?: 0
+
+    fun bump(coverIds: Iterable<String>) {
+        coverIds.forEach { raw ->
+            val id = raw.trim()
+            if (id.isNotEmpty()) versions[id] = (versions[id] ?: 0) + 1
+        }
+    }
+}
+
+fun evictCoverCaches(loader: ImageLoader?, host: String?, coverIds: Iterable<String>) {
+    val ids = coverIds.map(String::trim).filter(String::isNotEmpty).distinct()
+    if (ids.isEmpty()) return
+    if (loader != null && host != null) {
+        val memory = loader.memoryCache
+        val disk = loader.diskCache
+        for (id in ids) {
+            for (bucket in CoverBuckets) {
+                for (online in listOf(false, true)) {
+                    val key = coverKey(host, id, bucket, online)
+                    memory?.remove(MemoryCache.Key(key))
+                    runCatching { disk?.remove(key) }
+                }
+            }
+        }
+    }
+    CoverRevisions.bump(ids)
+}
+
 // How long a cover that did not come waits before it is asked for again,
 // each time, where it is worth asking again; then the glyph stays.
 val COVER_RETRY_MS = listOf(2_000L, 5_000L, 15_000L, 45_000L)
@@ -361,24 +394,25 @@ fun Cover(
         // for (or that fails) still shows what it stands for.
         Glyph(placeholder, size = (maxWidth * 0.36f).coerceIn(12.dp, 64.dp), tint = OctoColors.Third.copy(alpha = 0.8f), exact = true)
         if (coverId != null && client != null) {
+            val revision = CoverRevisions.versionOf(coverId)
             val bucket = coverBucket(coverFetchPx(px))
             val key = coverKey(client.primaryUrl.host, coverId, bucket, online)
             // With motion reduced a cover is simply there, without fading in.
             val still = LocalReduceMotion.current
-            var attempt by remember(key) { mutableIntStateOf(0) }
-            var failed by remember(key, attempt) { mutableStateOf(false) }
+            var attempt by remember(key, revision) { mutableIntStateOf(0) }
+            var failed by remember(key, revision, attempt) { mutableStateOf(false) }
             // Asking again goes to the server, past a copy on disk that
             // would not draw.
             val again = attempt > 0
-            val request = remember(key, still, again) {
+            val request = remember(key, revision, still, again) {
                 coverRequest(context, client, coverId, bucket, online)
-                    .placeholderMemoryCacheKey(coverInMemory(SingletonImageLoader.get(context), client.primaryUrl.host, coverId, bucket, online))
+                    .placeholderMemoryCacheKey(if (revision > 0) null else coverInMemory(SingletonImageLoader.get(context), client.primaryUrl.host, coverId, bucket, online))
                     .apply { if (again) diskCachePolicy(CachePolicy.WRITE_ONLY) }
                     .crossfade(!still)
                     .build()
             }
-            var sharp by remember(key) { mutableStateOf(false) }
-            if (retry && !sharp && bucket > CoverBuckets.first()) {
+            var sharp by remember(key, revision) { mutableStateOf(false) }
+            if (retry && !sharp && revision == 0 && bucket > CoverBuckets.first()) {
                 val kept = remember(key) {
                     coverRequest(context, client, coverId, bucket, online)
                         .networkCachePolicy(CachePolicy.DISABLED)
@@ -401,7 +435,7 @@ fun Cover(
                 attempt++
             }
             // A new attempt is a new image, which asks again.
-            key(attempt) {
+            key(attempt, revision) {
                 AsyncImage(
                     model = request,
                     contentDescription = null,

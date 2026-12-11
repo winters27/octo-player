@@ -88,10 +88,16 @@ import app.winters.octo.ui.playlist.PickerGroups
 import app.winters.octo.design.DesktopType
 import app.winters.octo.design.PopupPadding
 import app.winters.octo.desktop.system.isOpenedFile
+import app.winters.octo.desktop.songfix.fixSongCover
+import app.winters.octo.desktop.songfix.listsSongFix
+import app.winters.octo.desktop.songfix.offersOctoAdminLibraryActions
+import app.winters.octo.desktop.songfix.offersSongFixFor
 import app.winters.octo.desktop.upgrade.UpgradeModel
 import app.winters.octo.query.isUpgradable
+import app.winters.octo.songfix.SongFixWords
 import app.winters.octo.ui.upgrade.findHigherQualityLabel
 import app.winters.octo.ui.upgrade.findHigherQualityQuestion
+import app.winters.octo.versions.StreamVersionWords
 import kotlinx.coroutines.launch
 
 private enum class MenuPage { Main, Playlists, Rate, Move }
@@ -141,6 +147,10 @@ fun ColumnScope.SongMenu(
             val outsideSongs = songs.filter { isOutsideSong(it, index, canFetch = true) }
             val saved = outsideSongs.isNotEmpty() && outsideSongs.all(app::isStarred)
             val canDiscoveryRadio = !app.settings.current.libraryOnly && app.connection != null
+            val canFix = one != null && app.offersSongFixFor(one, outsideHint = outside)
+            val adminManage = app.offersOctoAdminLibraryActions(songs)
+            val fixLabel = if (app.listsSongFix) SongFixWords.MENU_ROW else StreamVersionWords.MENU_ROW
+            val fixIcon = if (app.listsSongFix) OctoIcons.Wrench else OctoIcons.LeftRight
             songMenuActions(
                 songs.size,
                 place,
@@ -159,11 +169,22 @@ fun ColumnScope.SongMenu(
                 canRemoveFromMine = offersRemoveFromMyLibrary(me) &&
                     songs.all { offersRemoveOn(it.octoPersonal, index?.marksPersonal == true) },
                 discoveryRadio = canDiscoveryRadio && one != null && !isOpenedFile(one.id),
+                canFix = canFix,
+                canEditTags = adminManage,
+                canFixCover = adminManage,
+                canMoveToTrash = adminManage,
             ).forEachIndexed { index, group ->
                 if (index > 0) MenuSeparator()
                 group.forEach { action ->
                     val kept = songs.all { app.offline.isKeptByHand(it.id) }
-                    val label = songActionLabel(action, if (action == SongAction.AddToLibrary) saved else starred, last?.name, family.addLabel, kept)
+                    val label = songActionLabel(
+                        action,
+                        if (action == SongAction.AddToLibrary) saved else starred,
+                        last?.name,
+                        family.addLabel,
+                        kept,
+                        fixLabel = fixLabel,
+                    )
                     when (action) {
                         SongAction.Play -> MenuRow(label, { app.play(songs); close() }, OctoIcons.Play)
                         SongAction.PlayNext -> MenuRow(label, { app.playNext(songs); close() }, OctoIcons.PlayNext)
@@ -222,7 +243,23 @@ fun ColumnScope.SongMenu(
                         SongAction.GoToArtist -> MenuRow(label, { one?.artistId?.let { app.navigator.go(Page.Artist(it, one.artist.orEmpty())) }; close() }, OctoIcons.Artist, enabled = !one?.artistId.isNullOrEmpty())
                         SongAction.ShowInFolder -> MenuRow(label, { one?.parent?.let { app.navigator.go(Page.Folder(it, "", focus = one.id)) }; close() }, OctoIcons.Folder)
                         SongAction.Details -> MenuRow(label, { app.showInfo(one); close() }, OctoIcons.Info)
+                        SongAction.FixSong -> MenuRow(label, {
+                            close()
+                            if (one != null) {
+                                val queueKey = (place as? SongPlace.Queue)?.keys?.singleOrNull()
+                                val entryId = if (queueKey != null && app.player.state.value.current?.key == queueKey) queueKey.toString() else null
+                                showSongFix(app, one, entryId = entryId, outsideHint = outside)
+                            }
+                        }, fixIcon)
                         SongAction.FindSongs -> MenuRow(label, { one?.let(app::findSongs); close() }, OctoIcons.Search)
+                        SongAction.EditTags -> MenuRow(label, {
+                            close()
+                            one?.let { showEditTagsDialog(app, it) }
+                        }, OctoIcons.Rename)
+                        SongAction.FixCoverArt -> MenuRow(label, {
+                            close()
+                            one?.let(app::fixSongCover)
+                        }, OctoIcons.Album)
                         SongAction.Move -> MenuRow(label, { page = MenuPage.Move }, OctoIcons.Sort, more = true)
                         SongAction.RemoveFromPlaylist -> MenuRow(label, {
                             (place as? SongPlace.Playlist)?.let { app.removeFromPlaylist(it.id, it.positions) }
@@ -236,6 +273,10 @@ fun ColumnScope.SongMenu(
                             close()
                             app.removeFromMyLibrary(songs)
                         }, OctoIcons.RemoveFromPlaylist, destructive = true, detail = if (songs.size > 1) "${songs.size}" else null)
+                        SongAction.MoveToTrash -> MenuRow(label, {
+                            close()
+                            askToMoveToTrash(app, songs)
+                        }, OctoIcons.Delete, destructive = true, detail = if (songs.size > 1) "${songs.size}" else null)
                         SongAction.DeleteFromDisk -> MenuRow(label, {
                             close()
                             askToDelete(app, songs)

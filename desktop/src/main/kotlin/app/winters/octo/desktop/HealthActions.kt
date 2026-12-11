@@ -6,8 +6,11 @@ import app.winters.octo.health.FixOutcome
 import app.winters.octo.health.FixStep
 import app.winters.octo.health.HealthCheck
 import app.winters.octo.health.deletedLine
+import app.winters.octo.subsonic.ReloadMode
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicClient
+import app.winters.octo.desktop.songfix.evictAndReloadSong
+import app.winters.octo.desktop.songfix.evictSongCoverCachesById
 import app.winters.octo.ui.downloads.ReplaceEnd
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -47,7 +50,16 @@ fun AppState.runFix(
             noticeAction = null
             runFix("Putting back", undo, on = client)
         }
-        if (outcome.done.isNotEmpty()) catchUp()
+        if (outcome.done.isNotEmpty()) {
+            outcome.done.forEach { step ->
+                when (step) {
+                    is FixStep.Restore -> if (step.replaced) evictAndReloadSong(step.id, ReloadMode.Restart)
+                    is FixStep.AddCover, is FixStep.Undo -> evictSongCoverCachesById(step.id)
+                    else -> Unit
+                }
+            }
+            catchUp()
+        }
     }
     if (refused != null) {
         notice = refused
@@ -105,6 +117,7 @@ fun AppState.replaceEnded(end: ReplaceEnd) {
                     runFix("Putting back", listOf(back), on = it)
                 }
             }
+            evictAndReloadSong(back.id, ReloadMode.Restart)
             catchUp()
         }
         is ReplaceEnd.Kept -> noticeAction = NoticeAction(end.words, "Show downloads") { showSidePanel(SidePanel.Downloads) }
@@ -112,7 +125,7 @@ fun AppState.replaceEnded(end: ReplaceEnd) {
 }
 
 // Reads the library now and again once the server has scanned.
-private fun AppState.catchUp() {
+internal fun AppState.catchUp() {
     library?.load()
     scope.launch {
         var waited = 0L

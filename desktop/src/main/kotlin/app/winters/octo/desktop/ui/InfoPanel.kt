@@ -42,7 +42,14 @@ import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.player.outputSentence
 import app.winters.octo.desktop.player.songFormatWords
 import app.winters.octo.desktop.search.FetchPhase
-import app.winters.octo.desktop.versions.offersStreamVersions
+import app.winters.octo.desktop.songfix.ADMIN_ACTION_EDIT_TAGS
+import app.winters.octo.desktop.songfix.ADMIN_ACTION_FIX_COVER
+import app.winters.octo.desktop.songfix.ADMIN_ACTION_MOVE_TO_TRASH
+import app.winters.octo.desktop.songfix.fixSongCover
+import app.winters.octo.desktop.songfix.listsSongFix
+import app.winters.octo.desktop.songfix.offersOctoAdminLibraryActions
+import app.winters.octo.desktop.songfix.offersSongFixFor
+import app.winters.octo.songfix.SongFixWords
 import app.winters.octo.versions.StreamVersionWords
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,11 +91,36 @@ fun InfoPanel(app: AppState, modifier: Modifier = Modifier) {
                 Column(Modifier.padding(vertical = Space.M), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
                     songFormatWords(state.format)?.let { Txt(it, DesktopType.meta, OctoColors.TextSecondary, maxLines = 2) }
                     outputSentence(state.format, state.playingOn?.name)?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, maxLines = 3) }
-                    // Another YouTube video for a song found online, as the
-                    // player bar's More menu offers it.
-                    val entry = state.current
-                    if (entry != null && app.offersStreamVersions(entry)) {
-                        TextAction(StreamVersionWords.MENU_ROW, { showStreamVersions(app, entry) }, icon = OctoIcons.LeftRight)
+                }
+                Separator()
+            }
+        }
+        val canFix = app.offersSongFixFor(song, outsideHint = outside)
+        val canAdmin = app.offersOctoAdminLibraryActions(song, outsideHint = outside)
+        if (canFix || canAdmin) {
+            item(key = "actions") {
+                Column(Modifier.fillMaxWidth().padding(vertical = Space.S), verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
+                    if (canFix) {
+                        val fixLabel = if (app.listsSongFix) SongFixWords.MENU_ROW else StreamVersionWords.MENU_ROW
+                        val fixIcon = if (app.listsSongFix) OctoIcons.Wrench else OctoIcons.LeftRight
+                        val fixEntryId = if (picked == null) state.current?.key?.toString() else null
+                        TextAction(
+                            fixLabel,
+                            { showSongFix(app, song, entryId = fixEntryId, outsideHint = outside) },
+                            icon = fixIcon,
+                        )
+                    }
+                    if (canAdmin) {
+                        if (canFix) Separator(Modifier.padding(vertical = Space.Xs))
+                        Txt("Library", DesktopType.label, OctoColors.TextMuted, Modifier.padding(horizontal = Space.L, vertical = Space.Xxs))
+                        TextAction(ADMIN_ACTION_EDIT_TAGS, { showEditTagsDialog(app, song) }, icon = OctoIcons.Rename)
+                        TextAction(ADMIN_ACTION_FIX_COVER, { app.fixSongCover(song) }, icon = OctoIcons.Album)
+                        TextAction(
+                            ADMIN_ACTION_MOVE_TO_TRASH,
+                            { askToMoveToTrash(app, listOf(song)) },
+                            icon = OctoIcons.Delete,
+                            tint = OctoColors.Destructive,
+                        )
                     }
                 }
                 Separator()

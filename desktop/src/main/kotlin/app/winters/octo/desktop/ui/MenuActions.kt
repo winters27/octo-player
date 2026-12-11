@@ -5,6 +5,10 @@ import app.winters.octo.ui.family.REQUEST_A_COPY
 import app.winters.octo.ui.family.SAVED
 import app.winters.octo.ui.downloads.FIND_SONGS
 import app.winters.octo.health.DELETE_FROM_DISK
+import app.winters.octo.desktop.songfix.ADMIN_ACTION_EDIT_TAGS
+import app.winters.octo.desktop.songfix.ADMIN_ACTION_FIX_COVER
+import app.winters.octo.desktop.songfix.ADMIN_ACTION_MOVE_TO_TRASH
+import app.winters.octo.songfix.SongFixWords
 import app.winters.octo.ui.upgrade.FIND_HIGHER_QUALITY
 
 // What each menu offers, and in which groups, worked out apart from how the
@@ -30,10 +34,11 @@ enum class SongAction {
     Play, PlayNext, AddToQueue, StartRadio, DiscoveryRadio,
     AddToLibrary, RequestCopy, AddToLastPlaylist, AddToPlaylist, Favourite, Rate, KeepOffline, FindFlac,
     GoToAlbum, GoToArtist, ShowInFolder,
-    Details, FindSongs,
+    Details, FixSong, FindSongs,
+    EditTags, FixCoverArt,
     Move,
     RemoveFromPlaylist, RemoveFromQueue,
-    RemoveFromMyLibrary, DeleteFromDisk,
+    RemoveFromMyLibrary, MoveToTrash, DeleteFromDisk,
 }
 
 // The song menu's rows in their groups. A radio and the details are for
@@ -79,6 +84,10 @@ fun songMenuActions(
     // online on a server without octoPlaylistSongs, which would drop them.
     outsideToPlaylists: Boolean = true,
     discoveryRadio: Boolean = false,
+    canFix: Boolean = false,
+    canEditTags: Boolean = false,
+    canFixCover: Boolean = false,
+    canMoveToTrash: Boolean = false,
 ): List<List<SongAction>> {
     val one = count == 1
     val toPlaylists = !outside || outsideToPlaylists
@@ -110,13 +119,22 @@ fun songMenuActions(
             SongAction.FindFlac.takeIf { canUpgrade && !outside },
         ),
         if (one && !outside) listOfNotNull(SongAction.GoToAlbum, SongAction.GoToArtist, SongAction.ShowInFolder.takeIf { inFolder }) else emptyList(),
-        listOfNotNull(SongAction.Details.takeIf { one }, SongAction.FindSongs.takeIf { one && canFind }),
+        listOfNotNull(
+            SongAction.Details.takeIf { one },
+            SongAction.FixSong.takeIf { one && canFix },
+            SongAction.FindSongs.takeIf { one && canFind },
+        ),
+        listOfNotNull(
+            SongAction.EditTags.takeIf { one && canEditTags && !outside },
+            SongAction.FixCoverArt.takeIf { one && canFixCover && !outside },
+        ),
         listOfNotNull(SongAction.Move.takeIf { movable }),
         listOfNotNull(
             SongAction.RemoveFromPlaylist.takeIf { removable },
             SongAction.RemoveFromQueue.takeIf { place is SongPlace.Queue && place.keys.isNotEmpty() },
             SongAction.RemoveFromMyLibrary.takeIf { canRemoveFromMine && !outside },
-            SongAction.DeleteFromDisk.takeIf { canDelete && !outside },
+            SongAction.MoveToTrash.takeIf { canMoveToTrash && !outside },
+            SongAction.DeleteFromDisk.takeIf { canDelete && !canMoveToTrash && !outside },
         ),
     )
     return groups.filter { it.isNotEmpty() }
@@ -126,7 +144,14 @@ fun songMenuActions(
 // favourite; `last` is the name of the playlist added to last. `addLabel`
 // is a family plan's word for adding a song found online ("Save"), which
 // then reads "Remove from Saved" once every picked song is saved.
-fun songActionLabel(action: SongAction, starred: Boolean, last: String? = null, addLabel: String? = null, kept: Boolean = false): String = when (action) {
+fun songActionLabel(
+    action: SongAction,
+    starred: Boolean,
+    last: String? = null,
+    addLabel: String? = null,
+    kept: Boolean = false,
+    fixLabel: String = SongFixWords.MENU_ROW,
+): String = when (action) {
     SongAction.Play -> "Play"
     SongAction.PlayNext -> "Play next"
     SongAction.AddToQueue -> "Add to queue"
@@ -148,11 +173,15 @@ fun songActionLabel(action: SongAction, starred: Boolean, last: String? = null, 
     SongAction.GoToArtist -> "Go to artist"
     SongAction.ShowInFolder -> "Show in folder"
     SongAction.Details -> "Song details"
+    SongAction.FixSong -> fixLabel
     SongAction.FindSongs -> FIND_SONGS
+    SongAction.EditTags -> ADMIN_ACTION_EDIT_TAGS
+    SongAction.FixCoverArt -> ADMIN_ACTION_FIX_COVER
     SongAction.Move -> "Move"
     SongAction.RemoveFromPlaylist -> "Remove from this playlist"
     SongAction.RemoveFromQueue -> "Remove from the queue"
     SongAction.RemoveFromMyLibrary -> REMOVE_FROM_MY_LIBRARY
+    SongAction.MoveToTrash -> ADMIN_ACTION_MOVE_TO_TRASH
     SongAction.DeleteFromDisk -> DELETE_FROM_DISK
 }
 

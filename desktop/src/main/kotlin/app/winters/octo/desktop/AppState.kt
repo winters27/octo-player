@@ -73,7 +73,11 @@ import kotlinx.coroutines.flow.stateIn
 import app.winters.octo.desktop.search.Fetches
 import app.winters.octo.desktop.upgrade.UpgradeModel
 import app.winters.octo.desktop.versions.StreamVersionFeed
+import app.winters.octo.desktop.versions.streamVersionTakenForSong
 import app.winters.octo.desktop.versions.streamVersionsDropped
+import app.winters.octo.desktop.songfix.OCTO_MANAGE_EXTENSION
+import app.winters.octo.desktop.songfix.SongFixWatcher
+import app.winters.octo.desktop.songfix.handleSongFixDone
 import app.winters.octo.desktop.downloads.DownloadsModel
 import kotlinx.coroutines.delay
 import app.winters.octo.desktop.search.OmniboxState
@@ -328,6 +332,17 @@ class AppState(
     // its old file.
     val versions = StreamVersionFeed(scope, settings, { connection }) { plan -> streamVersionsDropped(plan) }
 
+    val songFix = SongFixWatcher(
+        scope = scope,
+        client = { connection?.client },
+        onDone = { target, done -> handleSongFixDone(target, done) },
+        onManualPick = { target, manual -> followFoundSearch(target.songId, target.title, manual.searchId) },
+        onDetachedTerminalNotice = { line -> passingNotice(line) },
+        onStreamVersionPicked = { target, answer ->
+            streamVersionTakenForSong(target.songId, target.entryId?.toLongOrNull(), answer)
+        },
+    )
+
     // The Import page, on an Octo server.
     val imports = ImportModel({ connection?.client }, scope, openUrl = browse)
 
@@ -457,6 +472,10 @@ class AppState(
 
     fun togglePlayerPanel(panel: SidePanel) {
         playerPanel = if (playerPanel == panel) null else panel
+    }
+
+    fun openFullPlayerPanel(panel: SidePanel) {
+        playerPanel = panel
     }
 
     // The app's image loader, for what needs a cover outside a picture on
@@ -950,6 +969,8 @@ class AppState(
     }
 
     fun beforeQuit() {
+        songFix.cancelAll()
+        versions.clearHandled()
         clearActiveRadioSession(cancelJob = true)
         plays.flush()
         if (listeningRoot != null) queueKeeper.saveNow()
@@ -974,6 +995,8 @@ class AppState(
         val oldLibrary = library
         val oldHome = home
         val oldSearch = search
+        songFix.cancelAll()
+        versions.clearHandled()
         offline.clearServerState()
         washCovers.clear()
         clearOverrides()
@@ -1113,6 +1136,16 @@ class AppState(
         showSidePanel(SidePanel.Downloads)
     }
 
+    fun followFoundSearch(songId: String, title: String, searchId: String) {
+        val drawer = downloads ?: return
+        drawer.follow(songId, title, searchId)
+        if (fullPlayer) {
+            playerPanel = SidePanel.Downloads
+        } else {
+            showSidePanel(SidePanel.Downloads)
+        }
+    }
+
     private fun show(connection: Connection, views: ServerViews) {
         this.connection = connection
         library = views.library
@@ -1152,6 +1185,9 @@ class AppState(
         views.downloads?.start()
         // Whether songs can be deleted from disk, for every song menu.
         if (connection?.isOcto == true) health.askServer()
+        if (connection?.supports(OCTO_MANAGE_EXTENSION) == true) {
+            scope.launch { serverFacts.refreshUser() }
+        }
         refreshPlaylists()
     }
 
@@ -1191,6 +1227,8 @@ class AppState(
     // Leaves the server in use: what was playing counts, the queue and live
     // lists are kept in its own folder for next time, and the player stops.
     private fun leaveServer() {
+        songFix.cancelAll()
+        versions.clearHandled()
         clearActiveRadioSession(cancelJob = true)
         plays.flush()
         if (listeningRoot != null) queueKeeper.saveNow()
@@ -1219,6 +1257,8 @@ class AppState(
     }
 
     private fun signedOut() {
+        songFix.cancelAll()
+        versions.clearHandled()
         clearActiveRadioSession(cancelJob = true)
         val form = SignInForm(accounts.last)
         libraryWatch?.cancel()

@@ -45,6 +45,8 @@ fun interface SongSources {
     // `restarts` counts the times a version picked for the song started the
     // entry over. A source whose addresses name no play gives the song's own.
     fun addressOf(entry: QueueEntry, restarts: Int): SongAddress? = addressOf(entry.song)
+
+    fun serverIdOf(song: Song): String? = null
 }
 
 // Songs from the signed-in server, as the phone streams them: the file as
@@ -77,6 +79,8 @@ class ServerSongs(
     private val reportsPlayback: () -> Boolean = { false },
 ) : SongSources {
     override fun addressOf(song: Song): SongAddress? = address(song, emptyMap(), null)
+
+    override fun serverIdOf(song: Song): String? = serverSongId(song, landed)
 
     override fun addressOf(entry: QueueEntry, restarts: Int): SongAddress? {
         val token = playToken("$session-${entry.key}", restarts)
@@ -147,6 +151,8 @@ class LocalOrServer(
     override fun addressOf(song: Song): SongAddress? = pick(song) { server.addressOf(song) }
 
     override fun addressOf(entry: QueueEntry, restarts: Int): SongAddress? = pick(entry.song) { server.addressOf(entry, restarts) }
+
+    override fun serverIdOf(song: Song): String? = server.serverIdOf(song)
 
     // A song's own address, or the server's (`fromServer`) for any other.
     private fun pick(song: Song, fromServer: () -> SongAddress?): SongAddress? =

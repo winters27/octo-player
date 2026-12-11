@@ -101,6 +101,8 @@ import app.winters.octo.player.immersive.overlay
 import app.winters.octo.player.immersive.quietAlpha
 import app.winters.octo.player.immersive.paceBpm
 import app.winters.octo.subsonic.Song
+import app.winters.octo.playback.SleepState
+import app.winters.octo.playback.sleepSummary
 import app.winters.octo.animated.AnimatedArtSetting
 import app.winters.octo.animated.LOOP_FADE_MS
 import app.winters.octo.animated.PlayerLoop
@@ -305,6 +307,7 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
                 IconAction(OctoIcons.Lyrics, "Lyrics", { app.togglePlayerPanel(SidePanel.Lyrics) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Lyrics, filledWhenOn = true, tint = ink)
                 IconAction(OctoIcons.Queue, "Queue", { app.togglePlayerPanel(SidePanel.Queue) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Queue, filledWhenOn = true, tint = ink)
                 IconAction(OctoIcons.Info, "Song details", { app.togglePlayerPanel(SidePanel.Info) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Info, filledWhenOn = true, tint = ink)
+                FullPlayerMoreButton(app, state, ink)
             }
             IconAction(OctoIcons.Collapse, "Close the player", { app.fullPlayer = false }, size = 36.dp, iconSize = IconSize.Transport, tint = ink)
         }
@@ -558,6 +561,26 @@ private fun LiveMoreButton(app: AppState, live: LiveNow, stationId: String, ink:
         IconAction(OctoIcons.More, "More", {
             app.popups.showUnder(anchor, width = FrameSize.Menu) { close -> LiveMenuRows(app, live, stationId, close) }
         }, size = 36.dp, iconSize = IconSize.Transport, tint = ink)
+    }
+}
+
+@Composable
+private fun FullPlayerMoreButton(app: AppState, state: PlayerState, ink: Color) {
+    var anchor by remember { mutableStateOf(androidx.compose.ui.unit.IntRect.Zero) }
+    val sleep by app.sleep.state.collectAsState()
+    val timing = sleep != SleepState.Off
+    Box(Modifier.onGloballyPositioned { anchor = it.windowRect() }) {
+        IconAction(
+            OctoIcons.More,
+            if (timing) "More (sleep timer: ${sleepSummary(sleep)})" else "More",
+            {
+                app.popups.showUnder(anchor, width = FrameSize.Menu) { close -> MoreMenu(app, close, compact = false, inFullPlayer = true) }
+            },
+            size = 36.dp,
+            iconSize = IconSize.Transport,
+            active = timing || state.stopAfterCurrent,
+            tint = ink,
+        )
     }
 }
 

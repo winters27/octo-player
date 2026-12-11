@@ -53,7 +53,9 @@ import app.winters.octo.design.Spinner
 import app.winters.octo.design.TextAction
 import app.winters.octo.design.Txt
 import app.winters.octo.design.hoverLift
+import app.winters.octo.lyrics.Lyrics
 import app.winters.octo.lyrics.LyricsLook
+import app.winters.octo.songfix.SongFixWords
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -171,7 +173,7 @@ fun openLyricsMenu(app: AppState, song: Song, anchor: IntRect) {
         } else {
             MenuRow(if (answer is LyricsAnswer.Found) "Choose other lyrics" else "Find lyrics", {
                 close()
-                app.popups.showCentred(width = 480.dp) { done -> LyricsChooser(app, song, done) }
+                showLyricsChooser(app, LyricsSong.of(song))
             }, OctoIcons.Search, more = true)
             if (answer is LyricsAnswer.Found && answer.lyrics.synced) {
                 MenuRow("Adjust timing", {
@@ -240,26 +242,64 @@ private fun TimingRow(
     }
 }
 
-// Every copy of the song's lyrics that can be found, to pick one: a search
-// by hand at the top, for a song whose title or artist is filed wrong, then
-// what was found for the song. Picking one uses it from now on.
+data class LyricsSong(
+    val id: String,
+    val title: String,
+    val artist: String = "",
+    val album: String = "",
+    val duration: Int? = null,
+    val song: Song = Song(
+        id = id,
+        title = title,
+        artist = artist.takeIf(String::isNotBlank),
+        album = album.takeIf(String::isNotBlank),
+        duration = duration ?: 0,
+    ),
+) {
+    companion object {
+        fun of(song: Song): LyricsSong = LyricsSong(
+            id = song.id,
+            title = song.title,
+            artist = song.displayArtist ?: song.artist.orEmpty(),
+            album = song.album.orEmpty(),
+            duration = song.duration,
+            song = song,
+        )
+    }
+}
+
+fun showLyricsChooser(app: AppState, target: LyricsSong) {
+    app.popups.showCentred(width = 480.dp, scrim = true) { done ->
+        LyricsChooser(app, target, done)
+    }
+}
+
 @Composable
-private fun LyricsChooser(app: AppState, song: Song, close: () -> Unit) {
+internal fun LyricsChooser(app: AppState, target: LyricsSong, close: () -> Unit) {
+    val song = target.song
     val sources = app.lyrics.sources
     val scope = rememberCoroutineScope()
     val onServer = remember { sources.serverDecides() }
-    val showing = (app.lyrics.state.value.answer as? LyricsAnswer.Found)?.lyrics
-    var query by remember { mutableStateOf("") }
-    var searched by remember { mutableStateOf<Result<List<LyricsOption>>?>(null) }
-    var searching by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    val found by produceState<List<LyricsOption>?>(null, song.id) { value = sources.optionsFor(song) }
+    val playingState = app.lyrics.state.value
+    val playingShowing = if (playingState.song?.id == target.id) {
+        (playingState.answer as? LyricsAnswer.Found)?.lyrics
+    } else {
+        null
+    }
+    val showing by produceState<Lyrics?>(playingShowing, target.id, playingShowing) {
+        value = playingShowing ?: (sources.answerFor(song) as? LyricsAnswer.Found)?.lyrics
+    }
+    var query by remember(target.id) { mutableStateOf("") }
+    var searched by remember(target.id) { mutableStateOf<Result<List<LyricsOption>>?>(null) }
+    var searching by remember(target.id) { mutableStateOf(false) }
+    var problem by remember(target.id) { mutableStateOf<String?>(null) }
+    val found by produceState<List<LyricsOption>?>(null, target.id) { value = sources.optionsFor(song) }
 
     MenuTitle("Choose lyrics")
     PopupPadding {
+        val subtitle = SongFixWords.songLine(target.title, target.artist)
+        if (subtitle.isNotBlank()) Txt(subtitle, OctoType.label, OctoColors.TextSecondary, maxLines = 2)
         if (onServer) Txt("Lyrics picked from your server show on all your devices and apps.", OctoType.caption, OctoColors.TextMuted, maxLines = 2)
-        // No search box when there is nowhere to search: online lookups
-        // off, on a server that does not keep lyrics choices.
         if (sources.canSearch()) {
             GlassField(
                 query,

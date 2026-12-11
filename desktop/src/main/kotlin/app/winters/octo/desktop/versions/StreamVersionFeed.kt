@@ -26,6 +26,54 @@ class StreamVersionFeed(
     private val drop: (FeedPlan) -> Unit,
 ) {
     private var running: Deferred<Unit>? = null
+    private val handled = HashMap<String, Long>()
+    internal var clock: () -> Long = { System.currentTimeMillis() }
+
+    fun noteHandled(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val server = connection()?.server?.id ?: return
+        val now = clock()
+        val expiresAt = now + LOCAL_ECHO_TTL_MS
+        synchronized(handled) {
+            pruneHandledLocked(now)
+            for (id in ids) {
+                if (id.isNotBlank()) handled[handledKey(server, id)] = expiresAt
+            }
+        }
+    }
+
+    fun filterUnhandled(ids: Set<String>): Set<String> {
+        if (ids.isEmpty()) return emptySet()
+        val server = connection()?.server?.id ?: return ids
+        val now = clock()
+        return synchronized(handled) {
+            pruneHandledLocked(now)
+            val remaining = LinkedHashSet<String>()
+            for (id in ids) {
+                val key = handledKey(server, id)
+                val expiry = handled[key]
+                if (expiry != null && expiry >= now) {
+                    handled.remove(key)
+                } else {
+                    remaining += id
+                }
+            }
+            remaining
+        }
+    }
+
+    fun clearHandled() {
+        synchronized(handled) { handled.clear() }
+    }
+
+    private fun pruneHandledLocked(now: Long) {
+        val iterator = handled.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value < now) iterator.remove()
+        }
+    }
+
+    private fun handledKey(server: String, id: String): String = "$server|$id"
 
     // Reads the list once, or waits for the read already on its way. A read
     // that fails (offline, the server down) leaves everything as it was.
@@ -38,6 +86,10 @@ class StreamVersionFeed(
 
     fun refreshSoon() {
         scope.launch { refresh() }
+    }
+
+    internal suspend fun awaitIdle() {
+        synchronized(this) { running }?.await()
     }
 
     // Before a song found online is asked about (its transition profile),
@@ -61,6 +113,10 @@ class StreamVersionFeed(
         val plan = planFeed(stored, answer)
         drop(plan)
         settings.update { it.copy(versionCursors = it.versionCursors + (server to cursorText(plan.next))) }
+    }
+
+    companion object {
+        internal const val LOCAL_ECHO_TTL_MS = 15_000L
     }
 }
 

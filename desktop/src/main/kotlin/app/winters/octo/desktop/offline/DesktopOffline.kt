@@ -35,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +47,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 // One song kept on this computer: whose server it is from, its id there,
 // and where its file is inside the offline folder. `fileSize` is the
@@ -154,6 +157,12 @@ class DesktopOffline(
     }
 
     private val sniffed = LinkedHashSet<String>()
+    private val generations = ConcurrentHashMap<String, AtomicLong>()
+    private val blocked = ConcurrentHashMap<String, Long>()
+    private val freshSongs = ConcurrentHashMap<String, Pair<Long, Song>>()
+
+    internal var deleteRetryDelayMs: Long = DELETE_RETRY_MS
+    internal var deleteFile: (File) -> Boolean = { !it.exists() || it.delete() }
 
     var files by mutableStateOf<List<KeptFile>>(emptyList())
         private set
@@ -205,8 +214,64 @@ class DesktopOffline(
     // The file of a song kept from the server in use, when it is here.
     fun localFile(songId: String): File? {
         val server = connection()?.server?.id ?: return null
+        if (blocked.containsKey(genKey(server, songId))) return null
         val kept = files.firstOrNull { it.server == server && it.id == songId } ?: return null
         return File(folder, kept.path).takeIf(File::isFile)
+    }
+
+    internal fun currentGeneration(server: String, songId: String): Long = generationOf(server, songId).get()
+
+    internal fun isLocalBlocked(server: String, songId: String): Boolean = blocked.containsKey(genKey(server, songId))
+
+    private fun genKey(server: String, songId: String): String = "$server|$songId"
+
+    private fun generationOf(server: String, songId: String): AtomicLong =
+        generations.computeIfAbsent(genKey(server, songId)) { AtomicLong(0L) }
+
+    fun invalidateAndRefetch(songId: String, onDetached: () -> Unit = {}): Job {
+        val active = connection()
+        val server = active?.server?.id
+        val key = server?.let { genKey(it, songId) }
+        val bumped = if (server != null && key != null) {
+            generationOf(server, songId).incrementAndGet().also { gen ->
+                blocked[key] = gen
+            }
+        } else {
+            0L
+        }
+        synchronized(picked) { picked.remove(songId) }
+        onDetached()
+        return scope.launch(Dispatchers.IO) {
+            if (active == null || server == null || key == null) return@launch
+            val fresh = runCatching { active.client.song(songId) }.getOrNull()
+            lock.withLock {
+                val oldEntries = files.filter { it.server == server && it.id == songId }
+                if (oldEntries.isNotEmpty()) {
+                    for (entry in oldEntries) {
+                        deleteWithRetry(File(folder, entry.path))
+                    }
+                    files = files - oldEntries.toSet()
+                    pruneSniffed()
+                    writeIndex(files)
+                    status = statusOf(files)
+                }
+                if (generationOf(server, songId).get() == bumped) {
+                    if (fresh != null) {
+                        if (freshSongs.size >= MAX_PICKED) freshSongs.clear()
+                        freshSongs[key] = bumped to fresh
+                    }
+                    blocked.remove(key, bumped)
+                }
+            }
+            poke()
+        }
+    }
+
+    private suspend fun deleteWithRetry(target: File) {
+        for (attempt in 0 until DELETE_RETRIES) {
+            if (deleteFile(target)) return
+            if (attempt < DELETE_RETRIES - 1 && deleteRetryDelayMs > 0L) delay(deleteRetryDelayMs)
+        }
     }
 
     fun isKept(songId: String): Boolean = localFile(songId) != null
@@ -230,6 +295,8 @@ class DesktopOffline(
     fun clearServerState() {
         synchronized(picked) { picked.clear() }
         synchronized(sniffed) { sniffed.clear() }
+        freshSongs.clear()
+        blocked.clear()
     }
 
     fun close() {
@@ -241,6 +308,10 @@ class DesktopOffline(
     internal fun pickedCount(): Int = synchronized(picked) { picked.size }
 
     internal fun sniffedCount(): Int = synchronized(sniffed) { sniffed.size }
+
+    internal fun freshSongsCount(): Int = freshSongs.size
+
+    internal fun hasFreshSong(server: String, songId: String): Boolean = freshSongs.containsKey(genKey(server, songId))
 
     fun keepLiked(on: Boolean) = change { it.copy(liked = on) }
 
@@ -364,17 +435,33 @@ class DesktopOffline(
                 unsure += files.filter { it.server == server }.map { it.id }
             }
         }
+        val serverPrefix = "$server|"
+        val usedFresh = HashMap<String, Pair<Long, Song>>()
+        freshSongs.forEach { (key, entry) ->
+            if (key.startsWith(serverPrefix)) {
+                val fresh = entry.second
+                songs[fresh.id] = fresh
+                now[fresh.id] = fresh
+                usedFresh[key] = entry
+            }
+        }
         val wanted = wantedCopies(choices, likedIds, lists)
         checkFiles(server, now)
         val mine = files.filter { it.server == server }
         val plan = keepPlan(wanted, mine.map { it.id }.toSet(), unsure)
-        // Letting go first frees the room.
         if (plan.remove.isNotEmpty()) {
             val going = mine.filter { it.id in plan.remove }
             going.forEach { File(folder, it.path).delete() }
             files = files - going.toSet()
             pruneSniffed()
             writeIndex(files)
+        }
+        val fetchIds = plan.fetch.toSet()
+        usedFresh.forEach { (key, entry) ->
+            val keySongId = key.removePrefix(serverPrefix)
+            if (keySongId !in fetchIds && entry.second.id !in fetchIds && generationOf(server, keySongId).get() == entry.first) {
+                freshSongs.remove(key, entry)
+            }
         }
         if (plan.fetch.isEmpty()) {
             status = statusOf(files)
@@ -388,11 +475,24 @@ class DesktopOffline(
         var failed = 0
         plan.fetch.forEachIndexed { at, id ->
             status = statusOf(files).copy(waiting = plan.fetch.size - at, failed = failed, busy = true)
+            val startGen = generationOf(server, id).get()
             val song = songs[id] ?: runCatching { client.song(id) }.getOrNull()
             val got = song?.let { fetch(server, client, it) }
-            if (got == null) failed++ else {
-                files = files + got
-                writeIndex(files)
+            when {
+                got == null -> failed++
+                generationOf(server, id).get() != startGen -> {
+                    deleteFile(File(folder, got.path))
+                }
+                else -> {
+                    files = files + got
+                    writeIndex(files)
+                    val freshKey = genKey(server, id)
+                    usedFresh[freshKey]?.let { entry ->
+                        if (entry.first == startGen) {
+                            freshSongs.remove(freshKey, entry)
+                        }
+                    }
+                }
             }
         }
         status = statusOf(files).copy(failed = failed)
@@ -546,6 +646,8 @@ class DesktopOffline(
         const val INDEX = "octo-offline.json"
 
         private const val HEAD_BYTES = 4096
+        private const val DELETE_RETRIES = 5
+        private const val DELETE_RETRY_MS = 100L
         internal const val MAX_PICKED = 4_096
         internal const val MAX_SNIFFED = 4_096
     }

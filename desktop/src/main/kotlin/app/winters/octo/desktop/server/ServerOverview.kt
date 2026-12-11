@@ -125,6 +125,12 @@ class ServerFactsModel(
         if (scan?.scanning == true) follow(inUse, onDone = {})
     }
 
+    suspend fun refreshUser() {
+        val inUse = connection() ?: return
+        val fetched = runCatching { inUse.client.user(inUse.client.username) }.getOrNull()
+        if (connection() === inUse && fetched != null) user = fetched
+    }
+
     // Everything known belonged to the last server in use.
     fun forget() {
         following?.cancel()

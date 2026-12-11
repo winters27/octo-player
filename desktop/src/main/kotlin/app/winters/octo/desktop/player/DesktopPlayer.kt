@@ -209,6 +209,8 @@ interface DesktopPlayer : AutoCloseable {
     // nothing kept of the old file). A station never restarts.
     fun restartCurrent()
 
+    fun reloadCurrent(preservePosition: Boolean)
+
     // The server gave the songs with these ids another file (null: it cannot
     // say which): what the player learned of the old files is let go.
     fun filesChanged(ids: Set<String>?) {}
