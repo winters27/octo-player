@@ -131,6 +131,11 @@ cd octo-player
 
 [GPL-3.0](LICENSE)
 
+"Octo" and the octopus logo are trademarks of Brandon Winters. The license covers the code,
+not the name: an app, build or service of your own needs a name of its own. Forking to send
+changes back is welcome and needs no renaming. See [TRADEMARK.md](TRADEMARK.md) and
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Credits
 
 - [Inter](https://rsms.me/inter/) by Rasmus Andersson, under the SIL Open Font License 1.1 ([licence](design/licenses/Inter-OFL.txt)).
