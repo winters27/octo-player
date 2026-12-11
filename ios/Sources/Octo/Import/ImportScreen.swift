@@ -208,10 +208,15 @@ struct ImportScreen: View {
                         Text(ImportText.keepAsPlaylist)
                     }
                     .disabled(model.working)
-                    Toggle(isOn: Binding(get: { list.getMissing }, set: { model.getMissing(list.id, on: $0) })) {
-                        Text(ImportText.getMissingSongs)
+                    if importGetMissingShown(session.outsideMusic) {
+                        Toggle(isOn: Binding(get: { list.getMissing }, set: { model.getMissing(list.id, on: $0) })) {
+                            Text(ImportText.getMissingSongs)
+                        }
+                        .disabled(model.working)
+                    } else if let note = importMissingNote(session.outsideMusic) {
+                        Button {} label: { Label(note, systemImage: OctoIcon.info.symbol) }
+                            .disabled(true)
                     }
-                    .disabled(model.working)
                     if list.canRefresh {
                         Button("Read again", systemImage: OctoIcon.sync.symbol) { model.readList(list.id) }
                             .disabled(model.working)
@@ -243,7 +248,9 @@ struct ImportScreen: View {
         }
         if let detail = model.detail, detail.list.id == list.id {
             let askable = detail.tracks.filter { $0.stage.askable }
-            if !askable.isEmpty && !list.getMissing {
+            if !importGetMissingShown(session.outsideMusic), let note = importMissingNote(session.outsideMusic) {
+                line(note)
+            } else if !askable.isEmpty && !list.getMissing {
                 GlazeButton("Get the \(askable.count) missing \(askable.count == 1 ? "song" : "songs") now", size: .medium,
                             enabled: !model.working) {
                     model.getSongs(list.id, keys: askable.map(\.key))
@@ -265,15 +272,20 @@ struct ImportScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(trickle.title).font(.octoBody).foregroundStyle(OctoColor.textPrimary)
             Text(trickle.line()).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+            if !importRetryShown(session.outsideMusic), let note = importMissingNote(session.outsideMusic) {
+                Text(note).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+            }
             FlowRow(spacing: 8) {
                 if trickle.stage != .idle || trickle.queued > 0 {
                     if trickle.stage == .paused {
-                        GlazeButton("Go on", size: .small, enabled: !model.working) { model.resume() }
+                        if importRetryShown(session.outsideMusic) {
+                            GlazeButton("Go on", size: .small, enabled: !model.working) { model.resume() }
+                        }
                     } else {
                         GlazeButton("Pause", size: .small, enabled: !model.working) { model.pause() }
                     }
                 }
-                if trickle.notFound > 0 {
+                if trickle.notFound > 0 && importRetryShown(session.outsideMusic) {
                     GlazeButton("Try not found again", size: .small, enabled: !model.working) { model.retry() }
                 }
                 if trickle.done + trickle.notFound + trickle.skipped > 0 {
@@ -291,7 +303,7 @@ struct ImportScreen: View {
         }
         ForEach(Array(trickle.recent.enumerated()), id: \.offset) { _, track in
             TrackLine(track: track) {
-                if track.stage == .notFound || track.stage == .skipped {
+                if (track.stage == .notFound || track.stage == .skipped) && importRetryShown(session.outsideMusic) {
                     GlazeButton("Try again", size: .extraSmall, enabled: !model.working) { model.retry([track.key]) }.padding(.leading, 8)
                 }
             }

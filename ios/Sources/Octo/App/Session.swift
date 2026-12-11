@@ -48,6 +48,9 @@ final class Session {
     /// Whether the server in use has Family on.
     var family: Bool { client != nil && extensions.contains("\(octoFamily):1") }
 
+    /// What the server in use does with songs found online, as its extensions last said.
+    var outsideMusic: OutsideMusic { outsideMusicOf(extensions) }
+
     /// Where the server in use is reached from, when it has a home address.
     var place: ServerPlace? {
         guard client != nil, let server = active, Self.homeAddress(of: server) != nil else { return nil }
@@ -69,6 +72,9 @@ final class Session {
     /// What app start left for the person: the sign-in form of the server that was in use, when it
     /// was not signed in to again, with why. Taken once (`takeStartAsk`).
     @ObservationIgnored private var startAsk: SwitchResult?
+    /// When the server's extensions were last read, so coming back to the app reads them at most
+    /// once a minute.
+    @ObservationIgnored private var returnReads = ReturnReads()
 
     private nonisolated static let serversKey = "servers"
     private nonisolated static let activeKey = "servers.active"
@@ -495,11 +501,28 @@ final class Session {
         return try? ownSession(main: server.address, home: Self.homeAddress(of: server), saved: server, seconds: seconds)
     }
 
-    /// Reads the server in use's kind, version and extensions again, as after it was updated.
+    /// Reads the server in use's kind, version and extensions again, as after it was updated. A read
+    /// that lists no extensions keeps the last ones.
     func readServerAgain() async {
         guard let client, let id = activeId, let read = try? await client.profile(), activeId == id else { return }
-        profile = read
-        refreshDetails(read, for: id)
+        let kept = keptProfile(read)
+        profile = kept
+        refreshDetails(kept, for: id)
+    }
+
+    /// Reads the server again as the app comes back to the front, at most once a minute, so a change
+    /// of its Outside music shows without a restart.
+    func readServerOnReturn(at now: Date = Date()) async {
+        guard client != nil, returnReads.due(at: now) else { return }
+        returnReads.sent(at: now)
+        await readServerAgain()
+    }
+
+    /// A profile read again, with the extensions read before when this read listed none.
+    private func keptProfile(_ read: ServerProfile) -> ServerProfile {
+        var kept = read
+        kept.extensions = keepExtensions(old: profile?.extensions ?? active?.extensions ?? [], new: read.extensions)
+        return kept
     }
 
     /// The music folder the library is limited to on a kept server, when one is chosen.
@@ -553,12 +576,14 @@ final class Session {
                             Credentials(username: server.username, password: secret, mode: server.mode),
                             headers).limited(to: folder(for: server.id)?.id)
         generation += 1
+        returnReads.sent(at: Date())
         let id = server.id
         Task {
             await chooseAddress()
             guard let client, activeId == id, let read = try? await client.profile() else { return }
-            profile = read
-            refreshDetails(read, for: id)
+            let kept = keptProfile(read)
+            profile = kept
+            refreshDetails(kept, for: id)
         }
     }
 

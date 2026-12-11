@@ -175,7 +175,9 @@ struct OctoAdminScreen: View {
                 }
                 let problems = libraryProblems(status)
                 if problems.isEmpty {
-                    Text("Downloads go straight into your library").font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary)
+                    Text(session.outsideMusic.savesOutside ? "Downloads go straight into your library" : refusalNote(session.outsideMusic, .none))
+                        .font(.octoBodySmall)
+                        .foregroundStyle(OctoColor.textSecondary)
                 }
                 ForEach(problems, id: \.self) { problem in
                     Text(problem).font(.octoBodySmall).foregroundStyle(OctoColor.error)

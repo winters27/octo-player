@@ -19,10 +19,19 @@ private let forgetMs: Int64 = 30 * 24 * 60 * 60_000
 /// asked again (it may have been updated meanwhile).
 private let recheckSupportMs: Int64 = 10 * 60_000
 
-/// Outcome of asking the server to download a song or album found online.
+/// Outcome of asking the server to download a song or album found online. `refusal` says why the
+/// app did not ask: this account's add does not download songs found online.
 struct DownloadAskResult: Sendable {
     let asked: Bool
     let error: String?
+    var refusal: String? = nil
+}
+
+/// Leave to ask the server to download a song found online. Only this file makes one, so every ask
+/// goes through `Downloads.addOutside` or `Downloads.addOutsideAlbum`, which read first what this
+/// account's add does.
+struct OutsideDownloadOk {
+    fileprivate init() {}
 }
 
 private let downloadServerUnreachable = "Could not reach the server"
@@ -53,6 +62,11 @@ final class Downloads {
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let sync: ServerSync
     @ObservationIgnored private let announce: @MainActor (String, Bool) -> Void
+    /// What an add on a song found online does for the account in use. `AppParts` hands it the
+    /// family's answer; until then it is the server's mode alone.
+    @ObservationIgnored var outsideAdd: @MainActor () -> OutsideAdd
+    /// Saves a song found online to Family's Saved, or takes it off.
+    @ObservationIgnored var saveOutside: @MainActor (Song) -> Void = { _ in }
     /// Every find asked for, as the follower reads them, kept from the library database.
     @ObservationIgnored private var rows: [FindSong] = []
     /// Albums being asked for now: from the tap until the downloads list holds every song the add
@@ -103,6 +117,7 @@ final class Downloads {
         self.library = library
         self.sync = sync
         self.announce = announce
+        outsideAdd = { [weak session] in outsideActions(nil, mode: session?.outsideMusic ?? .unreported).add }
         lastSource = sourceInUse
         tracker.foreground = false
         tracker.changed = { [weak self] in Task { @MainActor in self?.liveChanged() } }
@@ -180,6 +195,9 @@ final class Downloads {
     /// Whether the server keeps a log of its downloads that the downloads sheet can show.
     var keepsLog: Bool { session.profile?.lists(octoAcquisitions, version: 2) ?? false }
 
+    /// What the server in use does with songs found online.
+    var outsideMusic: OutsideMusic { session.outsideMusic }
+
     /// A find's button is on screen until the answer is called, so its progress is asked for more
     /// often. A button on screen also means the app is in front.
     func showing(_ songId: String) -> @Sendable () -> Void {
@@ -190,9 +208,48 @@ final class Downloads {
     /// Whether the app is in front. The server is asked less often while it is not.
     func setForeground(_ front: Bool) { tracker.foreground = front }
 
+    /// Adds a song found online the way this account adds one: asks the server to download it,
+    /// saves it to Family's Saved, or asks nothing and says why. A download that failed is asked
+    /// for again the same way.
+    func addOutside(_ song: Song, announceError: Bool = true) async -> DownloadAskResult {
+        let add = outsideAdd()
+        switch outsideRoute(add) {
+        case .askDownload:
+            let result = await requestResult(OutsideDownloadOk(), song)
+            if !result.asked, announceError, let error = result.error {
+                announce("Could not add \"\(song.title)\": \(error)", false)
+            }
+            return result
+        case .toggleSave:
+            saveOutside(song)
+            return DownloadAskResult(asked: true, error: nil)
+        case .refuse:
+            let note = refusalNote(outsideMusic, add)
+            if announceError { announce(note, false) }
+            return DownloadAskResult(asked: false, error: nil, refusal: note)
+        }
+    }
+
+    /// Adds a whole album found online, only for an account whose add downloads; any other says
+    /// why and asks nothing.
+    @discardableResult
+    func addOutsideAlbum(_ albumId: String, title: String, songs: () async throws -> [Song]) async -> Bool {
+        let add = outsideAdd()
+        guard albumAddShown(add) else {
+            announce(refusalNote(outsideMusic, add), false)
+            return false
+        }
+        return await addAlbum(OutsideDownloadOk(), albumId, title: title, songs: songs)
+    }
+
     /// Asks the server to download one find, returning whether it was asked and any plain error.
-    func requestResult(_ song: Song) async -> DownloadAskResult {
+    /// An account whose add does not download is never asked for one: the answer says why.
+    func requestResult(_ ok: OutsideDownloadOk, _ song: Song) async -> DownloadAskResult {
         guard song.isExternal else { return DownloadAskResult(asked: false, error: nil) }
+        let add = outsideAdd()
+        guard mayDownloadOutside(add) else {
+            return DownloadAskResult(asked: false, error: nil, refusal: refusalNote(outsideMusic, add))
+        }
         guard let client = session.client, let source = sourceInUse else {
             return DownloadAskResult(asked: false, error: downloadServerUnreachable)
         }
@@ -212,19 +269,13 @@ final class Downloads {
         return DownloadAskResult(asked: true, error: nil)
     }
 
-    /// Asks the server to download one find. Answers whether it was asked. A download that failed
-    /// is asked for again the same way.
-    func request(_ song: Song, announceError: Bool = true) async -> Bool {
-        let result = await requestResult(song)
-        if !result.asked, announceError, let error = result.error {
-            announce("Could not add \"\(song.title)\": \(error)", false)
-        }
-        return result.asked
-    }
-
     /// Asks the server to download a whole album found online, returning whether it was asked and
-    /// any plain error.
-    func requestAlbumResult(_ albumId: String, songs: [Song], title: String = "") async -> DownloadAskResult {
+    /// any plain error; never for an account whose add does not download.
+    func requestAlbumResult(_ ok: OutsideDownloadOk, _ albumId: String, songs: [Song], title: String = "") async -> DownloadAskResult {
+        let add = outsideAdd()
+        guard mayDownloadOutside(add) else {
+            return DownloadAskResult(asked: false, error: nil, refusal: refusalNote(outsideMusic, add))
+        }
         guard let client = session.client, let source = sourceInUse else {
             return DownloadAskResult(asked: false, error: downloadServerUnreachable)
         }
@@ -249,23 +300,12 @@ final class Downloads {
         return DownloadAskResult(asked: true, error: nil)
     }
 
-    /// Asks the server to download a whole album found online, and follows the songs from it that
-    /// are listed.
-    func requestAlbum(_ albumId: String, songs: [Song], title: String = "", announceError: Bool = true) async -> Bool {
-        let result = await requestAlbumResult(albumId, songs: songs, title: title)
-        if !result.asked, announceError, let error = result.error {
-            let label = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "this album" : title
-            announce("Could not add \"\(label)\": \(error)", false)
-        }
-        return result.asked
-    }
-
     /// Asks for an album from its page or a card: `songs` reads its songs (the page hands its own),
-    /// then the album is asked for as `requestAlbum` does. The album is marked as being asked for
-    /// before anything starts, and a second ask while it is does nothing (answering true). An album
-    /// whose songs cannot be read, or that lists none, is not asked for. A failure says so.
+    /// then the album is asked for as `requestAlbumResult` does. The album is marked as being asked
+    /// for before anything starts, and a second ask while it is does nothing (answering true). An
+    /// album whose songs cannot be read, or that lists none, is not asked for. A failure says so.
     @discardableResult
-    func addAlbum(_ albumId: String, title: String, songs: () async throws -> [Song]) async -> Bool {
+    func addAlbum(_ ok: OutsideDownloadOk, _ albumId: String, title: String, songs: () async throws -> [Song]) async -> Bool {
         guard askingAlbums.insert(albumId).inserted else { return true }
         defer { askingAlbums.remove(albumId) }
         let all: [Song]
@@ -280,9 +320,9 @@ final class Downloads {
             announce("Could not add \"\(title)\"", false)
             return false
         }
-        let outcome = await requestAlbumResult(albumId, songs: all, title: title)
+        let outcome = await requestAlbumResult(ok, albumId, songs: all, title: title)
         guard outcome.asked else {
-            let line = outcome.error.map { "Could not add \"\(title)\": \($0)" } ?? "Could not add \"\(title)\""
+            let line = outcome.refusal ?? outcome.error.map { "Could not add \"\(title)\": \($0)" } ?? "Could not add \"\(title)\""
             announce(line, false)
             return false
         }

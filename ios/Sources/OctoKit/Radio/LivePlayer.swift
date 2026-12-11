@@ -328,19 +328,27 @@ public enum LiveSongButton: Sendable, Equatable {
     case heart(starred: Bool)
     /// An outside song Octo can bring in; `adding` while it is on its way.
     case add(adding: Bool)
-    /// No song Octo is sure of: the plus opens Search with the query.
+    /// An outside song this account saves to Family's Saved: the heart, filled once saved.
+    case save(saved: Bool)
+    /// No song Octo is sure of, or one this account cannot add: the plus opens Search with the
+    /// query.
     case search
 }
 
 /// Which button the song on air gets. `match` is the song the lookup found (nil while it is
 /// still looking or found none), `looked` whether the lookup has answered, `starred` whether that
 /// song is starred, `inLibrary` whether it is in the library now (an added outside song lands
-/// there), `adding` whether it is on its way.
-public func liveSongButton(_ onAir: OnAir, match: HeartCandidate?, looked: Bool, starred: Bool, inLibrary: Bool, adding: Bool) -> LiveSongButton {
+/// there), `adding` whether it is on its way (or saved), `add` what an add does for this account.
+public func liveSongButton(_ onAir: OnAir, match: HeartCandidate?, looked: Bool, starred: Bool, inLibrary: Bool, adding: Bool,
+                           add: OutsideAdd) -> LiveSongButton {
     guard onAir.named else { return .none }
     guard let match else { return looked ? .search : .add(adding: false) }
     if match.inLibrary || inLibrary { return .heart(starred: starred) }
-    return .add(adding: adding || starred)
+    switch add {
+    case .download: return .add(adding: adding || starred)
+    case .save: return .save(saved: adding || starred)
+    case .none: return .search
+    }
 }
 
 /// What a reader hears for the button: "Heart Petal by Ariana Grande", "Add Petal by Ariana
@@ -351,6 +359,7 @@ public func liveSongButtonLabel(_ button: LiveSongButton, _ onAir: OnAir) -> Str
     case .none: return ""
     case .heart(let starred): return starred ? "Remove heart from \(song)" : "Heart \(song)"
     case .add(let adding): return adding ? "Adding \(song) to your library" : "Add \(song) to your library"
+    case .save(let saved): return saved ? "Remove \(song) from Saved" : "Save \(song)"
     case .search: return "Search for \(song)"
     }
 }

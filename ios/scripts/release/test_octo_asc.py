@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -537,6 +538,24 @@ def builds_route(versions):
                                                      "expirationDate": "2027-01-01T00:00:00Z"}} for v in versions]}
 
 
+class FakeOpener:
+    """Answers every request with one body, or raises, and keeps the requests."""
+
+    def __init__(self, answer=None, error=None):
+        self.answer, self.error, self.requests = answer, error, []
+
+    def __call__(self, req, timeout=None):
+        self.requests.append(req)
+        if self.error:
+            raise self.error
+        raw = self.answer if isinstance(self.answer, bytes) else json.dumps(self.answer).encode()
+        return contextlib.nullcontext(io.BytesIO(raw))
+
+
+def extensions_answer(entries, status="ok"):
+    return {"subsonic-response": {"status": status, "version": "1.16.1", "openSubsonicExtensions": entries}}
+
+
 def profile_route(bundle_by_id):
     def answer(body, params, _cache={}):
         return {}
@@ -803,7 +822,8 @@ class PublishTests(Home):
         asc.save_json(asc.HOME / "uploads.json", [{"build": 1, "commit": "b" * 40}])
 
     def checks(self, ping=True, mode=True, ancestor=True):
-        return {"ping": lambda h, u, p: ping, "mode": lambda h, u, p: mode, "is_ancestor": lambda a, b: ancestor}
+        said = (mode, "Stream only" if mode else "Stream and save")
+        return {"ping": lambda h, u, p: ping, "mode": lambda h, u, p: said, "is_ancestor": lambda a, b: ancestor}
 
     def test_external_submits_once_and_reruns_skip_what_is_done(self):
         api = FakeApi(self.base_routes())
@@ -816,19 +836,91 @@ class PublishTests(Home):
             asc.cmd_external(again, 1, **self.checks())
         self.assertNotIn("POST", again.methods())
 
-    def test_external_refuses_until_the_stream_only_check_exists(self):
-        api = FakeApi(self.base_routes())
+    def test_the_outside_music_report_passes_only_off_and_stream_only(self):
+        octo_rows = [{"name": "octoAcquisitions", "versions": [1]}, {"name": "formPost", "versions": [1]}]
+        cases = [
+            ([{"name": "octoOutsideMusic", "versions": [2]}], (True, "Stream only")),
+            ([{"name": "octoOutsideMusic", "versions": [1]}], (True, "Off")),
+            ([{"name": "octoOutsideMusic", "versions": [3]}], (False, "Stream and save")),
+            (octo_rows + [{"name": "octoOutsideMusic", "versions": [2]}], (True, "Stream only")),
+            ([{"name": "formPost", "versions": [1]}, {"name": "transcodeOffset", "versions": [1]}], (False, asc.NO_OCTO)),
+            ([], (False, asc.NO_OCTO)),
+            (None, (False, asc.NO_OCTO)),
+            (octo_rows, (False, asc.OLD_OCTO)),
+            ([{"name": "octoOutsideMusic", "versions": [2, 3]}], (False, "an unknown value")),
+            ([{"name": "octoOutsideMusic", "versions": [9]}], (False, "an unknown value")),
+            ([{"name": "octoOutsideMusic", "versions": [True]}], (False, "an unknown value")),
+            ([{"name": "octoOutsideMusic", "versions": "2"}], (False, "an unknown value")),
+            ([{"name": "octoOutsideMusic", "versions": [2]}, {"name": "octoOutsideMusic", "versions": [2]}],
+             (False, "an unknown value")),
+            ("octoOutsideMusic", (False, "an unknown value")),
+            (["octoOutsideMusic"], (False, "an unknown value")),
+        ]
+        for entries, expected in cases:
+            answer = extensions_answer(entries)
+            if entries is None:
+                del answer["subsonic-response"]["openSubsonicExtensions"]
+            opener = FakeOpener(answer)
+            self.assertEqual(asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, opener), expected, entries)
+        failed = FakeOpener(extensions_answer([{"name": "octoOutsideMusic", "versions": [2]}], status="failed"))
+        self.assertEqual(asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, failed),
+                         (False, "a failed answer"))
+        self.assertEqual(asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, FakeOpener({})),
+                         (False, "a failed answer"))
+
+    def test_the_outside_music_check_posts_a_form_and_keeps_every_secret(self):
+        opener = FakeOpener(extensions_answer([{"name": "octoOutsideMusic", "versions": [2]}]))
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            with self.assertRaises(asc.Refused) as caught:
-                asc.cmd_external(api, 1, ping=lambda h, u, p: True, is_ancestor=lambda a, b: True)
-        self.assertIn("Stream only check not built", str(caught.exception))
-        self.assertNotIn("POST", api.methods())
+            asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, opener)
+        (req,) = opener.requests
+        self.assertEqual(req.get_method(), "POST")
+        self.assertEqual(req.full_url, "https://demo.example.test/rest/getOpenSubsonicExtensions.view")
+        form = dict(urllib.parse.parse_qsl(req.data.decode()))
+        self.assertEqual((form["u"], form["f"]), ("reviewer", "json"))
+        self.assertNotIn("p", form)
+        for secret in (form["t"], form["s"], self.PASSWORD):
+            self.assertNotIn(secret, asc.redact(f"said {secret}"))
+        self.assertNotIn(self.PASSWORD, out.getvalue() + err.getvalue())
+
+    def test_the_outside_music_check_refuses_without_printing_where_it_asked(self):
+        for opener in (FakeOpener(error=OSError("https://demo.example.test/rest?t=abc")), FakeOpener(answer=b"not json"),
+                       FakeOpener(answer=[1, 2])):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                with self.assertRaises(asc.Refused) as caught:
+                    asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, opener)
+            text = str(caught.exception) + out.getvalue() + err.getvalue()
+            self.assertNotIn("demo.example.test", text)
+            self.assertNotIn(self.PASSWORD, text)
+
+    def test_external_passes_an_off_or_stream_only_server_with_the_real_check(self):
+        cfg = asc.load_config()
+        build = builds_route([1])["data"][0]
+        for version in (1, 2):
+            opener = FakeOpener(extensions_answer([{"name": "formPost", "versions": [1]},
+                                                   {"name": "octoOutsideMusic", "versions": [version]}]))
+            problems = asc.external_problems(
+                FakeApi(self.base_routes()), cfg, build, "b" * 40, ping=lambda h, u, p: True,
+                mode=lambda h, u, p: asc.never_saves(h, u, p, opener), is_ancestor=lambda a, b: True)
+            self.assertEqual(problems, [], version)
+
+    def test_external_names_what_any_other_server_reports(self):
+        cfg = asc.load_config()
+        build = builds_route([1])["data"][0]
+        for entries, what in (([{"name": "octoOutsideMusic", "versions": [3]}], "Stream and save"),
+                              ([{"name": "formPost", "versions": [1]}], asc.NO_OCTO),
+                              ([{"name": "octoAcquisitions", "versions": [1]}], asc.OLD_OCTO)):
+            opener = FakeOpener(extensions_answer(entries))
+            problems = asc.external_problems(
+                FakeApi(self.base_routes()), cfg, build, "b" * 40, ping=lambda h, u, p: True,
+                mode=lambda h, u, p: asc.never_saves(h, u, p, opener), is_ancestor=lambda a, b: True)
+            self.assertIn(f"the demo server is not set to Off or Stream only (it reports {what})", problems)
 
     def test_external_preconditions(self):
         cases = [
             (dict(ping=False), "cannot sign in"),
-            (dict(mode=False), "not set to Stream only"),
+            (dict(mode=False), "not set to Off or Stream only"),
             (dict(ancestor=False), "does not contain"),
         ]
         for checks, text in cases:
@@ -855,7 +947,7 @@ class PublishTests(Home):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                asc.cmd_external(api, 1, ping=leaky_ping, mode=lambda *a: True, is_ancestor=lambda a, b: True)
+                asc.cmd_external(api, 1, ping=leaky_ping, mode=lambda *a: (True, "Stream only"), is_ancestor=lambda a, b: True)
             except asc.Refused as e:
                 print(asc.redact(str(e)))
             print(asc.redact(json.dumps(api.calls[2])))

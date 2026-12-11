@@ -23,15 +23,28 @@ import Testing
     }
 
     @Test func outsideSongActionsFollowThePlan() {
-        #expect(outsideActions(member(add: .request)) == OutsideActions(addLabel: "Save", offersRequest: true))
-        #expect(outsideActions(member(add: .saveOnly)) == OutsideActions(addLabel: "Save", offersRequest: false))
-        #expect(outsideActions(member(add: .direct)) == .usual)
-        #expect(outsideActions(nil) == .usual)
+        let downloads = OutsideActions(addLabel: nil, offersRequest: false, add: .download)
+        #expect(outsideActions(member(add: .request), mode: .streamAndSave) == OutsideActions(addLabel: "Save", offersRequest: true, add: .save))
+        #expect(outsideActions(member(add: .saveOnly), mode: .streamAndSave) == OutsideActions(addLabel: "Save", offersRequest: false, add: .save))
+        #expect(outsideActions(member(add: .direct), mode: .streamAndSave) == downloads)
+        #expect(outsideActions(nil, mode: .streamAndSave) == downloads)
         let fullPersonal = member(add: .direct, storageUsed: 10_200_000_000, storageLimit: 10)
-        #expect(outsideActions(fullPersonal) == OutsideActions(addLabel: "Save", offersRequest: true))
+        #expect(outsideActions(fullPersonal, mode: .streamAndSave) == OutsideActions(addLabel: "Save", offersRequest: true, add: .save))
         var fullShared = fullPersonal
         fullShared.abilities.musicGoesTo = "Shared"
-        #expect(outsideActions(fullShared) == .usual)
+        #expect(outsideActions(fullShared, mode: .streamAndSave) == downloads)
+    }
+
+    @Test func outsideSongActionsFollowTheServersOutsideMusic() {
+        let accounts: [FamilyMe?] = [nil, member(add: .direct), member(add: .request), member(add: .saveOnly)]
+        for me in accounts {
+            #expect(outsideActions(me, mode: .unreported) == outsideActions(me, mode: .streamAndSave), "an older server is Stream and save")
+            #expect(outsideActions(me, mode: .off) == OutsideActions(addLabel: nil, offersRequest: false, add: .none))
+        }
+        #expect(outsideActions(nil, mode: .streamOnly) == OutsideActions(addLabel: nil, offersRequest: false, add: .none))
+        for me in accounts.compactMap({ $0 }) {
+            #expect(outsideActions(me, mode: .streamOnly) == OutsideActions(addLabel: "Save", offersRequest: false, add: .save))
+        }
     }
 
     @Test func saveOnlyAccountsCannotUpgrade() {
@@ -39,6 +52,10 @@ import Testing
         #expect(upgradeAllowed(member(add: .request)))
         #expect(upgradeAllowed(member(add: .direct)))
         #expect(upgradeAllowed(nil))
+        #expect(upgradeAllowed(nil, mode: .unreported))
+        #expect(!upgradeAllowed(nil, mode: .streamOnly))
+        #expect(!upgradeAllowed(member(add: .direct), mode: .off))
+        #expect(!upgradeAllowed(member(add: .saveOnly), mode: .streamAndSave))
     }
 
     @Test func hiddenPersonalSongsNoteExplainsHiddenTracks() {

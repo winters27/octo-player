@@ -738,7 +738,9 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     public var reduceMotion = false
     public var castRenderers = true
     public var castKeepPlaying = false
-    public var libraryOnly = false
+    /// The person's Library songs only. Read through `libraryOnly(_:)`, which a server with songs
+    /// found online off also turns on.
+    public var libraryOnlyChoice = false
     /// What swiping a song row right does.
     public var swipeAction: SwipeAction = .playNext
     /// The accent the app is drawn in, or the playing cover's.
@@ -783,10 +785,13 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     /// Whether speed and pitch are as they came.
     public var paceIsDefault: Bool { speed == 1 && keepPitch && pitchSemitones == 0 }
 
-    /// How radio and Autoplay pick their songs. Respects `libraryOnly` by forcing 0%.
-    public var radioTuning: RadioTuning {
+    /// Library songs only as it holds on a server in `mode`.
+    public func libraryOnly(_ mode: OutsideMusic) -> Bool { effectiveLibraryOnly(libraryOnlyChoice, mode: mode) }
+
+    /// How radio and Autoplay pick their songs on a server in `mode`. Library songs only forces 0%.
+    public func radioTuning(_ mode: OutsideMusic) -> RadioTuning {
         RadioTuning(
-            discoveryPercent: libraryOnly ? 0 : radioDiscoveryPercent,
+            discoveryPercent: libraryOnly(mode) ? 0 : radioDiscoveryPercent,
             adventure: radioAdventure,
             variety: radioVariety,
             favorites: radioFavorites)
@@ -811,8 +816,9 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     enum CodingKeys: String, CodingKey {
         case liveBackground, background, crossfadeSeconds, crossfadeCurve, filterSweeps, matchTempo, lyricsOnline,
              speed, keepPitch, pitchSemitones, skipSilence, autoplay, radioDiscoveryPercent, radioDiscovery, radioAdventure, radioVariety, radioFavorites,
-             resumeWired, resumeBluetooth, resumeAlways, ambient, reduceMotion, castRenderers, castKeepPlaying, libraryOnly, swipeAction, accent, glassTint,
+             resumeWired, resumeBluetooth, resumeAlways, ambient, reduceMotion, castRenderers, castKeepPlaying, swipeAction, accent, glassTint,
              animatedArt, theme, themeLight, themeDark, themeMatch
+        case libraryOnlyChoice = "libraryOnly"
     }
 
     public init(from decoder: Decoder) throws {
@@ -845,7 +851,7 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         reduceMotion = c.value(.reduceMotion, or: d.reduceMotion)
         castRenderers = c.value(.castRenderers, or: d.castRenderers)
         castKeepPlaying = c.value(.castKeepPlaying, or: d.castKeepPlaying)
-        libraryOnly = c.value(.libraryOnly, or: d.libraryOnly)
+        libraryOnlyChoice = c.value(.libraryOnlyChoice, or: d.libraryOnlyChoice)
         swipeAction = c.choice(.swipeAction, or: d.swipeAction)
         accent = c.choice(.accent, or: d.accent)
         glassTint = c.value(.glassTint, or: d.glassTint)

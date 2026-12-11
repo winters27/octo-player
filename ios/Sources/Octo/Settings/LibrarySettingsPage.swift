@@ -5,6 +5,7 @@ import SwiftUI
 /// online, and which folders count.
 struct LibrarySettingsPage: View {
     var highlight: String?
+    @Environment(Session.self) private var session
     @State private var settings = AppSettings.shared
     @State private var phone = PhoneMusic.shared
 
@@ -24,8 +25,14 @@ struct LibrarySettingsPage: View {
                 }
             }
             SettingsGroup(title: "Songs found online", icon: SettingsIcon.addToLibrary) {
-                ToggleRow(SettingsIndex.libraryOnly, isOn: settings.player.libraryOnly, helper: LibraryOnlyWords.help,
-                          onChange: settings.setLibraryOnly)
+                let group = librarySongsFoundOnlineGroup(session.outsideMusic)
+                if group.showsSwitch {
+                    ToggleRow(SettingsIndex.libraryOnly, isOn: settings.player.libraryOnlyChoice, helper: LibraryOnlyWords.help,
+                              onChange: settings.setLibraryOnly)
+                }
+                if let note = group.note {
+                    NoteRow(note, entry: SettingsIndex.libraryOnly)
+                }
             }
             if !phone.folders.isEmpty {
                 SettingsGroup(title: SettingsIndex.musicFolders.title, icon: SettingsIcon.folder) {

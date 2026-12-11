@@ -1424,30 +1424,66 @@ def cmd_whats_new(api, build: int, text: str) -> None:
     say("What to Test set for build", build)
 
 
-def subsonic_ping(host: str, user: str, password: str, opener=None) -> bool:
-    """A Subsonic ping with token sign-in, sent as a form body so nothing lands in a URL."""
+def subsonic_post(host: str, endpoint: str, user: str, password: str, opener=None) -> dict:
+    """One Subsonic call with token sign-in, sent as a form body so nothing lands in a URL."""
     salt = os.urandom(8).hex()
     token = hashlib.md5((password + salt).encode()).hexdigest()
-    keep_secret(token)
-    keep_secret(salt)
+    for secret in (password, token, salt):
+        keep_secret(secret)
     body = urllib.parse.urlencode({"u": user, "t": token, "s": salt, "v": "1.16.1", "c": "Octo", "f": "json"}).encode()
-    req = urllib.request.Request(f"https://{host}/rest/ping.view", data=body, method="POST")
+    req = urllib.request.Request(f"https://{host}/rest/{endpoint}.view", data=body, method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
     try:
         with (opener or urllib.request.urlopen)(req, timeout=seconds("PING", 30)) as r:
             answer = json.loads(r.read())
     except Exception as e:  # any failure is a refusal, never a printed URL
         refuse(f"the demo server did not answer: {redact(type(e).__name__)}")
-    return (answer.get("subsonic-response") or {}).get("status") == "ok"
+    if not isinstance(answer, dict):
+        refuse("the demo server's answer is not a Subsonic answer")
+    found = answer.get("subsonic-response")
+    return found if isinstance(found, dict) else {}
 
 
-def stream_only(host: str, user: str, password: str, opener=None) -> bool:
-    """Whether the demo server says it is set to Stream only. The server offers no such signal
-    yet, so this refuses and a review never goes out unchecked."""
-    refuse("Stream only check not built: it waits for the outside music setting's contract")
+def subsonic_ping(host: str, user: str, password: str, opener=None) -> bool:
+    """A Subsonic ping with the demo account."""
+    return subsonic_post(host, "ping", user, password, opener).get("status") == "ok"
 
 
-def external_problems(api, cfg: dict, build: dict, commit: str, ping=subsonic_ping, mode=stream_only,
+OUTSIDE_MUSIC_EXTENSION = "octoOutsideMusic"
+OUTSIDE_MUSIC_MODES = {1: (True, "Off"), 2: (True, "Stream only"), 3: (False, "Stream and save")}
+NO_OCTO = "no Octo extensions, so it is not Octo"
+OLD_OCTO = "an Octo server too old to say, which saves songs found online"
+
+
+def outside_music_report(response: dict) -> tuple[bool, str]:
+    """Whether a getOpenSubsonicExtensions answer shows an Octo server that never saves songs
+    found online (Outside music Off or Stream only), and what it shows."""
+    if response.get("status") != "ok":
+        return False, "a failed answer"
+    listed = response.get("openSubsonicExtensions")
+    if listed is None:
+        listed = []
+    if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
+        return False, "an unknown value"
+    entries = [e for e in listed if e.get("name") == OUTSIDE_MUSIC_EXTENSION]
+    if not entries:
+        octo = any(isinstance(e.get("name"), str) and e["name"].startswith("octo") for e in listed)
+        return False, OLD_OCTO if octo else NO_OCTO
+    versions = entries[0].get("versions")
+    if len(entries) != 1 or not isinstance(versions, list) or len(versions) != 1:
+        return False, "an unknown value"
+    version = versions[0]
+    if type(version) is not int or version not in OUTSIDE_MUSIC_MODES:
+        return False, "an unknown value"
+    return OUTSIDE_MUSIC_MODES[version]
+
+
+def never_saves(host: str, user: str, password: str, opener=None) -> tuple[bool, str]:
+    """Whether the demo server reports Outside music as Off or Stream only, and what it reports."""
+    return outside_music_report(subsonic_post(host, "getOpenSubsonicExtensions", user, password, opener))
+
+
+def external_problems(api, cfg: dict, build: dict, commit: str, ping=subsonic_ping, mode=never_saves,
                       is_ancestor=None) -> list[str]:
     problems = []
     app_id = cfg["app_id"]
@@ -1472,8 +1508,10 @@ def external_problems(api, cfg: dict, build: dict, commit: str, ping=subsonic_pi
     elif user and password:
         if not ping(host, user, password):
             problems.append("the demo account cannot sign in to the demo server")
-        elif not mode(host, user, password):
-            problems.append("the demo server is not set to Stream only")
+        else:
+            kept_out, what = mode(host, user, password)
+            if not kept_out:
+                problems.append(f"the demo server is not set to Off or Stream only (it reports {what})")
     required = cfg.get("requires_commit")
     if not required:
         problems.append("config has no requires_commit (set-review sets the commit the review build must contain)")

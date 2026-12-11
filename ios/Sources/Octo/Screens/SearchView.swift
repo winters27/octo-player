@@ -7,6 +7,7 @@ import SwiftUI
 /// them.
 struct SearchView: View {
     @Environment(Session.self) private var session
+    @Environment(Accounts.self) private var accounts
     @Environment(Player.self) private var player
     @Environment(Downloads.self) private var downloads
     @Environment(Discovery.self) private var discovery
@@ -14,7 +15,7 @@ struct SearchView: View {
     @Environment(Router.self) private var router
     @State private var model = SearchModel()
     @State private var listWidth: CGFloat = 390
-    private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly }
+    private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
     @AppStorage(SearchModel.hintAddedKey) private var hintAdded = false
     @AppStorage(SearchModel.hintShownKey) private var hintShown = 0
     @FocusState private var focused: Bool
@@ -68,9 +69,10 @@ struct SearchView: View {
         #endif
     }
 
-    /// "Library songs only" as a chip after the kinds, or as a switch in More.
+    /// "Library songs only" as a chip after the kinds, or as a switch in More; none while the
+    /// server has songs found online off, since then it is always on.
     private var libraryOnlyOverflow: [LineOverflow] {
-        guard model.signedIn else { return [] }
+        guard model.signedIn, session.outsideMusic.showsOutside else { return [] }
         let on = libraryOnly
         return [LineOverflow("libraryOnly", priority: 1, trailing: true) {
             OnOffChip(text: LibraryOnlyWords.setting, on: on) { AppSettings.shared.setLibraryOnly(!on) }
@@ -465,8 +467,8 @@ struct SearchView: View {
             // The line stays where it said it was looking, quieter, over the finds that took the
             // waiting rows' places.
             if !songs.isEmpty { OutsideLine(look: look, text: outsideLine(look, query: trimmed, kind: kind) ?? "") }
-            if showsHint && !songs.isEmpty {
-                Text("Tap + to add a song to your library.")
+            if showsHint && !songs.isEmpty, let hint = searchAddHint(accounts.family.outside.add) {
+                Text(hint)
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)

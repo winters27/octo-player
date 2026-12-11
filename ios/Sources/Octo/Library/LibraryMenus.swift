@@ -136,7 +136,7 @@ struct SongMenuItems<Extras: View>: View {
         let place = menuPlace(context, albumId: track.albumId, artistId: track.artistId)
         let kept = state.kept(track.id)
         let ownSong = offersRemoveOn(personal: state.personalIds.contains(track.id), serverMarksPersonal: state.marksPersonal)
-        let canDiscover = !AppSettings.shared.player.libraryOnly && actions.session.client != nil
+        let canDiscover = !AppSettings.shared.player.libraryOnly(actions.session.outsideMusic) && actions.session.client != nil
         return songActions(
             find: track.isFound,
             radio: true,
@@ -152,7 +152,9 @@ struct SongMenuItems<Extras: View>: View {
             removeFromMine: family.removesFromMine && track.serverSongId != nil && ownSong,
             findsToPlaylists: state.findsGoIn,
             discoveryRadio: canDiscover,
-            fixSong: actions.canOfferSongFix(track: track, song: song))
+            fixSong: actions.canOfferSongFix(track: track, song: song),
+            outsideAdd: family.outside.add,
+            savesOutside: actions.session.outsideMusic.savesOutside)
             // Phones have no way for an app to set a ringtone, a notification sound or an alarm.
             .filter { $0 != .setAsSound }
     }
@@ -182,10 +184,13 @@ struct SongMenuItems<Extras: View>: View {
                 item(downloadLabel(adding), adding == .done ? .check : .addToLibrary) {
                     var normalized = song
                     normalized.id = serverId
-                    Task { _ = await downloads.request(normalized) }
+                    Task { _ = await downloads.addOutside(normalized) }
                 }
                 .disabled(adding != .none)
             }
+        case .outsideNote:
+            Button {} label: { Label(refusalNote(downloads.outsideMusic, family.outside.add), systemImage: OctoIcon.info.symbol) }
+                .disabled(true)
         case .requestCopy:
             item(FamilyText.requestACopy, .download) { family.ask(track.id, title: track.title) }
         case .removeFromMyLibrary:
@@ -411,7 +416,7 @@ struct CollectionMenuItems: View {
     /// they might do something.
     private var offered: [CollectionAction] {
         let spot = state.pinSpot(kind: subject.pinKind.rawValue, id: subject.itemId)
-        let canDiscover = !AppSettings.shared.player.libraryOnly && actions.session.client != nil
+        let canDiscover = !AppSettings.shared.player.libraryOnly(actions.session.outsideMusic) && actions.session.client != nil
         switch subject {
         case .album(let album):
             let facts = actions.albumFacts[album.id]

@@ -61,18 +61,28 @@ public func serverSongOf(_ uri: String?, sourceId: String) -> String? {
     return ref.sourceId == nil || ref.sourceId == sourceId ? ref.serverId : nil
 }
 
-/// What the profiles need to know of the server in use.
+/// What the profiles need to know of the server in use. The app makes one only through
+/// `forServer`.
 public struct ProfileSession: Sendable {
     public var sourceId: String
     public var isOcto: Bool
     public var extensions: [String]
     public var client: SubsonicClient
 
-    public init(sourceId: String, isOcto: Bool, extensions: [String], client: SubsonicClient) {
+    init(sourceId: String, isOcto: Bool, extensions: [String], client: SubsonicClient) {
         self.sourceId = sourceId
         self.isOcto = isOcto
         self.extensions = extensions
         self.client = client
+    }
+
+    /// The server in use as the profiles see it: Octo when its status page answered at sign-in
+    /// (`probed`), it calls itself Octo, or it lists an Octo extension, so a server whose status
+    /// page is out of reach (away from home, behind a proxy) still gets its profiles asked for.
+    public static func forServer(sourceId: String, probed: Bool, serverType: String?, extensions: [String],
+                                 client: SubsonicClient) -> ProfileSession {
+        ProfileSession(sourceId: sourceId, isOcto: isOctoServer(probed: probed, serverType: serverType, extensions: extensions),
+                       extensions: extensions, client: client)
     }
 }
 

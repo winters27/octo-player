@@ -482,19 +482,25 @@ import Testing
     let liked: Set = ["t1"]
 
     @Test func aLibrarySongShowsItsHeart() {
-        #expect(notificationHeart("t1", liked: liked, downloads: [:]) == .like(liked: true))
-        #expect(notificationHeart("t2", liked: liked, downloads: [:]) == .like(liked: false))
+        #expect(notificationHeart("t1", liked: liked, downloads: [:], add: .download) == .like(liked: true))
+        #expect(notificationHeart("t2", liked: liked, downloads: [:], add: .none) == .like(liked: false))
     }
 
     @Test func aSongFoundOnlineOffersADownloadUntilOneIsAskedFor() {
-        #expect(notificationHeart("find:9", liked: liked, downloads: [:]) == .download)
-        #expect(notificationHeart("find:9", liked: liked, downloads: ["find:9": .requested]) == .none)
-        #expect(notificationHeart("find:9", liked: liked, downloads: ["find:9": .done]) == .none)
+        #expect(notificationHeart("find:9", liked: liked, downloads: [:], add: .download) == .download)
+        #expect(notificationHeart("find:9", liked: liked, downloads: ["find:9": .requested], add: .download) == .none)
+        #expect(notificationHeart("find:9", liked: liked, downloads: ["find:9": .done], add: .download) == .none)
+    }
+
+    @Test func aSongFoundOnlineOffersADownloadOnlyToAnAccountThatDownloads() {
+        #expect(notificationHeart("find:9", liked: liked, downloads: [:], add: .save) == .none, "a family save account under Stream and save too")
+        #expect(notificationHeart("find:9", liked: liked, downloads: [:], add: .none) == .none)
+        #expect(notificationHeart("find:9", isFind: true, liked: liked, downloads: [:], add: .save) == .none)
     }
 
     @Test func aStationOrNothingPlayingShowsNeither() {
-        #expect(notificationHeart("radio:x", liked: liked, downloads: [:]) == .none)
-        #expect(notificationHeart(nil, liked: liked, downloads: [:]) == .none)
+        #expect(notificationHeart("radio:x", liked: liked, downloads: [:], add: .download) == .none)
+        #expect(notificationHeart(nil, liked: liked, downloads: [:], add: .download) == .none)
     }
 }
 

@@ -122,6 +122,7 @@ struct TrackRow: View {
     @Environment(Player.self) private var player
     @Environment(LibraryActions.self) private var actions
     @Environment(Downloads.self) private var downloads
+    @Environment(Accounts.self) private var accounts
     @Environment(\.songSelection) private var selection
     @Environment(\.octoPalette) private var palette
     @Environment(\.dynamicTypeSize) private var textSize
@@ -159,6 +160,9 @@ struct TrackRow: View {
 
     /// Whether the find has reached the library.
     private var adopted: Bool { track.isFound && downloads.phase(track.nativeId) == .done }
+
+    /// What an add on a song found online does for this account.
+    private var outsideAdd: OutsideAdd { accounts.family.outside.add }
 
     private var row: some View {
         Button {
@@ -299,7 +303,7 @@ struct TrackRow: View {
         ArtCover(artwork: track.artwork, size: 44, radius: OctoRadius.artS)
             .accessibilityElement()
             .accessibilityLabel(notInLibraryText)
-            .accessibilityHidden(rowAddSign(isFind: track.isFound, adopted: adopted, offersAdd: offersAdd) != .spoken)
+            .accessibilityHidden(rowAddSign(isFind: track.isFound, adopted: adopted, offersAdd: offersAdd, add: outsideAdd) != .spoken)
             .overlay {
                 if picked || isNow {
                     ZStack {
@@ -354,11 +358,11 @@ struct TrackRow: View {
 
     @ViewBuilder
     private var end: some View {
-        if offersAdd && track.isFound && !ownership {
+        if rowAddSign(isFind: track.isFound, adopted: adopted, offersAdd: offersAdd, add: outsideAdd) == .button && !ownership {
             AddToLibraryButton(song: song, size: 40, iconSize: 22)
         } else if let trailing {
             trailing
-        } else if offersAdd && addSpace {
+        } else if offersAdd && addSpace && outsideAdd != .none {
             Color.clear.frame(width: 40, height: 40)
         }
     }
@@ -397,6 +401,7 @@ struct SongRow: View {
     @Environment(Player.self) private var player
     @Environment(Router.self) private var router
     @Environment(Downloads.self) private var downloads
+    @Environment(Accounts.self) private var accounts
     @Environment(LibraryActions.self) private var actions
     @Environment(\.songSelection) private var selection
     @Environment(\.octoPalette) private var palette
@@ -455,7 +460,7 @@ struct SongRow: View {
                 Text(rowLength(shownLengthMs(listedMs, learnedMs: learned)) ?? "")
                     .font(.octoCaption.monospacedDigit())
                     .foregroundStyle(OctoColor.textMuted)
-                switch rowEnd(sign(shown), librarySpace: addSpace, hasTrailing: false) {
+                switch rowEnd(sign(shown), librarySpace: addSpace && outsideAdd != .none, hasTrailing: false) {
                 case .addButton: AddToLibraryButton(song: shown, size: 40, iconSize: 22)
                 case .addSpace: Color.clear.frame(width: 40, height: 40)
                 case .trailing: EmptyView()
@@ -499,9 +504,12 @@ struct SongRow: View {
         return SongSubject(track: actions.state.provisional(shown), song: shown, context: context, selection: selection)
     }
 
+    /// What an add on a song found online does for this account.
+    private var outsideAdd: OutsideAdd { accounts.family.outside.add }
+
     /// How the row says its song is not in the library.
     private func sign(_ shown: Song) -> AddSign {
-        rowAddSign(isFind: shown.isExternal, adopted: downloads.phase(shown.id) == .done, offersAdd: offersAdd)
+        rowAddSign(isFind: shown.isExternal, adopted: downloads.phase(shown.id) == .done, offersAdd: offersAdd, add: outsideAdd)
     }
 
     /// Whether the shown song is the one playing. A song from the server carries the server's id

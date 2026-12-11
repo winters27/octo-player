@@ -26,10 +26,10 @@ public enum AddSign: Sendable, Equatable { case button, spoken, none }
 
 /// In a list that offers the button, a find keeps it after it is added, so the check has its
 /// moment before the row turns into the library song. Elsewhere a find is said to be outside until it is
-/// in the library.
-public func rowAddSign(isFind: Bool, adopted: Bool, offersAdd: Bool) -> AddSign {
+/// in the library. An account whose add does nothing (`add` none) gets no button anywhere.
+public func rowAddSign(isFind: Bool, adopted: Bool, offersAdd: Bool, add: OutsideAdd = .download) -> AddSign {
     if !isFind { return .none }
-    if offersAdd { return .button }
+    if offersAdd && add != .none { return .button }
     if adopted { return .none }
     return .spoken
 }
@@ -81,10 +81,10 @@ public enum FindFace: Sendable, Equatable { case find, check, library }
 /// not known yet). A row that opens on a song already in the library shows the library song
 /// straight away. One whose song arrives while it is shown has the check's moment first, where the
 /// row has the add button; elsewhere it turns at once.
-public func nextFindFace(_ face: FindFace?, adopted: Bool?, offersAdd: Bool) -> FindFace? {
+public func nextFindFace(_ face: FindFace?, adopted: Bool?, offersAdd: Bool, add: OutsideAdd = .download) -> FindFace? {
     guard let adopted else { return face }
     guard let face else { return adopted ? .library : .find }
-    if face == .find && adopted { return offersAdd ? .check : .library }
+    if face == .find && adopted { return offersAdd && add != .none ? .check : .library }
     return face
 }
 

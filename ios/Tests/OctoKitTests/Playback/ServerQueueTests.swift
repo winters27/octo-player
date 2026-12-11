@@ -228,6 +228,30 @@ final class StubServer: URLProtocol, @unchecked Sendable {
         #expect(StubServer.lock.withLock { StubServer.asked.isEmpty })
     }
 
+    @Test func aServerListingOctoExtensionsIsAskedForProfilesWhenItsPageDidNotAnswer() async {
+        StubServer.reset()
+        let away = ProfileSession.forServer(sourceId: "octo", probed: false, serverType: nil, extensions: ["\(octoTransitions):1"],
+                                            client: StubServer.client())
+        #expect(away.isOcto)
+        let profiles = ServerProfiles { away }
+        StubServer.answer("/rest/getTransitionProfile", ready)
+        let profile = await ask(profiles, song("nd-1", away.sourceId))
+        #expect(profile?.tail.features.outroStartMs == 190_000)
+        #expect(StubServer.lock.withLock { StubServer.asked.map(\.path) } == ["/rest/getTransitionProfile"])
+    }
+
+    @Test func aServerWithNoSignOfOctoIsNeverAskedForProfiles() {
+        StubServer.reset()
+        let plain = ProfileSession.forServer(sourceId: "nav", probed: false, serverType: "navidrome", extensions: ["formPost:1"],
+                                             client: StubServer.client())
+        #expect(!plain.isOcto)
+        let profiles = ServerProfiles { plain }
+        #expect(!profiles.request(song("nd-1", plain.sourceId)) { _ in })
+        #expect(StubServer.lock.withLock { StubServer.asked.isEmpty })
+        #expect(ProfileSession.forServer(sourceId: "octo", probed: true, serverType: nil, extensions: [], client: StubServer.client()).isOcto)
+        #expect(ProfileSession.forServer(sourceId: "octo", probed: false, serverType: "Octo", extensions: [], client: StubServer.client()).isOcto)
+    }
+
     @Test func withAProfileThePlannerHearsNoLevelAndTheWholeSongsTempo() async {
         StubServer.reset()
         let signedIn = session(["\(octoTransitions):1"])

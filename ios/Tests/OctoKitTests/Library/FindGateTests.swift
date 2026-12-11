@@ -48,4 +48,34 @@ import Testing
         #expect(upkeepMark(true, kind: nil) == UpkeepKind.action, "an older server's upkeep list counts as an action list")
         #expect(upkeepMark(false, kind: UpkeepKind.notice) == nil)
     }
+
+    @Test func aFindsMenuFollowsTheServersOutsideMusic() {
+        var me = FamilyMe()
+        me.abilities.addToLibrary = .request
+        let saving = songActions(find: true, radio: false, findSongs: true, requestCopy: true,
+                                 outsideAdd: outsideActions(nil, mode: .streamAndSave).add, savesOutside: true)
+        #expect(saving == [.playNext, .addToQueue, .download, .requestCopy, .info, .findSongs])
+        let streamOnly = outsideActions(nil, mode: .streamOnly)
+        let plain = songActions(find: true, radio: false, findSongs: true, requestCopy: streamOnly.offersRequest,
+                                outsideAdd: streamOnly.add, savesOutside: false)
+        #expect(plain == [.playNext, .addToQueue, .outsideNote, .info])
+        #expect(songMenuGroups(plain)[1] == [.outsideNote])
+        let family = outsideActions(me, mode: .streamOnly)
+        #expect(songActions(find: true, radio: false, findSongs: true, requestCopy: family.offersRequest,
+                            outsideAdd: family.add, savesOutside: false) == [.playNext, .addToQueue, .download, .info])
+        let off = outsideActions(me, mode: .off)
+        #expect(songActions(find: true, radio: false, outsideAdd: off.add, savesOutside: false) == [.playNext, .addToQueue, .outsideNote, .info])
+        let library = songActions(find: false, radio: false, upgrade: true, findSongs: true, savesOutside: false)
+        #expect(!library.contains(.findFlac))
+        #expect(!library.contains(.findSongs))
+    }
+
+    @Test func fixThisSongKeepsOnlyWhatSavesNothing() {
+        let fixOnly = ["octoSongFix:1"]
+        let versionsOnly = ["octoStreamVersions:1"]
+        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: true, isFind: false, isStation: false, savesOutside: false))
+        #expect(!offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: false))
+        #expect(offersSongFix(extensions: fixOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: true))
+        #expect(offersSongFix(extensions: versionsOnly, signedIn: true, hasServerCopy: false, isFind: true, isStation: false, savesOutside: false))
+    }
 }

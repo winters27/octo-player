@@ -395,6 +395,12 @@ public func drawerMark(_ rows: [DownloadRow]) -> DrawerMark {
 /// What the sheet says with nothing in it.
 public let downloadsEmpty = "Nothing downloading. Songs you add show here, with every step on the way."
 
+/// The empty sheet's words under the server's mode: why nothing will come while it saves no song
+/// found online.
+public func downloadsEmptyLine(_ mode: OutsideMusic) -> String {
+    mode.savesOutside ? downloadsEmpty : refusalNote(mode, .none)
+}
+
 /// What Find songs says about picking, for a song in the library and one that is not.
 public let findReplacesText = "Only a better copy can take your copy's place, and yours stays until the new one passes every check."
 public let findReplacesAsksText = "Picking a copy asks you before it replaces yours. Yours stays until the new one passes every check."

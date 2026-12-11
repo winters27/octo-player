@@ -117,9 +117,9 @@ import Testing
     }
 
     @Test func whatItOffersIsSaidWithoutItsMachinery() {
-        #expect(serverOffers(lyrics: true, adds: true) == "Offers synced lyrics and adding songs you find online to your library.")
-        #expect(serverOffers(lyrics: true, adds: false) == "Offers synced lyrics.")
-        #expect(serverOffers(lyrics: false, adds: false) == nil)
+        #expect(serverOffers(lyrics: true, adds: true, mode: .streamAndSave) == "Offers synced lyrics and adding songs you find online to your library.")
+        #expect(serverOffers(lyrics: true, adds: false, mode: .streamAndSave) == "Offers synced lyrics.")
+        #expect(serverOffers(lyrics: false, adds: false, mode: .streamAndSave) == nil)
         #expect(offersOf(["songLyrics:1", "octoAcquisitions:1", "formPost:1"])
             == "Offers synced lyrics and adding songs you find online to your library.")
         #expect(offersOf(["octoLyrics:1"]) == "Offers synced lyrics.")

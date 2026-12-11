@@ -132,7 +132,7 @@ struct SongFixSheet: View {
     }
 
     private var listContent: some View {
-        let issues = FixIssue.allCases
+        let issues = songFixIssues(savesOutside: session.outsideMusic.savesOutside)
         let mismatches = WrongVersionKind.allCases
         let versions = streamShown?.rows ?? []
         return List {
@@ -303,6 +303,12 @@ struct SongFixSheet: View {
                         }
                     }
                     .padding(.vertical, 4)
+                }
+            }
+
+            if !session.outsideMusic.savesOutside {
+                Section {
+                    FormNote(.info, refusalNote(session.outsideMusic, .none))
                 }
             }
 

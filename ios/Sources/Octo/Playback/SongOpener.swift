@@ -61,6 +61,8 @@ struct StreamContext: Sendable {
     var reportsPlayback = false
     /// When the app started.
     var startedAt = Date.distantPast
+    /// Whether a song found online may be written to the saved songs (`cachesFoundSongs`).
+    var cachesFinds = true
 
     @MainActor
     static func now(_ session: Session) -> StreamContext {
@@ -72,7 +74,8 @@ struct StreamContext: Sendable {
             keeping: AppSettings.shared.offline.cacheSize != .off,
             session: session,
             reportsPlayback: ServerSyncChoices().reportPlays && inUse?.lists(OCTO_PLAYBACK_REPORT) == true,
-            startedAt: session.startedAt)
+            startedAt: session.startedAt,
+            cachesFinds: cachesFoundSongs(session.outsideMusic))
     }
 
     /// The server in use as a request goes out: the address in use now (the home one while at
@@ -251,7 +254,10 @@ enum SongOpener {
             if let ref = parseStreamUri(uri) {
                 guard OnlineWatch.shared.online || context.keeping else { throw PlayError(.ioUnspecified, detail: "No connection") }
                 if find { context.beforeOpening(ref) }
-                let (pinned, savedKey, saved) = context.prepareCache(ref)
+                let prepared = context.prepareCache(ref)
+                let pinned = prepared.pinned
+                let saved = prepared.saved
+                let savedKey = find && !context.cachesFinds ? nil : prepared.savedKey
                 if let saved,
                    let file = try? LocalFile(url: saved.url, contentType: saved.mimeType) {
                     // A saved copy that fails part way is passed over for the server's.

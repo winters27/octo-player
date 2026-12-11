@@ -145,7 +145,7 @@ struct SettingsView: View {
                 CategoryRow(icon: SettingsIcon.sound, title: SettingsPage.sound.title,
                             summary: SoundEdits.soundSummary(sound.current), to: Route.sound)
                 CategoryRow(icon: SettingsIcon.radio, title: SettingsPage.radio.title,
-                            summary: SettingsSummaries.radio(player), to: SettingsRoute(.radio))
+                            summary: SettingsSummaries.radio(player, mode: session.outsideMusic), to: SettingsRoute(.radio))
                 CategoryRow(icon: SettingsIcon.appearance, title: SettingsPage.appearance.title,
                             summary: SettingsSummaries.appearance(player.ambient, liveBackground: player.liveBackground),
                             to: SettingsRoute(.appearance))

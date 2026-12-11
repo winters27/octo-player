@@ -163,7 +163,8 @@ final class NowPlayingCenter {
         if let item, item.isFind, let downloads = player.data?.downloads {
             states[item.trackId] = downloads.state(serverIdOfFind(item.trackId))
         }
-        let next = notificationHeart(item?.trackId, isFind: item?.isFind ?? false, liked: liked, downloads: states)
+        let next = notificationHeart(item?.trackId, isFind: item?.isFind ?? false, liked: liked, downloads: states,
+                                     add: player.data?.downloads.outsideAdd() ?? .none)
         guard next != heart else { return }
         heart = next
         onHeartChange?(next)

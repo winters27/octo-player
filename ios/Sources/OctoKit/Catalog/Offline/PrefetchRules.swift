@@ -3,7 +3,8 @@ import Foundation
 // While music plays, the next few server songs of the queue are fetched into the saved songs,
 // so they start at once and still play if the connection drops. How many depends on the
 // connection: Wi-Fi and mobile data have their own counts. Any change to what comes next starts
-// it over. Songs found online are never fetched ahead, only saved as they play.
+// it over. A song found online is fetched ahead only when it plays next, and saved only while the
+// server saves songs found online (`cachesFoundSongs`).
 
 /// How long a new song plays before the next ones are fetched, so the song itself gets the
 /// connection first without delaying skip-readiness for 5 s.

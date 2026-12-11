@@ -79,6 +79,22 @@ public struct AbilityLine: Sendable, Equatable, Hashable {
     }
 }
 
+/// The My plan card: `abilityLines`, with its first line saying what the server does with songs
+/// found online while it does not save them, and the request and approval lines left out then.
+public func familyPlanLines(_ can: FamilyAbilities, mode: OutsideMusic) -> [AbilityLine] {
+    let lines = abilityLines(can)
+    let first: String
+    switch mode {
+    case .streamOnly: first = STREAM_ONLY_PLAN_LINE
+    case .off: first = OUTSIDE_OFF_NOTE
+    case .streamAndSave, .unreported: return lines
+    }
+    let requestLines = can.addToLibrary == .request ? 3 : 0
+    return [AbilityLine(first)] + lines.dropFirst(1 + requestLines).filter { $0 != approvesRequestsLine }
+}
+
+private let approvesRequestsLine = AbilityLine("Approves the family's requests")
+
 /// Everything this account may do, in the order a person cares about: adding music, listening,
 /// devices, then the rest.
 public func abilityLines(_ can: FamilyAbilities) -> [AbilityLine] {
@@ -119,7 +135,7 @@ public func abilityLines(_ can: FamilyAbilities) -> [AbilityLine] {
     lines.append(AbilityLine(can.importPlaylists ? "Can import playlists" : "Cannot import playlists", on: can.importPlaylists))
     lines.append(AbilityLine(can.familyPlaylistsEdit ? "Can add to family playlists" : "Can listen to family playlists", on: can.familyPlaylistsEdit))
     if can.cleanOnly { lines.append(AbilityLine("Clean songs only")) }
-    if can.approveRequests { lines.append(AbilityLine("Approves the family's requests")) }
+    if can.approveRequests { lines.append(approvesRequestsLine) }
     if can.manageFamily { lines.append(AbilityLine("Manages the family")) }
     return lines
 }
@@ -300,27 +316,47 @@ public struct OutsideActions: Sendable, Equatable {
     public var addLabel: String?
     /// Whether "Request a copy" is offered.
     public var offersRequest: Bool
+    /// What the add does.
+    public var add: OutsideAdd
 
-    public static let usual = OutsideActions(addLabel: nil, offersRequest: false)
+    fileprivate static let usual = OutsideActions(addLabel: nil, offersRequest: false, add: .download)
 }
 
-public func outsideActions(_ me: FamilyMe?) -> OutsideActions {
+/// What a song found online offers this account (`me`, nil for an account outside the family) on a
+/// server in `mode`: Stream only keeps a family account's Save heart and gives everyone else no add;
+/// Off gives no add; Stream and save (and an older server) follows the family plan.
+public func outsideActions(_ me: FamilyMe?, mode: OutsideMusic) -> OutsideActions {
+    switch mode {
+    case .off:
+        return OutsideActions(addLabel: nil, offersRequest: false, add: .none)
+    case .streamOnly:
+        guard me != nil else { return OutsideActions(addLabel: nil, offersRequest: false, add: .none) }
+        return OutsideActions(addLabel: FamilyText.save, offersRequest: false, add: .save)
+    case .streamAndSave, .unreported:
+        return familyOutsideActions(me)
+    }
+}
+
+private func familyOutsideActions(_ me: FamilyMe?) -> OutsideActions {
     guard let me else { return .usual }
     let can = me.abilities
     switch can.addToLibrary {
     case .direct:
         if !can.musicGoesToShared && storageFull(usedBytes: me.storageUsedBytes, limitGb: can.storageLimitGb) {
-            return OutsideActions(addLabel: FamilyText.save, offersRequest: true)
+            return OutsideActions(addLabel: FamilyText.save, offersRequest: true, add: .save)
         }
         return .usual
-    case .request: return OutsideActions(addLabel: FamilyText.save, offersRequest: true)
-    case .saveOnly: return OutsideActions(addLabel: FamilyText.save, offersRequest: false)
+    case .request: return OutsideActions(addLabel: FamilyText.save, offersRequest: true, add: .save)
+    case .saveOnly: return OutsideActions(addLabel: FamilyText.save, offersRequest: false, add: .save)
     }
 }
 
 /// Whether this account may ask the server to find higher quality copies.
 /// SaveOnly members cannot add files to the library, so the server refuses upgrades.
 public func upgradeAllowed(_ me: FamilyMe?) -> Bool { me?.abilities.addToLibrary != .saveOnly }
+
+/// The same on a server in `mode`: a better copy is a saved file, so never while saves are off.
+public func upgradeAllowed(_ me: FamilyMe?, mode: OutsideMusic) -> Bool { mode.savesOutside && upgradeAllowed(me) }
 
 /// Plain-language note when a playlist hides songs kept in a member's private library because
 /// "Owner sees member libraries" is off.

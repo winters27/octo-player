@@ -121,7 +121,7 @@ import Testing
         #expect(!prefs.skipSilence && prefs.autoplay)
         #expect(prefs.radioDiscoveryPercent == 50 && prefs.radioDiscovery == .balanced && prefs.radioAdventure == .balanced && prefs.radioVariety == .normal && !prefs.radioFavorites)
         #expect(!prefs.resumeWired && !prefs.resumeBluetooth && !prefs.resumeAlways)
-        #expect(prefs.castRenderers && !prefs.castKeepPlaying && !prefs.libraryOnly && !prefs.reduceMotion && prefs.liveBackground)
+        #expect(prefs.castRenderers && !prefs.castKeepPlaying && !prefs.libraryOnlyChoice && !prefs.reduceMotion && prefs.liveBackground)
         #expect(prefs.crossfadeMs == automixLongestBlendMs)
         #expect(prefs.automix == AutomixSettings(maxOverlapMs: automixLongestBlendMs, longestIntroMs: automixLongestIntroMs, beatMatch: true))
     }

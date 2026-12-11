@@ -35,13 +35,18 @@ extension SubsonicClient {
     /// Who the server is and what it can do. `ping` first: a wrong password fails here.
     public func profile() async throws -> ServerProfile {
         let info: ServerInfo = try await get("ping", key: nil)
-        let extensions: [Extension] = info.openSubsonic
-            ? ((try? await get("getOpenSubsonicExtensions", key: "openSubsonicExtensions")) ?? [])
-            : []
+        let extensions: [Extension] = info.openSubsonic ? await openSubsonicExtensions() : []
         return ServerProfile(
             info: info,
             extensions: extensions.flatMap { e in e.versions.map { "\(e.name):\($0)" } }
         )
+    }
+
+    /// The server's extensions, read once more when the first read fails or lists none.
+    private func openSubsonicExtensions() async -> [Extension] {
+        let first: [Extension] = (try? await get("getOpenSubsonicExtensions", key: "openSubsonicExtensions")) ?? []
+        guard first.isEmpty else { return first }
+        return (try? await get("getOpenSubsonicExtensions", key: "openSubsonicExtensions")) ?? []
     }
 
     /// Who an API key belongs to.

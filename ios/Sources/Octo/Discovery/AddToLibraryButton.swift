@@ -5,7 +5,8 @@ import SwiftUI
 /// the song into the library (the download arrow is kept for saving to the phone). A ring around
 /// the plus shows the song on its way and turns into a check once it is in the library. A failed
 /// one shows an alert: a tap tries again, a long press says why. A family member whose songs are
-/// saved rather than added gets a heart that saves the song instead.
+/// saved rather than added gets a heart that saves the song instead. On a server that does not save
+/// songs found online, an account with no add gets a quiet globe whose tap says so.
 struct AddToLibraryButton: View {
     let song: Song
     var size: CGFloat = 44
@@ -33,10 +34,10 @@ private struct AddButton: View {
     @State private var release: (@Sendable () -> Void)?
 
     var body: some View {
-        if accounts.family.outside.addLabel != nil {
-            saveHeart
-        } else {
-            addButton
+        switch accounts.family.outside.add {
+        case .save: saveHeart
+        case .download: addButton
+        case .none: foundOnline
         }
     }
 
@@ -62,6 +63,21 @@ private struct AddButton: View {
         .buttonStyle(NoPress())
         .accessibilityLabel("Save")
         .accessibilityValue(saved ? "Saved" : "Not saved")
+    }
+
+    /// For an account that cannot add songs found online on this server: the song's found-online
+    /// mark where the plus would be; a tap says why there is no add.
+    private var foundOnline: some View {
+        let words = ink ?? palette.color(.textPrimary)
+        let note = refusalNote(downloads.outsideMusic, .none)
+        return Button { router.show(note) } label: {
+            IconView(.globe, size: iconSize * 0.84, color: words.opacity(quiet))
+                .frame(width: size, height: size)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NoPress())
+        .accessibilityLabel("Found online")
+        .accessibilityHint(note)
     }
 
     @ViewBuilder
@@ -124,7 +140,7 @@ private struct AddButton: View {
         guard phase == .none || isFailed(phase) else { return }
         var normalized = song
         normalized.id = serverId
-        Task { _ = await downloads.request(normalized) }
+        Task { _ = await downloads.addOutside(normalized) }
     }
 
     private func explain() {

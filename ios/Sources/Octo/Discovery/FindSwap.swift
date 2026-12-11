@@ -17,6 +17,7 @@ struct FindSwap<Item, Content: View>: View {
     let key: (Item) -> String
     @ViewBuilder let content: (Item) -> Content
     @Environment(Downloads.self) private var downloads
+    @Environment(Accounts.self) private var accounts
     @Environment(\.octoReduceMotion) private var calm
     @State private var face: FindFace?
     @State private var sawFind = false
@@ -24,7 +25,7 @@ struct FindSwap<Item, Content: View>: View {
     var body: some View {
         let libraryId = downloads.adoptions?[serverId]
         let known: Bool? = downloads.adoptions.map { _ in libraryId != nil }
-        let next = nextFindFace(face, adopted: known, offersAdd: offersAdd)
+        let next = nextFindFace(face, adopted: known, offersAdd: offersAdd, add: accounts.family.outside.add)
         let library = next == .library ? libraryId.flatMap { libraryItem(downloads, $0) } : nil
         let shown = library ?? find
         let fade = swapFadeMs(sawFind: sawFind || next == .find, calm: calm)
@@ -96,6 +97,7 @@ struct FindSlot<Add: View, Heart: View>: View {
     @ViewBuilder let add: () -> Add
     @ViewBuilder let heart: (String) -> Heart
     @Environment(Downloads.self) private var downloads
+    @Environment(Accounts.self) private var accounts
     @Environment(\.octoReduceMotion) private var calm
     @State private var face: FindFace?
     @State private var sawFind = false
@@ -103,7 +105,7 @@ struct FindSlot<Add: View, Heart: View>: View {
     var body: some View {
         let libraryId = downloads.adoptions?[serverId]
         let known: Bool? = downloads.adoptions.map { _ in libraryId != nil }
-        let next = nextFindFace(face, adopted: known, offersAdd: true)
+        let next = nextFindFace(face, adopted: known, offersAdd: true, add: accounts.family.outside.add)
         let slot: Int = switch next {
         case nil: 0
         case .find, .check: 1

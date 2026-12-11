@@ -86,13 +86,13 @@ struct FamilyScreen: View {
                 }
                 .frame(height: 3)
             }
-            if can.weeklyRequestLimit > 0 || me.requestsThisWeek > 0 {
+            if session.outsideMusic.savesOutside && (can.weeklyRequestLimit > 0 || me.requestsThisWeek > 0) {
                 Text(weeklyLine(used: me.requestsThisWeek, limit: can.weeklyRequestLimit)).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 6)
-        ForEach(abilityLines(can), id: \.self) { line in
+        ForEach(familyPlanLines(can, mode: session.outsideMusic), id: \.self) { line in
             HStack(spacing: 12) {
                 Image(systemName: line.on ? "checkmark" : "xmark")
                     .font(.system(size: 13, weight: .semibold))
@@ -123,7 +123,7 @@ struct FamilyScreen: View {
     private func requests(_ model: FamilyModel) -> some View {
         title(FamilyText.requests)
         if model.requests.isEmpty {
-            PanelLine(text: "No requests yet. Ask for a copy of a song found online from its menu: \(FamilyText.requestACopy).")
+            PanelLine(text: familyRequestsEmptyLine(session.outsideMusic))
         }
         ForEach(model.requests) { request in
             FamilyItemLine(title: request.title.isEmpty ? request.target : request.title,
@@ -166,9 +166,9 @@ struct FamilyScreen: View {
         let saved = hub.model.saved
         title(FamilyText.saved)
         if saved.isEmpty {
-            PanelLine(text: "Songs and albums found online that you save show here.")
+            PanelLine(text: familySavedEmptyLine(session.outsideMusic))
         } else {
-            let asks = outsideActions(me).offersRequest
+            let asks = outsideActions(me, mode: session.outsideMusic).offersRequest
             ForEach(saved.songs) { song in
                 FamilyItemLine(title: song.title, line: [song.artist, song.album].compactMap { $0 }.joined(separator: " · ")) {
                     HStack(spacing: 6) {

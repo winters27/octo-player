@@ -26,6 +26,7 @@ struct OnlineAlbumView: View {
     let name: String
     @Environment(Discovery.self) private var discovery
     @Environment(Downloads.self) private var downloads
+    @Environment(Accounts.self) private var accounts
     @Environment(Player.self) private var player
     @State private var page: LoadState<OnlineAlbumPage> = .loading
     /// Set once the album is asked for here, cleared if the server says no.
@@ -114,7 +115,15 @@ struct OnlineAlbumView: View {
             .padding(.horizontal, 20)
             // The cover stays clean. The plus adds the album to the library; for an album partly
             // there, a note says how much of it is.
-            if songs.contains(where: \.isExternal) {
+            let outsideAdd = accounts.family.outside.add
+            if songs.contains(where: \.isExternal) && !albumAddShown(outsideAdd) {
+                Text(refusalNote(downloads.outsideMusic, outsideAdd))
+                    .font(.octoCaption)
+                    .foregroundStyle(OctoColor.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+            } else if songs.contains(where: \.isExternal) && albumAddShown(outsideAdd) {
                 let busy = downloading(songs)
                 HStack(spacing: 0) {
                     Button { add(album, songs) } label: {
@@ -154,7 +163,7 @@ struct OnlineAlbumView: View {
     private func add(_ album: OnlineAlbum, _ songs: [Song]) {
         asked = true
         Task {
-            if !(await downloads.addAlbum(id, title: album.title, songs: { songs })) { asked = false }
+            if !(await downloads.addOutsideAlbum(id, title: album.title, songs: { songs })) { asked = false }
         }
     }
 

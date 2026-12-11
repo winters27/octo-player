@@ -13,6 +13,7 @@ struct AlbumView: View {
     @Environment(LibraryActions.self) private var actions
     @Environment(Session.self) private var session
     @Environment(Downloads.self) private var downloads
+    @Environment(Accounts.self) private var accounts
     @Environment(Router.self) private var router
     @State private var shown: LibraryAlbum?
     @State private var tracks: [LibraryTrack] = []
@@ -39,7 +40,7 @@ struct AlbumView: View {
     }
 
     /// The setting that leaves songs found online out everywhere.
-    private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly }
+    private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
 
     /// Whether the page lists songs found online among the library's.
     private var mixed: Bool { whole != nil && !onlyMine && !libraryOnly }
@@ -251,16 +252,23 @@ struct AlbumView: View {
         }
     }
 
-    /// Asks the server to add every song on the album it lacks, not asked for yet.
+    /// Asks the server to add every song on the album it lacks, not asked for yet. An account with no
+    /// add on this server reads why in its place.
     @ViewBuilder
     private var addMissing: some View {
+        let add = accounts.family.outside.add
         let waiting = finds.filter { downloads.state($0.asSong.id) == .none }
-        if !waiting.isEmpty {
+        if !albumAddShown(add) {
+            if add == .none {
+                Button {} label: { Label(refusalNote(downloads.outsideMusic, add), systemImage: OctoIcon.info.symbol) }
+                    .disabled(true)
+            }
+        } else if !waiting.isEmpty {
             Button {
                 Task {
                     var announced = false
                     for song in waiting.map(\.asSong) {
-                        if !(await downloads.request(song, announceError: !announced)) { announced = true }
+                        if !(await downloads.addOutside(song, announceError: !announced).asked) { announced = true }
                     }
                 }
             } label: {
@@ -438,7 +446,7 @@ struct ArtistView: View {
         guard let artist else { return }
         async let shelves = extrasSource.outsideFor(artist)
         if var extras = await extrasSource.forArtist(artist) {
-            if AppSettings.shared.player.libraryOnly { extras = extras.inLibraryOnly() }
+            if AppSettings.shared.player.libraryOnly(session.outsideMusic) { extras = extras.inLibraryOnly() }
             top = extras.topSongs
             // Once offered, kept while the page is open, so lengths do not shift when the last find
             // turns into a library song.
@@ -473,7 +481,7 @@ struct ArtistView: View {
                             let seeds = songs
                             Task { await actions.startRadio(seeds: seeds) }
                         }
-                        if !AppSettings.shared.player.libraryOnly && session.client != nil {
+                        if !AppSettings.shared.player.libraryOnly(session.outsideMusic) && session.client != nil {
                             QuietAction(icon: .sparkle, text: "Discovery") {
                                 let seeds = songs
                                 let target = actions.discoveryQuickStartTarget
@@ -551,7 +559,7 @@ struct ArtistView: View {
     @ViewBuilder
     private var outsideShelves: some View {
         let shown: [(group: ReleaseGroup, items: [OctoKit.OnlineAlbum])] =
-            AppSettings.shared.player.libraryOnly ? [] : (outside?.shelves ?? [])
+            AppSettings.shared.player.libraryOnly(session.outsideMusic) ? [] : (outside?.shelves ?? [])
         let count: Int = max(1, Int((width - 40 + 14) / (150 + 14)))
         let cell: CGFloat = (width - 40 - 14 * CGFloat(count - 1)) / CGFloat(count)
         ForEach(shown.indices, id: \.self) { index in

@@ -584,6 +584,7 @@ final class LibraryActions {
             hasServerCopy: hasServerCopy,
             isFind: find,
             isStation: station,
+            savesOutside: session.outsideMusic.savesOutside,
             isOpenedFile: openedFile,
             familyMe: familyMe
         )

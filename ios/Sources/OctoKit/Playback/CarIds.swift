@@ -65,21 +65,23 @@ public func startIndex(_ trackIds: [String], _ chosen: String?) -> Int {
     return found
 }
 
-/// What stands beside the playback buttons on the lock screen for the song on now: its heart;
-/// for a song found online, which cannot be liked yet, a download while none has been asked for;
-/// or nothing, as for a station.
+/// What stands beside the playback buttons on the lock screen and in the car for the song on now:
+/// its heart; for a song found online, which cannot be liked yet, a download while none has been
+/// asked for, only for an account whose add downloads (`add`); or nothing, as for a station.
 public enum NotificationHeart: Sendable, Equatable {
     case like(liked: Bool)
     case download
     case none
 }
 
-public func notificationHeart(_ trackId: String?, isFind: Bool, liked: Set<String>, downloads: [String: DownloadState]) -> NotificationHeart {
+public func notificationHeart(_ trackId: String?, isFind: Bool, liked: Set<String>, downloads: [String: DownloadState],
+                              add: OutsideAdd) -> NotificationHeart {
     guard let trackId, !isRadio(trackId) else { return .none }
     if !isFind { return .like(liked: liked.contains(trackId)) }
+    guard mayDownloadOutside(add) else { return .none }
     return (downloads[trackId] ?? .none) == .none ? .download : .none
 }
 
-public func notificationHeart(_ trackId: String?, liked: Set<String>, downloads: [String: DownloadState]) -> NotificationHeart {
-    notificationHeart(trackId, isFind: trackId.map(isFind) ?? false, liked: liked, downloads: downloads)
+public func notificationHeart(_ trackId: String?, liked: Set<String>, downloads: [String: DownloadState], add: OutsideAdd) -> NotificationHeart {
+    notificationHeart(trackId, isFind: trackId.map(isFind) ?? false, liked: liked, downloads: downloads, add: add)
 }
