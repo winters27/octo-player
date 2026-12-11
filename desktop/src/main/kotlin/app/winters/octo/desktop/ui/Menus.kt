@@ -139,9 +139,6 @@ fun ColumnScope.SongMenu(
             val upgrades = app.upgrades
             // The picked songs a FLAC could replace, less any already looked for.
             val upgradable = if (upgrades?.canUpgrade == true && !outside) upgradableOf(songs, upgrades) else emptyList()
-            // What adding a song found online does follows the account and
-            // the server: it may save rather than add, ask for a copy, or be
-            // off, with the reason in its place.
             val me = app.family.me
             val family = app.outside
             val saves = app.outsideMusic.savesOutside

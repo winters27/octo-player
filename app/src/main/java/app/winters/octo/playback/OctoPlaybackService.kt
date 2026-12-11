@@ -466,8 +466,6 @@ class OctoPlaybackService : MediaLibraryService() {
         scope.launch {
             playerSettings.streamPrefs.map { it.startAfter.ms }.distinctUntilChanged().collect { ms -> loads.forEach { it.startAfterMs = ms } }
         }
-        // Songs found online leave the queue while the server has them off:
-        // once the saved queue is back, and whenever a read turns it to Off.
         scope.launch {
             restored.await()
             sessions.outsideMusic.collect { mode -> if (!mode.showsOutside) leaveFoundSongs(mode) }

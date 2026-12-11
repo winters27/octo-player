@@ -164,8 +164,6 @@ fun LibraryScreen(
                     }
                 }
             }
-            // What the server is downloading, on a server that keeps a log of
-            // it, while it saves songs found online or still lists past rows.
             if (serverDownloadsShown(serverDownloads, outsideMusic, serverRows.isNotEmpty())) {
                 item(key = "server-downloads") {
                     Column {
