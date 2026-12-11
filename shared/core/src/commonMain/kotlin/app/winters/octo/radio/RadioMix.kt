@@ -178,26 +178,27 @@ fun radioMixPooled(pool: RadioPool, input: RadioInput, count: Int, random: Rando
         }
         .filter { it.score > 0 }
         .sortedByDescending { it.score }
-    // Songs the library has and songs it does not are drawn from apart, so
-    // the new ones keep their share. Only the library's are trimmed.
     val (fromOwned, found) = scored.partition { it.song.id in owned }
-    // Only my library: songs from outside it never play, not even to fill.
-    val fromNew = if (input.tuning.discovery == RadioDiscovery.LibraryOnly) emptyList() else found
+    val discoveryPct = input.tuning.clampedDiscoveryPercent
+    val fromNew = if (discoveryPct == 0) emptyList() else found
     val heardAfter = input.now - RECENT_DAYS * DAY_MS
     val heardLately = { s: Scored -> (s.song.lastPlayedAt ?: Long.MIN_VALUE) >= heardAfter }
-    // Adventure widens or narrows how many of the best matches stay in,
-    // never below the floor; songs heard lately do not count toward it.
     val keep = max(KEEP_AT_LEAST, (count * KEEP_PER_PICK * input.tuning.adventure.keep).toInt())
-    val (fresh, lately) = fromOwned.partition { !heardLately(it) }
-    val known = fresh.take(keep)
-    val spare = lately.take(keep)
-    // Variety moves the artist and album spacing; another version of the
-    // same song always waits the usual spacing.
+    val known: List<Scored>
+    val spare: List<Scored>
+    if (discoveryPct == 100) {
+        known = emptyList()
+        spare = fromNew.filter(heardLately)
+    } else {
+        val (fresh, lately) = fromOwned.partition { !heardLately(it) }
+        known = fresh.take(keep)
+        spare = lately.take(keep) + fromNew.filter(heardLately)
+    }
     val titleGap = radioSpacing(pool.librarySize)
     val gap = (titleGap * input.tuning.variety.scale).roundToInt().coerceAtLeast(2)
     val beforeOutside = input.beforeOutside ?: input.before.map { it.id !in owned }
-    return pick(known, fromNew.filterNot(heardLately), spare + fromNew.filter(heardLately), input.before, count,
-        Spacing(gap, titleGap), input.tuning.discovery.share, input.tuning.adventure.reach, runOf(beforeOutside), random)
+    return pick(known, fromNew.filterNot(heardLately), spare, input.before, count,
+        Spacing(gap, titleGap), input.tuning.discoveryShare, input.tuning.adventure.reach, runOf(beforeOutside), random)
 }
 
 // How far apart an album and an artist (`gap`) and a title (`title`) play.
@@ -243,8 +244,8 @@ internal fun outsideDue(share: Double, picked: Int, outside: Int, run: Int, rand
     val target = share * (picked + 1)
     if (target - outside > SHARE_SLACK) return true
     if (outside + 1 - target > SHARE_SLACK) return false
-    if (share < 0.5 && run >= RARER_RUN) return false
-    if (share > 0.5 && run <= -RARER_RUN) return true
+    if (share <= 0.5 && run >= RARER_RUN) return false
+    if (share >= 0.5 && run <= -RARER_RUN) return true
     return random.nextDouble() < share
 }
 
@@ -276,7 +277,11 @@ private fun pick(
     val discoveredTotal = discovered.sumOf { it.score }
     var newPicks = 0
     var run = leadRun
-    val share = if (asked <= 0.0) 0.0 else pacedShare(asked, discovered.size, known.size, count)
+    val share = when {
+        asked <= 0.0 -> 0.0
+        asked >= 1.0 -> 1.0
+        else -> pacedShare(asked, discovered.size, known.size, count)
+    }
 
     // One weighted draw from a list: land on the song whose share of the
     // running total holds a random threshold, then take the first one from

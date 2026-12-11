@@ -10,15 +10,22 @@ import org.junit.Test
 class RadioTuningRowsTest {
     @Test
     fun discoveryShowsTheChoiceAndWhatItMeans() {
-        val look = discoveryRowLook(RadioDiscovery.Lots, libraryOnly = false, where = "Playback")
-        assertEquals(DiscoveryRowLook(choosable = true, value = "Lots", helper = RadioDiscovery.Lots.detail), look)
+        val look = discoveryRowLook(75, libraryOnly = false, where = "Playback")
+        assertEquals(
+            DiscoveryRowLook(
+                choosable = true,
+                value = "75% (Discovery)",
+                helper = discoveryRatioCopy(75),
+            ),
+            look,
+        )
     }
 
     @Test
     fun libraryOnlyTakesDiscoveryOverAndSaysWhereToTurnItOff() {
-        val look = discoveryRowLook(RadioDiscovery.Lots, libraryOnly = true, where = "Library settings")
+        val look = discoveryRowLook(75, libraryOnly = true, where = "Library settings")
         assertFalse(look.choosable)
-        assertEquals(RadioDiscovery.LibraryOnly.label, look.value)
+        assertEquals("0% (Library)", look.value)
         assertTrue(look.helper.startsWith("$LIBRARY_ONLY_SETTING is on in Library settings"))
         assertTrue(look.helper.contains("Turn it off there to choose."))
     }

@@ -146,49 +146,65 @@ class RadioMixTest {
     fun theShareHoldsAcrossRadios() {
         val radios = kinds()
         radios.forEach { assertEquals(30, it.length) }
-        assertTrue(radios.toString(), radios.all { it.count { kind -> kind == 'O' } in 8..13 })
+        assertTrue(radios.toString(), radios.all { it.count { kind -> kind == 'O' } in 13..17 })
         val share = radios.sumOf { it.count { kind -> kind == 'O' } } / (30.0 * radios.size)
-        assertTrue(share.toString(), share in 0.33..0.37)
+        assertTrue(share.toString(), share in 0.47..0.53)
     }
 
     @Test
-    fun neverThreeOutsideSongsInARow() {
-        assertTrue(kinds().none { "OOO" in it })
+    fun neverThreeOutsideOrLibrarySongsInARowAtDefaultFiftyPercent() {
+        val radios = kinds()
+        assertTrue(radios.none { "OOO" in it })
+        assertTrue(radios.none { "LLL" in it })
     }
 
     @Test
-    fun mostlyNewNeverPlaysThreeLibrarySongsInARow() {
-        val radios = kinds(RadioTuning(discovery = RadioDiscovery.MostlyNew))
+    fun highDiscoveryNeverPlaysThreeLibrarySongsInARow() {
+        val radios = kinds(RadioTuning(discoveryPercent = 85))
         assertTrue(radios.none { "LLL" in it })
         val share = radios.sumOf { it.count { kind -> kind == 'O' } } / (30.0 * radios.size)
         assertTrue(share.toString(), share in 0.82..0.88)
     }
 
     @Test
-    fun eachDiscoveryLevelKeepsItsShare() {
-        listOf(RadioDiscovery.ALittle, RadioDiscovery.Lots).forEach { level ->
-            val radios = kinds(RadioTuning(discovery = level), runs = 100)
+    fun eachDiscoveryPercentKeepsItsShare() {
+        listOf(15, 25, 50, 60, 75, 85).forEach { pct ->
+            val radios = kinds(RadioTuning(discoveryPercent = pct), runs = 100)
             val share = radios.sumOf { it.count { kind -> kind == 'O' } } / (30.0 * radios.size)
-            assertTrue("$level $share", share in level.share - 0.03..level.share + 0.03)
+            val target = pct / 100.0
+            assertTrue("$pct% $share", share in target - 0.04..target + 0.04)
         }
     }
 
     @Test
     fun onlyMyLibraryNeverPlaysAnOutsideSong() {
         val library = listOf(seedSong, song("a", "B"), song("b", "C"), song("c", "D"))
-        val picks = mix(listOf(seedSong), library, 10, suggested = found, tuning = RadioTuning(discovery = RadioDiscovery.LibraryOnly))
+        val picks = mix(listOf(seedSong), library, 10, suggested = found, tuning = RadioTuning(discoveryPercent = 0))
         assertEquals(setOf("a", "b", "c"), picks.toSet())
         assertEquals(3, picks.size)
     }
 
     @Test
+    fun allNewNeverPlaysAnOwnedSongEvenWhenShortOrEmpty() {
+        val threeNew = found.take(3)
+        val picks = mix(listOf(seedSong), plenty, 10, suggested = threeNew, tuning = RadioTuning(discoveryPercent = 100))
+        assertEquals(3, picks.size)
+        assertTrue(picks.toString(), picks.all { it.startsWith("new") })
+
+        val empty = mix(listOf(seedSong), plenty, 10, suggested = emptyList(), tuning = RadioTuning(discoveryPercent = 100))
+        assertTrue(empty.isEmpty())
+
+        val recentLibrary = listOf(seedSong) + (1..10).map { song("rec$it", "R$it", lastPlayedAt = now - day) }
+        val pureNew = mix(listOf(seedSong), recentLibrary, 10, suggested = threeNew, tuning = RadioTuning(discoveryPercent = 100))
+        assertEquals(3, pureNew.size)
+        assertTrue(pureNew.all { it.startsWith("new") })
+    }
+
+    @Test
     fun aShareTheOutsideSongsCannotReachEndsWithoutABlockOfLibrarySongs() {
-        // Mostly new, with only 35 outside songs for a radio of 50: the share
-        // is paced to what there is, so the library songs are spread through
-        // instead of all coming at the end.
         val few = found.take(35)
         val radios = (0 until 200).map { run ->
-            mix(listOf(seedSong), plenty, 50, seed = run, suggested = few, tuning = RadioTuning(discovery = RadioDiscovery.MostlyNew))
+            mix(listOf(seedSong), plenty, 50, seed = run, suggested = few, tuning = RadioTuning(discoveryPercent = 85))
                 .joinToString("") { if (it.startsWith("new")) "O" else "L" }
         }
         assertTrue(radios.filter { "LLL" in it }.toString(), radios.none { "LLL" in it })
@@ -198,23 +214,19 @@ class RadioMixTest {
     @Test
     fun pacedShareFollowsWhatThereIs() {
         assertEquals(0.35, pacedShare(0.35, 60, 60, 30), 1e-9)
-        // Too few outside songs: as many as there are.
         assertEquals(0.7, pacedShare(0.85, 35, 400, 50), 1e-9)
-        // Too few library songs: the outside ones fill the rest.
         assertEquals(0.8, pacedShare(0.35, 100, 10, 50), 1e-9)
-        // Fewer songs than slots: the mix they make.
         assertEquals(0.25, pacedShare(0.85, 5, 15, 50), 1e-9)
         assertEquals(0.35, pacedShare(0.35, 0, 0, 50), 1e-9)
     }
 
     @Test
     fun theRunCapHoldsWhereverADrawLands() {
-        // Wander lets a draw land at the end of a list; when the songs there
-        // are taken it goes on from the top instead of giving the slot away.
         listOf(RadioAdventure.Focused, RadioAdventure.Balanced, RadioAdventure.Wander).forEach { adventure ->
             val balanced = kinds(RadioTuning(adventure = adventure), runs = 300)
             assertTrue("$adventure ${balanced.filter { "OOO" in it }}", balanced.none { "OOO" in it })
-            val lots = kinds(RadioTuning(discovery = RadioDiscovery.Lots, adventure = adventure), runs = 300)
+            assertTrue("$adventure ${balanced.filter { "LLL" in it }}", balanced.none { "LLL" in it })
+            val lots = kinds(RadioTuning(discoveryPercent = 60, adventure = adventure), runs = 300)
             assertTrue("$adventure ${lots.filter { "LLL" in it }}", lots.none { "LLL" in it })
         }
     }

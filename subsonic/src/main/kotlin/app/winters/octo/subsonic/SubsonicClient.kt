@@ -656,18 +656,25 @@ class SubsonicClient(
     suspend fun playlistPaths(id: String): List<SongPath> =
         get("getPlaylist", mapOf("id" to id), "playlist", PlaylistPaths.serializer()).entry
 
-    // Songs like this one, for a radio that starts from it. On Octo these
-    // mix library songs with songs found online. octoMix=client asks Octo
-    // for its own order of fit, since the app mixes the radio itself;
-    // other servers ignore it.
-    suspend fun similarSongs(id: String, count: Int = 50): List<Song> =
-        get(
+    suspend fun similarSongs(id: String, count: Int = 50, discoveryPercent: Int? = null): List<Song> {
+        val params = buildMap {
+            put("id", id)
+            put("count", "$count")
+            put("octoMix", "client")
+            discoveryPercent?.let { raw ->
+                val clamped = raw.coerceIn(0, 100)
+                put("octoDiscovery", "$clamped")
+                if (clamped == 100) put("octoOutsideOnly", "true")
+            }
+        }
+        return get(
             "getSimilarSongs2",
-            mapOf("id" to id, "count" to "$count", "octoMix" to "client"),
+            params,
             "similarSongs2",
             SongList.serializer(),
             SongList(),
         ).song
+    }
 
     // A station's next songs on Octo (octoStations): up to `count`, none of
     // the ones in `after` (the station's songs already queued).

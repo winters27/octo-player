@@ -86,6 +86,8 @@ fun LineSlider(
     color: Color = OctoColors.TextPrimary,
     trackColor: Color = OctoColors.TextPrimary.copy(alpha = 0.22f),
     onRelease: () -> Unit = {},
+    onCancel: (() -> Unit)? = null,
+    onStep: (() -> Unit)? = null,
     hoverLabel: ((Float) -> String)? = null,
     look: SliderLook = SliderLook.Glow,
     fill: Color = OctoColors.Accent,
@@ -102,6 +104,8 @@ fun LineSlider(
     var pointerFraction by remember { mutableFloatStateOf(-1f) }
     val seek by rememberUpdatedState(onSeek)
     val release by rememberUpdatedState(onRelease)
+    val cancel by rememberUpdatedState(onCancel)
+    val step by rememberUpdatedState(onStep)
     val current by rememberUpdatedState(fraction)
     val hoverWords by rememberUpdatedState(hoverLabel)
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
@@ -132,7 +136,7 @@ fun LineSlider(
             .height(if (look == SliderLook.Jewel) 22.dp else 24.dp)
             .then(
                 if (label != null) {
-                    Modifier.adjustable(label, fraction, { seek(snapToSteps(it, steps)) }, keyStep, reading ?: { "${(it * 100).roundToInt()}%" }, onDone = { release() }, shape = CircleShape)
+                    Modifier.adjustable(label, fraction, { seek(snapToSteps(it, steps)) }, keyStep, reading ?: { "${(it * 100).roundToInt()}%" }, onDone = { step?.invoke() ?: release() }, shape = CircleShape)
                 } else {
                     Modifier
                 },
@@ -149,7 +153,7 @@ fun LineSlider(
                         val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
                         if (delta != 0f) {
                             seek(snapToSteps(current() - delta * wheelStep, steps))
-                            release()
+                            step?.invoke() ?: release()
                         }
                     }
                 } else {
@@ -178,7 +182,7 @@ fun LineSlider(
                     onDragCancel = {
                         dragging = false
                         drag?.let { interaction.tryEmit(DragInteraction.Cancel(it)) }
-                        release()
+                        cancel?.invoke() ?: release()
                     },
                 ) { change, _ ->
                     dragFraction = snapToSteps(change.position.x / size.width, steps)

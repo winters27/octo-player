@@ -52,11 +52,15 @@ fun LineSlider(
     steps: Int = 0,
     valueLabel: ((Float) -> String)? = null,
     interactionSource: MutableInteractionSource? = null,
+    onRelease: () -> Unit = {},
+    onCancel: () -> Unit = {},
 ) {
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     val seek by rememberUpdatedState(onSeek)
+    val release by rememberUpdatedState(onRelease)
+    val cancel by rememberUpdatedState(onCancel)
     // A drag started by someone else on the same interactions (a preview)
     // shows as one too.
     val draggedElsewhere by interaction.collectIsDraggedAsState()
@@ -88,7 +92,10 @@ fun LineSlider(
             .fillMaxWidth()
             .height(48.dp)
             .pointerInput(Unit) {
-                detectTapGestures { seek(snapToSteps(it.x / size.width, steps)) }
+                detectTapGestures {
+                    seek(snapToSteps(it.x / size.width, steps))
+                    release()
+                }
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -101,10 +108,12 @@ fun LineSlider(
                         seek(dragFraction)
                         dragging = false
                         drag?.let { interaction.tryEmit(DragInteraction.Stop(it)) }
+                        release()
                     },
                     onDragCancel = {
                         dragging = false
                         drag?.let { interaction.tryEmit(DragInteraction.Cancel(it)) }
+                        cancel()
                     },
                 ) { change, _ ->
                     dragFraction = snapToSteps(change.position.x / size.width, steps)

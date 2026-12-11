@@ -89,6 +89,36 @@ class OutsideSongsTest {
     }
 
     @Test
+    fun similarSongsSendsOctoDiscoveryAndOutsideOnlyParams() = runTest {
+        val emptyOk = """{"subsonic-response":{"status":"ok","similarSongs2":{"song":[]}}}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse.Builder().body(emptyOk).build()
+        }
+
+        client().similarSongs("seed", 50)
+        val defaultReq = server.takeRequest()
+        assertEquals("client", defaultReq.url.queryParameter("octoMix"))
+        assertNull(defaultReq.url.queryParameter("octoDiscovery"))
+        assertNull(defaultReq.url.queryParameter("octoOutsideOnly"))
+
+        client().similarSongs("seed", 100, discoveryPercent = 75)
+        val midReq = server.takeRequest()
+        assertEquals("75", midReq.url.queryParameter("octoDiscovery"))
+        assertNull(midReq.url.queryParameter("octoOutsideOnly"))
+
+        client().similarSongs("seed", 100, discoveryPercent = 120)
+        val allNewReq = server.takeRequest()
+        assertEquals("100", allNewReq.url.queryParameter("octoDiscovery"))
+        assertEquals("true", allNewReq.url.queryParameter("octoOutsideOnly"))
+
+        client().similarSongs("seed", 50, discoveryPercent = -5)
+        val libReq = server.takeRequest()
+        assertEquals("0", libReq.url.queryParameter("octoDiscovery"))
+        assertNull(libReq.url.queryParameter("octoOutsideOnly"))
+    }
+
+    @Test
     fun readingTheLibraryFromAnEmptySearchLeavesOutSongsOutsideIt() = runTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
