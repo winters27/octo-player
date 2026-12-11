@@ -115,15 +115,15 @@ struct OnlineAlbumView: View {
             .padding(.horizontal, 20)
             // The cover stays clean. The plus adds the album to the library; for an album partly
             // there, a note says how much of it is.
-            let add = accounts.family.outside.add
-            if songs.contains(where: \.isExternal) && add == .none {
-                Text(refusalNote(downloads.outsideMusic, add))
+            let outsideAdd = accounts.family.outside.add
+            if songs.contains(where: \.isExternal) && outsideAdd == .none {
+                Text(refusalNote(downloads.outsideMusic, outsideAdd))
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
-            } else if songs.contains(where: \.isExternal) && albumAddShown(add) {
+            } else if songs.contains(where: \.isExternal) && albumAddShown(outsideAdd) {
                 let busy = downloading(songs)
                 HStack(spacing: 0) {
                     Button { add(album, songs) } label: {
