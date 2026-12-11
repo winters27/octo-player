@@ -24,6 +24,7 @@ public enum OutsideMusic: Sendable, Equatable, Hashable, CaseIterable {
 
 public let STREAM_ONLY_NOTE = "This server plays songs found online but doesn't save them."
 public let OUTSIDE_OFF_NOTE = "Songs found online are off on this server."
+public let STREAM_ONLY_SAVE_NOTE = "This server doesn't keep songs found online. Save one to find it in Saved; it plays from where it was found."
 public let STREAM_ONLY_OFFERS = "Plays songs found online. This server doesn't save them."
 public let STREAM_ONLY_PLAN_LINE = "Songs you save play from the internet. This server doesn't keep copies."
 public let IMPORT_NO_SAVE_NOTE = "This server doesn't save songs found online, so missing songs play from the internet."
@@ -75,7 +76,7 @@ public func mayDownloadOutside(_ add: OutsideAdd) -> Bool { add == .download }
 public func refusalNote(_ mode: OutsideMusic, _ add: OutsideAdd) -> String {
     switch mode {
     case .off: OUTSIDE_OFF_NOTE
-    case .streamOnly: STREAM_ONLY_NOTE
+    case .streamOnly: add == .save ? STREAM_ONLY_SAVE_NOTE : STREAM_ONLY_NOTE
     case .streamAndSave, .unreported: FAMILY_SAVES_NOTE
     }
 }

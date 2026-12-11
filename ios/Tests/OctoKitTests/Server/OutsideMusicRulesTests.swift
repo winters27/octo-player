@@ -123,7 +123,8 @@ import Testing
 
     @Test func aRefusalSaysWhyInTheServersWords() {
         #expect(refusalNote(.streamOnly, .none) == "This server plays songs found online but doesn't save them.")
-        #expect(refusalNote(.streamOnly, .save) == "This server plays songs found online but doesn't save them.")
+        #expect(refusalNote(.streamOnly, .save) == STREAM_ONLY_SAVE_NOTE)
+        #expect(STREAM_ONLY_SAVE_NOTE.contains("Saved"))
         #expect(refusalNote(.off, .none) == "Songs found online are off on this server.")
         #expect(refusalNote(.streamAndSave, .save) == FAMILY_SAVES_NOTE)
         #expect(refusalNote(.unreported, .save) == FAMILY_SAVES_NOTE)
