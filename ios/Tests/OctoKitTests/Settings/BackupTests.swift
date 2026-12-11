@@ -50,8 +50,8 @@ import Testing
         let text = BackupFile.encode(backup)
         for key in ["settingsVersion", "liveBackground", "crossfade", "crossfadeSeconds", "lyricsOnline", "speed", "keepPitch", "pitchSemitones",
                     "skipSilence", "resumeWired", "resumeBluetooth", "resumeAlways", "smartTransitions", "filterSweeps", "matchTempo",
-                    "radioDiscovery", "crossfadeCurve", "ambient", "background", "castRenderers", "castKeepPlaying", "libraryOnly", "swipeAction",
-                    "reduceMotion"] {
+                    "radioDiscoveryPercent", "radioDiscovery", "crossfadeCurve", "ambient", "background", "castRenderers", "castKeepPlaying",
+                    "libraryOnly", "swipeAction", "reduceMotion"] {
             #expect(text.contains("\"\(key)\""), "\(key) is missing")
         }
         // A choice the device never stored is not written.

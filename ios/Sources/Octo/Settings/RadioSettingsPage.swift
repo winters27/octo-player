@@ -7,17 +7,48 @@ import SwiftUI
 struct RadioSettingsPage: View {
     var highlight: String?
     @Environment(Session.self) private var session
+    @Environment(Player.self) private var player
     @State private var settings = AppSettings.shared
 
     var body: some View {
         let prefs = settings.player
+        let discovery = discoveryRowLook(prefs.radioDiscoveryPercent, libraryOnly: prefs.libraryOnly,
+                                         where: "\(SettingsPage.library.title) settings")
+        let conflict = settingsDiscoveryConflict(
+            globalDefaultPercent: prefs.radioDiscoveryPercent,
+            activeSession: player.activeRadio,
+            libraryOnly: prefs.libraryOnly)
         SettingsPageFrame(title: SettingsPage.radio.title, highlight: highlight) {
             SettingsGroup(title: RadioWords.songRadio, footer: RadioWords.songRadioAbout) {
-                let discovery = discoveryRowLook(prefs.radioDiscovery, libraryOnly: prefs.libraryOnly, where: "\(SettingsPage.library.title) settings")
-                ChoiceRow(SettingsIndex.radioDiscovery, value: discovery.value, helper: discovery.helper, enabled: discovery.choosable,
-                          question: SettingsQuestion(
-                              SettingsIndex.radioDiscovery.title, RadioDiscovery.allCases, current: prefs.radioDiscovery,
-                              answer: { SettingsAnswer($0.label, $0.detail) }, pick: settings.setRadioDiscovery))
+                RowFrame(entry: SettingsIndex.radioDiscovery) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        DiscoverySliderControl(
+                            title: SettingsIndex.radioDiscovery.title,
+                            percent: prefs.radioDiscoveryPercent,
+                            enabled: discovery.choosable,
+                            helperOverride: discovery.choosable ? nil : discovery.helper
+                        ) { newPercent in
+                            settings.setRadioDiscoveryPercent(newPercent)
+                        }
+                        if let conflict {
+                            HStack(spacing: 8) {
+                                Text(conflict.message)
+                                    .font(.octoCaption)
+                                    .foregroundStyle(OctoColor.textSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Button("Apply now") {
+                                    player.applyGlobalRadioDefaultNow()
+                                }
+                                .font(.octoCaption.weight(.semibold))
+                                .foregroundStyle(OctoColor.accent)
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OctoColor.accent.opacity(0.10)))
+                        }
+                    }
+                }
                 ChoiceRow(SettingsIndex.radioAdventure, value: prefs.radioAdventure.label, helper: prefs.radioAdventure.detail,
                           question: SettingsQuestion(
                               SettingsIndex.radioAdventure.title, RadioAdventure.allCases, current: prefs.radioAdventure,

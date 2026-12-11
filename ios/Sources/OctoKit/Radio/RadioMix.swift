@@ -130,20 +130,27 @@ public func radioMix(_ input: RadioInput, count: Int, random: inout OctoRandom) 
     // their share. Only the library's are trimmed.
     let fromOwned = scored.filter { owned.contains($0.song.id) }
     let found = scored.filter { !owned.contains($0.song.id) }
-    // Only my library: songs from outside it never play, not even to fill.
-    let fromNew = input.tuning.discovery == .libraryOnly ? [] : found
+    let discoveryPct = input.tuning.clampedDiscoveryPercent
+    let fromNew = discoveryPct == 0 ? [] : found
     let heardAfter = input.now - recentDays * dayMs
     let heardLately = { (s: Scored) in (s.song.lastPlayedAt ?? Int.min) >= heardAfter }
     let keep = max(keepAtLeast, Int(Double(count * keepPerPick) * input.tuning.adventure.keep))
     let fresh = fromOwned.filter { !heardLately($0) }
     let lately = fromOwned.filter(heardLately)
-    let known = Array(fresh.prefix(keep))
-    let spare = Array(lately.prefix(keep))
+    let known: [Scored]
+    let spare: [Scored]
+    if discoveryPct == 100 {
+        known = []
+        spare = fromNew.filter(heardLately)
+    } else {
+        known = Array(fresh.prefix(keep))
+        spare = Array(lately.prefix(keep)) + fromNew.filter(heardLately)
+    }
     let titleGap = radioSpacing(input.library.count)
     let gap = max(2, Int((Double(titleGap) * input.tuning.variety.scale).rounded(.toNearestOrAwayFromZero)))
     let beforeOutside = input.beforeOutside ?? input.before.map { !owned.contains($0.id) }
-    return pick(known: known, discovered: fromNew.filter { !heardLately($0) }, spare: spare + fromNew.filter(heardLately),
-                before: input.before, count: count, spacing: (gap, titleGap), asked: input.tuning.discovery.share,
+    return pick(known: known, discovered: fromNew.filter { !heardLately($0) }, spare: spare,
+                before: input.before, count: count, spacing: (gap, titleGap), asked: input.tuning.share,
                 reach: input.tuning.adventure.reach, leadRun: runOf(beforeOutside), random: &random)
 }
 
@@ -188,8 +195,8 @@ func outsideDue(_ share: Double, picked: Int, outside: Int, run: Int, random: in
     let target = share * Double(picked + 1)
     if target - Double(outside) > shareSlack { return true }
     if Double(outside + 1) - target > shareSlack { return false }
-    if share < 0.5 && run >= rarerRun { return false }
-    if share > 0.5 && run <= -rarerRun { return true }
+    if share <= 0.5 && run >= rarerRun { return false }
+    if share >= 0.5 && run <= -rarerRun { return true }
     return random.nextDouble() < share
 }
 
@@ -213,7 +220,7 @@ private func pick(known: [Scored], discovered: [Scored], spare: [Scored], before
     let discoveredIds = Set(discovered.map { ObjectIdentifier($0) })
     var newPicks = 0
     var run = leadRun
-    let share = asked <= 0 ? 0 : pacedShare(asked, outside: discovered.count, library: known.count, slots: count)
+    let share = asked <= 0 ? 0 : (asked >= 1 ? 1 : pacedShare(asked, outside: discovered.count, library: known.count, slots: count))
 
     func draw(_ list: [Scored], _ total: Double) -> Scored? {
         guard !list.isEmpty else { return nil }

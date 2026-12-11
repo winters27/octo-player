@@ -473,6 +473,14 @@ struct ArtistView: View {
                             let seeds = songs
                             Task { await actions.startRadio(seeds: seeds) }
                         }
+                        if !AppSettings.shared.player.libraryOnly && session.client != nil {
+                            QuietAction(icon: .sparkle, text: "Discovery") {
+                                let seeds = songs
+                                let target = actions.discoveryQuickStartTarget
+                                Task { await actions.startRadio(seeds: seeds, overridePercent: target) }
+                            }
+                            .accessibilityLabel("Discovery radio")
+                        }
                     }
                     FavoriteHeart(on: state.favoriteArtistIds.contains(artist.id)) {
                         actions.setFavorite(artist: artist.id, !state.favoriteArtistIds.contains(artist.id))

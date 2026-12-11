@@ -131,6 +131,10 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     /// Runs the app's own queue upkeep now, or once a blend under way is over.
     func deferUpkeep(_ write: @escaping () -> Void) { crossfader.deferUpkeep(write) }
 
+    /// Runs a user-initiated queue edit now unless an audible blend is handed over, in which case
+    /// it runs as soon as the outgoing deck finishes fading.
+    func whenNotBlending(_ write: @escaping @MainActor () -> Void) { crossfader.whenNotBlending(write) }
+
     func hasEntry(_ key: String) -> Bool { queue.position(ofEntry: key) != nil }
 
     /// Every URI currently in the queue or loaded on either deck.
@@ -497,6 +501,16 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
         guard order != queue.order else { return }
         let before = queue.currentItem?.entryId
         queue.setPlayOrder(order)
+        crossfader.edited(currentBefore: before)
+        changedUnder()
+    }
+
+    /// Replaces upcoming radio entries in place without interrupting the currently playing track,
+    /// preserving pinned user tracks and rebuilding Shuffle order. Calls `crossfader.edited` so
+    /// any preloaded (not yet handed over) spare deck disarms cleanly.
+    func replaceUpcomingMatching(_ matching: (QueueItem) -> Bool, replacement: [QueueItem]) {
+        let before = queue.currentItem?.entryId
+        queue.replaceUpcomingMatching(matching, replacement: replacement)
         crossfader.edited(currentBefore: before)
         changedUnder()
     }

@@ -51,11 +51,10 @@ public enum SettingsSummaries {
         )
     }
 
-    /// Radio's two parts, with how song radio is tuned when it is not as it came.
+    /// Radio's two parts, with how song radio is tuned.
     public static func radio(_ prefs: PlayerPrefs) -> String {
         line(
-            prefs.libraryOnly || prefs.radioDiscovery == .libraryOnly
-                ? "Song radio from your library" : "Song radio \(prefs.radioDiscovery.label.lowercased())",
+            radioDiscoverySummary(prefs.radioDiscoveryPercent, libraryOnly: prefs.libraryOnly),
             RadioWords.liveRadio
         )
     }

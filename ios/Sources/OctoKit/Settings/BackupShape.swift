@@ -152,7 +152,8 @@ extension BackupShape {
         BackupField("smartTransitions", .flag),
         BackupField("filterSweeps", .flag), BackupField("matchTempo", .flag), BackupField("lyricsOnline", .flag),
         BackupField("speed", .decimal), BackupField("keepPitch", .flag), BackupField("pitchSemitones", .int),
-        BackupField("skipSilence", .flag), BackupField("autoplay", .flag), BackupField("radioDiscovery", .choice),
+        BackupField("skipSilence", .flag), BackupField("autoplay", .flag),
+        BackupField("radioDiscoveryPercent", .int), BackupField("radioDiscovery", .choice),
         BackupField("radioAdventure", .choice), BackupField("radioVariety", .choice), BackupField("radioFavorites", .flag),
         BackupField("resumeWired", .flag), BackupField("resumeBluetooth", .flag), BackupField("resumeAlways", .flag),
         BackupField("ambient", fields(

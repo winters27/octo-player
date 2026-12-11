@@ -110,6 +110,16 @@ import Testing
             == [.removeFromMyLibrary, .deleteFromDisk])
         #expect(!songActions(find: true, radio: false, removeFromMine: true).contains(.removeFromMyLibrary))
     }
+
+    @Test func discoveryRadioAppearsDirectlyAfterStartRadioOnlyWhenAllowed() {
+        let withDiscovery = songActions(find: false, radio: true, discoveryRadio: true)
+        #expect(Array(withDiscovery.prefix(4)) == [.playNext, .addToQueue, .startRadio, .discoveryRadio])
+        #expect(songMenuGroups(withDiscovery)[0] == [.playNext, .addToQueue, .startRadio, .discoveryRadio])
+        #expect(!songActions(find: false, radio: false, discoveryRadio: true).contains(.discoveryRadio))
+        #expect(albumActions(canDownload: false, radio: true, discoveryRadio: true).contains(.discoveryRadio))
+        #expect(artistActions(radio: true, discoveryRadio: true).contains(.discoveryRadio))
+        #expect(!albumActions(canDownload: false, radio: false, discoveryRadio: true).contains(.discoveryRadio))
+    }
 }
 
 @Suite struct MenuGroupsTests {

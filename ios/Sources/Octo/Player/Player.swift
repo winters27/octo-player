@@ -27,6 +27,10 @@ final class Player {
     private(set) var duration: TimeInterval = 0
     /// The song radio was started from, while the queue is a radio.
     private(set) var radioSeed: Song?
+    /// Active radio or Autoplay session for live retuning from Queue, Now Playing, and Settings.
+    private(set) var activeRadio: ActiveRadioSession?
+    /// True while a live retune is fetching additional outside songs from the server.
+    private(set) var retuningRadio = false
     private(set) var repeatMode: RepeatMode = .off
     private(set) var shuffled = false
     /// Playback speed, 0.5 to 2.
@@ -162,6 +166,12 @@ final class Player {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var lastPace: Pace?
     @ObservationIgnored private var lastSkipSilence: Bool?
+    @ObservationIgnored private var lastLibraryOnly: Bool?
+    @ObservationIgnored private var lastRadioDiscoveryPercent: Int?
+    @ObservationIgnored private var nextRadioSessionId: UInt64 = 0
+    @ObservationIgnored private var radioRetuneGeneration: UInt64 = 0
+    @ObservationIgnored private var radioTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingBlendRetune = false
     /// Lengths learned by playing, kept with songs found online too.
     @ObservationIgnored private var findLengths: FindLengths?
     /// Requests made while the saved queue was coming back, run in order once it is.
@@ -275,6 +285,7 @@ final class Player {
     /// starts at a random song in a random order.
     func play(_ songs: [Song], from start: Int = 0, radio seed: Song? = nil, source: QueueSource = .played(nil), shuffled: Bool = false) {
         guard !songs.isEmpty else { return }
+        if seed == nil { clearRadioSession() }
         radioSeed = seed
         Task {
             await playNow(songs, from: start, radio: seed, source: source, shuffled: shuffled)
@@ -284,12 +295,13 @@ final class Player {
     /// Resolves and loads `songs` onto the engine before returning.
     func playNow(_ songs: [Song], from start: Int = 0, radio seed: Song? = nil, source: QueueSource = .played(nil), shuffled: Bool = false) async {
         guard !songs.isEmpty else { return }
+        if seed == nil { clearRadioSession() }
         radioSeed = seed
         let found = await playable.items(songs, source: source)
         let items = found.compactMap { $0 }
         guard !items.isEmpty else { return }
         // The chosen song by its place; the first when it is gone.
-        load(items, startIndex: shuffled ? -1 : chosenStart(found, start), shuffled: shuffled)
+        load(items, startIndex: shuffled ? -1 : chosenStart(found, start), shuffled: shuffled, keepRadio: seed != nil)
     }
 
     /// Releases security-scoped access for any opened file no longer in the queue or on a deck.
@@ -300,7 +312,7 @@ final class Player {
     /// Plays songs by their library ids, starting at one of them, or shuffled.
     func play(ids: [String], from start: Int = 0, name: String? = nil, shuffled: Bool = false) {
         guard !ids.isEmpty else { return }
-        radioSeed = nil
+        clearRadioSession()
         Task {
             let found = await playable.items(ids: ids, source: .played(name))
             let items = found.compactMap { $0 }
@@ -309,7 +321,8 @@ final class Player {
         }
     }
 
-    private func load(_ items: [QueueItem], startIndex: Int, shuffled: Bool) {
+    private func load(_ items: [QueueItem], startIndex: Int, shuffled: Bool, keepRadio: Bool = false) {
+        if !keepRadio { clearRadioSession() }
         waitingForConnection = false
         headset.forgetLoss()
         // Shuffled, the queue starts at the first song of its random order.
@@ -382,48 +395,380 @@ final class Player {
         play(songs)
     }
 
-    /// Radio from a song: it plays at once and Octo's mix of songs like it follows.
-    func startRadio(from song: Song) async {
-        radioSeed = song
+    /// Effective discovery share for the active radio session (respecting `libraryOnly`).
+    var activeRadioEffectivePercent: Int? {
+        guard let activeRadio else { return nil }
+        let prefs = AppSettings.shared.player
+        return effectiveDiscoveryPercent(
+            globalDefaultPercent: prefs.radioDiscoveryPercent,
+            sessionOverridePercent: activeRadio.overridePercent,
+            libraryOnly: prefs.libraryOnly)
+    }
+
+    /// True while a radio start, retune, blend-deferred retune, or empty 100% All New session
+    /// owns the queue so Autoplay stands down.
+    var radioBusy: Bool {
+        radioAutoplayBlocked(
+            hasTask: radioTask != nil,
+            retuning: retuningRadio,
+            pendingBlendRetune: pendingBlendRetune,
+            activeSession: activeRadio)
+    }
+
+    /// Cancels any in-flight radio work and drops the active radio session.
+    func clearRadioSession(keepGeneration: Bool = false) {
+        radioTask?.cancel()
+        radioTask = nil
+        if !keepGeneration {
+            radioRetuneGeneration &+= 1
+        }
+        retuningRadio = false
+        pendingBlendRetune = false
+        activeRadio = nil
+        radioSeed = nil
+    }
+
+    private func beginRadioAttempt(expectedGen: UInt64?) -> UInt64 {
+        if let expectedGen { return expectedGen }
+        radioTask?.cancel()
+        radioTask = nil
+        retuningRadio = false
+        pendingBlendRetune = false
+        radioRetuneGeneration &+= 1
+        return radioRetuneGeneration
+    }
+
+    /// Radio from a plain `Song` (Now Playing, Siri, search, drive).
+    func startRadio(from song: Song, overridePercent: Int? = nil) async {
+        let entryGen = beginRadioAttempt(expectedGen: nil)
         guard let data else {
-            guard let client = session.client else { return }
-            play([song], radio: song)
-            if let more = try? await client.radio(from: song.id, count: radioLength) {
-                append(more.filter { $0.id != song.id })
-            }
+            await startFallbackRadio(from: song, overridePercent: overridePercent, expectedGen: entryGen)
             return
         }
         var seed = await data.library.songs(ids: [song.id]).first
-        if seed == nil { seed = await data.discovery.resolveFromServer([song]).first }
+        guard radioRetuneGeneration == entryGen else { return }
+        if seed == nil {
+            seed = await data.discovery.resolveFromServer([song]).first
+            guard radioRetuneGeneration == entryGen else { return }
+        }
         guard let seed else {
             announce("Couldn't find songs like \(song.title)")
+            autoplay?.check()
             return
         }
-        let source: QueueSource = .played("\(seed.title) radio")
+        await startRadio(
+            seed: seed,
+            seeds: [seed],
+            exclude: [],
+            sourceName: "\(seed.title) radio",
+            overridePercent: overridePercent,
+            expectedGen: entryGen)
+    }
+
+    /// Unified entry point for all library-backed radios (song, album, artist, Discovery radio, Siri).
+    /// Starts the seed immediately, populates the dual-bucket cache, keeps the seed + session alive
+    /// even when 100% All New returns zero unowned songs, and attaches an honest shortfall notice.
+    func startRadio(
+        seed: LibraryTrack,
+        seeds: [LibraryTrack],
+        exclude: Set<String> = [],
+        sourceName: String? = nil,
+        overridePercent: Int? = nil,
+        expectedGen: UInt64? = nil
+    ) async {
+        let entryGen = beginRadioAttempt(expectedGen: expectedGen)
+        guard let data else {
+            await startFallbackRadio(from: seed.asSong, overridePercent: overridePercent, expectedGen: entryGen)
+            return
+        }
+        let title = sourceName ?? "\(seed.title) radio"
+        let source: QueueSource = .played(title)
         let seedItems = await playable.items(ids: [seed.id], source: source).compactMap { $0 }
+        guard radioRetuneGeneration == entryGen else { return }
         guard let seedItem = seedItems.first else {
             announce("Couldn't find songs like \(seed.title)")
+            autoplay?.check()
             return
         }
-        radioSeed = song
-        load([seedItem], startIndex: 0, shuffled: false)
+
+        clearRadioSession(keepGeneration: true)
+        let startGen = entryGen
+        nextRadioSessionId &+= 1
+        let sessionId = nextRadioSessionId
+        let allSeeds = seeds.isEmpty ? [seed] : seeds
+        let prefs = AppSettings.shared.player
+        let initialOverride = prefs.libraryOnly ? nil : overridePercent.map(clampDiscoveryPercent)
+        let initialEffective = effectiveDiscoveryPercent(
+            globalDefaultPercent: prefs.radioDiscoveryPercent,
+            sessionOverridePercent: initialOverride,
+            libraryOnly: prefs.libraryOnly)
+        let session = ActiveRadioSession(
+            id: sessionId,
+            kind: .explicitRadio,
+            sourceName: title,
+            seedTrackIds: allSeeds.map(\.id),
+            excludeTrackIds: exclude,
+            overridePercent: initialOverride,
+            appliedPercent: initialEffective)
+        activeRadio = session
+        radioSeed = seed.asSong
+        load([seedItem], startIndex: 0, shuffled: false, keepRadio: true)
+
         let startedEntryId = engine.queue.items.first?.entryId
         let startedTrackId = seedItem.trackId
-        // Spaced on from the seed, which is already playing; the queue is named for it.
-        let ids = await LibraryRadio(data: data).songsLike([seed], count: radioLength, before: [seed.id])
-        guard radioSeed?.id == song.id,
-              engine.queue.items.first?.entryId == startedEntryId,
-              engine.queue.items.first?.trackId == startedTrackId else { return }
-        guard !ids.isEmpty else {
-            announce("Couldn't find songs like \(seed.title)")
+        let fetchTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.radioRetuneGeneration == startGen {
+                    self.radioTask = nil
+                    self.autoplay?.check()
+                }
+            }
+            let outcome = await LibraryRadio(data: data).buildAndMix(
+                allSeeds,
+                count: radioLength,
+                exclude: exclude,
+                before: [seed.id],
+                overridePercent: initialOverride)
+            guard !Task.isCancelled,
+                  self.radioRetuneGeneration == startGen,
+                  self.activeRadio?.id == sessionId,
+                  self.engine.queue.items.first?.entryId == startedEntryId,
+                  self.engine.queue.items.first?.trackId == startedTrackId else { return }
+
+            let more = outcome.ids.isEmpty ? [] : await self.playable.items(ids: outcome.ids, source: source).compactMap { $0 }
+            guard !Task.isCancelled,
+                  self.radioRetuneGeneration == startGen,
+                  self.activeRadio?.id == sessionId,
+                  self.engine.queue.items.first?.entryId == startedEntryId,
+                  self.engine.queue.items.first?.trackId == startedTrackId else { return }
+
+            let notice = radioShortfallNotice(effectivePercent: outcome.effectivePercent, pickedCount: more.count, requestedCount: radioLength)
+            self.activeRadio?.cache = outcome.cache
+            self.activeRadio?.appliedPercent = outcome.effectivePercent
+            self.activeRadio?.notice = notice
+            if !more.isEmpty {
+                self.engine.add(more, at: self.engine.queue.count)
+            }
+            if let notice {
+                self.announce(notice)
+            }
+        }
+        radioTask = fetchTask
+        autoplay?.check()
+        await fetchTask.value
+    }
+
+    /// Fallback radio when `DataServices` is absent: still honors `libraryOnly` and `discoveryPercent`.
+    private func startFallbackRadio(from song: Song, overridePercent: Int?, expectedGen: UInt64? = nil) async {
+        let entryGen = beginRadioAttempt(expectedGen: expectedGen)
+        guard let client = session.client else {
+            autoplay?.check()
             return
         }
-        let more = await playable.items(ids: ids, source: source).compactMap { $0 }
-        guard !more.isEmpty,
-              radioSeed?.id == song.id,
-              engine.queue.items.first?.entryId == startedEntryId,
-              engine.queue.items.first?.trackId == startedTrackId else { return }
-        engine.add(more, at: engine.queue.count)
+        let prefs = AppSettings.shared.player
+        let libraryOnly = prefs.libraryOnly
+        let initialOverride = libraryOnly ? nil : overridePercent.map(clampDiscoveryPercent)
+        let effective = effectiveDiscoveryPercent(
+            globalDefaultPercent: prefs.radioDiscoveryPercent,
+            sessionOverridePercent: initialOverride,
+            libraryOnly: libraryOnly)
+        let source: QueueSource = .played("\(song.title) radio")
+        let seedItems = await playable.items([song], source: source).compactMap { $0 }
+        guard radioRetuneGeneration == entryGen else { return }
+        guard let seedItem = seedItems.first else {
+            autoplay?.check()
+            return
+        }
+
+        clearRadioSession(keepGeneration: true)
+        let startGen = entryGen
+        nextRadioSessionId &+= 1
+        let sessionId = nextRadioSessionId
+        activeRadio = ActiveRadioSession(
+            id: sessionId,
+            kind: .explicitRadio,
+            sourceName: "\(song.title) radio",
+            seedTrackIds: [song.id],
+            overridePercent: initialOverride,
+            appliedPercent: effective)
+        radioSeed = song
+        load([seedItem], startIndex: 0, shuffled: false, keepRadio: true)
+
+        let startedEntryId = engine.queue.items.first?.entryId
+        let startedTrackId = seedItem.trackId
+        let fetchTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.radioRetuneGeneration == startGen {
+                    self.radioTask = nil
+                    self.autoplay?.check()
+                }
+            }
+            let requestCount = effective >= 50 ? 100 : radioLength
+            guard let raw = try? await client.radio(from: song.id, count: requestCount, discoveryPercent: effective) else { return }
+            guard !Task.isCancelled,
+                  self.radioRetuneGeneration == startGen,
+                  self.activeRadio?.id == sessionId,
+                  self.engine.queue.items.first?.entryId == startedEntryId,
+                  self.engine.queue.items.first?.trackId == startedTrackId else { return }
+
+            let filtered = filterFallbackRadioSongs(raw, seedId: song.id, effectivePercent: effective, libraryOnly: libraryOnly)
+            let more = filtered.isEmpty ? [] : await self.playable.items(filtered, source: source).compactMap { $0 }
+            guard !Task.isCancelled,
+                  self.radioRetuneGeneration == startGen,
+                  self.activeRadio?.id == sessionId,
+                  self.engine.queue.items.first?.entryId == startedEntryId,
+                  self.engine.queue.items.first?.trackId == startedTrackId else { return }
+
+            let notice = radioShortfallNotice(effectivePercent: effective, pickedCount: more.count, requestedCount: radioLength)
+            self.activeRadio?.appliedPercent = effective
+            self.activeRadio?.notice = notice
+            if !more.isEmpty {
+                self.engine.add(more, at: self.engine.queue.count)
+            }
+            if let notice { self.announce(notice) }
+        }
+        radioTask = fetchTask
+        autoplay?.check()
+        await fetchTask.value
+    }
+
+    /// Records or updates the active `AutoplayRadio` session after Autoplay commits (or hits an
+    /// empty 100% All New result).
+    func recordAutoplaySession(
+        seedIds: [String],
+        exclude: Set<String>,
+        cache: DualBucketCache,
+        overridePercent: Int?,
+        appliedPercent: Int,
+        notice: String?
+    ) {
+        guard !radioBusy else { return }
+        if let existing = activeRadio, existing.kind == .explicitRadio,
+           existing.appliedPercent == 100, existing.notice == allNewEmptyNotice {
+            return
+        }
+        let clampedApplied = clampDiscoveryPercent(appliedPercent)
+        if var existing = activeRadio, existing.kind == .autoplayRadio {
+            existing.seedTrackIds = seedIds
+            existing.excludeTrackIds = exclude
+            existing.cache = cache
+            existing.appliedPercent = clampedApplied
+            existing.notice = notice
+            activeRadio = existing
+            return
+        }
+        nextRadioSessionId &+= 1
+        activeRadio = ActiveRadioSession(
+            id: nextRadioSessionId,
+            kind: .autoplayRadio,
+            sourceName: "Autoplay",
+            seedTrackIds: seedIds,
+            excludeTrackIds: exclude,
+            overridePercent: overridePercent,
+            appliedPercent: clampedApplied,
+            notice: notice,
+            cache: cache)
+    }
+
+    /// Live-retunes the active radio session's upcoming tracks without interrupting the playing
+    /// song, preserving pinned tracks and deferring only across an active handed-over crossfade.
+    func retuneActiveRadio(to rawPercent: Int, clearOverride: Bool = false) {
+        guard let data, let session = activeRadio else { return }
+        let prefs = AppSettings.shared.player
+        let target = clampDiscoveryPercent(rawPercent)
+        let nextOverride = clearOverride ? nil : (prefs.libraryOnly ? session.overridePercent : target)
+        let effective = effectiveDiscoveryPercent(
+            globalDefaultPercent: prefs.radioDiscoveryPercent,
+            sessionOverridePercent: nextOverride,
+            libraryOnly: prefs.libraryOnly)
+
+        if !session.needsRetune(to: effective, isRetuning: retuningRadio || pendingBlendRetune) {
+            activeRadio?.overridePercent = nextOverride
+            return
+        }
+
+        radioTask?.cancel()
+        radioRetuneGeneration &+= 1
+        let gen = radioRetuneGeneration
+        let sessionId = session.id
+
+        activeRadio?.overridePercent = nextOverride
+        retuningRadio = true
+        pendingBlendRetune = false
+        autoplay?.check()
+        radioTask = Task { [weak self] in
+            guard let self else { return }
+            var handedToBlend = false
+            defer {
+                if !handedToBlend && self.radioRetuneGeneration == gen {
+                    self.retuningRadio = false
+                    self.pendingBlendRetune = false
+                    self.radioTask = nil
+                    self.autoplay?.check()
+                }
+            }
+            let targetCount = session.kind == .autoplayRadio ? autoplayBatch : radioLength
+            let radioSource: QueueSource = session.kind == .autoplayRadio ? .autoplay : .played(session.sourceName)
+            let context = retuneMixContext(
+                queue: self.engine.queue,
+                sessionExcludeTrackIds: session.excludeTrackIds,
+                radioSource: radioSource)
+
+            let outcome = await LibraryRadio(data: data).retuneMix(
+                seedIds: session.seedTrackIds,
+                cache: session.cache,
+                targetPercent: effective,
+                count: targetCount,
+                exclude: context.excludeTrackIds,
+                before: context.beforeTrackIds)
+            guard !Task.isCancelled, self.radioRetuneGeneration == gen, self.activeRadio?.id == sessionId else { return }
+
+            let replacement = outcome.ids.isEmpty ? [] : await self.playable.items(ids: outcome.ids, source: radioSource).compactMap { $0 }
+            guard !Task.isCancelled, self.radioRetuneGeneration == gen, self.activeRadio?.id == sessionId else { return }
+
+            let notice = radioShortfallNotice(
+                effectivePercent: outcome.effectivePercent,
+                pickedCount: replacement.count,
+                requestedCount: targetCount)
+
+            handedToBlend = true
+            self.pendingBlendRetune = true
+            self.engine.whenNotBlending { [weak self] in
+                guard let self, self.radioRetuneGeneration == gen, self.activeRadio?.id == sessionId else { return }
+                let wasEnded = self.engine.ended
+                self.engine.replaceUpcomingMatching({ $0.source == radioSource }, replacement: replacement)
+                self.activeRadio?.cache = outcome.cache
+                self.activeRadio?.appliedPercent = outcome.effectivePercent
+                self.activeRadio?.notice = notice
+                self.retuningRadio = false
+                self.pendingBlendRetune = false
+                self.radioTask = nil
+                if wasEnded, !replacement.isEmpty, let next = self.engine.queue.nextOnEnd {
+                    self.engine.seek(to: next)
+                    self.engine.play()
+                }
+                if let notice { self.announce(notice) }
+                self.autoplay?.check()
+            }
+        }
+    }
+
+    /// Saves the active session's current override percentage as the new global Settings default
+    /// and clears the session override so the two stay aligned.
+    func saveActiveRadioAsDefault() {
+        guard let pct = activeRadioEffectivePercent else { return }
+        AppSettings.shared.setRadioDiscoveryPercent(pct)
+        activeRadio?.overridePercent = nil
+        announce("Saved \(pct)% as default radio discovery")
+    }
+
+    /// Applies the current global Settings default immediately to the active radio session.
+    func applyGlobalRadioDefaultNow() {
+        guard activeRadio != nil else { return }
+        let def = AppSettings.shared.player.radioDiscoveryPercent
+        retuneActiveRadio(to: def, clearOverride: true)
     }
 
     /// Plays the live station at `start` among the stations of the list it was tapped in, each
@@ -432,7 +777,7 @@ final class Player {
     func playStations(_ ids: [String], from start: Int) {
         let songs = ids.compactMap(radioSong)
         guard !songs.isEmpty else { return }
-        radioSeed = nil
+        clearRadioSession()
         Task {
             let found = await playable.items(songs, source: .played(nil))
             let items = found.compactMap { $0 }
@@ -497,7 +842,7 @@ final class Player {
         sleepTimer.cancel()
         engine.clear()
         syncOpenedFileAccess()
-        radioSeed = nil
+        clearRadioSession()
         publishQueue()
         publishPosition()
         nowPlaying.publish()
@@ -733,6 +1078,7 @@ final class Player {
     /// Songs not yet played go; the one playing stays.
     @discardableResult
     func clearUpcoming() -> QueueUndo? {
+        clearRadioSession()
         var undo: QueueUndo?
         engine.edit { undo = $0.clearAllButCurrent(); return undo?.ended ?? false }
         return undo
@@ -1175,6 +1521,38 @@ final class Player {
             lastSkipSilence = prefs.skipSilence
             engine.skipSilence = prefs.skipSilence
         }
+        var suppressAutoplayCheck = false
+        let hadLibraryOnly = lastLibraryOnly != nil
+        if prefs.libraryOnly != lastLibraryOnly {
+            lastLibraryOnly = prefs.libraryOnly
+            if hadLibraryOnly {
+                let hasRadio = activeRadio != nil
+                autoplay?.clearDoneFor(recheck: !hasRadio)
+                if let session = activeRadio {
+                    suppressAutoplayCheck = true
+                    let target = effectiveDiscoveryPercent(
+                        globalDefaultPercent: prefs.radioDiscoveryPercent,
+                        sessionOverridePercent: session.overridePercent,
+                        libraryOnly: prefs.libraryOnly)
+                    retuneActiveRadio(to: target, clearOverride: session.overridePercent == nil)
+                }
+            }
+        }
+        let hadDiscovery = lastRadioDiscoveryPercent != nil
+        if prefs.radioDiscoveryPercent != lastRadioDiscoveryPercent {
+            lastRadioDiscoveryPercent = prefs.radioDiscoveryPercent
+            if hadDiscovery {
+                if let session = activeRadio {
+                    suppressAutoplayCheck = true
+                    if !prefs.libraryOnly, session.overridePercent == nil {
+                        autoplay?.clearDoneFor(recheck: false)
+                        retuneActiveRadio(to: prefs.radioDiscoveryPercent, clearOverride: true)
+                    }
+                } else {
+                    autoplay?.clearDoneFor(recheck: true)
+                }
+            }
+        }
         speed = prefs.speed
         keepsPitch = prefs.keepPitch
         semitones = prefs.pitchSemitones
@@ -1188,7 +1566,7 @@ final class Player {
             $0 = inUse.map { ProfileSession(sourceId: $0.sourceId, isOcto: probed, extensions: $0.extensions, client: $0.client) }
         }
         stationRefill?.check()
-        autoplay?.check()
+        if !suppressAutoplayCheck { autoplay?.check() }
     }
 
     // MARK: The queue kept on the phone
@@ -1309,11 +1687,14 @@ extension Player: SwitchPlayer {
     /// What plays stops and counts, the timer goes, and the player is empty.
     private func empty() {
         stopPlaybackReports()
-        guard !engine.queue.isEmpty else { return }
+        guard !engine.queue.isEmpty else {
+            clearRadioSession()
+            return
+        }
         tracker.flush()
         sleepTimer.cancel()
         engine.clear()
-        radioSeed = nil
+        clearRadioSession()
         publishQueue()
         publishPosition()
         nowPlaying.publish()

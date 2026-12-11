@@ -165,24 +165,175 @@ public enum SwipeAction: String, StoredChoice, Codable {
     }
 }
 
+/// Default radio discovery share for new installs and migrated default settings: 50% new songs.
+public let defaultRadioDiscoveryPercent = 50
+
+/// Slider snap increment in percentage points.
+public let radioDiscoveryStep = 5
+
+/// Quick-mode pills shown alongside the continuous 0..100 discovery slider.
+public enum RadioDiscoveryMode: Int, CaseIterable, Sendable, Equatable {
+    case library = 0
+    case balanced = 50
+    case discovery = 75
+    case allNew = 100
+
+    public var percent: Int { rawValue }
+
+    public var label: String {
+        switch self {
+        case .library: "Library"
+        case .balanced: "Balanced"
+        case .discovery: "Discovery"
+        case .allNew: "All New"
+        }
+    }
+
+    public static func matching(_ percent: Int) -> RadioDiscoveryMode? {
+        RadioDiscoveryMode(rawValue: clampDiscoveryPercent(percent))
+    }
+}
+
+/// Clamps any raw discovery percentage into 0...100.
+public func clampDiscoveryPercent(_ percent: Int) -> Int {
+    min(max(percent, 0), 100)
+}
+
+/// Snaps slider input to the nearest 5% step within 0...100.
+public func snapDiscoveryPercent(_ percent: Int) -> Int {
+    let clamped = clampDiscoveryPercent(percent)
+    let snapped = Int((Double(clamped) / Double(radioDiscoveryStep)).rounded()) * radioDiscoveryStep
+    return clampDiscoveryPercent(snapped)
+}
+
+/// Target percentage for the "Discovery radio" quick-start action.
+public func discoveryQuickStartPercent(globalDefaultPercent: Int) -> Int {
+    clampDiscoveryPercent(globalDefaultPercent) >= 75 ? 100 : 75
+}
+
+/// Nearest-bucket legacy enum written alongside `radioDiscoveryPercent` so older builds and
+/// backups read a sensible preset.
+public func legacyRadioDiscoveryMirror(_ percent: Int) -> RadioDiscovery {
+    switch clampDiscoveryPercent(percent) {
+    case 0: .libraryOnly
+    case 1...25: .aLittle
+    case 26...54: .balanced
+    case 55...74: .lots
+    default: .mostlyNew
+    }
+}
+
+/// Converts a legacy `RadioDiscovery` stored name into its migrated 0...100 percentage.
+/// Legacy `"Balanced"` and absent or unrecognized values upgrade to the 50% default;
+/// explicit non-default presets preserve their historical percentages.
+public func legacyRadioDiscoveryPercent(_ rawLegacy: String?) -> Int {
+    switch rawLegacy {
+    case RadioDiscovery.libraryOnly.storedName: 0
+    case RadioDiscovery.aLittle.storedName: 15
+    case RadioDiscovery.balanced.storedName: defaultRadioDiscoveryPercent
+    case RadioDiscovery.lots.storedName: 60
+    case RadioDiscovery.mostlyNew.storedName: 85
+    default: defaultRadioDiscoveryPercent
+    }
+}
+
+/// True when both persisted keys are present and the legacy enum no longer matches the mirror
+/// of `rawPercent`, indicating an older app edited the legacy key after this app wrote both.
+public func needsDiscoveryReconcile(rawPercent: Int?, rawLegacy: String?) -> Bool {
+    guard let rawPercent, let rawLegacy,
+          let legacy = RadioDiscovery.allCases.first(where: { $0.storedName == rawLegacy }) else {
+        return false
+    }
+    return legacy != legacyRadioDiscoveryMirror(rawPercent)
+}
+
+/// Resolves the canonical 0...100 discovery percentage from raw persisted values extracted
+/// before struct defaulting, so a missing legacy field never triggers downgrade reconciliation.
+public func resolveRadioDiscoveryPercent(rawPercent: Int?, rawLegacy: String?) -> Int {
+    if let rawPercent {
+        return needsDiscoveryReconcile(rawPercent: rawPercent, rawLegacy: rawLegacy)
+            ? legacyRadioDiscoveryPercent(rawLegacy)
+            : clampDiscoveryPercent(rawPercent)
+    }
+    if let rawLegacy {
+        return legacyRadioDiscoveryPercent(rawLegacy)
+    }
+    return defaultRadioDiscoveryPercent
+}
+
+/// Plain-English ratio translation for the continuous 0...100 slider.
+/// Identical 20-bucket mapping across Kotlin, Swift, and JS.
+public func discoveryRatioCopy(_ percent: Int, adminCopy: Bool = false) -> String {
+    let p = clampDiscoveryPercent(percent)
+    let who = adminCopy ? "the listener" : "you"
+    switch p {
+    case 0: return adminCopy ? "Only familiar songs" : "Only songs already in your library"
+    case 1...7: return "About 1 of every 20 songs will be new to \(who)"
+    case 8...12: return "About 1 of every 10 songs will be new to \(who)"
+    case 13...17: return "About 1 of every 7 songs will be new to \(who)"
+    case 18...22: return "About 1 of every 5 songs will be new to \(who)"
+    case 23...27: return "About 1 of every 4 songs will be new to \(who)"
+    case 28...32: return "About 3 of every 10 songs will be new to \(who)"
+    case 33...37: return "About 1 of every 3 songs will be new to \(who)"
+    case 38...42: return "About 2 of every 5 songs will be new to \(who)"
+    case 43...47: return "Just under half of the songs will be new to \(who)"
+    case 48...52: return "About 1 of every 2 songs will be new to \(who)"
+    case 53...57: return "Just over half of the songs will be new to \(who)"
+    case 58...62: return "About 3 of every 5 songs will be new to \(who)"
+    case 63...68: return "About 2 of every 3 songs will be new to \(who)"
+    case 69...72: return "About 7 of every 10 songs will be new to \(who)"
+    case 73...77: return "About 3 of every 4 songs will be new to \(who)"
+    case 78...82: return "About 4 of every 5 songs will be new to \(who)"
+    case 83...87: return "About 5 of every 6 songs will be new to \(who)"
+    case 88...92: return "About 9 of every 10 songs will be new to \(who)"
+    case 93...99: return "Almost all songs will be new to \(who)"
+    default: return adminCopy ? "Only songs new to the listener" : "Only songs you do not own yet"
+    }
+}
+
+/// Compact label for a percentage: preset name when matching a quick-mode pill, else "<N>%".
+public func radioDiscoveryLabel(_ percent: Int) -> String {
+    let p = clampDiscoveryPercent(percent)
+    return RadioDiscoveryMode.matching(p)?.label ?? "\(p)%"
+}
+
+/// Settings front-page summary phrase for Song radio.
+public func radioDiscoverySummary(_ percent: Int, libraryOnly: Bool) -> String {
+    let p = libraryOnly ? 0 : clampDiscoveryPercent(percent)
+    switch p {
+    case 0: return "Song radio from your library"
+    case 50: return "Song radio balanced (50%)"
+    case 75: return "Song radio discovery (75%)"
+    case 100: return "Song radio all new (100%)"
+    default: return "Song radio \(p)% new"
+    }
+}
+
 /// How a listener tunes Octo's radio.
 public struct RadioTuning: Sendable, Equatable {
-    public var discovery: RadioDiscovery
+    public var discoveryPercent: Int
     public var adventure: RadioAdventure
     public var variety: RadioVariety
     public var favorites: Bool
 
-    public init(discovery: RadioDiscovery = .balanced, adventure: RadioAdventure = .balanced, variety: RadioVariety = .normal,
-                favorites: Bool = false) {
-        self.discovery = discovery
+    public init(discoveryPercent: Int = defaultRadioDiscoveryPercent, adventure: RadioAdventure = .balanced,
+                variety: RadioVariety = .normal, favorites: Bool = false) {
+        self.discoveryPercent = clampDiscoveryPercent(discoveryPercent)
         self.adventure = adventure
         self.variety = variety
         self.favorites = favorites
     }
 
-    /// How many songs to ask the server for: more when most of the radio is to come from outside
-    /// the library, so the share can be reached.
-    public var suggestions: Int { discovery.share > 0.5 ? 100 : 50 }
+    public var clampedDiscoveryPercent: Int { clampDiscoveryPercent(discoveryPercent) }
+
+    /// Desired outside share in `0.0...1.0`.
+    public var share: Double { Double(clampedDiscoveryPercent) / 100.0 }
+
+    /// Legacy mirror bucket derived from `discoveryPercent`.
+    public var discovery: RadioDiscovery { legacyRadioDiscoveryMirror(clampedDiscoveryPercent) }
+
+    /// How many songs to ask the server for: more at 50% or higher so the outside share can be reached.
+    public var suggestions: Int { clampedDiscoveryPercent >= 50 ? 100 : 50 }
 }
 
 // MARK: Ambient glow
@@ -573,7 +724,10 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     public var pitchSemitones = 0
     public var skipSilence = false
     public var autoplay = true
-    public var radioDiscovery: RadioDiscovery = .balanced
+    /// Canonical radio discovery share (0...100). `radioDiscovery` is kept mirrored for older
+    /// backups and downgrade compatibility.
+    public var radioDiscoveryPercent: Int = defaultRadioDiscoveryPercent
+    public var radioDiscovery: RadioDiscovery = legacyRadioDiscoveryMirror(defaultRadioDiscoveryPercent)
     public var radioAdventure: RadioAdventure = .balanced
     public var radioVariety: RadioVariety = .normal
     public var radioFavorites = false
@@ -629,19 +783,25 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     /// Whether speed and pitch are as they came.
     public var paceIsDefault: Bool { speed == 1 && keepPitch && pitchSemitones == 0 }
 
-    /// How radio and Autoplay pick their songs.
+    /// How radio and Autoplay pick their songs. Respects `libraryOnly` by forcing 0%.
     public var radioTuning: RadioTuning {
-        RadioTuning(discovery: radioDiscovery, adventure: radioAdventure, variety: radioVariety, favorites: radioFavorites)
+        RadioTuning(
+            discoveryPercent: libraryOnly ? 0 : radioDiscoveryPercent,
+            adventure: radioAdventure,
+            variety: radioVariety,
+            favorites: radioFavorites)
     }
 
-    /// Held to the ranges the settings offer: Crossfade's length, the speed's steps, the pitch and
-    /// the background's values.
+    /// Held to the ranges the settings offer: Crossfade's length, the speed's steps, the pitch,
+    /// discovery percentage, and the background's values.
     public func sane() -> PlayerPrefs {
         var held = self
         held.background = background.sane()
         held.crossfadeSeconds = crossfadeSeconds.clamped(to: Self.crossfadeSecondsRange)
         held.speed = Pace.snapSpeed(speed)
         held.pitchSemitones = pitchSemitones.clamped(to: -Pace.pitchRangeSemitones...Pace.pitchRangeSemitones)
+        held.radioDiscoveryPercent = clampDiscoveryPercent(radioDiscoveryPercent)
+        held.radioDiscovery = legacyRadioDiscoveryMirror(held.radioDiscoveryPercent)
         held.themes = themeSettings(theme.storedName, themeLight.storedName, themeDark.storedName, themeMatch)
         return held
     }
@@ -650,7 +810,7 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     /// fields as a whole (`PlayerBackup`), never from here.
     enum CodingKeys: String, CodingKey {
         case liveBackground, background, crossfadeSeconds, crossfadeCurve, filterSweeps, matchTempo, lyricsOnline,
-             speed, keepPitch, pitchSemitones, skipSilence, autoplay, radioDiscovery, radioAdventure, radioVariety, radioFavorites,
+             speed, keepPitch, pitchSemitones, skipSilence, autoplay, radioDiscoveryPercent, radioDiscovery, radioAdventure, radioVariety, radioFavorites,
              resumeWired, resumeBluetooth, resumeAlways, ambient, reduceMotion, castRenderers, castKeepPlaying, libraryOnly, swipeAction, accent, glassTint,
              animatedArt, theme, themeLight, themeDark, themeMatch
     }
@@ -670,7 +830,11 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         pitchSemitones = c.value(.pitchSemitones, or: d.pitchSemitones)
         skipSilence = c.value(.skipSilence, or: d.skipSilence)
         autoplay = c.value(.autoplay, or: d.autoplay)
-        radioDiscovery = c.choice(.radioDiscovery, or: d.radioDiscovery)
+        let rawPercent: Int? = (try? c.decodeIfPresent(Int.self, forKey: .radioDiscoveryPercent)) ?? nil
+        let rawLegacy: String? = (try? c.decodeIfPresent(String.self, forKey: .radioDiscovery)) ?? nil
+        let resolvedPercent = resolveRadioDiscoveryPercent(rawPercent: rawPercent, rawLegacy: rawLegacy)
+        radioDiscoveryPercent = resolvedPercent
+        radioDiscovery = legacyRadioDiscoveryMirror(resolvedPercent)
         radioAdventure = c.choice(.radioAdventure, or: d.radioAdventure)
         radioVariety = c.choice(.radioVariety, or: d.radioVariety)
         radioFavorites = c.value(.radioFavorites, or: d.radioFavorites)

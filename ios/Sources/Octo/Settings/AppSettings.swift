@@ -53,6 +53,7 @@ final class AppSettings {
         // settings come to, once, before the first read, so its backups carry it.
         let playerKeys = playerStore
         Self.apply(betweenSongsFirstReadWrites(playerKeys.object(forKey:)), to: playerKeys)
+        Self.reconcileRadioDiscoveryIfNeeded(playerKeys)
         player = Self.readPlayer(playerKeys)
         stream = Self.readStream(playerStore)
         offline = Self.readOffline(offlineStore)
@@ -155,7 +156,16 @@ final class AppSettings {
     func setPitchSemitones(_ semitones: Int) { update { $0.pitchSemitones = semitones } }
     func setSkipSilence(_ on: Bool) { update { $0.skipSilence = on } }
     func setAutoplay(_ on: Bool) { update { $0.autoplay = on } }
-    func setRadioDiscovery(_ value: RadioDiscovery) { update { $0.radioDiscovery = value } }
+    func setRadioDiscoveryPercent(_ value: Int) {
+        update {
+            let clamped = clampDiscoveryPercent(value)
+            $0.radioDiscoveryPercent = clamped
+            $0.radioDiscovery = legacyRadioDiscoveryMirror(clamped)
+        }
+    }
+    func setRadioDiscovery(_ value: RadioDiscovery) {
+        setRadioDiscoveryPercent(legacyRadioDiscoveryPercent(value.storedName))
+    }
     func setRadioAdventure(_ value: RadioAdventure) { update { $0.radioAdventure = value } }
     func setRadioVariety(_ value: RadioVariety) { update { $0.radioVariety = value } }
     func setRadioFavorites(_ on: Bool) { update { $0.radioFavorites = on } }
@@ -506,6 +516,7 @@ final class AppSettings {
         static let pitchSemitones = "pitch_semitones"
         static let skipSilence = "skip_silence"
         static let autoplay = "autoplay"
+        static let radioDiscoveryPercent = "radio_discovery_percent"
         static let radioDiscovery = "radio_discovery"
         static let radioAdventure = "radio_adventure"
         static let radioVariety = "radio_variety"
@@ -574,6 +585,18 @@ final class AppSettings {
         static let excludedFolders = "excluded_folders"
     }
 
+    /// One-time reconciliation on launch: if both persisted keys exist and an older build edited
+    /// `radio_discovery` away from the mirror of `radio_discovery_percent`, honor the legacy edit
+    /// and rewrite both keys atomically.
+    private static func reconcileRadioDiscoveryIfNeeded(_ s: UserDefaults) {
+        let rawPct = (s.object(forKey: Keys.radioDiscoveryPercent) as? NSNumber)?.intValue
+        let rawLegacy = s.string(forKey: Keys.radioDiscovery)
+        guard needsDiscoveryReconcile(rawPercent: rawPct, rawLegacy: rawLegacy) else { return }
+        let resolved = resolveRadioDiscoveryPercent(rawPercent: rawPct, rawLegacy: rawLegacy)
+        s.set(resolved, forKey: Keys.radioDiscoveryPercent)
+        s.set(legacyRadioDiscoveryMirror(resolved).storedName, forKey: Keys.radioDiscovery)
+    }
+
     private static func readPlayer(_ s: UserDefaults) -> PlayerPrefs {
         func bool(_ key: String, _ fallback: Bool) -> Bool { s.object(forKey: key) as? Bool ?? fallback }
         func int(_ key: String, _ fallback: Int) -> Int { s.object(forKey: key) as? Int ?? fallback }
@@ -593,7 +616,11 @@ final class AppSettings {
         p.pitchSemitones = int(Keys.pitchSemitones, d.pitchSemitones)
         p.skipSilence = bool(Keys.skipSilence, d.skipSilence)
         p.autoplay = bool(Keys.autoplay, d.autoplay)
-        p.radioDiscovery = RadioDiscovery.stored(s.string(forKey: Keys.radioDiscovery), or: d.radioDiscovery)
+        let rawPct = (s.object(forKey: Keys.radioDiscoveryPercent) as? NSNumber)?.intValue
+        let rawLegacy = s.string(forKey: Keys.radioDiscovery)
+        let resolvedDiscovery = resolveRadioDiscoveryPercent(rawPercent: rawPct, rawLegacy: rawLegacy)
+        p.radioDiscoveryPercent = resolvedDiscovery
+        p.radioDiscovery = legacyRadioDiscoveryMirror(resolvedDiscovery)
         p.radioAdventure = RadioAdventure.stored(s.string(forKey: Keys.radioAdventure), or: d.radioAdventure)
         p.radioVariety = RadioVariety.stored(s.string(forKey: Keys.radioVariety), or: d.radioVariety)
         p.radioFavorites = bool(Keys.radioFavorites, d.radioFavorites)
@@ -656,7 +683,11 @@ final class AppSettings {
         put(\.pitchSemitones, Keys.pitchSemitones)
         put(\.skipSilence, Keys.skipSilence)
         put(\.autoplay, Keys.autoplay)
-        put(\.radioDiscovery, Keys.radioDiscovery) { $0.storedName }
+        if old == nil || old!.radioDiscoveryPercent != new.radioDiscoveryPercent || old!.radioDiscovery != new.radioDiscovery {
+            let clamped = clampDiscoveryPercent(new.radioDiscoveryPercent)
+            s.set(clamped, forKey: Keys.radioDiscoveryPercent)
+            s.set(legacyRadioDiscoveryMirror(clamped).storedName, forKey: Keys.radioDiscovery)
+        }
         put(\.radioAdventure, Keys.radioAdventure) { $0.storedName }
         put(\.radioVariety, Keys.radioVariety) { $0.storedName }
         put(\.radioFavorites, Keys.radioFavorites)

@@ -13,9 +13,15 @@ struct JewelSlider: View {
     /// How far one swipe up or down moves it, for VoiceOver.
     var step: Double = 0.05
     let onSeek: (Double) -> Void
+    /// Called only on genuine finger lift (or VoiceOver step), never when a scroll view cancels
+    /// the drag mid-gesture.
+    var onCommit: ((Double) -> Void)? = nil
+    /// Called if the drag is interrupted or canceled by the system before `onEnded`.
+    var onCancel: (() -> Void)? = nil
 
     @State private var dragging: Double?
     @State private var shown: Double = 0
+    @GestureState private var activeDrag = false
     @Environment(\.octoPalette) private var palette
 
     var body: some View {
@@ -53,6 +59,7 @@ struct JewelSlider: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($activeDrag) { _, state, _ in state = true }
                     .onChanged { drag in
                         let f = Double(min(max((drag.location.x - radius) / max(width - 2 * radius, 1), 0), 1))
                         dragging = f
@@ -61,6 +68,7 @@ struct JewelSlider: View {
                     .onEnded { drag in
                         let f = Double(min(max((drag.location.x - radius) / max(width - 2 * radius, 1), 0), 1))
                         onSeek(f)
+                        onCommit?(f)
                         // The fill settles on the saved value, which moves in steps.
                         shown = f
                         dragging = nil
@@ -71,6 +79,13 @@ struct JewelSlider: View {
         }
         .frame(height: 48)
         .onAppear { shown = fraction }
+        .onChange(of: activeDrag) { _, active in
+            if !active, dragging != nil {
+                dragging = nil
+                withAnimation(.linear(duration: 0.08)) { shown = fraction }
+                onCancel?()
+            }
+        }
         .onChange(of: fraction) { _, new in
             guard dragging == nil else { return }
             withAnimation(.linear(duration: 0.08)) { shown = new }
@@ -79,8 +94,9 @@ struct JewelSlider: View {
         .accessibilityLabel(label)
         .accessibilityValue(valueText)
         .accessibilityAdjustableAction { direction in
-            let next = direction == .increment ? fraction + step : fraction - step
-            onSeek(min(max(next, 0), 1))
+            let next = min(max(direction == .increment ? fraction + step : fraction - step, 0), 1)
+            onSeek(next)
+            onCommit?(next)
         }
     }
 }

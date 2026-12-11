@@ -14,15 +14,23 @@ import Testing
         #expect(curveRowLook(.linear, smartTransitions: false) == RowLook(choosable: true, value: "Linear", helper: FadeCurve.linear.detail))
     }
 
-    @Test func discoveryShowsTheChoiceAndWhatItMeans() {
-        #expect(discoveryRowLook(.lots, libraryOnly: false, where: "Library") ==
-            RowLook(choosable: true, value: RadioDiscovery.lots.label, helper: RadioDiscovery.lots.detail))
+    @Test func discoveryShowsThePercentAndWhatItMeans() {
+        #expect(discoveryRowLook(0, libraryOnly: false, where: "Library") ==
+            RowLook(choosable: true, value: "0% (Library)", helper: discoveryRatioCopy(0)))
+        #expect(discoveryRowLook(50, libraryOnly: false, where: "Library") ==
+            RowLook(choosable: true, value: "50% (Balanced)", helper: discoveryRatioCopy(50)))
+        #expect(discoveryRowLook(75, libraryOnly: false, where: "Library") ==
+            RowLook(choosable: true, value: "75% (Discovery)", helper: discoveryRatioCopy(75)))
+        #expect(discoveryRowLook(100, libraryOnly: false, where: "Library") ==
+            RowLook(choosable: true, value: "100% (All New)", helper: discoveryRatioCopy(100)))
+        #expect(discoveryRowLook(60, libraryOnly: false, where: "Library") ==
+            RowLook(choosable: true, value: "60%", helper: discoveryRatioCopy(60)))
     }
 
     @Test func libraryOnlyTakesDiscoveryOverAndSaysWhereToTurnItOff() {
-        let look = discoveryRowLook(.lots, libraryOnly: true, where: "Library")
+        let look = discoveryRowLook(60, libraryOnly: true, where: "Library")
         #expect(!look.choosable)
-        #expect(look.value == RadioDiscovery.libraryOnly.label)
+        #expect(look.value == "0% (Library)")
         #expect(look.helper.hasPrefix("\(LibraryOnlyWords.setting) is on in Library"))
         #expect(look.helper.hasSuffix("Turn it off there to choose."))
     }
@@ -51,7 +59,11 @@ import Testing
 
     @Test func theRadioLineSaysHowSongRadioIsTuned() {
         var prefs = PlayerPrefs()
-        #expect(SettingsSummaries.radio(prefs) == "Song radio \(RadioDiscovery.balanced.label.lowercased()) · Live radio")
+        #expect(SettingsSummaries.radio(prefs) == "Song radio balanced (50%) · Live radio")
+        prefs.radioDiscoveryPercent = 75
+        #expect(SettingsSummaries.radio(prefs) == "Song radio discovery (75%) · Live radio")
+        prefs.radioDiscoveryPercent = 65
+        #expect(SettingsSummaries.radio(prefs) == "Song radio 65% new · Live radio")
         prefs.libraryOnly = true
         #expect(SettingsSummaries.radio(prefs) == "Song radio from your library · Live radio")
     }

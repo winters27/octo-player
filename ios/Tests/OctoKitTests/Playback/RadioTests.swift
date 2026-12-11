@@ -120,36 +120,51 @@ import Testing
     @Test func theShareHoldsAcrossRadios() {
         let radios = kinds()
         #expect(radios.allSatisfy { $0.count == 30 })
-        #expect(radios.allSatisfy { (8...13).contains($0.filter { $0 == "O" }.count) }, "\(radios)")
-        #expect((0.33...0.37).contains(share(radios)), "\(share(radios))")
+        #expect(radios.allSatisfy { (12...18).contains($0.filter { $0 == "O" }.count) }, "\(radios)")
+        #expect((0.47...0.53).contains(share(radios)), "\(share(radios))")
     }
 
-    @Test func neverThreeOutsideSongsInARow() { #expect(!kinds().contains { $0.contains("OOO") }) }
+    @Test func neverThreeOutsideOrLibrarySongsInARowAtDefault50() {
+        let radios = kinds()
+        #expect(!radios.contains { $0.contains("OOO") })
+        #expect(!radios.contains { $0.contains("LLL") })
+    }
 
     @Test func mostlyNewNeverPlaysThreeLibrarySongsInARow() {
-        let radios = kinds(RadioTuning(discovery: .mostlyNew))
+        let radios = kinds(RadioTuning(discoveryPercent: 85))
         #expect(!radios.contains { $0.contains("LLL") })
         #expect((0.82...0.88).contains(share(radios)), "\(share(radios))")
     }
 
-    @Test func eachDiscoveryLevelKeepsItsShare() {
-        for level in [RadioDiscovery.aLittle, .lots] {
-            let radios = kinds(RadioTuning(discovery: level), runs: 100)
-            #expect(((level.share - 0.03)...(level.share + 0.03)).contains(share(radios)), "\(level) \(share(radios))")
+    @Test func eachDiscoveryPercentKeepsItsShare() {
+        for pct in [15, 35, 50, 60, 75] {
+            let radios = kinds(RadioTuning(discoveryPercent: pct), runs: 100)
+            let expected = Double(pct) / 100.0
+            #expect(((expected - 0.03)...(expected + 0.03)).contains(share(radios)), "\(pct)% \(share(radios))")
         }
     }
 
     @Test func onlyMyLibraryNeverPlaysAnOutsideSong() {
         let library = [seedSong, song("a", "B"), song("b", "C"), song("c", "D")]
-        let picks = mix([seedSong], library, 10, suggested: found, tuning: RadioTuning(discovery: .libraryOnly))
+        let picks = mix([seedSong], library, 10, suggested: found, tuning: RadioTuning(discoveryPercent: 0))
         #expect(Set(picks) == ["a", "b", "c"])
         #expect(picks.count == 3)
+    }
+
+    @Test func allNewNeverPlaysALibrarySongEvenWhenOutsidePoolIsEmptyOrShort() {
+        let library = [seedSong, song("a", "B"), song("b", "C"), song("c", "D")]
+        let empty = mix([seedSong], library, 10, suggested: [], tuning: RadioTuning(discoveryPercent: 100))
+        #expect(empty.isEmpty)
+        let few = Array(found.prefix(3))
+        let partial = mix([seedSong], library, 10, suggested: few, tuning: RadioTuning(discoveryPercent: 100))
+        #expect(partial.count == 3)
+        #expect(partial.allSatisfy { $0.hasPrefix("new") })
     }
 
     @Test func aShareTheOutsideSongsCannotReachEndsWithoutABlockOfLibrarySongs() {
         let few = Array(found.prefix(35)), seed = seedSong, library = plenty
         let radios = (0..<200).map { run in
-            mix([seed], library, 50, seed: Int32(run), suggested: few, tuning: RadioTuning(discovery: .mostlyNew))
+            mix([seed], library, 50, seed: Int32(run), suggested: few, tuning: RadioTuning(discoveryPercent: 85))
                 .map { $0.hasPrefix("new") ? "O" : "L" }.joined()
         }
         #expect(!radios.contains { $0.contains("LLL") }, "\(radios.filter { $0.contains("LLL") })")
@@ -166,9 +181,10 @@ import Testing
 
     @Test func theRunCapHoldsWhereverADrawLands() {
         for adventure in [RadioAdventure.focused, .balanced, .wander] {
-            let balanced = kinds(RadioTuning(adventure: adventure), runs: 300)
+            let balanced = kinds(RadioTuning(discoveryPercent: 50, adventure: adventure), runs: 300)
             #expect(!balanced.contains { $0.contains("OOO") }, "\(adventure)")
-            let lots = kinds(RadioTuning(discovery: .lots, adventure: adventure), runs: 300)
+            #expect(!balanced.contains { $0.contains("LLL") }, "\(adventure)")
+            let lots = kinds(RadioTuning(discoveryPercent: 60, adventure: adventure), runs: 300)
             #expect(!lots.contains { $0.contains("LLL") }, "\(adventure)")
         }
     }
@@ -221,6 +237,8 @@ import Testing
         #expect(!outsideDue(0.35, picked: 2, outside: 2, run: 2, random: &random))
         #expect(!outsideDue(0.35, picked: 5, outside: 2, run: 2, random: &random))
         #expect(outsideDue(0.85, picked: 5, outside: 5, run: -2, random: &random))
+        #expect(!outsideDue(0.5, picked: 4, outside: 2, run: 2, random: &random))
+        #expect(outsideDue(0.5, picked: 4, outside: 2, run: -2, random: &random))
     }
 
     @Test func focusedStaysCloserThanWander() {
@@ -297,10 +315,11 @@ import Testing
         }
     }
 
-    @Test func tuningAsksForMoreSuggestionsWhenMostAreToComeFromOutside() {
-        #expect(RadioTuning().suggestions == 50)
-        #expect(RadioTuning(discovery: .lots).suggestions == 100)
-        #expect(RadioTuning().discovery == .balanced && RadioTuning().adventure == .balanced && RadioTuning().variety == .normal)
+    @Test func tuningAsksForMoreSuggestionsAtFiftyPercentOrHigher() {
+        #expect(RadioTuning(discoveryPercent: 45).suggestions == 50)
+        #expect(RadioTuning().suggestions == 100)
+        #expect(RadioTuning(discoveryPercent: 75).suggestions == 100)
+        #expect(RadioTuning().discoveryPercent == 50 && RadioTuning().adventure == .balanced && RadioTuning().variety == .normal)
         #expect(!RadioTuning().favorites)
     }
 }

@@ -4,7 +4,7 @@ import Foundation
 
 /// The choices in a song's menu, in the order shown.
 public enum SongAction: CaseIterable, Sendable {
-    case playNext, addToQueue, startRadio, download, requestCopy, addToLastPlaylist, addToPlaylist, removeFromPlaylist, select
+    case playNext, addToQueue, startRadio, discoveryRadio, download, requestCopy, addToLastPlaylist, addToPlaylist, removeFromPlaylist, select
     case keepOffline, findFlac, shareFile, share, like, rate, goToAlbum, goToArtist, setAsSound, deleteFromPhone
     case removeFromMyLibrary, deleteFromDisk, info, findSongs
 }
@@ -70,10 +70,11 @@ public func menuPlace(_ context: SongMenuContext, albumId: String, artistId: Str
 public func songActions(
     find: Bool, radio: Bool, share: Bool = false, offline: Bool = false, place: MenuPlace = MenuPlace(), phone: Bool = false,
     lastPlaylist: Bool = false, upgrade: Bool = false, findSongs: Bool = false, disk: Bool = false, requestCopy: Bool = false,
-    removeFromMine: Bool = false, findsToPlaylists: Bool = false
+    removeFromMine: Bool = false, findsToPlaylists: Bool = false, discoveryRadio: Bool = false
 ) -> [SongAction] {
     var out: [SongAction] = [.playNext, .addToQueue]
     if radio { out.append(.startRadio) }
+    if radio && discoveryRadio { out.append(.discoveryRadio) }
     if find {
         out.append(.download)
         if requestCopy { out.append(.requestCopy) }
@@ -111,7 +112,7 @@ public func songActions(
 /// How a song's menu groups its actions, top to bottom: playing it, keeping it, going to its
 /// album or artist, sharing and looking into it, and last, what takes it away.
 private let songMenuOrder: [[SongAction]] = [
-    [.playNext, .addToQueue, .startRadio],
+    [.playNext, .addToQueue, .startRadio, .discoveryRadio],
     [.addToLastPlaylist, .addToPlaylist, .like, .rate, .download, .requestCopy, .keepOffline, .findFlac],
     [.goToAlbum, .goToArtist],
     [.share, .shareFile, .setAsSound, .info, .findSongs, .select],
@@ -163,7 +164,7 @@ public func starsLabel(_ rating: Int) -> String? {
 
 /// The choices in a collection's menu, in the order shown.
 public enum CollectionAction: CaseIterable, Sendable {
-    case play, shuffle, playNext, addToQueue, addToPlaylist, download, findFlac, startRadio
+    case play, shuffle, playNext, addToQueue, addToPlaylist, download, findFlac, startRadio, discoveryRadio
     case addToFavorites, removeFromFavorites, pinToHome, unpin, moveToFront, moveToFolder
     case goToArtist, rename, duplicate, makePublic, makePrivate, delete
 }
@@ -208,9 +209,10 @@ private func pinRows(_ spot: PinSpot) -> [CollectionAction] {
 /// An album can be downloaded when some of its songs are only on a server and not downloaded
 /// yet. `lossy` is how many of its songs an Octo server could look for a better copy of.
 public func albumActions(canDownload: Bool, favorite: Bool = false, pin: PinSpot = .none, radio: Bool = false,
-                         lossy: Int = 0) -> [CollectionAction] {
+                         lossy: Int = 0, discoveryRadio: Bool = false) -> [CollectionAction] {
     var out = playing
     if radio { out.append(.startRadio) }
+    if radio && discoveryRadio { out.append(.discoveryRadio) }
     out.append(.addToPlaylist)
     if canDownload { out.append(.download) }
     if lossy > 0 { out.append(.findFlac) }
@@ -220,9 +222,11 @@ public func albumActions(canDownload: Bool, favorite: Bool = false, pin: PinSpot
     return out
 }
 
-public func artistActions(radio: Bool, favorite: Bool = false, pin: PinSpot = .none) -> [CollectionAction] {
+public func artistActions(radio: Bool, favorite: Bool = false, pin: PinSpot = .none,
+                          discoveryRadio: Bool = false) -> [CollectionAction] {
     var out = playing
     if radio { out.append(.startRadio) }
+    if radio && discoveryRadio { out.append(.discoveryRadio) }
     out.append(favoriteRow(favorite))
     out += pinRows(pin)
     return out
@@ -246,7 +250,7 @@ public func playlistActions(empty: Bool, pin: PinSpot = .none, imported: Bool = 
 }
 
 private let collectionMenuOrder: [[CollectionAction]] = [
-    [.play, .shuffle, .playNext, .addToQueue, .startRadio],
+    [.play, .shuffle, .playNext, .addToQueue, .startRadio, .discoveryRadio],
     [.addToPlaylist, .addToFavorites, .removeFromFavorites, .download, .findFlac],
     [.pinToHome, .unpin, .moveToFront, .moveToFolder],
     [.goToArtist],

@@ -38,6 +38,7 @@ struct QueueSheet: View {
     @State private var removed: Set<String> = []
     @State private var drag: QueueDrag?
     @State private var saving = false
+    @State private var showsRadioMix = false
     @State private var ticks = 0
     @State private var position = ScrollPosition(edge: .top)
     @State private var scrollOffset: CGFloat = 0
@@ -56,6 +57,9 @@ struct QueueSheet: View {
         ScrollViewReader { reader in
             VStack(alignment: .leading, spacing: 0) {
                 heading(reader, coming: coming, now: now, hasPlayed: !played.isEmpty, hasOthers: !played.isEmpty || !coming.isEmpty)
+                if player.data != nil, let activePercent = player.activeRadioEffectivePercent, let session = player.activeRadio {
+                    radioMixBar(session: session, percent: activePercent)
+                }
                 QueueScroll(position: $position, onGeometry: scrolled) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(played) { entry in
@@ -110,6 +114,47 @@ struct QueueSheet: View {
         .onChange(of: player.upNextSlots) { _, _ in removed = [] }
         .onChange(of: player.playedSlots) { _, _ in removed = [] }
         .opensWhenAsked("save_playlist") { if !player.upNextSlots.isEmpty { saving = true } }
+        .sheet(isPresented: $showsRadioMix) {
+            RadioMixSheet()
+                .presentationDetents([.height(310)])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(.dark)
+                .octoOverArt()
+        }
+    }
+
+    /// Slim non-intrusive bar directly under the "Up next" header while a radio session is active.
+    private func radioMixBar(session: ActiveRadioSession, percent: Int) -> some View {
+        Button { showsRadioMix = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: OctoIcon.radio.symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.color(.accent))
+                Text("Radio mix · \(radioDiscoveryLabel(percent))")
+                    .font(.octoCaption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if session.notice != nil {
+                    Circle()
+                        .fill(palette.color(.accent))
+                        .frame(width: 6, height: 6)
+                }
+                Spacer(minLength: 4)
+                Text("\(percent)%")
+                    .font(.octoCaption.monospacedDigit())
+                    .foregroundStyle(OctoColor.textMuted)
+                Image(systemName: OctoIcon.chevron.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(OctoColor.textMuted)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .octoGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true)
+        }
+        .buttonStyle(PressScale())
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+        .accessibilityLabel("Radio mix, \(percent)% discovery")
     }
 
     // MARK: Heading and tools

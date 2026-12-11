@@ -1,63 +1,211 @@
 import Foundation
 import OctoKit
 
-/// Octo's radio on the phone: songs like the seeds from the library and, when a server is signed
-/// in, from its suggestions, songs it found online among them (see `radioMix`), tuned by the
-/// listener's radio settings. Works from the library alone. Start radio and Autoplay both use it.
-/// With "Library songs only" on, the server's songs found online are left out.
+/// Octo's radio on the phone: fetches and partitions both owned library songs and server-suggested
+/// outside songs into a `DualBucketCache`, then mixes them off the main actor using `radioMix`.
+/// Supports instant retuning from the cached buckets and lazy outside refills when sliding upward
+/// past the previously fetched discovery percentage.
 @MainActor
 struct LibraryRadio {
     let data: DataServices
 
-    /// Ids of up to `count` songs like `seeds`, never the first seed or one in `exclude`, spaced
-    /// on from the songs in `before` (ids, oldest first). Server trouble only loses its
-    /// suggestions.
-    func songsLike(_ seeds: [LibraryTrack], count: Int, exclude: Set<String> = [], before: [String] = []) async -> [String] {
-        guard let seed = seeds.first else { return [] }
+    struct MixOutcome: Sendable {
+        var ids: [String]
+        var cache: DualBucketCache
+        var effectivePercent: Int
+    }
+
+    /// Fetches candidates and mixes up to `count` songs like `seeds`, returning both the picked
+    /// track ids and the populated `DualBucketCache` for live retuning.
+    func buildAndMix(
+        _ seeds: [LibraryTrack],
+        count: Int,
+        exclude: Set<String> = [],
+        before: [String] = [],
+        overridePercent: Int? = nil
+    ) async -> MixOutcome {
+        guard let seed = seeds.first else {
+            return MixOutcome(ids: [], cache: DualBucketCache(), effectivePercent: 0)
+        }
         let prefs = AppSettings.shared.player
-        let tuning = prefs.radioTuning
-        var suggested: [LibraryTrack] = []
+        let effective = effectiveDiscoveryPercent(
+            globalDefaultPercent: prefs.radioDiscoveryPercent,
+            sessionOverridePercent: overridePercent,
+            libraryOnly: prefs.libraryOnly)
+        let tuning = RadioTuning(
+            discoveryPercent: effective,
+            adventure: prefs.radioAdventure,
+            variety: prefs.radioVariety,
+            favorites: prefs.radioFavorites)
+
+        var candidates: [ResolvedRadioCandidate] = []
+        var fetchedLibrarySuggestions = false
+        var fetchedOutsideAtPercent: Int?
         do {
-            suggested = try await data.discovery.radio(seed, count: tuning.suggestions).filter { $0.id != seed.id }
+            candidates = try await data.discovery
+                .radioCandidates(seed, count: tuning.suggestions, discoveryPercent: effective)
+            if effective < 100 { fetchedLibrarySuggestions = true }
+            if !prefs.libraryOnly && effective > 0 { fetchedOutsideAtPercent = effective }
         } catch {
             playbackLog.info("radio: server suggestions failed: \(String(describing: type(of: error)), privacy: .public)")
         }
+
         let library = await data.library.tracks()
         let liked = await data.library.likedIds()
         var played: [String: PlayedTrack] = [:]
         for track in await data.library.playedTracks() { played[track.track.id] = track }
-        let input = RadioInputs(seeds: seeds, library: library, suggested: librarySongsOnly(suggested, hide: prefs.libraryOnly) { isFind($0.id) },
-                                before: before, exclude: exclude, liked: liked, played: played, tuning: tuning)
-        return await Task.detached(priority: .userInitiated) { input.mix(count) }.value
-    }
-}
 
-/// What a radio is mixed from, taken on the main actor and mixed off it.
-private struct RadioInputs: Sendable {
-    let seeds: [LibraryTrack]
-    let library: [LibraryTrack]
-    let suggested: [LibraryTrack]
-    let before: [String]
-    let exclude: Set<String>
-    let liked: Set<String>
-    let played: [String: PlayedTrack]
-    let tuning: RadioTuning
+        let libraryIds = Set(library.map(\.id))
+        let partitioned = partitionRadioCandidates(candidates, libraryIds: libraryIds, libraryOnly: prefs.libraryOnly)
+        let toRadio: (LibraryTrack) -> RadioSong = { radioSong($0, liked: liked, played: played[$0.id]) }
+        let libraryPool = library.map(toRadio)
+        let suggestedLibraryPool = effective < 100 ? partitioned.suggestedLibrary.map(toRadio) : []
+        let outsidePool = effective > 0 ? partitioned.outside.map(toRadio) : []
+        let seedRadio = seeds.map(toRadio)
 
-    func mix(_ count: Int) -> [String] {
-        var byId: [String: LibraryTrack] = [:]
-        for track in library { byId[track.id] = track }
-        let input = RadioInput(
-            seeds: seeds.map(radio), library: library.map(radio), suggested: suggested.map(radio),
-            before: before.compactMap { byId[$0] }.map(radio), exclude: exclude, now: Int(Date().timeIntervalSince1970 * 1000),
-            tuning: tuning,
-            // A song found online is not in `before` above, but its kind still carries the run on.
-            beforeOutside: before.map(isFind))
-        var random = OctoRandom()
-        return radioMix(input, count: count, random: &random).map(\.id)
+        let cache = DualBucketCache(
+            libraryPool: libraryPool,
+            suggestedLibraryPool: suggestedLibraryPool,
+            outsidePool: outsidePool,
+            librarySuggestionsFetched: fetchedLibrarySuggestions,
+            fetchedOutsideAtPercent: fetchedOutsideAtPercent)
+
+        let ids = await Self.mixFromBuckets(
+            seeds: seedRadio,
+            cache: cache,
+            count: count,
+            exclude: exclude,
+            before: before,
+            tuning: tuning)
+        return MixOutcome(ids: ids, cache: cache, effectivePercent: effective)
     }
 
-    /// A phone song as the radio sees it.
-    private func radio(_ track: LibraryTrack) -> RadioSong {
-        radioSong(track, liked: liked, played: played[track.id])
+    /// Refreshes the outside bucket when sliding upward past the previously fetched discovery
+    /// percentage, or fetches server library suggestions once when dialing down from a 100% start,
+    /// merging new songs by id without dropping existing ones, and remixes off the main actor.
+    func retuneMix(
+        seedIds: [String],
+        cache: DualBucketCache,
+        targetPercent: Int,
+        count: Int,
+        exclude: Set<String>,
+        before: [String]
+    ) async -> MixOutcome {
+        let prefs = AppSettings.shared.player
+        let effective = effectiveDiscoveryPercent(
+            globalDefaultPercent: prefs.radioDiscoveryPercent,
+            sessionOverridePercent: targetPercent,
+            libraryOnly: prefs.libraryOnly)
+        let tuning = RadioTuning(
+            discoveryPercent: effective,
+            adventure: prefs.radioAdventure,
+            variety: prefs.radioVariety,
+            favorites: prefs.radioFavorites)
+
+        var nextCache = cache
+        if nextCache.libraryPool.isEmpty {
+            let library = await data.library.tracks()
+            let liked = await data.library.likedIds()
+            var played: [String: PlayedTrack] = [:]
+            for track in await data.library.playedTracks() { played[track.track.id] = track }
+            nextCache.libraryPool = library.map { radioSong($0, liked: liked, played: played[$0.id]) }
+        }
+        let needOutsideFetch = nextCache.needsOutsideFetch(for: effective, libraryOnly: prefs.libraryOnly)
+        let needLibraryFetch = nextCache.needsLibrarySuggestionsFetch(for: effective)
+
+        if (needOutsideFetch || needLibraryFetch), let firstSeedId = seedIds.first,
+           let seedTrack = await data.library.songs(ids: [firstSeedId]).first {
+            let fetchPercent = needOutsideFetch ? effective : 0
+            let fetchCount = fetchPercent >= 50 ? 100 : 50
+            do {
+                let fetched = try await data.discovery
+                    .radioCandidates(seedTrack, count: fetchCount, discoveryPercent: fetchPercent)
+                let libraryIds = Set(nextCache.libraryPool.map(\.id))
+                let partitioned = partitionRadioCandidates(fetched, libraryIds: libraryIds, libraryOnly: prefs.libraryOnly)
+                let liked = await data.library.likedIds()
+                var played: [String: PlayedTrack] = [:]
+                for track in await data.library.playedTracks() { played[track.track.id] = track }
+                if fetchPercent < 100 {
+                    var seenSuggested = Set<String>()
+                    var mergedSuggested: [RadioSong] = []
+                    for track in partitioned.suggestedLibrary where seenSuggested.insert(track.id).inserted {
+                        mergedSuggested.append(radioSong(track, liked: liked, played: played[track.id]))
+                    }
+                    for song in nextCache.suggestedLibraryPool where seenSuggested.insert(song.id).inserted {
+                        mergedSuggested.append(song)
+                    }
+                    nextCache.suggestedLibraryPool = mergedSuggested
+                    nextCache.librarySuggestionsFetched = true
+                }
+                if !prefs.libraryOnly && fetchPercent > 0 {
+                    var seenOutside = Set<String>()
+                    var mergedOutside: [RadioSong] = []
+                    for track in partitioned.outside where seenOutside.insert(track.id).inserted {
+                        mergedOutside.append(radioSong(track, liked: liked, played: played[track.id]))
+                    }
+                    for song in nextCache.outsidePool where seenOutside.insert(song.id).inserted {
+                        mergedOutside.append(song)
+                    }
+                    nextCache.outsidePool = mergedOutside
+                    nextCache.fetchedOutsideAtPercent = max(nextCache.fetchedOutsideAtPercent ?? 0, fetchPercent)
+                }
+            } catch {
+                playbackLog.info("radio retune: server suggestions failed: \(String(describing: type(of: error)), privacy: .public)")
+            }
+        }
+
+        let libraryById = Dictionary(uniqueKeysWithValues: nextCache.libraryPool.map { ($0.id, $0) })
+        let outsideById = Dictionary(uniqueKeysWithValues: nextCache.outsidePool.map { ($0.id, $0) })
+        var seeds: [RadioSong] = seedIds.compactMap { libraryById[$0] ?? outsideById[$0] }
+        if seeds.isEmpty, let first = seedIds.first, let track = await data.library.songs(ids: [first]).first {
+            seeds = [radioSong(track, liked: [], played: nil)]
+        }
+        guard !seeds.isEmpty else {
+            return MixOutcome(ids: [], cache: nextCache, effectivePercent: effective)
+        }
+
+        let ids = await Self.mixFromBuckets(
+            seeds: seeds,
+            cache: nextCache,
+            count: count,
+            exclude: exclude,
+            before: before,
+            tuning: tuning)
+        return MixOutcome(ids: ids, cache: nextCache, effectivePercent: effective)
+    }
+
+    /// Convenience wrapper kept for callers that only need track ids.
+    func songsLike(_ seeds: [LibraryTrack], count: Int, exclude: Set<String> = [], before: [String] = [],
+                   overridePercent: Int? = nil) async -> [String] {
+        await buildAndMix(seeds, count: count, exclude: exclude, before: before, overridePercent: overridePercent).ids
+    }
+
+    private static func mixFromBuckets(
+        seeds: [RadioSong],
+        cache: DualBucketCache,
+        count: Int,
+        exclude: Set<String>,
+        before: [String],
+        tuning: RadioTuning
+    ) async -> [String] {
+        await Task.detached(priority: .userInitiated) {
+            var byId: [String: RadioSong] = [:]
+            for song in cache.libraryPool { byId[song.id] = song }
+            for song in cache.outsidePool where byId[song.id] == nil { byId[song.id] = song }
+            let suggested = tuning.clampedDiscoveryPercent == 100
+                ? cache.outsidePool
+                : cache.outsidePool + cache.suggestedLibraryPool
+            let input = RadioInput(
+                seeds: seeds,
+                library: cache.libraryPool,
+                suggested: suggested,
+                before: before.compactMap { byId[$0] },
+                exclude: exclude,
+                now: Int(Date().timeIntervalSince1970 * 1000),
+                tuning: tuning,
+                beforeOutside: before.map(isFind))
+            var random = OctoRandom()
+            return radioMix(input, count: count, random: &random).map(\.id)
+        }.value
     }
 }

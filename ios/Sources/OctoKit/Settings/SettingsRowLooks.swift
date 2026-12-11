@@ -30,13 +30,19 @@ public func curveRowLook(_ curve: FadeCurve, smartTransitions: Bool) -> RowLook 
 }
 
 /// The Discovery row. With Library songs only on, no song from outside the library plays
-/// anywhere, radio included, so Discovery has no say; the line names that setting and `where` it
-/// is (the page of Settings that holds it).
-public func discoveryRowLook(_ discovery: RadioDiscovery, libraryOnly: Bool, where place: String) -> RowLook {
-    libraryOnly
-        ? RowLook(choosable: false, value: RadioDiscovery.libraryOnly.label,
-                  helper: "\(LibraryOnlyWords.setting) is on in \(place), so radio keeps to your library. Turn it off there to choose.")
-        : RowLook(choosable: true, value: discovery.label, helper: discovery.detail)
+/// anywhere, radio included, so Discovery is held to 0%; the line names that setting and `where`
+/// it is (the page of Settings that holds it).
+public func discoveryRowLook(_ discoveryPercent: Int, libraryOnly: Bool, where place: String) -> RowLook {
+    if libraryOnly {
+        return RowLook(
+            choosable: false,
+            value: "0% (\(RadioDiscoveryMode.library.label))",
+            helper: "\(LibraryOnlyWords.setting) is on in \(place), so radio keeps to your library. Turn it off there to choose.")
+    }
+    let clamped = clampDiscoveryPercent(discoveryPercent)
+    let label = radioDiscoveryLabel(clamped)
+    let value = label.hasSuffix("%") ? label : "\(clamped)% (\(label))"
+    return RowLook(choosable: true, value: value, helper: discoveryRatioCopy(clamped))
 }
 
 /// The two parts of Settings > Radio, as every Octo app names them.

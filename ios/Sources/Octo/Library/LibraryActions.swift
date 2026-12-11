@@ -210,55 +210,65 @@ final class LibraryActions {
 
     /// Plays the song then up to 50 songs like it, in place of the queue. A song found online the
     /// library has not met yet starts the player's own radio from it.
-    func startRadio(_ track: LibraryTrack, song: Song) async {
+    func startRadio(_ track: LibraryTrack, song: Song, overridePercent: Int? = nil) async {
         let known = await library.songs(ids: [track.id]).first
         if known == nil, track.isFound {
-            await player.startRadio(from: song)
+            await player.startRadio(from: song, overridePercent: overridePercent)
             return
         }
-        await radio([known ?? track], exclude: [])
+        let seed = known ?? track
+        await player.startRadio(seed: seed, seeds: [seed], exclude: [], sourceName: "\(seed.title) radio", overridePercent: overridePercent)
     }
 
     /// The artist page's radio: their songs as the page lists them, the most played first, at most
     /// 200 of them as seeds.
-    func startRadio(seeds: [LibraryTrack]) async {
-        await radio(Array(seeds.prefix(200)), exclude: [])
-    }
-
-    /// Plays `seed`, then songs like the seeds, in place of the queue, from "<title> radio".
-    /// Nothing found says so and plays nothing.
-    private func radio(_ seeds: [LibraryTrack], exclude: Set<String>) async {
+    func startRadio(seeds: [LibraryTrack], overridePercent: Int? = nil) async {
         guard let seed = seeds.first else { return }
-        let ids = await LibraryRadio(data: data).songsLike(seeds, count: 50, exclude: exclude, before: [seed.id])
-        if ids.isEmpty {
-            router.show("No similar songs found")
-            return
-        }
-        player.play(ids: [seed.id] + ids, name: "\(seed.title) radio")
+        await player.startRadio(
+            seed: seed,
+            seeds: Array(seeds.prefix(200)),
+            exclude: [],
+            sourceName: "\(seed.title) radio",
+            overridePercent: overridePercent)
     }
 
     /// A radio from an album: its most played song here, else its first, then the album's songs as
     /// seeds; songs like the album play, leaving the rest of the album out.
-    func startAlbumRadio(_ albumId: String) async {
+    func startAlbumRadio(_ albumId: String, overridePercent: Int? = nil) async {
         let tracks = await library.albumTracks(albumId)
         let played = await library.playedTracks().filter { $0.track.albumId == albumId }
         guard let seed = byPlayCount(played, limit: 1).first ?? tracks.first else {
             router.show("No songs to start a radio from")
             return
         }
-        await radio([seed] + tracks.filter { $0.id != seed.id }, exclude: Set(tracks.map(\.id)))
+        await player.startRadio(
+            seed: seed,
+            seeds: [seed] + tracks.filter { $0.id != seed.id },
+            exclude: Set(tracks.map(\.id)),
+            sourceName: "\(seed.title) radio",
+            overridePercent: overridePercent)
     }
 
     /// A radio from an artist: their most played song, else their first, then up to 200 of their
     /// songs as seeds; songs like theirs play, theirs among them.
-    func startArtistRadio(_ artistId: String) async {
+    func startArtistRadio(_ artistId: String, overridePercent: Int? = nil) async {
         let played = await library.playedTracks().filter { $0.track.artistId == artistId }
         let tracks = await state.songs(of: .artist(artistId))
         guard let seed = byPlayCount(played, limit: 1).first ?? tracks.first else {
             router.show("No songs to start a radio from")
             return
         }
-        await radio([seed] + tracks.filter { $0.id != seed.id }.prefix(200), exclude: [seed.id])
+        await player.startRadio(
+            seed: seed,
+            seeds: [seed] + tracks.filter { $0.id != seed.id }.prefix(200),
+            exclude: [seed.id],
+            sourceName: "\(seed.title) radio",
+            overridePercent: overridePercent)
+    }
+
+    /// Target discovery percentage for a quick-start "Discovery radio" action.
+    var discoveryQuickStartTarget: Int {
+        discoveryQuickStartPercent(globalDefaultPercent: AppSettings.shared.player.radioDiscoveryPercent)
     }
 
     // MARK: Likes, ratings, favorites and pins

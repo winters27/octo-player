@@ -68,15 +68,25 @@ final class ServerDiscovery {
         return adopted
     }
 
-    /// The song first, then up to 50 songs like it, each once.
-    func radio(_ seed: LibraryTrack, count: Int = discoveryRadioSongs) async throws -> [LibraryTrack] {
+    /// Up to `count` songs like `seed`, each once, preserving whether the server originally marked
+    /// each song as external (`Song.isExternal`) before local resolution. Passes `discoveryPercent`
+    /// (`octoDiscovery` + `octoOutsideOnly=true` at 100%) when supplied.
+    func radioCandidates(_ seed: LibraryTrack, count: Int = discoveryRadioSongs, discoveryPercent: Int? = nil) async throws -> [ResolvedRadioCandidate] {
         guard let (client, _) = server() else { return [] }
         let copies = await library.copies(seed.id)
         guard let seedId = try await radioSeedId(seed, copies: copies, search: { @Sendable text in
             try await client.search(text, artists: 0, albums: 0, songs: discoverySearchSongs).song
         }) else { return [] }
-        let similar = await resolveFromServer(try await client.radio(from: seedId, count: count))
-        return radioSongs(seed: seed, similar: similar)
+        let raw = try await client.radio(from: seedId, count: count, discoveryPercent: discoveryPercent)
+        let resolved = await resolveInPlace(raw)
+        return resolveRadioCandidates(seedId: seed.id, rawSongs: raw, resolvedInPlace: resolved)
+    }
+
+    /// The song first, then up to `count` songs like it, each once. Passes `discoveryPercent`
+    /// (`octoDiscovery` + `octoOutsideOnly=true` at 100%) when supplied.
+    func radio(_ seed: LibraryTrack, count: Int = discoveryRadioSongs, discoveryPercent: Int? = nil) async throws -> [LibraryTrack] {
+        let candidates = try await radioCandidates(seed, count: count, discoveryPercent: discoveryPercent)
+        return radioSongs(seed: seed, similar: candidates.map(\.track))
     }
 
     /// The stations Octo runs, and the internet radio stations added to it, which play their

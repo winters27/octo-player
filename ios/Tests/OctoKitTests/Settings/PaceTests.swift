@@ -104,10 +104,11 @@ import Testing
         #expect(StreamQuality.original.downloadLabel(.opus) == "Original")
     }
 
-    @Test func radioTuningAsksForMoreWhenMostlyOutside() {
-        #expect(RadioTuning().suggestions == 50)
-        #expect(RadioTuning(discovery: .lots).suggestions == 100)
-        #expect(RadioTuning(discovery: .mostlyNew).suggestions == 100)
+    @Test func radioTuningAsksForMoreWhenHalfOrMoreOutside() {
+        #expect(RadioTuning(discoveryPercent: 45).suggestions == 50)
+        #expect(RadioTuning().suggestions == 100)
+        #expect(RadioTuning(discoveryPercent: 60).suggestions == 100)
+        #expect(RadioTuning(discoveryPercent: 85).suggestions == 100)
         #expect(RadioDiscovery.allCases.map(\.share) == [0, 0.15, 0.35, 0.6, 0.85])
     }
 
@@ -118,7 +119,7 @@ import Testing
         #expect(prefs.crossfadeCurve == .equalPower)
         #expect(prefs.speed == 1 && prefs.keepPitch && prefs.pitchSemitones == 0 && prefs.paceIsDefault)
         #expect(!prefs.skipSilence && prefs.autoplay)
-        #expect(prefs.radioDiscovery == .balanced && prefs.radioAdventure == .balanced && prefs.radioVariety == .normal && !prefs.radioFavorites)
+        #expect(prefs.radioDiscoveryPercent == 50 && prefs.radioDiscovery == .balanced && prefs.radioAdventure == .balanced && prefs.radioVariety == .normal && !prefs.radioFavorites)
         #expect(!prefs.resumeWired && !prefs.resumeBluetooth && !prefs.resumeAlways)
         #expect(prefs.castRenderers && !prefs.castKeepPlaying && !prefs.libraryOnly && !prefs.reduceMotion && prefs.liveBackground)
         #expect(prefs.crossfadeMs == automixLongestBlendMs)
@@ -149,6 +150,7 @@ import Testing
         #expect(prefs.betweenSongs == .automix && !prefs.betweenSongsStored)
         #expect(!prefs.matchTempo)
         #expect(prefs.crossfadeSeconds == 8)
+        #expect(prefs.radioDiscoveryPercent == 50)
         #expect(prefs.radioDiscovery == .balanced)
         #expect(prefs.background.mode == .color)
         #expect(prefs.background.saturation == 180)

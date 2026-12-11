@@ -114,6 +114,8 @@ final class Crossfader {
     /// on its way.
     private var upkeep: [() -> Void] = []
     private var upkeepPosted = false
+    /// User-initiated queue retune writes waiting strictly for an audible handed-over blend to end.
+    private let blendDeferred = BlendDeferral()
 
     private final class Scouted {
         let entryId: String
@@ -313,9 +315,20 @@ final class Crossfader {
         idle()
     }
 
+    /// True only while an audible crossfade has actually handed over (`outgoing != nil || handedOver >= 0`).
+    /// Never true merely because a spare deck is preloaded (`loadedFor != nil`).
+    var isHandedOverBlend: Bool { outgoing != nil || handedOver >= 0 }
+
+    /// Runs a user-initiated queue retune write immediately when no audible blend is handed over;
+    /// otherwise defers it until `finishFade()` completes.
+    func whenNotBlending(_ write: @escaping @MainActor () -> Void) {
+        blendDeferred.runOrDefer(isBlending: isHandedOverBlend, write)
+    }
+
     func release() {
         cancelCheck()
         upkeep.removeAll()
+        blendDeferred.clear()
         disarm(.edit)
         finishFade()
         quietStarts.removeAll()
@@ -960,6 +973,7 @@ final class Crossfader {
         main.finished()
         lastPosition = -1
         player.endFade()
+        blendDeferred.drainIfIdle(isBlending: isHandedOverBlend)
         idle()
         schedule(0)
     }

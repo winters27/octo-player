@@ -28,7 +28,7 @@ final class Autoplay {
         let key = item?.entryId
         let last = enabled && key != nil && key != doneFor && !(item?.isRadioStation ?? true)
             && engine.repeatMode == .off && engine.queue.nextOnEnd == nil
-            && (engine.isPlaying || engine.ended) && !player.stationKeepsGoing
+            && (engine.isPlaying || engine.ended) && !player.stationKeepsGoing && !player.radioBusy
         guard last, let key, let item else {
             // Paused, repeat on, songs added, a station kept going, or switched off: stand down.
             stop()
@@ -46,6 +46,14 @@ final class Autoplay {
         watching = nil
     }
 
+    /// Resets the once-per-song latch when radio discovery or `libraryOnly` changes so a paused
+    /// 100% Autoplay can resume immediately if the listener lowers discovery. Pass `recheck: false`
+    /// when an active radio retune will handle the session instead.
+    func clearDoneFor(recheck: Bool = true) {
+        doneFor = nil
+        if recheck { check() }
+    }
+
     private func watchAndAdd(_ key: String, seedId: String) async {
         let engine = player.engine
         let lead = autoplayLead(crossfadeMs: engine.automix.maxOverlapMs)
@@ -54,22 +62,41 @@ final class Autoplay {
             try? await Task.sleep(for: .milliseconds(autoplayWatchEveryMs))
             if Task.isCancelled { return }
         }
+        if player.radioBusy { return }
         let entries = engine.queue.items
         let queued = entries.map(\.trackId)
         // The listener's own songs keep Autoplay near their taste.
         let anchors = Array(entries.suffix(30).filter { $0.source != .autoplay }.map(\.trackId).filter { $0 != seedId }.suffix(10).reversed())
-        let ids = await picksAfter(seedId, queued: queued, anchors: anchors)
-        let items = await player.playable.items(ids: ids, source: .autoplay).compactMap { $0 }
+        let sessionOverride = player.activeRadio?.overridePercent
+        let result = await picksAfter(seedId, queued: queued, anchors: anchors, overridePercent: sessionOverride)
+        let items = await player.playable.items(ids: result.ids, source: .autoplay).compactMap { $0 }
         // Stood down meanwhile (paused, repeat on, songs added, switched off): nothing is marked
         // or added.
-        if Task.isCancelled { return }
+        if Task.isCancelled || player.radioBusy { return }
         // Tried once for this song, whatever came of it.
         doneFor = key
         if watching == key {
             watch = nil
             watching = nil
         }
+        let notice = radioShortfallNotice(effectivePercent: result.effectivePercent, pickedCount: items.count, requestedCount: autoplayBatch)
         if items.isEmpty {
+            if result.effectivePercent == 100 {
+                engine.deferUpkeep { [weak self] in
+                    guard let self else { return }
+                    let engine = self.player.engine
+                    guard self.enabled, engine.currentItem?.entryId == key, engine.queue.nextOnEnd == nil,
+                          !self.player.stationKeepsGoing, !self.player.radioBusy else { return }
+                    self.player.recordAutoplaySession(
+                        seedIds: result.seedIds,
+                        exclude: result.exclude,
+                        cache: result.cache,
+                        overridePercent: sessionOverride,
+                        appliedPercent: result.effectivePercent,
+                        notice: notice)
+                    if let notice { self.player.announce(notice) }
+                }
+            }
             playbackLog.info("autoplay: nothing to add")
             return
         }
@@ -80,10 +107,17 @@ final class Autoplay {
             guard let self else { return }
             let engine = self.player.engine
             guard self.enabled, engine.currentItem?.entryId == key, engine.queue.nextOnEnd == nil,
-                  !self.player.stationKeepsGoing else { return }
+                  !self.player.stationKeepsGoing, !self.player.radioBusy else { return }
             let first = engine.queue.count
             let ended = engine.ended
             self.player.addAutoplay(items)
+            self.player.recordAutoplaySession(
+                seedIds: result.seedIds,
+                exclude: result.exclude,
+                cache: result.cache,
+                overridePercent: sessionOverride,
+                appliedPercent: result.effectivePercent,
+                notice: notice)
             // The song already ended while the server answered: carry on.
             if ended {
                 engine.seek(to: first)
@@ -93,11 +127,21 @@ final class Autoplay {
         }
     }
 
+    private struct AutoplayResult {
+        var ids: [String]
+        var seedIds: [String]
+        var exclude: Set<String>
+        var cache: DualBucketCache
+        var effectivePercent: Int
+    }
+
     /// Octo's radio for the seed and the listener's own recent songs (`anchors`), from the
-    /// library and the server's suggestions; else the library's songs by the same artist, then in
-    /// the same genre.
-    private func picksAfter(_ seedId: String, queued: [String], anchors: [String]) async -> [String] {
-        guard let seed = await seedTrack(seedId) else { return [] }
+    /// library and the server's suggestions. At 100% All New, never falls back to owned
+    /// same-artist or same-genre library tracks.
+    private func picksAfter(_ seedId: String, queued: [String], anchors: [String], overridePercent: Int?) async -> AutoplayResult {
+        guard let seed = await seedTrack(seedId) else {
+            return AutoplayResult(ids: [], seedIds: [], exclude: [], cache: DualBucketCache(), effectivePercent: 0)
+        }
         let recent = await data.library.playedTracks().sorted { $0.lastPlayedAt > $1.lastPlayedAt }
             .prefix(autoplayRecentPlays).map(\.track.id)
         let exclude = Set(queued + recent + [seed.id])
@@ -105,10 +149,17 @@ final class Autoplay {
         var byId: [String: LibraryTrack] = [:]
         for track in own { byId[track.id] = track }
         let seeds = [seed] + anchors.compactMap { byId[$0] }
-        let mixed = await LibraryRadio(data: data).songsLike(seeds, count: autoplayBatch, exclude: exclude, before: Array(queued.suffix(30)))
-        if !mixed.isEmpty { return mixed }
-        return autoplayPicks(similar: [], sameArtist: await sameArtist(seed).shuffled(), sameGenre: await sameGenre(seed).shuffled(),
-                             exclude: exclude)
+        let seedIds = seeds.map(\.id)
+        let outcome = await LibraryRadio(data: data).buildAndMix(
+            seeds, count: autoplayBatch, exclude: exclude, before: Array(queued.suffix(30)), overridePercent: overridePercent)
+        if !outcome.ids.isEmpty || outcome.effectivePercent == 100 {
+            return AutoplayResult(
+                ids: outcome.ids, seedIds: seedIds, exclude: exclude, cache: outcome.cache, effectivePercent: outcome.effectivePercent)
+        }
+        let fallback = autoplayPicks(
+            similar: [], sameArtist: await sameArtist(seed).shuffled(), sameGenre: await sameGenre(seed).shuffled(), exclude: exclude)
+        return AutoplayResult(
+            ids: fallback, seedIds: seedIds, exclude: exclude, cache: outcome.cache, effectivePercent: outcome.effectivePercent)
     }
 
     /// The song as the library has it, or as found online.

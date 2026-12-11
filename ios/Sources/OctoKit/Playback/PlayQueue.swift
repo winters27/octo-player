@@ -228,6 +228,89 @@ public struct PlayQueue: Sendable, Equatable {
         }
     }
 
+    /// Replaces upcoming entries matching `matching` with `replacement`, leaving the played
+    /// history, the currently playing song, any `leadingPinned` entries (before the first matching
+    /// entry), and any `trailingPinned` entries (non-matching entries from the first matching entry
+    /// onward) intact. Rebuilds `order` as a valid permutation of `0..<items.count` under both
+    /// sequential and shuffled playback.
+    public mutating func replaceUpcomingMatching(_ matching: (QueueItem) -> Bool, replacement: [QueueItem]) {
+        guard !items.isEmpty, items.indices.contains(current) else { return }
+        let stampedNew = stamped(replacement)
+        let upcomingIndices = upcoming()
+        let partition = partitionUpcomingForRetune(upcomingIndices) { matching(items[$0]) }
+        let removedSet = Set(partition.replaceable)
+        if removedSet.isEmpty && stampedNew.isEmpty { return }
+
+        if !shuffle {
+            let playedIndices = Array(0..<current)
+            let leadingItems = partition.leadingPinned.map { items[$0] }
+            let trailingItems = partition.trailingPinned.map { items[$0] }
+            let oldOrder = order
+
+            var newItems: [QueueItem] = []
+            newItems.reserveCapacity(items.count - removedSet.count + stampedNew.count)
+            var oldToNew: [Int: Int] = [:]
+
+            for idx in playedIndices {
+                oldToNew[idx] = newItems.count
+                newItems.append(items[idx])
+            }
+            let newCurrent = newItems.count
+            oldToNew[current] = newCurrent
+            newItems.append(items[current])
+
+            for (offset, idx) in partition.leadingPinned.enumerated() {
+                oldToNew[idx] = newItems.count
+                newItems.append(leadingItems[offset])
+            }
+            let replacementStart = newItems.count
+            newItems.append(contentsOf: stampedNew)
+            let replacementRange = Array(replacementStart..<(replacementStart + stampedNew.count))
+            for (offset, idx) in partition.trailingPinned.enumerated() {
+                oldToNew[idx] = newItems.count
+                newItems.append(trailingItems[offset])
+            }
+
+            var rebuiltOrder = oldOrder.compactMap { oldToNew[$0] }
+            let anchorIdx = partition.leadingPinned.last.flatMap { oldToNew[$0] } ?? newCurrent
+            if let pos = rebuiltOrder.firstIndex(of: anchorIdx) {
+                rebuiltOrder.insert(contentsOf: replacementRange, at: pos + 1)
+            } else {
+                rebuiltOrder.append(contentsOf: replacementRange)
+            }
+
+            items = newItems
+            current = newCurrent
+            order = rebuiltOrder
+            return
+        }
+
+        let playedIndices = played().map(\.index)
+        var newItems: [QueueItem] = []
+        newItems.reserveCapacity(items.count - removedSet.count + stampedNew.count)
+        var oldToNew: [Int: Int] = [:]
+        for idx in items.indices where !removedSet.contains(idx) {
+            oldToNew[idx] = newItems.count
+            newItems.append(items[idx])
+        }
+        let replacementStart = newItems.count
+        newItems.append(contentsOf: stampedNew)
+        let replacementRange = Array(replacementStart..<(replacementStart + stampedNew.count))
+
+        guard let newCurrent = oldToNew[current] else { return }
+        var rebuiltOrder: [Int] = []
+        rebuiltOrder.reserveCapacity(newItems.count)
+        rebuiltOrder.append(contentsOf: playedIndices.compactMap { oldToNew[$0] })
+        rebuiltOrder.append(newCurrent)
+        rebuiltOrder.append(contentsOf: partition.leadingPinned.compactMap { oldToNew[$0] })
+        rebuiltOrder.append(contentsOf: replacementRange)
+        rebuiltOrder.append(contentsOf: partition.trailingPinned.compactMap { oldToNew[$0] })
+
+        items = newItems
+        current = newCurrent
+        order = rebuiltOrder
+    }
+
     /// Moves the song on now.
     public mutating func setCurrent(_ index: Int) {
         guard items.indices.contains(index) else { return }

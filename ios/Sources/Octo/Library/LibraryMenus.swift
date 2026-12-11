@@ -84,6 +84,9 @@ struct SongMenuItems<Extras: View>: View {
     private var queued: Song { track.isFound ? song : track.queueSong }
     private var state: LibraryState { actions.state }
 
+    /// The three quick actions shown side by side at the top of the song menu.
+    private static var quick: Set<SongAction> { [.playNext, .addToQueue, .startRadio] }
+
     /// The rows that take the song away, the last group.
     private static var takesAway: Set<SongAction> { [.removeFromPlaylist, .deleteFromPhone, .removeFromMyLibrary, .deleteFromDisk] }
 
@@ -98,7 +101,13 @@ struct SongMenuItems<Extras: View>: View {
         ForEach(Array(groups.prefix(last).enumerated()), id: \.offset) { index, group in
             if index == 0, group.first == .playNext {
                 ControlGroup {
-                    ForEach(group, id: \.self) { row($0) }
+                    ForEach(group.filter(Self.quick.contains), id: \.self) { row($0) }
+                }
+                let below = group.filter { !Self.quick.contains($0) }
+                if !below.isEmpty {
+                    Section {
+                        ForEach(below, id: \.self) { row($0) }
+                    }
                 }
             } else {
                 Section {
@@ -123,6 +132,7 @@ struct SongMenuItems<Extras: View>: View {
         let place = menuPlace(context, albumId: track.albumId, artistId: track.artistId)
         let kept = state.kept(track.id)
         let ownSong = offersRemoveOn(personal: state.personalIds.contains(track.id), serverMarksPersonal: state.marksPersonal)
+        let canDiscover = !AppSettings.shared.player.libraryOnly && actions.session.client != nil
         return songActions(
             find: track.isFound,
             radio: true,
@@ -136,7 +146,8 @@ struct SongMenuItems<Extras: View>: View {
             disk: actions.canDeleteFromDisk(track),
             requestCopy: family.outside.offersRequest,
             removeFromMine: family.removesFromMine && track.serverSongId != nil && ownSong,
-            findsToPlaylists: state.findsGoIn)
+            findsToPlaylists: state.findsGoIn,
+            discoveryRadio: canDiscover)
             // Phones have no way for an app to set a ringtone, a notification sound or an alarm.
             .filter { $0 != .setAsSound }
     }
@@ -150,6 +161,11 @@ struct SongMenuItems<Extras: View>: View {
             item("Add to queue", .addToQueue) { actions.addToQueueUndoable(queued) }
         case .startRadio:
             item("Start radio", .radio) { Task { await actions.startRadio(track, song: queued) } }
+        case .discoveryRadio:
+            item("Discovery radio", .sparkle) {
+                let target = actions.discoveryQuickStartTarget
+                Task { await actions.startRadio(track, song: queued, overridePercent: target) }
+            }
         case .download:
             if let save = family.outside.addLabel {
                 // A family member whose songs are saved rather than added.
@@ -383,15 +399,17 @@ struct CollectionMenuItems: View {
     /// they might do something.
     private var offered: [CollectionAction] {
         let spot = state.pinSpot(kind: subject.pinKind.rawValue, id: subject.itemId)
+        let canDiscover = !AppSettings.shared.player.libraryOnly && actions.session.client != nil
         switch subject {
         case .album(let album):
             let facts = actions.albumFacts[album.id]
             let canDownload = facts.map { $0.serverOnly.contains { state.kept($0) == nil } } ?? true
             let lossy = facts?.lossy ?? (state.canUpgrade ? 1 : 0)
             return albumActions(canDownload: canDownload, favorite: state.favoriteAlbumIds.contains(album.id), pin: spot,
-                                radio: true, lossy: lossy)
+                                radio: true, lossy: lossy, discoveryRadio: canDiscover)
         case .artist(let artist):
-            return artistActions(radio: true, favorite: state.favoriteArtistIds.contains(artist.id), pin: spot)
+            return artistActions(radio: true, favorite: state.favoriteArtistIds.contains(artist.id), pin: spot,
+                                 discoveryRadio: canDiscover)
         case .playlist(let playlist):
             let renames = (!playlist.family || playlist.familyMayRename) && !playlist.octoImport
             let deletes = (!playlist.family || playlist.familyMayDelete) && !playlist.octoImport
@@ -421,6 +439,17 @@ struct CollectionMenuItems: View {
                     switch target {
                     case .album(let id): await actions.startAlbumRadio(id)
                     case .artist(let id): await actions.startArtistRadio(id)
+                    case .playlist: break
+                    }
+                }
+            }
+        case .discoveryRadio:
+            item("Discovery radio", .sparkle) {
+                let pct = actions.discoveryQuickStartTarget
+                Task {
+                    switch target {
+                    case .album(let id): await actions.startAlbumRadio(id, overridePercent: pct)
+                    case .artist(let id): await actions.startArtistRadio(id, overridePercent: pct)
                     case .playlist: break
                     }
                 }
