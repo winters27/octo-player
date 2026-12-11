@@ -35,14 +35,19 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
+import app.winters.octo.radio.DEFAULT_RADIO_DISCOVERY_PERCENT
 import app.winters.octo.radio.RadioAdventure
 import app.winters.octo.radio.RadioDiscovery
 import app.winters.octo.radio.RadioTuning
 import app.winters.octo.radio.RadioVariety
+import app.winters.octo.radio.legacyRadioDiscoveryMirror
+import app.winters.octo.radio.needsDiscoveryReconcile
+import app.winters.octo.radio.resolveRadioDiscoveryPercent
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -442,14 +447,14 @@ data class PlaybackPrefs(
     // stream is ready before it starts.
     val streamQuality: String = "Original",
     val startAfter: StartAfter = StartAfter.Short,
-    // How Octo's radio is tuned (see RadioTuning).
-    val radioDiscovery: RadioDiscovery = RadioDiscovery.Balanced,
+    val radioDiscoveryPercent: Int = DEFAULT_RADIO_DISCOVERY_PERCENT,
+    val radioDiscovery: RadioDiscovery = legacyRadioDiscoveryMirror(DEFAULT_RADIO_DISCOVERY_PERCENT),
     val radioAdventure: RadioAdventure = RadioAdventure.Balanced,
     val radioVariety: RadioVariety = RadioVariety.Normal,
     val radioFavorites: Boolean = false,
 ) {
     // How radio and Autoplay pick their songs.
-    val radioTuning: RadioTuning get() = RadioTuning(radioDiscovery, radioAdventure, radioVariety, radioFavorites)
+    val radioTuning: RadioTuning get() = RadioTuning(radioDiscoveryPercent, radioAdventure, radioVariety, radioFavorites)
 }
 
 private val json = Json {
@@ -486,7 +491,13 @@ internal fun encodeSettings(settings: AppSettings, saveCount: Long, baseHash: St
 // main file it began from (null when it names none). Throws
 // SerializationException or IllegalArgumentException for words that are
 // not settings.
-internal class ReadSettings(val settings: AppSettings, val saveCount: Long, val migrated: MigratedFile?, val baseHash: String? = null) {
+internal class ReadSettings(
+    val settings: AppSettings,
+    val saveCount: Long,
+    val migrated: MigratedFile?,
+    val baseHash: String? = null,
+    val discoveryReconciled: Boolean = false,
+) {
     // Whether a pending file began from the main file with this count and
     // these bytes.
     fun beganFrom(count: Long, hash: String): Boolean = saveCount == count && baseHash == hash
@@ -498,8 +509,20 @@ internal fun decodeSettings(text: String, betweenSongs: () -> BetweenSongsFile? 
     val file = json.parseToJsonElement(text) as? JsonObject ?: throw SerializationException("The settings are not an object")
     val count = (file[SAVE_COUNT_KEY] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull ?: 0L
     val base = (file[BASE_HASH_KEY] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val playbackObj = file["playback"] as? JsonObject
+    val rawPercent = (playbackObj?.get("radioDiscoveryPercent") as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+    val rawLegacy = (playbackObj?.get("radioDiscovery") as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val reconciled = needsDiscoveryReconcile(rawPercent, rawLegacy)
+    val resolvedPercent = resolveRadioDiscoveryPercent(rawPercent, rawLegacy)
     val migrated = migratedBetweenSongs(file, betweenSongs)
-    return ReadSettings(json.decodeFromJsonElement(AppSettings.serializer(), migrated?.json ?: file).settled(), count, migrated, base)
+    val decoded = json.decodeFromJsonElement(AppSettings.serializer(), migrated?.json ?: file)
+    val fixed = decoded.copy(
+        playback = decoded.playback.copy(
+            radioDiscoveryPercent = resolvedPercent,
+            radioDiscovery = legacyRadioDiscoveryMirror(resolvedPercent),
+        ),
+    ).settled()
+    return ReadSettings(fixed, count, migrated, base, discoveryReconciled = reconciled)
 }
 
 internal fun encodeBetweenSongsFile(choice: BetweenSongsFile): ByteArray =

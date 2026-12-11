@@ -36,16 +36,16 @@ import app.winters.octo.design.Spinner
 import app.winters.octo.design.TextAction
 import app.winters.octo.design.Txt
 import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.applyGlobalRadioDefaultNow
 import app.winters.octo.desktop.liveradio.FIND_STATIONS_NEAR
 import app.winters.octo.desktop.liveradio.LIVE_RADIO
 import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.radio.LIVE_RADIO_ABOUT
 import app.winters.octo.radio.RadioAdventure
-import app.winters.octo.radio.RadioDiscovery
 import app.winters.octo.radio.RadioVariety
 import app.winters.octo.radio.SONG_RADIO
 import app.winters.octo.radio.SONG_RADIO_ABOUT
-import app.winters.octo.radio.discoveryRowLook
+import app.winters.octo.radio.settingsDiscoveryConflict
 import app.winters.octo.desktop.liveradio.isOctoStation
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.playServerStation
@@ -82,16 +82,19 @@ internal fun RadioRows(app: AppState, settings: AppSettings) {
 private fun SongRadioRows(app: AppState, settings: AppSettings) {
     val playback = settings.playback
     SettingsCard(SONG_RADIO, OctoIcons.Radio, footer = SONG_RADIO_ABOUT) {
-        val discovery = discoveryRowLook(playback.radioDiscovery, settings.libraryOnly, where = "Playback")
-        if (discovery.choosable) {
-            ChoiceRow("Discovery", discovery.helper, RadioDiscovery.entries, playback.radioDiscovery, { it.label }) { d ->
-                app.settings.update { it.copy(playback = it.playback.copy(radioDiscovery = d)) }
-            }
-        } else {
-            SettingRow("Discovery", discovery.helper, dim = true) {
-                Txt(discovery.value, DesktopType.meta, OctoColors.TextMuted)
-            }
-        }
+        DiscoverySliderControl(
+            percent = playback.radioDiscoveryPercent,
+            libraryOnly = settings.libraryOnly,
+            where = "Playback",
+            conflict = settingsDiscoveryConflict(playback.radioDiscoveryPercent, app.activeRadioSession, settings.libraryOnly),
+            onCommit = { pct ->
+                app.settings.update { it.copy(playback = it.playback.copy(radioDiscoveryPercent = pct)) }
+            },
+            onApplyNow = { app.applyGlobalRadioDefaultNow() },
+            modifier = Modifier
+                .settingsRow("Discovery")
+                .padding(horizontal = RowInset, vertical = Space.L),
+        )
         ChoiceRow("Adventure", playback.radioAdventure.detail, RadioAdventure.entries, playback.radioAdventure, { it.label }) { a ->
             app.settings.update { it.copy(playback = it.playback.copy(radioAdventure = a)) }
         }

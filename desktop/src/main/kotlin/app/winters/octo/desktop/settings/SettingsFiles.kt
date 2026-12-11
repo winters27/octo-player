@@ -241,7 +241,7 @@ internal class SettingsOpening(
                 settings = read?.settings ?: AppSettings().settled(),
                 saveCount = count,
                 mainHash = hash,
-                write = used != null || read?.migrated?.untouched == false,
+                write = used != null || read?.migrated?.untouched == false || read?.discoveryReconciled == true,
                 pendingLeft = used != null,
                 stuckPending = stuck,
                 setAside = aside.takeIf { used == null },

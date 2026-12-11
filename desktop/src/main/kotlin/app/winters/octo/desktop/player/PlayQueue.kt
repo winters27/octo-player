@@ -6,6 +6,7 @@ import app.winters.octo.playback.insertIntoShuffle
 import app.winters.octo.playback.movedSource
 import app.winters.octo.playback.removeFromShuffle
 import app.winters.octo.playback.shuffleRankFor
+import app.winters.octo.radio.partitionUpcomingForRetune
 import app.winters.octo.subsonic.Song
 import kotlin.random.Random
 
@@ -184,6 +185,30 @@ class PlayQueue(private val random: Random = Random.Default) {
         val coming = upcoming.map { it.key }
         if (current < 0 || coming.isEmpty()) return false
         edit(undoable = true) { coming.forEach(::takeOut) }
+        return true
+    }
+
+    fun replaceUpcomingMatching(
+        isReplaceable: (QueueEntry) -> Boolean,
+        replacement: List<Song>,
+        source: QueueSource,
+        pinnedKeys: Set<Long> = emptySet(),
+    ): Boolean {
+        if (current < 0) return false
+        val coming = upcoming
+        val partition = partitionUpcomingForRetune(coming) { it.key !in pinnedKeys && isReplaceable(it) }
+        if (partition.replaceable.isEmpty() && replacement.isEmpty()) return false
+        edit(undoable = false) {
+            val anchorKey = partition.leadingPinned.lastOrNull()?.key ?: currentEntry?.key
+            partition.replaceable.forEach { takeOut(it.key) }
+            if (replacement.isNotEmpty()) {
+                val anchorPos = anchorKey?.let { k -> entries.indexOfFirst { it.key == k } } ?: current
+                val insertAt = if (anchorPos >= 0) anchorPos + 1 else entries.size
+                val anchorRank = if (anchorPos >= 0) order.indexOf(anchorPos) else rank
+                val placed = if (anchorRank >= 0) anchorRank + 1 else order.size
+                insert(insertAt, replacement, source, placed)
+            }
+        }
         return true
     }
 

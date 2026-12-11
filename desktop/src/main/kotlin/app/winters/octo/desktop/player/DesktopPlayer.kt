@@ -162,6 +162,12 @@ interface DesktopPlayer : AutoCloseable {
     // Takes out every song still to come; the one playing plays on.
     fun clearUpcoming()
 
+    fun replaceUpcomingMatching(
+        isReplaceable: (QueueEntry) -> Boolean,
+        replacement: List<Song>,
+        source: QueueSource,
+    ) {}
+
     // Takes out the songs already played.
     fun removePlayed()
 

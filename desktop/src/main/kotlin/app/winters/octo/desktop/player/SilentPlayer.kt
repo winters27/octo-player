@@ -249,6 +249,15 @@ class SilentPlayer(
 
     override fun clearUpcoming() = edited { queue.clearUpcoming(); false }
 
+    override fun replaceUpcomingMatching(
+        isReplaceable: (QueueEntry) -> Boolean,
+        replacement: List<Song>,
+        source: QueueSource,
+    ) = edited {
+        queue.replaceUpcomingMatching(isReplaceable, replacement, source)
+        false
+    }
+
     override fun removePlayed() = edited { queue.removePlayed(); false }
 
     override fun undo(): Boolean {

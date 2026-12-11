@@ -24,18 +24,19 @@ class AutoplayTest {
     private val songs = (1..2).map { Song("s$it", "Song $it", duration = 100) }
     private val more = listOf(Song("m1", "More 1", duration = 100), Song("m2", "More 2", duration = 100))
 
-    private class Setup(val player: SilentPlayer, val on: MutableStateFlow<Boolean>, val asked: MutableList<String>)
+    private class Setup(val player: SilentPlayer, val on: MutableStateFlow<Boolean>, val asked: MutableList<String>, val autoplay: Autoplay)
 
     private fun TestScope.setUp(on: Boolean = true, found: List<Song> = more): Setup {
         val player = SilentPlayer(clock = { testScheduler.currentTime }, random = Random(1))
         val enabled = MutableStateFlow(on)
         val asked = mutableListOf<String>()
-        Autoplay(player, enabled, backgroundScope, pick = { seed, exclude ->
+        val autoplay = Autoplay(player, enabled, backgroundScope, pick = { seed, exclude ->
             asked += seed.id
             found.filter { it.id !in exclude }
-        }).start()
+        })
+        autoplay.start()
         runCurrent()
-        return Setup(player, enabled, asked)
+        return Setup(player, enabled, asked, autoplay)
     }
 
     private fun TestScope.elapse(ms: Long) {
@@ -94,6 +95,22 @@ class AutoplayTest {
         s.player.resume()
         elapse(5_000)
         assertEquals(listOf("s2"), s.asked)
+    }
+
+    @Test
+    fun clearDoneForWithoutRecheckDoesNotStartParallelFetch() = runTest {
+        val s = setUp(found = emptyList())
+        s.player.play(songs, 1)
+        elapse(90_000)
+        assertEquals(listOf("s2"), s.asked)
+
+        s.autoplay.clearDoneFor(recheck = false)
+        elapse(5_000)
+        assertEquals(listOf("s2"), s.asked)
+
+        s.autoplay.clearDoneFor(recheck = true)
+        elapse(2_000)
+        assertEquals(listOf("s2", "s2"), s.asked)
     }
 
     @Test

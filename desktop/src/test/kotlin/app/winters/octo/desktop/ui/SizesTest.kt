@@ -54,6 +54,7 @@ class SizesTest {
         "pages/LiveRadioPage.kt",
         "pages/RadioStationsSection.kt",
         "ui/LiveRadioParts.kt",
+        "pages/DiscoverySliderControl.kt",
     )
 
     private val root = File("src/main/kotlin/app/winters/octo/desktop")

@@ -134,14 +134,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import coil3.ImageLoader
 import okhttp3.OkHttpClient
 import app.winters.octo.desktop.queue.StationRefill
 import app.winters.octo.playback.STATION_BATCH
 import app.winters.octo.playback.isStationId
+import app.winters.octo.radio.ALL_NEW_EMPTY_NOTICE
+import app.winters.octo.radio.ActiveRadioSession
+import app.winters.octo.radio.effectiveDiscoveryPercent
 import app.winters.octo.subsonic.OCTO_STATIONS
 import app.winters.octo.desktop.liveradio.LiveRadioModel
 import app.winters.octo.liveradio.RadioBrowser
@@ -705,26 +710,80 @@ class AppState(
         more = { id, after -> connection?.client?.stationSongs(id, STATION_BATCH, after).orEmpty() },
     ).also { it.start() }
 
+    var activeRadioSession by mutableStateOf<ActiveRadioSession<Song>?>(null)
+    internal var activeRadioSeeds: List<Song> = emptyList()
+    internal var activeRadioSource: QueueSource? = null
+    internal var activeRadioAnchorKey: Long? = null
+    internal var replacingRadioQueue: Boolean = false
+    internal var radioClearedUpcomingForKey: Long? = null
+    internal var radioJob: Job? = null
+    internal var radioSessionSeq: Long = 0L
+    @Volatile internal var radioStarting: Boolean = false
+    internal val radioStandsDownTick = MutableStateFlow(0)
+
+    internal fun clearActiveRadioSession(cancelJob: Boolean = false) {
+        if (cancelJob) {
+            radioJob?.cancel()
+            radioJob = null
+        }
+        radioStarting = false
+        radioSessionSeq++
+        activeRadioSession = null
+        activeRadioSeeds = emptyList()
+        activeRadioSource = null
+        activeRadioAnchorKey = null
+        radioClearedUpcomingForKey = null
+        radioStandsDownTick.value = radioStandsDownTick.value + 1
+    }
+
     // Keeps music playing when the queue runs out, when the listener wants it.
     val autoplay = Autoplay(
         player,
         settings.state.map { it.playback.autoplay }.stateIn(scope, SharingStarted.Eagerly, settings.current.playback.autoplay),
         scope,
         pick = { seed, exclude ->
-            val recent = player.state.value.queue.takeLast(30)
-            val before = recent.map { it.song }
+            val state = player.state.value
+            val playHistory = (state.played + listOfNotNull(state.current)).takeLast(30)
+            val before = playHistory.map { it.song }.let { list ->
+                if (list.lastOrNull()?.id == seed.id) list.dropLast(1) else list
+            }
             // The listener's own songs keep Autoplay near their taste.
-            val anchors = recent.filter { it.source != QueueSource.Autoplay && it.song.id != seed.id }.map { it.song }.takeLast(10).reversed()
+            val anchors = playHistory
+                .filter { it.source != QueueSource.Autoplay && it.song.id != seed.id }
+                .map { it.song }
+                .takeLast(10)
+                .reversed()
+            val libOnly = settings.current.libraryOnly
+            val baseTuning = settings.current.playback.radioTuning
+            val effPct = effectiveDiscoveryPercent(baseTuning.clampedDiscoveryPercent, activeRadioSession?.overridePercent, libOnly)
+            val tuning = baseTuning.copy(discoveryPercent = effPct)
             withContext(Dispatchers.Default) {
                 autoplaySongs(
                     seed, exclude, connection?.client, library?.index, before, anchors,
-                    rating = { ratingOf(it) }, tuning = settings.current.playback.radioTuning,
-                    libraryOnly = settings.current.libraryOnly,
+                    rating = { ratingOf(it) }, tuning = tuning,
+                    libraryOnly = libOnly,
                 )
             }
         },
-        standsDown = stationRefill::keepsGoing,
-        standsDownChanged = stationRefill.settled,
+        standsDown = { state ->
+            stationRefill.keepsGoing(state) ||
+                radioStarting ||
+                radioJob?.isActive == true ||
+                activeRadioSession?.isRetuning == true ||
+                (activeRadioSession?.appliedPercent == 100 &&
+                    activeRadioSession?.shortfallNotice == ALL_NEW_EMPTY_NOTICE)
+        },
+        standsDownChanged = merge(stationRefill.settled, radioStandsDownTick),
+        effectiveDiscoveryPercent = {
+            effectiveDiscoveryPercent(
+                settings.current.playback.radioDiscoveryPercent,
+                activeRadioSession?.overridePercent,
+                settings.current.libraryOnly,
+            )
+        },
+        onCommitted = { seed, songs, effPct ->
+            onAutoplayCommitted(seed, songs, effPct)
+        },
     ).also { it.start() }
 
     // ---- End of the queue's edits ----
@@ -761,6 +820,7 @@ class AppState(
         watchProblems()
         followLive()
         followAnimatedArt()
+        followRadioSession()
         // Songs queued at one of the server's addresses are asked for again
         // at the other once it moves between them.
         accounts.onRouteMoved = player::reconnect
@@ -836,7 +896,61 @@ class AppState(
         }
     }
 
+    private fun followRadioSession() {
+        scope.launch {
+            settings.state.map { it.libraryOnly }.distinctUntilChanged().drop(1).collect { libraryOnly ->
+                val session = activeRadioSession
+                autoplay.clearDoneFor(recheck = session == null)
+                if (session == null) return@collect
+                val target = effectiveDiscoveryPercent(
+                    settings.current.playback.radioDiscoveryPercent,
+                    session.overridePercent,
+                    libraryOnly,
+                )
+                retuneActiveRadio(target, isSessionOverride = false)
+            }
+        }
+        scope.launch {
+            settings.state.map { it.playback.radioDiscoveryPercent }.distinctUntilChanged().drop(1).collect { newPct ->
+                val session = activeRadioSession
+                if (session != null && session.overridePercent != null) return@collect
+                autoplay.clearDoneFor(recheck = session == null)
+                if (session == null) return@collect
+                retuneActiveRadio(newPct, isSessionOverride = false)
+            }
+        }
+        scope.launch {
+            var prevCurrentKey: Long? = null
+            var prevHadUpcoming = false
+            player.state.collect { state ->
+                val currentKey = state.current?.key
+                val hadUpcoming = prevHadUpcoming
+                val sameCurrent = prevCurrentKey != null && prevCurrentKey == currentKey
+                prevCurrentKey = currentKey
+                prevHadUpcoming = state.upcoming.isNotEmpty()
+                if (state.upcoming.isNotEmpty()) radioClearedUpcomingForKey = null
+                val session = activeRadioSession ?: return@collect
+                if (replacingRadioQueue) return@collect
+                val liveNow = state.live != null || state.current?.song?.id?.let(::isRadio) == true
+                val clearedUpcoming = sameCurrent && hadUpcoming && state.upcoming.isEmpty() && !session.isRetuning
+                if (clearedUpcoming && radioClearedUpcomingForKey != null && radioClearedUpcomingForKey == currentKey) {
+                    radioClearedUpcomingForKey = null
+                    return@collect
+                }
+                val source = activeRadioSource
+                val anchor = activeRadioAnchorKey
+                val queueReplaced = state.current != null &&
+                    !session.isRetuning &&
+                    state.queue.none { (source != null && it.source == source) || (anchor != null && it.key == anchor) }
+                if (state.current == null || liveNow || clearedUpcoming || queueReplaced) {
+                    clearActiveRadioSession()
+                }
+            }
+        }
+    }
+
     fun beforeQuit() {
+        clearActiveRadioSession(cancelJob = true)
         plays.flush()
         if (listeningRoot != null) queueKeeper.saveNow()
         liveLists.saveNow()
@@ -863,6 +977,7 @@ class AppState(
         offline.clearServerState()
         washCovers.clear()
         clearOverrides()
+        clearActiveRadioSession(cancelJob = true)
         together {
             show(connection, views)
             notice = note
@@ -1076,6 +1191,7 @@ class AppState(
     // Leaves the server in use: what was playing counts, the queue and live
     // lists are kept in its own folder for next time, and the player stops.
     private fun leaveServer() {
+        clearActiveRadioSession(cancelJob = true)
         plays.flush()
         if (listeningRoot != null) queueKeeper.saveNow()
         queueKeeper.folder = null
@@ -1103,6 +1219,7 @@ class AppState(
     }
 
     private fun signedOut() {
+        clearActiveRadioSession(cancelJob = true)
         val form = SignInForm(accounts.last)
         libraryWatch?.cancel()
         libraryWatch = null
@@ -1351,6 +1468,7 @@ class AppState(
         }
         val listName = { id: String -> playlists.firstOrNull { it.id == id }?.name ?: liveLists.byId(id)?.name }
         val name = source ?: queueNameFor(navigator.current.page, songs, listName)
+        clearActiveRadioSession()
         player.play(songs, if (shuffle) (songs.indices).random() else start, shuffle, QueueSource.Played(name))
         jumpList?.let { list -> jumpTargetFor(navigator.current.page, songs, listName)?.let(list::played) }
     }
@@ -1360,6 +1478,7 @@ class AppState(
     // order, so the songs added later still come after them.
     fun playStation(songs: List<Song>, start: Int, shuffle: Boolean, id: String, name: String) {
         if (songs.isEmpty()) return
+        clearActiveRadioSession()
         val order = if (shuffle) songs.shuffled() else songs
         player.play(order, if (shuffle) 0 else start, false, QueueSource.Station(id, name))
     }

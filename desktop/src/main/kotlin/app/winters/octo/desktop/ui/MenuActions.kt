@@ -27,7 +27,7 @@ sealed interface SongPlace {
 }
 
 enum class SongAction {
-    Play, PlayNext, AddToQueue, StartRadio,
+    Play, PlayNext, AddToQueue, StartRadio, DiscoveryRadio,
     AddToLibrary, RequestCopy, AddToLastPlaylist, AddToPlaylist, Favourite, Rate, KeepOffline, FindFlac,
     GoToAlbum, GoToArtist, ShowInFolder,
     Details, FindSongs,
@@ -78,6 +78,7 @@ fun songMenuActions(
     // Whether any of the songs can go in a playlist: all but songs found
     // online on a server without octoPlaylistSongs, which would drop them.
     outsideToPlaylists: Boolean = true,
+    discoveryRadio: Boolean = false,
 ): List<List<SongAction>> {
     val one = count == 1
     val toPlaylists = !outside || outsideToPlaylists
@@ -85,9 +86,18 @@ fun songMenuActions(
     val movable = removable && movesInPlaylist
     val groups = listOf(
         if (place is SongPlace.Queue) {
-            listOfNotNull(SongAction.StartRadio.takeIf { one })
+            listOfNotNull(
+                SongAction.StartRadio.takeIf { one },
+                SongAction.DiscoveryRadio.takeIf { one && discoveryRadio },
+            )
         } else {
-            listOfNotNull(SongAction.Play, SongAction.PlayNext, SongAction.AddToQueue, SongAction.StartRadio.takeIf { one })
+            listOfNotNull(
+                SongAction.Play,
+                SongAction.PlayNext,
+                SongAction.AddToQueue,
+                SongAction.StartRadio.takeIf { one },
+                SongAction.DiscoveryRadio.takeIf { one && discoveryRadio },
+            )
         },
         listOfNotNull(
             SongAction.AddToLibrary.takeIf { outside && canAdd },
@@ -121,6 +131,7 @@ fun songActionLabel(action: SongAction, starred: Boolean, last: String? = null, 
     SongAction.PlayNext -> "Play next"
     SongAction.AddToQueue -> "Add to queue"
     SongAction.StartRadio -> "Start radio"
+    SongAction.DiscoveryRadio -> "Discovery radio"
     SongAction.AddToLibrary -> when {
         addLabel == null -> "Add to your library"
         starred -> "Remove from $SAVED"
@@ -156,7 +167,7 @@ fun starsLabel(rating: Int): String? = when {
 fun sharedRating(ratings: List<Int>): Int? = ratings.distinct().singleOrNull()
 
 enum class CollectionAction {
-    Play, Shuffle, PlayNext, AddToQueue, StartRadio,
+    Play, Shuffle, PlayNext, AddToQueue, StartRadio, DiscoveryRadio,
     AddToPlaylist, KeepOffline, FindFlac, Favourite,
     Pin, JumpList, MoveToFolder,
     GoToArtist,
@@ -171,8 +182,14 @@ private val Playing = listOf(CollectionAction.Play, CollectionAction.Shuffle, Co
 // `jumpList` is whether there is a jump list to pin it to (Windows).
 // `lossy` is how many of its songs a FLAC could replace, counted only when
 // the server can look for one; 0 leaves the row out.
-fun albumMenuActions(outside: Boolean = false, jumpList: Boolean = false, lossy: Int = 0, offline: Boolean = false): List<List<CollectionAction>> = listOf(
-    Playing + CollectionAction.StartRadio,
+fun albumMenuActions(
+    outside: Boolean = false,
+    jumpList: Boolean = false,
+    lossy: Int = 0,
+    offline: Boolean = false,
+    discoveryRadio: Boolean = false,
+): List<List<CollectionAction>> = listOf(
+    Playing + listOfNotNull(CollectionAction.StartRadio, CollectionAction.DiscoveryRadio.takeIf { discoveryRadio }),
     listOfNotNull(
         CollectionAction.AddToPlaylist,
         CollectionAction.KeepOffline.takeIf { offline && !outside },
@@ -184,8 +201,8 @@ fun albumMenuActions(outside: Boolean = false, jumpList: Boolean = false, lossy:
 ).filter { it.isNotEmpty() }
 
 // An artist's menu: playing them, a radio, and their heart.
-fun artistMenuActions(outside: Boolean = false): List<List<CollectionAction>> = listOf(
-    Playing + CollectionAction.StartRadio,
+fun artistMenuActions(outside: Boolean = false, discoveryRadio: Boolean = false): List<List<CollectionAction>> = listOf(
+    Playing + listOfNotNull(CollectionAction.StartRadio, CollectionAction.DiscoveryRadio.takeIf { discoveryRadio }),
     listOfNotNull(CollectionAction.Favourite.takeIf { !outside }),
 ).filter { it.isNotEmpty() }
 

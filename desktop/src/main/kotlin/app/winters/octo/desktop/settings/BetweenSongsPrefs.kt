@@ -8,6 +8,8 @@ import app.winters.octo.playback.LONGEST_CROSSFADE_SECONDS
 import app.winters.octo.playback.SHORTEST_CROSSFADE_SECONDS
 import app.winters.octo.playback.StoredBetweenSongs
 import app.winters.octo.playback.readBetweenSongs
+import app.winters.octo.radio.clampDiscoveryPercent
+import app.winters.octo.radio.legacyRadioDiscoveryMirror
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -47,7 +49,23 @@ internal fun PlaybackPrefs.edited(change: BetweenSongsChange): PlaybackPrefs = w
 internal fun PlaybackPrefs.mirrored(): PlaybackPrefs {
     val seconds = if (betweenSongs == BetweenSongs.Gapless) 0 else crossfadeLength.coerceIn(SHORTEST_CROSSFADE_SECONDS, LONGEST_CROSSFADE_SECONDS)
     val smart = betweenSongs == BetweenSongs.Automix
-    return if (legacyCrossfadeSeconds == seconds && legacySmartTransitions == smart) this else copy(legacyCrossfadeSeconds = seconds, legacySmartTransitions = smart)
+    val discoveryPct = clampDiscoveryPercent(radioDiscoveryPercent)
+    val discoveryMirror = legacyRadioDiscoveryMirror(discoveryPct)
+    return if (
+        legacyCrossfadeSeconds == seconds &&
+        legacySmartTransitions == smart &&
+        radioDiscoveryPercent == discoveryPct &&
+        radioDiscovery == discoveryMirror
+    ) {
+        this
+    } else {
+        copy(
+            legacyCrossfadeSeconds = seconds,
+            legacySmartTransitions = smart,
+            radioDiscoveryPercent = discoveryPct,
+            radioDiscovery = discoveryMirror,
+        )
+    }
 }
 
 // The settings file's version once it has the Between songs choice, and

@@ -33,6 +33,7 @@ import app.winters.octo.desktop.setRating
 import app.winters.octo.desktop.startAlbumRadio
 import app.winters.octo.desktop.startArtistRadio
 import app.winters.octo.desktop.startRadio
+import app.winters.octo.radio.discoveryQuickStartPercent
 import app.winters.octo.design.GlassField
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.Glyph
@@ -139,6 +140,7 @@ fun ColumnScope.SongMenu(
             val index = app.library?.index
             val outsideSongs = songs.filter { isOutsideSong(it, index, canFetch = true) }
             val saved = outsideSongs.isNotEmpty() && outsideSongs.all(app::isStarred)
+            val canDiscoveryRadio = !app.settings.current.libraryOnly && app.connection != null
             songMenuActions(
                 songs.size,
                 place,
@@ -156,6 +158,7 @@ fun ColumnScope.SongMenu(
                 outsideToPlaylists = app.playlistSongs || songs.any { !it.isExternal },
                 canRemoveFromMine = offersRemoveFromMyLibrary(me) &&
                     songs.all { offersRemoveOn(it.octoPersonal, index?.marksPersonal == true) },
+                discoveryRadio = canDiscoveryRadio && one != null && !isOpenedFile(one.id),
             ).forEachIndexed { index, group ->
                 if (index > 0) MenuSeparator()
                 group.forEach { action ->
@@ -166,6 +169,19 @@ fun ColumnScope.SongMenu(
                         SongAction.PlayNext -> MenuRow(label, { app.playNext(songs); close() }, OctoIcons.PlayNext)
                         SongAction.AddToQueue -> MenuRow(label, { app.addToQueue(songs); close() }, OctoIcons.AddToQueue)
                         SongAction.StartRadio -> MenuRow(label, { one?.let(app::startRadio); close() }, OctoIcons.Radio)
+                        SongAction.DiscoveryRadio -> MenuRow(
+                            label,
+                            {
+                                one?.let {
+                                    app.startRadio(
+                                        it,
+                                        overridePercent = discoveryQuickStartPercent(app.settings.current.playback.radioDiscoveryPercent),
+                                    )
+                                }
+                                close()
+                            },
+                            OctoIcons.Radio,
+                        )
                         // Asks for the picked songs the library does not have,
                         // or for an account that saves, saves them (or takes
                         // them off Saved once every one is).
@@ -338,11 +354,29 @@ fun ColumnScope.AlbumMenu(app: AppState, album: Album, close: () -> Unit, outsid
     val lossy = remember(album.id, library, upgrades?.canUpgrade, outside) {
         if (upgrades?.canUpgrade == true && !outside && library != null) upgradableOf(albumSongs, upgrades) else emptyList()
     }
-    albumMenuActions(outside, jumpList = jumpList != null, lossy = lossy.size, offline = offlineAllowed).forEachIndexed { index, group ->
+    val canDiscoveryRadio = !app.settings.current.libraryOnly && app.connection != null
+    albumMenuActions(
+        outside,
+        jumpList = jumpList != null,
+        lossy = lossy.size,
+        offline = offlineAllowed,
+        discoveryRadio = canDiscoveryRadio,
+    ).forEachIndexed { index, group ->
         if (index > 0) MenuSeparator()
         group.forEach { action ->
             when (action) {
                 CollectionAction.StartRadio -> MenuRow("Start radio", { app.startAlbumRadio(album.id); close() }, OctoIcons.Radio)
+                CollectionAction.DiscoveryRadio -> MenuRow(
+                    "Discovery radio",
+                    {
+                        app.startAlbumRadio(
+                            album.id,
+                            overridePercent = discoveryQuickStartPercent(app.settings.current.playback.radioDiscoveryPercent),
+                        )
+                        close()
+                    },
+                    OctoIcons.Radio,
+                )
                 CollectionAction.KeepOffline -> {
                     val kept = albumSongs.isNotEmpty() && albumSongs.all { app.offline.isKeptByHand(it.id) }
                     MenuRow(
@@ -401,11 +435,24 @@ private fun askToFindFlac(app: AppState, upgrades: UpgradeModel, name: String, s
 @Composable
 fun ColumnScope.ArtistMenu(app: AppState, id: String, name: String, starred: String?, close: () -> Unit, outside: Boolean = false) {
     MenuTitle(name)
-    artistMenuActions(outside).forEachIndexed { index, group ->
+    val canDiscoveryRadio = !app.settings.current.libraryOnly && app.connection != null
+    artistMenuActions(outside, discoveryRadio = canDiscoveryRadio).forEachIndexed { index, group ->
         if (index > 0) MenuSeparator()
         group.forEach { action ->
             when (action) {
                 CollectionAction.StartRadio -> MenuRow("Start radio", { app.startArtistRadio(id, name); close() }, OctoIcons.Radio)
+                CollectionAction.DiscoveryRadio -> MenuRow(
+                    "Discovery radio",
+                    {
+                        app.startArtistRadio(
+                            id,
+                            name,
+                            overridePercent = discoveryQuickStartPercent(app.settings.current.playback.radioDiscoveryPercent),
+                        )
+                        close()
+                    },
+                    OctoIcons.Radio,
+                )
                 CollectionAction.Favourite -> {
                     val on = app.isArtistStarred(id, starred)
                     MenuRow(if (on) "Remove from favorites" else "Add to favorites", { app.setArtistStarred(id, !on); close() }, if (on) OctoIcons.Liked else OctoIcons.Like)

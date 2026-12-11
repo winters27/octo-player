@@ -1,7 +1,6 @@
 package app.winters.octo.desktop
 
 import app.winters.octo.desktop.library.LibraryIndex
-import app.winters.octo.radio.RadioDiscovery
 import app.winters.octo.radio.RadioTuning
 import app.winters.octo.subsonic.Song
 import org.junit.Assert.assertEquals
@@ -11,7 +10,7 @@ import org.junit.Test
 import kotlin.random.Random
 
 class RadioSongsTest {
-    private val LibraryOnly = RadioTuning(discovery = RadioDiscovery.LibraryOnly)
+    private val LibraryOnly = RadioTuning(discoveryPercent = 0)
 
     private val library = LibraryIndex(
         listOf(

@@ -57,6 +57,7 @@ import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.server.Connection
 import app.winters.octo.desktop.server.userMessage
 import app.winters.octo.desktop.startArtistRadio
+import app.winters.octo.radio.discoveryQuickStartPercent
 import app.winters.octo.desktop.ui.ArtistMenu
 import app.winters.octo.desktop.ui.Load
 import app.winters.octo.desktop.ui.LoadingLine
@@ -241,6 +242,19 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                     val starred = app.isArtistStarred(id, index?.artists?.firstOrNull { it.id == id }?.starred)
                     HeaderIcon(if (starred) OctoIcons.Liked else OctoIcons.Like, if (starred) "Remove from favorites" else "Add to favorites", { app.setArtistStarred(id, !starred) })
                     HeaderIcon(OctoIcons.Radio, "Start radio", { app.startArtistRadio(id, name) })
+                    if (!settings.libraryOnly && app.connection != null && besideName) {
+                        TextAction(
+                            "Discovery radio",
+                            {
+                                app.startArtistRadio(
+                                    id,
+                                    name,
+                                    overridePercent = discoveryQuickStartPercent(settings.playback.radioDiscoveryPercent),
+                                )
+                            },
+                            tint = OctoColors.TextSecondary,
+                        )
+                    }
                     MoreButton(app, "More for this artist") { close -> ArtistMenu(app, id, name, index?.artists?.firstOrNull { it.id == id }?.starred, close) }
                 }
             }

@@ -4,19 +4,31 @@ import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.library.artistPlayAlbums
 import app.winters.octo.desktop.library.creditedSongs
 import app.winters.octo.desktop.library.libraryOnlySongs
+import app.winters.octo.desktop.library.outsideIds
 import app.winters.octo.desktop.library.sortAlbums
+import app.winters.octo.desktop.queue.mixAutoplaySongs
 import app.winters.octo.desktop.queue.radioName
 import app.winters.octo.desktop.server.userMessage
+import app.winters.octo.playback.AUTOPLAY_BATCH
 import app.winters.octo.playback.QueueSource
-import app.winters.octo.radio.RadioDiscovery
+import app.winters.octo.radio.ALL_NEW_EMPTY_NOTICE
+import app.winters.octo.radio.ALL_NEW_SHORTFALL_NOTICE
+import app.winters.octo.radio.ActiveRadioSession
+import app.winters.octo.radio.DualBucketCache
+import app.winters.octo.radio.LIBRARY_ONLY_EMPTY_NOTICE
 import app.winters.octo.radio.RadioInput
+import app.winters.octo.radio.RadioSessionKind
 import app.winters.octo.radio.RadioTuning
+import app.winters.octo.radio.clampDiscoveryPercent
+import app.winters.octo.radio.effectiveDiscoveryPercent
+import app.winters.octo.radio.partitionUpcomingForRetune
 import app.winters.octo.radio.radioMix
 import app.winters.octo.radio.radioSong
 import app.winters.octo.sort.SortList
 import app.winters.octo.subsonic.FAMILY_PLAYLISTS_EXTENSION
 import app.winters.octo.subsonic.PLAYLIST_SONGS_EXTENSION
 import app.winters.octo.subsonic.Song
+import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.subsonic.songsToRemove
 import kotlinx.coroutines.Dispatchers
@@ -91,18 +103,29 @@ fun radioSongs(
     tuning: RadioTuning = RadioTuning(),
     now: Long = System.currentTimeMillis(),
     random: Random = Random.Default,
+    before: List<Song> = listOf(first),
 ): List<Song> {
     val known = HashMap<String, Song>()
     index?.songs?.forEach { known[it.id] = it }
     similar.forEach { known.putIfAbsent(it.id, it) }
     // The library's copy of a song the server suggested has no word of who suggested it.
     val suggestedBy = similar.mapNotNull { s -> s.octoSuggestedBy?.let { s.id to it } }.toMap()
+    val outside = outsideIds(similar, index, canFetch = false)
+    val ownedFromSimilar = similar.filter { it.id !in outside }
+    val librarySongs = when {
+        index == null -> ownedFromSimilar
+        ownedFromSimilar.isEmpty() -> index.songs
+        else -> {
+            val unsyncedOwned = ownedFromSimilar.filter { !index.hasSong(it.id) }
+            if (unsyncedOwned.isEmpty()) index.songs else index.songs + unsyncedOwned
+        }
+    }
     val mixed = radioMix(
         RadioInput(
             seeds = seeds.map { it.radioSong(rating(it)) },
-            library = index?.songs.orEmpty().map { it.radioSong(rating(it)) },
+            library = librarySongs.map { it.radioSong(rating(it)) },
             suggested = similar.map { it.radioSong(rating(it)) },
-            before = listOf(first.radioSong(rating(first))),
+            before = before.map { it.radioSong(rating(it)) },
             exclude = exclude + first.id,
             now = now,
             tuning = tuning,
@@ -111,51 +134,170 @@ fun radioSongs(
         random,
     ).mapNotNull { known[it.id] }
         .map { song -> suggestedBy[song.id]?.let { song.copy(octoSuggestedBy = it) } ?: song }
-    val owned = index?.songs?.mapTo(HashSet()) { it.id }.orEmpty()
     return mixed.ifEmpty {
-        radioPicks(first, similar).filter { it.id !in exclude && (tuning.discovery != RadioDiscovery.LibraryOnly || it.id in owned) }
+        val owned = librarySongs.mapTo(HashSet()) { it.id }
+        radioPicks(first, similar).filter {
+            it.id !in exclude && when (tuning.clampedDiscoveryPercent) {
+                0 -> it.id in owned
+                100 -> it.id !in owned
+                else -> true
+            }
+        }
     }
 }
 
+internal fun partitionSuggestions(similar: List<Song>, index: LibraryIndex?): Pair<List<Song>, List<Song>> {
+    val outside = outsideIds(similar, index, canFetch = false)
+    return similar.partition { song -> song.id in outside && (index == null || !index.hasSong(song.id)) }
+}
+
+internal fun radioShortfallNotice(effectivePercent: Int, picks: List<Song>, targetCount: Int = RADIO_SONGS): String? =
+    when (clampDiscoveryPercent(effectivePercent)) {
+        100 -> when {
+            picks.isEmpty() -> ALL_NEW_EMPTY_NOTICE
+            picks.size < targetCount -> ALL_NEW_SHORTFALL_NOTICE
+            else -> null
+        }
+        0 -> if (picks.isEmpty()) LIBRARY_ONLY_EMPTY_NOTICE else null
+        else -> null
+    }
+
 // Plays the song now, then Octo's radio after it.
-fun AppState.startRadio(seed: Song) = startRadioFrom(seed, listOf(seed))
+fun AppState.startRadio(seed: Song, overridePercent: Int? = null) =
+    startRadioFrom(seed, listOf(seed), overridePercent = overridePercent)
 
 // Plays `first` now, then songs like `seeds` after it once the server has
 // answered; without an answer the library alone makes the radio. When
 // nothing comes of either, the song keeps playing alone and one quiet line
 // says so. Nothing is added if the listener has put on something else
 // meanwhile. `exclude` keeps songs out, like the rest of an album.
-fun AppState.startRadioFrom(first: Song, seeds: List<Song>, exclude: Set<String> = emptySet()) {
+fun AppState.startRadioFrom(
+    first: Song,
+    seeds: List<Song>,
+    exclude: Set<String> = emptySet(),
+    kind: RadioSessionKind = RadioSessionKind.SongRadio,
+    similarSeedId: String = first.id,
+    sourceName: String = radioName(first.title),
+    overridePercent: Int? = null,
+) {
     val client = connection?.client ?: return
-    val radio = QueueSource.Played(radioName(first.title))
+    radioJob?.cancel()
+    clearActiveRadioSession()
+    val sessionId = ++radioSessionSeq
+    val radio = QueueSource.Played(sourceName)
+    radioStarting = true
+    radioStandsDownTick.value = radioStandsDownTick.value + 1
     player.play(listOf(first), source = radio)
     val key = player.state.value.current?.key
-    val index = library?.index
-    scope.launch {
-        val similar = try {
-            libraryOnlySongs(client.similarSongs(first.id, settings.current.playback.radioTuning.suggestions), index, settings.state.value.libraryOnly)
-        } catch (e: SubsonicException) {
-            emptyList()
+    radioJob = scope.launch {
+        try {
+            finishRadioStart(client, first, seeds, exclude, kind, similarSeedId, sourceName, radio, key, sessionId, overridePercent)
+        } finally {
+            if (radioSessionSeq == sessionId) {
+                radioStarting = false
+                radioStandsDownTick.value = radioStandsDownTick.value + 1
+            }
         }
-        val picks = withContext(Dispatchers.Default) { radioSongs(first, seeds, similar, index, exclude, { ratingOf(it) }, settings.current.playback.radioTuning) }
-        if (player.state.value.queue.none { it.key == key }) return@launch
-        if (picks.isEmpty()) notice = "Couldn't find songs like ${first.title}" else player.addToQueue(picks, radio)
     }
+}
+
+private suspend fun AppState.finishRadioStart(
+    client: SubsonicClient,
+    first: Song,
+    seeds: List<Song>,
+    exclude: Set<String>,
+    kind: RadioSessionKind,
+    similarSeedId: String,
+    sourceName: String,
+    radio: QueueSource,
+    key: Long?,
+    sessionId: Long,
+    overridePercent: Int?,
+) {
+    val index = library?.index
+    val libraryOnly = settings.state.value.libraryOnly
+    val baseTuning = settings.current.playback.radioTuning
+    val cleanOverride = overridePercent?.let(::clampDiscoveryPercent)
+    val effectivePct = effectiveDiscoveryPercent(baseTuning.clampedDiscoveryPercent, cleanOverride, libraryOnly)
+    val tuning = baseTuning.copy(discoveryPercent = effectivePct)
+    val fetched = try {
+        client.similarSongs(similarSeedId, tuning.suggestions, discoveryPercent = effectivePct)
+    } catch (e: SubsonicException) {
+        null
+    }
+    val rawSimilar = fetched.orEmpty()
+    val similar = libraryOnlySongs(rawSimilar, index, libraryOnly)
+    val cache = if (fetched != null) {
+        val (fetchedOutside, fetchedLibrary) = partitionSuggestions(rawSimilar, index)
+        DualBucketCache<Song>().recordServerFetch(effectivePct, fetchedOutside, fetchedLibrary) { it.id }
+    } else {
+        DualBucketCache()
+    }
+    val picks = withContext(Dispatchers.Default) {
+        radioSongs(first, seeds, similar, index, exclude, { ratingOf(it) }, tuning)
+    }
+    if (radioSessionSeq != sessionId || player.state.value.queue.none { it.key == key }) return
+    val shortfall = radioShortfallNotice(effectivePct, picks)
+    if (picks.isEmpty()) {
+        if (effectivePct == 100 || effectivePct == 0) {
+            activeRadioSeeds = seeds
+            activeRadioSource = radio
+            activeRadioAnchorKey = key
+            activeRadioSession = ActiveRadioSession(
+                sessionId = sessionId,
+                kind = kind,
+                seedId = first.id,
+                similarSeedId = similarSeedId,
+                sourceName = sourceName,
+                excludeIds = exclude,
+                overridePercent = cleanOverride,
+                appliedPercent = effectivePct,
+                cache = cache,
+                shortfallNotice = shortfall,
+            )
+        }
+        notice = if (effectivePct == 100) ALL_NEW_EMPTY_NOTICE else "Couldn't find songs like ${first.title}"
+        return
+    }
+    activeRadioSeeds = seeds
+    activeRadioSource = radio
+    activeRadioAnchorKey = key
+    activeRadioSession = ActiveRadioSession(
+        sessionId = sessionId,
+        kind = kind,
+        seedId = first.id,
+        similarSeedId = similarSeedId,
+        sourceName = sourceName,
+        excludeIds = exclude,
+        overridePercent = cleanOverride,
+        appliedPercent = effectivePct,
+        cache = cache,
+        shortfallNotice = shortfall,
+    )
+    player.addToQueue(picks, radio)
 }
 
 // A radio for an artist: one of their songs, then songs like theirs. Their
 // songs come from the library, else from the server's top songs.
-fun AppState.startArtistRadio(artistId: String, name: String) {
+fun AppState.startArtistRadio(artistId: String, name: String, overridePercent: Int? = null) {
     val connection = connection ?: return
     val client = connection.client
     val index = library?.index
-    scope.launch {
+    radioJob?.cancel()
+    val sessionId = ++radioSessionSeq
+    val cleanOverride = overridePercent?.let(::clampDiscoveryPercent)
+    radioJob = scope.launch {
         val libraryOnly = settings.state.value.libraryOnly
-        val similar = try {
-            libraryOnlySongs(client.similarSongs(artistId, settings.current.playback.radioTuning.suggestions), index, libraryOnly)
+        val baseTuning = settings.current.playback.radioTuning
+        val effectivePct = effectiveDiscoveryPercent(baseTuning.clampedDiscoveryPercent, cleanOverride, libraryOnly)
+        val tuning = baseTuning.copy(discoveryPercent = effectivePct)
+        val fetched = try {
+            client.similarSongs(artistId, tuning.suggestions, discoveryPercent = effectivePct)
         } catch (e: SubsonicException) {
-            emptyList()
+            null
         }
+        val rawSimilar = fetched.orEmpty()
+        val similar = libraryOnlySongs(rawSimilar, index, libraryOnly)
         val own = index?.songs?.filter { song -> song.artistId == artistId || song.artists.any { it.id == artistId } }.orEmpty()
             .ifEmpty {
                 try {
@@ -165,40 +307,293 @@ fun AppState.startArtistRadio(artistId: String, name: String) {
                     emptyList()
                 }
             }
-        // Only my library, or Library songs only: with none of the artist's
-        // songs to open with, the radio opens with a library song, not one
-        // found online.
-        val ownedOnly = libraryOnly || settings.current.playback.radioTuning.discovery == RadioDiscovery.LibraryOnly
+        val ownedOnly = effectivePct == 0
         val owned = index?.songs?.mapTo(HashSet()) { it.id }.orEmpty()
         val first = radioSeed(own) ?: radioPicks(null, similar).firstOrNull { !ownedOnly || it.id in owned }
+        if (radioSessionSeq != sessionId) return@launch
         if (first == null) {
-            notice = "Couldn't find songs like $name"
+            notice = if (effectivePct == 100) ALL_NEW_EMPTY_NOTICE else "Couldn't find songs like $name"
             return@launch
         }
         val seeds = (listOf(first) + own.take(200)).distinctBy { it.id }
+        val cache = if (fetched != null) {
+            val (fetchedOutside, fetchedLibrary) = partitionSuggestions(rawSimilar, index)
+            DualBucketCache<Song>().recordServerFetch(effectivePct, fetchedOutside, fetchedLibrary) { it.id }
+        } else {
+            DualBucketCache()
+        }
         // Their own songs ride along as suggestions after the server's, so
         // a radio for an artist outside the library still plays more of them.
-        val picks = withContext(Dispatchers.Default) { radioSongs(first, seeds, similar + own, index, emptySet(), { ratingOf(it) }, settings.current.playback.radioTuning) }
-        player.play(listOf(first) + picks, source = QueueSource.Played(radioName(name)))
+        val picks = withContext(Dispatchers.Default) {
+            radioSongs(first, seeds, similar + own, index, emptySet(), { ratingOf(it) }, tuning)
+        }
+        if (radioSessionSeq != sessionId) return@launch
+        val sourceName = radioName(name)
+        val radio = QueueSource.Played(sourceName)
+        val shortfall = radioShortfallNotice(effectivePct, picks)
+        activeRadioSession = null
+        activeRadioSource = null
+        activeRadioAnchorKey = null
+        activeRadioSeeds = emptyList()
+        player.play(listOf(first) + picks, source = radio)
+        val key = player.state.value.current?.key
+        activeRadioSeeds = seeds
+        activeRadioSource = radio
+        activeRadioAnchorKey = key
+        activeRadioSession = ActiveRadioSession(
+            sessionId = sessionId,
+            kind = RadioSessionKind.ArtistRadio,
+            seedId = first.id,
+            similarSeedId = artistId,
+            sourceName = sourceName,
+            excludeIds = emptySet(),
+            overridePercent = cleanOverride,
+            appliedPercent = effectivePct,
+            cache = cache,
+            shortfallNotice = shortfall,
+        )
+        if (picks.isEmpty() && effectivePct == 100) {
+            notice = ALL_NEW_EMPTY_NOTICE
+        }
     }
 }
 
 // A radio for an album: its most played song, then songs like the album,
 // leaving the rest of the album out.
-fun AppState.startAlbumRadio(albumId: String) {
-    scope.launch {
+fun AppState.startAlbumRadio(albumId: String, overridePercent: Int? = null) {
+    radioJob?.cancel()
+    val sessionId = ++radioSessionSeq
+    radioJob = scope.launch {
         val songs = try {
             albumSongs(albumId)
         } catch (e: SubsonicException) {
             notice = "Couldn't start album radio: ${e.userMessage()}"
             return@launch
         }
+        if (radioSessionSeq != sessionId) return@launch
         val first = radioSeed(songs)
         if (first == null) {
             notice = "Couldn't find songs for this album"
             return@launch
         }
-        startRadioFrom(first, songs, exclude = songs.map { it.id }.toSet())
+        val client = connection?.client ?: return@launch
+        val sourceName = radioName(first.title)
+        val radio = QueueSource.Played(sourceName)
+        activeRadioSession = null
+        activeRadioSource = null
+        activeRadioAnchorKey = null
+        activeRadioSeeds = emptyList()
+        radioStarting = true
+        radioStandsDownTick.value = radioStandsDownTick.value + 1
+        try {
+            player.play(listOf(first), source = radio)
+            val key = player.state.value.current?.key
+            finishRadioStart(
+                client = client,
+                first = first,
+                seeds = songs,
+                exclude = songs.map { it.id }.toSet(),
+                kind = RadioSessionKind.AlbumRadio,
+                similarSeedId = first.id,
+                sourceName = sourceName,
+                radio = radio,
+                key = key,
+                sessionId = sessionId,
+                overridePercent = overridePercent,
+            )
+        } finally {
+            if (radioSessionSeq == sessionId) {
+                radioStarting = false
+                radioStandsDownTick.value = radioStandsDownTick.value + 1
+            }
+        }
+    }
+}
+
+fun AppState.retuneActiveRadio(targetPercent: Int, isSessionOverride: Boolean = true) {
+    val session = activeRadioSession ?: return
+    val radioSource = activeRadioSource ?: return
+    val libraryOnly = settings.state.value.libraryOnly
+    val clampedTarget = clampDiscoveryPercent(targetPercent)
+    val nextOverride = if (isSessionOverride) clampedTarget else session.overridePercent
+    val effectivePct = effectiveDiscoveryPercent(
+        globalDefaultPercent = settings.current.playback.radioDiscoveryPercent,
+        sessionOverridePercent = nextOverride,
+        libraryOnly = libraryOnly,
+    )
+    if (!session.needsRetune(effectivePct)) {
+        if (nextOverride != session.overridePercent) {
+            activeRadioSession = session.copy(overridePercent = nextOverride)
+        }
+        return
+    }
+    val nextGen = session.retuneGen + 1L
+    val updated = session.copy(
+        retuneGen = nextGen,
+        overridePercent = nextOverride,
+        isRetuning = true,
+    )
+    activeRadioSession = updated
+    radioStandsDownTick.value = radioStandsDownTick.value + 1
+    radioJob?.cancel()
+    val index = library?.index
+    val client = connection?.client
+    val baseTuning = settings.current.playback.radioTuning
+    val tuning = baseTuning.copy(discoveryPercent = effectivePct)
+    val seedsSnapshot = activeRadioSeeds
+    radioJob = scope.launch {
+        var cache = updated.cache
+        if (client != null) {
+            if (cache.needsOutsideFetch(effectivePct)) {
+                val fetched = try {
+                    client.similarSongs(updated.similarSeedId, tuning.suggestions, discoveryPercent = effectivePct)
+                } catch (e: SubsonicException) {
+                    null
+                }
+                if (fetched != null) {
+                    val (out, lib) = partitionSuggestions(fetched, index)
+                    cache = cache.recordServerFetch(effectivePct, out, lib) { it.id }
+                }
+            }
+            if (cache.needsLibraryFetch(effectivePct)) {
+                val fetched = try {
+                    client.similarSongs(updated.similarSeedId, tuning.suggestions, discoveryPercent = 0)
+                } catch (e: SubsonicException) {
+                    null
+                }
+                if (fetched != null) {
+                    val (out, lib) = partitionSuggestions(fetched, index)
+                    cache = cache.recordServerFetch(0, out, lib) { it.id }
+                }
+            }
+        }
+        val stateBefore = player.state.value
+        val currentSong = stateBefore.current?.song
+        val first = currentSong ?: seedsSnapshot.firstOrNull()
+        if (first == null) {
+            if (activeRadioSession?.sessionId == updated.sessionId && activeRadioSession?.retuneGen == nextGen) {
+                activeRadioSession = activeRadioSession?.copy(isRetuning = false, cache = cache)
+            }
+            return@launch
+        }
+        val seeds = seedsSnapshot.ifEmpty { listOf(first) }
+        val partition = partitionUpcomingForRetune(stateBefore.upcoming) { it.source == radioSource }
+        val pinnedUpcoming = partition.leadingPinned + partition.trailingPinned
+        val excludeIds = updated.excludeIds +
+            stateBefore.played.map { it.song.id } +
+            listOfNotNull(currentSong?.id) +
+            pinnedUpcoming.map { it.song.id }
+        val beforeSongs = (
+            stateBefore.played.map { it.song } +
+                listOfNotNull(currentSong) +
+                partition.leadingPinned.map { it.song }
+            ).takeLast(30)
+        val cachedSuggestions = libraryOnlySongs(
+            cache.suggestionsFor(effectivePct) { it.id },
+            index,
+            libraryOnly,
+        )
+        val picks = withContext(Dispatchers.Default) {
+            if (updated.kind == RadioSessionKind.AutoplayRadio) {
+                val anchors = stateBefore.played
+                    .filter { it.source != QueueSource.Autoplay && it.song.id != first.id }
+                    .map { it.song }
+                    .takeLast(10)
+                    .reversed()
+                val recent = index?.history?.take(50)?.map { it.id }.orEmpty()
+                val beforeNoTrailingSeed = beforeSongs.let { list ->
+                    if (list.lastOrNull()?.id == first.id) list.dropLast(1) else list
+                }
+                mixAutoplaySongs(
+                    seed = first,
+                    skip = excludeIds + recent + first.id,
+                    similar = cachedSuggestions,
+                    index = index,
+                    before = beforeNoTrailingSeed,
+                    anchors = anchors,
+                    rating = { ratingOf(it) },
+                    tuning = tuning,
+                )
+            } else {
+                radioSongs(
+                    first = first,
+                    seeds = seeds,
+                    similar = cachedSuggestions,
+                    index = index,
+                    exclude = excludeIds,
+                    rating = { ratingOf(it) },
+                    tuning = tuning,
+                    before = beforeSongs.ifEmpty { listOf(first) },
+                )
+            }
+        }
+        val live = activeRadioSession
+        if (live == null || live.sessionId != updated.sessionId || live.retuneGen != nextGen) return@launch
+        val targetCount = if (updated.kind == RadioSessionKind.AutoplayRadio) AUTOPLAY_BATCH else RADIO_SONGS
+        val shortfall = radioShortfallNotice(effectivePct, picks, targetCount)
+        val stateNow = player.state.value
+        val wasEnded = !stateNow.playing && stateNow.upcoming.isEmpty() && stateNow.durationMs > 0 &&
+            (stateNow.durationMs - player.positionMs()) < 1_000L
+        if (picks.isEmpty()) radioClearedUpcomingForKey = stateNow.current?.key
+        replacingRadioQueue = true
+        try {
+            player.replaceUpcomingMatching(
+                isReplaceable = { it.source == radioSource },
+                replacement = picks,
+                source = radioSource,
+            )
+        } finally {
+            replacingRadioQueue = false
+        }
+        activeRadioSession = live.copy(
+            appliedPercent = effectivePct,
+            cache = cache,
+            isRetuning = false,
+            shortfallNotice = shortfall,
+        )
+        if (wasEnded && picks.isNotEmpty()) {
+            player.state.value.upcoming.firstOrNull()?.let { player.skipTo(it.key) }
+        }
+        radioStandsDownTick.value = radioStandsDownTick.value + 1
+    }
+}
+
+fun AppState.saveActiveRadioDefault() {
+    val session = activeRadioSession ?: return
+    val target = clampDiscoveryPercent(session.overridePercent ?: session.appliedPercent)
+    activeRadioSession = session.copy(overridePercent = null)
+    settings.update { it.copy(playback = it.playback.copy(radioDiscoveryPercent = target)) }
+}
+
+fun AppState.applyGlobalRadioDefaultNow() {
+    val session = activeRadioSession ?: return
+    val globalPct = settings.current.playback.radioDiscoveryPercent
+    activeRadioSession = session.copy(overridePercent = null)
+    retuneActiveRadio(globalPct, isSessionOverride = false)
+}
+
+internal fun AppState.onAutoplayCommitted(seed: Song, songs: List<Song>, effectivePercent: Int) {
+    val prior = activeRadioSession
+    if (prior?.isRetuning == true || radioStarting) return
+    val sessionId = prior?.takeIf { it.kind == RadioSessionKind.AutoplayRadio }?.sessionId ?: ++radioSessionSeq
+    val shortfall = radioShortfallNotice(effectivePercent, songs, AUTOPLAY_BATCH)
+    activeRadioSeeds = listOf(seed)
+    activeRadioSource = QueueSource.Autoplay
+    activeRadioAnchorKey = player.state.value.current?.key
+    activeRadioSession = ActiveRadioSession(
+        sessionId = sessionId,
+        kind = RadioSessionKind.AutoplayRadio,
+        seedId = seed.id,
+        similarSeedId = seed.id,
+        sourceName = "Autoplay",
+        excludeIds = emptySet(),
+        overridePercent = prior?.overridePercent,
+        appliedPercent = clampDiscoveryPercent(effectivePercent),
+        cache = DualBucketCache(),
+        shortfallNotice = shortfall,
+    )
+    if (songs.isEmpty() && effectivePercent == 100) {
+        notice = ALL_NEW_EMPTY_NOTICE
     }
 }
 

@@ -421,6 +421,23 @@ class EnginePlayer(
 
     override fun clearUpcoming() = edited { queue.clearUpcoming(); false }
 
+    override fun replaceUpcomingMatching(
+        isReplaceable: (QueueEntry) -> Boolean,
+        replacement: List<Song>,
+        source: QueueSource,
+    ) = edited {
+        val heardKey = keyOfItem(engine.heard().itemId)
+        val currentKey = queue.currentEntry?.key
+        val pinned = if (heardKey != null && heardKey != currentKey) setOf(heardKey) else emptySet()
+        queue.replaceUpcomingMatching(
+            isReplaceable = isReplaceable,
+            replacement = replacement.map(lengths::applyTo),
+            source = source,
+            pinnedKeys = pinned,
+        )
+        false
+    }
+
     override fun removePlayed() = edited { queue.removePlayed(); false }
 
     override fun undo(): Boolean {

@@ -106,6 +106,7 @@ import app.winters.octo.desktop.player.RepeatMode
 import app.winters.octo.desktop.player.formatLabel
 import app.winters.octo.desktop.search.FetchPhase
 import app.winters.octo.desktop.startRadio
+import app.winters.octo.radio.discoveryQuickStartPercent
 import app.winters.octo.desktop.versions.offersStreamVersions
 import app.winters.octo.versions.StreamVersionWords
 import app.winters.octo.desktop.system.MiniPlayerButton
@@ -432,6 +433,19 @@ private fun ColumnScope.MoreMenu(app: AppState, close: () -> Unit, compact: Bool
             // Songs like this one after it, as the song menu's Start radio.
             // A file opened from this computer has none on the server.
             MenuRow("Start radio", { song?.let(app::startRadio); close() }, OctoIcons.Radio, enabled = song != null && app.connection != null && !isOpenedFile(song.id))
+            if (!app.settings.current.libraryOnly && song != null && app.connection != null && !isOpenedFile(song.id)) {
+                MenuRow(
+                    "Discovery radio",
+                    {
+                        app.startRadio(
+                            song,
+                            overridePercent = discoveryQuickStartPercent(app.settings.current.playback.radioDiscoveryPercent),
+                        )
+                        close()
+                    },
+                    OctoIcons.Radio,
+                )
+            }
             MenuRow("Song details", { app.showInfo(null); close() }, OctoIcons.Info, enabled = now.current != null, detail = formatLabel(now.format))
             // Another YouTube video for a song found online, on a server that
             // lets this person pick one, as the phones offer it (never a
