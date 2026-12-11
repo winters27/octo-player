@@ -22,6 +22,7 @@ import app.winters.octo.catalog.StageAborted
 import app.winters.octo.listening.FavouriteSync
 import app.winters.octo.listening.ListeningSync
 import app.winters.octo.catalog.SourceDao
+import app.winters.octo.catalog.withKeys
 import app.winters.octo.data.Session
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
@@ -622,6 +623,34 @@ class ServerSync @Inject constructor(
         }
         takeInLock.withLock { takeIn(session, listOf(song), listOfNotNull(song.albumId?.takeIf(String::isNotEmpty))) }
         return sources.libraryLinks(session.sourceId, listOf(serverId)).firstOrNull()?.trackId
+    }
+
+    suspend fun refreshSong(serverId: String): String? {
+        val session = signedIn() ?: return null
+        val song = try {
+            session.client.song(serverId)
+        } catch (e: SubsonicException) {
+            return null
+        }
+        if (song.isExternal) return null
+        val sourceId = session.sourceId
+        val rowId = "$sourceId:${song.id}"
+        takeInLock.withLock {
+            val existing = sources.tracksById(listOf(rowId)).firstOrNull()
+            if (existing == null) {
+                takeIn(session, listOf(song), listOfNotNull(song.albumId?.takeIf(String::isNotEmpty)))
+            } else {
+                val albumRow = sources.albumsById(listOf(existing.albumId)).firstOrNull()
+                    ?: serverAlbumRow(sourceId, albumFromSongs(serverAlbumKey(song), listOf(song)), song.coverArt)
+                val updated = serverTrackRow(sourceId, song, albumRow, null, existing.albumOrder, emptyMap())
+                    .copy(seq = existing.seq, mergedId = existing.mergedId)
+                    .withKeys()
+                sources.putTracks(listOf(updated))
+                sources.bumpStamp(sourceId)
+                merge.rebuild()
+            }
+        }
+        return sources.libraryLinks(sourceId, listOf(serverId)).firstOrNull()?.trackId
     }
 
     // Takes in music a search found on the server that the library does not

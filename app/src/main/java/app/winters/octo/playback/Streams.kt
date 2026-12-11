@@ -52,6 +52,8 @@ import app.winters.octo.subsonic.OCTO_BEATS_PARAM
 import app.winters.octo.subsonic.OCTO_PLAYBACK_REPORT
 import app.winters.octo.subsonic.OctoPurpose
 import app.winters.octo.subsonic.PLAY_TOKEN_PARAM
+import app.winters.octo.subsonic.SONG_FIX_EXTENSION
+import app.winters.octo.subsonic.STREAM_VERSIONS_EXTENSION
 import app.winters.octo.subsonic.markedFor
 import app.winters.octo.subsonic.playToken
 import app.winters.octo.subsonic.purpose
@@ -217,6 +219,9 @@ class Streams internal constructor(
             if (saved.enabled.value) cachedFactory(it).setCacheWriteDataSinkFactory(null) else null
         }.createDataSource()
 
+    fun directDownloadSource(): DataSource =
+        downloadChain(signedFactory(offlineNetworkFactory()), ::isStream, null) { null }.createDataSource()
+
     // The song with the request it loads with fixed in its address: see
     // chooseRequest. Unchanged when no server is known for it.
     fun pinned(ref: StreamRef): StreamRef {
@@ -357,13 +362,17 @@ class Streams internal constructor(
     // background rather than blocking stream open on a shared HTTP RPC (which
     // would stall skips across cached external songs when the network is slow).
     private fun freshen(ref: StreamRef, scout: Boolean) {
-        if (!ref.find) return
-        val play = playTokenOf(ref, restarts::of) ?: return
-        if (!feed.firstOpen(if (scout) "$play scout" else play)) return
-        val song = songOf(ref) ?: return
-        if (!online() || !saved.hasSong(song)) return
-        if (!scout) drops.opening(song)
-        feed.refreshInBackground()
+        freshenStreamRef(
+            ref = ref,
+            scout = scout,
+            restarts = restarts::of,
+            firstOpen = feed::firstOpen,
+            songOf = ::songOf,
+            online = ::online,
+            hasSaved = saved::hasSong,
+            opening = drops::opening,
+            refresh = feed::refreshInBackground,
+        )
     }
 
     // Runs on the loading thread, each time a stream opens. A play's own
@@ -420,6 +429,26 @@ internal fun playTokenOf(ref: StreamRef, restarts: (String) -> Int): String? = r
 // Computes `(octoPlay, octoBeats)` for a stream request. Advertising
 // `octoPlaybackReport:1` proves the server is Octo even over a remote tunnel
 // where `session.isOcto` (the LAN admin-page probe) is false.
+internal fun freshenStreamRef(
+    ref: StreamRef,
+    scout: Boolean,
+    restarts: (String) -> Int,
+    firstOpen: (String) -> Boolean,
+    songOf: (StreamRef) -> String?,
+    online: () -> Boolean,
+    hasSaved: (String) -> Boolean,
+    opening: (String) -> Unit,
+    refresh: () -> Unit,
+): Boolean {
+    val play = playTokenOf(ref, restarts) ?: return false
+    if (!firstOpen(if (scout) "$play scout" else play)) return false
+    val song = songOf(ref) ?: return false
+    if (!online() || !hasSaved(song)) return false
+    if (!scout) opening(song)
+    refresh()
+    return true
+}
+
 internal fun playStreamTokenAndBeats(
     played: Boolean,
     scout: Boolean,
@@ -430,7 +459,13 @@ internal fun playStreamTokenAndBeats(
     reportPlays: Boolean = true,
 ): Pair<String?, Boolean> {
     val supportsPlaybackReport = reportPlays && "$OCTO_PLAYBACK_REPORT:1" in extensions
-    val token = if (played && (isOcto || supportsPlaybackReport)) playTokenOf(ref, restarts) else null
+    val hasOctoStreamFeature = "$SONG_FIX_EXTENSION:1" in extensions || "$STREAM_VERSIONS_EXTENSION:1" in extensions
+    val restartCount = ref.entry?.let(restarts) ?: 0
+    val token = if (played && (isOcto || supportsPlaybackReport || hasOctoStreamFeature || restartCount > 0)) {
+        playTokenOf(ref, restarts)
+    } else {
+        null
+    }
     val beats = played && !scout && token != null && supportsPlaybackReport
     return token to beats
 }

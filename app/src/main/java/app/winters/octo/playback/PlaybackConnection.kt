@@ -425,6 +425,21 @@ open class PlaybackConnection @Inject constructor(
         tracked(c.sendCustomCommand(RESTART_FRESH, Bundle().apply { putString(ARG_ENTRY_KEY, entryKey) }))
     }
 
+    fun reloadFixedSong(
+        sourceId: String,
+        songId: String,
+        preservePosition: Boolean,
+        reloadIfPlaying: Boolean = true,
+    ) = withController { c ->
+        val args = Bundle().apply {
+            putString(ARG_SOURCE_ID, sourceId)
+            putString(ARG_SONG_ID, songId)
+            putBoolean(ARG_PRESERVE_POSITION, preservePosition)
+            putBoolean(ARG_RELOAD_IF_PLAYING, reloadIfPlaying)
+        }
+        tracked(c.sendCustomCommand(RELOAD_FIXED_SONG, args))
+    }
+
     fun retuneRadio(percent: Int) = withController { c ->
         tracked(c.sendCustomCommand(RETUNE_RADIO, Bundle().apply { putInt(ARG_DISCOVERY_PERCENT, percent) }))
     }

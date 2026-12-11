@@ -17,6 +17,7 @@ internal val REMOVE_ENTRIES = SessionCommand("app.winters.octo.REMOVE_ENTRIES", 
 // again from its start as a new play, after a version was picked for its
 // song. Taken only from the app itself.
 internal val RESTART_FRESH = SessionCommand("app.winters.octo.RESTART_FRESH", Bundle.EMPTY)
+internal val RELOAD_FIXED_SONG = SessionCommand("app.winters.octo.RELOAD_FIXED_SONG", Bundle.EMPTY)
 internal val RETUNE_RADIO = SessionCommand("app.winters.octo.RETUNE_RADIO", Bundle.EMPTY)
 internal val SAVE_RADIO_DEFAULT = SessionCommand("app.winters.octo.SAVE_RADIO_DEFAULT", Bundle.EMPTY)
 internal val APPLY_GLOBAL_RADIO = SessionCommand("app.winters.octo.APPLY_GLOBAL_RADIO", Bundle.EMPTY)
@@ -40,6 +41,10 @@ internal const val ARG_STARTED = "started"
 internal const val ARG_REFUSAL = "refusal"
 internal const val ARG_CUT = "cut"
 internal const val ARG_DISCOVERY_PERCENT = "discoveryPercent"
+internal const val ARG_SOURCE_ID = "sourceId"
+internal const val ARG_SONG_ID = "songId"
+internal const val ARG_PRESERVE_POSITION = "preservePosition"
+internal const val ARG_RELOAD_IF_PLAYING = "reloadIfPlaying"
 
 internal fun playListArgs(
     spec: ListSpec,

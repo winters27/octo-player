@@ -199,6 +199,7 @@ class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var startingPlays: StartingPlays
     @Inject lateinit var merge: app.winters.octo.catalog.CatalogMerge
     @Inject lateinit var catalog: app.winters.octo.catalog.CatalogDao
+    @Inject lateinit var sources: app.winters.octo.catalog.SourceDao
     @Inject lateinit var finds: FindMap
     private var pendingColdResumeIds: List<String>? = null
     @Inject lateinit var drops: VersionDrops
@@ -315,8 +316,12 @@ class OctoPlaybackService : MediaLibraryService() {
         relay.to = local.mixListener
         // A blend's start and end change what plays, for the version drops.
         local.onPlayingChanged = ::tellPlaying
-        // A song whose version changed asks the server for its profile again.
-        scope.launch { drops.dropped.collect { ids -> profiles.forget(ids) } }
+        scope.launch {
+            drops.events.collect { event ->
+                profiles.forget(event.ids)
+                if (!event.now) handleFeedDrop(event)
+            }
+        }
         player = OutputSwitch(local) { if (::window.isInitialized) window else null }
         window = QueueWindow(
             player = player,
@@ -756,6 +761,7 @@ class OctoPlaybackService : MediaLibraryService() {
     private fun sessionCommands() = ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
         .add(LIKE).add(DOWNLOAD).add(CLOSE).add(STOP).add(SHUFFLE).add(REPEAT).add(PLAY_FROM_SEARCH).add(START_RADIO).add(PLAY_NEXT_ITEM)
         .add(PLAY_LIST).add(ADD_NEXT).add(ADD_LAST).add(PLAY_ENTRY).add(MOVE_ENTRY).add(REMOVE_ENTRIES).add(RESTART_FRESH)
+        .add(RELOAD_FIXED_SONG)
         .add(RETUNE_RADIO).add(SAVE_RADIO_DEFAULT).add(APPLY_GLOBAL_RADIO)
         .build()
 
@@ -811,13 +817,148 @@ class OctoPlaybackService : MediaLibraryService() {
         }
     }
 
-    // Plays the entry on again from its start as a new play, once a version
-    // was picked for its song; only while that entry is the one on. Its next
-    // requests carry the next play token, the reopen mark and its kept
-    // transition profile go, and on the phone its saved copies go once more
-    // while nothing reads it (see OctoPlayer.restartFresh). On a TV or
-    // speaker it stops, moves to its start while stopped, and loads again,
-    // which signs its address anew.
+    private fun reloadFresh(
+        entryId: String,
+        preservePosition: Boolean,
+        startMsOverride: Long? = null,
+        wasPlayingOverride: Boolean? = null,
+        replacementItem: MediaItem? = null,
+    ): Boolean {
+        val remote = player.remote
+        val currentWasPlaying = wasPlayingOverride ?: if (remote != null) remote.playWhenReady else local.playWhenReady
+        val currentPositionMs = startMsOverride ?: if (remote != null) remote.currentPosition else local.currentPosition
+        return reloadFreshOnPlayer(
+            entryId = entryId,
+            preservePosition = preservePosition,
+            currentItem = player.currentMediaItem,
+            isRemote = remote != null,
+            localEntryId = local.currentMediaItem?.entryId,
+            wasPlaying = currentWasPlaying,
+            currentPositionMs = currentPositionMs,
+            replacementItem = replacementItem,
+            bumpRestart = streams::restarted,
+            onReporterRestart = playbackReporter::onRestart,
+            clearReopened = { reopened = null },
+            forgetProfile = { profiles.forget(listOf(it)) },
+            whileRestarting = { block -> playbackReporter.whileRestarting(block) },
+            reloadRemote = { startMs, wasPlaying, item ->
+                if (remote != null) {
+                    val idx = remote.currentMediaItemIndex
+                    remote.stop()
+                    if (item != null && idx in 0 until remote.mediaItemCount && remote.getMediaItemAt(idx).entryId == entryId) {
+                        remote.replaceMediaItem(idx, item)
+                    }
+                    remote.seekTo(startMs)
+                    if (!wasPlaying) remote.pause()
+                    remote.prepare()
+                    if (wasPlaying) remote.play()
+                }
+            },
+            reloadLocal = { key, startMs, wasPlaying, item, fence ->
+                local.reloadFresh(
+                    entryId = key,
+                    preservePosition = preservePosition,
+                    startMsOverride = startMs,
+                    wasPlayingOverride = wasPlaying,
+                    replacementItem = item,
+                    fence = fence,
+                )
+            },
+            dropSaved = streams::dropSaved,
+        )
+    }
+
+    private suspend fun loadRewriteContext(
+        sourceId: String,
+        songIds: Set<String>,
+    ): Pair<Map<String, app.winters.octo.catalog.TrackEntity>, Map<String, String>> = withContext(Dispatchers.IO) {
+        if (songIds.isEmpty()) return@withContext emptyMap<String, app.winters.octo.catalog.TrackEntity>() to emptyMap()
+        val links = sources.libraryLinks(sourceId, songIds.toList())
+        val trackIds = links.map { it.trackId }.distinct()
+        val tracks = if (trackIds.isEmpty()) emptyMap() else catalog.tracksByIdsUnordered(trackIds).associateBy { it.id }
+        val ownedPaths = offlineDownloads.ownedDownloadPaths(sourceId, songIds)
+        tracks to ownedPaths
+    }
+
+    private fun capturePlaybackState(): Pair<Boolean, Long> {
+        val remote = player.remote
+        val wasPlaying = if (remote != null) remote.playWhenReady else local.playWhenReady
+        val positionMs = (if (remote != null) remote.currentPosition else local.currentPosition).coerceAtLeast(0L)
+        return wasPlaying to positionMs
+    }
+
+    private fun applyQueueRewrites(rewrites: List<QueueRewritePlan>) {
+        if (rewrites.isEmpty()) return
+        val currentIndex = player.currentMediaItemIndex
+        val currentEntry = player.currentMediaItem?.entryId
+        val nonCurrentEntries = ArrayList<String>()
+        val bumped = HashSet<String>()
+        for (rewrite in rewrites) {
+            if (rewrite.index == currentIndex || (currentEntry != null && rewrite.entryId == currentEntry)) continue
+            if (rewrite.index in 0 until player.mediaItemCount && player.getMediaItemAt(rewrite.index).entryId == rewrite.entryId) {
+                rewrite.entryId?.let { entryId ->
+                    if (bumped.add(entryId)) streams.restarted(entryId)
+                    nonCurrentEntries += entryId
+                }
+                player.replaceMediaItem(rewrite.index, rewrite.item)
+            }
+        }
+        if (nonCurrentEntries.isNotEmpty() && !player.isRemote) {
+            local.invalidateEntries(nonCurrentEntries)
+        }
+    }
+
+    private suspend fun handleFeedDrop(event: DroppedVersions) {
+        executeFeedDrop(
+            event = event,
+            refreshSong = { songId -> withContext(Dispatchers.IO) { serverSync.refreshSong(songId) } },
+            invalidateDownload = { sourceId, songId -> withContext(Dispatchers.IO) { offlineDownloads.invalidateAndRefetch(sourceId, songId) } },
+            loadContext = { ids -> loadRewriteContext(event.sourceId, ids) },
+            snapshotItems = { List(player.mediaItemCount, player::getMediaItemAt) },
+            currentIndex = { player.currentMediaItemIndex },
+            currentItem = { player.currentMediaItem },
+            capturePlayback = ::capturePlaybackState,
+            applyNonCurrent = ::applyQueueRewrites,
+            dropNow = { sourceId, ids -> drops.drop(sourceId, ids, now = true) },
+            reloadCurrent = { entryId, startMs, wasPlaying, replacementItem ->
+                reloadFresh(
+                    entryId = entryId,
+                    preservePosition = true,
+                    startMsOverride = startMs,
+                    wasPlayingOverride = wasPlaying,
+                    replacementItem = replacementItem,
+                )
+            },
+        )
+    }
+
+    private suspend fun handleSongReplaced(
+        sourceId: String,
+        songId: String,
+        preservePosition: Boolean,
+        reloadIfPlaying: Boolean,
+    ): Boolean = executeSongReplaced(
+        sourceId = sourceId,
+        songId = songId,
+        preservePosition = preservePosition,
+        reloadIfPlaying = reloadIfPlaying,
+        loadContext = { loadRewriteContext(sourceId, setOf(songId)) },
+        snapshotItems = { List(player.mediaItemCount, player::getMediaItemAt) },
+        currentIndex = { player.currentMediaItemIndex },
+        currentItem = { player.currentMediaItem },
+        capturePlayback = ::capturePlaybackState,
+        applyNonCurrent = ::applyQueueRewrites,
+        reloadCurrent = { entryId, keepPos, startMs, wasPlaying, replacementItem ->
+            reloadFresh(
+                entryId = entryId,
+                preservePosition = keepPos,
+                startMsOverride = startMs,
+                wasPlayingOverride = wasPlaying,
+                replacementItem = replacementItem,
+            )
+        },
+    )
+
     private fun restartFresh(entryId: String): Boolean {
         val item = player.currentMediaItem?.takeIf { it.entryId == entryId } ?: return false
         val ref = item.localConfiguration?.uri?.toString()?.let(::parseStreamUri) ?: return false
@@ -1405,7 +1546,6 @@ class OctoPlaybackService : MediaLibraryService() {
                     val list = args.getLong(ARG_LIST, 0)
                     if (list != 0L) window.removeList(list) else args.getLongArray(ARG_ENTRIES)?.let { window.removeEntries(it.toList()) }
                 }
-                // A version picked in the app: only the app itself may ask.
                 RESTART_FRESH -> {
                     if (controller.packageName != packageName) {
                         return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
@@ -1413,6 +1553,23 @@ class OctoPlaybackService : MediaLibraryService() {
                     val entry = args.getString(ARG_ENTRY_KEY)
                     val done = entry != null && restartFresh(entry)
                     return Futures.immediateFuture(SessionResult(if (done) SessionResult.RESULT_SUCCESS else SessionError.ERROR_BAD_VALUE))
+                }
+                RELOAD_FIXED_SONG -> {
+                    if (controller.packageName != packageName) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
+                    val sourceId = args.getString(ARG_SOURCE_ID)
+                    val songId = args.getString(ARG_SONG_ID)
+                    if (sourceId.isNullOrBlank() || songId.isNullOrBlank()) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                    }
+                    val preservePosition = args.getBoolean(ARG_PRESERVE_POSITION, false)
+                    val reloadIfPlaying = args.getBoolean(ARG_RELOAD_IF_PLAYING, true)
+                    return scope.future {
+                        restored.await()
+                        val ok = handleSongReplaced(sourceId, songId, preservePosition, reloadIfPlaying)
+                        SessionResult(if (ok) SessionResult.RESULT_SUCCESS else SessionError.ERROR_BAD_VALUE)
+                    }
                 }
                 RETUNE_RADIO -> {
                     if (controller.packageName != packageName) {

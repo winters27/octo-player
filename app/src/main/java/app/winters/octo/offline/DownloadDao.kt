@@ -248,6 +248,9 @@ interface DownloadDao {
     @Query("UPDATE download SET state = :state, progress = :progress WHERE sourceId = :sourceId AND serverId = :serverId")
     suspend fun setState(sourceId: String, serverId: String, state: DownloadStatus, progress: Float)
 
+    @Query("UPDATE download SET state = 'Queued', progress = 0, path = '', sizeBytes = 0, fileSize = NULL WHERE sourceId = :sourceId AND serverId = :serverId")
+    suspend fun invalidate(sourceId: String, serverId: String)
+
     // A download starts.
     @Query("UPDATE download SET state = 'Downloading', progress = 0 WHERE sourceId = :sourceId AND serverId = :serverId")
     suspend fun markDownloading(sourceId: String, serverId: String)

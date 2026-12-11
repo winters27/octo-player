@@ -1,6 +1,7 @@
 package app.winters.octo.playback
 
 import app.winters.octo.catalog.OnlineDao
+import app.winters.octo.catalog.SourceDao
 import app.winters.octo.catalog.findId
 import app.winters.octo.lyrics.LyricsTiming
 import app.winters.octo.offline.SongCopies
@@ -39,18 +40,32 @@ interface VersionDropper {
 // A song found online is told by the app's own find marks, never by its
 // id's shape: a saved copy made from a named video (X-Octo-Video), or a
 // find in the catalog (`finds`, the server ids of a server's finds).
+data class DroppedVersions(
+    val sourceId: String,
+    val ids: Set<String>?,
+    val now: Boolean,
+)
+
 @Singleton
 class VersionDrops internal constructor(
     private val saved: SongCopies,
     private val finds: suspend (String) -> List<String>,
     private val resetTiming: suspend (String) -> Unit,
-    // The track ids whose lyrics timing was moved.
     private val movedTimings: suspend () -> Set<String>,
     private val io: CoroutineDispatcher,
     private val scope: CoroutineScope,
+    private val libraryIds: suspend (String, String) -> List<String> = { _, _ -> emptyList() },
 ) : VersionDropper {
-    @Inject constructor(saved: StreamCache, online: OnlineDao, timing: LyricsTiming) :
-        this(saved, online::nativeIds, timing::reset, { timing.offsets().keys }, Dispatchers.IO, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    @Inject constructor(saved: StreamCache, online: OnlineDao, sources: SourceDao, timing: LyricsTiming) :
+        this(
+            saved,
+            online::nativeIds,
+            timing::reset,
+            { timing.offsets().keys },
+            Dispatchers.IO,
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            { sourceId, serverId -> sources.libraryLinks(sourceId, listOf(serverId)).map { it.trackId } },
+        )
 
     // The songs the phone's player plays now (see songKey).
     @Volatile private var playing: Set<String> = emptySet()
@@ -60,9 +75,11 @@ class VersionDrops internal constructor(
 
     private val _dropped = MutableSharedFlow<Set<String>?>(extraBufferCapacity = 16)
 
-    // The ids on the server whose saved copies went, for the player's kept
-    // transition profiles; null for every outside song's.
     val dropped: SharedFlow<Set<String>?> = _dropped
+
+    private val _events = MutableSharedFlow<DroppedVersions>(extraBufferCapacity = 16)
+
+    val events: SharedFlow<DroppedVersions> = _events
 
     // What the phone's player plays now, told on its thread at each change.
     // A song no longer among them has its waiting drop made.
@@ -92,14 +109,19 @@ class VersionDrops internal constructor(
                 waiting -= song
                 saved.dropSong(song)
             }
-            resetTiming(findId(id))
+            val findTrackId = findId(id)
+            resetTiming(findTrackId)
+            libraryIds(sourceId, id).distinct().forEach { trackId ->
+                if (trackId != findTrackId) resetTiming(trackId)
+            }
         }
-        if (songs.isNotEmpty()) _dropped.emit(songs.toSet())
+        if (songs.isNotEmpty()) {
+            val droppedSet = songs.toSet()
+            _dropped.emit(droppedSet)
+            _events.emit(DroppedVersions(sourceId, droppedSet, now))
+        }
     }
 
-    // Every saved copy made from a named video, and every find of the
-    // server's in the catalog (those playing fenced and dropped once they
-    // stop), and the lyrics timing of each that had one moved.
     override suspend fun dropOutside(sourceId: String) = withContext(io) {
         val on = playing
         val songs = (saved.videoSongs(sourceId) + finds(sourceId).map { songKey(sourceId, it) }).toHashSet()
@@ -112,5 +134,6 @@ class VersionDrops internal constructor(
         val moved = movedTimings()
         songs.map { findId(it.substringAfter('|')) }.filter { it in moved }.forEach { resetTiming(it) }
         _dropped.emit(null)
+        _events.emit(DroppedVersions(sourceId, null, now = false))
     }
 }

@@ -42,7 +42,11 @@ import app.winters.octo.catalog.songDetails
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.design.OctoColors
+import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.songfix.SongFixWords
+import app.winters.octo.songfix.offersSongFix
+import app.winters.octo.subsonic.FamilyMe
 import app.winters.octo.device.DEVICE
 import app.winters.octo.discovery.asTrack
 import app.winters.octo.folders.serverName
@@ -52,9 +56,11 @@ import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.offline.OfflineDownloads
 import app.winters.octo.playback.FindMap
 import app.winters.octo.playback.audioQuality
+import app.winters.octo.ui.common.GlassMenuAction
 import app.winters.octo.ui.common.GlassMenuBack
 import app.winters.octo.ui.common.GlassMenuNote
 import app.winters.octo.ui.common.GlassMenuPage
+import app.winters.octo.ui.common.GlassMenuSeparator
 import app.winters.octo.ui.common.asClock
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -346,10 +352,36 @@ class SongInfoViewModel @Inject constructor(
     }.getOrNull()
 }
 
-// Everything known about a song, as plain labelled lines, a page of the
-// song's menu. It scrolls when long.
+fun songInfoOffersFix(
+    source: SongSource,
+    isLiveRadio: Boolean = false,
+    familyMe: FamilyMe? = null,
+    extensions: Set<String> = emptySet(),
+): Boolean = when (source) {
+    is SongSource.Phone -> false
+    is SongSource.Server -> offersSongFix(
+        hasServerCopy = true,
+        isFind = false,
+        isLiveRadio = isLiveRadio,
+        familyMe = familyMe,
+        extensions = extensions,
+    )
+    SongSource.Found -> offersSongFix(
+        hasServerCopy = false,
+        isFind = true,
+        isLiveRadio = isLiveRadio,
+        familyMe = familyMe,
+        extensions = extensions,
+    )
+}
+
 @Composable
-internal fun SongInfoPage(trackId: String, onBack: () -> Unit, vm: SongInfoViewModel = hiltViewModel()) {
+internal fun SongInfoPage(
+    trackId: String,
+    onBack: () -> Unit,
+    onFixSong: (() -> Unit)? = null,
+    vm: SongInfoViewModel = hiltViewModel(),
+) {
     val info by remember(trackId) { vm.info(trackId) }.collectAsStateWithLifecycle(null)
     GlassMenuPage(width = InfoWidth, header = { GlassMenuBack("Song info", onBack) }) {
         val shown = info
@@ -358,6 +390,11 @@ internal fun SongInfoPage(trackId: String, onBack: () -> Unit, vm: SongInfoViewM
             return@GlassMenuPage
         }
         SongHeader(shown.track)
+        if (onFixSong != null) {
+            GlassMenuSeparator()
+            GlassMenuAction(OctoIcons.AudioQuality, SongFixWords.MENU_ROW, opensPage = true, onClick = onFixSong)
+            GlassMenuSeparator()
+        }
         for (line in infoLines(shown.facts)) InfoRow(line)
         Spacer(Modifier.height(8.dp))
     }

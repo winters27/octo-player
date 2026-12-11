@@ -41,6 +41,7 @@ class StreamVersionFeed internal constructor(
     private val port: FeedPort,
     private val drops: VersionDropper,
     private val scope: CoroutineScope,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     @Inject constructor(sessions: SessionRepository, drops: VersionDrops, @ApplicationContext context: Context) :
         this(
@@ -52,8 +53,8 @@ class StreamVersionFeed internal constructor(
     private val lock = Any()
     private var running: Deferred<Unit>? = null
 
-    // The plays already checked before their first read, by play token.
     private val opened: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val handled = ConcurrentHashMap<String, Long>()
 
     // Reads at each sign-in, another server's included. Once, at launch.
     fun start() {
@@ -88,6 +89,40 @@ class StreamVersionFeed internal constructor(
         }
     }
 
+    fun noteHandled(sourceId: String, songId: String) {
+        if (sourceId.isBlank() || songId.isBlank()) return
+        val now = nowMs()
+        pruneHandled(now)
+        handled[songKey(sourceId, songId)] = now + HANDLED_ECHO_TTL_MS
+    }
+
+    fun noteHandled(sourceId: String, songIds: Collection<String>) {
+        songIds.forEach { noteHandled(sourceId, it) }
+    }
+
+    private fun pruneHandled(now: Long) {
+        val iterator = handled.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value <= now) iterator.remove()
+        }
+    }
+
+    private fun filterUnhandled(sourceId: String, ids: List<String>): List<String> {
+        if (ids.isEmpty() || handled.isEmpty()) return ids
+        val now = nowMs()
+        pruneHandled(now)
+        return ids.filter { id ->
+            val key = songKey(sourceId, id)
+            val expiresAt = handled[key]
+            if (expiresAt != null && expiresAt > now) {
+                handled.remove(key, expiresAt)
+                false
+            } else {
+                true
+            }
+        }
+    }
+
     private suspend fun read() {
         val server = port.server() ?: return
         val stored = port.cursor(server)
@@ -100,13 +135,14 @@ class StreamVersionFeed internal constructor(
         }
         val plan = planFeed(stored, answer)
         if (plan.dropAll) drops.dropOutside(server)
-        if (plan.dropIds.isNotEmpty()) drops.drop(server, plan.dropIds)
+        val dropIds = filterUnhandled(server, plan.dropIds.toList())
+        if (dropIds.isNotEmpty()) drops.drop(server, dropIds)
         port.keep(server, plan.next)
     }
 }
 
-// How many checked plays are remembered before the list starts again.
 internal const val OPENS_KEPT = 512
+internal const val HANDLED_ECHO_TTL_MS = 15_000L
 
 // What the feed needs of the signed-in server and the phone.
 interface FeedPort {
@@ -125,9 +161,12 @@ interface FeedPort {
     fun keep(sourceId: String, cursor: StreamVersionCursor)
 }
 
+internal fun supportsStreamVersionFeed(extensions: Set<String>): Boolean =
+    "$STREAM_VERSION_CHANGES_EXTENSION:1" in extensions
+
 internal class SessionFeedPort(private val sessions: SessionRepository, private val prefs: SharedPreferences) : FeedPort {
     private fun reads(session: Session?): Session? =
-        session?.takeIf { it.isOcto && "$STREAM_VERSION_CHANGES_EXTENSION:1" in it.extensions }
+        session?.takeIf { supportsStreamVersionFeed(it.extensions) }
 
     private fun session(): Session? = reads((sessions.state.value as? SessionState.SignedIn)?.session)
 

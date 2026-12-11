@@ -10,6 +10,7 @@ import app.winters.octo.catalog.OnlineDao
 import app.winters.octo.catalog.SourceDao
 import app.winters.octo.catalog.findId
 import app.winters.octo.catalog.isFind
+import app.winters.octo.playback.SongFixReloader
 import app.winters.octo.subsonic.Acquisition
 import app.winters.octo.subsonic.FoundCandidate
 import app.winters.octo.subsonic.FoundSongs
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -77,9 +79,11 @@ class ServerDownloads @Inject constructor(
     private val online: OnlineDao,
     private val files: LibraryFiles,
     private val feedback: Feedback,
+    private val reloader: dagger.Lazy<SongFixReloader>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var running = false
+    private val pendingFollow = AtomicReference<Pair<String, String>?>(null)
 
     private val _supported = MutableStateFlow(false)
 
@@ -137,7 +141,11 @@ class ServerDownloads @Inject constructor(
 
     private val findWatch = FindSongsWatch(
         object : FindSource {
-            override suspend fun start(id: String): FoundSongs = client()?.findSongs(id) ?: throw SubsonicException.NotFound("Not signed in")
+            override suspend fun start(id: String): FoundSongs {
+                val followSearch = pendingFollow.getAndSet(null)?.takeIf { it.first == id }?.second
+                val c = client() ?: throw SubsonicException.NotFound("Not signed in")
+                return if (followSearch != null) c.foundSongs(followSearch) else c.findSongs(id)
+            }
 
             override suspend fun get(search: String): FoundSongs = client()?.foundSongs(search) ?: throw SubsonicException.NotFound("Not signed in")
 
@@ -205,6 +213,7 @@ class ServerDownloads @Inject constructor(
 
     fun close() {
         watch.open = false
+        pendingFollow.set(null)
         logWatch.close()
         findWatch.close()
         _view.value = null
@@ -238,13 +247,22 @@ class ServerDownloads @Inject constructor(
     // server's id without its "find:".
     fun followTrack(trackId: String) = follow(trackId.removePrefix(FIND_PREFIX))
 
-    // Find songs for a song by its id on the server.
     fun find(serverId: String, title: String, from: String? = null) {
         if (!_supported.value) return
+        pendingFollow.set(null)
         logWatch.close()
         watch.open = true
         findWatch.search(serverId)
         _view.value = SheetView.Find(serverId, title, from)
+    }
+
+    fun follow(songId: String, title: String, searchId: String) {
+        if (!_supported.value) return
+        logWatch.close()
+        watch.open = true
+        pendingFollow.set(songId to searchId)
+        findWatch.search(songId)
+        _view.value = SheetView.Find(songId, title, null)
     }
 
     // Find songs for a song in the app's library or a found one: its copy
@@ -262,6 +280,7 @@ class ServerDownloads @Inject constructor(
     }
 
     fun searchAgain() {
+        pendingFollow.set(null)
         (_view.value as? SheetView.Find)?.let { findWatch.search(it.id) }
     }
 
@@ -293,15 +312,38 @@ class ServerDownloads @Inject constructor(
         }
     }
 
-    // A replacement ended. Replaced: a line with Undo, which puts the old
-    // copy back on the server it was replaced on. Kept: the server's words
-    // why, with the downloads one tap away.
     private fun ended(end: ReplaceEnd) {
         when (end) {
             is ReplaceEnd.Replaced -> {
                 val on = files.server()
+                val sourceId = session()?.sourceId
+                val songId = end.replacing.songId
                 val back = end.putBack
-                feedback.undoable(end.words) { files.launch(listOf(back), on = on) }
+                if (sourceId != null && songId.isNotBlank()) {
+                    scope.launch {
+                        reloader.get().onSongReplaced(
+                            sourceId = sourceId,
+                            songId = songId,
+                            preservePosition = false,
+                            reloadIfPlaying = true,
+                        )
+                    }
+                }
+                feedback.undoable(end.words) {
+                    files.launch(listOf(back), on = on) { done ->
+                        if (sourceId != null && songId.isNotBlank() && done.tally.done > 0) {
+                            scope.launch {
+                                reloader.get().onSongReplaced(
+                                    sourceId = sourceId,
+                                    songId = songId,
+                                    preservePosition = false,
+                                    reloadIfPlaying = true,
+                                )
+                            }
+                        }
+                        false
+                    }
+                }
             }
             is ReplaceEnd.Kept -> feedback.show(end.words, "Show downloads", onAction = {
                 open()

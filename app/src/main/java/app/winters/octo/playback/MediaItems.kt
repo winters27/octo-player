@@ -26,6 +26,8 @@ const val EXTRA_ALBUM_ID = "app.winters.octo.albumId"
 const val EXTRA_ARTIST_ID = "app.winters.octo.artistId"
 const val EXTRA_MIME = "app.winters.octo.mime"
 const val EXTRA_ALBUM_ORDER = "app.winters.octo.albumOrder"
+internal const val EXTRA_DOWNLOAD_SOURCE_ID = "app.winters.octo.downloadSourceId"
+internal const val EXTRA_DOWNLOAD_SERVER_ID = "app.winters.octo.downloadServerId"
 
 // The song's beats a minute from its tags or its server, when known.
 const val EXTRA_BPM = "app.winters.octo.bpm"
@@ -61,6 +63,8 @@ fun TrackEntity.toMediaItem(
     loudness: ReplayGainInfo? = null,
     bpm: Int? = null,
     sniffed: Boolean = false,
+    downloadSourceId: String? = null,
+    downloadServerId: String? = null,
 ): MediaItem =
     MediaItem.Builder()
         .setMediaId(id)
@@ -86,6 +90,8 @@ fun TrackEntity.toMediaItem(
                         putString(EXTRA_ARTIST_ID, artistId)
                         putString(EXTRA_MIME, mimeType)
                         putInt(EXTRA_ALBUM_ORDER, albumOrder)
+                        if (downloadSourceId != null) putString(EXTRA_DOWNLOAD_SOURCE_ID, downloadSourceId)
+                        if (downloadServerId != null) putString(EXTRA_DOWNLOAD_SERVER_ID, downloadServerId)
                         if (explicit == true) putLong(EXTRA_IS_EXPLICIT, ATTRIBUTE_PRESENT)
                         if (bpm != null && tagBpm(bpm) != null) putInt(EXTRA_BPM, bpm)
                         loudness?.trackGain?.let { putFloat(EXTRA_TRACK_GAIN, it) }

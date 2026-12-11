@@ -46,6 +46,7 @@ import app.winters.octo.offline.Reasons
 import app.winters.octo.offline.reasons
 import app.winters.octo.output.OutputChoice
 import app.winters.octo.ui.common.Artwork
+import app.winters.octo.ui.common.LocalAdoptions
 import app.winters.octo.ui.common.LocalOwnedFinds
 import app.winters.octo.ui.common.GlassMenuAction
 import app.winters.octo.ui.common.GlassMenuBack
@@ -68,6 +69,10 @@ import app.winters.octo.ui.playlist.takesSongs
 import app.winters.octo.ui.server.ShareLinkPage
 import app.winters.octo.ui.server.ShareRequest
 import app.winters.octo.player.StreamVersionsHost
+import app.winters.octo.playback.isRadio
+import app.winters.octo.songfix.SONG_FIX_EXTENSION_V1
+import app.winters.octo.songfix.SongFixWords
+import app.winters.octo.songfix.offersSongFix
 import app.winters.octo.ui.upgrade.FIND_HIGHER_QUALITY
 import app.winters.octo.ui.upgrade.UpgradeAsk
 import app.winters.octo.versions.StreamVersionWords
@@ -116,10 +121,46 @@ fun SongMenuHost(
         val song = track ?: return@GlassPopup
         val sharing by vm.sharing.collectAsStateWithLifecycle()
         val shareId by produceState<String?>(null, trackId, sharing) { value = if (sharing) vm.shareId(trackId) else null }
+        val extensions by vm.sessionExtensions.collectAsStateWithLifecycle()
+        val familyMe by vm.familyMe.collectAsStateWithLifecycle()
+        val ownedFinds = LocalOwnedFinds.current
+        val adoptions = LocalAdoptions.current
+        val isFindTrack = isFind(trackId)
+        val isOwnedFind = trackId in ownedFinds
+        val adoptedLibraryId = if (isFindTrack && isOwnedFind) adoptions?.get(trackId) else null
+        val serverSongId by produceState<String?>(null, trackId, isFindTrack, isOwnedFind, adoptedLibraryId, extensions) {
+            value = resolveFixServerSongId(trackId, isFindTrack, isOwnedFind, adoptions, vm::serverSongId)
+        }
+        val fixRequest = remember(trackId, serverSongId, song, isFindTrack, isOwnedFind, familyMe, extensions) {
+            val resolvedId = serverSongId ?: return@remember null
+            val hasServerCopy = if (isFindTrack) isOwnedFind else true
+            val isFindOnly = isFindTrack && !isOwnedFind
+            if (!offersSongFix(
+                    hasServerCopy = hasServerCopy,
+                    isFind = isFindOnly,
+                    isLiveRadio = isRadio(trackId),
+                    familyMe = familyMe,
+                    extensions = extensions,
+                )
+            ) {
+                return@remember null
+            }
+            SongFixRequest(
+                trackId = trackId,
+                serverSongId = resolvedId,
+                title = song.title,
+                artist = song.artist,
+                album = song.album,
+                durationMs = song.durationMs,
+                entryId = null,
+                isFind = isFindOnly,
+                useStreamFallback = isFindOnly && SONG_FIX_EXTENSION_V1 !in extensions,
+            )
+        }
         val back: () -> Unit = { state.pages.back() }
         PopupPager(state.pages) { page, _ ->
             when (page) {
-                SongPage.Actions -> SongActionsPage(state, song, shareId, vm, phoneFiles, onOpen, sheets)
+                SongPage.Actions -> SongActionsPage(state, song, shareId, fixRequest, vm, phoneFiles, onOpen, sheets)
                 SongPage.AddToPlaylist -> PlaylistPickerPage(listOf(trackId), onBack = back, onDone = state::close, vm = sheets)
                 SongPage.AddToLastPlaylist -> {
                     val recent by sheets.recentIds.collectAsStateWithLifecycle()
@@ -130,7 +171,16 @@ fun SongMenuHost(
                     val request = remember(id, song.title) { ShareRequest(listOf(id), song.title) }
                     ShareLinkPage(request, onBack = back, onDone = state::close)
                 }
-                SongPage.Info -> SongInfoPage(trackId, onBack = back)
+                SongPage.Info -> SongInfoPage(
+                    trackId = trackId,
+                    onBack = back,
+                    onFixSong = fixRequest?.let { req ->
+                        {
+                            state.close()
+                            state.openFix(req.copy(entryId = vm.playingEntry(trackId)))
+                        }
+                    },
+                )
                 SongPage.DeleteFromDisk -> {
                     val keepDays by vm.keepDays.collectAsStateWithLifecycle()
                     DiskDeleteQuestion(1, song.title, keepDays, onCancel = back) {
@@ -153,6 +203,7 @@ private fun SongActionsPage(
     state: SongMenuState,
     song: TrackEntity,
     shareId: String?,
+    fixRequest: SongFixRequest?,
     vm: SongMenuViewModel,
     phoneFiles: PhoneFileActions,
     onOpen: (NavKey) -> Unit,
@@ -200,6 +251,7 @@ private fun SongActionsPage(
         streamVersions = offersVersions && vm.playingEntry(trackId) != null,
         playlistAdds = vm.playlistAdds,
         discoveryRadio = radio && discoveryRadioAvailable,
+        fixSong = fixRequest != null,
     )
     // A family member whose songs are saved rather than added.
     val saves = vm.family.outside.addLabel != null
@@ -327,6 +379,10 @@ private fun SongActionsPage(
                     state.pages.open(SongPage.DeleteFromDisk)
                 })
                 SongAction.Info -> GlassMenuAction(OctoIcons.Info, "Song info", opensPage = true, onClick = { state.pages.open(SongPage.Info) })
+                SongAction.FixSong -> GlassMenuAction(OctoIcons.AudioQuality, SongFixWords.MENU_ROW, opensPage = true, onClick = {
+                    state.close()
+                    fixRequest?.let { req -> state.openFix(req.copy(entryId = vm.playingEntry(trackId))) }
+                })
                 SongAction.FindSongs -> GlassMenuAction(OctoIcons.Search, app.winters.octo.ui.downloads.FIND_SONGS, onClick = {
                     state.close()
                     vm.findSongs(trackId, song.title)
@@ -426,3 +482,19 @@ private fun RatePage(song: TrackEntity, vm: SongMenuViewModel, onBack: () -> Uni
 // The rating a tap on a star gives: that many stars, or none when the song
 // already has exactly that many.
 fun nextRating(current: Int, tapped: Int): Int = if (tapped == current) 0 else tapped
+
+internal suspend fun resolveFixServerSongId(
+    trackId: String,
+    isFindTrack: Boolean,
+    isOwnedFind: Boolean,
+    adoptions: Map<String, String>?,
+    lookupServerSongId: suspend (String) -> String?,
+): String? = when {
+    isFindTrack && isOwnedFind -> {
+        val adoptedId = adoptions?.get(trackId)
+        val adoptedServerId = adoptedId?.let { lookupServerSongId(it) }
+        adoptedServerId ?: trackId.removePrefix(FIND_PREFIX)
+    }
+    isFindTrack -> trackId.removePrefix(FIND_PREFIX)
+    else -> lookupServerSongId(trackId)
+}

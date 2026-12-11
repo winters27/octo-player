@@ -394,8 +394,19 @@ private val LineColour: Color @Composable @ReadOnlyComposable get() = OctoColors
 @Composable
 fun ColumnScope.LyricsChooser(now: NowPlaying, state: LyricsState, onDone: () -> Unit, model: LyricsMenuViewModel = hiltViewModel()) {
     val trackId = now.trackId ?: return
+    LyricsChooser(
+        song = LyricsSong(trackId, now.title.orEmpty(), now.artist.orEmpty(), now.album.orEmpty(), now.durationMs),
+        state = state,
+        onDone = onDone,
+        model = model,
+    )
+}
+
+@Composable
+fun ColumnScope.LyricsChooser(song: LyricsSong, state: LyricsState, onDone: () -> Unit, model: LyricsMenuViewModel = hiltViewModel()) {
+    val trackId = song.id
     LaunchedEffect(trackId) {
-        model.look(LyricsSong(trackId, now.title.orEmpty(), now.artist.orEmpty(), now.album.orEmpty(), now.durationMs))
+        model.look(song)
     }
     val found by model.found.collectAsStateWithLifecycle()
     val searched by model.searched.collectAsStateWithLifecycle()
@@ -413,11 +424,10 @@ fun ColumnScope.LyricsChooser(now: NowPlaying, state: LyricsState, onDone: () ->
     val onServer = serverChoice != null
     val current = showingPick(serverChoice, showing)
 
-    // One line: what this is, the song in muted words, and Done.
     Row(side.padding(start = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Choose lyrics", style = OctoType.section, color = OctoColors.TextPrimary, maxLines = 1, modifier = Modifier.semantics { heading() })
         Text(
-            listOf(now.title, now.artist).filterNot { it.isNullOrBlank() }.joinToString(" by "),
+            listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" by "),
             style = OctoType.caption,
             color = OctoColors.TextMuted,
             maxLines = 2,
@@ -465,7 +475,7 @@ fun ColumnScope.LyricsChooser(now: NowPlaying, state: LyricsState, onDone: () ->
                 result.found.forEachIndexed { index, candidate ->
                     val isShowing = current != null && candidate.pick == current
                     if (index > 0) Hairline(side)
-                    CandidateRow(candidate, isShowing, now, byHand = true, modifier = side) { pick(candidate, isShowing) }
+                    CandidateRow(candidate, isShowing, song, byHand = true, modifier = side) { pick(candidate, isShowing) }
                 }
             }
         }
@@ -483,9 +493,8 @@ fun ColumnScope.LyricsChooser(now: NowPlaying, state: LyricsState, onDone: () ->
             if (list.items.isEmpty()) QuietLine("No lyrics found for this song", side)
             list.items.forEachIndexed { index, candidate ->
                 val isShowing = index == list.showing
-                // No line touches the darker pill.
                 if (index > 0) Hairline(side, drawn = index - 1 != list.showing)
-                CandidateRow(candidate, isShowing, now, byHand = false, modifier = side) { pick(candidate, isShowing) }
+                CandidateRow(candidate, isShowing, song, byHand = false, modifier = side) { pick(candidate, isShowing) }
             }
             missedLine(result.search.missed)?.let { QuietLine(it, side) }
         }
@@ -518,6 +527,44 @@ fun LyricsChooserPanel(visible: Boolean, now: NowPlaying, model: PlayerViewModel
     }
 }
 
+internal fun lyricsStateForSong(
+    targetTrackId: String,
+    playingTrackId: String?,
+    liveState: LyricsState,
+): LyricsState {
+    if (playingTrackId == null || targetTrackId != playingTrackId) return LyricsState.None
+    if (liveState is LyricsState.Found && liveState.trackId != targetTrackId) return LyricsState.None
+    return liveState
+}
+
+@Composable
+fun LyricsChooserForSongPanel(
+    song: LyricsSong?,
+    backdrop: HazeState,
+    onDismiss: () -> Unit,
+    playerModel: PlayerViewModel = hiltViewModel(),
+) {
+    var last by remember { mutableStateOf<LyricsSong?>(null) }
+    if (song != null) last = song
+    GlassPopup(
+        visible = song != null,
+        anchor = null,
+        onDismiss = onDismiss,
+        backdrop = backdrop,
+        title = "Choose lyrics",
+        maxWidth = 440.dp,
+        heightShare = 0.8f,
+    ) {
+        val target = song ?: last ?: return@GlassPopup
+        val now by playerModel.now.collectAsStateWithLifecycle()
+        val liveLyrics by playerModel.lyrics.collectAsStateWithLifecycle()
+        val state = lyricsStateForSong(target.id, now.trackId, liveLyrics)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 18.dp, bottom = 6.dp)) {
+            LyricsChooser(song = target, state = state, onDone = onDismiss)
+        }
+    }
+}
+
 // Which sources could not be reached this time, in plain words.
 private fun missedLine(missed: Set<LyricsSource>): String? {
     val names = buildList {
@@ -534,12 +581,12 @@ private fun missedLine(missed: Set<LyricsSource>): String? {
 private fun CandidateRow(
     candidate: LyricsCandidate,
     showing: Boolean,
-    now: NowPlaying,
+    song: LyricsSong,
     byHand: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val detail = candidateDetail(candidate, now, byHand)
+    val detail = candidateDetail(candidate, song, byHand)
     Box(
         modifier
             .fillMaxWidth()
@@ -585,7 +632,7 @@ private fun CandidateRow(
 // copy from the online library or the server's sources, its title and
 // artist when they differ from the song's (or it came from a search by
 // hand), its album and length; then how it is timed.
-private fun candidateDetail(candidate: LyricsCandidate, now: NowPlaying, byHand: Boolean): String {
+private fun candidateDetail(candidate: LyricsCandidate, song: LyricsSong, byHand: Boolean): String {
     val parts = mutableListOf<String>()
     if (candidate.pick == LyricsPick.OnServer(LYRICS_AUTO)) {
         parts += if (candidate.lyrics == null) "Let your server find the best match" else "Found by your server"
@@ -594,7 +641,7 @@ private fun candidateDetail(candidate: LyricsCandidate, now: NowPlaying, byHand:
         candidate.origin == CandidateOrigin.OnlineSearch ||
         candidate.origin == CandidateOrigin.ServerCopy
     if (copy) {
-        val otherName = byHand || matchKey(candidate.title) != matchKey(now.title.orEmpty())
+        val otherName = byHand || matchKey(candidate.title) != matchKey(song.title)
         if (otherName && candidate.title.isNotBlank()) {
             parts += if (candidate.artist.isNotBlank()) "${candidate.title} by ${candidate.artist}" else candidate.title
         }

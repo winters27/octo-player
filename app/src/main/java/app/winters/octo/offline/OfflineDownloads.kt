@@ -24,6 +24,8 @@ import app.winters.octo.catalog.PlaylistSets
 import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.playback.StreamRef
+import app.winters.octo.playback.StreamRequest
 import app.winters.octo.playback.StreamUnavailable
 import app.winters.octo.playback.Streams
 import app.winters.octo.playback.bitrateOf
@@ -64,7 +66,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -177,6 +181,8 @@ class OfflineDownloads @Inject constructor(
     // The download running now, so removing it can stop it.
     @Volatile private var running: Pair<String, Job>? = null
     private val tries = DownloadTries()
+    private val bypassCache = BypassCacheTracker()
+    private val invalidatedPaths = ConcurrentHashMap<String, MutableSet<String>>()
 
     // The "Download on Wi-Fi only" setting as it is now.
     @Volatile private var wifiOnly = OfflinePrefs().wifiOnly
@@ -320,7 +326,10 @@ class OfflineDownloads @Inject constructor(
     // Removes a song's downloads, moving each finished file aside rather
     // than deleting it. A file that cannot be moved is deleted.
     private suspend fun setAside(trackId: String): List<SetAside> = dao.forTrack(trackId).map { row ->
-        running?.let { (key, job) -> if (key == key(row)) job.cancel() }
+        val rowKey = key(row)
+        running?.let { (key, job) -> if (key == rowKey) job.cancel() }
+        bypassCache.clear(rowKey)
+        invalidatedPaths.remove(rowKey)
         book.delete(row)
         val file = File(row.path).takeIf { row.path.isNotEmpty() && it.exists() }
         val kept = file?.let { File(asideDir(), "${System.nanoTime()}-${it.name}") }?.takeIf { file.renameTo(it) }
@@ -328,9 +337,10 @@ class OfflineDownloads @Inject constructor(
         SetAside(row, kept)
     }
 
-    // Stops keeping anything: the rules are switched off and every file goes.
     fun removeAll() {
         scope.launch {
+            bypassCache.clearAll()
+            invalidatedPaths.clear()
             settings.clearRules()
             rules.removeAll()
         }
@@ -349,6 +359,9 @@ class OfflineDownloads @Inject constructor(
 
     // Deletes the downloads of a server taken off the list, files and all.
     suspend fun forgetSource(sourceId: String) {
+        bypassCache.clearSource(sourceId)
+        val prefix = "$sourceId|"
+        invalidatedPaths.keys.removeAll { it.startsWith(prefix) }
         rules.forgetSource(sourceId)
     }
 
@@ -415,6 +428,49 @@ class OfflineDownloads @Inject constructor(
         true
     }
 
+    suspend fun invalidateAndRefetch(sourceId: String, songId: String): Boolean {
+        val invalidated = withContext(Dispatchers.IO) {
+            lock.withLock {
+                invalidateDownloadRow(
+                    dao = dao,
+                    book = book,
+                    sourceId = sourceId,
+                    songId = songId,
+                    cancelRunning = { activeKey -> running?.let { (key, job) -> if (key == activeKey) job.cancel() } },
+                    forgetTries = tries::forget,
+                    onInvalidating = { activeKey, path ->
+                        bypassCache.mark(activeKey)
+                        recordInvalidatedPath(activeKey, path)
+                    },
+                )
+            }
+        }
+        if (invalidated) poke()
+        return invalidated
+    }
+
+    internal suspend fun ownedDownloadPaths(sourceId: String, songIds: Collection<String>): Map<String, String> = withContext(Dispatchers.IO) {
+        if (sourceId.isBlank() || songIds.isEmpty()) return@withContext emptyMap()
+        val paths = HashMap<String, String>()
+        for (songId in songIds.distinct()) {
+            val activeKey = "$sourceId|$songId"
+            invalidatedPaths[activeKey]?.forEach { path ->
+                if (path.isNotEmpty()) paths[path] = songId
+            }
+            val row = dao.get(sourceId, songId)
+            val normalized = row?.path?.takeIf(String::isNotEmpty)?.let(::normalizeDownloadPath).orEmpty()
+            if (normalized.isNotEmpty()) paths[normalized] = songId
+        }
+        paths
+    }
+
+    private fun recordInvalidatedPath(activeKey: String, path: String) {
+        val normalized = normalizeDownloadPath(path)
+        if (normalized.isEmpty()) return
+        if (invalidatedPaths.size > MAX_INVALIDATED_PATHS) invalidatedPaths.clear()
+        invalidatedPaths.computeIfAbsent(activeKey) { ConcurrentHashMap.newKeySet() }.add(normalized)
+    }
+
     private fun poke() {
         wake.trySend(Unit)
         loops.poke()
@@ -465,7 +521,10 @@ class OfflineDownloads @Inject constructor(
     // A download deleted: one running stops, its file goes, and the
     // animated art kept beside it is looked at again.
     private fun dropped(row: DownloadEntity) {
-        running?.let { (key, job) -> if (key == key(row)) job.cancel() }
+        val rowKey = key(row)
+        running?.let { (key, job) -> if (key == rowKey) job.cancel() }
+        bypassCache.clear(rowKey)
+        invalidatedPaths.remove(rowKey)
         if (row.path.isNotEmpty()) File(row.path).delete()
         loops.poke()
     }
@@ -493,8 +552,11 @@ class OfflineDownloads @Inject constructor(
 
     private suspend fun fetch(row: DownloadEntity) {
         val key = key(row)
+        val bypassToken = bypassCache.tokenOf(key)
+        val bypass = bypassToken != null
         val copy = dao.serverCopy(row.sourceId, row.serverId)
         if (copy == null) {
+            if (bypassToken != null) bypassCache.consumeIfMatching(key, bypassToken)
             tries.forget(key)
             book.setState(row.sourceId, row.serverId, DownloadStatus.Failed)
             return
@@ -502,15 +564,16 @@ class OfflineDownloads @Inject constructor(
         book.markDownloading(row.sourceId, row.serverId)
         val prefs = settings.prefs.first()
         val request = downloadRequest(copy.mimeType, bitrateOf(copy), prefs.downloadQuality, prefs.downloadFormat)
-        val ref = streams.refFor(copy).pin(request)
+        val ref = downloadRefFor(streams.refFor(copy), request, bypass)
         val dir = downloadDir()
         val asked = request.mimeType(copy.mimeType)
         val part = File(dir, downloadFileName(copy.artist, copy.title, row.sourceId, row.serverId, asked, madeSmaller = request.maxKbps != null) + ".part")
         try {
-            val got = copyInto(streamUri(ref), part, expectedBytes(copy.durationMs, request.maxKbps)) { progress ->
+            val got = copyInto(streamUri(ref), part, expectedBytes(copy.durationMs, request.maxKbps), bypassCache = bypass) { progress ->
                 book.setProgress(row.sourceId, row.serverId, progress)
             }
             if (dao.get(row.sourceId, row.serverId) == null) {
+                if (bypassToken != null) bypassCache.consumeIfMatching(key, bypassToken)
                 part.delete()
                 return
             }
@@ -521,7 +584,7 @@ class OfflineDownloads @Inject constructor(
             }
             if (!finished) return
             book.finish(row.sourceId, row.serverId, target.absolutePath, target.length(), arrival.label, copy.sizeBytes?.takeIf { it > 0 })
-            // A song downloaded again under a new name lets its old file go.
+            if (bypassToken != null) bypassCache.consumeIfMatching(key, bypassToken)
             if (row.path.isNotEmpty() && row.path != target.absolutePath) File(row.path).delete()
             tries.forget(key)
             loops.poke()
@@ -548,14 +611,16 @@ class OfflineDownloads @Inject constructor(
         }
     }
 
-    // What a download read: how many bytes, its first bytes (up to
-    // HEAD_BYTES) for telling what it is, and the type the server said.
     private class Read(val bytes: Long, val head: ByteArray, val headCount: Int, val type: String?)
 
-    // Reads a server song into a file, telling how far it has got, against
-    // the server's length or, when it sends none, `expected`.
-    private suspend fun copyInto(uri: String, file: File, expected: Long, onProgress: suspend (Float) -> Unit): Read = withContext(Dispatchers.IO) {
-        val source = streams.downloadSource()
+    private suspend fun copyInto(
+        uri: String,
+        file: File,
+        expected: Long,
+        bypassCache: Boolean = false,
+        onProgress: suspend (Float) -> Unit,
+    ): Read = withContext(Dispatchers.IO) {
+        val source = if (bypassCache) streams.directDownloadSource() else streams.downloadSource()
         try {
             val length = source.open(DataSpec(uri.toUri())).takeIf { it > 0 } ?: expected
             val type = source.responseHeaders.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value?.firstOrNull()
@@ -694,6 +759,11 @@ internal class DownloadBook(private val dao: DownloadDao) {
         wrote(doneMayChange = true)
     }
 
+    suspend fun invalidate(sourceId: String, serverId: String) {
+        dao.invalidate(sourceId, serverId)
+        wrote(doneMayChange = true)
+    }
+
     suspend fun markDownloading(sourceId: String, serverId: String) {
         dao.markDownloading(sourceId, serverId)
         wrote(doneMayChange = false)
@@ -767,4 +837,69 @@ internal class DownloadBook(private val dao: DownloadDao) {
 
     fun progressOf(sourceId: String, serverId: String): Flow<Float> =
         dao.progressOf(sourceId, serverId).map { it ?: 0f }.distinctUntilChanged()
+}
+
+private const val MAX_INVALIDATED_PATHS = 256
+
+internal class BypassCacheTracker {
+    private val gen = AtomicInteger(0)
+    private val entries = ConcurrentHashMap<String, Int>()
+
+    fun mark(key: String): Int {
+        val token = gen.incrementAndGet()
+        entries[key] = token
+        return token
+    }
+
+    fun tokenOf(key: String): Int? = entries[key]
+
+    fun consumeIfMatching(key: String, token: Int): Boolean = entries.remove(key, token)
+
+    fun clear(key: String) {
+        entries.remove(key)
+    }
+
+    fun clearSource(sourceId: String) {
+        val prefix = "$sourceId|"
+        entries.keys.removeAll { it.startsWith(prefix) }
+    }
+
+    fun clearAll() {
+        entries.clear()
+    }
+}
+
+internal fun downloadRefFor(base: StreamRef, request: StreamRequest, bypassCache: Boolean): StreamRef =
+    (if (bypassCache) base.copy(size = null) else base).pin(request)
+
+internal fun normalizeDownloadPath(path: String): String {
+    val trimmed = path.trim()
+    if (trimmed.isEmpty()) return ""
+    val raw = if (trimmed.startsWith("file://")) {
+        runCatching { URI(trimmed).path }.getOrNull()?.takeIf(String::isNotBlank)
+            ?: runCatching { trimmed.toUri().path }.getOrNull()?.takeIf(String::isNotBlank)
+            ?: return ""
+    } else {
+        trimmed
+    }
+    return runCatching { File(raw).canonicalPath }.getOrElse { raw }
+}
+
+internal suspend fun invalidateDownloadRow(
+    dao: DownloadDao,
+    book: DownloadBook,
+    sourceId: String,
+    songId: String,
+    cancelRunning: (String) -> Unit = {},
+    forgetTries: (String) -> Unit = {},
+    onInvalidating: (String, String) -> Unit = { _, _ -> },
+): Boolean {
+    val row = dao.get(sourceId, songId) ?: return false
+    val key = "${row.sourceId}|${row.serverId}"
+    cancelRunning(key)
+    onInvalidating(key, row.path)
+    if (row.path.isNotEmpty()) File(row.path).delete()
+    forgetTries(key)
+    book.invalidate(sourceId, songId)
+    return true
 }

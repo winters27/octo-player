@@ -100,7 +100,8 @@ class PlayableSongs @Inject constructor(
         val streamInstead = downloads.isNotEmpty() && offlineSettings.prefs.first().streamOnWifi && streams.onWifi()
         return tracks.map { track ->
             val all = copies[track.id].orEmpty()
-            val download = downloads[track.id]?.let { row ->
+            val downloadRow = downloads[track.id]
+            val download = downloadRow?.let { row ->
                 val server = all.firstOrNull { it.sourceId == row.sourceId && it.nativeId == row.serverId } ?: all.firstOrNull { it.isServerCopy }
                 server?.let { downloadedCopy(it, File(row.path).toUri().toString(), row.format, row.sizeBytes) }
             }
@@ -110,6 +111,14 @@ class PlayableSongs @Inject constructor(
             when {
                 copy == null -> track.toMediaItem(track.uri, track.mimeType, loudness, bpm)
                 copy.isServerCopy -> track.toMediaItem(streams.uriFor(copy), streams.mimeTypeFor(copy, prefs), loudness, bpm)
+                download != null && copy === download && downloadRow != null -> track.toMediaItem(
+                    copy.uri,
+                    copy.mimeType,
+                    loudness,
+                    bpm,
+                    downloadSourceId = downloadRow.sourceId,
+                    downloadServerId = downloadRow.serverId,
+                )
                 else -> track.toMediaItem(copy.uri, copy.mimeType, loudness, bpm)
             }
         }

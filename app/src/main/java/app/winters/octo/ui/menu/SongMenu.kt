@@ -43,6 +43,7 @@ import app.winters.octo.sound.SoundEngine
 import app.winters.octo.ui.common.Feedback
 import app.winters.octo.ui.common.SelectionBarState
 import app.winters.octo.ui.common.SongSelection
+import app.winters.octo.subsonic.FamilyMe
 import app.winters.octo.subsonic.STREAM_VERSIONS_EXTENSION
 import app.winters.octo.ui.upgrade.UpgradeAsk
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -88,6 +89,18 @@ enum class SongPage { Actions, AddToPlaylist, AddToLastPlaylist, Rate, Share, In
 // open it: a long press on a row, or the more button in the player. It also
 // carries what shares the menu's layer: the menus for albums, artists and
 // playlists, and the bar for picked songs.
+data class SongFixRequest(
+    val trackId: String,
+    val serverSongId: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val durationMs: Long = 0L,
+    val entryId: String? = null,
+    val isFind: Boolean = false,
+    val useStreamFallback: Boolean = false,
+)
+
 class SongMenuState {
     var trackId by mutableStateOf<String?>(null)
         private set
@@ -130,6 +143,17 @@ class SongMenuState {
         versionsFor = null
     }
 
+    var fixFor by mutableStateOf<SongFixRequest?>(null)
+        private set
+
+    fun openFix(request: SongFixRequest) {
+        fixFor = request
+    }
+
+    fun fixTaken() {
+        fixFor = null
+    }
+
     // Set by the host while it is shown.
     var quick: QuickSongActions? = null
         internal set
@@ -148,7 +172,7 @@ val LocalSongMenu = staticCompositionLocalOf<SongMenuState> { error("No song men
 // The choices in a song's menu, in the order shown.
 enum class SongAction {
     PlayNext, AddToQueue, StartRadio, DiscoveryRadio, Download, RequestCopy, AddToLastPlaylist, AddToPlaylist, RemoveFromPlaylist, Select, KeepOffline, FindFlac, ShareFile, Share, Like,
-    Rate, GoToAlbum, GoToArtist, SetAsSound, DeleteFromPhone, RemoveFromMyLibrary, DeleteFromDisk, Info, FindSongs, TryAnotherVersion,
+    Rate, GoToAlbum, GoToArtist, SetAsSound, DeleteFromPhone, RemoveFromMyLibrary, DeleteFromDisk, Info, FixSong, FindSongs, TryAnotherVersion,
     Cast, Sound,
 }
 
@@ -209,13 +233,10 @@ fun songActions(
     // brought in yet (OwnedFinds): nothing to download or ask for, and its
     // heart, as any library song has.
     owned: Boolean = false,
-    // The server lets this listener choose the video a song found online
-    // streams from (octoStreamVersions), and this find is the song playing,
-    // streaming from that server: Try another version, in the player.
     streamVersions: Boolean = false,
-    // The server keeps songs found online in playlists (octoPlaylistSongs).
     playlistAdds: Boolean = false,
     discoveryRadio: Boolean = false,
+    fixSong: Boolean = false,
 ): List<SongAction> = buildList {
     add(SongAction.PlayNext)
     add(SongAction.AddToQueue)
@@ -256,8 +277,9 @@ fun songActions(
         if (disk) add(SongAction.DeleteFromDisk)
     }
     add(SongAction.Info)
+    if (fixSong) add(SongAction.FixSong)
     if (findSongs) add(SongAction.FindSongs)
-    if (find && !owned && place.inPlayer && streamVersions) add(SongAction.TryAnotherVersion)
+    if (!fixSong && find && !owned && place.inPlayer && streamVersions) add(SongAction.TryAnotherVersion)
     if (place.inPlayer) {
         add(SongAction.Cast)
         add(SongAction.Sound)
@@ -272,7 +294,7 @@ private val SongMenuOrder = listOf(
     listOf(SongAction.PlayNext, SongAction.AddToQueue, SongAction.StartRadio, SongAction.DiscoveryRadio),
     listOf(SongAction.AddToLastPlaylist, SongAction.AddToPlaylist, SongAction.Like, SongAction.Rate, SongAction.Download, SongAction.RequestCopy, SongAction.KeepOffline, SongAction.FindFlac),
     listOf(SongAction.GoToAlbum, SongAction.GoToArtist),
-    listOf(SongAction.Share, SongAction.ShareFile, SongAction.SetAsSound, SongAction.Info, SongAction.FindSongs, SongAction.TryAnotherVersion, SongAction.Select),
+    listOf(SongAction.Share, SongAction.ShareFile, SongAction.SetAsSound, SongAction.Info, SongAction.FixSong, SongAction.FindSongs, SongAction.TryAnotherVersion, SongAction.Select),
     listOf(SongAction.RemoveFromPlaylist, SongAction.DeleteFromPhone, SongAction.RemoveFromMyLibrary, SongAction.DeleteFromDisk),
     listOf(SongAction.Cast, SongAction.Sound),
 )
@@ -281,11 +303,11 @@ private val SongMenuOrder = listOf(
 fun songMenuGroups(actions: List<SongAction>): List<List<SongAction>> =
     SongMenuOrder.map { group -> group.filter { it in actions } }.filter { it.isNotEmpty() }
 
-// Whether a signed-in server lets this listener choose the video a song
-// found online streams from: an Octo server listing octoStreamVersions (it
-// lists it for everyone but a family's Listener and Kid accounts).
+fun offersStreamVersions(extensions: Set<String>): Boolean =
+    "$STREAM_VERSIONS_EXTENSION:1" in extensions
+
 fun offersStreamVersions(isOcto: Boolean, extensions: Set<String>): Boolean =
-    isOcto && "$STREAM_VERSIONS_EXTENSION:1" in extensions
+    offersStreamVersions(extensions)
 
 // The add row's words for a song not in the library, and how its adding
 // is going. "Download" is kept for saving a library song to the phone.
@@ -349,11 +371,17 @@ class SongMenuViewModel @Inject constructor(
     val discoveryRadioAvailable: StateFlow<Boolean> = combine(playerSettings.prefs, sessions.state) { prefs, state ->
         !prefs.libraryOnly && state is SessionState.SignedIn
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
-    // Whether the signed-in server lets this listener choose an outside
-    // song's version.
     val streamVersions: StateFlow<Boolean> = sessions.state
-        .map { state -> (state as? SessionState.SignedIn)?.session?.let { offersStreamVersions(it.isOcto, it.extensions) } == true }
+        .map { state -> (state as? SessionState.SignedIn)?.session?.let { offersStreamVersions(it.extensions) } == true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val sessionExtensions: StateFlow<Set<String>> = sessions.state
+        .map { state -> (state as? SessionState.SignedIn)?.session?.extensions.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    val familyMe: StateFlow<FamilyMe?> = family.model.meFlow
+
+    suspend fun serverSongId(trackId: String): String? = if (isFind(trackId)) null else controls.serverSongId(trackId)
 
     // The queue entry playing `trackId` now, or null when another song is on.
     fun playingEntry(trackId: String): String? = playback.now.value.takeIf { it.trackId == trackId }?.entryId

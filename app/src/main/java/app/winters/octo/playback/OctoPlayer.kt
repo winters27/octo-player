@@ -97,8 +97,17 @@ internal val QUEUE_RUN: String = java.util.UUID.randomUUID().toString().substrin
 
 // Whether a replacement keeps every item (by id and queue entry) where it
 // was, so only its words change.
+internal data class ReplaceIdentity(
+    val mediaId: String,
+    val entryId: String?,
+    val uri: String?,
+)
+
 internal fun wordsOnly(before: List<Pair<String, String?>>, after: List<Pair<String, String?>>): Boolean =
     before.isNotEmpty() && before == after && after.all { it.second != null }
+
+internal fun wordsOnlyItems(before: List<ReplaceIdentity>, after: List<ReplaceIdentity>): Boolean =
+    before.isNotEmpty() && before == after && after.all { it.entryId != null }
 
 // Whether the person still wants music: playing or about to (a rebuffer
 // included), and not at the end of the queue or stopped.
@@ -330,6 +339,52 @@ class OctoPlayer(
         return true
     }
 
+    fun reloadFresh(
+        entryId: String,
+        preservePosition: Boolean,
+        startMsOverride: Long? = null,
+        wasPlayingOverride: Boolean? = null,
+        replacementItem: MediaItem? = null,
+        fence: () -> Unit,
+    ): Boolean {
+        if (currentMediaItem?.entryId != entryId) return false
+        val index = deck.currentMediaItemIndex
+        val wasPlaying = wasPlayingOverride ?: playWhenReady
+        val startMs = (startMsOverride ?: if (preservePosition) deck.currentPosition else 0L).coerceAtLeast(0L)
+        edit(releasing = true) {
+            mixer?.resetContinuation(slotOf(deck))
+            moving(deck) {
+                deck.stop()
+                fence()
+                fader.forgetEntry(entryId)
+                if (replacementItem != null) {
+                    val preparedItem = if (replacementItem.entryId == null) replacementItem.withEntry(entryId) else replacementItem
+                    deck.replaceMediaItem(index, stamped(listOf(preparedItem)).single())
+                }
+                if (!wasPlaying) deck.playWhenReady = false
+                deck.seekTo(index, startMs)
+                deck.prepare()
+            }
+        }
+        if (wasPlaying) {
+            play()
+        } else {
+            deck.playWhenReady = false
+            invalidateState()
+        }
+        return true
+    }
+
+    fun invalidateEntries(entryIds: Collection<String>) {
+        if (entryIds.isEmpty()) return
+        val currentEntry = currentMediaItem?.entryId
+        val nonCurrent = entryIds.filter { it != currentEntry }.distinct()
+        if (nonCurrent.isEmpty()) return
+        edit(releasing = false) {
+            nonCurrent.forEach(fader::forgetEntry)
+        }
+    }
+
     // The songs whose sound may be playing: the one on, and the one a blend
     // plays out. On the player's thread.
     fun playingItems(): List<MediaItem> = listOfNotNull(deck.currentMediaItem, outgoing?.currentMediaItem)
@@ -468,10 +523,21 @@ class OctoPlayer(
     // Items put back with new words only (a station's song title, say) are
     // the same items in the same places: a blend under way goes on.
     override fun handleReplaceMediaItems(fromIndex: Int, toIndex: Int, mediaItems: List<MediaItem>): ListenableFuture<*> {
-        val before = (fromIndex until toIndex.coerceAtMost(deck.mediaItemCount)).map { deck.getMediaItemAt(it).let { item -> item.mediaId to item.entryId } }
-        if (wordsOnly(before, mediaItems.map { it.mediaId to it.entryId })) return super.handleReplaceMediaItems(fromIndex, toIndex, stamped(mediaItems))
+        val stampedItems = stamped(mediaItems)
+        val existing = (fromIndex until toIndex.coerceAtMost(deck.mediaItemCount)).map(deck::getMediaItemAt)
+        val before = existing.map { ReplaceIdentity(it.mediaId, it.entryId, it.localConfiguration?.uri?.toString()) }
+        val after = stampedItems.map { ReplaceIdentity(it.mediaId, it.entryId, it.localConfiguration?.uri?.toString()) }
+        if (wordsOnlyItems(before, after)) return super.handleReplaceMediaItems(fromIndex, toIndex, stampedItems)
         val current = deck.currentMediaItemIndex
-        return edit(releasing = current in fromIndex until toIndex) { super.handleReplaceMediaItems(fromIndex, toIndex, stamped(mediaItems)) }
+        val currentAffected = current in fromIndex until toIndex
+        return edit(releasing = currentAffected) {
+            val result = super.handleReplaceMediaItems(fromIndex, toIndex, stampedItems)
+            if (!currentAffected) {
+                val changedEntries = existing.mapNotNull { it.entryId }.toSet() + stampedItems.mapNotNull { it.entryId }.toSet()
+                changedEntries.forEach(fader::forgetEntry)
+            }
+            result
+        }
     }
 
     // Shuffle and repeat set to what they already are change nothing: a

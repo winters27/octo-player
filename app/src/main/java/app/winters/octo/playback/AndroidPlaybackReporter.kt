@@ -179,17 +179,22 @@ internal class AndroidPlaybackReporter<C>(
     }
 
     // Called right after `streams.restarted(entryId)` inside `restartFresh`.
-    fun onRestart(item: MediaItem) {
+    fun onRestart(item: MediaItem, startMs: Long = 0L, wasPlaying: Boolean = true) {
         val now = nowMs()
         val rate = speed()
+        val pos = startMs.coerceAtLeast(0L)
         val target = eligibleOf(item)
         synchronized(lock) {
             if (target == null) {
                 stopLocked(now, positionMs().coerceAtLeast(0L), rate)
                 return
             }
+            if (!wasPlaying) {
+                stopLocked(now, pos, rate)
+                return
+            }
             activeClient = target.client
-            sender.enqueue(target.client, reports.restart(now, target.mediaId, target.token, 0L, rate))
+            sender.enqueue(target.client, reports.restart(now, target.mediaId, target.token, pos, rate))
             rescheduleBeatLocked()
         }
     }

@@ -154,19 +154,30 @@ class StreamVersionsSheet(private val scope: CoroutineScope, private val port: V
             }
             send(StreamVersionsEvent.Picked(answer))
             try {
-                port.dropNow(answer.ids.ifEmpty { listOf(song.songId) })
+                port.dropNow((answer.ids + song.songId).distinct())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // A copy that could not go is caught by the next play's video check.
             }
-            if (port.playing.value?.entryId == song.entryId) port.restart(song.entryId)
+            val entryId = song.entryId
+            if (entryId != null && port.playing.value?.entryId == entryId) port.restart(entryId)
             port.readFeed()
         }
     }
 }
 
 // The server and the player as the sheet reaches them in the app.
+internal suspend fun dropStreamVersionsNow(
+    sourceId: String,
+    ids: List<String>,
+    feed: StreamVersionFeed,
+    drops: VersionDropper,
+) {
+    feed.noteHandled(sourceId, ids)
+    drops.drop(sourceId, ids, now = true)
+}
+
 internal class AppVersionsPort(
     private val sessions: SessionRepository,
     private val playback: PlaybackConnection,
@@ -188,7 +199,7 @@ internal class AppVersionsPort(
 
     override suspend fun dropNow(ids: List<String>) {
         val source = signedIn()?.sourceId ?: return
-        drops.drop(source, ids, now = true)
+        dropStreamVersionsNow(source, ids, feed, drops)
     }
 
     override fun restart(entryId: String) {
