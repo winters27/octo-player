@@ -43,7 +43,28 @@ public enum FamilyPlace: String, Sendable {
 }
 
 public enum FamilyRequestKind: String, Sendable {
-    case song = "Song", album = "Album", upgrade = "Upgrade", importList = "Import", playlistAdd = "PlaylistAdd"
+    case song = "Song", album = "Album", upgrade = "Upgrade", importList = "Import", playlistAdd = "PlaylistAdd", fix = "Fix"
+}
+
+public struct FixRequestSpec: Codable, Equatable, Sendable {
+    public var issue: String
+    public var mismatch: String?
+    public var songId: String?
+
+    enum CodingKeys: String, CodingKey { case issue, mismatch, songId }
+
+    public init(issue: String, mismatch: String? = nil, songId: String? = nil) {
+        self.issue = issue
+        self.mismatch = mismatch
+        self.songId = songId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        issue = c.string(.issue) ?? ""
+        mismatch = c.string(.mismatch)
+        songId = c.string(.songId)
+    }
 }
 
 public enum FamilyRequestState: String, CaseIterable, Sendable {
@@ -294,10 +315,11 @@ public struct FamilyRequest: Decodable, Sendable, Equatable, Identifiable {
     public var librarySongId: String?
     /// Set once it is Done.
     public var outcome: FamilyRequestOutcome?
+    public var fix: FixRequestSpec?
 
     public init(id: String = "", title: String = "", artist: String = "", target: String = "", state: FamilyRequestState = .pending,
                 kind: FamilyRequestKind = .song, quality: RequestQuality = .best, note: String = "", failure: String? = nil,
-                outcome: FamilyRequestOutcome? = nil) {
+                outcome: FamilyRequestOutcome? = nil, fix: FixRequestSpec? = nil) {
         self.id = id
         self.title = title
         self.artist = artist
@@ -308,11 +330,12 @@ public struct FamilyRequest: Decodable, Sendable, Equatable, Identifiable {
         self.note = note
         self.failure = failure
         self.outcome = outcome
+        self.fix = fix
     }
 
     enum CodingKeys: String, CodingKey {
         case id, username, displayName, kind, target, title, artist, album, coverArt, quality, state, created, decided, decidedBy
-        case note, failure, librarySongId, outcome
+        case note, failure, librarySongId, outcome, fix
     }
 
     public init(from decoder: Decoder) throws {
@@ -335,6 +358,7 @@ public struct FamilyRequest: Decodable, Sendable, Equatable, Identifiable {
         failure = c.string(.failure)
         librarySongId = c.string(.librarySongId)
         outcome = c.string(.outcome).flatMap(FamilyRequestOutcome.init(rawValue:))
+        fix = c.object(.fix)
     }
 }
 

@@ -244,7 +244,7 @@ struct NowPlayingView: View {
     /// The wash slows to 10 frames a second while a card is open over it or the app is not in
     /// front.
     private var focused: Bool {
-        scenePhase == .active && !(showsQueue || showsSleep || showsSpeed || showsTiming || showsChooser || showsStationInfo || showsStations || showsVersions || showsRadioMix)
+        scenePhase == .active && libraryActions.songFix == nil && !(showsQueue || showsSleep || showsSpeed || showsTiming || showsChooser || showsStationInfo || showsStations || showsVersions || showsRadioMix)
     }
 
     // MARK: Layouts
@@ -575,8 +575,8 @@ struct NowPlayingView: View {
         Menu {
             Group {
                 if let menuSubject {
-                    SongMenuItems(subject: menuSubject) {
-                        if offersVersions {
+                    SongMenuItems(subject: menuSubject, entryId: player.currentItem?.entryId, overArt: true) {
+                        if offersVersions && !libraryActions.canOfferSongFix(track: menuSubject.track, song: menuSubject.song, isStation: player.currentItem?.isRadioStation == true) {
                             Button { showsVersions = true } label: {
                                 Label(StreamVersionWords.menuRow, systemImage: "arrow.left.arrow.right")
                             }
@@ -601,6 +601,11 @@ struct NowPlayingView: View {
     /// server in use while signed in, on a server that lets this person pick; never a station.
     private var offersVersions: Bool {
         guard let item = player.currentItem, let menuSubject else { return false }
+        if session.extensions.contains("\(songFixExtension):1") { return false }
+        if session.family, let me = libraryActions.state.family?.me,
+           me.role == .kid || me.role == .listener || me.abilities.addToLibrary == .saveOnly {
+            return false
+        }
         return offersStreamVersions(extensions: session.extensions, signedIn: session.client != nil,
                                     isFound: menuSubject.track.isFound, isStation: item.isRadioStation)
     }

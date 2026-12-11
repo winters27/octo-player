@@ -6,7 +6,7 @@ import Foundation
 public enum SongAction: CaseIterable, Sendable {
     case playNext, addToQueue, startRadio, discoveryRadio, download, requestCopy, addToLastPlaylist, addToPlaylist, removeFromPlaylist, select
     case keepOffline, findFlac, shareFile, share, like, rate, goToAlbum, goToArtist, setAsSound, deleteFromPhone
-    case removeFromMyLibrary, deleteFromDisk, info, findSongs
+    case removeFromMyLibrary, deleteFromDisk, info, fixSong, findSongs
 }
 
 /// Where the menu was opened, as the choices care about it.
@@ -70,7 +70,7 @@ public func menuPlace(_ context: SongMenuContext, albumId: String, artistId: Str
 public func songActions(
     find: Bool, radio: Bool, share: Bool = false, offline: Bool = false, place: MenuPlace = MenuPlace(), phone: Bool = false,
     lastPlaylist: Bool = false, upgrade: Bool = false, findSongs: Bool = false, disk: Bool = false, requestCopy: Bool = false,
-    removeFromMine: Bool = false, findsToPlaylists: Bool = false, discoveryRadio: Bool = false
+    removeFromMine: Bool = false, findsToPlaylists: Bool = false, discoveryRadio: Bool = false, fixSong: Bool = false
 ) -> [SongAction] {
     var out: [SongAction] = [.playNext, .addToQueue]
     if radio { out.append(.startRadio) }
@@ -105,19 +105,42 @@ public func songActions(
         if disk { out.append(.deleteFromDisk) }
     }
     out.append(.info)
+    if fixSong { out.append(.fixSong) }
     if findSongs { out.append(.findSongs) }
     return out
 }
 
-/// How a song's menu groups its actions, top to bottom: playing it, keeping it, going to its
-/// album or artist, sharing and looking into it, and last, what takes it away.
 private let songMenuOrder: [[SongAction]] = [
     [.playNext, .addToQueue, .startRadio, .discoveryRadio],
     [.addToLastPlaylist, .addToPlaylist, .like, .rate, .download, .requestCopy, .keepOffline, .findFlac],
     [.goToAlbum, .goToArtist],
-    [.share, .shareFile, .setAsSound, .info, .findSongs, .select],
+    [.share, .shareFile, .setAsSound, .info, .fixSong, .findSongs, .select],
     [.removeFromPlaylist, .deleteFromPhone, .removeFromMyLibrary, .deleteFromDisk],
 ]
+
+public func offersSongFix(
+    extensions: [String],
+    signedIn: Bool,
+    hasServerCopy: Bool,
+    isFind: Bool,
+    isStation: Bool,
+    isOpenedFile: Bool = false,
+    familyMe: FamilyMe? = nil
+) -> Bool {
+    guard signedIn, !isStation, !isOpenedFile else { return false }
+    guard hasServerCopy || isFind else { return false }
+    if let me = familyMe {
+        if me.role == .kid { return false }
+        if me.role == .listener && me.abilities.addToLibrary == .saveOnly { return false }
+        if isFind && me.role == .listener { return false }
+    }
+    let hasSongFix = extensions.contains("\(songFixExtension):1")
+    let hasStreamVersions = extensions.contains("\(STREAM_VERSIONS_EXTENSION):1")
+    if isFind {
+        return hasSongFix || hasStreamVersions
+    }
+    return hasSongFix
+}
 
 /// The actions offered, in their groups, leaving out empty groups.
 public func songMenuGroups(_ actions: [SongAction]) -> [[SongAction]] {

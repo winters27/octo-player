@@ -70,6 +70,8 @@ private func item(_ title: String, _ icon: OctoIcon, role: ButtonRole? = nil, ac
 /// adds), and last, what takes it away.
 struct SongMenuItems<Extras: View>: View {
     let subject: SongSubject
+    let entryId: String?
+    let overArt: Bool
     let extras: Extras
     @Environment(LibraryActions.self) private var actions
     @Environment(Router.self) private var router
@@ -90,8 +92,10 @@ struct SongMenuItems<Extras: View>: View {
     /// The rows that take the song away, the last group.
     private static var takesAway: Set<SongAction> { [.removeFromPlaylist, .deleteFromPhone, .removeFromMyLibrary, .deleteFromDisk] }
 
-    init(subject: SongSubject, @ViewBuilder extras: () -> Extras) {
+    init(subject: SongSubject, entryId: String? = nil, overArt: Bool = false, @ViewBuilder extras: () -> Extras) {
         self.subject = subject
+        self.entryId = entryId
+        self.overArt = overArt
         self.extras = extras()
     }
 
@@ -147,7 +151,8 @@ struct SongMenuItems<Extras: View>: View {
             requestCopy: family.outside.offersRequest,
             removeFromMine: family.removesFromMine && track.serverSongId != nil && ownSong,
             findsToPlaylists: state.findsGoIn,
-            discoveryRadio: canDiscover)
+            discoveryRadio: canDiscover,
+            fixSong: actions.canOfferSongFix(track: track, song: song))
             // Phones have no way for an app to set a ringtone, a notification sound or an alarm.
             .filter { $0 != .setAsSound }
     }
@@ -240,7 +245,12 @@ struct SongMenuItems<Extras: View>: View {
         case .deleteFromDisk:
             item(deleteFromDiskWords, .delete, role: .destructive) { actions.askDeleteFromDisk([track]) }
         case .info:
-            item("Song info", .info) { actions.showInfo(subject) }
+            item("Song info", .info) { actions.showInfo(subject, entryId: entryId, overArt: overArt) }
+        case .fixSong:
+            Button(SongFixWords.menuRow, systemImage: "wrench.and.screwdriver") {
+                let activeEntry = entryId ?? (actions.player.current?.id == song.id || actions.player.currentItem?.trackId == track.id ? actions.player.currentItem?.entryId : nil)
+                actions.showSongFix(subject, entryId: activeEntry, overArt: overArt)
+            }
         case .findSongs:
             item("Find songs", .search) {
                 // The song's copy on the signed-in server, the smallest id when it has several.
@@ -263,7 +273,9 @@ struct SongMenuItems<Extras: View>: View {
 }
 
 extension SongMenuItems where Extras == EmptyView {
-    init(subject: SongSubject) { self.init(subject: subject) { EmptyView() } }
+    init(subject: SongSubject, entryId: String? = nil, overArt: Bool = false) {
+        self.init(subject: subject, entryId: entryId, overArt: overArt) { EmptyView() }
+    }
 }
 
 /// The song's rating as a sub-menu: its stars ticked, picking another sets it, picking the one it

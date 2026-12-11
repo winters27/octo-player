@@ -23,6 +23,7 @@ actor ArtworkCache {
     /// 4,096.
     private var standIns = CappedSet<String>(capacity: PictureBudget.standInsKept)
     private var loading: [String: Task<(UIImage?, Bool), Never>] = [:]
+    private var droppedGenerations = ForgetCounts<String>()
 
     init() {
         folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("artwork")
@@ -42,6 +43,24 @@ actor ArtworkCache {
     /// view holds its own; one asked for again is read from disk.
     func clearMemory() {
         memory.removeAllObjects()
+    }
+
+    func drop(coverIds: Set<String>, sourceId: String) {
+        let ids = coverIds.filter { !$0.isEmpty }
+        guard !ids.isEmpty, !sourceId.isEmpty else { return }
+        for coverId in ids {
+            for online in [false, true] {
+                let base = serverCoverKey(sourceId: sourceId, coverId: coverId, online: online)
+                for step in serverCoverSizes {
+                    let key = "\(base)|\(step)"
+                    droppedGenerations.forget(key)
+                    loading.removeValue(forKey: key)?.cancel()
+                    memory.removeObject(forKey: key as NSString)
+                    standIns.remove(key)
+                    try? FileManager.default.removeItem(at: folder.appendingPathComponent(Hashes.sha1Hex(key)))
+                }
+            }
+        }
     }
 
     /// The picture for a stored artwork reference at `px` pixels, or nil when there is none.
@@ -69,6 +88,7 @@ actor ArtworkCache {
     private func load(_ attempt: ServerCoverTry, client: SubsonicClient) async -> UIImage? {
         if let hit = memory.object(forKey: attempt.diskKey as NSString) { return hit }
         if let running = loading[attempt.diskKey] { return await running.value.0 }
+        let generation = droppedGenerations.count(attempt.diskKey)
         let file = folder.appendingPathComponent(Hashes.sha1Hex(attempt.diskKey))
         let task = Task<(UIImage?, Bool), Never> {
             if let data = try? Data(contentsOf: file) {
@@ -95,12 +115,17 @@ actor ArtworkCache {
             else { return (nil, false) }
             if serverCoverIsStandIn([UInt8](data)) { return (nil, true) }
             guard let image = decodePicture(data, step: attempt.px) else { return (nil, false) }
-            try? data.write(to: file, options: .atomic)
+            if !Task.isCancelled {
+                try? data.write(to: file, options: .atomic)
+            }
             return (image, false)
         }
         loading[attempt.diskKey] = task
         let (image, standIn) = await task.value
-        loading[attempt.diskKey] = nil
+        if loading[attempt.diskKey] == task {
+            loading[attempt.diskKey] = nil
+        }
+        guard droppedGenerations.stillCurrent(attempt.diskKey, since: generation) else { return nil }
         if let image { evictions.keep(image, forKey: attempt.diskKey as NSString, in: memory) }
         // The stand-in is not asked for again this run.
         if standIn { standIns.insert(attempt.diskKey) }

@@ -156,6 +156,7 @@ final class Player {
     @ObservationIgnored private let profiles: ServerProfiles
     /// Songs given another version whose saved copies wait until they stop playing.
     @ObservationIgnored private var versionDrops = VersionDrops()
+    @ObservationIgnored private var localVersionHandled: [String: Date] = [:]
     @ObservationIgnored private var saveSoon: Task<Void, Never>?
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var ticks = 0
@@ -1766,50 +1767,271 @@ extension Player {
         return true
     }
 
-    /// A pick (or Octo's pick back) was taken: what the phone kept of the song's old file goes for
-    /// every id the song has (fenced, so nothing of it lands later; the song about to start over
-    /// counts as opening, so its copies go now), the entry starts over from its start when it
-    /// still plays, and the list of changes is read for the rest.
-    func streamVersionTaken(entryId: String, answer: StreamVersions) async {
-        guard let sourceId = session.inUse?.sourceId else { return }
-        var ids = Set(answer.ids)
-        let current = engine.currentItem.flatMap { $0.entryId == entryId ? serverSongOf($0.uri, sourceId: sourceId) : nil }
-        if let current { ids.insert(current) }
-        await dropVersions(ids, sourceId: sourceId, opening: current)
-        restartCurrent(entryId: entryId)
+    @discardableResult
+    func reloadCurrent(entryId: String, preservePosition: Bool) -> Bool {
+        guard engine.reloadCurrent(entryId: entryId, preservePosition: preservePosition) else { return false }
+        if reopenedEntry == entryId { reopenedEntry = nil }
+        publishPosition()
+        nowPlaying.publish()
+        return true
+    }
+
+    private static let localVersionSuppressionSeconds: TimeInterval = 15
+
+    func songFixed(songId: String, reloadMode: FixReloadMode, sourceId: String? = nil) async {
+        guard let source = sourceId ?? session.inUse?.sourceId, !songId.isEmpty else { return }
+        let ids: Set<String> = [songId]
+        markLocalVersionHandled(ids, sourceId: source)
+        let resolved = await serverIdsForQueue(sourceId: source)
+        let offlineEntries = await offlineServerIdsForQueue(sourceId: source, resolved: resolved)
+        let currentSong = currentServerSongId(sourceId: source, resolved: resolved)
+        let opening = currentSong == songId ? songId : nil
+        await dropVersions(
+            ids,
+            sourceId: source,
+            opening: opening,
+            extraTimingIds: matchingTrackIds(ids, sourceId: source, resolved: resolved)
+        )
+        let coverIds = await coverAliases(for: songId, sourceId: source, resolved: resolved)
+        await Covers.shared.drop(coverIds: coverIds, sourceId: source)
+        await ArtworkCache.shared.drop(coverIds: Set(coverIds), sourceId: source)
+        let refreshed = await data?.serverSync.refreshSongMetadata(songId, sourceId: source) ?? false
+        data?.serverSync.syncNow()
+        await data?.offline.invalidateAndRefetch(serverIds: ids, sourceId: source, metadataRefreshed: refreshed)
+        let plan = engine.rewriteQueueItems(
+            matching: ids,
+            sourceId: source,
+            reloadMode: reloadMode,
+            offlineServerIdsByEntryId: offlineEntries
+        )
+        if plan.reloadCurrent, let entryId = plan.currentEntryToReload {
+            reloadCurrent(entryId: entryId, preservePosition: plan.preservePosition)
+        }
         readVersionChanges()
     }
 
-    /// Reads the server's list of songs given another version, without waiting for it.
+    func streamVersionTaken(entryId: String?, answer: StreamVersions) async {
+        guard let sourceId = session.inUse?.sourceId else { return }
+        var ids = Set(answer.ids)
+        if !answer.id.isEmpty { ids.insert(answer.id) }
+        let resolved = await serverIdsForQueue(sourceId: sourceId)
+        let offlineEntries = await offlineServerIdsForQueue(sourceId: sourceId, resolved: resolved)
+        let current = engine.currentItem.flatMap { item -> String? in
+            if let entryId {
+                return item.entryId == entryId ? serverSongOf(item.uri, sourceId: sourceId) : nil
+            }
+            let activeId = serverSongOf(item.uri, sourceId: sourceId) ?? resolved[item.trackId]
+            return activeId.flatMap { ids.contains($0) ? $0 : nil }
+        }
+        if let current { ids.insert(current) }
+        markLocalVersionHandled(ids, sourceId: sourceId)
+        await dropVersions(
+            ids,
+            sourceId: sourceId,
+            opening: current,
+            extraTimingIds: matchingTrackIds(ids, sourceId: sourceId, resolved: resolved)
+        )
+        let plan = engine.rewriteQueueItems(
+            matching: ids,
+            sourceId: sourceId,
+            reloadMode: .restart,
+            offlineServerIdsByEntryId: offlineEntries
+        )
+        if plan.reloadCurrent, let activeEntry = plan.currentEntryToReload,
+           entryId == nil || entryId == activeEntry {
+            reloadCurrent(entryId: activeEntry, preservePosition: false)
+        }
+        readVersionChanges()
+    }
+
     func readVersionChanges() {
         Task { await StreamVersionFeed.shared.refresh() }
     }
 
-    /// What a read of the list found: the listed songs lose what the phone kept of their old files,
-    /// and when the list cannot say which changed, every song found online does too (each saved
-    /// copy made from a video, and each find the library keeps of the server).
     func versionsChanged(_ plan: FeedPlan, sourceId: String, opening: String?) async {
         var songs = plan.dropIds
         if plan.dropAll {
             songs.formUnion(await StreamCache.shared.videoSongs(sourceId: sourceId))
             songs.formUnion(await data?.library.findIds(sourceId: sourceId) ?? [])
         }
-        await dropVersions(songs, sourceId: sourceId, opening: opening, everyProfile: plan.dropAll)
+        songs = unsuppressedVersionSongs(songs, sourceId: sourceId)
+        guard !songs.isEmpty || plan.dropAll else { return }
+        let resolved = await serverIdsForQueue(sourceId: sourceId)
+        let offlineEntries = await offlineServerIdsForQueue(sourceId: sourceId, resolved: resolved)
+        await dropVersions(
+            songs,
+            sourceId: sourceId,
+            opening: opening,
+            everyProfile: plan.dropAll,
+            extraTimingIds: matchingTrackIds(songs, sourceId: sourceId, resolved: resolved),
+            forceDrop: !plan.dropAll
+        )
+        guard !songs.isEmpty else { return }
+        await data?.offline.invalidateAndRefetch(serverIds: songs, sourceId: sourceId, metadataRefreshed: false)
+        _ = engine.rewriteQueueItems(
+            matching: songs,
+            sourceId: sourceId,
+            reloadMode: .none,
+            offlineServerIdsByEntryId: offlineEntries
+        )
     }
 
-    /// The fenced drop: the songs' transition profiles and lyrics timing go; their saved copies go
-    /// now, except for a song playing (the song on now or the one leaving in a blend, unless it is
-    /// the one `opening`), whose generation moves on at once and whose copies go once it stops.
-    private func dropVersions(_ songs: Set<String>, sourceId: String, opening: String?, everyProfile: Bool = false) async {
+    private func dropVersions(
+        _ songs: Set<String>,
+        sourceId: String,
+        opening: String?,
+        everyProfile: Bool = false,
+        extraTimingIds: Set<String> = [],
+        forceDrop: Bool = false
+    ) async {
         guard !songs.isEmpty || everyProfile else { return }
         profiles.forget(everyProfile ? nil : songs)
         for id in songs {
             LyricsSongTiming.shared.reset(findId(id))
             LyricsSongTiming.shared.reset(id)
+            LyricsSongTiming.shared.reset("\(sourceId):\(id)")
+        }
+        for trackId in extraTimingIds {
+            LyricsSongTiming.shared.reset(trackId)
+        }
+        if forceDrop {
+            for id in songs { await StreamCache.shared.dropSong(sourceId: sourceId, serverId: id) }
+            return
         }
         let now = versionDrops.take(songs, playing: playingSongs(sourceId), opening: opening)
         for id in songs.subtracting(now) { await StreamCache.shared.fence(sourceId: sourceId, serverId: id) }
         for id in now { await StreamCache.shared.dropSong(sourceId: sourceId, serverId: id) }
+    }
+
+    private func markLocalVersionHandled(_ songIds: Set<String>, sourceId: String, now: Date = Date()) {
+        pruneLocalVersionHandled(now: now)
+        for id in songIds where !id.isEmpty {
+            localVersionHandled["\(sourceId)|\(id)"] = now
+        }
+    }
+
+    private func pruneLocalVersionHandled(now: Date = Date()) {
+        localVersionHandled = localVersionHandled.filter {
+            now.timeIntervalSince($0.value) < Self.localVersionSuppressionSeconds
+        }
+    }
+
+    private func unsuppressedVersionSongs(_ songIds: Set<String>, sourceId: String, now: Date = Date()) -> Set<String> {
+        pruneLocalVersionHandled(now: now)
+        return Set(songIds.filter { localVersionHandled["\(sourceId)|\($0)"] == nil })
+    }
+
+    private func coverAliases(for songId: String, sourceId: String, resolved: [String: String]) async -> [String] {
+        var aliases: [String] = [songId, "mf-\(songId)"]
+        func addAlbum(_ raw: String?) {
+            guard let raw, !raw.isEmpty else { return }
+            let native = serverId(of: raw, sourceId: sourceId) ?? raw
+            guard !native.isEmpty else { return }
+            aliases.append(native)
+            if !native.hasPrefix("al-") {
+                aliases.append("al-\(native)")
+            }
+        }
+        for item in engine.queue.items {
+            let matchedId = serverSongOf(item.uri, sourceId: sourceId)
+                ?? resolved[item.trackId]
+                ?? serverId(of: item.trackId, sourceId: sourceId)
+            guard matchedId == songId else { continue }
+            if let coverArt = item.song?.coverArt, !coverArt.isEmpty {
+                aliases.append(coverArt)
+            }
+            if let artwork = item.artwork, !artwork.isEmpty {
+                aliases.append(coverId(of: artwork) ?? artwork)
+            }
+            addAlbum(item.song?.albumId)
+            addAlbum(item.albumId)
+        }
+        if let store = data?.library.store,
+           let copy = try? await store.serverCopy(sourceId, songId) {
+            if let cover = coverId(of: copy.artwork), !cover.isEmpty {
+                aliases.append(cover)
+            }
+            addAlbum(copy.albumId)
+        }
+        return aliases
+    }
+
+    private func serverIdsForQueue(sourceId: String) async -> [String: String] {
+        var out: [String: String] = [:]
+        for item in engine.queue.items where parseStreamUri(item.uri) == nil && !item.isRadioStation && !isOpenedFile(item.trackId) {
+            if let direct = serverId(of: item.trackId, sourceId: sourceId) {
+                out[item.trackId] = direct
+            } else if let copies = await data?.library.copies(item.trackId),
+                      let id = serverSongId(copies: copies, serverInUse: sourceId) {
+                out[item.trackId] = id
+            }
+        }
+        return out
+    }
+
+    private func offlineServerIdsForQueue(sourceId: String, resolved: [String: String]) async -> [String: String] {
+        let fileItems = engine.queue.items.filter {
+            parseStreamUri($0.uri) == nil
+                && !$0.isRadioStation
+                && !isOpenedFile($0.trackId)
+                && $0.uri.lowercased().hasPrefix("file://")
+        }
+        guard !fileItems.isEmpty else { return [:] }
+        var out: [String: String] = [:]
+        let offlineFolderPath = OfflineDownloads.folder.standardizedFileURL.path
+        for item in fileItems {
+            let downloads: [KeptDownload]
+            if let store = data?.library.store {
+                downloads = (try? await store.downloads(forTrack: item.trackId)) ?? []
+            } else {
+                downloads = []
+            }
+            var candidates: [String] = []
+            if let mapped = resolved[item.trackId] {
+                candidates.append(mapped)
+            }
+            if let direct = serverId(of: item.trackId, sourceId: sourceId) {
+                candidates.append(direct)
+            }
+            if let songId = item.song?.id, let direct = serverId(of: songId, sourceId: sourceId) {
+                candidates.append(direct)
+            }
+            if let copies = await data?.library.copies(item.trackId) {
+                for copy in copies where copy.sourceId == sourceId {
+                    candidates.append(copy.nativeId)
+                }
+            }
+            if let matchedServerId = SongFixQueueEntry.matchOfflineDownload(
+                fileUri: item.uri,
+                sourceId: sourceId,
+                downloads: downloads,
+                offlineFolderPath: offlineFolderPath,
+                candidateServerIds: candidates
+            ) {
+                out[item.entryId ?? item.id] = matchedServerId
+            }
+        }
+        return out
+    }
+
+    private func currentServerSongId(sourceId: String, resolved: [String: String]) -> String? {
+        guard let item = engine.currentItem else { return nil }
+        if let streamed = serverSongOf(item.uri, sourceId: sourceId) { return streamed }
+        if let mapped = resolved[item.trackId] { return mapped }
+        return serverId(of: item.trackId, sourceId: sourceId)
+    }
+
+    private func matchingTrackIds(_ songIds: Set<String>, sourceId: String, resolved: [String: String]) -> Set<String> {
+        var trackIds: Set<String> = []
+        for (trackId, serverId) in resolved where songIds.contains(serverId) {
+            trackIds.insert(trackId)
+        }
+        for item in engine.queue.items {
+            if let streamed = serverSongOf(item.uri, sourceId: sourceId), songIds.contains(streamed) {
+                trackIds.insert(item.trackId)
+            }
+        }
+        return trackIds
     }
 
     /// The waiting drops of songs that no longer play (or open now) go.

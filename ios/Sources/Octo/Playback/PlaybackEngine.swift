@@ -347,6 +347,77 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
         return true
     }
 
+    @discardableResult
+    func rewriteQueueItems(
+        matching fixedSongIds: Set<String>,
+        sourceId: String? = nil,
+        reloadMode: FixReloadMode = .none,
+        offlineServerIdsByEntryId: [String: String] = [:]
+    ) -> SongFixReloadPlan {
+        let currentEntryId = queue.currentItem?.entryId
+        let nextEntryId = queue.nextOnEnd.flatMap { queue.items[$0].entryId }
+        let preloadedEntryId = crossfader.loadedEntry
+        let entries = SongFixQueueEntry.resolve(
+            queueItems: queue.items,
+            sourceId: sourceId,
+            offlineServerIdsByEntryId: offlineServerIdsByEntryId
+        )
+        let plan = SongFixReloadPlan.plan(
+            queue: entries,
+            currentEntryId: currentEntryId,
+            nextEntryId: nextEntryId,
+            preloadedEntryId: preloadedEntryId,
+            wasPlaying: playWhenReady && !ended,
+            fixedSongIds: fixedSongIds,
+            reloadMode: reloadMode,
+            sourceId: sourceId
+        )
+        guard !plan.rewrittenEntries.isEmpty else { return plan }
+        let byEntry = Dictionary(uniqueKeysWithValues: plan.rewrittenEntries.map { ($0.entryId, $0) })
+        for idx in queue.items.indices {
+            let key = queue.items[idx].entryId ?? queue.items[idx].id
+            guard let rewrite = byEntry[key] else { continue }
+            queue.update(at: idx) { item in
+                item.uri = rewrite.updatedUri
+            }
+        }
+        for entryId in plan.forgetReadsEntryIds {
+            crossfader.forgetReads(of: entryId)
+        }
+        let followingHit = deck.followingItem.map { byEntry[$0.entryId ?? $0.id] != nil } ?? false
+        if plan.invalidateSpareDeck || followingHit {
+            crossfader.edited(currentBefore: currentEntryId)
+            refreshFollowing()
+            crossfader.followUp()
+        }
+        onQueueChange?()
+        return plan
+    }
+
+    @discardableResult
+    func reloadCurrent(entryId: String, preservePosition: Bool) -> Bool {
+        guard let item = queue.currentItem, item.entryId == entryId, !item.isRadioStation else { return false }
+        let targetMs = preservePosition ? max(0, positionMs) : 0
+        let wasPlaying = playWhenReady && !ended
+        crossfader.interrupt()
+        crossfader.forgetReads(of: entryId)
+        ended = false
+        stoppedAtEnd = false
+        if wasPlaying {
+            playWhenReady = startOutput()
+        } else {
+            playWhenReady = false
+        }
+        loadCurrent(atMs: targetMs)
+        crossfader.songChanged()
+        crossfader.followUp()
+        onQueueChange?()
+        onSongChange?(.seek)
+        if playWhenReady != wasPlaying { onPlayWhenReadyChange?(playWhenReady, false) }
+        ensureTicking()
+        return true
+    }
+
     /// Opens the current song again from where it is, with a fresh source: the server began
     /// sending another file for it than the one the player had read.
     func reopenCurrent() {

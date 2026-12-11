@@ -449,27 +449,56 @@ public final class FindSongsWatch {
         question = nil
         task = Task { [weak self] in
             guard let self else { return }
-            var now: FoundSongs
+            let initial: FoundSongs
             do {
-                now = try await self.source.start(id)
+                initial = try await self.source.start(id)
             } catch {
                 if !Task.isCancelled { self.problem = serverWords(error) ?? "Could not start the search" }
                 return
             }
-            if Task.isCancelled { return }
-            self.found = now
-            while !Task.isCancelled && now.searching {
-                await self.sleep(self.pollMs)
-                if Task.isCancelled { return }
-                do {
-                    now = try await self.source.get(now.id)
-                } catch {
-                    if !Task.isCancelled { self.problem = serverWords(error) ?? "Could not reach the server" }
-                    return
-                }
-                if Task.isCancelled { return }
-                self.found = now
+            await self.poll(initial)
+        }
+    }
+
+    public func follow(songId: String, title: String, searchId: String) {
+        task?.cancel()
+        found = nil
+        problem = nil
+        picked = nil
+        question = nil
+        let trimmed = searchId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            search(songId)
+            return
+        }
+        task = Task { [weak self] in
+            guard let self else { return }
+            let initial: FoundSongs
+            do {
+                initial = try await self.source.get(trimmed)
+            } catch {
+                if !Task.isCancelled { self.problem = serverWords(error) ?? "Could not reach the server" }
+                return
             }
+            await self.poll(initial)
+        }
+    }
+
+    private func poll(_ initial: FoundSongs) async {
+        if Task.isCancelled { return }
+        var now = initial
+        found = now
+        while !Task.isCancelled && now.searching {
+            await sleep(pollMs)
+            if Task.isCancelled { return }
+            do {
+                now = try await source.get(now.id)
+            } catch {
+                if !Task.isCancelled { problem = serverWords(error) ?? "Could not reach the server" }
+                return
+            }
+            if Task.isCancelled { return }
+            found = now
         }
     }
 

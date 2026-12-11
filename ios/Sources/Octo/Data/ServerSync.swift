@@ -287,6 +287,32 @@ final class ServerSync {
         }
     }
 
+    @discardableResult
+    func refreshSongMetadata(_ serverId: String, sourceId: String? = nil) async -> Bool {
+        guard let account, let client = session.client else { return false }
+        let source = sourceId ?? account.sourceId
+        guard source == account.sourceId else { return false }
+        guard let song = try? await client.fullSong(serverId) else { return false }
+        let store = library.store
+        guard var existing = try? await store.serverCopy(source, serverId) else { return false }
+        existing.sizeBytes = song.size
+        if let mime = mimeFor(song.suffix) ?? song.contentType {
+            existing.mimeType = mime
+        }
+        if song.duration > 0 {
+            existing.durationMs = Int64(song.duration) * 1_000
+        }
+        existing.bitrate = song.bitRate.flatMap { $0 > 0 ? $0 * 1_000 : nil }
+        existing.sampleRate = song.samplingRate.flatMap { $0 > 0 ? $0 : nil }
+        existing.bitDepth = song.bitDepth.flatMap { $0 > 0 ? $0 : nil }
+        do {
+            try await store.insertSourceRows(tracks: [existing])
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private func sync(origin: SyncOrigin) async {
         guard let account, let client = session.client else { return }
         let sourceId = account.sourceId

@@ -220,12 +220,19 @@ public func outcomeLine(_ outcome: FamilyRequestOutcome?) -> String {
 
 /// What a request asks for: "Song", "Album" and so on, with its quality.
 public func requestKindLine(_ request: FamilyRequest) -> String {
+    if request.kind == .fix {
+        if let label = SongFixWords.issueLabel(issue: request.fix?.issue, mismatch: request.fix?.mismatch) {
+            return "\(SongFixWords.familyRequestBadge) · \(label)"
+        }
+        return SongFixWords.familyRequestBadge
+    }
     let kind = switch request.kind {
     case .song: "Song"
     case .album: "Album"
     case .upgrade: "Better copy"
     case .importList: "Imported list"
     case .playlistAdd: "Family playlist"
+    case .fix: SongFixWords.familyRequestBadge
     }
     return "\(kind) · \(qualityLabel(request.quality))"
 }

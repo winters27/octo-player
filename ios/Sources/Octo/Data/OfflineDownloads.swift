@@ -38,6 +38,8 @@ final class OfflineDownloads {
     /// The download running now: its key, its transfer, and where its file goes.
     @ObservationIgnored private var running: Running?
     @ObservationIgnored private var tries: [String: Int] = [:]
+    @ObservationIgnored private var forceNetworkRefetch = Set<String>()
+    @ObservationIgnored private var clearFileSizeOnRefetch = Set<String>()
     @ObservationIgnored private var lastProgressMs: Int64 = 0
     @ObservationIgnored private var lastWanted: [String: Set<String>]?
     @ObservationIgnored private var settle: Task<Void, Never>?
@@ -208,6 +210,9 @@ final class OfflineDownloads {
         var aside: [SetAside] = []
         for row in (try? await store.downloads(forTrack: trackId)) ?? [] {
             stopIfRunning(row)
+            let key = downloadKey(row.sourceId, row.serverId)
+            forceNetworkRefetch.remove(key)
+            clearFileSizeOnRefetch.remove(key)
             try? await store.deleteDownload(row.sourceId, row.serverId)
             var kept: URL?
             if !row.path.isEmpty, FileManager.default.fileExists(atPath: row.path) {
@@ -269,6 +274,46 @@ final class OfflineDownloads {
     /// Deletes the downloads of a server taken off the list, files and all.
     func forgetSource(_ sourceId: String) async {
         for row in (try? await library.store.allDownloads()) ?? [] where row.sourceId == sourceId { await deleteRow(row) }
+    }
+
+    func invalidateAndRefetch(serverId: String, sourceId: String? = nil, metadataRefreshed: Bool = false) async {
+        await invalidateAndRefetch(serverIds: [serverId], sourceId: sourceId, metadataRefreshed: metadataRefreshed)
+    }
+
+    func invalidateAndRefetch(serverIds: Set<String>, sourceId: String? = nil, metadataRefreshed: Bool = false) async {
+        guard !serverIds.isEmpty, let source = sourceId ?? session.inUse?.sourceId else { return }
+        let store = library.store
+        var refetchIds: Set<String> = []
+        for serverId in serverIds {
+            guard let row = try? await store.download(source, serverId) else { continue }
+            await StreamCache.shared.dropSong(sourceId: source, serverId: serverId)
+            stopIfRunning(row)
+            let key = downloadKey(source, serverId)
+            tries[key] = nil
+            forceNetworkRefetch.insert(key)
+            if metadataRefreshed {
+                clearFileSizeOnRefetch.remove(key)
+            } else {
+                clearFileSizeOnRefetch.insert(key)
+            }
+            refetchIds.insert(serverId)
+        }
+        guard !refetchIds.isEmpty else { return }
+        let plan = SongFixReloadPlan.plan(
+            queue: [],
+            currentEntryId: nil,
+            wasPlaying: false,
+            fixedSongIds: refetchIds,
+            reloadMode: .none,
+            sourceId: source,
+            keptOfflineSongIds: refetchIds
+        )
+        let stalePaths = (try? await plan.invalidateOfflineDownloads(sourceId: source, in: store)) ?? []
+        for path in stalePaths where !path.isEmpty {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        await reload()
+        await pump()
     }
 
     func setKeepLiked(_ on: Bool) { settings.setKeepLiked(on) }
@@ -360,6 +405,9 @@ final class OfflineDownloads {
 
     private func deleteRow(_ row: KeptDownload) async {
         stopIfRunning(row)
+        let key = downloadKey(row.sourceId, row.serverId)
+        forceNetworkRefetch.remove(key)
+        clearFileSizeOnRefetch.remove(key)
         try? await library.store.deleteDownload(row.sourceId, row.serverId)
         if !row.path.isEmpty { try? FileManager.default.removeItem(atPath: row.path) }
     }
@@ -463,25 +511,28 @@ final class OfflineDownloads {
                                         format: format, madeSmaller: maxKbps != nil)
         // A song saved whole as it played is copied from the phone rather than fetched again, as
         // long as it was saved from the file the server has now. It arrives like any download.
-        let fileSize = copy.sizeBytes.flatMap { $0 > 0 ? $0 : nil }
-        let ref = StreamRef(sourceId: next.sourceId, serverId: next.serverId, mimeType: copy.mimeType, bitrate: nil, size: fileSize)
-        let savedKey = await StreamCache.shared.savedKey(next.sourceId, ref, request)
-        if let saved = await StreamCache.shared.savedFile(savedKey) {
-            let part = Self.folder.appendingPathComponent(downloadPartName(fileName))
-            try? FileManager.default.removeItem(at: part)
-            if (try? FileManager.default.copyItem(at: saved.url, to: part)) != nil {
-                let job = Arrived(row: next, part: part, startName: fileName, answeredType: saved.mimeType, listed: copy.mimeType,
-                                  askedSmaller: maxKbps != nil, asked: asked, fileSize: fileSize)
-                switch await arrive(job) {
-                case .finished, .removed:
-                    Task { await self.pump() }
-                    return
-                case .failed:
-                    Task { await self.afterFailure(next, refused: false, error: nil) }
-                    return
+        let forceRefetch = forceNetworkRefetch.contains(key)
+        let fileSize: Int64? = clearFileSizeOnRefetch.contains(key) ? nil : copy.sizeBytes.flatMap { $0 > 0 ? $0 : nil }
+        if !forceRefetch {
+            let ref = StreamRef(sourceId: next.sourceId, serverId: next.serverId, mimeType: copy.mimeType, bitrate: nil, size: fileSize)
+            let savedKey = await StreamCache.shared.savedKey(next.sourceId, ref, request)
+            if let saved = await StreamCache.shared.savedFile(savedKey) {
+                let part = Self.folder.appendingPathComponent(downloadPartName(fileName))
+                try? FileManager.default.removeItem(at: part)
+                if (try? FileManager.default.copyItem(at: saved.url, to: part)) != nil {
+                    let job = Arrived(row: next, part: part, startName: fileName, answeredType: saved.mimeType, listed: copy.mimeType,
+                                      askedSmaller: maxKbps != nil, asked: asked, fileSize: fileSize)
+                    switch await arrive(job) {
+                    case .finished, .removed:
+                        Task { await self.pump() }
+                        return
+                    case .failed:
+                        Task { await self.afterFailure(next, refused: false, error: nil) }
+                        return
+                    }
                 }
+                try? FileManager.default.removeItem(at: part)
             }
-            try? FileManager.default.removeItem(at: part)
         }
         var params = [("id", next.serverId)]
         params += request.params
@@ -637,9 +688,13 @@ final class OfflineDownloads {
                 switch await arrive(job) {
                 case .finished:
                     tries[key] = nil
+                    forceNetworkRefetch.remove(key)
+                    clearFileSizeOnRefetch.remove(key)
                     Task { await self.pump() }
                     return
                 case .removed:
+                    forceNetworkRefetch.remove(key)
+                    clearFileSizeOnRefetch.remove(key)
                     Task { await self.pump() }
                     return
                 case .failed:

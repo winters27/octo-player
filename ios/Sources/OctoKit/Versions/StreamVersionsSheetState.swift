@@ -3,12 +3,12 @@ import Foundation
 /// The song a Choose the version sheet was opened for: the queue entry playing it, its id as it
 /// streams, and what to call it.
 public struct VersionsSong: Sendable, Equatable {
-    public var entryId: String
+    public var entryId: String?
     public var songId: String
     public var title: String
     public var artist: String
 
-    public init(entryId: String, songId: String, title: String, artist: String) {
+    public init(entryId: String? = nil, songId: String, title: String, artist: String) {
         self.entryId = entryId
         self.songId = songId
         self.title = title
@@ -58,7 +58,8 @@ public struct StreamVersionsShown: Sendable, Equatable {
 
     /// Whether the player's current entry is still this sheet's song.
     public func playingHere(entryId: String?, songId: String?) -> Bool {
-        entryId == song.entryId && songId == song.songId
+        guard let boundEntry = song.entryId else { return true }
+        return entryId == boundEntry && songId == song.songId
     }
 }
 
@@ -112,7 +113,7 @@ extension StreamVersionsSheetState {
         case .close:
             return .closed
         case .entryChanged(let entry):
-            guard let current = song, current.entryId != entry else { return self }
+            guard let current = song, let boundEntry = current.entryId, boundEntry != entry else { return self }
             return .closed
         case .listed(let answer):
             guard case .looking(let song) = self, answer.id == song.songId else { return self }

@@ -63,6 +63,22 @@ actor Covers {
         memory.removeAllObjects()
     }
 
+    func drop(coverIds: [String], sourceId: String) {
+        let ids = Set(coverIds.filter { !$0.isEmpty })
+        guard !ids.isEmpty else { return }
+        for coverId in ids {
+            for online in [false, true] {
+                let base = serverCoverKey(sourceId: sourceId, coverId: coverId, online: online)
+                for step in Covers.steps {
+                    let key = "\(base)|\(step)"
+                    memory.removeObject(forKey: key as NSString)
+                    standIns.remove(key)
+                    try? FileManager.default.removeItem(at: file(key))
+                }
+            }
+        }
+    }
+
     /// The size a request of `size` pixels is fetched at.
     static func step(for size: Int) -> Int { serverCoverSize(wanted: size) }
 

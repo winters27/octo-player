@@ -22,15 +22,26 @@ private enum Searched: Equatable {
 /// server that keeps lyrics choices for every app, the list and the search come from the
 /// server, and a pick from it holds for every app.
 struct LyricsChooserContent: View {
-    let song: Song
+    let target: LyricsSong
     let dismiss: () -> Void
     @Environment(LyricsStore.self) private var store
+    @Environment(Player.self) private var player
     @State private var found: Found = .looking("")
     @State private var searched: Searched = .nothing
     @State private var notTaken = false
     @State private var query = ""
     @State private var looking: Task<Void, Never>?
     @State private var searching: Task<Void, Never>?
+
+    init(target: LyricsSong, dismiss: @escaping () -> Void) {
+        self.target = target
+        self.dismiss = dismiss
+    }
+
+    init(song: Song, dismiss: @escaping () -> Void) {
+        self.target = LyricsSong(song.id, song.title, song.byline, song.album ?? "", song.duration * 1000)
+        self.dismiss = dismiss
+    }
 
     var body: some View {
         ScrollView {
@@ -40,25 +51,28 @@ struct LyricsChooserContent: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
-        .task(id: song.id) { look() }
-        // What was typed belongs to the song it was typed for.
-        .onChange(of: song.id) { _, _ in query = "" }
+        .task(id: target.id) { look() }
+        .onChange(of: target.id) { _, _ in query = "" }
     }
 
-    private var facts: LyricsSong { LyricsSong(song.id, song.title, song.byline, song.album ?? "", song.duration * 1000) }
+    private var isPlayingTarget: Bool {
+        guard let active = player.current else { return false }
+        if active.id == target.id { return true }
+        if let item = player.currentItem, item.trackId == target.id { return true }
+        return findServerId(active.id) == findServerId(target.id)
+    }
 
     @ViewBuilder
     private var list: some View {
-        let showing = store.state.lyrics
-        let ready: CandidateSearch? = if case .ready(let id, let search) = found, id == song.id { search } else { nil }
+        let showing = isPlayingTarget ? store.state.lyrics : nil
+        let ready: CandidateSearch? = if case .ready(let id, let search) = found, id == target.id { search } else { nil }
         let serverChoice = ready?.serverChoice
         let onServer = serverChoice != nil
         let current = showingPick(serverChoice, showing)
         VStack(alignment: .leading, spacing: 0) {
-            // One line: the title, the song in muted words, and Done.
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Choose lyrics").font(.octoSection).foregroundStyle(.white).fixedSize().accessibilityAddTraits(.isHeader)
-                Text([song.title, song.byline].filter { !$0.isEmpty }.joined(separator: " by "))
+                Text("Choose lyrics").font(.octoSection).foregroundStyle(OctoColor.textPrimary).fixedSize().accessibilityAddTraits(.isHeader)
+                Text([target.title, target.artist].filter { !$0.isEmpty }.joined(separator: " by "))
                     .font(.octoCaption).foregroundStyle(OctoColor.textMuted).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Done") { dismiss() }
@@ -96,7 +110,7 @@ struct LyricsChooserContent: View {
                     ForEach(Array(results.enumerated()), id: \.offset) { index, candidate in
                         let isShowing = current != nil && candidate.pick == current
                         if index > 0 { Rectangle().fill(OctoColor.hairline).frame(height: 1).padding(.horizontal, 30) }
-                        CandidateRow(candidate: candidate, showing: isShowing, songTitle: song.title, byHand: true) {
+                        CandidateRow(candidate: candidate, showing: isShowing, songTitle: target.title, byHand: true) {
                             pick(candidate, showing: isShowing)
                         }
                         .padding(.horizontal, 16)
@@ -110,17 +124,16 @@ struct LyricsChooserContent: View {
             switch found {
             case .looking:
                 quiet("Looking for lyrics")
-            case .ready(let id, let search) where id == song.id:
+            case .ready(let id, let search) where id == target.id:
                 let choices = candidateList(search.found, current: current, showing: showing)
                 if choices.items.isEmpty { quiet("No lyrics found for this song") }
                 ForEach(Array(choices.items.enumerated()), id: \.offset) { index, candidate in
                     let isShowing = index == choices.showing
-                    // No line touches the darker pill.
                     if index > 0 {
                         Rectangle().fill(index - 1 != choices.showing ? AnyShapeStyle(OctoColor.hairline) : AnyShapeStyle(Color.clear))
                             .frame(height: 1).padding(.horizontal, 30)
                     }
-                    CandidateRow(candidate: candidate, showing: isShowing, songTitle: song.title, byHand: false) {
+                    CandidateRow(candidate: candidate, showing: isShowing, songTitle: target.title, byHand: false) {
                         pick(candidate, showing: isShowing)
                     }
                     .padding(.horizontal, 16)
@@ -160,8 +173,8 @@ struct LyricsChooserContent: View {
         searching?.cancel()
         searched = .nothing
         notTaken = false
-        let id = song.id
-        let facts = self.facts
+        let id = target.id
+        let facts = target
         found = .looking(id)
         looking = Task {
             let search = await store.candidatesFor(facts)
@@ -170,8 +183,6 @@ struct LyricsChooserContent: View {
         }
     }
 
-    /// Searches the server's sources when it keeps lyrics choices for the song, or else the
-    /// online library.
     private func search(onServer: Bool) {
         let words = query.trimmingCharacters(in: .whitespaces)
         searching?.cancel()
@@ -180,11 +191,11 @@ struct LyricsChooserContent: View {
             return
         }
         searched = .searching
-        let id = song.id
+        let id = target.id
         searching = Task {
             do {
                 let results = onServer ? try await store.searchOnServer(id, words) : try await store.searchOnline(words)
-                guard !Task.isCancelled, id == song.id else { return }
+                guard !Task.isCancelled, id == target.id else { return }
                 searched = .ready(results)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -193,15 +204,12 @@ struct LyricsChooserContent: View {
         }
     }
 
-    /// Uses the candidate for the song from now on: on this phone, or for a server choice, on
-    /// the server for every app. Its timing starts as the new lyrics are written. A server choice
-    /// the server could not take leaves the chooser open and says so.
     private func pick(_ candidate: LyricsCandidate, showing: Bool) {
         if showing {
             dismiss()
             return
         }
-        let id = song.id
+        let id = target.id
         guard case .onServer(let choice) = candidate.pick else {
             LyricsSongTiming.shared.reset(id)
             store.choose(id, candidate)
@@ -247,7 +255,7 @@ private struct CandidateRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(candidateLabel(candidate)).font(.octoBodySmall).foregroundStyle(.white)
+                    Text(candidateLabel(candidate)).font(.octoBodySmall).foregroundStyle(OctoColor.textPrimary)
                     let detail = candidateDetail
                     if !detail.isEmpty {
                         Text(detail).font(.octoCaption).foregroundStyle(OctoColor.textMuted).lineLimit(2)
@@ -259,7 +267,7 @@ private struct CandidateRow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if showing { IconView(.check, size: 18, color: .white) }
+                if showing { IconView(.check, size: 18, color: OctoColor.textPrimary) }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

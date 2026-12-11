@@ -142,7 +142,12 @@ final class LibraryFiles {
 
     /// Says how a run on the server `on` went, with an Undo when the server can put it back. The
     /// Undo goes to that same server, and only while it is still the one signed in to.
-    func say(_ line: String, _ outcome: FixOutcome, on: String?) {
+    func say(
+        _ line: String,
+        _ outcome: FixOutcome,
+        on: String?,
+        onUndo: (@MainActor (FixOutcome) async -> Void)? = nil
+    ) {
         let back = outcome.undo
         guard let on, canRunAll(actions, back) else {
             router?.show(line, long: true)
@@ -157,7 +162,13 @@ final class LibraryFiles {
             Task {
                 await putBack(
                     working: { self.router?.show(puttingBackWords) },
-                    undo: { await self.undo(back, on: on) },
+                    undo: {
+                        let put = await self.undo(back, on: on)
+                        if !put.done.isEmpty {
+                            await onUndo?(put)
+                        }
+                        return put
+                    },
                     show: { put in if self.server() == on { self.router?.show(put.summary(), long: true) } },
                     syncAfter: { put in self.afterUndo(put, on: on) }
                 )

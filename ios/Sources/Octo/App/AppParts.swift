@@ -59,6 +59,9 @@ final class AppParts {
         let artistExtras = ArtistExtrasSource(session: session, library: data.library, discovery: discovery)
         let player = Player(session: session, sound: sound.processor, data: data)
         player.announce = { router.show($0) }
+        serverDownloads.onSongReplaced = { [weak player] songId, reloadMode, sourceId in
+            await player?.songFixed(songId: songId, reloadMode: reloadMode, sourceId: sourceId)
+        }
         MemoryRelief.shared.attach(player: player)
         MemoryRelief.shared.onMemoryWarning { [weak liveLibrary, weak downloads] in
             liveLibrary?.clearMemory()

@@ -7,6 +7,8 @@ import UIKit
 /// Everything known about a song, as labelled lines on a sheet, read once as it opens.
 struct SongInfoSheet: View {
     let subject: SongSubject
+    var entryId: String? = nil
+    var overArt: Bool = false
     @Environment(LibraryActions.self) private var actions
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -24,6 +26,16 @@ struct SongInfoSheet: View {
                         }
                     }
                     .accessibilityElement(children: .combine)
+                }
+                if actions.canOfferSongFix(track: subject.track, song: subject.song) {
+                    Section {
+                        Button {
+                            let activeEntry = entryId ?? (actions.player.current?.id == subject.song.id || actions.player.currentItem?.trackId == subject.track.id ? actions.player.currentItem?.entryId : nil)
+                            actions.requestSongFixFromInfo(subject, entryId: activeEntry, overArt: overArt)
+                        } label: {
+                            Label(SongFixWords.menuRow, systemImage: "wrench.and.screwdriver")
+                        }
+                    }
                 }
                 if let lines {
                     Section {

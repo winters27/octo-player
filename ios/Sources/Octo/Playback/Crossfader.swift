@@ -62,6 +62,7 @@ final class Crossfader {
     /// The queue entry and file the spare is loaded with, if it is loaded, and the plan it was
     /// loaded for.
     private var loadedFor: String?
+    var loadedEntry: String? { loadedFor }
     private var loadedUri: String?
     private var loadedPlan: TransitionPlan?
     /// The spare's song that failed for this transition, not loaded again until the song changes.
