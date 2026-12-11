@@ -1568,6 +1568,7 @@ final class Player {
             let before = lastOutsideMusic
             lastOutsideMusic = mode
             if before != nil && !mode.showsOutside { leaveFoundSongs() }
+            nowPlaying.updateHeart(engine.currentItem)
         }
         speed = prefs.speed
         keepsPitch = prefs.keepPitch

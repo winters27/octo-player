@@ -148,3 +148,13 @@ public struct AddHintState: Sendable, Equatable {
 public func showsAddHint(_ state: AddHintState, countedThisVisit: Bool) -> Bool {
     !state.added && (countedThisVisit || state.shown < addHintShowings)
 }
+
+/// The hint over songs found online, in the words of what an add does for this account, or nil
+/// when there is no add.
+public func searchAddHint(_ add: OutsideAdd) -> String? {
+    switch add {
+    case .download: "Tap + to add a song to your library."
+    case .save: "Tap the heart to save a song."
+    case .none: nil
+    }
+}

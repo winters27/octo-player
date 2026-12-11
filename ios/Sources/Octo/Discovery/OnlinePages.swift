@@ -116,7 +116,7 @@ struct OnlineAlbumView: View {
             // The cover stays clean. The plus adds the album to the library; for an album partly
             // there, a note says how much of it is.
             let outsideAdd = accounts.family.outside.add
-            if songs.contains(where: \.isExternal) && outsideAdd == .none {
+            if songs.contains(where: \.isExternal) && !albumAddShown(outsideAdd) {
                 Text(refusalNote(downloads.outsideMusic, outsideAdd))
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textMuted)

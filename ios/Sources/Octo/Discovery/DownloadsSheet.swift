@@ -72,6 +72,7 @@ struct ServerDownloadsSheet: View {
 
 private struct DownloadListPage: View {
     @Environment(ServerDownloads.self) private var model
+    @Environment(Session.self) private var session
     /// The row whose Remove button is being asked about.
     @State private var removing: DownloadRow?
     /// The row whose swipe Remove is being asked about.
@@ -101,7 +102,7 @@ private struct DownloadListPage: View {
         .padding(.leading, 20)
         .padding(.trailing, 10)
         if rows.isEmpty {
-            Text(model.watch.loaded ? downloadsEmpty : "Asking the server")
+            Text(model.watch.loaded ? downloadsEmptyLine(session.outsideMusic) : "Asking the server")
                 .font(.octoBodySmall)
                 .foregroundStyle(OctoColor.textMuted)
                 .padding(20)

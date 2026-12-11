@@ -340,7 +340,7 @@ struct LiveSongButtonView: View {
             TitleGlyph(icon: saved ? .liked : .like, color: saved ? ink : ink.opacity(quiet))
                 .iconGlow(saved, color: ink)
         case .search:
-            plus
+            TitleGlyph(icon: .search, color: ink.opacity(quiet))
         case .none:
             EmptyView()
         }

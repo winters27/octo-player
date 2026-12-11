@@ -80,7 +80,7 @@ public struct AbilityLine: Sendable, Equatable, Hashable {
 }
 
 /// The My plan card: `abilityLines`, with its first line saying what the server does with songs
-/// found online while it does not save them, and the request lines left out then.
+/// found online while it does not save them, and the request and approval lines left out then.
 public func familyPlanLines(_ can: FamilyAbilities, mode: OutsideMusic) -> [AbilityLine] {
     let lines = abilityLines(can)
     let first: String
@@ -90,8 +90,10 @@ public func familyPlanLines(_ can: FamilyAbilities, mode: OutsideMusic) -> [Abil
     case .streamAndSave, .unreported: return lines
     }
     let requestLines = can.addToLibrary == .request ? 3 : 0
-    return [AbilityLine(first)] + lines.dropFirst(1 + requestLines)
+    return [AbilityLine(first)] + lines.dropFirst(1 + requestLines).filter { $0 != approvesRequestsLine }
 }
+
+private let approvesRequestsLine = AbilityLine("Approves the family's requests")
 
 /// Everything this account may do, in the order a person cares about: adding music, listening,
 /// devices, then the rest.
@@ -133,7 +135,7 @@ public func abilityLines(_ can: FamilyAbilities) -> [AbilityLine] {
     lines.append(AbilityLine(can.importPlaylists ? "Can import playlists" : "Cannot import playlists", on: can.importPlaylists))
     lines.append(AbilityLine(can.familyPlaylistsEdit ? "Can add to family playlists" : "Can listen to family playlists", on: can.familyPlaylistsEdit))
     if can.cleanOnly { lines.append(AbilityLine("Clean songs only")) }
-    if can.approveRequests { lines.append(AbilityLine("Approves the family's requests")) }
+    if can.approveRequests { lines.append(approvesRequestsLine) }
     if can.manageFamily { lines.append(AbilityLine("Manages the family")) }
     return lines
 }

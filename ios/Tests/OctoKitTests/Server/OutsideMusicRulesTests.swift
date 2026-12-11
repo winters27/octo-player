@@ -177,4 +177,27 @@ import Testing
         #expect(familyRequestsEmptyLine(.streamOnly) == "This server plays songs found online but doesn't save them.")
         #expect(familyRequestsEmptyLine(.off) == "Songs found online are off on this server.")
     }
+
+    @Test func searchHintSaysWhatAnAddDoes() {
+        #expect(searchAddHint(.download) == "Tap + to add a song to your library.")
+        #expect(searchAddHint(.save) == "Tap the heart to save a song.")
+        #expect(searchAddHint(.none) == nil)
+    }
+
+    @Test func emptyServerDownloadsSayWhyUnderEveryMode() {
+        #expect(downloadsEmptyLine(.streamAndSave) == "Nothing downloading. Songs you add show here, with every step on the way.")
+        #expect(downloadsEmptyLine(.unreported) == "Nothing downloading. Songs you add show here, with every step on the way.")
+        #expect(downloadsEmptyLine(.streamOnly) == "This server plays songs found online but doesn't save them.")
+        #expect(downloadsEmptyLine(.off) == "Songs found online are off on this server.")
+    }
+
+    @Test func myPlanDropsApprovingRequestsWhileNothingIsSaved() {
+        var can = FamilyMe().abilities
+        can.approveRequests = true
+        let approves = AbilityLine("Approves the family's requests")
+        #expect(familyPlanLines(can, mode: .streamAndSave).contains(approves))
+        #expect(familyPlanLines(can, mode: .unreported).contains(approves))
+        #expect(!familyPlanLines(can, mode: .streamOnly).contains(approves))
+        #expect(!familyPlanLines(can, mode: .off).contains(approves))
+    }
 }

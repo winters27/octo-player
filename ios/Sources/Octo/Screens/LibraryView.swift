@@ -25,6 +25,7 @@ private let librarySections = [
 struct LibraryView: View {
     @Environment(Library.self) private var library
     @Environment(ServerDownloads.self) private var serverDownloads
+    @Environment(Session.self) private var session
     @Environment(Router.self) private var router
     @State private var recent: [LibraryAlbum] = []
 
@@ -40,7 +41,7 @@ struct LibraryView: View {
                     .buttonStyle(SqueezeStyle())
                 }
                 // What the server is downloading, on a server that keeps a log of it.
-                if serverDownloads.supported {
+                if serverDownloads.supported && (session.outsideMusic.savesOutside || !serverDownloads.watch.rows.isEmpty) {
                     LibraryHairline()
                     Button { router.showServerDownloads() } label: {
                         // "2 on the way, 1 waits for you".

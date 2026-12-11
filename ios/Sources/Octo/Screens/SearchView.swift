@@ -7,6 +7,7 @@ import SwiftUI
 /// them.
 struct SearchView: View {
     @Environment(Session.self) private var session
+    @Environment(Accounts.self) private var accounts
     @Environment(Player.self) private var player
     @Environment(Downloads.self) private var downloads
     @Environment(Discovery.self) private var discovery
@@ -466,8 +467,8 @@ struct SearchView: View {
             // The line stays where it said it was looking, quieter, over the finds that took the
             // waiting rows' places.
             if !songs.isEmpty { OutsideLine(look: look, text: outsideLine(look, query: trimmed, kind: kind) ?? "") }
-            if showsHint && !songs.isEmpty {
-                Text("Tap + to add a song to your library.")
+            if showsHint && !songs.isEmpty, let hint = searchAddHint(accounts.family.outside.add) {
+                Text(hint)
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)

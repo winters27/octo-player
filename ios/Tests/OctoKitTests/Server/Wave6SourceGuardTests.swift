@@ -22,9 +22,16 @@ import Testing
         #expect(menus.contains("outsideAdd: family.outside.add,"))
         #expect(menus.contains("savesOutside: actions.session.outsideMusic.savesOutside)"))
         let rows = try Self.code("Octo/Screens/Components.swift")
-        #expect(rows.contains("offersAdd: offersAdd, add: outsideAdd"))
+        #expect(rows.components(separatedBy: "offersAdd: offersAdd, add: outsideAdd").count - 1 == 3)
         let swaps = try Self.code("Octo/Discovery/FindSwap.swift")
         #expect(ServerCallSourceTests.count("add: accounts\\.family\\.outside\\.add", in: swaps) == 2)
+    }
+
+    @Test func findsAreCachedOnlyWhileTheServerSavesThem() throws {
+        let opener = try Self.code("Octo/Playback/SongOpener.swift")
+        #expect(opener.components(separatedBy: "let savedKey = find && !context.cachesFinds ? nil : prepared.savedKey").count - 1 == 1)
+        let prefetcher = try Self.code("Octo/Data/Prefetcher.swift")
+        #expect(prefetcher.components(separatedBy: "maxExternal: context()?.cachesFinds == true ? 1 : 0").count - 1 == 1)
     }
 
     @Test func liveBytesInvalidatesSessionOnFailureAndDrainsTitleQueue() throws {
