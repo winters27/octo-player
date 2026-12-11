@@ -183,8 +183,12 @@ struct QuietLyrics: View {
     private var label: some View {
         Text(text)
             .font(.octoBody)
-            .foregroundStyle(ink?.opacity(0.6) ?? OctoColor.textMuted)
+            .foregroundStyle(inkStyle)
             .multilineTextAlignment(.center)
+    }
+
+    private var inkStyle: AnyShapeStyle {
+        if let ink { AnyShapeStyle(ink.opacity(0.6)) } else { AnyShapeStyle(OctoColor.textMuted) }
     }
 }
 

@@ -445,6 +445,8 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
 
     // MARK: Inside, with the condition held
 
+    private typealias SavedFacts = (length: Int64?, mimeType: String?, video: String?)
+
     /// What the saved songs know of this song (its whole length and type) is taken once, so a song
     /// saved in part opens without the server. Releases `condition` across the `StreamCache` query
     /// so pooled URLSession delegate callbacks never stall on the lock.
@@ -453,10 +455,10 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
         savedLooked = true
         let hadTotal = total != nil
         condition.unlock()
-        let snapshot = (try? blocking {
+        let snapshot = (try? blocking { () async -> Unchecked<(SavedFacts?, Int64)> in
             let info = await StreamCache.shared.info(savedKey)
             let needRun = hadTotal || (info?.length ?? 0) > 0
-            let run = needRun ? await StreamCache.shared.savedRun(savedKey, from: 0) : 0
+            let run: Int64 = needRun ? await StreamCache.shared.savedRun(savedKey, from: 0) : 0
             return Unchecked((info, run))
         })?.value
         condition.lock()
@@ -498,7 +500,7 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
             let length = Int(min(run, max(Int64(wanted), Self.savedPiece)))
             let data = await StreamCache.shared.read(savedKey, offset: offset, length: length)
             return Unchecked((run, length, data))
-        })?.value ?? (0, 0, nil)
+        })?.value ?? (Int64(0), 0, nil)
         condition.lock()
         guard !cancelled, !ignoreSaved, run > 0 else { return nil }
         guard let data = fetchedData, data.count == length else {
