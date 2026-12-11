@@ -226,6 +226,26 @@ class Downloads @Inject constructor(
                 resume()
             }
         }
+        scope.launch {
+            sessions.outsideMusic.map { it.savesOutside }.distinctUntilChanged().collect { saves -> forgetUnheld(saves) }
+        }
+    }
+
+    // Lets go of the finds asked for on the server in use that it no longer
+    // holds while it saves no song found online: those adds never arrive.
+    // One the server still lists waits there for saves to return.
+    private suspend fun forgetUnheld(savesOutside: Boolean) {
+        if (savesOutside) return
+        val session = session() ?: return
+        val pending = online.waiting().filter { it.sourceId == session.sourceId }.map { it.id }
+        if (pending.isEmpty()) return
+        val listed = try {
+            session.client.acquisitions()
+        } catch (e: SubsonicException) {
+            return
+        }
+        val gone = pendingToForget(pending, listed.mapTo(HashSet()) { FIND_PREFIX + it.id }, savesOutside)
+        if (gone.isNotEmpty()) online.forgetAskedIds(session.sourceId, gone)
     }
 
     fun state(trackId: String): DownloadState = states.value[trackId] ?: DownloadState.None
@@ -505,6 +525,12 @@ fun adoptions(waiting: List<OnlineSongEntity>, library: List<TrackEntity>): Map<
         byTitle.candidates(find.title, find.artist).firstOrNull { sameSong(find.title, find.artist, find.durationMs, it) }?.let { find.id to it }
     }.toMap()
 }
+
+// The finds asked for (`pending`) to let go of: none while the server saves
+// songs found online, else each one the server's downloads list
+// (`serverListed`, by find id) does not hold.
+fun pendingToForget(pending: List<String>, serverListed: Set<String>, savesOutside: Boolean): List<String> =
+    if (savesOutside) emptyList() else pending.filter { it !in serverListed }
 
 // Marks finds asked for at `at`: each waits for its row's keep when a
 // start holds it (FindMap), so the mark finds the row.
