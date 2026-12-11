@@ -286,6 +286,7 @@ struct MainShell: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             downloads.setForeground(phase == .active)
             serverDownloads.setForeground(phase == .active)
+            if phase == .active { Task { await session.readServerOnReturn() } }
         }
         .onChange(of: serverDownloadsKey, initial: true) {
             serverDownloads.sessionChanged()

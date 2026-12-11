@@ -5,7 +5,8 @@ import SwiftUI
 /// wholly in the library: a glass disc holding a plus that asks for the whole album (or the songs
 /// the library lacks), which becomes the download ring, then the check, then fades. A tap on it
 /// never opens the card, in any state; a failed one asks again; one on its way follows it in the
-/// server downloads sheet. A family member whose adds are saves gets none.
+/// server downloads sheet. An account whose add does not download (a family save, or a server that
+/// does not save songs found online) gets none.
 struct AlbumAddButton: View {
     let albumId: String
     let title: String
@@ -29,7 +30,7 @@ struct AlbumAddButton: View {
     private static let glyph: CGFloat = 12
 
     var body: some View {
-        if accounts.family.outside.addLabel != nil {
+        if !albumAddShown(accounts.family.outside.add) {
             EmptyView()
         } else if let known = downloads.albumFindIds, let asks = downloads.albumAsks {
             face(ids: known[albumId] ?? [], lastAsk: asks[albumId])
@@ -55,7 +56,7 @@ struct AlbumAddButton: View {
             if follows, let first = ids.sorted().first {
                 router.showServerDownloads(songId: first)
             } else {
-                Task { await downloads.addAlbum(albumId, title: title, songs: { try await discovery.album(albumId)?.songs.map(\.asSong) ?? [] }) }
+                Task { await downloads.addOutsideAlbum(albumId, title: title, songs: { try await discovery.album(albumId)?.songs.map(\.asSong) ?? [] }) }
             }
         } label: {
             ZStack {

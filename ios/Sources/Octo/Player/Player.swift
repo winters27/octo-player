@@ -168,6 +168,7 @@ final class Player {
     @ObservationIgnored private var lastPace: Pace?
     @ObservationIgnored private var lastSkipSilence: Bool?
     @ObservationIgnored private var lastLibraryOnly: Bool?
+    @ObservationIgnored private var lastOutsideMusic: OutsideMusic?
     @ObservationIgnored private var lastRadioDiscoveryPercent: Int?
     @ObservationIgnored private var nextRadioSessionId: UInt64 = 0
     @ObservationIgnored private var radioRetuneGeneration: UInt64 = 0
@@ -396,6 +397,10 @@ final class Player {
         play(songs)
     }
 
+    /// Library songs only as it holds now: the person's choice, or a server with songs found
+    /// online off.
+    private var keepsToLibrary: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
+
     /// Effective discovery share for the active radio session (respecting `libraryOnly`).
     var activeRadioEffectivePercent: Int? {
         guard let activeRadio else { return nil }
@@ -403,7 +408,7 @@ final class Player {
         return effectiveDiscoveryPercent(
             globalDefaultPercent: prefs.radioDiscoveryPercent,
             sessionOverridePercent: activeRadio.overridePercent,
-            libraryOnly: prefs.libraryOnly)
+            libraryOnly: keepsToLibrary)
     }
 
     /// True while a radio start, retune, blend-deferred retune, or empty 100% All New session
@@ -498,11 +503,11 @@ final class Player {
         let sessionId = nextRadioSessionId
         let allSeeds = seeds.isEmpty ? [seed] : seeds
         let prefs = AppSettings.shared.player
-        let initialOverride = prefs.libraryOnly ? nil : overridePercent.map(clampDiscoveryPercent)
+        let initialOverride = keepsToLibrary ? nil : overridePercent.map(clampDiscoveryPercent)
         let initialEffective = effectiveDiscoveryPercent(
             globalDefaultPercent: prefs.radioDiscoveryPercent,
             sessionOverridePercent: initialOverride,
-            libraryOnly: prefs.libraryOnly)
+            libraryOnly: keepsToLibrary)
         let session = ActiveRadioSession(
             id: sessionId,
             kind: .explicitRadio,
@@ -568,7 +573,7 @@ final class Player {
             return
         }
         let prefs = AppSettings.shared.player
-        let libraryOnly = prefs.libraryOnly
+        let libraryOnly = keepsToLibrary
         let initialOverride = libraryOnly ? nil : overridePercent.map(clampDiscoveryPercent)
         let effective = effectiveDiscoveryPercent(
             globalDefaultPercent: prefs.radioDiscoveryPercent,
@@ -679,11 +684,11 @@ final class Player {
         guard let data, let session = activeRadio else { return }
         let prefs = AppSettings.shared.player
         let target = clampDiscoveryPercent(rawPercent)
-        let nextOverride = clearOverride ? nil : (prefs.libraryOnly ? session.overridePercent : target)
+        let nextOverride = clearOverride ? nil : (keepsToLibrary ? session.overridePercent : target)
         let effective = effectiveDiscoveryPercent(
             globalDefaultPercent: prefs.radioDiscoveryPercent,
             sessionOverridePercent: nextOverride,
-            libraryOnly: prefs.libraryOnly)
+            libraryOnly: keepsToLibrary)
 
         if !session.needsRetune(to: effective, isRetuning: retuningRadio || pendingBlendRetune) {
             activeRadio?.overridePercent = nextOverride
@@ -1148,7 +1153,7 @@ final class Player {
         guard let item = engine.currentItem, item.isFind, let data else { return }
         let song = songOf(item)
         Task {
-            _ = await data.downloads.request(serverSong(song, item))
+            _ = await data.downloads.addOutside(serverSong(song, item))
             nowPlaying.updateHeart(item)
         }
     }
@@ -1164,7 +1169,10 @@ final class Player {
 
     func takeResumeOffer(_ offer: ResumeOffer) async {
         guard let taken = await serverQueue.take(offer) else { return }
-        let found = await playable.items(ids: taken.trackIds, source: .played(nil))
+        let mode = session.outsideMusic
+        let read = await playable.items(ids: taken.trackIds, source: .played(nil))
+        let found = read.map { item in item.flatMap { keepsInQueue(isFind: $0.isFind, mode: mode) ? $0 : nil } }
+        if let notice = queueModeNotice(read.compactMap { $0 }.count - found.compactMap { $0 }.count) { announce(notice) }
         let items = found.compactMap { $0 }
         guard !items.isEmpty else { return }
         let index = chosenStart(found, min(max(taken.index, 0), taken.trackIds.count - 1))
@@ -1502,6 +1510,7 @@ final class Player {
             _ = AppSettings.shared.stream
             _ = session.inUse?.account
             _ = session.profile
+            _ = session.outsideMusic
         } onChange: { [weak self] in
             Task { @MainActor in self?.followSettings() }
         }
@@ -1524,8 +1533,8 @@ final class Player {
         }
         var suppressAutoplayCheck = false
         let hadLibraryOnly = lastLibraryOnly != nil
-        if prefs.libraryOnly != lastLibraryOnly {
-            lastLibraryOnly = prefs.libraryOnly
+        if keepsToLibrary != lastLibraryOnly {
+            lastLibraryOnly = keepsToLibrary
             if hadLibraryOnly {
                 let hasRadio = activeRadio != nil
                 autoplay?.clearDoneFor(recheck: !hasRadio)
@@ -1534,7 +1543,7 @@ final class Player {
                     let target = effectiveDiscoveryPercent(
                         globalDefaultPercent: prefs.radioDiscoveryPercent,
                         sessionOverridePercent: session.overridePercent,
-                        libraryOnly: prefs.libraryOnly)
+                        libraryOnly: keepsToLibrary)
                     retuneActiveRadio(to: target, clearOverride: session.overridePercent == nil)
                 }
             }
@@ -1545,7 +1554,7 @@ final class Player {
             if hadDiscovery {
                 if let session = activeRadio {
                     suppressAutoplayCheck = true
-                    if !prefs.libraryOnly, session.overridePercent == nil {
+                    if !keepsToLibrary, session.overridePercent == nil {
                         autoplay?.clearDoneFor(recheck: false)
                         retuneActiveRadio(to: prefs.radioDiscoveryPercent, clearOverride: true)
                     }
@@ -1553,6 +1562,12 @@ final class Player {
                     autoplay?.clearDoneFor(recheck: true)
                 }
             }
+        }
+        let mode = session.outsideMusic
+        if mode != lastOutsideMusic {
+            let before = lastOutsideMusic
+            lastOutsideMusic = mode
+            if before != nil && !mode.showsOutside { leaveFoundSongs() }
         }
         speed = prefs.speed
         keepsPitch = prefs.keepPitch
@@ -1562,12 +1577,24 @@ final class Player {
         shared.crossfadeOn.store(prefs.crossfadeMs > 0, ordering: .relaxed)
         let inUse = session.inUse
         let probed = session.active?.isOcto ?? false
+        let serverType = session.active?.serverType ?? session.profile?.info.type
         shared.profileSession.withLock {
-            // Profiles are asked only of a server whose Octo page answered at sign-in (at home).
-            $0 = inUse.map { ProfileSession(sourceId: $0.sourceId, isOcto: probed, extensions: $0.extensions, client: $0.client) }
+            $0 = inUse.map {
+                ProfileSession.forServer(sourceId: $0.sourceId, probed: probed, serverType: serverType, extensions: $0.extensions,
+                                         client: $0.client)
+            }
         }
         stationRefill?.check()
         if !suppressAutoplayCheck { autoplay?.check() }
+    }
+
+    /// The server turned songs found online off: they leave the queue, and the listener is told how
+    /// many.
+    private func leaveFoundSongs() {
+        let cut = queueAfterMode(engine.queue.items, mode: session.outsideMusic) { $0.isFind }
+        guard cut.dropped > 0 else { return }
+        removeSongs(Set(cut.left.map(\.trackId)))
+        if let notice = cut.notice { announce(notice) }
     }
 
     // MARK: The queue kept on the phone
@@ -1607,17 +1634,21 @@ final class Player {
         let resolved = await playable.items(ids: saved.trackIds, source: .none)
         let savedItems = saved.items ?? []
         var items: [QueueItem?] = []
+        let mode = session.outsideMusic
+        var leftForMode = 0
         // Songs gone from the library are left out.
         for (position, id) in saved.trackIds.enumerated() {
             let old = savedItems.indices.contains(position) && savedItems[position].trackId == id ? savedItems[position] : nil
-            if var fresh = resolved[position] {
+            if var fresh = resolved[position], keepsInQueue(isFind: fresh.isFind, mode: mode) {
                 // Each song keeps where it came from; entries are given again as they go in.
                 if let old { fresh.source = old.source }
                 items.append(fresh)
             } else {
+                if resolved[position] != nil { leftForMode += 1 }
                 items.append(nil)
             }
         }
+        if let notice = queueModeNotice(leftForMode) { announce(notice) }
         let found = items.map { $0 != nil }
         let point = restorePoint(found, savedIndex: saved.index, positionMs: saved.positionMs)
         let order = restoredShuffle(saved.shuffleOrder, found)

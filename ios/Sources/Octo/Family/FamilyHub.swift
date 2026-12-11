@@ -103,8 +103,8 @@ final class FamilyHub {
 
     var me: FamilyMe? { model.me }
 
-    /// What a song found online offers this account.
-    var outside: OutsideActions { session.family ? outsideActions(model.me) : .usual }
+    /// What a song found online offers this account on the server in use.
+    var outside: OutsideActions { outsideActions(session.family ? model.me : nil, mode: session.outsideMusic) }
 
     var removesFromMine: Bool { session.family && offersRemoveFromMyLibrary(model.me) }
 

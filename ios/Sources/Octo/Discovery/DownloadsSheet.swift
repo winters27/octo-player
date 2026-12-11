@@ -120,7 +120,7 @@ private struct DownloadListPage: View {
                             // finished one without its log can still be looked for again.
                             if let key = row.logKey {
                                 model.showLog(key)
-                            } else if row.finished, let id = row.findId {
+                            } else if row.finished, model.savesOutside, let id = row.findId {
                                 model.find(id, title: row.title)
                             }
                         }
@@ -403,7 +403,7 @@ private struct DownloadLogPage: View {
         // Waiting for the person, its newest line is still.
         let busy = running && !(row.map(waitsForYou) ?? false)
         SheetBar(back: "Back to \(serverDownloadsTitle)", onBack: model.showList, title: "Download") {
-            if let row, let id = logFindId(row) {
+            if model.savesOutside, let row, let id = logFindId(row) {
                 QuietButton(findSongsTitle) { model.find(id, title: row.title, from: key) }
             }
             if let keep {

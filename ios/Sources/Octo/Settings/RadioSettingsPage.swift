@@ -12,12 +12,12 @@ struct RadioSettingsPage: View {
 
     var body: some View {
         let prefs = settings.player
-        let discovery = discoveryRowLook(prefs.radioDiscoveryPercent, libraryOnly: prefs.libraryOnly,
+        let discovery = discoveryRowLook(prefs.radioDiscoveryPercent, libraryOnly: prefs.libraryOnlyChoice, mode: session.outsideMusic,
                                          where: "\(SettingsPage.library.title) settings")
         let conflict = settingsDiscoveryConflict(
             globalDefaultPercent: prefs.radioDiscoveryPercent,
             activeSession: player.activeRadio,
-            libraryOnly: prefs.libraryOnly)
+            libraryOnly: prefs.libraryOnly(session.outsideMusic))
         SettingsPageFrame(title: SettingsPage.radio.title, highlight: highlight) {
             SettingsGroup(title: RadioWords.songRadio, footer: RadioWords.songRadioAbout) {
                 RowFrame(entry: SettingsIndex.radioDiscovery) {

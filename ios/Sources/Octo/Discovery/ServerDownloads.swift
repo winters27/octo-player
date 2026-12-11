@@ -45,7 +45,9 @@ final class ServerDownloads {
         self.router = router
         let client: @Sendable () async -> SubsonicClient? = { await MainActor.run { session.client } }
         let keepsAnyway: @Sendable () async -> Bool = {
-            await MainActor.run { session.profile?.lists(octoAcquisitions, version: octoKeepAnywayVersion) ?? false }
+            await MainActor.run {
+                (session.profile?.lists(octoAcquisitions, version: octoKeepAnywayVersion) ?? false) && session.outsideMusic.savesOutside
+            }
         }
         let removes: @Sendable () async -> Bool = {
             await MainActor.run { session.profile?.lists(octoAcquisitions, version: octoRemoveVersion) ?? false }
@@ -145,9 +147,17 @@ final class ServerDownloads {
         }
     }
 
-    /// Find songs for a song by its id on the server.
+    /// Whether the server in use saves songs found online, so Find songs and its picks can be offered.
+    var savesOutside: Bool { session.outsideMusic.savesOutside }
+
+    /// Find songs for a song by its id on the server; while the server does not save songs found
+    /// online it says so and opens nothing.
     func find(_ serverId: String, title: String, from: String? = nil) {
         guard supported else { return }
+        guard savesOutside else {
+            router.show(refusalNote(session.outsideMusic, .none))
+            return
+        }
         logWatch.close()
         watch.open = true
         findWatch.search(serverId)

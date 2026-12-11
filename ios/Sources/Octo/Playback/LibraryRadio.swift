@@ -31,7 +31,7 @@ struct LibraryRadio {
         let effective = effectiveDiscoveryPercent(
             globalDefaultPercent: prefs.radioDiscoveryPercent,
             sessionOverridePercent: overridePercent,
-            libraryOnly: prefs.libraryOnly)
+            libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
         let tuning = RadioTuning(
             discoveryPercent: effective,
             adventure: prefs.radioAdventure,
@@ -45,7 +45,7 @@ struct LibraryRadio {
             candidates = try await data.discovery
                 .radioCandidates(seed, count: tuning.suggestions, discoveryPercent: effective)
             if effective < 100 { fetchedLibrarySuggestions = true }
-            if !prefs.libraryOnly && effective > 0 { fetchedOutsideAtPercent = effective }
+            if !prefs.libraryOnly(data.session.outsideMusic) && effective > 0 { fetchedOutsideAtPercent = effective }
         } catch {
             playbackLog.info("radio: server suggestions failed: \(String(describing: type(of: error)), privacy: .public)")
         }
@@ -56,7 +56,7 @@ struct LibraryRadio {
         for track in await data.library.playedTracks() { played[track.track.id] = track }
 
         let libraryIds = Set(library.map(\.id))
-        let partitioned = partitionRadioCandidates(candidates, libraryIds: libraryIds, libraryOnly: prefs.libraryOnly)
+        let partitioned = partitionRadioCandidates(candidates, libraryIds: libraryIds, libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
         let toRadio: (LibraryTrack) -> RadioSong = { radioSong($0, liked: liked, played: played[$0.id]) }
         let libraryPool = library.map(toRadio)
         let suggestedLibraryPool = effective < 100 ? partitioned.suggestedLibrary.map(toRadio) : []
@@ -95,7 +95,7 @@ struct LibraryRadio {
         let effective = effectiveDiscoveryPercent(
             globalDefaultPercent: prefs.radioDiscoveryPercent,
             sessionOverridePercent: targetPercent,
-            libraryOnly: prefs.libraryOnly)
+            libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
         let tuning = RadioTuning(
             discoveryPercent: effective,
             adventure: prefs.radioAdventure,
@@ -110,7 +110,7 @@ struct LibraryRadio {
             for track in await data.library.playedTracks() { played[track.track.id] = track }
             nextCache.libraryPool = library.map { radioSong($0, liked: liked, played: played[$0.id]) }
         }
-        let needOutsideFetch = nextCache.needsOutsideFetch(for: effective, libraryOnly: prefs.libraryOnly)
+        let needOutsideFetch = nextCache.needsOutsideFetch(for: effective, libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
         let needLibraryFetch = nextCache.needsLibrarySuggestionsFetch(for: effective)
 
         if (needOutsideFetch || needLibraryFetch), let firstSeedId = seedIds.first,
@@ -121,7 +121,7 @@ struct LibraryRadio {
                 let fetched = try await data.discovery
                     .radioCandidates(seedTrack, count: fetchCount, discoveryPercent: fetchPercent)
                 let libraryIds = Set(nextCache.libraryPool.map(\.id))
-                let partitioned = partitionRadioCandidates(fetched, libraryIds: libraryIds, libraryOnly: prefs.libraryOnly)
+                let partitioned = partitionRadioCandidates(fetched, libraryIds: libraryIds, libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
                 let liked = await data.library.likedIds()
                 var played: [String: PlayedTrack] = [:]
                 for track in await data.library.playedTracks() { played[track.track.id] = track }
@@ -137,7 +137,7 @@ struct LibraryRadio {
                     nextCache.suggestedLibraryPool = mergedSuggested
                     nextCache.librarySuggestionsFetched = true
                 }
-                if !prefs.libraryOnly && fetchPercent > 0 {
+                if !prefs.libraryOnly(data.session.outsideMusic) && fetchPercent > 0 {
                     var seenOutside = Set<String>()
                     var mergedOutside: [RadioSong] = []
                     for track in partitioned.outside where seenOutside.insert(track.id).inserted {

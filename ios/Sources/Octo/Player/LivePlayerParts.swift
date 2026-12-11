@@ -166,19 +166,22 @@ final class LiveSongControl {
     /// The button for `onAir` now.
     func button(_ onAir: OnAir, _ services: Services) -> LiveSongButton {
         let lookup = LiveLookup.shared
+        let add = services.family.outside.add
         guard let found = lookup.found(onAir) else {
-            return liveSongButton(onAir, match: nil, looked: lookup.answered(onAir), starred: false, inLibrary: false, adding: false)
+            return liveSongButton(onAir, match: nil, looked: lookup.answered(onAir), starred: false, inLibrary: false, adding: false,
+                                  add: add)
         }
         let match = HeartCandidate(id: found.song.id, title: found.song.title, artist: found.song.artist ?? "", inLibrary: found.inLibrary)
         let liked = libraryIds[found.song.id].map(services.likes.isLiked)
         if found.inLibrary {
-            return liveSongButton(onAir, match: match, looked: true, starred: liked ?? false, inLibrary: true, adding: false)
+            return liveSongButton(onAir, match: match, looked: true, starred: liked ?? false, inLibrary: true, adding: false, add: add)
         }
         let phase = services.downloads.phase(found.song.id)
         let landed = phase == .done
         let saved = savesForFamily(services) && services.family.isSaved(findKey(found.song))
         let adding = phase.state == .requested || saved
-        return liveSongButton(onAir, match: match, looked: true, starred: landed ? (liked ?? true) : adding, inLibrary: landed, adding: adding)
+        return liveSongButton(onAir, match: match, looked: true, starred: landed ? (liked ?? true) : adding, inLibrary: landed, adding: adding,
+                              add: add)
     }
 
     /// Reads which library song a song found is, so its heart shows whether it is liked.
@@ -216,8 +219,10 @@ final class LiveSongControl {
             return
         }
         switch button {
-        case .none, .search:
+        case .none:
             return
+        case .search:
+            services.openSearch(heartQuery(onAir))
         case .heart(let starred):
             await resolve(found, services)
             if let id = libraryIds[found.song.id] {
@@ -225,6 +230,8 @@ final class LiveSongControl {
             } else if !starred, let client = services.session.client, (try? await client.star(songId: found.song.id)) == nil {
                 services.router.show("Couldn't heart \(found.song.title). Try again.")
             }
+        case .save:
+            services.family.toggleSaved(findKey(found.song), title: found.song.title)
         case .add(let adding):
             if adding {
                 if services.downloads.keepsLog {
@@ -232,12 +239,10 @@ final class LiveSongControl {
                 } else {
                     services.router.show("\(found.song.title) is on its way to your library.")
                 }
-            } else if savesForFamily(services) {
-                services.family.toggleSaved(findKey(found.song), title: found.song.title)
             } else {
-                let result = await services.downloads.requestResult(found.song)
+                let result = await services.downloads.addOutside(found.song, announceError: false)
                 if !result.asked {
-                    let line = result.error.map { "Could not add \"\(found.song.title)\": \($0)" }
+                    let line = result.refusal ?? result.error.map { "Could not add \"\(found.song.title)\": \($0)" }
                         ?? "Couldn't add \(found.song.title). Try again."
                     services.router.show(line)
                 }
@@ -246,7 +251,7 @@ final class LiveSongControl {
     }
 
     /// A family member whose outside songs are saved rather than added.
-    private func savesForFamily(_ services: Services) -> Bool { services.family.outside.addLabel != nil }
+    private func savesForFamily(_ services: Services) -> Bool { services.family.outside.add == .save }
 
     private func findKey(_ song: Song) -> String { song.id.hasPrefix(findPrefix) ? song.id : findId(song.id) }
 }
@@ -331,6 +336,9 @@ struct LiveSongButtonView: View {
             } else {
                 plus
             }
+        case .save(let saved):
+            TitleGlyph(icon: saved ? .liked : .like, color: saved ? ink : ink.opacity(quiet))
+                .iconGlow(saved, color: ink)
         case .search:
             plus
         case .none:

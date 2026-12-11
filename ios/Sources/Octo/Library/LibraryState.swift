@@ -76,7 +76,7 @@ final class LibraryState {
 
     /// Whether this account may ask the server to find higher quality copies.
     var canUpgrade: Bool {
-        fileActions?.canUpgrade == true && (!session.family || upgradeAllowed(family?.model.me))
+        fileActions?.canUpgrade == true && upgradeAllowed(session.family ? family?.model.me : nil, mode: session.outsideMusic)
     }
 
     // MARK: Orders

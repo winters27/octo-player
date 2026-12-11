@@ -14,7 +14,7 @@ struct SearchView: View {
     @Environment(Router.self) private var router
     @State private var model = SearchModel()
     @State private var listWidth: CGFloat = 390
-    private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly }
+    private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
     @AppStorage(SearchModel.hintAddedKey) private var hintAdded = false
     @AppStorage(SearchModel.hintShownKey) private var hintShown = 0
     @FocusState private var focused: Bool
@@ -68,9 +68,10 @@ struct SearchView: View {
         #endif
     }
 
-    /// "Library songs only" as a chip after the kinds, or as a switch in More.
+    /// "Library songs only" as a chip after the kinds, or as a switch in More; none while the
+    /// server has songs found online off, since then it is always on.
     private var libraryOnlyOverflow: [LineOverflow] {
-        guard model.signedIn else { return [] }
+        guard model.signedIn, session.outsideMusic.showsOutside else { return [] }
         let on = libraryOnly
         return [LineOverflow("libraryOnly", priority: 1, trailing: true) {
             OnOffChip(text: LibraryOnlyWords.setting, on: on) { AppSettings.shared.setLibraryOnly(!on) }

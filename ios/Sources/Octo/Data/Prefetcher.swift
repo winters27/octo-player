@@ -28,7 +28,8 @@ struct PrefetchQueue: Equatable {
 /// so they start at once and still play if the connection drops: 5 s after a song starts, one
 /// after another. How many depends on the connection (Wi-Fi and mobile data have their own
 /// counts). Any change to what comes next, or to the settings, starts it over; pausing stops it.
-/// Songs found online are never fetched ahead, only saved as they play. Each song is pinned to
+/// A song found online is fetched only when it plays next, and only while the server saves songs
+/// found online (`cachesFoundSongs`). Each song is pinned to
 /// the request it will play with and signed as its fetch goes out, through the same chain a deck
 /// opens it with.
 @MainActor
@@ -98,7 +99,7 @@ final class Prefetcher {
                                   prefs: settings.offline, lowData: connectivity.lowData)
         let entries = queue.entries
         let places = prefetchUpcoming(playOrder: queue.playOrder, current: queue.current, repeatMode: queue.repeatMode,
-                                      playing: queue.playing, count: count, maxExternal: 1) { place in
+                                      playing: queue.playing, count: count, maxExternal: context()?.cachesFinds == true ? 1 : 0) { place in
             guard place < entries.count else { return nil }
             let entry = entries[place]
             return (entry.trackId, parseStreamUri(entry.uri) != nil)

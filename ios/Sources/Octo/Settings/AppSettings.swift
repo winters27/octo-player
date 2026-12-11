@@ -179,7 +179,7 @@ final class AppSettings {
     /// Whether what moves only for show holds still: Octo's own switch, or the phone's Reduce
     /// Motion. Read wherever motion is drawn.
     var motionReduced: Bool { player.reduceMotion || UIAccessibility.isReduceMotionEnabled }
-    func setLibraryOnly(_ on: Bool) { update { $0.libraryOnly = on } }
+    func setLibraryOnly(_ on: Bool) { update { $0.libraryOnlyChoice = on } }
     func setSwipeAction(_ value: SwipeAction) { update { $0.swipeAction = value } }
     func setAccent(_ accent: AccentChoice) { update { $0.accent = accent } }
     func setGlassTint(_ on: Bool) { update { $0.glassTint = on } }
@@ -637,7 +637,7 @@ final class AppSettings {
         p.reduceMotion = bool(Keys.reduceMotion, d.reduceMotion)
         p.castRenderers = bool(Keys.castRenderers, d.castRenderers)
         p.castKeepPlaying = bool(Keys.castKeepPlaying, d.castKeepPlaying)
-        p.libraryOnly = bool(Keys.libraryOnly, d.libraryOnly)
+        p.libraryOnlyChoice = bool(Keys.libraryOnly, d.libraryOnlyChoice)
         p.swipeAction = SwipeAction.stored(s.string(forKey: Keys.swipeAction), or: d.swipeAction)
         p.accent = AccentChoice.stored(s.string(forKey: Keys.accent), or: d.accent)
         p.glassTint = bool(Keys.glassTint, d.glassTint)
@@ -704,7 +704,7 @@ final class AppSettings {
         put(\.reduceMotion, Keys.reduceMotion)
         put(\.castRenderers, Keys.castRenderers)
         put(\.castKeepPlaying, Keys.castKeepPlaying)
-        put(\.libraryOnly, Keys.libraryOnly)
+        put(\.libraryOnlyChoice, Keys.libraryOnly)
         put(\.swipeAction, Keys.swipeAction) { $0.storedName }
         put(\.accent, Keys.accent) { $0.storedName }
         put(\.glassTint, Keys.glassTint)

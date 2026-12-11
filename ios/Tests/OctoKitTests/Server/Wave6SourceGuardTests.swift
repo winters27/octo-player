@@ -6,6 +6,27 @@ import Testing
         try MemorySourceTests.code(path)
     }
 
+    @Test func outsideAddsGoThroughTheDispatcher() throws {
+        for source in try ServerCallSourceTests.sources() {
+            let code = ServerCallSourceTests.code(source)
+            if source.path != "OctoKit/Family/FamilyWords.swift" {
+                #expect(!code.contains(".usual"), "\(source.path) names OutsideActions.usual")
+            }
+            if source.path != "Octo/Discovery/Downloads.swift" {
+                #expect(!code.contains("OutsideDownloadOk("), "\(source.path) makes leave to download a song found online")
+            }
+        }
+        let downloads = try Self.code("Octo/Discovery/Downloads.swift")
+        #expect(downloads.contains("struct OutsideDownloadOk {\n    fileprivate init() {}\n}"))
+        let menus = try Self.code("Octo/Library/LibraryMenus.swift")
+        #expect(menus.contains("outsideAdd: family.outside.add,"))
+        #expect(menus.contains("savesOutside: actions.session.outsideMusic.savesOutside)"))
+        let rows = try Self.code("Octo/Screens/Components.swift")
+        #expect(rows.contains("offersAdd: offersAdd, add: outsideAdd"))
+        let swaps = try Self.code("Octo/Discovery/FindSwap.swift")
+        #expect(ServerCallSourceTests.count("add: accounts\\.family\\.outside\\.add", in: swaps) == 2)
+    }
+
     @Test func liveBytesInvalidatesSessionOnFailureAndDrainsTitleQueue() throws {
         let code = try Self.code("Octo/Playback/LiveStream.swift")
         let liveBytes = try SourceText.slice(code, from: "final class LiveBytes:", to: "final class LiveStreamDecoder:")

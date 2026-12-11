@@ -104,7 +104,7 @@ final class HealthModel {
 
     private var upgradeAllowedByPlan: Bool {
         guard let state = actions?.state else { return true }
-        return !state.session.family || upgradeAllowed(state.family?.model.me)
+        return upgradeAllowed(state.session.family ? state.family?.model.me : nil, mode: state.session.outsideMusic)
     }
 
     var offers: HealthOffers { healthOffers(files?.actions, upgradeAllowed: upgradeAllowedByPlan) }

@@ -14,7 +14,8 @@ struct RadioMixSheet: View {
         let prefs = settings.player
         let session = player.activeRadio
         let activePercent = player.activeRadioEffectivePercent ?? prefs.radioDiscoveryPercent
-        let locked = prefs.libraryOnly
+        let lock = discoveryHelperCause(player.session.outsideMusic, choice: prefs.libraryOnlyChoice)
+        let locked = lock != nil
         let differsFromDefault = !locked && session != nil && activePercent != prefs.radioDiscoveryPercent
 
         VStack(alignment: .leading, spacing: 16) {
@@ -40,7 +41,7 @@ struct RadioMixSheet: View {
                 title: "Discovery",
                 percent: activePercent,
                 enabled: !locked,
-                helperOverride: locked ? "\(LibraryOnlyWords.setting) is on in Library settings. Turn it off there to choose." : nil
+                helperOverride: discoveryLockLine(lock)
             ) { newPercent in
                 player.retuneActiveRadio(to: newPercent)
             }
