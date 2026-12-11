@@ -883,6 +883,14 @@ class PublishTests(Home):
             self.assertNotIn(secret, asc.redact(f"said {secret}"))
         self.assertNotIn(self.PASSWORD, out.getvalue() + err.getvalue())
 
+    def test_the_outside_music_check_names_itself_so_cloudflare_lets_it_through(self):
+        opener = FakeOpener(extensions_answer([{"name": "octoOutsideMusic", "versions": [1]}]))
+        asc.never_saves("demo.example.test", "reviewer", self.PASSWORD, opener)
+        (req,) = opener.requests
+        agent = req.get_header("User-agent")
+        self.assertEqual(agent, asc.DEMO_CHECK_AGENT)
+        self.assertFalse(agent.startswith("Python-urllib"))
+
     def test_the_outside_music_check_refuses_without_printing_where_it_asked(self):
         for opener in (FakeOpener(error=OSError("https://demo.example.test/rest?t=abc")), FakeOpener(answer=b"not json"),
                        FakeOpener(answer=[1, 2])):
