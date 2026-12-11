@@ -68,7 +68,7 @@ class ConnectionCheck @Inject constructor(
         } else {
             creds
         }
-        val extensions = runCatching { client.extensions() }.getOrDefault(emptyList())
+        val extensions = runCatching { client.extensionsWithRetry() }.getOrDefault(emptyList())
             .flatMap { ext -> ext.versions.map { "${ext.name}:$it" } }.toSet()
         // The status page is the only Octo signal for now.
         return Checked.Found(reached.url, reached.info, named, extensions, probe.adminReachable(own, reached.url))

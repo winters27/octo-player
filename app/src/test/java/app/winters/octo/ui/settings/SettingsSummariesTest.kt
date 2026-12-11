@@ -14,6 +14,7 @@ import app.winters.octo.playback.BetweenSongs
 import app.winters.octo.playback.StreamQuality
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.StreamPrefs
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.theme.ThemeChoice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -112,19 +113,22 @@ class SettingsSummariesTest {
 
     @Test
     fun radio() {
-        assertEquals("Song radio balanced (50%) · Live radio", radioSummary(PlayerPrefs()))
-        assertEquals("Song radio from your library · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 0)))
-        assertEquals("Song radio from your library · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 80, libraryOnly = true)))
-        assertEquals("Song radio discovery (75%) · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 75)))
-        assertEquals("Song radio all new (100%) · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 100)))
-        assertEquals("Song radio 35% new · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 35)))
+        val usual = OutsideMusic.Unreported
+        assertEquals("Song radio balanced (50%) · Live radio", radioSummary(PlayerPrefs(), usual))
+        assertEquals("Song radio from your library · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 0), usual))
+        assertEquals("Song radio from your library · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 80, libraryOnlyChoice = true), usual))
+        assertEquals("Song radio discovery (75%) · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 75), usual))
+        assertEquals("Song radio all new (100%) · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 100), usual))
+        assertEquals("Song radio 35% new · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 35), usual))
+        assertEquals("Song radio from your library · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 80), OutsideMusic.Off))
+        assertEquals("Song radio discovery (75%) · Live radio", radioSummary(PlayerPrefs(radioDiscoveryPercent = 75), OutsideMusic.StreamOnly))
     }
 
     @Test
     fun linesUseTheMiddleDotAndNoDashes() {
         val lines = listOf(
             playbackSummary(PlayerPrefs(betweenSongs = BetweenSongs.Crossfade, speed = 1.5f)),
-            radioSummary(PlayerPrefs(radioDiscoveryPercent = 75)),
+            radioSummary(PlayerPrefs(radioDiscoveryPercent = 75), OutsideMusic.Unreported),
             streamingSummary(StreamPrefs(), OfflinePrefs()),
             serverStatus(false, Place.Home, now, now),
         )

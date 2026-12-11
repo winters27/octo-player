@@ -56,8 +56,10 @@ import app.winters.octo.radio.RadioSessionKind
 import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.effectiveDiscoveryPercent
 import app.winters.octo.radio.partitionUpcomingForRetune
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.server.PHONE_LIBRARY
 import app.winters.octo.server.QueueSync
+import app.winters.octo.server.queueAfterMode
 import app.winters.octo.server.ServerSync
 import app.winters.octo.sound.AlbumRun
 import app.winters.octo.sound.AudioSession
@@ -175,6 +177,7 @@ class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var autoplay: Autoplay
     @Inject lateinit var stationRefill: StationRefill
     @Inject lateinit var downloads: Downloads
+    @Inject lateinit var outsideMode: app.winters.octo.discovery.OutsideMode
     @Inject lateinit var owned: OwnedFinds
     @Inject lateinit var online: OnlineDao
     @Inject lateinit var lengths: FindLengths
@@ -434,7 +437,8 @@ class OctoPlaybackService : MediaLibraryService() {
             val heartFlow = currentId
                 .flatMapLatest { id -> (if (id == null) flowOf(false) else likes.likedFlow(id)).map { id to it } }
                 .combine(downloads.states) { pair, states -> pair to states }
-                .combine(owned.ids) { (pair, states), mine -> notificationHeart(pair.first, pair.second, states, mine) }
+                .combine(owned.ids) { (pair, states), mine -> Triple(pair, states, mine) }
+                .combine(outsideMode.actions) { (pair, states, mine), actions -> notificationHeart(pair.first, pair.second, states, mine, actions.add) }
             val modeFlow = combine(shuffleOn, repeatMode) { s, r -> s to r }
             combine(heartFlow, stationOnAir, modeFlow) { heart, onAir, (s, r) ->
                 ButtonState(heart, onAir, s, r)
@@ -462,8 +466,14 @@ class OctoPlaybackService : MediaLibraryService() {
         scope.launch {
             playerSettings.streamPrefs.map { it.startAfter.ms }.distinctUntilChanged().collect { ms -> loads.forEach { it.startAfterMs = ms } }
         }
+        // Songs found online leave the queue while the server has them off:
+        // once the saved queue is back, and whenever a read turns it to Off.
         scope.launch {
-            playerSettings.prefs.map { it.libraryOnly }.distinctUntilChanged().drop(1).collect { libraryOnly ->
+            restored.await()
+            sessions.outsideMusic.collect { mode -> if (!mode.showsOutside) leaveFoundSongs(mode) }
+        }
+        scope.launch {
+            combine(playerSettings.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) }.distinctUntilChanged().drop(1).collect { libraryOnly ->
                 val current = radioSessions.session.value
                 autoplay.clearDoneFor(recheck = current == null)
                 if (current == null) return@collect
@@ -481,7 +491,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 autoplay.clearDoneFor(recheck = current == null)
                 if (current == null) return@collect
                 val currentPrefs = playerSettings.prefs.first()
-                val target = effectiveDiscoveryPercent(globalPercent, null, currentPrefs.libraryOnly)
+                val target = effectiveDiscoveryPercent(globalPercent, null, currentPrefs.libraryOnly(sessions.outsideMusic.value))
                 if (current.needsRetune(target)) {
                     retuneActiveRadio(target, overridePercent = null)
                 }
@@ -995,8 +1005,17 @@ class OctoPlaybackService : MediaLibraryService() {
         val id = currentId.value?.takeIf(::isFind) ?: return
         scope.launch {
             val track = (online.byIds(listOf(id)).firstOrNull() ?: finds[id])?.asTrack() ?: return@launch
-            if (!downloads.request(track)) Log.w("Octo", "notification download: not asked")
+            if (!outsideMode.addOutside(track).asked) Log.w("Octo", "notification download: not asked")
         }
+    }
+
+    // Takes every song found online out of the queue, with one line saying
+    // how many left, while the server has them off.
+    private suspend fun leaveFoundSongs(mode: OutsideMusic) {
+        val after = queueAfterMode(window.findIds().toList(), mode, ::isFind)
+        if (after.left.isEmpty()) return
+        window.removeSongs(after.left.toSet())
+        after.notice?.let { feedback.show(it) }
     }
 
     // Brings back the queue from last time, paused where it was left: the
@@ -1269,7 +1288,7 @@ class OctoPlaybackService : MediaLibraryService() {
         val job = scope.launch {
             try {
                 val currentPrefs = playerSettings.prefs.first()
-                val effectiveTarget = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, clampedOverride, currentPrefs.libraryOnly)
+                val effectiveTarget = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, clampedOverride, currentPrefs.libraryOnly(sessions.outsideMusic.value))
                 val isAutoplay = session.kind == RadioSessionKind.AutoplayRadio
                 val expectedSource = QueueSource.Played(session.sourceName.ifEmpty { null })
                 val sourceWord = if (isAutoplay) QueueSource.Autoplay.encoded() else expectedSource.encoded()
@@ -1578,7 +1597,7 @@ class OctoPlaybackService : MediaLibraryService() {
                     val requested = clampDiscoveryPercent(args.getInt(ARG_DISCOVERY_PERCENT, DEFAULT_RADIO_DISCOVERY_PERCENT))
                     scope.launch {
                         val currentPrefs = playerSettings.prefs.first()
-                        val target = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, requested, currentPrefs.libraryOnly)
+                        val target = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, requested, currentPrefs.libraryOnly(sessions.outsideMusic.value))
                         retuneActiveRadio(target, overridePercent = requested)
                     }
                 }
@@ -1600,7 +1619,7 @@ class OctoPlaybackService : MediaLibraryService() {
                     }
                     scope.launch {
                         val currentPrefs = playerSettings.prefs.first()
-                        val target = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, null, currentPrefs.libraryOnly)
+                        val target = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, null, currentPrefs.libraryOnly(sessions.outsideMusic.value))
                         retuneActiveRadio(target, overridePercent = null)
                     }
                 }

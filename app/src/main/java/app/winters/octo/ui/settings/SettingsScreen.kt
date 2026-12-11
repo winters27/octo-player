@@ -44,6 +44,7 @@ import app.winters.octo.connection.Place
 import app.winters.octo.data.KeptServers
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.data.outsideMusic
 import app.winters.octo.design.GlassInput
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
@@ -324,7 +325,7 @@ private fun Categories(onOpen: (NavKey) -> Unit, vm: SettingsViewModel) {
     SettingsGroup(title = "Listening", separatorInset = IconRowInset) {
         CategoryRow(OctoIcons.Playback, SettingsPage.Playback.title, playbackSummary(player)) { open(SettingsPage.Playback) }
         CategoryRow(OctoIcons.Sound, SettingsPage.Sound.title, soundSummary(sound)) { open(SettingsPage.Sound) }
-        CategoryRow(OctoIcons.Radio, SettingsPage.Radio.title, radioSummary(player)) { open(SettingsPage.Radio) }
+        CategoryRow(OctoIcons.Radio, SettingsPage.Radio.title, radioSummary(player, state.outsideMusic)) { open(SettingsPage.Radio) }
         CategoryRow(
             OctoIcons.Appearance,
             SettingsPage.Appearance.title,

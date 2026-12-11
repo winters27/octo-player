@@ -29,6 +29,10 @@ import app.winters.octo.server.changeOwnPassword
 import app.winters.octo.server.freshServerId
 import app.winters.octo.server.passwordRefusedWords
 import app.winters.octo.server.serverName
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.ReturnReads
+import app.winters.octo.server.keepExtensions
+import app.winters.octo.server.outsideMusicOf
 import app.winters.octo.server.serverSourceId
 import app.winters.octo.server.switchFailedWords
 import app.winters.octo.subsonic.AuthMode
@@ -46,7 +50,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -88,6 +95,9 @@ class Session(
 
     val takesApiKeys: Boolean get() = extensions.any { it.startsWith("$API_KEY_EXTENSION:") }
 
+    // What the server does with songs it does not own (octoOutsideMusic).
+    val outsideMusic: OutsideMusic get() = outsideMusicOf(extensions)
+
     // What the server is called: its name, else its host.
     val name: String get() = serverName(label, client.primaryUrl.toString())
 }
@@ -101,6 +111,20 @@ sealed interface SessionState {
 // Whose things are in use: the kept server's id, or null with none in use.
 // Null too while the saved sign-in is still being read.
 val SessionState.accountId: String? get() = (this as? SessionState.SignedIn)?.session?.id
+
+// The Outside music of the server in use; an older server's (Stream and
+// save, as today) while none is signed in.
+val SessionState.outsideMusic: OutsideMusic get() = (this as? SessionState.SignedIn)?.session?.outsideMusic ?: OutsideMusic.Unreported
+
+// Whether coming back to the app sends a read of the server's extensions:
+// only while signed in, at most once a minute (ReturnReads). A read sent is
+// stamped; a check while still signing in is not, so it never holds back
+// the next.
+internal fun returnReadSent(signedIn: Boolean, reads: ReturnReads, nowMs: Long): Boolean {
+    if (!signedIn || !reads.due(nowMs)) return false
+    reads.sent(nowMs)
+    return true
+}
 
 // What the sign-in form sends. The secret is the password, or the key when
 // signing in with an API key. When editing the connection, an empty secret
@@ -270,6 +294,9 @@ class SessionRepository @Inject constructor(
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state
 
+    // The server in use's Outside music, as its extensions report it.
+    val outsideMusic: StateFlow<OutsideMusic> = _state.map { it.outsideMusic }.stateIn(scope, SharingStarted.Eagerly, OutsideMusic.Unreported)
+
     // Every kept server in order, and the one in use.
     private val _servers = MutableStateFlow(KeptServers())
     val servers: StateFlow<KeptServers> = _servers
@@ -305,22 +332,37 @@ class SessionRepository @Inject constructor(
     // The sign-in in use, kept for rebuilding the client when a setting changes.
     @Volatile private var credentials: Credentials? = null
 
+    // When the server's extensions were last read on coming back to the
+    // app, and the clock that says when now is.
+    private val returnReads = ReturnReads()
+    internal var now: () -> Long = System::currentTimeMillis
+
     init {
         scope.launch {
             _state.value = changes.withLock { restore() }
-            refreshExtensions()
+            if (_state.value is SessionState.SignedIn) synchronized(returnReads) { returnReads.sent(now()) }
+            rereadExtensions()
         }
+    }
+
+    // Reads the server's extensions again on coming back to the app, at most
+    // once a minute, so a server whose Outside music changed is followed
+    // without a restart. Only a list that changed is kept.
+    fun refreshExtensions() {
+        val sent = synchronized(returnReads) { returnReadSent(_state.value is SessionState.SignedIn, returnReads, now()) }
+        if (sent) scope.launch { rereadExtensions() }
     }
 
     // What the server offers is saved at sign-in, and a server gains
     // extensions over time: an Octo signed in to before it listed its own
     // ones would never be known as Octo. So each start asks again, and keeps
     // what was saved when the server does not answer.
-    private suspend fun refreshExtensions() {
+    private suspend fun rereadExtensions() {
         val session = (_state.value as? SessionState.SignedIn)?.session ?: return
-        val fresh = runCatching { session.client.extensions() }.getOrNull()
+        val read = runCatching { session.client.extensionsWithRetry() }.getOrNull()
             ?.flatMap { ext -> ext.versions.map { "${ext.name}:$it" } }?.toSet() ?: return
-        if (fresh.isEmpty() || fresh == session.extensions) return
+        val fresh = keepExtensions(session.extensions, read)
+        if (fresh == session.extensions) return
         changes.withLock {
             // Only while the same session is still the one in use.
             val current = (_state.value as? SessionState.SignedIn)?.session
@@ -338,9 +380,9 @@ class SessionRepository @Inject constructor(
     suspend fun refreshServerFacts() {
         val session = current ?: return
         val info = runCatching { session.client.ping() }.getOrNull() ?: return
-        val fresh = runCatching { session.client.extensions() }.getOrNull()
+        val read = runCatching { session.client.extensionsWithRetry() }.getOrNull()
             ?.flatMap { ext -> ext.versions.map { "${ext.name}:$it" } }?.toSet()
-            ?.takeIf { it.isNotEmpty() } ?: session.extensions
+        val fresh = keepExtensions(session.extensions, read.orEmpty())
         changes.withLock {
             // Only while the same session is still the one in use.
             if (current !== session) return@withLock
@@ -498,7 +540,7 @@ class SessionRepository @Inject constructor(
                 if (e is SubsonicException.WrongCredentials) return@withLock asked(SwitchResult.NeedsPassword(server, passwordRefusedWords(server.name)))
                 return@withLock SwitchResult.Failed(switchFailedWords(server.name, e.userMessage()))
             }
-            info to runCatching { SubsonicClient(main, creds, own).extensions() }.getOrNull()
+            info to runCatching { SubsonicClient(main, creds, own).extensionsWithRetry() }.getOrNull()
                 ?.flatMap { ext -> ext.versions.map { "${ext.name}:$it" } }?.toSet()
         } finally {
             own.letGo()
@@ -506,7 +548,7 @@ class SessionRepository @Inject constructor(
         val fresh = server.copy(
             serverType = info.type ?: server.serverType,
             serverVersion = info.serverVersion ?: server.serverVersion,
-            extensions = extensions ?: server.extensions,
+            extensions = extensions?.let { keepExtensions(server.extensions, it) } ?: server.extensions,
         )
         if (from != null) handoff.leave(from, id)
         _servers.value = store.update { it.replacing(fresh).copy(active = id) }

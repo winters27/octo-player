@@ -54,13 +54,14 @@ internal interface AlbumSteps {
     suspend fun clear(owner: String)
 
     // Stars the album and marks the songs `pages` hands on as asked for.
-    suspend fun requestAlbumPaged(albumId: String, title: String, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean
+    suspend fun requestAlbumPaged(albumId: String, title: String, ok: OutsideDownloadOk, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean
 
     suspend fun requestAlbumPagedResult(
         albumId: String,
         title: String,
+        ok: OutsideDownloadOk,
         pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit,
-    ): DownloadAskResult = DownloadAskResult(requestAlbumPaged(albumId, title, pages))
+    ): DownloadAskResult = DownloadAskResult(requestAlbumPaged(albumId, title, ok, pages))
 
     fun owns(id: String): Boolean
 
@@ -79,13 +80,14 @@ private class AppAlbumSteps(
     override suspend fun read(albumId: String, owner: String): Boolean = lists.read(ServerListKind.Album, albumId, owner) != null
     override suspend fun findPages(owner: String, each: suspend (List<TrackEntity>) -> Unit) = lists.findPages(owner, each)
     override suspend fun clear(owner: String) = lists.clear(owner)
-    override suspend fun requestAlbumPaged(albumId: String, title: String, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean =
-        downloads.requestAlbumPaged(albumId, title, pages)
+    override suspend fun requestAlbumPaged(albumId: String, title: String, ok: OutsideDownloadOk, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean =
+        downloads.requestAlbumPagedResult(albumId, title, ok, pages).asked
     override suspend fun requestAlbumPagedResult(
         albumId: String,
         title: String,
+        ok: OutsideDownloadOk,
         pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit,
-    ): DownloadAskResult = downloads.requestAlbumPagedResult(albumId, title, pages)
+    ): DownloadAskResult = downloads.requestAlbumPagedResult(albumId, title, ok, pages)
     override fun owns(id: String): Boolean = id in owned
     override fun say(text: String) = feedback.show(text)
 }
@@ -153,33 +155,33 @@ class AlbumAdds internal constructor(
     // Asks for an album from a card, which holds none of its songs. The
     // album is marked as being asked for before anything starts, and a
     // second tap while it is does nothing.
-    fun start(albumId: String, title: String) {
+    fun start(albumId: String, title: String, ok: OutsideDownloadOk) {
         if (!claim(albumId)) return
-        scope.launch { run(albumId, title, null) }
+        scope.launch { run(albumId, title, ok, null) }
     }
 
     // Has the server download the album into the library, the songs it
     // lacks asked for a page at a time, from `pages`, the album's page's own.
     // Answers whether it was asked (true when a card's ask is already
     // running); when it was not, says so.
-    suspend fun add(albumId: String, title: String, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean {
+    suspend fun add(albumId: String, title: String, ok: OutsideDownloadOk, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean {
         if (!claim(albumId)) return true
-        return run(albumId, title, pages)
+        return run(albumId, title, ok, pages)
     }
 
     // Marks the album as being asked for; false when it already was.
     private fun claim(albumId: String): Boolean = albumId !in _asking.getAndUpdate { it + albumId }
 
-    private suspend fun run(albumId: String, title: String, pages: (suspend (suspend (List<TrackEntity>) -> Unit) -> Unit)?): Boolean {
+    private suspend fun run(albumId: String, title: String, ok: OutsideDownloadOk, pages: (suspend (suspend (List<TrackEntity>) -> Unit) -> Unit)?): Boolean {
         val walked = LinkedHashSet<String>()
         try {
             val outcome = if (pages != null) {
-                steps.requestAlbumPagedResult(albumId, title) { emit -> pages { page -> walked += askedIn(page); emit(page) } }
+                steps.requestAlbumPagedResult(albumId, title, ok) { emit -> pages { page -> walked += askedIn(page); emit(page) } }
             } else {
-                walk(albumId, title) { page -> walked += askedIn(page) }
+                walk(albumId, title, ok) { page -> walked += askedIn(page) }
             }
             if (!outcome.asked) {
-                val reason = outcome.error
+                val reason = outcome.refused ?: outcome.error
                 steps.say(if (reason != null) "Could not add \"$title\": $reason" else "Could not add \"$title\"")
                 return false
             }
@@ -200,11 +202,11 @@ class AlbumAdds internal constructor(
         }
     }
 
-    private suspend fun walk(albumId: String, title: String, note: (List<TrackEntity>) -> Unit): DownloadAskResult {
+    private suspend fun walk(albumId: String, title: String, ok: OutsideDownloadOk, note: (List<TrackEntity>) -> Unit): DownloadAskResult {
         val owner = steps.owner()
         return try {
             if (!steps.read(albumId, owner)) return DownloadAskResult(false)
-            steps.requestAlbumPagedResult(albumId, title) { emit -> steps.findPages(owner) { page -> note(page); emit(page) } }
+            steps.requestAlbumPagedResult(albumId, title, ok) { emit -> steps.findPages(owner) { page -> note(page); emit(page) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -36,6 +36,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.design.Spinner
 import app.winters.octo.radio.ActiveRadioSession
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.effectiveDiscoveryPercent
 import app.winters.octo.radio.radioDiscoveryLabel
@@ -56,6 +57,7 @@ fun RadioMixSheet(
     session: ActiveRadioSession<TrackEntity>?,
     globalPercent: Int,
     libraryOnly: Boolean,
+    mode: OutsideMusic,
     onRetune: (Int) -> Unit,
     onSaveDefault: () -> Unit,
     onDismiss: () -> Unit,
@@ -134,6 +136,7 @@ fun RadioMixSheet(
             DiscoverySliderControl(
                 percent = effective,
                 libraryOnly = libraryOnly,
+                mode = mode,
                 onCommit = onRetune,
                 title = "Discovery",
             )

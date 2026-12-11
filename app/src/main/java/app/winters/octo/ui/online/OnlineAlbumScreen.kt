@@ -19,6 +19,11 @@ import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.discovery.AlbumAdds
 import app.winters.octo.discovery.DownloadState
+import app.winters.octo.discovery.OutsideMode
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.albumAddShown
+import app.winters.octo.server.refusalNote
+import app.winters.octo.ui.family.OutsideActions
 import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.ServerListKind
 import app.winters.octo.discovery.ServerReads
@@ -82,10 +87,15 @@ class OnlineAlbumViewModel @AssistedInject constructor(
     owners: WorkOwners,
     reads: LibraryReads,
     animatedArts: AnimatedArts,
+    private val outside: OutsideMode,
 ) : ViewModel() {
     // The album's square loop, in place of its cover.
     val loop: StateFlow<AnimatedClip?> = animatedArts.pageLoop(flowOf(id))
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    // What an add does for this account, and the server's Outside music.
+    val outsideActions: StateFlow<OutsideActions> = outside.actions
+    val outsideMusic: StateFlow<OutsideMusic> = outside.mode
 
     // The album as the server lists it, in the page's own rows.
     val page = ServerPage(viewModelScope, lists, owners, reads, ServerListKind.Album, id)
@@ -154,7 +164,7 @@ class OnlineAlbumViewModel @AssistedInject constructor(
         val head = (page.state.value as? LoadState.Ready)?.data?.head ?: return
         asked.value = true
         viewModelScope.launch {
-            if (!adds.add(id, head.title) { emit -> page.findPages(emit) }) asked.value = false
+            if (!outside.addOutsideAlbum(id, head.title) { emit -> page.findPages(emit) }) asked.value = false
         }
     }
 
@@ -177,6 +187,8 @@ fun OnlineAlbumScreen(
 ) {
     val state by vm.page.state.collectAsStateWithLifecycle()
     val downloading by vm.downloading.collectAsStateWithLifecycle()
+    val outsideActions by vm.outsideActions.collectAsStateWithLifecycle()
+    val outsideMusic by vm.outsideMusic.collectAsStateWithLifecycle()
     val highlight by vm.highlight.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val items = rememberListRows(vm.page.rows, listState, above = 1)
@@ -205,10 +217,11 @@ fun OnlineAlbumScreen(
                         onArtist = album?.artistId?.takeIf { it.isNotEmpty() }?.let { artistId -> { onOpen(OnlineArtistRoute(artistId)) } },
                         onPlay = { vm.play(null) },
                         onShuffle = vm::shuffle,
-                        more = if (outside) {
-                            listOf(MoreItem(if (downloading) "Adding" else "Add to your library", OctoIcons.AddToLibrary, enabled = !downloading, onClick = vm::download))
-                        } else {
-                            emptyList()
+                        more = when {
+                            !outside -> emptyList()
+                            albumAddShown(outsideActions.add) ->
+                                listOf(MoreItem(if (downloading) "Adding" else "Add to your library", OctoIcons.AddToLibrary, enabled = !downloading, onClick = vm::download))
+                            else -> listOf(MoreItem(refusalNote(outsideMusic, outsideActions.add), OctoIcons.Info, enabled = false) {})
                         },
                     )
                 }

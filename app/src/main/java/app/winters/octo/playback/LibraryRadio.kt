@@ -17,8 +17,10 @@ import app.winters.octo.discovery.OwnedFinds
 import app.winters.octo.discovery.librarySongsOnly
 import app.winters.octo.listening.PlayCount
 import app.winters.octo.listening.PlayTotals
+import app.winters.octo.data.SessionRepository
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.PlayerSettings
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.radio.RADIO_CANDIDATES
 import app.winters.octo.radio.RadioInput
 import app.winters.octo.radio.RadioPool
@@ -99,10 +101,25 @@ class LibraryRadio internal constructor(
     private val prefs: Flow<PlayerPrefs>,
     private val page: Int = RADIO_PAGE,
     private val owned: () -> Set<String> = { emptySet() },
+    // The server's Outside music: Off keeps radio to the library.
+    private val mode: () -> OutsideMusic = { OutsideMusic.Unreported },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    @Inject constructor(db: CatalogDatabase, totals: PlayTotals, discovery: Discovery, settings: PlayerSettings, ownedFinds: OwnedFinds) :
-        this(db, totals, { seed, count, pct -> discovery.radio(seed, count, pct) }, settings.prefs, owned = { ownedFinds.ids.value })
+    @Inject constructor(
+        db: CatalogDatabase,
+        totals: PlayTotals,
+        discovery: Discovery,
+        settings: PlayerSettings,
+        ownedFinds: OwnedFinds,
+        sessions: SessionRepository,
+    ) : this(
+        db,
+        totals,
+        { seed, count, pct -> discovery.radio(seed, count, pct) },
+        settings.prefs,
+        owned = { ownedFinds.ids.value },
+        mode = { sessions.outsideMusic.value },
+    )
 
     internal var hooks = RadioHooks()
 
@@ -158,7 +175,8 @@ class LibraryRadio internal constructor(
         val seed = seeds.firstOrNull() ?: return MixResult(emptyList(), 0, emptyList(), emptyList(), serverFetched = false)
         if (count <= 0) return MixResult(emptyList(), 0, emptyList(), emptyList(), serverFetched = false)
         val prefs = prefs.first()
-        val effectivePct = effectiveDiscoveryPercent(prefs.radioDiscoveryPercent, overridePercent, prefs.libraryOnly)
+        val libraryOnly = prefs.libraryOnly(mode())
+        val effectivePct = effectiveDiscoveryPercent(prefs.radioDiscoveryPercent, overridePercent, libraryOnly)
         val tuning = prefs.radioTuning.copy(discoveryPercent = effectivePct)
         var serverFetched = preloadedSuggested != null
         val suggested = (preloadedSuggested ?: try {
@@ -171,7 +189,7 @@ class LibraryRadio internal constructor(
         }).filter { it.id != seed.id }
         val mine = owned()
         val isOutside = { track: TrackEntity -> isFind(track.id) && track.id !in mine }
-        val kept = librarySongsOnly(suggested, prefs.libraryOnly, isOutside)
+        val kept = librarySongsOnly(suggested, libraryOnly, isOutside)
         val (outsideBucket, libraryBucket) = kept.partition(isOutside)
         val genres = seeds.mapNotNullTo(HashSet()) { genreKeyOf(it.genre) }
         val artists = seeds.mapNotNullTo(HashSet()) { artistKeyOf(it.artist, it.artistId) }

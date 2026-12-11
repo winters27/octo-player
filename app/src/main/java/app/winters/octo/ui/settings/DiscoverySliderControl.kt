@@ -49,6 +49,7 @@ import app.winters.octo.radio.SettingsDiscoveryConflict
 import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.discoveryRatioCopy
 import app.winters.octo.radio.discoveryRowLook
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.radio.snapDiscoveryPercent
 import app.winters.octo.ui.settings.rows.RowFrame
 import kotlin.math.roundToInt
@@ -59,6 +60,7 @@ private val ConflictCardShape = RoundedCornerShape(12.dp)
 fun DiscoverySliderControl(
     percent: Int,
     libraryOnly: Boolean,
+    mode: OutsideMusic,
     onCommit: (Int) -> Unit,
     modifier: Modifier = Modifier,
     entry: SettingEntry? = null,
@@ -73,6 +75,7 @@ fun DiscoverySliderControl(
                 title = title,
                 percent = percent,
                 libraryOnly = libraryOnly,
+                mode = mode,
                 sessionBadge = sessionBadge,
                 conflict = conflict,
                 onCommit = onCommit,
@@ -85,6 +88,7 @@ fun DiscoverySliderControl(
             title = title,
             percent = percent,
             libraryOnly = libraryOnly,
+            mode = mode,
             sessionBadge = sessionBadge,
             conflict = conflict,
             onCommit = onCommit,
@@ -99,6 +103,7 @@ private fun DiscoverySliderBody(
     title: String,
     percent: Int,
     libraryOnly: Boolean,
+    mode: OutsideMusic,
     sessionBadge: String?,
     conflict: SettingsDiscoveryConflict?,
     onCommit: (Int) -> Unit,
@@ -116,7 +121,7 @@ private fun DiscoverySliderBody(
 
     val shownPercent = if (libraryOnly) 0 else draftPercent
     val helperText = if (libraryOnly) {
-        discoveryRowLook(0, libraryOnly = true, where = "Library settings").helper
+        discoveryRowLook(0, libraryOnly = true, mode = mode, where = "Library settings").helper
     } else {
         discoveryRatioCopy(shownPercent)
     }

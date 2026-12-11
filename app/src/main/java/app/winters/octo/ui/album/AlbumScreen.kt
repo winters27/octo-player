@@ -93,8 +93,13 @@ import app.winters.octo.discovery.TopSongsSource
 import app.winters.octo.discovery.albumHighlight
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.discovery.Downloads
+import app.winters.octo.discovery.OutsideMode
 import app.winters.octo.discovery.OwnedFinds
 import app.winters.octo.discovery.wholeAlbum
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.albumAddShown
+import app.winters.octo.server.refusalNote
+import app.winters.octo.ui.family.OutsideActions
 import app.winters.octo.listening.FavouriteKind
 import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.ui.common.Artwork
@@ -163,7 +168,12 @@ class AlbumViewModel @AssistedInject constructor(
     private val merge: CatalogMerge,
     // The server's own songs the copy lacks: library songs, never missing.
     private val owned: OwnedFinds,
+    // What an add on a song found online does here, and the server's mode.
+    private val outside: OutsideMode,
 ) : ViewModel() {
+    val outsideActions: StateFlow<OutsideActions> = outside.actions
+    val outsideMusic: StateFlow<OutsideMusic> = outside.mode
+
     val album: StateFlow<AlbumEntity?> =
         dao.album(id).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -207,7 +217,7 @@ class AlbumViewModel @AssistedInject constructor(
     // switches leave them out.
     private var pagesHandle: ListHandle<Boolean, TrackEntity>? = null
     val pages: StateFlow<ListHandle<Boolean, TrackEntity>?> by lazy {
-        combine(huge, hugeFinds, player.prefs.map { it.libraryOnly }, onlyMine) { big, finds, everywhere, here ->
+        combine(huge, hugeFinds, combine(player.prefs, outside.mode) { p, mode -> p.libraryOnly(mode) }, onlyMine) { big, finds, everywhere, here ->
             if (!big) null else finds && !(everywhere || here)
         }.map { withFinds ->
             if (withFinds == null) return@map null
@@ -328,9 +338,10 @@ class AlbumViewModel @AssistedInject constructor(
         wholeAlbum(library, server, adoptions.orEmpty())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    // Whether songs found online are left out everywhere, by the setting.
+    // Whether songs found online are left out everywhere: by the setting, or
+    // by a server that has them off.
     val libraryOnly: StateFlow<Boolean> =
-        player.prefs.map { it.libraryOnly }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        combine(player.prefs, outside.mode) { p, mode -> p.libraryOnly(mode) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     // This page's own "Only my songs", for while it is open.
     private val onlyMine = MutableStateFlow(false)
@@ -440,7 +451,7 @@ class AlbumViewModel @AssistedInject constructor(
             viewModelScope.launch {
                 var notified = false
                 for (song in waiting) {
-                    if (!downloads.request(song, notifyError = !notified)) notified = true
+                    if (!outside.addOutside(song, notifyError = !notified).asked) notified = true
                 }
             }
             return
@@ -453,7 +464,7 @@ class AlbumViewModel @AssistedInject constructor(
             while (true) {
                 val rows = copy.after(after, WALK_PAGE)
                 for (song in rows.map { it.row }.filter { isFind(it.id) && downloads.state(it.id) == DownloadState.None }) {
-                    if (!downloads.request(song, notifyError = !notified)) notified = true
+                    if (!outside.addOutside(song, notifyError = !notified).asked) notified = true
                 }
                 if (rows.size < WALK_PAGE) break
                 after = rows.last().key
@@ -747,6 +758,8 @@ private fun AlbumTop(
 ) {
     val libraryOnly by vm.libraryOnly.collectAsStateWithLifecycle()
     val ownOnly by vm.ownOnly.collectAsStateWithLifecycle()
+    val outsideActions by vm.outsideActions.collectAsStateWithLifecycle()
+    val outsideMusic by vm.outsideMusic.collectAsStateWithLifecycle()
     val loop by vm.loop.collectAsStateWithLifecycle()
     val canFollow by vm.canFollow.collectAsStateWithLifecycle()
     val genre = facts.genre
@@ -759,9 +772,11 @@ private fun AlbumTop(
         when (entry) {
             AlbumMore.Share -> share
             AlbumMore.Download -> download
-            AlbumMore.AddMissing -> {
+            AlbumMore.AddMissing -> if (albumAddShown(outsideActions.add)) {
                 val (label, enabled) = addMissingAction(facts.askable, follows)
                 MoreItem(label, OctoIcons.AddToLibrary, enabled = enabled) { if (follows) vm.showDownloads() else vm.addMissing() }
+            } else {
+                MoreItem(refusalNote(outsideMusic, outsideActions.add), OctoIcons.Info, enabled = false) {}
             }
             AlbumMore.OnlyMine -> MoreItem(ONLY_MY_SONGS, OctoIcons.Library, checked = ownOnly) { vm.setOnlyMine(!ownOnly) }
             AlbumMore.Genre -> genre?.let { MoreItem("Go to genre", OctoIcons.Genres, detail = it, opensPage = true) { onOpen(GenreRoute(it)) } }

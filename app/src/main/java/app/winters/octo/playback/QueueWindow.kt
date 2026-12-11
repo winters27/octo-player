@@ -12,6 +12,7 @@ import app.winters.octo.catalog.QUEUE_HOLDING_SQL
 import app.winters.octo.catalog.QueueAccountEntity
 import app.winters.octo.catalog.QueueEntryEntity
 import app.winters.octo.catalog.QueueListEntity
+import app.winters.octo.catalog.isFind
 import app.winters.octo.catalog.queueQuery
 import app.winters.octo.radio.partitionUpcomingForRetune
 import com.google.common.util.concurrent.ListenableFuture
@@ -2082,8 +2083,19 @@ class QueueWindow(
         record(QueueEdit.FloorsExpire(account()))
     }
 
-    // Songs taken out wherever they are (their files are being deleted):
-    // their rows go to a generation held for the Undo.
+    // The songs found online anywhere in the queue in use: its rows, and the
+    // player's items not written yet.
+    suspend fun findIds(): Set<String> {
+        val queueId = queueId
+        val now = inner()
+        val held = (0 until now.mediaItemCount).map { now.getMediaItemAt(it).mediaId }.filter(::isFind)
+        if (queueId == 0L) return held.toSet()
+        return withContext(Dispatchers.IO) { dao.findIds(queueId) }.toSet() + held
+    }
+
+    // Songs taken out wherever they are (their files are being deleted, or
+    // the server turned songs found online off): their rows go to a
+    // generation held for the Undo.
     suspend fun removeSongs(trackIds: Set<String>): (() -> Unit)? {
         val queueId = queueId
         if (queueId == 0L || trackIds.isEmpty()) return null

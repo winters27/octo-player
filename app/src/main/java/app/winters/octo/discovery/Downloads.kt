@@ -19,6 +19,9 @@ import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.isFind
 import app.winters.octo.data.Session
 import app.winters.octo.data.SessionRepository
+import app.winters.octo.family.FamilyHub
+import app.winters.octo.server.mayDownloadOutside
+import app.winters.octo.server.refusalNote
 import app.winters.octo.data.SessionState
 import app.winters.octo.data.accountId
 import app.winters.octo.data.userMessage
@@ -59,8 +62,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
-// Outcome of asking the server to download a song or album found online.
-data class DownloadAskResult(val asked: Boolean, val error: String? = null)
+// Outcome of asking the server to download a song or album found online:
+// whether it was asked, the plain reason the server or connection gave,
+// or (`refused`) the words for an ask this account's add does not allow,
+// which was never sent.
+data class DownloadAskResult(val asked: Boolean, val error: String? = null, val refused: String? = null)
 
 private const val SERVER_UNREACHABLE = "Could not reach the server"
 
@@ -117,6 +123,8 @@ class Downloads @Inject constructor(
     private val sources: SourceDao,
     // Taken lazily: an owned song's heart moves onto its library song.
     private val likes: Lazy<LikeStore>,
+    // What an add does for this account, for the backstop below.
+    private val family: FamilyHub,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var checks: Job? = null
@@ -231,9 +239,13 @@ class Downloads @Inject constructor(
     }
 
     // Asks the server to download one find, returning whether it was asked and
-    // any plain error reason from the server or connection.
-    suspend fun requestResult(track: TrackEntity): DownloadAskResult {
+    // any plain error reason from the server or connection. A song the server
+    // owns already is never asked for; nor is one this account's add no
+    // longer downloads (the server's mode or the plan changed since the
+    // control was drawn). Only OutsideMode holds the `ok` it takes.
+    suspend fun requestResult(track: TrackEntity, ok: OutsideDownloadOk): DownloadAskResult {
         if (!isFind(track.id) || track.id in owned) return DownloadAskResult(false)
+        refusedNow()?.let { return DownloadAskResult(false, refused = it) }
         val client = client() ?: return DownloadAskResult(false, SERVER_UNREACHABLE)
         return try {
             client.star(listOf(track.id.removePrefix(FIND_PREFIX)))
@@ -249,55 +261,24 @@ class Downloads @Inject constructor(
         }
     }
 
-    // Asks the server to download one find. Answers whether it was asked.
-    // A download that failed is asked for again the same way. A song the
-    // server owns already is never asked for.
-    suspend fun request(track: TrackEntity, notifyError: Boolean = true): Boolean {
-        val result = requestResult(track)
-        if (!result.asked && notifyError && result.error != null) {
-            feedback.show("Could not add \"${track.title}\": ${result.error}")
-        }
-        return result.asked
+    // The words for an ask this account may not send now, or null when it
+    // may: the backstop behind every control that offers a download.
+    private fun refusedNow(): String? {
+        val add = family.outside.value.add
+        return if (mayDownloadOutside(add)) null else refusalNote(sessions.outsideMusic.value, add)
     }
 
-    // Asks the server to download a whole album found online, and follows
-    // the songs from it that are listed.
-    suspend fun requestAlbumResult(albumId: String, songs: List<TrackEntity>, title: String = ""): DownloadAskResult {
-        val client = client() ?: return DownloadAskResult(false, SERVER_UNREACHABLE)
-        return try {
-            client.starAlbums(listOf(albumId))
-            val now = System.currentTimeMillis()
-            val asked = songs.filter { isFind(it.id) && it.id !in owned }
-            markRequested(online, finds, asked.map { it.id }, now)
-            hint.added()
-            val coming = asked.filter { state(it.id) != DownloadState.Done }
-            arrivals.askedAlbum(title.ifBlank { coming.firstOrNull()?.album.orEmpty() }, coming.map { it.id })
-            coming.forEach { tracker.retry(it.id) }
-            serverDownloads.get().wake()
-            follow()
-            DownloadAskResult(true)
-        } catch (e: SubsonicException) {
-            DownloadAskResult(false, e.userMessage())
-        }
-    }
-
-    suspend fun requestAlbum(albumId: String, songs: List<TrackEntity>, title: String = "", notifyError: Boolean = true): Boolean {
-        val result = requestAlbumResult(albumId, songs, title)
-        if (!result.asked && notifyError && result.error != null) {
-            val label = title.ifBlank { "this album" }
-            feedback.show("Could not add \"$label\": ${result.error}")
-        }
-        return result.asked
-    }
-
-    // The same for an album too big to hold: `pages` hands its finds a page
-    // at a time, each page asked for and followed in turn, and the album
-    // settles in one line once its last page has joined.
+    // Asks the server to download a whole album found online: `pages` hands
+    // its finds a page at a time, each page asked for and followed in turn,
+    // and the album settles in one line once its last page has joined. Never
+    // asked for while this account's add does not download.
     suspend fun requestAlbumPagedResult(
         albumId: String,
         title: String,
+        ok: OutsideDownloadOk,
         pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit,
     ): DownloadAskResult {
+        refusedNow()?.let { return DownloadAskResult(false, refused = it) }
         val client = client() ?: return DownloadAskResult(false, SERVER_UNREACHABLE)
         return try {
             client.starAlbums(listOf(albumId))
@@ -322,9 +303,6 @@ class Downloads @Inject constructor(
             DownloadAskResult(false, e.userMessage())
         }
     }
-
-    suspend fun requestAlbumPaged(albumId: String, title: String, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean =
-        requestAlbumPagedResult(albumId, title, pages).asked
 
     // A pull on a page: asks the server how its downloads are going now.
     suspend fun refreshProgress() {

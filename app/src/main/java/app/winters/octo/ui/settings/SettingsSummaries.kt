@@ -6,6 +6,7 @@ import app.winters.octo.connection.Place
 import app.winters.octo.device.Access
 import app.winters.octo.device.MusicFolder
 import app.winters.octo.listening.ListenBrainzPrefs
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.offline.CacheSize
 import app.winters.octo.offline.OfflinePrefs
 import app.winters.octo.playback.BetweenSongs
@@ -54,9 +55,10 @@ fun playbackSummary(prefs: PlayerPrefs): String = line(
     "Skip silence".takeIf { prefs.skipSilence },
 )
 
-// Radio's two parts, with how song radio is tuned when it is not as it came.
-fun radioSummary(prefs: PlayerPrefs): String = line(
-    radioDiscoverySummary(prefs.radioDiscoveryPercent, prefs.libraryOnly),
+// Radio's two parts, with how song radio is tuned when it is not as it came,
+// on a server in `mode`.
+fun radioSummary(prefs: PlayerPrefs, mode: OutsideMusic): String = line(
+    radioDiscoverySummary(prefs.radioDiscoveryPercent, prefs.libraryOnly(mode)),
     "Live radio",
 )
 

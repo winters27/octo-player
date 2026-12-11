@@ -176,6 +176,7 @@ class CarLibrary @Inject constructor(
         order = ::order,
         albumWithFinds = ::albumWithFinds,
         libraryOnly = ::libraryOnly,
+        outsideOff = { !sessions.outsideMusic.value.showsOutside },
         scope = scope,
         keptState = { merge.swapStamp.value to offline.doneVersion.value },
     )
@@ -215,7 +216,7 @@ class CarLibrary @Inject constructor(
             CarInput.Pins to pins.shown,
             CarInput.Adopted to combine(downloads.phases, owned.ids) { phases, mine -> adoptedFinds(phases) + mine },
             CarInput.Downloads to offline.doneVersion,
-            CarInput.LibraryOnly to player.prefs.map { it.libraryOnly },
+            CarInput.LibraryOnly to combine(player.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) },
             CarInput.Offer to serverQueue.offer.map(::resumeOfferKey),
             CarInput.CoverStyle to artSettings.style,
             CarInput.Copy to combine(serverSync.copyWait, serverSync.copyRun, ::carCopyKey),
@@ -786,7 +787,7 @@ class CarLibrary @Inject constructor(
     // A song among a search's: the library's songs, then those found outside.
     private fun foundSongs(answer: CarSearchAnswer): List<TrackEntity> = answer.library.songs + answer.outside?.songs.orEmpty()
 
-    private suspend fun libraryOnly(): Boolean = player.prefs.first().libraryOnly
+    private suspend fun libraryOnly(): Boolean = player.prefs.first().libraryOnly(sessions.outsideMusic.value)
 
     private fun signedIn(): Boolean = sessions.state.value is SessionState.SignedIn
 

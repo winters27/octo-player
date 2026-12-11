@@ -57,6 +57,9 @@ import app.winters.octo.design.SheetFill
 import app.winters.octo.design.Spinner
 import app.winters.octo.design.motionScale
 import app.winters.octo.design.octoTween
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.refusalNote
+import app.winters.octo.server.songFixIssues
 import app.winters.octo.songfix.SongFixSheetState
 import app.winters.octo.songfix.SongFixSubmitKind
 import app.winters.octo.songfix.SongFixWords
@@ -305,11 +308,16 @@ private fun ChooserSection(
         return
     }
 
-    val issues = listOf(
-        FixIssue.Instrumental,
-        FixIssue.WrongVersion,
-        FixIssue.QualityGlitch,
-        FixIssue.Metadata,
+    val mode by model.outsideMusic.collectAsStateWithLifecycle()
+    if (!mode.savesOutside) FormNote(refusalNote(mode, OutsideAdd.None), side.padding(bottom = 12.dp))
+    val issues = songFixIssues(
+        mode.savesOutside,
+        listOf(
+            FixIssue.Instrumental,
+            FixIssue.WrongVersion,
+            FixIssue.QualityGlitch,
+            FixIssue.Metadata,
+        ),
     )
     FormGroupCard(side) {
         issues.forEachIndexed { index, issue ->

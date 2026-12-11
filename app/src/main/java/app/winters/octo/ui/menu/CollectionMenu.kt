@@ -16,6 +16,7 @@ import app.winters.octo.catalog.rawQuery
 import app.winters.octo.data.AlbumUpgrade
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.data.outsideMusic
 import app.winters.octo.data.Upgrades
 import app.winters.octo.design.PopupPages
 import app.winters.octo.favourites.FavouriteStore
@@ -230,7 +231,7 @@ class CollectionMenuViewModel @Inject constructor(
     sessions: SessionRepository,
 ) : ViewModel() {
     val discoveryRadioAvailable: StateFlow<Boolean> = combine(settings.prefs, sessions.state) { p, s ->
-        !p.libraryOnly && s is SessionState.SignedIn
+        !p.libraryOnly(s.outsideMusic) && s is SessionState.SignedIn
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val publicPlaylists: StateFlow<Map<String, Boolean>> = playlistSync.publicPlaylists
 

@@ -61,6 +61,7 @@ import app.winters.octo.server.passwordChangeWords
 import app.winters.octo.server.passwordDraftProblem
 import app.winters.octo.server.scanWords
 import app.winters.octo.server.serverKind
+import app.winters.octo.server.outsideMusicOf
 import app.winters.octo.server.serverOffers
 import app.winters.octo.serverupdate.upToDateLine
 import app.winters.octo.subsonic.AuthMode
@@ -175,6 +176,7 @@ class ServerViewModel @Inject constructor(
 internal fun offersOf(extensions: Set<String>): String? = serverOffers(
     lyrics = extensions.any { it.startsWith("songLyrics:") || it.startsWith("octoLyrics:") },
     adds = extensions.any { it.startsWith("octoAcquisitions:") },
+    mode = outsideMusicOf(extensions),
 )
 
 // The server, if one is connected: where it is, who is signed in, how fresh

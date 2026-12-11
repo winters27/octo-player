@@ -91,7 +91,10 @@ import app.winters.octo.ui.common.ArtistCircle
 import app.winters.octo.ui.common.ArtistRow
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.discovery.inLibraryOnly
+import app.winters.octo.server.searchAddHint
 import app.winters.octo.ui.common.LocalLibraryOnly
+import app.winters.octo.ui.common.LocalOutsideAdd
+import app.winters.octo.ui.common.LocalOutsideMusic
 import app.winters.octo.ui.common.LocalSetLibraryOnly
 import app.winters.octo.ui.library.FilterChip
 import app.winters.octo.ui.common.QuietButton
@@ -167,7 +170,7 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
             HeaderDropdown(filter.label, onClick = {
                 showDropdown(sheet, "Show", SearchFilter.entries.map { it.label }, filter.ordinal) { pick(SearchFilter.entries[it]) }
             }, clickLabel = "Choose what to show")
-            if (signedIn) FilterChip(LIBRARY_ONLY_SETTING, libraryOnly) { setLibraryOnly(!libraryOnly) }
+            if (signedIn && LocalOutsideMusic.current.showsOutside) FilterChip(LIBRARY_ONLY_SETTING, libraryOnly) { setLibraryOnly(!libraryOnly) }
         }
         val found = results
         // What the server found, of the kinds the filter shows, less any
@@ -608,13 +611,14 @@ private fun WaitingRow(round: Boolean, n: Int) {
     }
 }
 
-// What the plus does, in a muted line under the title. Counted as seen once
-// it is on screen.
+// What an add does, in a muted line under the title. Counted as seen once
+// it is on screen. Nothing for an account with no add.
 @Composable
 private fun AddHintLine(onSeen: () -> Unit) {
+    val hint = searchAddHint(LocalOutsideAdd.current) ?: return
     LaunchedEffect(Unit) { onSeen() }
     Text(
-        "Tap + to add a song to your library.",
+        hint,
         style = OctoType.caption,
         color = OctoColors.TextMuted,
         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 2.dp),

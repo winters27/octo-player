@@ -28,12 +28,16 @@ class AlbumAddsTest {
     @After
     fun stop() = scope.cancel()
 
+    private object TestOk : OutsideDownloadOk()
+
     // The listing holds `listing`; `owned` are finds already owned.
     private class Steps(val listing: List<String>, val owned: Set<String> = emptySet()) : AlbumSteps {
         override val phases = MutableStateFlow<Map<String, DownloadPhase>>(emptyMap())
         val stars = AtomicInteger()
         val said = CopyOnWriteArrayList<String>()
         var readFails = false
+        // While set, the ask is refused with these words, never sent.
+        var refused: String? = null
         // While set, a star waits for it.
         var gate: CompletableDeferred<Unit>? = null
 
@@ -44,12 +48,18 @@ class AlbumAddsTest {
         }
         override suspend fun findPages(owner: String, each: suspend (List<TrackEntity>) -> Unit) = each(listing.map(::track))
         override suspend fun clear(owner: String) = Unit
-        override suspend fun requestAlbumPaged(albumId: String, title: String, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean {
+        override suspend fun requestAlbumPaged(albumId: String, title: String, ok: OutsideDownloadOk, pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit): Boolean {
             stars.incrementAndGet()
             gate?.await()
             pages { }
             return true
         }
+        override suspend fun requestAlbumPagedResult(
+            albumId: String,
+            title: String,
+            ok: OutsideDownloadOk,
+            pages: suspend (suspend (List<TrackEntity>) -> Unit) -> Unit,
+        ): DownloadAskResult = refused?.let { DownloadAskResult(false, refused = it) } ?: DownloadAskResult(requestAlbumPaged(albumId, title, ok, pages))
         override fun owns(id: String) = id in owned
         override fun say(text: String) {
             said += text
@@ -63,11 +73,23 @@ class AlbumAddsTest {
     fun aSecondTapWhileAskingStarsOnce() = runBlocking {
         val steps = Steps(listOf("find:1", "find:2")).apply { gate = CompletableDeferred() }
         val adds = adds(steps, settleMs = 0)
-        adds.start("al", "Blue")
-        adds.start("al", "Blue")
+        adds.start("al", "Blue", TestOk)
+        adds.start("al", "Blue", TestOk)
         steps.gate!!.complete(Unit)
         withTimeout(5_000) { adds.asking.first { "al" !in it } }
         assertEquals(1, steps.stars.get())
+    }
+
+    // An ask the account's add no longer allows stars nothing and says why
+    // in the server's words.
+    @Test
+    fun aRefusedAskStarsNothingAndSaysWhy() = runBlocking {
+        val steps = Steps(listOf("find:1")).apply { refused = "Songs found online are off on this server." }
+        val adds = adds(steps, settleMs = 60_000)
+        adds.start("al", "Blue", TestOk)
+        withTimeout(5_000) { adds.asking.first { "al" !in it } }
+        assertEquals(0, steps.stars.get())
+        assertEquals(listOf("Could not add \"Blue\": Songs found online are off on this server."), steps.said.toList())
     }
 
     // A listing that cannot be read stars nothing and says so once.
@@ -75,7 +97,7 @@ class AlbumAddsTest {
     fun anUnreadableAlbumStarsNothingAndSaysSoOnce() = runBlocking {
         val steps = Steps(listOf("find:1")).apply { readFails = true }
         val adds = adds(steps, settleMs = 60_000)
-        adds.start("al", "Blue")
+        adds.start("al", "Blue", TestOk)
         withTimeout(5_000) { adds.asking.first { "al" !in it } }
         assertEquals(0, steps.stars.get())
         assertEquals(listOf("Could not add \"Blue\""), steps.said.toList())
@@ -89,7 +111,7 @@ class AlbumAddsTest {
     fun theAlbumWaitsForTheFindsItAskedForUntilTheListHoldsThem() = runBlocking {
         val steps = Steps(listOf("find:1", "find:2", "lib-3", "find:4"), owned = setOf("find:2"))
         val adds = adds(steps, settleMs = 60_000)
-        adds.start("al", "Blue")
+        adds.start("al", "Blue", TestOk)
         val expected = withTimeout(5_000) { adds.expected.first { "al" in it } }
         assertEquals(setOf("find:1", "find:4"), expected["al"])
         assertTrue("al" in adds.asking.value)
