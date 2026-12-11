@@ -1648,7 +1648,9 @@ def certificate_days(pem: Path, now: datetime.datetime):
     if not pem.is_file():
         return None
     from cryptography import x509
-    return (x509.load_pem_x509_certificate(pem.read_bytes()).not_valid_after_utc - now).days
+    cert = x509.load_pem_x509_certificate(pem.read_bytes())
+    ends = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+    return (ends - now).days
 
 
 def cmd_status(api, brief: bool) -> int:
