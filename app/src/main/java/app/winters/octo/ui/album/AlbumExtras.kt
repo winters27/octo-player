@@ -94,6 +94,35 @@ fun addMissingAction(askable: Int, follows: Boolean): Pair<String, Boolean> = wh
 fun albumFacts(year: Int?, songs: String, length: String?, genre: String?, average: Double?, libraryNote: String?): List<String> =
     listOfNotNull(year?.toString(), songs, length, genre, average?.let { "Rated ${starsText(it)}" }, libraryNote)
 
+// One line of an album's byline: which of its items it holds, by index, and
+// its width with a dot between each two.
+data class BylineLine(val items: List<Int>, val width: Int)
+
+// The byline's items (`widths`) laid into lines no wider than `max`, as many
+// to a line as fit with a `dot` between them; an item wider than `max` takes
+// a line alone.
+fun bylineLines(widths: List<Int>, dot: Int, max: Int): List<BylineLine> {
+    val lines = mutableListOf<BylineLine>()
+    var held = mutableListOf<Int>()
+    var width = 0
+    widths.forEachIndexed { index, item ->
+        val joined = width + dot + item
+        if (held.isEmpty()) {
+            held += index
+            width = item
+        } else if (joined > max) {
+            lines += BylineLine(held, width)
+            held = mutableListOf(index)
+            width = item
+        } else {
+            held += index
+            width = joined
+        }
+    }
+    if (held.isNotEmpty()) lines += BylineLine(held, width)
+    return lines
+}
+
 // The artist's other albums in a row, at the foot of the page.
 @Composable
 internal fun MoreByArtist(artist: String, albums: List<AlbumEntity>, onOpen: (NavKey) -> Unit) {

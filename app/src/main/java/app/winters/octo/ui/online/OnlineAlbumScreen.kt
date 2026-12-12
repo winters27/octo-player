@@ -1,6 +1,5 @@
 package app.winters.octo.ui.online
 
-import app.winters.octo.ui.common.factsLine
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,6 +7,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,7 +41,7 @@ import app.winters.octo.ui.common.CHECK_SETTLE_MS
 import app.winters.octo.ui.common.DetailTopGap
 import app.winters.octo.ui.common.LoadState
 import app.winters.octo.ui.common.LoadStateContent
-import app.winters.octo.ui.common.MoreItem
+import app.winters.octo.ui.common.QuietIconAction
 import app.winters.octo.ui.common.SongLead
 import app.winters.octo.ui.common.SongRow
 import app.winters.octo.ui.common.albumLibraryNote
@@ -203,25 +203,27 @@ fun OnlineAlbumScreen(
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = screenPadding(extraTop = DetailTopGap)) {
                 item(key = "header") {
                     val loop by vm.loop.collectAsStateWithLifecycle()
-                    // The cover stays clean. More adds the album to the
-                    // library; for an album partly there, the facts say how
-                    // much of it is.
+                    // The cover stays clean. The plus beside Shuffle adds
+                    // the album to the library; for an album partly there,
+                    // the facts say how much of it is, and why it cannot be
+                    // added when the server or the account says no.
                     val outside = facts.finds > 0
                     val note = if (outside) albumLibraryNote(facts.count, facts.finds) else null
+                    val addable = outside && albumAddShown(outsideActions.add)
+                    val refusal = if (outside && !addable) refusalNote(outsideMusic, outsideActions.add) else null
                     AlbumHeader(
                         artwork = album?.cover,
                         loop = loop,
                         title = album?.title.orEmpty(),
                         artist = album?.artist.orEmpty(),
-                        details = factsLine(listOfNotNull(album?.year?.toString(), songs(album?.songCount ?: facts.count), length, note)),
+                        facts = listOfNotNull(album?.year?.toString(), songs(album?.songCount ?: facts.count), length, note, refusal),
                         onArtist = album?.artistId?.takeIf { it.isNotEmpty() }?.let { artistId -> { onOpen(OnlineArtistRoute(artistId)) } },
                         onPlay = { vm.play(null) },
                         onShuffle = vm::shuffle,
-                        more = when {
-                            !outside -> emptyList()
-                            albumAddShown(outsideActions.add) ->
-                                listOf(MoreItem(if (downloading) "Adding" else "Add to your library", OctoIcons.AddToLibrary, enabled = !downloading, onClick = vm::download))
-                            else -> listOf(MoreItem(refusalNote(outsideMusic, outsideActions.add), OctoIcons.Info, enabled = false) {})
+                        keep = if (addable) {
+                            { QuietIconAction(OctoIcons.AddToLibrary, if (downloading) "Adding" else "Add to your library", vm::download, enabled = !downloading, iconSize = AddIconSize) }
+                        } else {
+                            null
                         },
                     )
                 }
@@ -251,3 +253,5 @@ fun OnlineAlbumScreen(
         BackButton(onBack)
     }
 }
+
+private val AddIconSize = 24.dp

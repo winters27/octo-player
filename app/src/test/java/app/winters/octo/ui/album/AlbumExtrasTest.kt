@@ -90,4 +90,27 @@ class AlbumExtrasTest {
             Locale.setDefault(before)
         }
     }
+
+    // The byline breaks only between facts: a fact that does not fit with
+    // its dot starts the next line whole, and no line ends with a dot.
+    @Test
+    fun bylineBreaksOnlyBetweenFacts() {
+        val lines = bylineLines(listOf(90, 40, 70, 90, 160), dot = 10, max = 330)
+        assertEquals(listOf(listOf(0, 1, 2, 3), listOf(4)), lines.map { it.items })
+        assertEquals(listOf(320, 160), lines.map { it.width })
+    }
+
+    // A fact wider than the whole line takes a line alone, before and after.
+    @Test
+    fun aFactWiderThanTheLineStandsAlone() {
+        val lines = bylineLines(listOf(50, 400, 50), dot = 10, max = 300)
+        assertEquals(listOf(listOf(0), listOf(1), listOf(2)), lines.map { it.items })
+    }
+
+    // Everything that fits stays on one line.
+    @Test
+    fun aShortBylineIsOneLine() {
+        val lines = bylineLines(listOf(80, 40), dot = 10, max = 300)
+        assertEquals(listOf(BylineLine(listOf(0, 1), 130)), lines)
+    }
 }

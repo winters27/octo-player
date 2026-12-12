@@ -1,9 +1,11 @@
 package app.winters.octo.ui.album
 
-import app.winters.octo.ui.common.factsLine
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,16 +19,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -110,10 +109,9 @@ import app.winters.octo.ui.common.FavouriteHeart
 import app.winters.octo.ui.common.LocalAdoptedFinds
 import app.winters.octo.ui.common.LocalOwnedFinds
 import app.winters.octo.ui.common.Pickable
-import app.winters.octo.ui.common.HeaderControlLine
 import app.winters.octo.ui.common.HeaderMore
 import app.winters.octo.ui.common.MoreItem
-import app.winters.octo.ui.common.PlayShuffleButtons
+import app.winters.octo.ui.common.PlayShuffle
 import app.winters.octo.ui.common.Refreshable
 import app.winters.octo.ui.common.SelectableSongs
 import app.winters.octo.ui.common.SongLead
@@ -149,6 +147,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Job
 
 @HiltViewModel(assistedFactory = AlbumViewModel.Factory::class)
 class AlbumViewModel @AssistedInject constructor(
@@ -511,16 +511,29 @@ class AlbumViewModel @AssistedInject constructor(
         playback.playList(ListSpec.Album(id, big.asked.value), ListStart.Row(item.row.id, item.key), source = album.value?.title, shownOverWindow = true)
     }
 
+    // A tap on Play or Shuffle made before the songs are read, held until
+    // they are.
+    private var waitingPlay: Job? = null
+
     // Plays the album from its first song, or shuffled from a song picked
     // at random: on an album held whole the page knows that song, so it
-    // plays at once.
+    // plays at once. Tapped before the songs are read, it plays as soon as
+    // they are, or not at all if none come within PLAY_WAIT_MS.
     fun playAll(shuffle: Boolean) {
+        waitingPlay?.cancel()
         val big = pages.value
         if (big != null) {
             playback.playList(ListSpec.Album(id, big.asked.value), null, shuffle, album.value?.title, pageOwner = copies.owner, shownOverWindow = true)
             return
         }
         val shown = tracks.value
+        if (shown.isEmpty()) {
+            waitingPlay = viewModelScope.launch {
+                withTimeoutOrNull(PLAY_WAIT_MS) { tracks.first { it.isNotEmpty() } } ?: return@launch
+                playAll(shuffle)
+            }
+            return
+        }
         val first = (if (shuffle) shown.randomOrNull() else shown.firstOrNull()) ?: return
         playback.playList(spec(shown, shownFinds()), ListStart.First(first.id, null), shuffle, album.value?.title, shownOverWindow = shown.size > QUEUE_WINDOW)
     }
@@ -561,6 +574,9 @@ private val RELEASE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 // The rows read at a time by a big album's walks.
 private const val WALK_PAGE = 500
+
+// How long a Play tapped before the album's songs are read waits for them.
+private const val PLAY_WAIT_MS = 10_000L
 
 private val CoverShape = RoundedCornerShape(10.dp)
 private val CoverSide = 240.dp
@@ -787,13 +803,13 @@ private fun AlbumTop(
         loop = loop,
         title = a.title,
         artist = a.artist,
-        details = factsLine(albumFacts(a.year, songs(facts.songs), facts.lengthSeconds.asLength(), genre, facts.average, note)),
+        facts = albumFacts(a.year, songs(facts.songs), facts.lengthSeconds.asLength(), genre, facts.average, note),
         onArtist = { onOpen(ArtistRoute(a.artistId)) },
         onPlay = onPlay,
         onShuffle = vm::shuffle,
-        // Favorites: the heart leads the control line.
-        heart = { FavouriteHeart(FavouriteKind.Album, id) },
+        keep = { FavouriteHeart(FavouriteKind.Album, id) },
         more = more,
+        moreSlot = true,
     )
 }
 
@@ -807,23 +823,25 @@ private fun DiscHeading(disc: Int) {
     )
 }
 
-// The top of an album page: the cover, the title under it, one quiet line
-// with the artist (in the accent, opening their page when there is one to
-// go to) and the album's facts, then one control line: the heart, and
-// round Play, Shuffle and More at the end. `more` holds the album's lesser
-// actions. An album with animated art plays its square `loop` in place of
-// the cover while the page is in front.
+// The top of an album page: the cover, the title under it, the artist (in
+// the accent, opening their page when there is one to go to) and the
+// album's `facts`, then Play and Shuffle with `keep` (the heart, or the add
+// for an album not in the library) and More after them. `more` holds the
+// album's lesser actions; `moreSlot` keeps More's place while they load. An
+// album with animated art plays its square `loop` in place of the cover
+// while the page is in front.
 @Composable
 fun AlbumHeader(
     artwork: String?,
     title: String,
     artist: String,
-    details: String,
+    facts: List<String>,
     onArtist: (() -> Unit)?,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
-    heart: (@Composable () -> Unit)? = null,
+    keep: (@Composable () -> Unit)? = null,
     more: List<MoreItem> = emptyList(),
+    moreSlot: Boolean = more.isNotEmpty(),
     loop: AnimatedClip? = null,
 ) {
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
@@ -844,36 +862,85 @@ fun AlbumHeader(
             }
             Spacer(Modifier.height(20.dp))
             Text(title, style = OctoType.title, color = OctoColors.TextPrimary, textAlign = TextAlign.Center)
-            AlbumByline(artist, details, onArtist, Modifier.padding(top = 4.dp))
+            AlbumByline(artist, facts, onArtist, Modifier.padding(top = 4.dp))
         }
-        HeaderControlLine(
-            control = heart,
-            actions = {
-                PlayShuffleButtons(onPlay, onShuffle)
-                HeaderMore(more)
-            },
-            modifier = Modifier.padding(start = 12.dp, end = 16.dp, top = 10.dp),
-        )
+        AlbumActions(keep, onPlay, onShuffle, more, moreSlot, Modifier.padding(top = 14.dp))
     }
 }
 
-// The artist and the album's facts as one centered line, wrapping only when
-// it must. The artist's name is a link while there is a page to open.
+// Play and Shuffle as two wide capsules from the page's edge, then `keep`
+// and More as quiet icons. With neither, the capsules take the whole width.
 @Composable
-private fun AlbumByline(artist: String, details: String, onArtist: (() -> Unit)?, modifier: Modifier = Modifier) {
-    val open by rememberUpdatedState(onArtist)
-    val linkInk = OctoColors.AccentWords
-    val quietInk = OctoColors.TextSecondary
-    val line = remember(artist, details, onArtist != null, linkInk, quietInk) {
-        buildAnnotatedString {
-            val name = SpanStyle(color = if (onArtist != null) linkInk else quietInk)
-            if (onArtist != null) {
-                withLink(LinkAnnotation.Clickable("artist", TextLinkStyles(name)) { open?.invoke() }) { append(artist) }
-            } else {
-                withStyle(name) { append(artist) }
+private fun AlbumActions(
+    keep: (@Composable () -> Unit)?,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    more: List<MoreItem>,
+    moreSlot: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val sides = keep != null || moreSlot
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.widthIn(max = ActionsMaxWidth).fillMaxWidth().padding(start = 20.dp, end = if (sides) SideEnd else 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PlayShuffle(onPlay, onShuffle, Modifier.weight(1f))
+            if (sides) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (keep != null) Box(Modifier.size(SideSize), contentAlignment = Alignment.Center) { keep() }
+                    if (moreSlot) Box(Modifier.size(SideSize), contentAlignment = Alignment.Center) { HeaderMore(more, quiet = true, iconSize = MoreIconSize) }
+                }
             }
-            if (details.isNotEmpty()) append(" • $details")
         }
     }
-    Text(line, style = OctoType.bodySmall, color = OctoColors.TextMuted, textAlign = TextAlign.Center, modifier = modifier)
+}
+
+private val SideSize = 48.dp
+private val SideEnd = 4.dp
+private val MoreIconSize = 28.dp
+private val ActionsMaxWidth = 520.dp
+
+// The artist, then the album's facts, centered, with a dot between two on
+// the same line. A line breaks only between facts, so a fact never splits
+// and a dot never ends a line; a fact wider than the whole line wraps alone.
+// The artist's name opens their page while there is one to go to.
+@Composable
+private fun AlbumByline(artist: String, facts: List<String>, onArtist: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val style = OctoType.bodySmall
+    val artistInk = if (onArtist != null) OctoColors.AccentWords else OctoColors.TextSecondary
+    val artistPress = if (onArtist != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open artist", onClick = onArtist) else Modifier
+    Layout(
+        content = {
+            Text(artist, style = style, color = artistInk, textAlign = TextAlign.Center, modifier = artistPress)
+            facts.forEach { Text(it, style = style, color = OctoColors.TextMuted, textAlign = TextAlign.Center) }
+            repeat(facts.size) { Text(" • ", style = style, color = OctoColors.TextMuted, modifier = Modifier.clearAndSetSemantics {}) }
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val count = facts.size + 1
+        val loose = Constraints(maxWidth = constraints.maxWidth)
+        val items = measurables.take(count).map { it.measure(loose) }
+        val dots = measurables.drop(count).map { it.measure(loose) }
+        val lines = bylineLines(items.map { it.width }, dots.firstOrNull()?.width ?: 0, constraints.maxWidth)
+        val width = lines.maxOf { it.width }
+        val heights = lines.map { line -> line.items.maxOf { items[it].height } }
+        layout(width, heights.sum()) {
+            var y = 0
+            lines.forEachIndexed { at, line ->
+                var x = (width - line.width) / 2
+                line.items.forEachIndexed { place, index ->
+                    if (place > 0) {
+                        val dot = dots[index - 1]
+                        dot.place(x, y)
+                        x += dot.width
+                    }
+                    items[index].place(x, y)
+                    x += items[index].width
+                }
+                y += heights[at]
+            }
+        }
+    }
 }
