@@ -84,6 +84,10 @@ class SubsonicClient(
     // first time they are asked for after it starts.
     private val patient: OkHttpClient by lazy { this.http.newBuilder().readTimeout(3, TimeUnit.MINUTES).build() }
 
+    internal val radioFollowUpHttp: OkHttpClient by lazy {
+        this.http.newBuilder().readTimeout(RADIO_FOLLOW_UP_READ_SECONDS, TimeUnit.SECONDS).build()
+    }
+
     // A signed address for an endpoint. Every call gets a fresh salt, so
     // never use one of these as a cache key.
     fun url(endpoint: String, params: Map<String, String> = emptyMap()): HttpUrl =
@@ -669,24 +673,45 @@ class SubsonicClient(
     suspend fun playlistPaths(id: String): List<SongPath> =
         get("getPlaylist", mapOf("id" to id), "playlist", PlaylistPaths.serializer()).entry
 
-    suspend fun similarSongs(id: String, count: Int = 50, discoveryPercent: Int? = null): List<Song> {
-        val params = buildMap {
-            put("id", id)
-            put("count", "$count")
-            put("octoMix", "client")
-            discoveryPercent?.let { raw ->
-                val clamped = raw.coerceIn(0, 100)
-                put("octoDiscovery", "$clamped")
-                if (clamped == 100) put("octoOutsideOnly", "true")
-            }
-        }
-        return get(
+    suspend fun similarSongs(id: String, count: Int = 50, discoveryPercent: Int? = null): List<Song> =
+        get(
             "getSimilarSongs2",
-            params,
+            radioParams(id, count, discoveryPercent),
             "similarSongs2",
             SongList.serializer(),
             SongList(),
         ).song
+
+    suspend fun radioStart(id: String, count: Int = 50, discoveryPercent: Int? = null): RadioStart {
+        val part = get(
+            "getSimilarSongs2",
+            radioParams(id, count, discoveryPercent) + (RADIO_PROGRESSIVE_PARAM to "true"),
+            "similarSongs2",
+            RadioFirstPart.serializer(),
+            RadioFirstPart(),
+        )
+        return RadioStart(part.song, part.followUp?.trim()?.takeIf(String::isNotEmpty))
+    }
+
+    suspend fun radioFollowUp(token: String): List<Song> =
+        get(
+            "getSimilarSongs2",
+            mapOf(RADIO_FOLLOW_UP_PARAM to token),
+            "similarSongs2",
+            SongList.serializer(),
+            SongList(),
+            http = radioFollowUpHttp,
+        ).song
+
+    private fun radioParams(id: String, count: Int, discoveryPercent: Int?): Map<String, String> = buildMap {
+        put("id", id)
+        put("count", "$count")
+        put("octoMix", "client")
+        discoveryPercent?.let { raw ->
+            val clamped = raw.coerceIn(0, 100)
+            put("octoDiscovery", "$clamped")
+            if (clamped == 100) put("octoOutsideOnly", "true")
+        }
     }
 
     // A station's next songs on Octo (octoStations): up to `count`, none of
