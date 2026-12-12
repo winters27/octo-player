@@ -68,6 +68,14 @@ class GlazeLight(
     }
 }
 
+// How a lifted glaze stands out on a light theme, where the accent cannot
+// light it: white mixed into its fill per unit of the light's lift (Lifted
+// is 0.07, so 49%), a white highlight along its top inside edge, and a
+// softer shadow under it, so the main button of a pair reads as raised.
+private const val LightRaiseWhite = 7f
+private const val LightRaiseHighlight = 0.85f
+private const val LightRaiseShadow = 0.14f
+
 // The film: clear glass with the faintest dim, so whatever is behind (the
 // page, or a song's colours) shows through in its own colour without
 // glaring when it is bright. The bar can lay a trace of the song's colour
@@ -215,6 +223,8 @@ fun Glaze(
     } else {
         remember(frost, saturation, page, card) { glazeBlur(frost, saturation, page, card) }
     }
+    val lightTheme = LocalOctoSurfaces.current.light
+    val raised = lightTheme && light.lift > 0f
     Box(
         modifier
             // A half-pixel dark contour, so the capsule separates from
@@ -223,7 +233,8 @@ fun Glaze(
             // A contact line and a small drop: an object resting on the
             // surface, not a hole cut through it.
             .dropShadow(shape, Shadow(radius = 0.dp, color = shadowColor(0.05f), offset = DpOffset(0.dp, 1.dp)))
-            .dropShadow(shape, Shadow(radius = shadowBlur(3f), color = shadowColor(0.10f), offset = DpOffset(0.dp, 1.dp))),
+            .dropShadow(shape, Shadow(radius = shadowBlur(3f), color = shadowColor(0.10f), offset = DpOffset(0.dp, 1.dp)))
+            .then(if (raised) Modifier.dropShadow(shape, Shadow(radius = shadowBlur(6f), color = shadowColor(LightRaiseShadow), offset = DpOffset(0.dp, 2.dp))) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         // Fill and edge.
@@ -239,10 +250,13 @@ fun Glaze(
                     },
                 )
                 .background(film)
-                // A lifted glaze takes a hint of the accent; on a light theme
-                // at most 6%, so a lit disc stays glass.
-                .background(accent(if (LocalOctoSurfaces.current.light) light.lift.coerceAtMost(0.06f) else light.lift))
-                .then(if (focused) Modifier.litRim(shape, light) else Modifier),
+                // A lifted glaze takes a hint of the accent on a dark theme.
+                // On a light one it catches the light instead: brighter than
+                // the page and than a resting glaze beside it, since the
+                // theme's edge color there would only darken it.
+                .background(if (lightTheme) Color.White.copy(alpha = (light.lift * LightRaiseWhite).coerceAtMost(1f)) else accent(light.lift))
+                .then(if (focused) Modifier.litRim(shape, light) else Modifier)
+                .then(if (raised && focused) Modifier.innerShadow(shape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = LightRaiseHighlight), offset = DpOffset(0.dp, 1.dp))) else Modifier),
         )
         // Specular: a brighter rim, masked to the middle.
         if (focused) Specular(shape, accent(light.spec), accent(light.specSoft))
