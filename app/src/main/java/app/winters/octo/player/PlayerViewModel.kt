@@ -8,6 +8,7 @@ import app.winters.octo.catalog.CatalogDao
 import app.winters.octo.catalog.OnlineDao
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.isFind
+import app.winters.octo.data.SessionRepository
 import app.winters.octo.discovery.asTrack
 import app.winters.octo.lyrics.Lyrics
 import app.winters.octo.lyrics.LyricsAnswer
@@ -38,6 +39,7 @@ import app.winters.octo.player.immersive.over
 import app.winters.octo.player.immersive.washSource
 import app.winters.octo.subsonic.AnimatedArt
 import app.winters.octo.ui.common.Feedback
+import app.winters.octo.ui.nav.songLinks
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -71,7 +73,7 @@ class PlayerViewModel @Inject constructor(
     palette: ArtworkPalette,
     private val likes: LikeStore,
     catalog: CatalogDao,
-    online: OnlineDao,
+    private val online: OnlineDao,
     settings: PlayerSettings,
     private val deviceVolume: DeviceVolume,
     private val sleepTimer: SleepTimer,
@@ -84,10 +86,11 @@ class PlayerViewModel @Inject constructor(
     private val feedback: Feedback,
     private val artwork: WashArtwork,
     // Finds a start plays before their rows are written.
-    finds: FindMap,
+    private val finds: FindMap,
     private val loopPosters: LoopPosters,
     private val discovery: app.winters.octo.discovery.Discovery,
     radioSessions: RadioSessionController,
+    private val sessions: SessionRepository,
 ) : ViewModel() {
     fun suggestedBy(trackId: String): String? = discovery.suggestedBy(trackId)
     val now: StateFlow<NowPlaying> = playback.now
@@ -154,8 +157,13 @@ class PlayerViewModel @Inject constructor(
     // A song past the window plays: the queue's window moves to it.
     fun playEntry(entry: QueueEntry) = playback.playEntry(entry.key)
 
-    // The album name for the top of the player, or nothing for a single. A
-    // song found online has no album in the library to count, so it shows none.
+    internal fun onlineSongLinks(id: String) = online.songLinks(id, finds, sessions)
+
+    internal val nowOnlineLinks = playback.now.map { it.trackId }.distinctUntilChanged()
+        .flatMapLatest { id -> if (id == null) flowOf(null) else onlineSongLinks(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    // The library album's name for the top of the player, or nothing for a single.
     val albumLabel: StateFlow<String?> = playback.now
         .map { Triple(it.albumId, it.album, it.title) }
         .distinctUntilChanged()

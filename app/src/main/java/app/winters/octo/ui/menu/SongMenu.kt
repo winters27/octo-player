@@ -26,6 +26,7 @@ import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.offline.OfflineDownloads
 import app.winters.octo.output.OutputChoice
 import app.winters.octo.playback.FindMap
+import app.winters.octo.ui.nav.songLinks
 import app.winters.octo.playback.LibraryRadio
 import app.winters.octo.playback.LikeStore
 import app.winters.octo.playback.ListSpec
@@ -237,6 +238,8 @@ fun songActions(
     playlistAdds: Boolean = false,
     discoveryRadio: Boolean = false,
     fixSong: Boolean = false,
+    onlineAlbum: Boolean = false,
+    onlineArtist: Boolean = false,
 ): List<SongAction> = buildList {
     add(SongAction.PlayNext)
     add(SongAction.AddToQueue)
@@ -256,6 +259,8 @@ fun songActions(
         if (place.inPlaylist) add(SongAction.RemoveFromPlaylist)
         if (place.selectable) add(SongAction.Select)
         if (owned) add(SongAction.Like)
+        if (onlineAlbum && !place.onAlbumPage) add(SongAction.GoToAlbum)
+        if (onlineArtist && !place.onArtistPage) add(SongAction.GoToArtist)
     } else {
         if (lastPlaylist) add(SongAction.AddToLastPlaylist)
         add(SongAction.AddToPlaylist)
@@ -366,7 +371,7 @@ class SongMenuViewModel @Inject constructor(
     private val playerSettings: PlayerSettings,
     // Finds a start plays before their rows are written.
     private val finds: FindMap,
-    sessions: SessionRepository,
+    private val sessions: SessionRepository,
 ) : ViewModel() {
     val discoveryRadioAvailable: StateFlow<Boolean> = combine(playerSettings.prefs, sessions.state) { prefs, state ->
         !prefs.libraryOnly && state is SessionState.SignedIn
@@ -465,6 +470,8 @@ class SongMenuViewModel @Inject constructor(
     // A library song, or a song found online shaped like one.
     fun track(id: String): Flow<TrackEntity?> =
         if (isFind(id)) online.songFlow(id).map { (it ?: finds[id])?.asTrack() } else catalog.trackFlow(id)
+
+    internal fun onlineSongLinks(id: String) = online.songLinks(id, finds, sessions)
 
     fun toggleLike(id: String) = likes.toggle(id)
     fun rate(id: String, rating: Int) = ratings.rate(id, rating)

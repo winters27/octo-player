@@ -108,6 +108,7 @@ import app.winters.octo.theme.BarWish
 import app.winters.octo.theme.LocalBarRequest
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.runtime.NavKey
 import androidx.media3.common.Player
 import app.winters.octo.ui.common.SongTitle
 import androidx.compose.runtime.produceState
@@ -131,6 +132,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import coil3.compose.AsyncImage
 import app.winters.octo.catalog.isFind
+import app.winters.octo.ui.nav.AlbumRoute
+import app.winters.octo.ui.nav.ArtistRoute
+import app.winters.octo.ui.nav.OnlineSongLinks
 import app.winters.octo.design.AccentFill
 import app.winters.octo.design.artworkRim
 import app.winters.octo.design.GlassPopup
@@ -204,8 +208,7 @@ import kotlin.math.abs
 fun AnimatedVisibilityScope.PlayerOverlay(
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onOpenAlbum: (String) -> Unit,
+    onOpen: (NavKey) -> Unit,
     backdrop: HazeState = rememberHazeState(),
     onCovers: (Boolean) -> Unit = {},
     model: PlayerViewModel = hiltViewModel(),
@@ -385,8 +388,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
                     model,
                     artModifier,
                     onClose,
-                    onOpenArtist,
-                    onOpenAlbum,
+                    onOpen,
                     onOpenQueue = { showQueue = true },
                     onOpenRadioMix = { showRadioMix = true },
                     onOpenSleep = {
@@ -407,6 +409,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
             visible = showQueue,
             onDismiss = { showQueue = false },
             backdrop = backdrop,
+            onOpen = onOpen,
             onOpenRadioMix = { showRadioMix = true },
         )
         LyricsChooserPanel(
@@ -452,8 +455,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
     model: PlayerViewModel,
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onOpenAlbum: (String) -> Unit,
+    onOpen: (NavKey) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
@@ -470,10 +472,10 @@ private fun AnimatedVisibilityScope.PlayerContent(
     val player = this
     val topInk = LocalPlayerLoop.current.topInk
     val header: @Composable () -> Unit = {
-        CompositionLocalProvider(LocalContentColor provides (topInk ?: LocalContentColor.current)) { TopLine(now, model, onClose, onOpenAlbum) }
+        CompositionLocalProvider(LocalContentColor provides (topInk ?: LocalContentColor.current)) { TopLine(now, model, onClose, onOpen) }
     }
     val controls: @Composable (Boolean) -> Unit = { roomy ->
-        with(player) { Controls(now, model, lyricsOpen, onClose, onOpenArtist, onOpenQueue, onOpenRadioMix, onOpenSleep, onOpenSpeed, roomy) }
+        with(player) { Controls(now, model, lyricsOpen, onClose, onOpen, onOpenQueue, onOpenRadioMix, onOpenSleep, onOpenSpeed, roomy) }
     }
     val lyricsBar: @Composable () -> Unit = { LyricsBar(now, model, onChooseLyrics, onClose, Modifier.bleed(LyricsBarBleed)) }
     BoxWithConstraints(
@@ -541,7 +543,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
                     UprightPlayer(
                         now, model, calm, folded = lyricsOpen, shown = { shown },
                         header = header, artModifier = artModifier,
-                        onClose = onClose, onOpenArtist = onOpenArtist, onOpenQueue = onOpenQueue, onOpenRadioMix = onOpenRadioMix, onOpenSleep = onOpenSleep, onOpenSpeed = onOpenSpeed,
+                        onClose = onClose, onOpen = onOpen, onOpenQueue = onOpenQueue, onOpenRadioMix = onOpenRadioMix, onOpenSleep = onOpenSleep, onOpenSpeed = onOpenSpeed,
                     )
                 }
                 AnimatedVisibility(
@@ -620,17 +622,19 @@ private fun TopLine(
     now: NowPlaying,
     model: PlayerViewModel,
     onClose: () -> Unit,
-    onOpenAlbum: (String) -> Unit,
+    onOpen: (NavKey) -> Unit,
 ) {
     Box(
         Modifier.fillMaxWidth().height(TopLineHeight),
         contentAlignment = Alignment.Center,
     ) {
-        val album by model.albumLabel.collectAsStateWithLifecycle()
+        val libraryAlbum by model.albumLabel.collectAsStateWithLifecycle()
+        val links by model.nowOnlineLinks.collectAsStateWithLifecycle()
+        val online = links?.takeIf { it.trackId == now.trackId }
+        val find = now.trackId?.let(::isFind) == true
+        val route: NavKey? = if (find) online?.album else now.albumId?.takeIf(String::isNotEmpty)?.let(::AlbumRoute)
+        val album = if (find) online?.takeIf { it.album != null }?.albumName?.ifBlank { "Open album" } else libraryAlbum
         album?.let {
-            // The name shows only for an album in the library, so there is
-            // always a page to open.
-            val albumId = now.albumId?.takeIf { id -> id.isNotEmpty() && now.trackId?.let(::isFind) != true }
             // Over a tall loop's top, in full ink with a soft shadow, as
             // nothing shades the loop there.
             val overLoop = LocalPlayerLoop.current.topInk != null
@@ -644,12 +648,12 @@ private fun TopLine(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .clickable(
-                        enabled = albumId != null,
+                        enabled = route != null,
                         interactionSource = null,
                         indication = null,
                         role = Role.Button,
                         onClickLabel = "Open album",
-                    ) { albumId?.let(onOpenAlbum) }
+                    ) { route?.let(onOpen) }
                     .closesPlayer(onClose)
                     .padding(vertical = 8.dp),
             )
@@ -766,7 +770,7 @@ private fun AnimatedVisibilityScope.Controls(
     model: PlayerViewModel,
     lyricsOpen: Boolean,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpen: (NavKey) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
@@ -775,7 +779,7 @@ private fun AnimatedVisibilityScope.Controls(
 ) {
     val gap = if (roomy) 12.dp else 4.dp
     Column(Modifier.then(risesIn())) {
-        TitleRow(now, model, onClose, onOpenArtist)
+        TitleRow(now, model, onClose, onOpen)
         Spacer(Modifier.height(BarGap))
         BarBlock(now, model, onOpenSpeed)
         Spacer(Modifier.height(gap))
@@ -805,7 +809,7 @@ private fun AnimatedVisibilityScope.UprightPlayer(
     header: @Composable () -> Unit,
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpen: (NavKey) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
     onOpenSleep: () -> Unit,
@@ -819,7 +823,7 @@ private fun AnimatedVisibilityScope.UprightPlayer(
         ArtStage(now, model, folded = folded, calm = calm, maxSide = Dp.Infinity, modifier = Modifier, artModifier = artModifier)
         // Folded away under the lyrics, a long name rests rather than
         // scrolling unseen.
-        Box(look) { TitleRow(now, model, onClose, onOpenArtist, scrolls = !folded) }
+        Box(look) { TitleRow(now, model, onClose, onOpen, scrolls = !folded) }
         Box(look) { BarBlock(now, model, onOpenSpeed) }
         Box(look) { Transport(now, model) }
         Box(look) { Volume(model) }
@@ -893,11 +897,12 @@ private fun AnimatedVisibilityScope.risesIn(): Modifier {
 // kept the same height whether it has one or not (and for a station), so
 // the player's blocks keep their places from song to song.
 @Composable
-private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Unit, onOpenArtist: (String) -> Unit, scrolls: Boolean = true) {
+private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Unit, onOpen: (NavKey) -> Unit, scrolls: Boolean = true) {
     Column(Modifier.fillMaxWidth()) {
         val live = now.live
         val liveModel: LivePlayerViewModel? = if (live != null) hiltViewModel() else null
         val calm = model.prefs.collectAsStateWithLifecycle().value.reduceMotion || rememberSystemReduceMotion()
+        val links by model.nowOnlineLinks.collectAsStateWithLifecycle()
         // The buttons sit on the middle of the name's capitals, the same for a
         // song and a station, their icons sized from those capitals.
         val capHeight = rememberCapHeightPx(TitleStyle)
@@ -910,7 +915,7 @@ private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Uni
                 titleBaseline = titleBaseline,
                 icons = icons,
                 sideMargin = PlayerSideMargin,
-                title = { TitleBlock(now, calm || !scrolls, onOpenArtist, onClose) },
+                title = { TitleBlock(now, calm || !scrolls, links, onOpen, onClose) },
             ) {
                 if (live != null && liveModel != null) {
                     LiveSongButtons(live, liveModel, calm = calm)
@@ -1153,13 +1158,18 @@ private const val ArtistLineAlpha = 0.72f
 // either line too long fades out at its end. The name also carries Close
 // player for a screen reader.
 @Composable
-private fun TitleBlock(now: NowPlaying, calm: Boolean, onOpenArtist: (String) -> Unit, onClose: () -> Unit) {
+private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, onOpen: (NavKey) -> Unit, onClose: () -> Unit) {
     AnimatedContent(
         targetState = now,
         contentKey = { it.trackId },
         transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
         label = "song title",
     ) { song ->
+        val artist: NavKey? = if (song.trackId?.let(::isFind) == true) {
+            links?.takeIf { it.trackId == song.trackId }?.artist
+        } else {
+            song.artistId?.takeIf(String::isNotEmpty)?.let(::ArtistRoute)
+        }
         Column(Modifier.fillMaxWidth()) {
             // A long title scrolls; the "E" stays put after it.
             SongTitle(
@@ -1181,13 +1191,12 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, onOpenArtist: (String) ->
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
-                // A song found online has no artist in the library to open.
                 modifier = Modifier.raised(ArtistRaise).fadingMarquee(song.trackId, scroll = false).clickable(
-                    enabled = !song.artistId.isNullOrEmpty(),
+                    enabled = artist != null,
                     interactionSource = null,
                     indication = null,
                     role = Role.Button,
-                ) { song.artistId?.takeIf { it.isNotEmpty() }?.let(onOpenArtist) },
+                ) { artist?.let(onOpen) },
             )
         }
     }
