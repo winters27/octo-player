@@ -937,7 +937,7 @@ class AppSongFixPort internal constructor(
         playback.restartFresh(entryId)
     }
 
-    override suspend fun readFeed() = feed.refresh()
+    override suspend fun readFeed() = feed.refreshAfterChange()
 
     override fun followManualPick(songId: String, title: String, searchId: String) {
         serverDownloads.follow(songId, title, searchId)
@@ -959,7 +959,7 @@ class AppSongFixPort internal constructor(
                 preservePosition = reloadMode == ReloadMode.KeepPosition,
                 reloadIfPlaying = reloadMode != ReloadMode.None,
             )
-            feed.refreshInBackground()
+            feed.refreshAfterChangeSoon()
         }
         when {
             wasPutBack -> feedback.done(SongFixWords.PUT_BACK_DONE)
@@ -984,7 +984,7 @@ class AppSongFixPort internal constructor(
                                     preservePosition = revertedMode == ReloadMode.KeepPosition,
                                     reloadIfPlaying = revertedMode != ReloadMode.None,
                                 )
-                                feed.refreshInBackground()
+                                feed.refreshAfterChangeSoon()
                             },
                             showDone = feedback::done,
                             showMessage = { message -> feedback.show(message) },

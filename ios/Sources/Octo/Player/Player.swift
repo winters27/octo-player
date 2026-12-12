@@ -1912,7 +1912,7 @@ extension Player {
     }
 
     func readVersionChanges() {
-        Task { await StreamVersionFeed.shared.refresh() }
+        Task { await StreamVersionFeed.shared.refreshAfterChange() }
     }
 
     func versionsChanged(_ plan: FeedPlan, sourceId: String, opening: String?) async {

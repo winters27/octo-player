@@ -104,6 +104,27 @@ class StreamVersionFeedTest {
         assertEquals(2, port.asked.size)
     }
 
+    // Red when a change made while a read is on its way joins that read.
+    @Test
+    fun aChangeMadeDuringAReadIsReadByOneThatStartsAfterIt() = runTest {
+        val port = Port()
+        val dropper = Dropper()
+        val feed = StreamVersionFeed(port, dropper, backgroundScope)
+        val gate = CompletableDeferred<StreamVersionChanges>()
+        port.answer = { gate.await() }
+        feed.refreshInBackground()
+        runCurrent()
+        repeat(3) { feed.refreshAfterChangeSoon() }
+        runCurrent()
+        assertEquals(1, port.asked.size)
+        port.answer = { StreamVersionChanges("e1", 6, true, listOf(StreamVersionChange(6, listOf("tr-1")))) }
+        gate.complete(StreamVersionChanges("e1", 5, true))
+        runCurrent()
+        assertEquals(StreamVersionCursor("e1", 6), port.cursors["server:a"])
+        assertEquals("server:a" to setOf("tr-1"), dropper.dropped.last())
+        assertTrue("asked ${port.asked.size} times", port.asked.size in 2..4)
+    }
+
     @Test
     fun aFailedReadKeepsTheCursorAndDropsNothing() = runTest {
         val port = Port().apply { cursors["server:a"] = StreamVersionCursor("e1", 4) }

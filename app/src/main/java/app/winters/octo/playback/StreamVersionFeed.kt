@@ -79,6 +79,17 @@ class StreamVersionFeed internal constructor(
         read.join()
     }
 
+    // For a change made just now: a read already on its way may have had its
+    // answer before the change, so one that starts after it is made too.
+    suspend fun refreshAfterChange() {
+        synchronized(lock) { running?.takeIf { it.isActive } }?.join()
+        refresh()
+    }
+
+    fun refreshAfterChangeSoon() {
+        scope.launch { refreshAfterChange() }
+    }
+
     // Triggers a refresh asynchronously on the feed's own scope without
     // blocking the caller (used on the hot play-open path so a slow RPC never
     // stalls skips across cached external songs).
