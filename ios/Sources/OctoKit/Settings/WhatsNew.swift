@@ -4,7 +4,7 @@ import Foundation
 /// as markdown. Both are rewritten with each update.
 public enum WhatsNew {
     /// The one line the card on Home shows. Kept short.
-    public static let summary = "Radio discovery slider, Fix this song, fewer crashes"
+    public static let summary = "Radio starts right away, Fix this song, a new sign-in"
 
     /// Whether the card about what is new should show: once after each new version, not again
     /// for a later build of the same version (TestFlight raises the build on every upload), and
@@ -30,13 +30,14 @@ public enum WhatsNew {
 
     ## Playing
 
-    - **Discovery slider for radio.** Set how much of a station comes from your library and how much is new to you, from Library only to All new, and change it while the station plays. Needs the next Octo server update.
+    - **Radio starts right away.** With the newest Octo server, a station's first songs are in the queue almost at once, and the rest follow.
+    - **Discovery slider for radio.** Set how much of a station comes from your library and how much is new to you, from Library only to All new, and change it while the station plays. If the server can't answer, your queue stays as it was. Needs the newest Octo server.
     - **Steadier streaming.** Songs recover from a dropped connection instead of skipping, an offline queue passes over songs that aren't downloaded, and long converted songs start sooner.
 
     ## Your server
 
     - **Fix this song.** When a song came in wrong (no vocals, the wrong version, glitchy, or wrong tags), pick what's wrong from its menu and Octo finds a better copy, with Put back if you change your mind. Shows when your Octo server offers it.
-    - **Listen first counts real listening.** With the next Octo server update, time spent paused no longer counts toward a play.
+    - **Listen first counts real listening.** With the newest Octo server, time spent paused no longer counts toward a play.
     - **Family members fix their own library.** Listed Family members can fix Library health findings in their own library. Deleting from disk stays with the admin.
 
     ## Your phone
@@ -54,7 +55,8 @@ public enum WhatsNew {
 
     ## Look
 
-    - The look is the same as before.
+    - **A new sign-in screen**, with Octo's octopus over a lit horizon.
+    - **Tidier song lists.** Albums whose songs have no track numbers show each song's cover instead of an empty column, and song lengths line up.
 
     ## iPhone
 

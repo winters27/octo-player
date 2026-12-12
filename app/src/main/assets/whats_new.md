@@ -1,4 +1,4 @@
-**Radio Discovery slider**, **Fix this song**, **Outside music follows your server**, and **smoother Android Auto**.
+**Radio that starts right away**, **Fix this song**, **a new sign-in screen**, and **smoother Android Auto**.
 
 ## Sound
 
@@ -8,16 +8,19 @@
 ## Library
 
 - **Fix this song.** On an Octo server that offers it, a song's menu has Fix this song: pick what was wrong, and Octo finds a better copy, swaps it in and reloads it while you listen.
+- Albums whose songs have no track numbers show each song's cover instead of an empty column.
 - Playlist songs with an unknown length link to your own copy again, instead of staying marked as found online.
 - Playlists show who can see them, and lists say how many songs are hidden and why.
 
 ## Playback
 
-- **Radio Discovery slider.** On an Octo server, move the slider while a station plays to lean toward songs you know or songs you have never heard. The station retunes as you go.
+- **Radio starts right away.** With the newest Octo server, a station's first songs are in the queue almost at once, and the rest follow.
+- **Radio Discovery slider.** On an Octo server, move the slider while a station plays to lean toward songs you know or songs you have never heard. The station retunes as you go, and if the server can't answer, your queue stays as it was.
 - **Listen first** counts the time you actually spent listening.
 
 ## Server
 
+- **A new sign-in screen**, with Octo's octopus over a lit horizon.
 - **Outside music follows your server.** When your Octo server is set to Stream only or Off, the app stops offering to save songs found online, or stops showing them, and says why right where you look.
 - Server errors and failed downloads now show up instead of quietly disappearing.
 - Family members can fix their own library on an Octo server that allows it.
