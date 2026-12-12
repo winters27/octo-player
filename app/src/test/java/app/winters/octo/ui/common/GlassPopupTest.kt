@@ -80,4 +80,16 @@ class GlassPopupTest {
         assertEquals(36 + (2400 - 72 - 500) / 2, spot.y)
         assertEquals(TransformOrigin.Center, spot.origin)
     }
+
+    // The sides keep the page's own margin, apart from the top and bottom:
+    // a menu from a control at the screen's far edge, like an album's More,
+    // ends where the page's words end.
+    @Test
+    fun theSidesKeepTheirOwnMargin() {
+        val spot = placePopup(IntRect(980, 300, 1080, 400), menu, window, margin = 36, gap = 18, sideMargin = 60)
+        assertEquals(1080 - 60 - 600, spot.x)
+        assertEquals(418, spot.y)
+        val start = placePopup(IntRect(0, 300, 100, 400), menu, window, margin = 36, gap = 18, sideMargin = 60)
+        assertEquals(60, start.x)
+    }
 }
