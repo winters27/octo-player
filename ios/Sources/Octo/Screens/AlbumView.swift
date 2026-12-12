@@ -285,6 +285,7 @@ struct AlbumView: View {
     private func songs(_ album: LibraryAlbum) -> some View {
         let list = listed
         let discs = discGroups(list)
+        let numbered = hasTrackNumbers(list.map(\.trackNo))
         ForEach(Array(discs.enumerated()), id: \.offset) { _, disc in
             if discs.count > 1 {
                 Text("Disc \(disc.number)")
@@ -296,7 +297,7 @@ struct AlbumView: View {
             }
             ForEach(disc.positions, id: \.self) { position in
                 let track = list[position]
-                TrackRow(track: track, lead: .number(track.trackNo), subtitle: track.artist == album.artist ? "" : track.artist,
+                TrackRow(track: track, lead: numbered ? .number(track.trackNo) : .artwork, subtitle: track.artist == album.artist ? "" : track.artist,
                          context: SongMenuContext(albumId: album.id), ownership: mixed, highlighted: track.id == highlight) {
                     actions.play(list, from: position, source: album.title)
                 }

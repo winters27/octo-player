@@ -114,7 +114,6 @@ import app.winters.octo.ui.common.MoreItem
 import app.winters.octo.ui.common.PlayShuffle
 import app.winters.octo.ui.common.Refreshable
 import app.winters.octo.ui.common.SelectableSongs
-import app.winters.octo.ui.common.SongLead
 import app.winters.octo.ui.common.SongRow
 import app.winters.octo.ui.common.albumLibraryNote
 import app.winters.octo.ui.common.asLength
@@ -288,7 +287,8 @@ class AlbumViewModel @AssistedInject constructor(
             ),
         ).firstOrNull()
         val average = if (rated > 0) sum.toDouble() / rated else null
-        if (!hasFinds) return BigAlbumHeader(songs, ms, songs, 0, 0, 0, genre, average)
+        val numbered = hasTrackNumbers(lists.count(rawQuery("SELECT COUNT(*) FROM track WHERE albumId = ? AND trackNo > 0", album)), songs)
+        if (!hasFinds) return BigAlbumHeader(songs, ms, songs, 0, 0, 0, genre, average, numbered)
         val owned = listOf(SqlValue.Text(copies.owner))
         val whole = lists.count(rawQuery("SELECT COUNT(*) $COPY_SHOWN", owned))
         val wholeMs = lists.numbers(rawQuery("SELECT IFNULL(SUM(CASE WHEN t.id IS NOT NULL THEN t.durationMs ELSE o.durationMs END), 0) $COPY_SHOWN", owned)).firstOrNull() ?: 0
@@ -304,6 +304,7 @@ class AlbumViewModel @AssistedInject constructor(
             coming = findsAmong(coming),
             genre = genre,
             average = average,
+            numbered = numbered,
         )
     }
 
@@ -549,7 +550,8 @@ class AlbumViewModel @AssistedInject constructor(
 // A big album's header, by counts: the rows its page shows and their
 // length; the listing's rows with its finds, shown or not, the finds outside
 // the library, those not asked for yet and those on their way; and its
-// genre and its songs' average rating, from its library songs.
+// genre, its songs' average rating and whether its rows start with track
+// numbers, from its library songs.
 data class BigAlbumHeader(
     val shown: Int,
     val lengthMs: Long,
@@ -559,6 +561,7 @@ data class BigAlbumHeader(
     val coming: Int,
     val genre: String?,
     val average: Double?,
+    val numbered: Boolean,
 )
 
 // The rows of a page's album copy it shows: each listed song once, the
@@ -617,6 +620,7 @@ private fun HeldAlbumSongs(id: String, vm: AlbumViewModel, onOpen: (NavKey) -> U
     // Whether the rows are more than the library's own, so the heading
     // counts the rows.
     val listed = tracks.any { isFind(it.id) }
+    val numbered = hasTrackNumbers(tracks)
     val moreByArtist by vm.moreByArtist.collectAsStateWithLifecycle()
     val highlight by vm.highlight.collectAsStateWithLifecycle()
 
@@ -660,7 +664,7 @@ private fun HeldAlbumSongs(id: String, vm: AlbumViewModel, onOpen: (NavKey) -> U
                     // library, as the desktop's album does.
                     SongRow(
                         track,
-                        SongLead.Number(track.trackNo),
+                        albumLead(track, numbered),
                         subtitle = { it.artist.takeIf { artist -> artist != album?.artist } },
                         menuContext = menuContext,
                         ownership = mixed,
@@ -693,6 +697,7 @@ private fun BigAlbumSongs(id: String, handle: ListHandle<Boolean, TrackEntity>, 
     val items = rememberLinedRows(handle, vm.bigLines, AlbumLine::row, state, above = if (album != null) 1 else 0)
     // The rows say which songs are in the library while finds show.
     val mixed = asked && hasFinds
+    val numbered = header?.numbered ?: true
 
     PagedPicks(
         handle,
@@ -725,13 +730,13 @@ private fun BigAlbumSongs(id: String, handle: ListHandle<Boolean, TrackEntity>, 
             }
             items(items.itemCount, key = { at -> items.peek(at)?.key() ?: "row:$at" }) { at ->
                 when (val line = items[at]) {
-                    null -> RowPlaceholder(numbered = true)
+                    null -> RowPlaceholder(numbered = numbered)
                     is AlbumLine.Disc -> DiscHeading(line.disc)
                     is AlbumLine.Song -> {
                         val item = line.item
                         SongRow(
                             item.row,
-                            SongLead.Number(item.row.trackNo),
+                            albumLead(item.row, numbered),
                             subtitle = { it.artist.takeIf { artist -> artist != album?.artist } },
                             menuContext = menuContext,
                             ownership = mixed,

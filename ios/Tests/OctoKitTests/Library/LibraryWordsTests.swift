@@ -32,6 +32,15 @@ import Testing
         }
     }
 
+    @Test func anAlbumWithFewTrackNumbersShowsItsSongsCovers() {
+        #expect(!hasTrackNumbers([nil, nil, nil]))
+        #expect(!hasTrackNumbers([0, nil]))
+        #expect(!hasTrackNumbers([]))
+        #expect(!hasTrackNumbers([1, nil, nil]))
+        #expect(hasTrackNumbers([nil, 7]))
+        #expect(hasTrackNumbers([1, 2, nil]))
+    }
+
     @Test func aFindWhoseAlbumIsItsOwnTitleNamesOnlyTheArtist() {
         #expect(songSubtitle(title: "Night Song", artist: "Singer", album: "Night Song", find: true) == "Singer")
         #expect(songSubtitle(title: "Night Song", artist: "Singer", album: " night song ", find: true) == "Singer")

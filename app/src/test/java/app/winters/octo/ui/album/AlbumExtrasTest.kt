@@ -1,6 +1,7 @@
 package app.winters.octo.ui.album
 
 import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.ui.common.SongLead
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -25,6 +26,17 @@ class AlbumExtrasTest {
         assertEquals("5", shown[shown.indexOf(album[4])].id)
         assertEquals(2, shown.indexOf(album[4]))
         assertEquals(album, albumSongsShown(album, libraryOnly = false))
+    }
+
+    @Test
+    fun anAlbumWithFewTrackNumbersShowsItsSongsCovers() {
+        val bare = listOf(track("1"), track("2").copy(trackNo = 0), track("3").copy(trackNo = 1))
+        assertEquals(false, hasTrackNumbers(bare))
+        assertEquals(SongLead.Artwork, albumLead(bare[0], hasTrackNumbers(bare)))
+        val tagged = listOf(track("1"), track("2").copy(trackNo = 7))
+        assertEquals(true, hasTrackNumbers(tagged))
+        assertEquals(SongLead.Number(7), albumLead(tagged[1], hasTrackNumbers(tagged)))
+        assertEquals(false, hasTrackNumbers(emptyList()))
     }
 
     @Test

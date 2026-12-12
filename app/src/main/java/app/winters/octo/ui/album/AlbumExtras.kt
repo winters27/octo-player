@@ -30,6 +30,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.ui.common.AlbumCard
 import app.winters.octo.ui.common.SectionTitle
+import app.winters.octo.ui.common.SongLead
 import app.winters.octo.ui.common.addMissingLabel
 import app.winters.octo.ui.nav.AlbumRoute
 import java.util.Locale
@@ -38,6 +39,18 @@ import java.util.Locale
 // those in the library, in album order.
 fun albumSongsShown(tracks: List<TrackEntity>, libraryOnly: Boolean): List<TrackEntity> =
     librarySongsOnly(tracks, libraryOnly) { isFind(it.id) }
+
+// Whether an album's rows start with track numbers: when at least half its
+// songs carry one. Any other shows their covers, as the Songs page does,
+// rather than a mostly empty column.
+fun hasTrackNumbers(tracks: List<TrackEntity>): Boolean =
+    hasTrackNumbers(numbered = tracks.count { (it.trackNo ?: 0) > 0 }, songs = tracks.size)
+
+fun hasTrackNumbers(numbered: Int, songs: Int): Boolean = songs > 0 && numbered * 2 >= songs
+
+// What an album's row starts with.
+fun albumLead(track: TrackEntity, numbered: Boolean): SongLead =
+    if (numbered) SongLead.Number(track.trackNo) else SongLead.Artwork
 
 // The album's genre: the one most of its songs have, the first to appear
 // when two tie. Nothing when no song has one.
