@@ -347,6 +347,8 @@ fun main(args: Array<String>) {
             visible = ready?.system?.windowVisible ?: !inTray,
             title = "Octo",
             undecorated = custom,
+            // Windows still sees the app's own maximized window as floating.
+            resizable = os != DesktopOs.Windows || frame?.maximized != true,
             onPreviewKeyEvent = { event ->
                 val made = opened ?: return@Window false
                 val app = made.app
