@@ -175,6 +175,14 @@ private fun saturation(amount: Float) =
 private fun accent(alpha: Float): Color =
     if (LocalOctoSurfaces.current.light) OctoColors.Edge.copy(alpha = alpha) else OctoColors.GlassAccent.copy(alpha = alpha)
 
+// What a lifted glaze lays into its fill: a hint of the accent on a dark
+// theme. On a light one it catches the light instead: brighter than the page
+// and than a resting glaze beside it, since the theme's edge color there
+// would only darken it.
+@Composable
+internal fun glazeLift(light: GlazeLight): Color =
+    if (LocalOctoSurfaces.current.light) Color.White.copy(alpha = (light.lift * LightRaiseWhite).coerceAtMost(1f)) else accent(light.lift)
+
 // What lies behind a glass when it is a picture the glass can draw itself
 // (the player's moving background, already far softer than the glass's
 // frost): the glass draws that picture under it, deepened as the frost
@@ -250,11 +258,7 @@ fun Glaze(
                     },
                 )
                 .background(film)
-                // A lifted glaze takes a hint of the accent on a dark theme.
-                // On a light one it catches the light instead: brighter than
-                // the page and than a resting glaze beside it, since the
-                // theme's edge color there would only darken it.
-                .background(if (lightTheme) Color.White.copy(alpha = (light.lift * LightRaiseWhite).coerceAtMost(1f)) else accent(light.lift))
+                .background(glazeLift(light))
                 .then(if (focused) Modifier.litRim(shape, light) else Modifier)
                 .then(if (raised && focused) Modifier.innerShadow(shape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = LightRaiseHighlight), offset = DpOffset(0.dp, 1.dp))) else Modifier),
         )
@@ -321,6 +325,7 @@ fun FloatingGlaze(
     halo: Boolean = false,
     seesAll: Boolean = false,
     picture: GlassBackdrop? = null,
+    light: GlazeLight = GlazeLight.Rest,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(modifier) {
@@ -342,7 +347,7 @@ fun FloatingGlaze(
         // no accent-lit rim.
         val plain = halo && LocalOctoSurfaces.current.light
         Glaze(
-            Modifier.matchParentSize(), shape = shape, backdrop = backdrop, film = film, frost = frost, saturation = saturation, seesAll = seesAll, picture = picture,
+            Modifier.matchParentSize(), shape = shape, light = light, backdrop = backdrop, film = film, frost = frost, saturation = saturation, seesAll = seesAll, picture = picture,
             focused = LocalWindowFocused.current && !plain,
         )
         if (halo) {

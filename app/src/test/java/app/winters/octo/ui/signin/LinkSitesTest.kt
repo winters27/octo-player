@@ -123,7 +123,7 @@ class LinkSitesTest {
             "if (linkJob === coroutineContext.job) { busy = false waiting = false linkJob = null }",
             "internal val marking: Job = viewModelScope.launch { snapshotFlow { signInOpen(busy, question != null, received != null, signedUp != null) }.collect { running.mark(this@SignInViewModel, it) } }",
             "override fun onCleared() { linkJob?.cancel() running.mark(this, false) }",
-            "signedUp?.let { username = it.account.username }",
+            "signedUp?.let { username = it.account.username filledHost = it.main.host }",
             "signIns.signIn(request, signsInAgainTo(form, serverId))",
             "signIns.signIn(request, serverId.takeIf { links.kind == LinkForm.KeptServer })",
             "val check = links.received(receivedFacts(signIn))",

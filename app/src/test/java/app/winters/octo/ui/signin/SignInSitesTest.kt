@@ -49,6 +49,10 @@ class SignInSitesTest {
 
     private val screen = source("ui/signin/SignInScreen.kt")
     private val groups = source("ui/common/FormGroups.kt")
+    private val joined = source("ui/common/JoinedFields.kt")
+
+    // Every field the page draws: the joined panel's, and Advanced's.
+    private val fields = calls(screen, "JoinedField") + calls(screen, "FormFieldRow")
     private val model = source("ui/signin/SignInViewModel.kt")
     private val scanner = source("ui/family/FamilyQrViews.kt")
 
@@ -59,6 +63,7 @@ class SignInSitesTest {
     fun everyEntryIsAFormRow() {
         for (raw in listOf("GlassInput(", "BasicTextField(", "TextField(")) assertFalse(raw, screen.contains(raw))
         assertTrue(groups.contains("GlassInput("))
+        assertTrue(joined.contains("if (it.isFocused && !focused) host?.focus?.taken = true"))
     }
 
     // Red when a field's keyboard action leaves a Next with nothing drawn
@@ -66,7 +71,7 @@ class SignInSitesTest {
     // address loses its scheme or its focus home.
     @Test
     fun everyFieldKeepsItsKeyboardRule() {
-        val rows = calls(screen, "FormFieldRow")
+        val rows = fields
         fun row(title: String) = rows.single { "title = $title," in it }
         val address = row("SignInWords.SERVER_ADDRESS")
         assertTrue(address.contains("imeAction = if (vm.joining && vm.invite == null && !showsName) ImeAction.Done else ImeAction.Next"))
@@ -119,7 +124,7 @@ class SignInSitesTest {
     // own.
     @Test
     fun theNameRowShowsTheSharedPlaceholder() {
-        val name = calls(screen, "FormFieldRow").single { "title = SignInWords.SERVER_NAME," in it }
+        val name = fields.single { "title = SignInWords.SERVER_NAME," in it }
         assertTrue(name, name.contains("placeholder = SignInWords.NAME_PLACEHOLDER,"))
         assertFalse(screen.contains("Home or Work"))
     }
