@@ -113,6 +113,10 @@ class QueueBuilds @Inject constructor(
     // Draws a radio's songs after its seed; tests hand in their own.
     internal var pool: (suspend (List<TrackEntity>, Int, suspend (List<String>) -> Set<String>, List<String>) -> List<String>)? = null
 
+    internal var poolInParts: (
+        suspend (List<TrackEntity>, Int, suspend (List<String>) -> Set<String>, List<String>, suspend (List<String>) -> Unit) -> List<String>
+    )? = null
+
     private val _joins = MutableSharedFlow<Joined>(extraBufferCapacity = 64)
     override val joins: SharedFlow<Joined> = _joins
 
@@ -481,26 +485,32 @@ class QueueBuilds @Inject constructor(
             is RadioAround.Album -> { ids -> albumMembers(around.albumId, ids) }
             else -> { _ -> emptySet() }
         }
+        val sent = linkedSetOf(seedRow.trackId)
+        val writeFirst: suspend (List<String>) -> Unit = { ids -> writeRadioRows(list, ids, sent) }
         val mix = try {
             val draw = pool
+            val parted = poolInParts
             if (draw != null) {
                 val ids = draw(seeds, RADIO_LENGTH, excluded, listOf(seedRow.trackId))
                 LibraryRadio.MixResult(ids, spec.discoveryPercent ?: DEFAULT_RADIO_DISCOVERY_PERCENT, emptyList(), emptyList(), serverFetched = false)
+            } else if (parted != null) {
+                val ids = parted(seeds, RADIO_LENGTH, excluded, listOf(seedRow.trackId), writeFirst)
+                LibraryRadio.MixResult(ids, spec.discoveryPercent ?: DEFAULT_RADIO_DISCOVERY_PERCENT, emptyList(), emptyList(), serverFetched = false)
             } else {
-                radio.get().songsLikeDetailed(
+                radio.get().songsLikeInParts(
                     seeds = seeds,
                     count = RADIO_LENGTH,
                     excluded = excluded,
                     before = listOf(seedRow.trackId),
                     overridePercent = spec.discoveryPercent,
-                )
+                ) { head -> writeFirst(head.ids) }
             }
         } catch (e: TotalsFailed) {
             return e.words
         }
         coroutineContext.ensureActive()
         val picks = mix.ids
-        val notice = radioShortfallNotice(mix.effectivePercent, picks.size, RADIO_LENGTH)
+        val notice = radioShortfallNotice(mix.effectivePercent, sent.size - 1 + picks.size, RADIO_LENGTH)
         val kind = when (spec.around) {
             is RadioAround.Album -> RadioSessionKind.AlbumRadio
             is RadioAround.Artist -> RadioSessionKind.ArtistRadio
@@ -527,25 +537,32 @@ class QueueBuilds @Inject constructor(
                 serverFetched = mix.serverFetched,
             )
         }
-        if (picks.isEmpty()) {
+        if (sent.size == 1 && picks.isEmpty()) {
             return when (mix.effectivePercent) {
                 100 -> ALL_NEW_EMPTY_NOTICE
                 0 -> LIBRARY_ONLY_EMPTY_NOTICE
                 else -> "No similar songs found"
             }
         }
-        val lengths = lengthsOf(picks)
-        val rows = picks.filter { it != seedRow.trackId }.distinct().mapIndexed { i, id ->
-            val qk = playKey(i + 1L)
-            QueueEntryEntity(list.queueId, entryOf(list.listId, i + 1L), store.followed(id), list.listId, qk, shuffledKey(list.seed, qk), lengths[id] ?: 0)
+        writeRadioRows(list, picks, sent)
+        return null
+    }
+
+    private suspend fun writeRadioRows(list: QueueListEntity, picks: List<String>, sent: MutableSet<String>) {
+        val from = sent.size.toLong()
+        val ids = picks.filter(sent::add)
+        val lengths = lengthsOf(ids)
+        val rows = ids.mapIndexed { i, id ->
+            val qk = playKey(from + i)
+            QueueEntryEntity(list.queueId, entryOf(list.listId, from + i), store.followed(id), list.listId, qk, shuffledKey(list.seed, qk), lengths[id] ?: 0)
         }
+        val end = from + rows.size - 1
         db.withTransaction {
             rows.chunked(QUEUE_PAGE).forEach { dao.putEntries(it) }
-            dao.progress(list.listId, 1, null, rows.size.toLong(), 0, rows.size.toLong())
-            // Its songs are drawn once each.
+            dao.progress(list.listId, 1, null, end, 0, end)
             dao.setSongsOnce(list.listId, true)
         }
-        return null
+        dropFrom(list.queueId, firstEntryOf(list.listId), end + 1, PHASE1_BASE)
     }
 
     // The songs a radio draws its features from: its seed and, for an
