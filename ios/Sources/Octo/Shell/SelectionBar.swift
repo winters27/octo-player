@@ -167,6 +167,7 @@ struct SelectionBarHost: View {
             }
         }
         .animation(.octo(OctoSprings.move), value: target?.id)
+        .ignoresSafeArea(.container, edges: .bottom)
         .ignoresSafeArea(.keyboard)
     }
 }
@@ -265,7 +266,7 @@ private struct SelectionBar: View {
         .frame(maxWidth: ShellMeasures.maxWidth)
         .floatingGlass(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, ShellMeasures.sideMargin)
-        .padding(.bottom, ShellMeasures.barBottomGap)
+        .padding(.bottom, ShellMeasures.barEdgeGap)
         .task(id: library.map(\.id)) {
             onDisk = await actions.deletableFromDisk?(library) ?? []
         }

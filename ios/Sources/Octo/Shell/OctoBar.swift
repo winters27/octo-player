@@ -21,8 +21,8 @@ struct OctoBar: View {
 
     static let height = ShellMeasures.barHeight
     static let gap = ShellMeasures.barGap
-    /// How far above the bottom safe area the bar floats.
-    static let bottomGap = ShellMeasures.barBottomGap
+    /// How far the bar sits from the screen's bottom edge.
+    static let bottomGap = ShellMeasures.barEdgeGap
     /// Room pages leave under their content for the bar.
     static let clearance = ShellMeasures.clearance
     /// The bar's shape change: damping 0.75, stiffness 200. Reduce motion leaves it as it is.
