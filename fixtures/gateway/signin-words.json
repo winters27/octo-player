@@ -1,4 +1,12 @@
 {
+  "title.New": "Welcome to Octo",
+  "title.Known": "Welcome back",
+  "title.Invite": "You're invited",
+  "title.HandOver": "Signing you in",
+  "title.Scan": "Join a family server",
+  "title.Connection": "Your connection",
+  "line.musicAt": "Sign in to the music at {name}",
+  "line.signInTo": "Sign in to {name}",
   "advanced": "Advanced",
   "advanced.line": "Sign-in page, home address and\u00a0more",
   "group.gettingThere": "Getting to your server",
