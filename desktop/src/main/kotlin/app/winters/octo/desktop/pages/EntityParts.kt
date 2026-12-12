@@ -93,6 +93,7 @@ fun EntityHeader(
     control: @Composable (() -> Unit)? = null,
     aside: @Composable (() -> Unit)? = null,
     titleContent: (@Composable () -> Unit)? = null,
+    actionsLead: Boolean = false,
     actions: @Composable RowScope.() -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -108,7 +109,7 @@ fun EntityHeader(
                     }
                     if (aside != null) Box(Modifier.weight(1f, fill = false).widthIn(max = PageSize.Reading)) { aside() }
                 }
-                HeaderLine(control, actions)
+                HeaderLine(control, actions, actionsLead)
             }
         }
     }
@@ -133,9 +134,24 @@ private fun MetaLine(subtitle: @Composable (() -> Unit)?, facts: List<Fact>, not
 }
 
 // A header's control line, under the quiet line: `control` first, the
-// actions at its end.
+// actions at its end. With `actionsLead` the actions come first, under the
+// title, and `control` follows them, going under them whole when the line
+// has no room for it, so it is never cut.
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun HeaderLine(control: @Composable (() -> Unit)?, actions: @Composable RowScope.() -> Unit) {
+fun HeaderLine(control: @Composable (() -> Unit)?, actions: @Composable RowScope.() -> Unit, actionsLead: Boolean = false) {
+    if (actionsLead) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(top = Space.L).heightIn(min = ControlHeight.L),
+            horizontalArrangement = Arrangement.spacedBy(Space.Section),
+            verticalArrangement = Arrangement.spacedBy(Space.S),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.S), content = actions)
+            control?.invoke()
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(top = Space.L).heightIn(min = ControlHeight.L),
         verticalAlignment = Alignment.CenterVertically,
@@ -157,10 +173,18 @@ fun PlayAndShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, enabled: Boolean =
     GlazeRound(OctoIcons.Shuffle, "Shuffle", onShuffle, enabled = enabled)
 }
 
+// Play and Shuffle as glass capsules with their words, leading an album's
+// control line.
+@Composable
+fun PlayAndShuffleWords(onPlay: () -> Unit, onShuffle: () -> Unit, enabled: Boolean = true) {
+    GlazeCapsule(OctoIcons.Play, "Play", onPlay, lit = true, enabled = enabled)
+    GlazeCapsule(OctoIcons.Shuffle, "Shuffle", onShuffle, enabled = enabled)
+}
+
 // An action as an icon beside them: the heart, Add to queue, a radio.
 @Composable
-fun HeaderIcon(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
-    IconAction(icon, description, onClick, modifier, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = enabled, tint = OctoColors.TextSecondary)
+fun HeaderIcon(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, toggled: Boolean? = null) =
+    IconAction(icon, description, onClick, modifier, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = enabled, tint = OctoColors.TextSecondary, toggled = toggled)
 
 // More, opening the page's menu under itself.
 @Composable
