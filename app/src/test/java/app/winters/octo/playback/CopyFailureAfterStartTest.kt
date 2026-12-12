@@ -20,6 +20,7 @@ import app.winters.octo.testing.counted
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -82,9 +83,19 @@ class CopyFailureAfterStartTest {
             server.lists["L"] = entries
             val tapped = todayResolve(db, SERVER_SOURCE, entries.map { songs.getValue(it) }).map { it.id }[700]
             val held = CompletableDeferred<Unit>()
+            val dying = CompletableDeferred<Unit>()
             first.builds.buildHooks = object : BuildHooks() {
                 override suspend fun beforePage(listId: Long, page: Int) {
                     held.complete(Unit)
+                    CompletableDeferred<Unit>().await()
+                }
+
+                // A stopped app's process is gone: its cancelled build never
+                // lets its copy go, so the rows stay for the next launch's
+                // sweep. Without this the rig's build would go on deleting
+                // them a page at a time while the open is counted.
+                override suspend fun releasing(listId: Long) {
+                    dying.complete(Unit)
                     CompletableDeferred<Unit>().await()
                 }
             }
@@ -98,6 +109,7 @@ class CopyFailureAfterStartTest {
             first.scope.cancel()
             first.store.scope.cancel()
             shadowOf(Looper.getMainLooper()).idle()
+            runBlocking { withTimeout(15_000) { dying.await() } }
             // The next launch: its open deletes no row, and its sweep takes
             // the stopped launch's.
             val kept = first.count("SELECT COUNT(*) FROM server_entry")
