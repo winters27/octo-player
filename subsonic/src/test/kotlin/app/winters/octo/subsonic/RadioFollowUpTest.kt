@@ -21,6 +21,7 @@ import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 // Octo's two-part radio against a pretend server: the first part is handed
@@ -98,9 +99,11 @@ class RadioFollowUpTest {
     fun theFirstPartIsHandedOverWhileTheFollowUpIsStillOnItsWay() = runBlocking {
         val asked = CountDownLatch(1)
         val answerIt = CountDownLatch(1)
+        val followUpAnswered = AtomicBoolean(false)
         answer({ similar(song("h1"), song("h2"), token = "tok-1") }, {
             asked.countDown()
             answerIt.await(10, TimeUnit.SECONDS)
+            followUpAnswered.set(true)
             similar(song("r1"))
         })
         var handed: List<String> = emptyList()
@@ -110,7 +113,7 @@ class RadioFollowUpTest {
             client().radioInParts("seed", 100, 50, progressive = true) { songs, isPartial ->
                 handed = songs.map { it.id }
                 partial = isPartial
-                followUpWaiting = asked.await(10, TimeUnit.SECONDS) && answerIt.count == 1L
+                followUpWaiting = asked.await(10, TimeUnit.SECONDS) && !followUpAnswered.get()
                 answerIt.countDown()
             }
         }
