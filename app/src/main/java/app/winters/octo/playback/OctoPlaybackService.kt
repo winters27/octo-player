@@ -30,6 +30,7 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import app.winters.octo.MainActivity
 import app.winters.octo.catalog.OnlineDao
+import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.UpgradeGuard
 import app.winters.octo.catalog.UpgradeState
 import app.winters.octo.catalog.isFind
@@ -52,10 +53,12 @@ import app.winters.octo.output.Outputs
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.PlayerSettings
 import app.winters.octo.radio.DEFAULT_RADIO_DISCOVERY_PERCENT
+import app.winters.octo.radio.DualBucketCache
 import app.winters.octo.radio.RadioSessionKind
 import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.effectiveDiscoveryPercent
 import app.winters.octo.radio.partitionUpcomingForRetune
+import app.winters.octo.radio.retuneKeepsQueue
 import app.winters.octo.server.OutsideMusic
 import app.winters.octo.server.PHONE_LIBRARY
 import app.winters.octo.server.QueueSync
@@ -1284,6 +1287,11 @@ class OctoPlaybackService : MediaLibraryService() {
         autoplay.check()
         val around = radioSessions.activeAround
         val job = scope.launch {
+            suspend fun keepRadio(cache: DualBucketCache<TrackEntity>? = null, words: String? = null) {
+                val global = playerSettings.prefs.first().radioDiscoveryPercent
+                radioSessions.retuneFailed(session.sessionId, retuneGen, session.overridePercent, global, cache, words)
+                    ?.let { feedback.show(it) }
+            }
             try {
                 val currentPrefs = playerSettings.prefs.first()
                 val effectiveTarget = effectiveDiscoveryPercent(currentPrefs.radioDiscoveryPercent, clampedOverride, currentPrefs.libraryOnly(sessions.outsideMusic.value))
@@ -1332,7 +1340,7 @@ class OctoPlaybackService : MediaLibraryService() {
                     }
                 }
                 if (seeds.isEmpty()) {
-                    radioSessions.clearRetuningIfCurrent(session.sessionId, retuneGen)
+                    keepRadio()
                     return@launch
                 }
 
@@ -1342,6 +1350,12 @@ class OctoPlaybackService : MediaLibraryService() {
                     libraryRadio.fetchSuggestions(seed, effectiveTarget)?.let { (outside, library) ->
                         cache = cache.recordServerFetch(effectiveTarget, outside, library) { it.id }
                     }
+                }
+                val libraryOnly = currentPrefs.libraryOnly(sessions.outsideMusic.value)
+                val outsideFailed = cache.needsOutsideFetch(effectiveTarget)
+                if (retuneKeepsQueue(outsideFailed, libraryFailed = false, picked = 0, libraryOnly)) {
+                    keepRadio(cache)
+                    return@launch
                 }
                 if (cache.needsLibraryFetch(effectiveTarget)) {
                     libraryRadio.fetchSuggestions(seed, 0)?.let { (outside, library) ->
@@ -1368,6 +1382,11 @@ class OctoPlaybackService : MediaLibraryService() {
 
                 val stillCurrent = radioSessions.session.value
                 if (stillCurrent == null || stillCurrent.sessionId != session.sessionId || stillCurrent.retuneGen != retuneGen) return@launch
+
+                if (retuneKeepsQueue(outsideFailed, cache.needsLibraryFetch(effectiveTarget), mix.ids.size, libraryOnly)) {
+                    keepRadio(cache)
+                    return@launch
+                }
 
                 val wasEnded = player.playbackState == Player.STATE_ENDED
                 val replaced = window.replaceRadioUpcoming(
@@ -1413,11 +1432,10 @@ class OctoPlaybackService : MediaLibraryService() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: TotalsFailed) {
-                radioSessions.clearRetuningIfCurrent(session.sessionId, retuneGen)
-                feedback.show(e.words)
+                keepRadio(words = e.words)
             } catch (e: Exception) {
                 Log.w("Octo", "radio: retune failed: ${e.javaClass.simpleName}")
-                radioSessions.clearRetuningIfCurrent(session.sessionId, retuneGen)
+                keepRadio()
             } finally {
                 autoplay.check()
             }

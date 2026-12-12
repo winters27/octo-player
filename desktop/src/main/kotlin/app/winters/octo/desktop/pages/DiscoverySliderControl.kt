@@ -82,6 +82,7 @@ fun DiscoverySliderControl(
     showHeader: Boolean = true,
     conflict: SettingsDiscoveryConflict? = null,
     onApplyNow: (() -> Unit)? = null,
+    settled: Any? = null,
 ) {
     val scope = rememberCoroutineScope()
     val locked = effectiveLibraryOnly(libraryOnly, mode)
@@ -91,7 +92,7 @@ fun DiscoverySliderControl(
     val sliderInteraction = remember { MutableInteractionSource() }
     val dragging by sliderInteraction.collectIsDraggedAsState()
 
-    LaunchedEffect(percent) {
+    LaunchedEffect(percent, settled) {
         if (!dragging) draftPercent = clampDiscoveryPercent(percent)
     }
 

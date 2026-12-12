@@ -726,6 +726,7 @@ final class Player {
         let sessionId = session.id
 
         activeRadio?.overridePercent = nextOverride
+        activeRadio?.retuneNotice = nil
         retuningRadio = true
         pendingBlendRetune = false
         autoplay?.check()
@@ -755,6 +756,15 @@ final class Player {
                 exclude: context.excludeTrackIds,
                 before: context.beforeTrackIds)
             guard !Task.isCancelled, self.radioRetuneGeneration == gen, self.activeRadio?.id == sessionId else { return }
+
+            if outcome.keepsQueue {
+                self.activeRadio?.keepAfterFailedRetune(
+                    previousOverride: session.overridePercent,
+                    globalDefaultPercent: AppSettings.shared.player.radioDiscoveryPercent,
+                    cache: outcome.cache)
+                if let words = self.activeRadio?.retuneNotice { self.announce(words) }
+                return
+            }
 
             let replacement = outcome.ids.isEmpty ? [] : await self.playable.items(ids: outcome.ids, source: radioSource).compactMap { $0 }
             guard !Task.isCancelled, self.radioRetuneGeneration == gen, self.activeRadio?.id == sessionId else { return }

@@ -13,6 +13,7 @@ struct LibraryRadio {
         var ids: [String]
         var cache: DualBucketCache
         var effectivePercent: Int
+        var keepsQueue = false
     }
 
     /// Fetches candidates and mixes up to `count` songs like `seeds`, returning both the picked
@@ -159,6 +160,7 @@ struct LibraryRadio {
         }
         let needOutsideFetch = nextCache.needsOutsideFetch(for: effective, libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
         let needLibraryFetch = nextCache.needsLibrarySuggestionsFetch(for: effective)
+        var fetchFailed = false
 
         if (needOutsideFetch || needLibraryFetch), let firstSeedId = seedIds.first,
            let seedTrack = await data.library.songs(ids: [firstSeedId]).first {
@@ -197,6 +199,7 @@ struct LibraryRadio {
                     nextCache.fetchedOutsideAtPercent = max(nextCache.fetchedOutsideAtPercent ?? 0, fetchPercent)
                 }
             } catch {
+                fetchFailed = true
                 playbackLog.info("radio retune: server suggestions failed: \(String(describing: type(of: error)), privacy: .public)")
             }
         }
@@ -208,7 +211,7 @@ struct LibraryRadio {
             seeds = [radioSong(track, liked: [], played: nil)]
         }
         guard !seeds.isEmpty else {
-            return MixOutcome(ids: [], cache: nextCache, effectivePercent: effective)
+            return MixOutcome(ids: [], cache: nextCache, effectivePercent: effective, keepsQueue: true)
         }
 
         let ids = await Self.mixFromBuckets(
@@ -218,7 +221,12 @@ struct LibraryRadio {
             exclude: exclude,
             before: before,
             tuning: tuning)
-        return MixOutcome(ids: ids, cache: nextCache, effectivePercent: effective)
+        let keepsQueue = retuneKeepsQueue(
+            outsideFailed: fetchFailed && needOutsideFetch,
+            libraryFailed: fetchFailed && needLibraryFetch,
+            picked: ids.count,
+            libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
+        return MixOutcome(ids: ids, cache: nextCache, effectivePercent: effective, keepsQueue: keepsQueue)
     }
 
     /// Convenience wrapper kept for callers that only need track ids.

@@ -25,6 +25,7 @@ import app.winters.octo.radio.firstRadioPicks
 import app.winters.octo.radio.partitionUpcomingForRetune
 import app.winters.octo.radio.radioMix
 import app.winters.octo.radio.radioSong
+import app.winters.octo.radio.retuneKeepsQueue
 import app.winters.octo.sort.SortList
 import app.winters.octo.subsonic.FAMILY_PLAYLISTS_EXTENSION
 import app.winters.octo.subsonic.PLAYLIST_SONGS_EXTENSION
@@ -504,6 +505,7 @@ fun AppState.retuneActiveRadio(targetPercent: Int, isSessionOverride: Boolean = 
         retuneGen = nextGen,
         overridePercent = nextOverride,
         isRetuning = true,
+        retuneNotice = null,
     )
     activeRadioSession = updated
     radioStandsDownTick.value = radioStandsDownTick.value + 1
@@ -515,6 +517,17 @@ fun AppState.retuneActiveRadio(targetPercent: Int, isSessionOverride: Boolean = 
     val seedsSnapshot = activeRadioSeeds
     radioJob = scope.launch {
         var cache = updated.cache
+        var outsideFailed = false
+        var libraryFailed = false
+        fun keepsRadio(picked: Int): Boolean {
+            if (!retuneKeepsQueue(outsideFailed, libraryFailed, picked, libraryOnly)) return false
+            val live = activeRadioSession?.takeIf { it.sessionId == updated.sessionId && it.retuneGen == nextGen } ?: return true
+            val kept = live.afterFailedRetune(session.overridePercent, settings.current.playback.radioDiscoveryPercent, cache)
+            activeRadioSession = kept
+            notice = kept.retuneNotice
+            radioStandsDownTick.value = radioStandsDownTick.value + 1
+            return true
+        }
         if (client != null) {
             if (cache.needsOutsideFetch(effectivePct)) {
                 val fetched = try {
@@ -525,6 +538,9 @@ fun AppState.retuneActiveRadio(targetPercent: Int, isSessionOverride: Boolean = 
                 if (fetched != null) {
                     val (out, lib) = partitionSuggestions(fetched, index)
                     cache = cache.recordServerFetch(effectivePct, out, lib) { it.id }
+                } else {
+                    outsideFailed = true
+                    if (keepsRadio(picked = 0)) return@launch
                 }
             }
             if (cache.needsLibraryFetch(effectivePct)) {
@@ -536,6 +552,8 @@ fun AppState.retuneActiveRadio(targetPercent: Int, isSessionOverride: Boolean = 
                 if (fetched != null) {
                     val (out, lib) = partitionSuggestions(fetched, index)
                     cache = cache.recordServerFetch(0, out, lib) { it.id }
+                } else {
+                    libraryFailed = true
                 }
             }
         }
@@ -601,6 +619,7 @@ fun AppState.retuneActiveRadio(targetPercent: Int, isSessionOverride: Boolean = 
         }
         val live = activeRadioSession
         if (live == null || live.sessionId != updated.sessionId || live.retuneGen != nextGen) return@launch
+        if (keepsRadio(picks.size)) return@launch
         val targetCount = if (updated.kind == RadioSessionKind.AutoplayRadio) AUTOPLAY_BATCH else RADIO_SONGS
         val shortfall = radioShortfallNotice(effectivePct, picks, targetCount)
         val stateNow = player.state.value

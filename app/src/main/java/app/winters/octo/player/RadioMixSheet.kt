@@ -139,9 +139,10 @@ fun RadioMixSheet(
                 mode = mode,
                 onCommit = onRetune,
                 title = "Discovery",
+                settled = shown.retuneGen to shown.isRetuning,
             )
 
-            shown.shortfallNotice?.let { notice ->
+            shown.shownNotice?.let { notice ->
                 val noticeFill = if (light) OctoColors.BackgroundTertiary else OctoColors.TextPrimary.copy(alpha = 0.06f)
                 val noticeEdge = if (light) OctoColors.Edge else OctoColors.TextPrimary.copy(alpha = 0.10f)
                 Row(

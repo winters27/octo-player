@@ -975,7 +975,7 @@ private fun SwitchRow(
             RadioMixPill(
                 effectivePercent = effective,
                 isRetuning = session.isRetuning,
-                hasNotice = session.shortfallNotice != null,
+                hasNotice = session.shownNotice != null,
                 onClick = onOpenRadioMix,
             )
         }

@@ -46,7 +46,7 @@ struct RadioMixSheet: View {
                 player.retuneActiveRadio(to: newPercent)
             }
 
-            if let notice = session?.notice {
+            if let notice = session?.shownNotice {
                 Text(notice)
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textSecondary)

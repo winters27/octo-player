@@ -68,6 +68,7 @@ fun DiscoverySliderControl(
     sessionBadge: String? = null,
     conflict: SettingsDiscoveryConflict? = null,
     onApplyNow: (() -> Unit)? = null,
+    settled: Any? = null,
 ) {
     if (entry != null) {
         RowFrame(entry, modifier = modifier) {
@@ -80,6 +81,7 @@ fun DiscoverySliderControl(
                 conflict = conflict,
                 onCommit = onCommit,
                 onApplyNow = onApplyNow,
+                settled = settled,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -93,6 +95,7 @@ fun DiscoverySliderControl(
             conflict = conflict,
             onCommit = onCommit,
             onApplyNow = onApplyNow,
+            settled = settled,
             modifier = modifier.fillMaxWidth(),
         )
     }
@@ -108,6 +111,7 @@ private fun DiscoverySliderBody(
     conflict: SettingsDiscoveryConflict?,
     onCommit: (Int) -> Unit,
     onApplyNow: (() -> Unit)?,
+    settled: Any?,
     modifier: Modifier = Modifier,
 ) {
     val committed = clampDiscoveryPercent(percent)
@@ -115,7 +119,7 @@ private fun DiscoverySliderBody(
     val sliderInteraction = remember { MutableInteractionSource() }
     val dragging by sliderInteraction.collectIsDraggedAsState()
 
-    LaunchedEffect(committed) {
+    LaunchedEffect(committed, settled) {
         if (!dragging) draftPercent = committed
     }
 

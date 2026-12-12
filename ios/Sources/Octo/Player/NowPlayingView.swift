@@ -440,7 +440,7 @@ struct NowPlayingView: View {
                         .padding(.top, 8)
                 }
                 if player.data != nil, let pct = player.activeRadioEffectivePercent, let session = player.activeRadio {
-                    radioMixPill(percent: pct, hasNotice: session.notice != nil, retuning: player.retuningRadio)
+                    radioMixPill(percent: pct, hasNotice: session.shownNotice != nil, retuning: player.retuningRadio)
                         .frame(maxWidth: .infinity)
                         .padding(.top, roomy ? 10 : 6)
                 }
