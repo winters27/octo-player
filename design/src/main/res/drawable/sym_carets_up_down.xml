@@ -1,0 +1,10 @@
+<!-- Phosphor Icons 2.1.1, caret-up-down (bold), MIT. Made by tools/icons/make_icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M184.49,167.51A12,12,0,0,1,184.49,184.51L136.49,232.51A12,12,0,0,1,119.49,232.51L71.49,184.51A12,12,0,0,1,88.49,167.51L128,207L167.51,167.48A12,12,0,0,1,184.49,167.51ZM88.49,88.51L128,49L167.51,88.52A12,12,0,0,0,184.51,71.52L136.51,23.52A12,12,0,0,0,119.51,23.52L71.51,71.52A12,12,0,0,0,88.51,88.52Z"/>
+</vector>

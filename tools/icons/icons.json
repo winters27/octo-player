@@ -114,6 +114,7 @@
     "sym_hard_drive": { "icon": "hard-drive", "weight": "regular" },
     "sym_wrench": { "icon": "wrench", "weight": "regular" },
     "sym_arrows_left_right": { "icon": "arrows-left-right", "weight": "regular" },
+    "sym_carets_up_down": { "icon": "caret-up-down", "weight": "bold" },
     "sym_picture_in_picture": { "icon": "picture-in-picture", "weight": "regular" },
     "sym_arrows_out": { "icon": "arrows-out", "weight": "regular" },
     "sym_identification_card": { "icon": "identification-card", "weight": "regular" },

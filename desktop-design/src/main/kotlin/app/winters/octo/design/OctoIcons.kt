@@ -136,6 +136,9 @@ object OctoIcons {
     // turned round.
     val ArrowBack by sym("sym_arrow_back")
 
+    // Beside a word that changes to another when pressed.
+    val UpDown by sym("sym_carets_up_down")
+
     // Home, settings, a password shown or hidden, and the window's own
     // buttons for the title bar drawn by the app.
     val Home by sym("sym_home")
@@ -178,7 +181,7 @@ val allIcons: List<Pair<String, () -> ImageVector>> = listOf(
     "Settings" to { OctoIcons.Settings }, "Reveal" to { OctoIcons.Reveal }, "Conceal" to { OctoIcons.Conceal },
     "Minimize" to { OctoIcons.Minimize }, "Maximize" to { OctoIcons.Maximize }, "Restore" to { OctoIcons.Restore },
     "SignOut" to { OctoIcons.SignOut }, "HardDrive" to { OctoIcons.HardDrive }, "Wrench" to { OctoIcons.Wrench },
-    "LeftRight" to { OctoIcons.LeftRight }, "PictureInPicture" to { OctoIcons.PictureInPicture }, "Enlarge" to { OctoIcons.Enlarge },
+    "LeftRight" to { OctoIcons.LeftRight }, "UpDown" to { OctoIcons.UpDown }, "PictureInPicture" to { OctoIcons.PictureInPicture }, "Enlarge" to { OctoIcons.Enlarge },
     "Plan" to { OctoIcons.Plan }, "Hourglass" to { OctoIcons.Hourglass }, "Wave" to { OctoIcons.Wave }, "Power" to { OctoIcons.Power },
     "Backdrop" to { OctoIcons.Backdrop }, "Database" to { OctoIcons.Database }, "Upgrade" to { OctoIcons.Upgrade },
     "Switches" to { OctoIcons.Switches }, "ArrowBack" to { OctoIcons.ArrowBack },

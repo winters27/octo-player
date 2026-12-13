@@ -244,6 +244,44 @@ fun JoinedRow(
     }
 }
 
+// How the address travels, before the address: a small raised button with a
+// lock, https or http, and the two carets of something that changes when
+// pressed. `press` is how the app takes the press; without `changes` it only
+// says which.
+@Composable
+fun SchemePill(word: String, lock: Painter, carets: Painter, secure: Boolean, changes: Boolean, press: Modifier) {
+    val ink = if (changes) OctoColors.TextPrimary else OctoColors.TextSecondary
+    Row(
+        Modifier
+            .padding(end = 8.dp)
+            .reaching(PillUp, PillDown)
+            .clip(PillShape)
+            .then(press)
+            .then(if (changes) Modifier.background(OctoColors.TextPrimary.copy(alpha = 0.11f)) else Modifier)
+            .reaching(-PillUp, -PillDown)
+            .padding(start = if (changes) 6.dp else 0.dp, end = if (changes) 4.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(lock, contentDescription = null, colorFilter = ColorFilter.tint(if (secure) OctoColors.Accent else OctoColors.TextSecondary), modifier = Modifier.size(15.dp))
+        BasicText(word, Modifier.padding(start = 5.dp, end = 2.dp), style = HorizonType.value.copy(color = ink), maxLines = 1)
+        if (changes) Image(carets, contentDescription = null, colorFilter = ColorFilter.tint(OctoColors.TextSecondary), modifier = Modifier.size(13.dp))
+    }
+}
+
+private val PillShape = RoundedCornerShape(7.dp)
+
+// The pill stands clear of the row's label over it, and reaches as far under
+// its word, whose letters hang lower than they rise.
+private val PillUp = (-1).dp
+private val PillDown = 3.dp
+
+// Drawn `up` past its top and `down` past its bottom while it keeps its
+// place; the same two negated, further in, put what it holds back in line.
+private fun Modifier.reaching(up: Dp, down: Dp): Modifier = layout { measurable, constraints ->
+    val placed = measurable.measure(constraints)
+    layout(placed.width, (placed.height - up.roundToPx() - down.roundToPx()).coerceAtLeast(0)) { placed.place(0, -up.roundToPx()) }
+}
+
 // Drawn into the room above it by `by`, taking that much less of its own.
 private fun Modifier.drawnUp(by: Dp): Modifier = layout { measurable, constraints ->
     val placed = measurable.measure(constraints)
