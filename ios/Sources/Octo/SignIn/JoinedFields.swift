@@ -70,8 +70,8 @@ struct JoinedRow<Content: View, Trailing: View>: View {
     }
 }
 
-/// A field of the panel: its icon, its name (with the Optional tag), the line under it, and the words
-/// typed in. A tap anywhere on the row starts typing in it. `leading` sits before the words (the
+/// A field of the panel: its icon, its name (with the Optional tag), the words typed in, and a line
+/// under them that never moves them as it comes and goes. A tap anywhere on the row starts typing in it. `leading` sits before the words (the
 /// address's scheme); a secret has an eye at the row's end. VoiceOver reads the field by its name,
 /// the tag merged in.
 struct JoinedFieldRow<Leading: View>: View {
@@ -135,13 +135,6 @@ struct JoinedFieldRow<Leading: View>: View {
                 }
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
-                if let description {
-                    Text(description)
-                        .font(.octoFormDescription)
-                        .foregroundStyle(OctoColor.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .allowsHitTesting(false)
-                }
                 entryLayout {
                     leading
                     if secret {
@@ -154,6 +147,13 @@ struct JoinedFieldRow<Leading: View>: View {
                                    autocorrect: autocorrect, onSubmit: onSubmit, focus: focus, field: field, readOnly: readOnly,
                                    font: .octoJoinedValue)
                     }
+                }
+                if let description {
+                    Text(description)
+                        .font(.octoFormDescription)
+                        .foregroundStyle(OctoColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .allowsHitTesting(false)
                 }
             }
         } trailing: {

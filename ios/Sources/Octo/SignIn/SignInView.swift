@@ -499,7 +499,8 @@ struct SignInView: View {
                 .placed(.address, in: marks)
             if let note = model.linkNote {
                 FormNote(.info, note)
-                    .padding(.horizontal, CGFloat(HorizonForm.rowPadding))
+                    .environment(\.formNoteGap, CGFloat(HorizonForm.noteGap))
+                    .padding(.horizontal, CGFloat(HorizonForm.noteMargin))
                     .padding(.bottom, 12)
             }
             if model.showsName {
@@ -639,6 +640,7 @@ struct SignInView: View {
                 FormNote(.info, "Your invite shows a QR code. So does Sign in on another device, in Octo on your other phone or computer. Scan it, or open its link on this\u{00A0}phone.")
             }
         }
+        .environment(\.formNoteGap, CGFloat(HorizonForm.noteGap))
         .padding(.horizontal, CGFloat(HorizonForm.noteMargin))
         .padding(.top, 8)
     }
@@ -662,10 +664,12 @@ struct SignInView: View {
         if model.calloutShowing {
             Button { model.pointTo() } label: { FormNote(.error, GatewayWords.pointer) }
                 .buttonStyle(.plain)
+                .environment(\.formNoteGap, CGFloat(HorizonForm.noteGap))
                 .padding(.horizontal, CGFloat(HorizonForm.noteMargin))
                 .padding(.top, 12)
         } else if let error = model.error {
             FormNote(.error, error)
+                .environment(\.formNoteGap, CGFloat(HorizonForm.noteGap))
                 .padding(.horizontal, CGFloat(HorizonForm.noteMargin))
                 .padding(.top, 12)
         }
@@ -912,7 +916,7 @@ private struct MainButtonPlace: ViewModifier {
         content
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { marks.buttonBottom = $0 }
             .calloutEnd("buttonEnd")
-            .padding(.top, 20)
+            .padding(.top, 16)
     }
 }
 

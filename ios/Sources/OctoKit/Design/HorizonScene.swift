@@ -23,21 +23,23 @@ public struct HorizonGeometry: Sendable, Equatable, Hashable {
     public static let sideMargin = 24.0
     public static let formWidth = 420.0
     public static let wideFrom = 700.0
+    /// The octopus keeps at most this share of the sky over the rim.
+    public static let octopusOfSky = 0.62
 
     public init(width: Double, height: Double) {
         self.width = width
         self.height = height
         if width > height, height < 500 {
             shape = .short
-            horizon = min(124, max(96, (height * 0.3).rounded()))
+            horizon = Self.least(height, most: 196)
             radius = 1200
-            octopusWidth = 74
-            titleTop = horizon + 26
+            octopusWidth = horizon * Self.octopusOfSky
+            titleTop = horizon + 30
         } else if width < Self.wideFrom {
             shape = .compact
-            horizon = min(236, max(186, (236 - (740 - height) * 0.6).rounded()))
+            horizon = Self.least(height, most: 236)
             radius = 750
-            octopusWidth = 138
+            octopusWidth = min(138, horizon * Self.octopusOfSky)
             titleTop = horizon + Self.titleGap
         } else {
             shape = .wide
@@ -48,9 +50,12 @@ public struct HorizonGeometry: Sendable, Equatable, Hashable {
         }
     }
 
+    /// The rim comes down with the screen's height, so a short one still shows the button.
+    private static func least(_ height: Double, most: Double) -> Double { min(most, max(112, (height * 0.35 - 44).rounded())) }
+
     public var octopusHeight: Double { octopusWidth * HorizonOctopus.artHeight / HorizonOctopus.artWidth }
     public var octopusLeft: Double { (width - octopusWidth) / 2 }
-    public var octopusTop: Double { horizon - (shape == .short ? 6 : Self.footGap) - octopusHeight }
+    public var octopusTop: Double { horizon - Self.footGap - octopusHeight }
 
     /// How far under the horizon the planet's edge is, `x` points from the left.
     public func drop(at x: Double) -> Double {
@@ -141,9 +146,9 @@ public struct HorizonLook: Sendable, Equatable {
     /// The smooth light's strength in the sky and inside the planet.
     public let smooth: Double
     public let innerSmooth: Double
-    /// The specks: how bright against the light they follow, how strong, and whether they are laid
-    /// on as light (a dark page) or as ink (a light one).
-    public let speckGain: Double
+    /// The specks: how much of the light's red, green and blue they carry, how strong they are, and
+    /// whether they are laid on as light (a dark page) or as ink (a light one).
+    public let speckTint: RGBA
     public let speck: Double
     public let speckAsLight: Bool
     /// The page's own color laid back through the shifted grain.
@@ -154,6 +159,8 @@ public struct HorizonLook: Sendable, Equatable {
     public let rimRight: RGBA
     public let bloom: RGBA
     public let bloomSigma: Double
+    /// A thin line just over the rim that sets it off from a light sky; clear on a dark one.
+    public let rimShade: RGBA
     /// The octopus against the light: how dark and how saturated its own colors are, and its halo.
     public let octopusBrightness: Double
     public let octopusSaturation: Double
@@ -179,26 +186,26 @@ public struct HorizonLook: Sendable, Equatable {
         blue: [RGBA(54, 150, 196, alpha: 0.62), RGBA(24, 78, 110, alpha: 0.28)],
         rose: [RGBA(226, 110, 170, alpha: 0.55), RGBA(120, 46, 96, alpha: 0.26)],
         inner: [RGBA(120, 88, 240, alpha: 0.42)],
-        smooth: 0.72, innerSmooth: 0.5, speckGain: 1.32, speck: 0.86, speckAsLight: true, shade: 0.26,
+        smooth: 0.72, innerSmooth: 0.5, speckTint: RGBA(red: 1.32, green: 1.32, blue: 1.32), speck: 0.86, speckAsLight: true, shade: 0.26,
         rim: .white, rimLeft: RGBA(hex: 0x7FE7FF, alpha: 0.75), rimRight: RGBA(hex: 0xFF7AD9, alpha: 0.75),
-        bloom: RGBA(190, 170, 255, alpha: 0.36), bloomSigma: 8,
+        bloom: RGBA(190, 170, 255, alpha: 0.28), bloomSigma: 9, rimShade: .clear,
         octopusBrightness: 0.34, octopusSaturation: 1.15, halo: RGBA(200, 185, 255, alpha: 0.55), haloSigma: 15,
         buttonTop: .white, buttonBottom: RGBA(hex: 0xE9E7F0), buttonInk: RGBA(hex: 0x131019),
-        buttonShadow: RGBA(118, 84, 250, alpha: 0.55),
+        buttonShadow: RGBA(118, 84, 250, alpha: 0.68),
         panelFilm: RGBA.white.opacity(0.03), focusedRow: RGBA.white.opacity(0.05), divider: RGBA.white.opacity(0.10),
         streak: .white, streakGlow: RGBA(206, 190, 255, alpha: 0.9))
 
     public static let dawn = HorizonLook(
-        violet: [RGBA(232, 222, 255, alpha: 0.98), RGBA(164, 138, 252, alpha: 0.78), RGBA(170, 162, 246, alpha: 0.44)],
-        blue: [RGBA(84, 174, 236, alpha: 0.74), RGBA(150, 204, 236, alpha: 0.36)],
-        rose: [RGBA(246, 124, 182, alpha: 0.70), RGBA(246, 170, 204, alpha: 0.36)],
-        inner: [RGBA(150, 124, 246, alpha: 0.30)],
-        smooth: 0.84, innerSmooth: 0.6, speckGain: 0.66, speck: 0.50, speckAsLight: false, shade: 0.20,
-        rim: .white, rimLeft: RGBA(88, 190, 240, alpha: 0.62), rimRight: RGBA(244, 116, 190, alpha: 0.55),
-        bloom: RGBA(92, 62, 206, alpha: 0.62), bloomSigma: 3.2,
-        octopusBrightness: 0.62, octopusSaturation: 1.12, halo: RGBA(255, 255, 255, alpha: 0.60), haloSigma: 15,
-        buttonTop: RGBA(hex: 0x1A1426), buttonBottom: RGBA(hex: 0x1A1426), buttonInk: .white,
-        buttonShadow: RGBA(26, 20, 38, alpha: 0.22),
+        violet: [RGBA(138, 104, 250, alpha: 0.92), RGBA(156, 130, 250, alpha: 0.66), RGBA(186, 170, 250, alpha: 0.34)],
+        blue: [RGBA(88, 178, 232, alpha: 0.66), RGBA(146, 206, 238, alpha: 0.34)],
+        rose: [RGBA(244, 120, 178, alpha: 0.60), RGBA(248, 168, 202, alpha: 0.32)],
+        inner: [RGBA(138, 104, 250, alpha: 0.26)],
+        smooth: 0.80, innerSmooth: 0.6, speckTint: RGBA(red: 0.52, green: 0.46, blue: 0.80), speck: 0.34, speckAsLight: false, shade: 0.30,
+        rim: .white, rimLeft: RGBA(hex: 0x58C8EC, alpha: 0.60), rimRight: RGBA(hex: 0xF27CC4, alpha: 0.60),
+        bloom: RGBA.white.opacity(0.28), bloomSigma: 9, rimShade: RGBA(92, 62, 190, alpha: 0.42),
+        octopusBrightness: 0.60, octopusSaturation: 1.10, halo: RGBA(255, 250, 255, alpha: 0.62), haloSigma: 15,
+        buttonTop: RGBA(hex: 0x241C36), buttonBottom: RGBA(hex: 0x1A1426), buttonInk: .white,
+        buttonShadow: RGBA(26, 20, 38, alpha: 0.30),
         panelFilm: RGBA.white.opacity(0.62), focusedRow: RGBA.white.opacity(0.70), divider: RGBA(26, 20, 38, alpha: 0.12),
         streak: .white, streakGlow: RGBA(112, 78, 232, alpha: 0.85))
 
@@ -231,9 +238,11 @@ public enum HorizonForm {
     public static let buttonHeight = 54.0
     public static let titleSize = 34.0
     /// The title's tracking as a share of its size.
-    public static let titleTracking = -0.038
-    /// The notes under the panel and the button: their glyphs center under the rows' icons.
+    public static let titleTracking = -0.032
+    /// The notes under the panel and the button: their glyphs center under the rows' icons, and
+    /// their words start under the rows' words.
     public static let noteMargin = 20.0
+    public static let noteGap = 16.0
     /// Where a row's words and the hairline over the next one start, beside an icon of `icon` points.
     public static func wordsLeft(icon: Double) -> Double { rowPadding + min(icon, iconLimit) + iconGap }
 }

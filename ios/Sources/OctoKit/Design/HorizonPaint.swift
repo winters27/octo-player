@@ -94,7 +94,7 @@ public enum HorizonPaint {
         guard light.alpha > 0.0005 else { return ground }
         var color = ground.under(light, strength: smooth)
         guard let specks else { return color }
-        let grained = light.solid(gain: Float(look.speckGain))
+        let grained = light.solid(tint: SIMD3(Float(look.speckTint.red), Float(look.speckTint.green), Float(look.speckTint.blue)))
         let amount = light.alpha * specks.0 * Float(look.speck)
         color = color.toward(look.speckAsLight ? color.screened(grained) : grained, amount)
         return color.toward(ground, specks.1 * Float(look.shade))
@@ -137,11 +137,12 @@ private struct Glow: Sendable {
 private struct Rim: Sendable {
     let geometry: HorizonGeometry
     let middleX, middleY, radius: Float
-    let line, left, right, bloom: (color: Tint, alpha: Float)
+    let line, left, right, bloom, shade: (color: Tint, alpha: Float)
     let bloomSigma: Float
     let reach: (overRx: Float, overRy: Float, full: Float)
 
     private static let thickness: Float = 1.6
+    private static let shadeReach: Float = 3.2
     private static let shoulder = (x: Float(14), y: Float(5), spread: Float(1), sigma: Float(3.5))
 
     init(_ geometry: HorizonGeometry, _ look: HorizonLook) {
@@ -155,6 +156,7 @@ private struct Rim: Sendable {
         right = part(look.rimRight)
         bloom = part(look.bloom)
         bloomSigma = Float(look.bloomSigma)
+        shade = part(look.rimShade)
         let reach = geometry.rimReach
         self.reach = (1 / Float(reach.rx), 1 / Float(reach.ry), Float(reach.full))
     }
@@ -175,6 +177,9 @@ private struct Rim: Sendable {
         let outside = min(1, max(0, 0.5 + away * scale))
         if outside > 0 {
             color = color.toward(bloom.color, bloom.alpha * 2 * Self.beyond(away / bloomSigma) * outside * shown)
+            if shade.alpha > 0 {
+                color = color.toward(shade.color, shade.alpha * exp(-max(0, away) / Self.shadeReach) * outside * max(0.35, shown))
+            }
         }
         let inside = 1 - outside
         guard inside > 0 else { return }
@@ -369,10 +374,10 @@ private struct Tint: Sendable {
         var value = SIMD4<Float>.zero
         var alpha: Float { value.w }
 
-        /// The light's own color at full opacity, `gain` times as bright.
-        @inline(__always) func solid(gain: Float) -> Tint {
-            let k = gain / value.w
-            return Tint(SIMD3(min(1, value.x * k), min(1, value.y * k), min(1, value.z * k)))
+        /// The light's own color at full opacity, each channel times `tint`'s.
+        @inline(__always) func solid(tint: SIMD3<Float>) -> Tint {
+            let color = SIMD3(value.x, value.y, value.z) / value.w * tint
+            return Tint(SIMD3(min(1, color.x), min(1, color.y), min(1, color.z)))
         }
     }
 

@@ -377,7 +377,7 @@ extension Font {
     static var octoSignInTitle: Font { octo(CGFloat(HorizonForm.titleSize), .semibold, .largeTitle) }
     /// A joined field's small name, and the words typed in it.
     static var octoJoinedLabel: Font { octo(12, .medium, .caption1) }
-    static var octoJoinedValue: Font { octo(16, .regular, .body) }
+    static var octoJoinedValue: Font { octo(16, .medium, .body) }
     /// The words on the sign-in page's main button: 16 semibold.
     static var octoSignInButton: Font { octo(16, .semibold, .body) }
     /// The Optional tag: 11 semibold, as caption 2.

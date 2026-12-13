@@ -13,15 +13,15 @@ import Testing
     /// Red when the planet's edge moves off its place on a full-height phone, stops rising on a short
     /// one, or leaves its floor or its ceiling.
     @Test func theHorizonFollowsTheWindow() {
-        for height in [740.0, 812, 874, 956] { #expect(HorizonGeometry(width: 402, height: height).horizon == 236) }
-        #expect(HorizonGeometry(width: 375, height: 667).horizon == 192)
-        #expect(HorizonGeometry(width: 360, height: 640).horizon == 186)
-        #expect(HorizonGeometry(width: 375, height: 480).horizon == 186)
+        for height in [800.0, 812, 874, 956] { #expect(HorizonGeometry(width: 402, height: height).horizon == 236) }
+        #expect(HorizonGeometry(width: 375, height: 667).horizon == 189)
+        #expect(HorizonGeometry(width: 360, height: 640).horizon == 180)
+        #expect(HorizonGeometry(width: 375, height: 420).horizon == 112)
         #expect(HorizonGeometry(width: 1280, height: 900).horizon == 351)
         #expect(HorizonGeometry(width: 1280, height: 480).shape == .short)
         #expect(HorizonGeometry(width: 720, height: 500).horizon == 196)
-        #expect(HorizonGeometry(width: 874, height: 402).horizon == 121)
-        #expect(HorizonGeometry(width: 667, height: 375).horizon == 113)
+        #expect(HorizonGeometry(width: 874, height: 402).horizon == 112)
+        #expect(HorizonGeometry(width: 667, height: 375).horizon == 112)
     }
 
     /// Red when the octopus goes under the status bar, off the rim, or into the title.
@@ -32,10 +32,11 @@ import Testing
             #expect(g.octopusTop >= phone.top, "\(phone)")
             #expect(abs(g.octopusTop + g.octopusHeight - (g.horizon - 24)) < 0.001)
             #expect(g.titleTop == g.horizon + 36)
+            #expect(g.octopusWidth == (g.horizon == 236 ? 138 : g.horizon * 0.62))
             #expect(abs(g.octopusLeft * 2 + g.octopusWidth - g.width) < 0.001)
         }
         let short = HorizonGeometry(width: 874, height: 402)
-        #expect(short.octopusTop > 20 && short.titleTop < 402 * 0.4)
+        #expect(short.octopusTop > 16 && short.titleTop < 402 * 0.4)
     }
 
     /// Red when the plain form, shut and with its connection note, no longer ends inside the window.

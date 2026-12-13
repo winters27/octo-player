@@ -110,6 +110,11 @@ struct FormDivider: View {
     }
 }
 
+extension EnvironmentValues {
+    /// The room between a note's glyph and its words.
+    @Entry var formNoteGap: CGFloat = 8
+}
+
 /// What a note under a card is: an aside, an error, or how the connection travels.
 enum FormNoteKind {
     case info, error, encrypted, unencrypted
@@ -120,6 +125,7 @@ enum FormNoteKind {
 struct FormNote: View {
     let kind: FormNoteKind
     let text: String
+    @Environment(\.formNoteGap) private var gap
     @ScaledMetric(relativeTo: .subheadline) private var glyph: CGFloat = 16
 
     init(_ kind: FormNoteKind, _ text: String) {
@@ -128,7 +134,7 @@ struct FormNote: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: gap) {
             // Every glyph in one slot, so every note's words start on one column whichever mark
             // leads, and switching http and https moves only the lock.
             Image(systemName: symbol)
@@ -275,7 +281,7 @@ struct PlainEntry: View {
     var font: Font = .octoFormValue
 
     var body: some View {
-        TextField(text: Binding(get: { value }, set: { onChange($0) }), prompt: Text(placeholder).foregroundStyle(OctoColor.textMuted)) {
+        TextField(text: Binding(get: { value }, set: { onChange($0) }), prompt: Text(placeholder).fontWeight(.regular).foregroundStyle(OctoColor.textMuted)) {
             Text(label)
         }
         .focused(focus, equals: field)
@@ -313,7 +319,7 @@ struct SecretField: View {
 
     private var text: Binding<String> { Binding(get: { value }, set: { onChange($0) }) }
 
-    private var prompt: Text { Text(placeholder).foregroundStyle(OctoColor.textMuted) }
+    private var prompt: Text { Text(placeholder).fontWeight(.regular).foregroundStyle(OctoColor.textMuted) }
 }
 
 /// A secret entry with Show and Hide after its words.
