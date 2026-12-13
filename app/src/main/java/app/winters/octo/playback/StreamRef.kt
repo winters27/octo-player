@@ -30,11 +30,16 @@ data class StreamRef(
     // A song found online (a find in the queue), marked with its entry: one
     // whose video the server may change. Never part of the saved name.
     val find: Boolean = false,
+    // The second a smaller stream starts at, for a seek in one (see
+    // TimedStreams). Never part of the saved name.
+    val startSeconds: Long? = null,
 ) {
     fun pin(request: StreamRequest) = copy(pinned = request)
 
-    // What to ask for: the pinned request, or the one for this stream size.
-    fun request(quality: StreamQuality): StreamRequest = pinned ?: streamRequest(mimeType, bitrate, quality)
+    // What to ask for: the pinned request, or the one for this stream size
+    // and format.
+    fun request(quality: StreamQuality, format: DownloadFormat = DownloadFormat.Mp3): StreamRequest =
+        pinned ?: streamRequest(mimeType, bitrate, quality, format)
 }
 
 fun streamUri(ref: StreamRef): String = buildString {
@@ -50,6 +55,7 @@ fun streamUri(ref: StreamRef): String = buildString {
         ref.pinned?.takeIf { it.maxKbps != null && !it.estimate }?.let { "est" to "0" },
         ref.entry?.let { "entry" to it },
         ref.find.takeIf { it }?.let { "find" to "1" },
+        ref.startSeconds?.takeIf { it > 0 }?.let { "at" to "$it" },
     )
     if (params.isNotEmpty()) append('?').append(params.joinToString("&") { (k, v) -> "$k=${encode(v)}" })
 }
@@ -80,6 +86,7 @@ fun parseStreamUri(uri: String): StreamRef? {
         size = query["size"]?.toLongOrNull()?.takeIf { it > 0 },
         entry = query["entry"]?.ifEmpty { null },
         find = query["find"] == "1",
+        startSeconds = query["at"]?.toLongOrNull()?.takeIf { it > 0 },
     )
 }
 
@@ -154,10 +161,12 @@ fun savedCopyKey(sourceId: String, ref: StreamRef, request: StreamRequest, saved
     }
 }
 
-// Every request any stream size could make for this song: the file as it
-// is first, then smaller MP3s, largest first.
-fun requestVariants(ref: StreamRef): List<StreamRequest> =
-    StreamQuality.entries.map { streamRequest(ref.mimeType, ref.bitrate, it) }
+// Every request any stream size and format could make for this song: the
+// file as it is first, then the smaller ones, largest first, and of one size
+// the format in use first.
+fun requestVariants(ref: StreamRef, format: DownloadFormat = DownloadFormat.Mp3): List<StreamRequest> =
+    (listOf(format) + (DownloadFormat.entries - format))
+        .flatMap { each -> StreamQuality.entries.map { streamRequest(ref.mimeType, ref.bitrate, it, each) } }
         .distinct()
         .sortedByDescending { it.maxKbps ?: Int.MAX_VALUE }
 
@@ -174,13 +183,14 @@ fun chooseRequest(
     quality: StreamQuality,
     fullySaved: (String) -> Boolean,
     partlySaved: (String) -> Boolean = { false },
+    format: DownloadFormat = DownloadFormat.Mp3,
     keyOf: (StreamRequest) -> String = { streamCacheKey(sourceId, ref, it) },
 ): StreamRequest {
     ref.pinned?.let { return it }
-    val wanted = streamRequest(ref.mimeType, ref.bitrate, quality)
+    val wanted = streamRequest(ref.mimeType, ref.bitrate, quality, format)
     val key = keyOf
     if (fullySaved(key(wanted))) return wanted
-    val others = requestVariants(ref).filter { it != wanted }
+    val others = requestVariants(ref, format).filter { it != wanted }
     others.firstOrNull { fullySaved(key(it)) }?.let { return it }
     if (partlySaved(key(wanted))) return wanted
     return others.firstOrNull { partlySaved(key(it)) } ?: wanted

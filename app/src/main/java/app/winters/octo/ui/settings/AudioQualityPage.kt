@@ -15,7 +15,13 @@ import app.winters.octo.family.FamilyHub
 import app.winters.octo.family.family
 import app.winters.octo.player.PlayerSettings
 import app.winters.octo.player.StreamPrefs
+import app.winters.octo.playback.DownloadFormat
+import app.winters.octo.playback.STREAM_FORMAT_HELP
+import app.winters.octo.playback.STREAM_FORMAT_MP3_ONLY
 import app.winters.octo.playback.StreamQuality
+import app.winters.octo.playback.startsPartway
+import app.winters.octo.playback.streamDetail
+import app.winters.octo.playback.streamFormatFrom
 import app.winters.octo.subsonic.DeviceQualityMode
 import app.winters.octo.subsonic.StreamQuality as FamilyStreamQuality
 import app.winters.octo.ui.common.Choice
@@ -58,6 +64,13 @@ class AudioQualityViewModel @Inject constructor(
     // Whether the server in use has Family on.
     val familyOn: Boolean get() = (sessions.state.value as? SessionState.SignedIn)?.session?.family == true
 
+    val startsPartway: Boolean
+        get() = (sessions.state.value as? SessionState.SignedIn)?.session?.let { startsPartway(it.extensions, it.isOcto) } ?: true
+
+    fun setFormat(format: DownloadFormat) {
+        viewModelScope.launch { settings.setStreamFormat(format) }
+    }
+
     fun load() {
         viewModelScope.launch { hub.plan() }
     }
@@ -84,7 +97,6 @@ fun AudioQualityPage(onBack: () -> Unit, highlight: String?, vm: AudioQualityVie
     LaunchedEffect(familyOn) { if (familyOn) vm.load() }
     val model = vm.hub.model
     val me = model.me
-    val qualities = StreamQuality.entries
     SettingsPageFrame(SettingsPage.AudioQuality.title, onBack, highlight) {
         if (familyOn && me != null) {
             val quality = me.quality
@@ -120,14 +132,40 @@ fun AudioQualityPage(onBack: () -> Unit, highlight: String?, vm: AudioQualityVie
         val mobileLimit = if (familyOn && me != null) awayLimit(me.quality) else 0
         SettingsGroup(title = if (familyOn) "This app's quality" else "Streaming", icon = OctoIcons.Wifi) {
             if (!applies) NoteRow(appQualityNote(deviceShown = familyOn && me != null && model.deviceMode != null))
-            ChoiceRow(SettingsIndex.StreamWifi, value = prefs.wifi.label, answers = qualities.map { it.label }, onClick = {
-                sheet.show(ChoiceRequest(SettingsIndex.StreamWifi.title, qualities.map { it.choice(wifiLimit) }, qualities.indexOf(prefs.wifi)) { vm.setWifi(qualities[it]) })
-            })
-            ChoiceRow(SettingsIndex.StreamMobile, value = prefs.mobile.label, answers = qualities.map { it.label }, onClick = {
-                sheet.show(ChoiceRequest(SettingsIndex.StreamMobile.title, qualities.map { it.choice(mobileLimit) }, qualities.indexOf(prefs.mobile)) { vm.setMobile(qualities[it]) })
-            })
+            StreamRows(prefs, vm.startsPartway, wifiLimit, mobileLimit, vm::setWifi, vm::setMobile, vm::setFormat)
         }
     }
+}
+
+@Composable
+internal fun StreamRows(
+    prefs: StreamPrefs,
+    startsPartway: Boolean,
+    wifiLimit: Int,
+    mobileLimit: Int,
+    setWifi: (StreamQuality) -> Unit,
+    setMobile: (StreamQuality) -> Unit,
+    setFormat: (DownloadFormat) -> Unit,
+) {
+    val sheet = LocalChoiceSheet.current
+    val qualities = StreamQuality.entries
+    val formats = DownloadFormat.entries
+    val sent = streamFormatFrom(prefs.sentAs, startsPartway)
+    ChoiceRow(SettingsIndex.StreamWifi, value = prefs.wifi.downloadLabel(sent), answers = qualities.map { it.downloadLabel(sent) }, onClick = {
+        sheet.show(ChoiceRequest(SettingsIndex.StreamWifi.title, qualities.map { it.choice(wifiLimit, sent) }, qualities.indexOf(prefs.wifi)) { setWifi(qualities[it]) })
+    })
+    ChoiceRow(SettingsIndex.StreamMobile, value = prefs.mobile.downloadLabel(sent), answers = qualities.map { it.downloadLabel(sent) }, onClick = {
+        sheet.show(ChoiceRequest(SettingsIndex.StreamMobile.title, qualities.map { it.choice(mobileLimit, sent) }, qualities.indexOf(prefs.mobile)) { setMobile(qualities[it]) })
+    })
+    ChoiceRow(
+        SettingsIndex.StreamFormat,
+        value = prefs.sentAs.label,
+        helper = if (sent == prefs.sentAs) STREAM_FORMAT_HELP else STREAM_FORMAT_MP3_ONLY,
+        answers = formats.map { it.label },
+        onClick = {
+            sheet.show(ChoiceRequest(SettingsIndex.StreamFormat.title, formats.map { Choice(it.label, it.streamDetail) }, formats.indexOf(prefs.sentAs)) { setFormat(formats[it]) })
+        },
+    )
 }
 
 // A family quality as its sheet lists it: Original says what it is, a
@@ -142,7 +180,7 @@ private fun QualityOption.choice(limit: Int): Choice = when {
 
 // A size as its sheet lists it, with roughly how much data an hour uses.
 // Under a family limit Original cannot be picked and says why.
-private fun StreamQuality.choice(familyLimit: Int): Choice {
+private fun StreamQuality.choice(familyLimit: Int, sent: DownloadFormat): Choice {
     val kbps = kbps ?: return originalBlockedBy(familyLimit)?.let { Choice(ORIGINAL_LABEL, it, enabled = false) } ?: Choice(ORIGINAL_LABEL)
-    return Choice(label, "MP3, about ${Math.round(kbps * 0.45)} MB an hour")
+    return Choice(label, "${sent.label}, about ${Math.round(kbps * 0.45)} MB an hour")
 }

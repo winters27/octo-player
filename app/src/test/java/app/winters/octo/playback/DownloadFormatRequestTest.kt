@@ -103,3 +103,31 @@ class DownloadFormatRequestTest {
         assertEquals(listOf("k"), dropped)
     }
 }
+
+class StreamFormatRequestTest {
+    @Test
+    fun anOpusOrAacStreamAsksForNoLength() {
+        val opus = streamRequest("audio/flac", 900_000, StreamQuality.Kbps128, DownloadFormat.Opus)
+        assertEquals(mapOf("format" to "opus", "maxBitRate" to "128"), opus.params)
+        assertEquals("audio/opus", opus.mimeType("audio/flac"))
+        assertEquals(mapOf("format" to "aac", "maxBitRate" to "128"), streamRequest("audio/flac", 900_000, StreamQuality.Kbps128, DownloadFormat.Aac).params)
+        assertEquals(StreamRequest(null), streamRequest("audio/mpeg", 128_000, StreamQuality.Kbps128, DownloadFormat.Opus))
+    }
+
+    @Test
+    fun aCopySavedInAnotherFormatPlaysWithoutTheServer() {
+        val ref = StreamRef("server:a", "s1", "audio/flac", 900_000)
+        val mp3 = streamCacheKey("server:a", ref, StreamRequest(128))
+        val picked = chooseRequest("server:a", ref, StreamQuality.Kbps128, fullySaved = { it == mp3 }, format = DownloadFormat.Opus)
+        assertEquals(StreamRequest(128), picked)
+        val none = chooseRequest("server:a", ref, StreamQuality.Kbps128, fullySaved = { false }, format = DownloadFormat.Opus)
+        assertEquals(DownloadFormat.Opus, none.format)
+    }
+
+    @Test
+    fun aServerThatCannotStartPartwayIsAskedForMp3() {
+        assertEquals(DownloadFormat.Mp3, streamFormatFrom(DownloadFormat.Opus, startsPartway(setOf("formPost:1"), isOcto = false)))
+        assertEquals(DownloadFormat.Opus, streamFormatFrom(DownloadFormat.Opus, startsPartway(setOf("transcodeOffset:1"), isOcto = false)))
+        assertEquals(DownloadFormat.Aac, streamFormatFrom(DownloadFormat.Aac, startsPartway(setOf("octoLibrary:1"), isOcto = false)))
+    }
+}

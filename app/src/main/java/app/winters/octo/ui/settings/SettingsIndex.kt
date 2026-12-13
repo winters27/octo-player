@@ -2,6 +2,8 @@ package app.winters.octo.ui.settings
 
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.playback.START_AFTER_SETTING
+import app.winters.octo.playback.STREAM_FORMAT_HELP
+import app.winters.octo.playback.STREAM_FORMAT_TITLE
 import app.winters.octo.radio.SONG_RADIO
 
 import app.winters.octo.covers.PLAYLIST_COVERS_SETTING
@@ -450,6 +452,10 @@ object SettingsIndex {
     val DownloadFormat = add(
         "download_format", SettingsPage.Streaming, "Download format", "What smaller downloads are saved as",
         listOf("opus", "aac", "mp3", "format", "codec", "offline"), section = "Downloads",
+    )
+    val StreamFormat = add(
+        "stream_format", SettingsPage.AudioQuality, STREAM_FORMAT_TITLE, STREAM_FORMAT_HELP,
+        listOf("opus", "aac", "mp3", "format", "codec", "data saver"), section = "This app",
     )
     val WifiOnly = add(
         "wifi_only", SettingsPage.Streaming, "Download on Wi-Fi only", "Downloads wait for Wi-Fi",

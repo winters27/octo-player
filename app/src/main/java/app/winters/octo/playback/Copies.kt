@@ -93,12 +93,11 @@ fun bitrateOf(copy: SourceTrackEntity): Int? {
 }
 
 // What to ask the server for: its file as it is, or a copy capped at
-// `maxKbps` in `format`. Streams are MP3, since every server that makes
-// smaller streams offers it, and a constant-bitrate MP3 has a length the
-// player can seek in and blend; they ask the server for that length up
-// front (`estimate`). A download may be another format, and never asks for
-// an estimated length: a copy of changing bitrate would be cut or padded
-// to it.
+// `maxKbps` in `format`. An MP3 stream asks the server for its length up
+// front (`estimate`), since a constant bitrate has one the player can seek
+// in. Opus and AAC never do, and neither does a download: a copy of changing
+// bitrate would be cut or padded to it. They are sought by time instead (see
+// TimedStreams).
 data class StreamRequest(
     val maxKbps: Int?,
     val format: DownloadFormat = DownloadFormat.Mp3,
@@ -115,10 +114,12 @@ data class StreamRequest(
     fun mimeType(original: String?): String? = if (maxKbps == null) original else format.mimeType
 }
 
-// A lossy file already within the size plays as it is: making it an MP3
-// would only lose quality.
-fun streamRequest(mimeType: String?, bitrate: Int?, quality: StreamQuality): StreamRequest =
-    StreamRequest(smallerKbps(mimeType, bitrate, quality.kbps))
+// A lossy file already within the size plays as it is: making it again would
+// only lose quality.
+fun streamRequest(mimeType: String?, bitrate: Int?, quality: StreamQuality, format: DownloadFormat = DownloadFormat.Mp3): StreamRequest {
+    val cap = smallerKbps(mimeType, bitrate, quality.kbps) ?: return StreamRequest(null)
+    return StreamRequest(cap, format, estimate = format == DownloadFormat.Mp3)
+}
 
 // What a download asks for: the file as it is, or, when it is lossless or
 // bigger than the quality's cap, a copy in the chosen format with no

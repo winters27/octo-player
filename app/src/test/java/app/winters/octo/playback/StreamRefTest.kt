@@ -200,13 +200,16 @@ class StreamRefTest {
     }
 
     @Test
-    fun variantsRunFromTheFileAsItIsDownToTheSmallestMp3() {
-        assertEquals(
-            listOf(StreamRequest(null), StreamRequest(320), StreamRequest(256), StreamRequest(192), StreamRequest(128)),
-            requestVariants(flac),
+    fun variantsRunFromTheFileAsItIsDownToTheSmallest() {
+        fun at(kbps: Int) = listOf(
+            StreamRequest(kbps),
+            StreamRequest(kbps, DownloadFormat.Opus, estimate = false),
+            StreamRequest(kbps, DownloadFormat.Aac, estimate = false),
         )
+        assertEquals(listOf(StreamRequest(null)) + at(320) + at(256) + at(192) + at(128), requestVariants(flac))
         // A 256 kbps MP3 plays as it is at 256 and above.
-        assertEquals(listOf(StreamRequest(null), StreamRequest(192), StreamRequest(128)), requestVariants(mp3))
+        assertEquals(listOf(StreamRequest(null)) + at(192) + at(128), requestVariants(mp3))
+        assertEquals(DownloadFormat.Aac, requestVariants(flac, DownloadFormat.Aac)[1].format)
     }
 
     @Test

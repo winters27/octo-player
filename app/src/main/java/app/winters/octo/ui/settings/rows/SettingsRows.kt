@@ -58,6 +58,7 @@ import app.winters.octo.design.SliderLook
 import app.winters.octo.design.raisedPanel
 import app.winters.octo.ui.common.LocalChoiceSheet
 import app.winters.octo.ui.common.choiceAnchor
+import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.ui.settings.SettingEntry
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -228,7 +229,7 @@ fun ChoiceRow(
     RowFrame(entry, Modifier.choiceAnchor(sheet).clickable(enabled = enabled, role = Role.Button, onClick = onClick)) {
         TitleValue(title, helper, value, enabled, answers = answers, belows = if (helper != null) helpers else emptyList())
         Icon(
-            painterResource(OctoIcons.Chevron),
+            octoIcon(OctoIcons.Chevron),
             contentDescription = null,
             tint = OctoColors.TextMuted,
             modifier = Modifier.size(18.dp).alpha(if (enabled) 1f else 0.5f),
@@ -369,7 +370,7 @@ internal fun MarkOrIcon(@DrawableRes icon: Int, brand: Boolean, tint: Color, siz
     if (brand) {
         Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(size))
     } else {
-        Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(size))
+        Icon(octoIcon(icon), contentDescription = null, tint = tint, modifier = Modifier.size(size))
     }
 }
 

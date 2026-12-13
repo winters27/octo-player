@@ -22,6 +22,7 @@ import app.winters.octo.playback.BetweenSongsKeys
 import app.winters.octo.playback.BetweenSongsWrite
 import app.winters.octo.playback.CopyPreference
 import app.winters.octo.playback.DEFAULT_CROSSFADE_SECONDS
+import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.playback.FadeCurve
 import app.winters.octo.playback.LONGEST_CROSSFADE_SECONDS
 import app.winters.octo.playback.PITCH_RANGE_SEMITONES
@@ -39,6 +40,7 @@ import app.winters.octo.playback.paceOf
 import app.winters.octo.playback.readBetweenSongs
 import app.winters.octo.playback.restoredBetweenSongs
 import app.winters.octo.playback.snapSpeed
+import app.winters.octo.playback.streamFormatOf
 import app.winters.octo.player.immersive.BackgroundPrefs
 import app.winters.octo.radio.DEFAULT_RADIO_DISCOVERY_PERCENT
 import app.winters.octo.radio.RadioAdventure
@@ -161,7 +163,8 @@ data class PlayerPrefs(
 
 // Where songs play from when a server is connected, and how big a stream
 // is on Wi-Fi and on mobile data: Original (the file as it is) by default
-// on both, a smaller MP3 when chosen.
+// on both, a smaller copy when chosen. `format` is the picked Streaming
+// format, null until one is picked; `sentAs` is the one in use.
 @Serializable
 data class StreamPrefs(
     val copies: CopyPreference = CopyPreference.PhoneFirst,
@@ -169,7 +172,10 @@ data class StreamPrefs(
     val mobile: StreamQuality = StreamQuality.Original,
     // How much of a stream is ready before a song starts.
     val startAfter: StartAfter = StartAfter.Short,
-)
+    val format: DownloadFormat? = null,
+) {
+    val sentAs: DownloadFormat get() = streamFormatOf(format, hadSmallerStreams = wifi.kbps != null || mobile.kbps != null)
+}
 
 // The Animated art choice written by its key, the same in every app's
 // backups; one this app does not know reads as Square.
@@ -240,6 +246,7 @@ private val AMBIENT_BAR = booleanPreferencesKey("ambient_bar")
 private val AMBIENT_PAGE_ARTWORK = booleanPreferencesKey("ambient_page_artwork")
 internal val STREAM_WIFI = stringPreferencesKey("stream_wifi")
 internal val STREAM_MOBILE = stringPreferencesKey("stream_mobile")
+internal val STREAM_FORMAT = stringPreferencesKey("stream_format")
 private val START_AFTER = stringPreferencesKey("start_after")
 private val BACKGROUND_MODE = stringPreferencesKey("immersive_background")
 private val BACKGROUND_BRIGHTNESS_CAP = intPreferencesKey("immersive_bg_brightness_cap")
@@ -273,7 +280,18 @@ internal fun streamPrefsOf(stored: Preferences): StreamPrefs {
         wifi = choice(stored[STREAM_WIFI], defaults.wifi),
         mobile = choice(stored[STREAM_MOBILE], defaults.mobile),
         startAfter = choice(stored[START_AFTER], defaults.startAfter),
+        format = stored[STREAM_FORMAT]?.let(DownloadFormat::named),
     )
+}
+
+// Writes a stream size, and with someone's first smaller one the format in
+// use then, so it stays what they were shown as they chose it.
+internal fun MutablePreferences.putStreamSize(key: Preferences.Key<String>, quality: StreamQuality) {
+    if (this[STREAM_FORMAT] == null) {
+        val before = streamPrefsOf(this)
+        if (quality.kbps != null && before.wifi.kbps == null && before.mobile.kbps == null) this[STREAM_FORMAT] = before.sentAs.name
+    }
+    this[key] = quality.name
 }
 
 // The Between songs keys as stored, each null when it is not.
@@ -588,6 +606,7 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
             it[COPIES] = stream.copies.name
             it[STREAM_WIFI] = stream.wifi.name
             it[STREAM_MOBILE] = stream.mobile.name
+            it[STREAM_FORMAT] = stream.sentAs.name
             it[START_AFTER] = stream.startAfter.name
             when (val between = restoredOf(player)) {
                 RestoredBetweenSongs.Untouched -> BetweenSongsKeys.UNTOUCHED_RESTORE_REMOVES.forEach { name -> it -= betweenSongsKeyNamed.getValue(name) }
@@ -601,11 +620,15 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
     }
 
     suspend fun setStreamWifi(quality: StreamQuality) {
-        store.edit { it[STREAM_WIFI] = quality.name }
+        store.edit { it.putStreamSize(STREAM_WIFI, quality) }
     }
 
     suspend fun setStreamMobile(quality: StreamQuality) {
-        store.edit { it[STREAM_MOBILE] = quality.name }
+        store.edit { it.putStreamSize(STREAM_MOBILE, quality) }
+    }
+
+    suspend fun setStreamFormat(format: DownloadFormat) {
+        store.edit { it[STREAM_FORMAT] = format.name }
     }
 
     suspend fun setStartAfter(startAfter: StartAfter) {

@@ -32,3 +32,25 @@ const val DOWNLOAD_FORMAT_HELP = "What smaller downloads are saved as"
 // A download quality as people read it, in the format smaller downloads
 // are made as: "128 kbps Opus", or "Original" for the file as it is.
 fun downloadQualityLabel(kbps: Int?, format: DownloadFormat): String = kbps?.let { "$it kbps ${format.label}" } ?: "Original"
+
+const val STREAM_FORMAT_TITLE = "Streaming format"
+const val STREAM_FORMAT_HELP = "What smaller streams are sent as"
+const val STREAM_FORMAT_MP3_ONLY = "MP3 for now: this server can't start the others partway through a song"
+
+val DownloadFormat.streamDetail: String
+    get() = when (this) {
+        DownloadFormat.Opus -> "Best sound for the data it uses"
+        DownloadFormat.Aac -> "Close to Opus for the data it uses"
+        DownloadFormat.Mp3 -> "Works with every server, a little worse for the data it uses"
+    }
+
+fun streamFormatOf(picked: DownloadFormat?, hadSmallerStreams: Boolean): DownloadFormat =
+    picked ?: if (hadSmallerStreams) DownloadFormat.Mp3 else DownloadFormat.Opus
+
+const val TRANSCODE_OFFSET_EXTENSION = "transcodeOffset"
+
+fun startsPartway(extensions: Set<String>, isOcto: Boolean): Boolean =
+    isOcto || extensions.any { it.startsWith("$TRANSCODE_OFFSET_EXTENSION:") || it.startsWith("octo") }
+
+fun streamFormatFrom(choice: DownloadFormat, startsPartway: Boolean): DownloadFormat =
+    if (startsPartway) choice else DownloadFormat.Mp3

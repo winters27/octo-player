@@ -29,6 +29,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
 import app.winters.octo.catalog.SourceTrackEntity
 import app.winters.octo.connection.ConnectionSecurity
 import app.winters.octo.data.KeptServers
@@ -148,6 +149,17 @@ class Streams internal constructor(
         return streamQualityFor(appPicksQuality(familyOn, family.model.deviceMode), onMobileData(), prefs)
     }
 
+    // The format smaller streams are asked for in: the Streaming format, or
+    // MP3 from a server that cannot start the others partway.
+    private fun format(prefs: StreamPrefs): DownloadFormat = streamFormatFrom(prefs.sentAs, serverStartsPartway())
+
+    private fun serverStartsPartway(): Boolean {
+        val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return false
+        return startsPartway(session.extensions, session.isOcto)
+    }
+
+    private fun requestOf(ref: StreamRef): StreamRequest = current.value.let { ref.request(quality(it), format(it)) }
+
     // Where the queue keeps a server copy.
     fun uriFor(copy: SourceTrackEntity): String = streamUri(refFor(copy))
 
@@ -163,7 +175,7 @@ class Streams internal constructor(
     fun mimeTypeFor(copy: SourceTrackEntity, prefs: StreamPrefs): String? = mimeTypeFor(copy.mimeType, bitrateOf(copy), prefs)
 
     fun mimeTypeFor(mimeType: String?, bitrate: Int?, prefs: StreamPrefs): String? =
-        streamRequest(mimeType, bitrate, quality(prefs)).mimeType(mimeType)
+        streamRequest(mimeType, bitrate, quality(prefs), format(prefs)).mimeType(mimeType)
 
     // What a deck loads songs with: phone files as they are, server songs
     // from their saved copy when there is one, otherwise signed as they open
@@ -173,7 +185,16 @@ class Streams internal constructor(
         songs = DefaultMediaSourceFactory(dataSourceFactory(networkFactory()), extractors()).setLoadErrorHandlingPolicy(Retries(::online)),
         hls = DefaultMediaSourceFactory(networkFactory(), extractors()).setLoadErrorHandlingPolicy(RadioRetries()),
         streams = DefaultMediaSourceFactory(ReconnectingDataSource.Factory(networkFactory()), extractors()).setLoadErrorHandlingPolicy(RadioRetries()),
+        onSong = ::noteListedLength,
     )
+
+    private val listedLengths = ServerDurationCache()
+
+    private fun noteListedLength(item: MediaItem) {
+        val uri = item.localConfiguration?.uri ?: return
+        val listed = item.mediaMetadata.durationMs ?: return
+        if (isStream(uri)) listedLengths.put(uri.toString(), listed)
+    }
 
     // What the scout reads songs with: the same chain the decks play from
     // (the pinned request, the saved copies, signing), so what it reads is
@@ -187,21 +208,30 @@ class Streams internal constructor(
     // Constant-bitrate seeking keeps ADTS AAC and headerless MP3 forward
     // seeking responsive while chooseMeasuredLengthMs + X-Octo-Duration-Ms
     // guard against CBR bitrate estimates poisoning VBR durations.
-    fun extractors(): DefaultExtractorsFactory =
-        DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+    // Smaller streams are read by time (see TimedStreams).
+    fun extractors(): ExtractorsFactory =
+        TimedExtractorsFactory(DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)) { listedLengths.get(it.toString()) }
 
     // `scout`: the scout's chain, whose reads never stand for a play's first
     // read (see freshen).
-    private fun dataSourceFactory(network: DataSource.Factory, scout: Boolean = false): DataSource.Factory = streamSources(
-        network = network,
-        isStream = ::isStream,
-        pin = { pin(it, scout) },
-        sign = { sign(it, played = true, scout = scout) },
-        cached = ::cachedFactory,
-        keeping = ::keepsCopy,
-        shapes = saved.shapes,
-        onDuration = ::rememberServerDuration,
-    )
+    private fun dataSourceFactory(network: DataSource.Factory, scout: Boolean = false): DataSource.Factory {
+        val signing = { uri: Uri -> sign(uri, played = true, scout = scout) }
+        val pinning = { uri: Uri -> pin(uri, scout) }
+        val songs = streamSources(
+            network = network,
+            isStream = ::isStream,
+            pin = pinning,
+            sign = signing,
+            cached = ::cachedFactory,
+            keeping = ::keepsCopy,
+            shapes = saved.shapes,
+            onDuration = ::rememberServerDuration,
+        )
+        return timedSources(songs, signedSources(network, ::isStream, signing), ::isStream, pinning, ::savedWhole, ::serverStartsPartway)
+    }
+
+    private fun savedWhole(uri: Uri): Boolean =
+        keepsCopy(uri) && parseStreamUri(uri.toString())?.let(::cacheKey)?.let(saved::isFullySaved) == true
 
     // Whether a song plays through its saved copy, which fills as it plays:
     // every server song while songs are kept, and a song found online only
@@ -234,7 +264,7 @@ class Streams internal constructor(
     fun pinned(ref: StreamRef): StreamRef {
         if (ref.pinned != null) return ref
         val source = ref.sourceId ?: currentSourceId() ?: return ref
-        val request = chooseRequest(source, ref, quality(current.value), saved::isFullySaved, saved::isPartlySaved) {
+        val request = chooseRequest(source, ref, quality(current.value), saved::isFullySaved, saved::isPartlySaved, format(current.value)) {
             savedCopyKey(source, ref, it, saved.copies)
         }
         return ref.copy(sourceId = source).pin(request)
@@ -242,7 +272,7 @@ class Streams internal constructor(
 
     // What another device on the Wi-Fi is sent for a server song: the
     // pinned request, or the one for streaming on Wi-Fi, since casting
-    // always is.
+    // always is. A smaller one is always MP3, which every device plays.
     fun deviceRequest(ref: StreamRef): StreamRequest = ref.pinned ?: streamRequest(ref.mimeType, ref.bitrate, current.value.wifi)
 
     // A signed address for another device on the network to fetch a
@@ -281,7 +311,7 @@ class Streams internal constructor(
     // The name a song is saved under, or null when no server is known for it.
     fun cacheKey(ref: StreamRef): String? {
         val source = ref.sourceId ?: currentSourceId() ?: return null
-        return savedCopyKey(source, ref, ref.request(quality(current.value)), saved.copies)
+        return savedCopyKey(source, ref, requestOf(ref), saved.copies)
     }
 
     // The type a song's saved copy was noted as, if it has one: what a relay
@@ -396,7 +426,7 @@ class Streams internal constructor(
         // since. A song kept under this server's old address, before it was
         // edited, still plays.
         if (fromAnotherServer(ref, session.sourceId)) throw StreamUnavailable("Another server's song")
-        val request = ref.request(quality(current.value))
+        val request = requestOf(ref)
         val (token, beats) = playStreamTokenAndBeats(
             played = played,
             scout = scout,
@@ -406,7 +436,7 @@ class Streams internal constructor(
             restarts = restarts::of,
             reportPlays = reportPlays(),
         )
-        return client.url("stream", streamParams(ref.serverId, request, token, beats)).toString().toUri()
+        return client.url("stream", streamParams(ref.serverId, request, token, beats, ref.startSeconds)).toString().toUri()
     }
 
     // The entry plays again from its start as a new play: its next requests
@@ -485,10 +515,12 @@ internal fun streamParams(
     request: StreamRequest,
     token: String?,
     beats: Boolean = false,
+    startSeconds: Long? = null,
 ): Map<String, String> =
     mapOf("id" to serverId) +
-        request.params +
+        request.params.let { if (startSeconds == null) it else it - "estimateContentLength" } +
         listOfNotNull(
+            startSeconds?.let { "timeOffset" to "$it" },
             token?.let { PLAY_TOKEN_PARAM to it },
             if (beats && token != null) OCTO_BEATS_PARAM to "1" else null,
         )
@@ -548,6 +580,7 @@ internal class RadioAwareSources(
     private val songs: MediaSource.Factory,
     private val hls: MediaSource.Factory,
     private val streams: MediaSource.Factory,
+    private val onSong: (MediaItem) -> Unit = {},
 ) : MediaSource.Factory {
     override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory = apply {
         listOf(songs, hls, streams).forEach { it.setDrmSessionManagerProvider(drmSessionManagerProvider) }
@@ -561,7 +594,10 @@ internal class RadioAwareSources(
     override fun getSupportedTypes(): IntArray = (songs.supportedTypes + hls.supportedTypes).distinct().toIntArray()
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource = when (radioLoader(mediaItem.mediaId)) {
-        RadioLoader.None -> songs.createMediaSource(mediaItem)
+        RadioLoader.None -> {
+            onSong(mediaItem)
+            songs.createMediaSource(mediaItem)
+        }
         RadioLoader.Hls -> hls.createMediaSource(mediaItem)
         RadioLoader.Stream -> streams.createMediaSource(mediaItem)
     }
@@ -616,7 +652,19 @@ internal fun streamSources(
 }
 
 @OptIn(UnstableApi::class)
-private fun signedSources(upstream: DataSource.Factory, isStream: (Uri) -> Boolean, sign: (Uri) -> Uri): DataSource.Factory =
+internal fun timedSources(
+    songs: DataSource.Factory,
+    partway: DataSource.Factory,
+    isStream: (Uri) -> Boolean,
+    pin: (Uri) -> Uri,
+    savedWhole: (Uri) -> Boolean,
+    startsPartway: () -> Boolean,
+): DataSource.Factory = DataSource.Factory {
+    TimedStreamDataSource(songs.createDataSource(), partway.createDataSource(), isStream, pin, savedWhole, startsPartway)
+}
+
+@OptIn(UnstableApi::class)
+internal fun signedSources(upstream: DataSource.Factory, isStream: (Uri) -> Boolean, sign: (Uri) -> Uri): DataSource.Factory =
     ResolvingDataSource.Factory(upstream) { spec -> if (isStream(spec.uri)) spec.withUri(sign(spec.uri)) else spec }
 
 // Opens server songs and everything else from different sources, picked
