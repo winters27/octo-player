@@ -233,6 +233,7 @@ struct NoHighlight: ButtonStyle {
 /// The right-hand glass: the round now-playing button, or the small player grown from it. Its
 /// contents lean with a swipe; sideways skips, up opens the player. With no song, no swipes.
 /// Both faces stay built, the one out of sight at rest, so a tap never waits for one to be made.
+/// The player takes only the glass's own width, so the round button keeps its place in the glass.
 private struct NowPlayingGlass: View {
     let fullWidth: CGFloat
     let shown: Bool
@@ -251,7 +252,7 @@ private struct NowPlayingGlass: View {
             if hasSong {
                 MiniPlayerPill(shown: shown, open: openPlayer)
                     .frame(width: fullWidth, height: ShellMeasures.barHeight)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                     .clipShape(Capsule())
                     .opacity(shown ? 1 : 0)
                     .allowsHitTesting(shown)

@@ -29,6 +29,15 @@ import Testing
         #expect(code.contains("flight.barFrame = now ? place.frame : nil"))
     }
 
+    /// Red when the small player, built but out of sight, widens the glass again and pushes the
+    /// round button, its cover and its taps out of view.
+    @Test func theHiddenPlayerLeavesTheRoundButtonItsPlace() throws {
+        let code = try MemorySourceTests.code("Octo/Shell/OctoBar.swift")
+        let glass = try Self.part(code, from: "private struct NowPlayingGlass", to: "struct NowPlayingFace")
+        let pill = try Self.part(glass, from: "MiniPlayerPill(", to: ".clipShape(")
+        #expect(pill.contains(".frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)"))
+    }
+
     /// Red when the shell reads the bar's mode again, so opening the small player lays out every page.
     @Test func onlyTheBarReadsItsMode() throws {
         let code = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
