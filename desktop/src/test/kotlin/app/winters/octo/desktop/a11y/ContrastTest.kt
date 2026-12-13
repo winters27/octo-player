@@ -437,7 +437,7 @@ class ContrastTest {
     // 4.5 or more; its main words at 7.
     @Test(timeout = 400_000)
     fun theSignInPageReadsInEveryTheme() {
-        val spots = A11yScene(folder.newFolder(), height = 1_600, reduceMotion = true).use { s ->
+        val spots = A11yScene(folder.newFolder(), height = 2_000, reduceMotion = true).use { s ->
             s.onUi { s.app.signOut() }
             s.settleDone(1_000).close()
             val form = { s.app.signInForm }
