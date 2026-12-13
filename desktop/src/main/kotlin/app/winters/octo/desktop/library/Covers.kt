@@ -11,6 +11,7 @@ import app.winters.octo.catalog.isDrawnCoverId
 import app.winters.octo.design.LocalReduceMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.ArtworkShape
 import app.winters.octo.design.Glyph
@@ -376,7 +378,9 @@ val COVER_RETRY_MS = listOf(2_000L, 5_000L, 15_000L, 45_000L)
 // for the playing song, whose cover Octo may still be looking up. A copy
 // of the cover at another size already in memory shows at once while the
 // one asked for loads; for the playing song's (`retry`), a smaller copy
-// kept on the disk shows too.
+// kept on the disk shows too. `side` is its size where the caller knows
+// it: measuring for it costs more than the rest of the cover, which a list
+// of them pays in the frame it opens in.
 @Composable
 fun Cover(
     coverId: String?,
@@ -385,78 +389,97 @@ fun Cover(
     online: Boolean = false,
     placeholder: ImageVector = OctoIcons.Album,
     retry: Boolean = false,
+    side: Dp? = null,
+) {
+    val framed = modifier.clip(shape).background(OctoColors.BackgroundTertiary)
+    if (side != null) {
+        Box(framed, contentAlignment = Alignment.Center) { CoverPicture(coverId, side, side, shape, online, placeholder, retry) }
+    } else {
+        BoxWithConstraints(framed, contentAlignment = Alignment.Center) {
+            CoverPicture(coverId, maxWidth, maxHeight, shape, online, placeholder, retry)
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.CoverPicture(
+    coverId: String?,
+    width: Dp,
+    height: Dp,
+    shape: Shape,
+    online: Boolean,
+    placeholder: ImageVector,
+    retry: Boolean,
 ) {
     val client = LocalCovers.current
     val context = LocalPlatformContext.current
-    BoxWithConstraints(modifier.clip(shape).background(OctoColors.BackgroundTertiary), contentAlignment = Alignment.Center) {
-        val px = with(LocalDensity.current) { maxOf(maxWidth, maxHeight).roundToPx() }
-        // The glyph sits under the picture, so a cover the server has none
-        // for (or that fails) still shows what it stands for.
-        Glyph(placeholder, size = (maxWidth * 0.36f).coerceIn(12.dp, 64.dp), tint = OctoColors.Third.copy(alpha = 0.8f), exact = true)
-        if (coverId != null && client != null) {
-            val revision = CoverRevisions.versionOf(coverId)
-            val bucket = coverBucket(coverFetchPx(px))
-            val key = coverKey(client.primaryUrl.host, coverId, bucket, online)
-            // With motion reduced a cover is simply there, without fading in.
-            val still = LocalReduceMotion.current
-            var attempt by remember(key, revision) { mutableIntStateOf(0) }
-            var failed by remember(key, revision, attempt) { mutableStateOf(false) }
-            // Asking again goes to the server, past a copy on disk that
-            // would not draw.
-            val again = attempt > 0
-            val request = remember(key, revision, still, again) {
+    val px = with(LocalDensity.current) { maxOf(width, height).roundToPx() }
+    // The glyph sits under the picture, so a cover the server has none
+    // for (or that fails) still shows what it stands for.
+    Glyph(placeholder, size = (width * 0.36f).coerceIn(12.dp, 64.dp), tint = OctoColors.Third.copy(alpha = 0.8f), exact = true)
+    if (coverId != null && client != null) {
+        val revision = CoverRevisions.versionOf(coverId)
+        val bucket = coverBucket(coverFetchPx(px))
+        val key = coverKey(client.primaryUrl.host, coverId, bucket, online)
+        // With motion reduced a cover is simply there, without fading in.
+        val still = LocalReduceMotion.current
+        var attempt by remember(key, revision) { mutableIntStateOf(0) }
+        var failed by remember(key, revision, attempt) { mutableStateOf(false) }
+        // Asking again goes to the server, past a copy on disk that
+        // would not draw.
+        val again = attempt > 0
+        val request = remember(key, revision, still, again) {
+            coverRequest(context, client, coverId, bucket, online)
+                .placeholderMemoryCacheKey(if (revision > 0) null else coverInMemory(SingletonImageLoader.get(context), client.primaryUrl.host, coverId, bucket, online))
+                .apply { if (again) diskCachePolicy(CachePolicy.WRITE_ONLY) }
+                .crossfade(!still)
+                .build()
+        }
+        var sharp by remember(key, revision) { mutableStateOf(false) }
+        if (retry && !sharp && revision == 0 && bucket > CoverBuckets.first()) {
+            val kept = remember(key) {
                 coverRequest(context, client, coverId, bucket, online)
-                    .placeholderMemoryCacheKey(if (revision > 0) null else coverInMemory(SingletonImageLoader.get(context), client.primaryUrl.host, coverId, bucket, online))
-                    .apply { if (again) diskCachePolicy(CachePolicy.WRITE_ONLY) }
-                    .crossfade(!still)
+                    .networkCachePolicy(CachePolicy.DISABLED)
+                    .memoryCachePolicy(CachePolicy.READ_ONLY)
+                    .diskCachePolicy(CachePolicy.READ_ONLY)
+                    .crossfade(false)
                     .build()
             }
-            var sharp by remember(key, revision) { mutableStateOf(false) }
-            if (retry && !sharp && revision == 0 && bucket > CoverBuckets.first()) {
-                val kept = remember(key) {
-                    coverRequest(context, client, coverId, bucket, online)
-                        .networkCachePolicy(CachePolicy.DISABLED)
-                        .memoryCachePolicy(CachePolicy.READ_ONLY)
-                        .diskCachePolicy(CachePolicy.READ_ONLY)
-                        .crossfade(false)
-                        .build()
-                }
-                AsyncImage(
-                    model = kept,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    filterQuality = FilterQuality.Medium,
-                )
-            }
-            LaunchedEffect(failed) {
-                val wait = COVER_RETRY_MS.getOrNull(attempt)?.takeIf { failed && retry } ?: return@LaunchedEffect
-                delay(wait)
-                attempt++
-            }
-            // A new attempt is a new image, which asks again.
-            key(attempt, revision) {
-                AsyncImage(
-                    model = request,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    filterQuality = FilterQuality.Medium,
-                    onState = { state ->
-                        when (state) {
-                            is AsyncImagePainter.State.Error -> failed = true
-                            is AsyncImagePainter.State.Success -> {
-                                sharp = true
-                                if (state.result.dataSource == DataSource.NETWORK) CoverArrivals.arrived(coverId)
-                            }
-                            else -> Unit
-                        }
-                    },
-                )
-            }
+            AsyncImage(
+                model = kept,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                filterQuality = FilterQuality.Medium,
+            )
         }
-        Box(Modifier.matchParentSize().artworkRim(shape))
+        LaunchedEffect(failed) {
+            val wait = COVER_RETRY_MS.getOrNull(attempt)?.takeIf { failed && retry } ?: return@LaunchedEffect
+            delay(wait)
+            attempt++
+        }
+        // A new attempt is a new image, which asks again.
+        key(attempt, revision) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                filterQuality = FilterQuality.Medium,
+                onState = { state ->
+                    when (state) {
+                        is AsyncImagePainter.State.Error -> failed = true
+                        is AsyncImagePainter.State.Success -> {
+                            sharp = true
+                            if (state.result.dataSource == DataSource.NETWORK) CoverArrivals.arrived(coverId)
+                        }
+                        else -> Unit
+                    }
+                },
+            )
+        }
     }
+    Box(Modifier.matchParentSize().artworkRim(shape))
 }
 
 // Shrinks a cover to the size it is drawn at by averaging its pixels:

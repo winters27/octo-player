@@ -111,4 +111,18 @@ class UxGuardrailsTest {
         assertEquals(listOf("a", "b"), queue.played.map { it.song.id })
         assertTrue(queue.upcoming.isEmpty())
     }
+
+    // Red when the Genres page builds every cover in one frame again, or a
+    // long list's covers each measure for a size the list already knows.
+    @Test
+    fun longListsOfCoversNeverHoldTheWindow() {
+        val genres = File(root, "pages/GenrePages.kt").readText()
+        assertTrue(genres.contains("withFrameNanos { }\n                filled += GENRES_A_FRAME") || genres.contains("withFrameNanos { }\r\n                filled += GENRES_A_FRAME"))
+        assertTrue(genres.contains("side = PageSize.Mosaic"))
+        for (list in listOf("ui/SongTable.kt", "ui/SidePanels.kt", "ui/Omnibox.kt")) {
+            val covers = File(root, list).readLines().filter { Regex("""\bCover\([a-z.]*song""", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+            assertTrue(list, covers.isNotEmpty())
+            for (cover in covers) assertTrue("$list: $cover", cover.contains("side = "))
+        }
+    }
 }

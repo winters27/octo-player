@@ -13,14 +13,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.winters.octo.design.Corner
@@ -76,6 +79,17 @@ fun GenresPage(app: AppState, visit: Visit) {
         val covers by produceState(emptyMap<String, List<String>>(), index) {
             value = withContext(Dispatchers.Default) { genreCovers(index) }
         }
+        // Four covers a genre across a whole screen of them at once held the
+        // window for a third of a second, so they fill in from the top, a
+        // few genres a frame.
+        var filled by remember(covers) { mutableIntStateOf(0) }
+        LaunchedEffect(covers) {
+            if (covers.isEmpty()) return@LaunchedEffect
+            while (filled < genres.size) {
+                withFrameNanos { }
+                filled += GENRES_A_FRAME
+            }
+        }
         LazyVerticalGrid(
             GridCells.Adaptive(PageSize.GenreLine),
             Modifier.scrollbar(grid, LocalBottomRoom.current),
@@ -93,10 +107,16 @@ fun GenresPage(app: AppState, visit: Visit) {
                     )
                 }
             }
-            items(genres, key = { it.name }) { genre -> GenreLine(genre, covers[genre.name.lowercase()].orEmpty()) { app.navigator.go(Page.Genre(genre.name)) } }
+            itemsIndexed(genres, key = { _, genre -> genre.name }) { at, genre ->
+                val ready = filled >= genres.size || at - grid.firstVisibleItemIndex < filled
+                GenreLine(genre, if (ready) covers[genre.name.lowercase()].orEmpty() else emptyList()) { app.navigator.go(Page.Genre(genre.name)) }
+            }
         }
     }
 }
+
+// How many genres' covers are built in one frame as the page fills in.
+private const val GENRES_A_FRAME = 4
 
 // One genre in the list.
 @Composable
@@ -106,7 +126,7 @@ private fun GenreLine(genre: GenreCount, covers: List<String>, onOpen: () -> Uni
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.L),
     ) {
-        Mosaic(covers, Modifier.size(PageSize.Mosaic))
+        Mosaic(covers, Modifier.size(PageSize.Mosaic), side = PageSize.Mosaic)
         Column(Modifier.weight(1f)) {
             Txt(genre.name, DesktopType.emphasis)
             Txt(genreCounts(genre.songs, genre.albums), DesktopType.meta, OctoColors.TextMuted)

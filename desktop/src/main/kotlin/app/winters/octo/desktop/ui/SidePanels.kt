@@ -575,7 +575,7 @@ private fun QueueRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.M + Space.Xxs),
         ) {
-            Cover(song.coverArt, Modifier.size(RowHeight.Roomy - Space.L), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs)
+            Cover(song.coverArt, Modifier.size(RowHeight.Roomy - Space.L), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, side = RowHeight.Roomy - Space.L)
             Column(Modifier.weight(1f)) {
                 // The keyboard's row shows its cut title whole.
                 CompositionLocalProvider(LocalKeyboardHere provides (focused && ringed)) {
