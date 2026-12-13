@@ -1,0 +1,140 @@
+package app.winters.octo.look
+
+import android.content.Context
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import app.winters.octo.covers.lchToArgb
+import app.winters.octo.covers.toLch
+import app.winters.octo.player.immersive.relativeLuminance
+import app.winters.octo.theme.AppLook
+import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.experimental.LazyApplication
+import kotlin.math.cbrt
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
+@Config(sdk = [35], qualifiers = LOOK_PHONE, shadows = [WallpaperColors::class, SongUnderWay::class], instrumentedPackages = ["androidx.compose.material3", "app.winters.octo.playback"])
+class MaterialLookShotsTest {
+    init {
+        preparePhone()
+    }
+
+    @get:Rule
+    val rule = createEmptyComposeRule()
+
+    private val stage = LookStage(rule)
+
+    @Before
+    fun asked() = assumeTrue(shotsAsked())
+
+    @After
+    fun close() = stage.close()
+
+    @Test
+    fun everyWallpaper() {
+        stage.open { it.themes.pickLook(AppLook.Material) }
+        stage.steadyHome(false)
+        for ((name, hue) in listOf("coast" to COAST, "rosewood" to ROSEWOOD)) {
+            for (night in listOf(true, false)) {
+                stage.turn(night) { Wallpaper.hue = hue }
+                val folder = "look/material-$name-${if (night) "dark" else "light"}"
+                stage.walk(folder)
+                stage.tap("Harbor Lights")
+                stage.tab("More")
+                stage.shoot(folder, "menu")
+                stage.back()
+                stage.tab("Home")
+                stage.openPlayer()
+                stage.shoot(folder, "player")
+                stage.back()
+            }
+        }
+        stage.turn(night = false) { RuntimeEnvironment.setFontScale(1.6f) }
+        stage.walk("look/material-large-text")
+    }
+}
+
+private const val COAST = 235.0
+private const val ROSEWOOD = 10.0
+
+// Stand-ins for the colors Android makes from a wallpaper: each system role
+// at Material's own tone (CIE lightness), in the wallpaper's hue.
+object Wallpaper {
+    var hue = COAST
+
+    private val primary: (Int) -> Int = { tone(it, 0.095, hue) }
+    private val secondary: (Int) -> Int = { tone(it, 0.035, hue) }
+    private val tertiary: (Int) -> Int = { tone(it, 0.065, hue + 60) }
+    private val neutral: (Int) -> Int = { tone(it, 0.008, hue) }
+    private val variant: (Int) -> Int = { tone(it, 0.016, hue) }
+
+    fun color(role: String): Int? {
+        val night = role.endsWith("_dark")
+        fun at(dark: Int, light: Int) = if (night) dark else light
+        return when (role.removePrefix("system_").removeSuffix("_dark").removeSuffix("_light")) {
+            "primary" -> primary(at(80, 40))
+            "on_primary" -> primary(at(20, 100))
+            "primary_container" -> primary(at(30, 90))
+            "on_primary_container" -> primary(at(90, 10))
+            "secondary" -> secondary(at(80, 40))
+            "on_secondary" -> secondary(at(20, 100))
+            "secondary_container" -> secondary(at(30, 90))
+            "on_secondary_container" -> secondary(at(90, 10))
+            "tertiary" -> tertiary(at(80, 40))
+            "on_tertiary" -> tertiary(at(20, 100))
+            "tertiary_container" -> tertiary(at(30, 90))
+            "on_tertiary_container" -> tertiary(at(90, 10))
+            "background", "surface" -> neutral(at(6, 98))
+            "on_background", "on_surface" -> neutral(at(90, 10))
+            "surface_variant" -> variant(at(30, 90))
+            "on_surface_variant" -> variant(at(80, 30))
+            "surface_dim" -> neutral(at(6, 87))
+            "surface_bright" -> neutral(at(24, 98))
+            "surface_container_lowest" -> neutral(at(4, 100))
+            "surface_container_low" -> neutral(at(10, 96))
+            "surface_container" -> neutral(at(12, 94))
+            "surface_container_high" -> neutral(at(17, 92))
+            "surface_container_highest" -> neutral(at(22, 90))
+            "outline" -> variant(at(60, 50))
+            "outline_variant" -> variant(at(30, 80))
+            else -> null
+        }
+    }
+
+    private fun tone(target: Int, chroma: Double, hue: Double): Int {
+        if (target >= 100) return android.graphics.Color.WHITE
+        var low = 0.0
+        var high = 1.0
+        val h = toLch(android.graphics.Color.HSVToColor(floatArrayOf(((hue + 360) % 360).toFloat(), 0.6f, 0.8f))).h
+        repeat(24) {
+            val middle = (low + high) / 2
+            if (lightness(lchToArgb(middle, chroma, h)) < target) low = middle else high = middle
+        }
+        return lchToArgb(high, chroma, h)
+    }
+
+    private fun lightness(argb: Int): Double {
+        val y = relativeLuminance(argb)
+        return if (y > 216.0 / 24389.0) 116.0 * cbrt(y) - 16.0 else y * 24389.0 / 27.0
+    }
+}
+
+@Implements(className = "androidx.compose.material3.ColorResourceHelper", isInAndroidSdk = false)
+class WallpaperColors {
+    @Implementation
+    fun `getColor-WaAFU9c`(context: Context, id: Int): Long {
+        val argb = Wallpaper.color(context.resources.getResourceEntryName(id)) ?: context.resources.getColor(id, context.theme)
+        return androidx.compose.ui.graphics.Color(argb).value.toLong()
+    }
+}
