@@ -27,6 +27,7 @@ import app.winters.octo.playback.carHomeAnswer
 import app.winters.octo.server.RemoteQueue
 import app.winters.octo.server.ResumeOffer
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.runBlocking
 import app.winters.octo.playback.CarLook
 import app.winters.octo.playback.CarNode
 import app.winters.octo.playback.carBytes
@@ -175,7 +176,7 @@ class CarItemSizeTest {
             outsideFailed = false,
             top = RankedTracks(long(400), "lastfm", List(20) { RankedTrack(it + 1, song("find:top$it"), 1) }),
         )
-        val items = car.searchItems(answer)
+        val items = runBlocking { car.searchItems(answer) }
         assertTrue(items.sumOf(::carBytes) <= CAR_ANSWER_BUDGET)
         val truncate = Class.forName("androidx.media3.session.MediaUtils")
             .getDeclaredMethod("truncateListBySize", List::class.java, Int::class.javaPrimitiveType)

@@ -14,8 +14,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.winters.octo.catalog.AlbumEntity
 import app.winters.octo.catalog.ArtistEntity
+import app.winters.octo.catalog.NewItem
 import app.winters.octo.catalog.PlaylistEntity
-import app.winters.octo.catalog.PlaylistItemEntity
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.searchKey
 import app.winters.octo.playback.CarNode
@@ -88,10 +88,9 @@ class CarBrowseTest {
         runBlocking {
             entry.catalog().replaceAll(tracks, albums, listOf(artist))
             playlists.forEachIndexed { n, list ->
-                entry.user().insertPlaylist(list)
-                entry.user().insertPlaylistItems(
-                    (0..1).map { k -> PlaylistItemEntity(playlistId = list.id, trackId = "cartest:track:${n * 2 + k}", relinkKey = "cartest:track:${n * 2 + k}", position = k) },
-                )
+                entry.playlistSets().create(list) { write ->
+                    write((0..1).map { k -> "cartest:track:${n * 2 + k}" }.map { NewItem(trackId = it, relinkKey = it) })
+                }
             }
         }
         instrumentation.runOnMainSync {
@@ -112,7 +111,7 @@ class CarBrowseTest {
     fun empty() {
         if (connected.count == 0L) instrumentation.runOnMainSync { browser.disconnect() }
         runBlocking {
-            playlists.forEach { entry.user().deletePlaylist(it.id) }
+            playlists.forEach { entry.playlistSets().deletePlaylist(it.id) }
             entry.catalog().replaceAll(emptyList(), emptyList(), emptyList())
         }
     }

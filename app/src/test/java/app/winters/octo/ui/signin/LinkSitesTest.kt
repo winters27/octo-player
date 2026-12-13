@@ -92,7 +92,7 @@ class LinkSitesTest {
             "onDone()",
             "GlazeButton(\"Sign in with a password\", vm::stopJoin, enabled = !vm.committing,",
             "readOnly = vm.holdsSignUp,",
-            "SchemeButton(vm.scheme, enabled = !vm.holdsSignUp, onClick = vm::toggleScheme)",
+            "SchemeButton(vm.address, vm.scheme, enabled = !vm.holdsSignUp, onClick = vm::toggleScheme)",
             "Modifier.bringIntoViewRequester(seen)",
         ).forEach { assertTrue(it, all.contains(it)) }
         // The trust question's own popup window cannot be built in a unit

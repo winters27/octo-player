@@ -454,7 +454,6 @@ class ContrastTest {
                     Triple(SIGN_IN_INTRO, "line (secondary)", 4.5),
                     Triple(SIGN_IN_KINDS, "second line (secondary)", 4.5),
                     Triple(SignInWords.SERVER_ADDRESS, "field name (muted)", 4.5),
-                    Triple("https", "scheme button (main)", 7.0),
                     Triple(SignInWords.REQUIRED, "placeholder (muted)", 4.5),
                     Triple("Remember password", "switch name (secondary)", 4.5),
                     Triple(rememberCaption(true), "switch line (muted)", 4.5),
@@ -478,6 +477,7 @@ class ContrastTest {
                 val called = s.settleDone(700)
                 keep(called, "contrast-theme-sign-in-callout-${theme.name.lowercase()}")
                 val error = s.spots(called, "${theme.label} callout", listOf(
+                    Triple("https", "scheme word (secondary)", 4.5),
                     Triple(GatewayWords.inGroup(form().result!!.second), "error note (error words)", 4.5),
                     Triple(GatewayWords.POINTER, "pointer (error words)", 4.5),
                 ))

@@ -1,6 +1,7 @@
 package app.winters.octo
 
 import app.winters.octo.catalog.CatalogDao
+import app.winters.octo.catalog.PlaylistSets
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.playback.CarLibrary
 import app.winters.octo.playback.PlaylistStore
@@ -19,5 +20,6 @@ interface CarTestEntry {
     fun user(): UserDao
     fun car(): CarLibrary
     fun playlists(): PlaylistStore
+    fun playlistSets(): PlaylistSets
     fun sorting(): SortSettings
 }
