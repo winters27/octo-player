@@ -14,9 +14,12 @@ struct TransitionProfileBody: Decodable {
 
 extension SubsonicClient {
     /// The signed address of a server song for one request: its id there and the request's
-    /// parameters. A fresh signature every time, so never keep it.
-    public func streamURL(serverId: String, request: StreamRequest) -> URL {
-        url("stream", [("id", serverId)] + request.params)
+    /// parameters, from the second `startSeconds` of the song when given, which then has no length to
+    /// ask for. A fresh signature every time, so never keep it.
+    public func streamURL(serverId: String, request: StreamRequest, startSeconds: Int? = nil) -> URL {
+        guard let startSeconds, startSeconds > 0 else { return url("stream", [("id", serverId)] + request.params) }
+        let params = request.params.filter { $0.0 != "estimateContentLength" }
+        return url("stream", [("id", serverId)] + params + [("timeOffset", "\(startSeconds)")])
     }
 
     /// A song's transition profile, or `ready = false` while the server has none. Only for

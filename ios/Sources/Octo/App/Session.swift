@@ -45,6 +45,9 @@ final class Session {
         return isOctoServer(probed: active.isOcto, serverType: active.serverType ?? profile?.info.type, extensions: extensions)
     }
 
+    /// Whether the server in use makes a smaller stream from a place in the song.
+    var startsPartway: Bool { OctoKit.startsPartway(extensions: extensions, isOcto: runsOcto) }
+
     /// Whether the server in use has Family on.
     var family: Bool { client != nil && extensions.contains("\(octoFamily):1") }
 

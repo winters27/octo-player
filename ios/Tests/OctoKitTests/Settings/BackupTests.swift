@@ -21,7 +21,7 @@ import Testing
         player.skipSilence = true
         player.resumeBluetooth = true
         b.player = PlayerBackup(player)
-        b.streaming = StreamPrefs(copies: .bestQuality, wifi: .mp3(kbps: 320), mobile: .mp3(kbps: 128))
+        b.streaming = StreamPrefs(copies: .bestQuality, wifi: .mp3(kbps: 320), mobile: .mp3(kbps: 128), format: .aac)
         var parametric = SoundSettings()
         parametric.eqEnabled = true
         parametric.mode = .parametric

@@ -595,16 +595,29 @@ public struct StreamPrefs: Sendable, Equatable, Codable {
     public var wifi: StreamQuality = .original
     public var mobile: StreamQuality = .original
     public var startAfter: StartAfter = .short
+    /// The picked Streaming format, nil until one is picked; `sentAs` is the one in use.
+    public var format: DownloadFormat?
 
     public init(copies: CopyPreference = .phoneFirst, wifi: StreamQuality = .original, mobile: StreamQuality = .original,
-                startAfter: StartAfter = .short) {
+                startAfter: StartAfter = .short, format: DownloadFormat? = nil) {
         self.copies = copies
         self.wifi = wifi
         self.mobile = mobile
         self.startAfter = startAfter
+        self.format = format
     }
 
-    enum CodingKeys: String, CodingKey { case copies, wifi, mobile, startAfter }
+    public var hasSmallerStreams: Bool { wifi.kbps != nil || mobile.kbps != nil }
+
+    public var sentAs: DownloadFormat { .forStreams(picked: format, hadSmallerStreams: hasSmallerStreams) }
+
+    /// The format to keep as `quality` is chosen: someone's first smaller stream keeps the one
+    /// they were shown as they chose it.
+    public func formatKept(choosing quality: StreamQuality) -> DownloadFormat? {
+        format ?? (quality.kbps != nil && !hasSmallerStreams ? sentAs : nil)
+    }
+
+    enum CodingKeys: String, CodingKey { case copies, wifi, mobile, startAfter, format }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -612,6 +625,7 @@ public struct StreamPrefs: Sendable, Equatable, Codable {
         wifi = c.choice(.wifi, or: .original)
         mobile = c.choice(.mobile, or: .original)
         startAfter = c.choice(.startAfter, or: .short)
+        format = ((try? c.decodeIfPresent(String.self, forKey: .format)) ?? nil).flatMap(DownloadFormat.init(rawValue:))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -620,6 +634,7 @@ public struct StreamPrefs: Sendable, Equatable, Codable {
         try c.encode(wifi.storedName, forKey: .wifi)
         try c.encode(mobile.storedName, forKey: .mobile)
         try c.encode(startAfter.storedName, forKey: .startAfter)
+        try c.encodeIfPresent(format?.rawValue, forKey: .format)
     }
 }
 

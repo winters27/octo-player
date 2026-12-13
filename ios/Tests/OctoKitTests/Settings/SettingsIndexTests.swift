@@ -25,6 +25,12 @@ private let longDashes: [Character] = ["\u{2014}", "\u{2013}"]
         #expect(SettingsIndex.updaterRows == ["check_updates", "early_versions", "check_now"])
     }
 
+    @Test func theStreamingFormatIsFoundByItsWords() {
+        for word in ["opus", "aac", "mp3", "codec", "data saver", "streaming format"] {
+            #expect(titles(word).contains(DownloadFormat.streamTitle), "\(word)")
+        }
+    }
+
     @Test func betweenSongsKeepsTheCrossfadeRowsIds() {
         // Between songs keeps the id the Crossfade switch had; Crossfade's length keeps its id
         // under its new title; Smart transitions is gone, its words folded into Between songs.

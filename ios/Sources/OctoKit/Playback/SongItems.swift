@@ -34,7 +34,7 @@ public func albumOrders(_ songs: [Song]) -> [Int?] {
 
 /// A server's song as the queue holds it: it streams from its server under a private address,
 /// signed only as it opens. `quality` decides what the player will receive, for the badge.
-public func queueItem(_ song: Song, sourceId: String?, quality: StreamQuality, source: QueueSource = .none,
+public func queueItem(_ song: Song, sourceId: String?, quality: StreamQuality, format: DownloadFormat = .mp3, source: QueueSource = .none,
                       albumOrder: Int? = nil) -> QueueItem {
     let bitrate = song.bitRate.flatMap { $0 > 0 ? $0 * 1_000 : nil }
     let mime = song.contentType?.isEmpty == false ? song.contentType : nil
@@ -46,7 +46,7 @@ public func queueItem(_ song: Song, sourceId: String?, quality: StreamQuality, s
     }
     return QueueItem(
         trackId: song.id, uri: streamUri(ref), title: song.title, artist: song.byline, album: song.album ?? "",
-        durationMs: max(0, song.duration) * 1_000, mimeType: phoneRequest(mime, bitrate, quality).mimeType(mime),
+        durationMs: max(0, song.duration) * 1_000, mimeType: phoneRequest(mime, bitrate, quality, format).mimeType(mime),
         fileMime: mime, trackNo: song.track, discNo: song.discNumber, year: song.year, artwork: song.coverArt,
         albumId: song.albumId, artistId: song.artistId, albumOrder: albumOrder,
         explicit: song.explicitStatus?.lowercased() == "explicit", genre: song.genre, loudness: loudness,
@@ -91,6 +91,35 @@ public func isProgressiveStreamMime(_ mime: String?) -> Bool {
     default:
         return false
     }
+}
+
+public func isOggMime(_ mime: String?) -> Bool {
+    let plain = mime?.split(separator: ";").first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return plain == "audio/ogg" || plain == "audio/opus" || plain == "application/ogg"
+}
+
+/// How a song's answer from the server is read: as a file, or in order as it comes and sought by
+/// time. A smaller stream in Opus or AAC is always sought by time, since its bitrate changes; any
+/// other only when the server gave it no length. An Ogg is read by Octo itself, whatever its length.
+public enum StreamReading: Equatable, Sendable {
+    case file
+    case inOrder
+    case oggInOrder
+}
+
+/// Whether a stream is one the server makes smaller, as it was asked or as it says it decided
+/// itself, so it can be asked for from another place in the song.
+public func isMadeSmaller(_ request: StreamRequest, headers: [String: [String]]) -> Bool {
+    if request.maxKbps != nil { return true }
+    return headers.contains { $0.key.lowercased() == "x-octo-stream-mode" && $0.value.first?.lowercased() == "transcode" }
+}
+
+public func streamReading(_ request: StreamRequest, contentType: String?, lengthKnown: Bool) -> StreamReading {
+    let type = contentType ?? request.mimeType(nil)
+    if isOggMime(type) { return .oggInOrder }
+    guard isProgressiveStreamMime(type) else { return .file }
+    let changingRate = request.maxKbps != nil && request.format == .aac
+    return changingRate || !lengthKnown ? .inOrder : .file
 }
 
 /// Filters queue slots down to library track ids suitable for saving as a playlist,

@@ -167,7 +167,8 @@ extension BackupShape {
     )
 
     static let streaming = fields(
-        BackupField("copies", .choice), BackupField("wifi", .choice), BackupField("mobile", .choice), BackupField("startAfter", .choice)
+        BackupField("copies", .choice), BackupField("wifi", .choice), BackupField("mobile", .choice), BackupField("startAfter", .choice),
+        BackupField("format", .choice)
     )
 
     static let lyricsLook = fields(

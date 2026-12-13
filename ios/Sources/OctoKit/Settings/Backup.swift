@@ -389,8 +389,8 @@ public enum BackupFile {
     }
 
     static func streamJSON(_ s: StreamPrefs) -> OrderedJSON {
-        .object([("copies", .string(s.copies.storedName)), ("wifi", .string(s.wifi.storedName)), ("mobile", .string(s.mobile.storedName)),
-                 ("startAfter", .string(s.startAfter.storedName))])
+        .fields([("copies", .string(s.copies.storedName)), ("wifi", .string(s.wifi.storedName)), ("mobile", .string(s.mobile.storedName)),
+                 ("startAfter", .string(s.startAfter.storedName)), ("format", s.format.map { .string($0.rawValue) })])
     }
 
     static func lyricsJSON(_ l: LyricsBackup) -> OrderedJSON {

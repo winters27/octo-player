@@ -175,8 +175,8 @@ public enum SettingsWords {
     }
 
     /// A stream size's line in its list: about how much data an hour uses.
-    public static func streamDetail(_ quality: StreamQuality) -> String? {
-        quality.kbps.map { "MP3, about \(Int((Double($0) * 0.45).rounded())) MB an hour" }
+    public static func streamDetail(_ quality: StreamQuality, sentAs format: DownloadFormat) -> String? {
+        quality.kbps.map { "\(format.label), about \(Int((Double($0) * 0.45).rounded())) MB an hour" }
     }
 }
 

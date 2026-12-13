@@ -210,13 +210,13 @@ extension StreamCacheIndex: SavedCopies {
 /// what is saved: see `chooseRequest` and `savedCopyKey`. Every size the song could load in is
 /// looked up under its saved name first, so an older copy of a file the server has since swapped
 /// is let go whichever size it was saved in.
-public func pickSavedRequest(_ sourceId: String, _ ref: StreamRef, _ quality: StreamQuality,
-                             _ index: inout StreamCacheIndex) -> (request: StreamRequest, key: String) {
+public func pickSavedRequest(_ sourceId: String, _ ref: StreamRef, _ quality: StreamQuality, _ index: inout StreamCacheIndex,
+                             format: DownloadFormat = .mp3) -> (request: StreamRequest, key: String) {
     var keys: [StreamRequest: String] = [:]
-    let asked = ref.pinned.map { [$0] } ?? [phoneRequest(ref.mimeType, ref.bitrate, quality)] + requestVariants(ref)
+    let asked = ref.pinned.map { [$0] } ?? [phoneRequest(ref.mimeType, ref.bitrate, quality, format)] + requestVariants(ref, format)
     for request in asked where keys[request] == nil { keys[request] = savedCopyKey(sourceId, ref, request, &index) }
     let saved = index
-    let request = chooseRequest(sourceId, ref, quality, fullySaved: { saved.isFullySaved($0) },
+    let request = chooseRequest(sourceId, ref, quality, format, fullySaved: { saved.isFullySaved($0) },
                                 partlySaved: { saved.isPartlySaved($0) },
                                 keyOf: { keys[$0] ?? streamCacheKey(sourceId, ref, $0) })
     return (request, keys[request] ?? savedCopyKey(sourceId, ref, request, &index))

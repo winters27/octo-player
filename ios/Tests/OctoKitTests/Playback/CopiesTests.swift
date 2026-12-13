@@ -214,9 +214,13 @@ import Testing
         #expect(base != streamCacheKey("server:a", otherSong, raw))
     }
 
-    @Test func variantsRunFromTheFileAsItIsDownToTheSmallestMp3() {
-        #expect(requestVariants(flac) == [StreamRequest(nil), StreamRequest(320), StreamRequest(256), StreamRequest(192), StreamRequest(128)])
-        #expect(requestVariants(mp3) == [StreamRequest(nil), StreamRequest(192), StreamRequest(128)])
+    @Test func variantsRunFromTheFileAsItIsDownToTheSmallestEachSizeInTheFormatInUseFirst() {
+        let sized = { (kbps: Int) in
+            [StreamRequest(kbps), StreamRequest(kbps, format: .opus, estimate: false), StreamRequest(kbps, format: .aac, estimate: false)]
+        }
+        #expect(requestVariants(flac) == [StreamRequest(nil)] + [320, 256, 192, 128].flatMap(sized))
+        #expect(requestVariants(mp3) == [StreamRequest(nil)] + [192, 128].flatMap(sized))
+        #expect(requestVariants(flac, .aac).prefix(2) == [StreamRequest(nil), StreamRequest(320, format: .aac, estimate: false)])
     }
 
     @Test func theConnectionsSizeIsAskedForWhenNothingIsSaved() {

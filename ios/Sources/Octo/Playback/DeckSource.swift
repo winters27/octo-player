@@ -27,6 +27,11 @@ final class OpenToken: @unchecked Sendable {
         if stop { source.cancel() }
     }
 
+    func letGo(_ source: ByteSource) {
+        lock.withLock { held.removeAll { $0 === source } }
+        source.cancel()
+    }
+
     func cancel() {
         let sources = lock.withLock { () -> [ByteSource] in
             cancelled = true

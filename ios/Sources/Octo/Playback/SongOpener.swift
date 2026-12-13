@@ -53,6 +53,11 @@ struct StreamContext: Sendable {
     /// The source ids of every kept server.
     let keptSources: Set<String>
     let quality: StreamQuality
+    /// The format smaller streams are asked for in: the Streaming format, or MP3 from a server that
+    /// cannot start the others partway.
+    var format = DownloadFormat.mp3
+    /// Whether the server makes a smaller stream from a place in the song (`timeOffset`).
+    var startsPartway = false
     /// Songs played are kept on the phone as they stream.
     let keeping: Bool
     /// The sign-in, asked again as each request goes out.
@@ -67,10 +72,13 @@ struct StreamContext: Sendable {
     @MainActor
     static func now(_ session: Session) -> StreamContext {
         let inUse = session.inUse
+        let partway = session.startsPartway
         return StreamContext(
             client: inUse?.client, sourceId: inUse?.sourceId,
             keptSources: Set(session.servers.map(\.sourceId)),
             quality: AppSettings.shared.qualityInUse,
+            format: AppSettings.shared.stream.sentAs.from(serverStartsPartway: partway),
+            startsPartway: partway,
             keeping: AppSettings.shared.offline.cacheSize != .off,
             session: session,
             reportsPlayback: ServerSyncChoices().reportPlays && inUse?.lists(OCTO_PLAYBACK_REPORT) == true,
@@ -104,14 +112,17 @@ struct StreamContext: Sendable {
         return source != sourceId && keptSources.contains(source)
     }
 
+    func request(_ ref: StreamRef) -> StreamRequest { ref.request(quality, format) }
+
     /// The song with the request it loads with fixed in its address, by what is saved of it.
     func pinned(_ ref: StreamRef) -> StreamRef {
         if ref.pinned != nil { return ref }
         guard let source = ref.sourceId ?? sourceId else { return ref }
         let quality = quality
+        let format = format
         var picked: StreamRequest?
-        if keeping { picked = try? blocking { await StreamCache.shared.pick(source, ref, quality).request } }
-        var pinnedRef = ref.pin(picked ?? ref.request(quality))
+        if keeping { picked = try? blocking { await StreamCache.shared.pick(source, ref, quality, format).request } }
+        var pinnedRef = ref.pin(picked ?? request(ref))
         pinnedRef.sourceId = source
         return pinnedRef
     }
@@ -121,7 +132,7 @@ struct StreamContext: Sendable {
     /// is one that starts like a web page (a sign-in page an older version kept as the song).
     func savedKey(_ ref: StreamRef) -> String? {
         guard keeping, let source = ref.sourceId ?? sourceId else { return nil }
-        let request = ref.request(quality)
+        let request = request(ref)
         return try? blocking {
             let key = await StreamCache.shared.savedKey(source, ref, request)
             await StreamCache.shared.dropPage(key)
@@ -134,13 +145,14 @@ struct StreamContext: Sendable {
     /// `purpose` is what the request is for when it is no play (a scout's read, a copy fetched
     /// ahead to keep), sent as `X-Octo-Purpose`. Fails at once with no connection, no server, an
     /// unreadable address, or another server's song.
-    func streamRequest(_ ref: StreamRef, play: String? = nil, purpose: String? = nil) throws -> (request: URLRequest, client: SubsonicClient) {
+    func streamRequest(_ ref: StreamRef, play: String? = nil, purpose: String? = nil,
+                       startSeconds: Int? = nil) throws -> (request: URLRequest, client: SubsonicClient) {
         guard OnlineWatch.shared.online else { throw PlayError(.ioUnspecified, detail: "No connection") }
         guard let (client, inUse, reportsPlayback) = serverNow() else { throw PlayError(.ioUnspecified, detail: "No server signed in") }
         if let source = ref.sourceId, source != inUse, keptSources.contains(source) {
             throw PlayError(.ioUnspecified, detail: "Another server's song")
         }
-        let baseURL = client.streamURL(serverId: ref.serverId, request: ref.request(quality))
+        let baseURL = client.streamURL(serverId: ref.serverId, request: self.request(ref), startSeconds: startSeconds)
         let url = markStreamURL(baseURL, play: play, purpose: purpose, reportsPlayback: reportsPlayback)
         var request = URLRequest(url: url)
         if let purpose { request.setValue(purpose, forHTTPHeaderField: octoPurposeHeader) }
@@ -150,8 +162,8 @@ struct StreamContext: Sendable {
     /// A signed request for one load of a server song: the server's headers for its address and
     /// the sign-in page's cookies, with the store its answers keep cookies in. `play` and `purpose`
     /// as `streamRequest` takes them. Fails as `streamRequest` does.
-    func sign(_ ref: StreamRef, play: String? = nil, purpose: String? = nil) throws -> SignedStream {
-        let (request, client) = try streamRequest(ref, play: play, purpose: purpose)
+    func sign(_ ref: StreamRef, play: String? = nil, purpose: String? = nil, startSeconds: Int? = nil) throws -> SignedStream {
+        let (request, client) = try streamRequest(ref, play: play, purpose: purpose, startSeconds: startSeconds)
         return SignedStream(request: client.prepared(request), cookies: client.cookies, scope: client.scope,
                             headers: { client.headers(for: $0) })
     }
@@ -173,20 +185,21 @@ struct StreamContext: Sendable {
         guard keeping, let source = ref.sourceId ?? sourceId else {
             var pinnedRef = ref
             if pinnedRef.pinned == nil, let src = ref.sourceId ?? sourceId {
-                pinnedRef = ref.pin(ref.request(quality))
+                pinnedRef = ref.pin(request(ref))
                 pinnedRef.sourceId = src
             }
             return (pinnedRef, nil, nil)
         }
         let quality = quality
+        let format = format
         let bundled = try? blocking {
             var pinnedRef = ref
             if pinnedRef.pinned == nil {
-                let picked = await StreamCache.shared.pick(source, ref, quality).request
+                let picked = await StreamCache.shared.pick(source, ref, quality, format).request
                 pinnedRef = ref.pin(picked)
                 pinnedRef.sourceId = source
             }
-            let key = await StreamCache.shared.savedKey(source, pinnedRef, pinnedRef.request(quality))
+            let key = await StreamCache.shared.savedKey(source, pinnedRef, pinnedRef.request(quality, format))
             await StreamCache.shared.dropPage(key)
             let file = await StreamCache.shared.savedFile(key)
             return Unchecked((pinnedRef, key, file))
@@ -196,7 +209,7 @@ struct StreamContext: Sendable {
         }
         var fallback = ref
         if fallback.pinned == nil {
-            fallback = ref.pin(ref.request(quality))
+            fallback = ref.pin(request(ref))
             fallback.sourceId = source
         }
         return (fallback, nil, nil)
@@ -258,36 +271,47 @@ enum SongOpener {
                 let pinned = prepared.pinned
                 let saved = prepared.saved
                 let savedKey = find && !context.cachesFinds ? nil : prepared.savedKey
-                if let saved,
-                   let file = try? LocalFile(url: saved.url, contentType: saved.mimeType) {
-                    // A saved copy that fails part way is passed over for the server's.
-                    let copy = SavedCopy(file) {
-                        try RemoteFile(online: { OnlineWatch.shared.online }) { try context.sign(pinned, play: play, purpose: purpose) }
-                    }
-                    token.adopt(copy)
-                    return OpenedSong(decoder: try SongDecoder(source: copy, mimeType: saved.mimeType ?? mime, outputRate: outputRate), bytes: copy)
+                let sign: @Sendable () throws -> SignedStream = { try context.sign(pinned, play: play, purpose: purpose) }
+                if let saved, let song = try openSaved(saved, mime: mime, token: token, outputRate: outputRate, sign: sign) {
+                    return song
                 }
-                let remote = try RemoteFile(savedKey: savedKey, online: { OnlineWatch.shared.online }) {
-                    try context.sign(pinned, play: play, purpose: purpose)
-                }
+                let remote = try RemoteFile(savedKey: savedKey, online: { OnlineWatch.shared.online }, sign: sign)
                 token.adopt(remote)
                 if scouting && !remote.answersRanges() { throw NotSeekable() }
                 if token.isCancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
-                let hintedMime = pinned.request(context.quality).mimeType(pinned.mimeType)
-                // Chunked MP3/AAC transcodes omit Content-Length; decode progressively via
-                // AudioFileStream instead of blocking SongDecoder.init until 100% EOF.
-                // Container formats (FLAC, Ogg, WAV, fMP4) stay on SongDecoder.
-                if try remote.waitForResponse() == nil, isProgressiveStreamMime(remote.contentType ?? hintedMime) {
-                    let progressive = ProgressiveByteSource(remote)
-                    let decoder = try LiveStreamDecoder(
-                        bytes: progressive,
-                        mimeType: remote.contentType ?? hintedMime,
-                        outputRate: outputRate,
-                    )
-                    return OpenedSong(decoder: decoder, bytes: remote)
+                let request = context.request(pinned)
+                let hintedMime = request.mimeType(pinned.mimeType)
+                // A stream made as it plays is decoded as it arrives, not once all of it is here,
+                // and sought by time. Files (FLAC, WAV, MP4, an MP3 of known length) stay on
+                // SongDecoder.
+                let lengthKnown = try remote.waitForResponse() != nil
+                let type = remote.contentType ?? hintedMime
+                let reading = streamReading(request, contentType: type, lengthKnown: lengthKnown)
+                guard reading != .file else {
+                    return OpenedSong(decoder: try SongDecoder(source: remote, mimeType: hintedMime,
+                                                               outputRate: outputRate), bytes: remote)
                 }
-                return OpenedSong(decoder: try SongDecoder(source: remote, mimeType: hintedMime,
-                                                           outputRate: outputRate), bytes: remote)
+                let partway = context.startsPartway && isMadeSmaller(request, headers: remote.headers)
+                let first = TimedStreamDecoder.Part(decoder: try inOrder(remote, reading, type: type, outputRate: outputRate), bytes: remote, startMs: 0)
+                let decoder = TimedStreamDecoder(first: first, bitrate: request.maxKbps.map { $0 * 1_000 }, outputRate: outputRate,
+                                                 token: token) { ms in
+                    if let saved = context.prepareCache(pinned).saved,
+                       let song = try openSaved(saved, mime: mime, token: token, outputRate: outputRate, sign: sign), let bytes = song.bytes {
+                        try song.decoder.seek(toMs: ms)
+                        return TimedStreamDecoder.Part(decoder: song.decoder, bytes: bytes, startMs: ms)
+                    }
+                    let seconds = partway ? ms / 1_000 : 0
+                    let next = try RemoteFile(savedKey: seconds == 0 ? savedKey : nil, online: { OnlineWatch.shared.online }) {
+                        try context.sign(pinned, play: play, purpose: purpose, startSeconds: seconds)
+                    }
+                    token.adopt(next)
+                    if token.isCancelled { throw PlayError(.ioUnspecified, detail: "stopped") }
+                    _ = try next.waitForResponse()
+                    let nextType = next.contentType ?? type
+                    return TimedStreamDecoder.Part(decoder: try inOrder(next, isOggMime(nextType) ? .oggInOrder : .inOrder, type: nextType, outputRate: outputRate),
+                                                   bytes: next, startMs: seconds * 1_000)
+                }
+                return OpenedSong(decoder: decoder, bytes: remote)
             }
             // A server song's address that cannot be read names no song to ask for.
             if uri.lowercased().hasPrefix(streamScheme + ":") {
@@ -337,6 +361,28 @@ enum SongOpener {
                 return OpenedSong(decoder: try AssetDecoder(url: url, outputRate: outputRate), bytes: nil)
             }
         }
+    }
+
+    /// A song's whole saved copy, or nil when it cannot be opened and the song is to stream. One
+    /// that fails part way is passed over for the server's.
+    private static func openSaved(_ saved: (url: URL, mimeType: String?), mime: String?, token: OpenToken, outputRate: Double,
+                                  sign: @escaping @Sendable () throws -> SignedStream) throws -> OpenedSong? {
+        guard let file = try? LocalFile(url: saved.url, contentType: saved.mimeType) else { return nil }
+        let copy = SavedCopy(file) { try RemoteFile(online: { OnlineWatch.shared.online }, sign: sign) }
+        let type = saved.mimeType ?? mime
+        if isOggMime(type) {
+            guard let opus = try? ownOpusDecoder(saved.url, outputRate: outputRate) else { return nil }
+            token.adopt(copy)
+            return OpenedSong(decoder: opus, bytes: copy)
+        }
+        token.adopt(copy)
+        return OpenedSong(decoder: try SongDecoder(source: copy, mimeType: type, outputRate: outputRate), bytes: copy)
+    }
+
+    private static func inOrder(_ remote: RemoteFile, _ reading: StreamReading, type: String?, outputRate: Double) throws -> any SongDecoding {
+        let bytes = ProgressiveByteSource(remote)
+        if reading == .oggInOrder { return try OpusFileDecoder(streaming: bytes, outputRate: outputRate) }
+        return try LiveStreamDecoder(bytes: bytes, mimeType: type, outputRate: outputRate)
     }
 
     /// Opens a live station at `url`: as HLS, or as a stream with ICY titles. A stream that

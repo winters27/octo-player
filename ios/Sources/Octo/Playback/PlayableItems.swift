@@ -60,7 +60,8 @@ struct PlayableItems {
             if isOpenedFile(song.id) { return openedFileItem(song.id, source: source) }
             // Without the library (a preview), a song streams from the server in use.
             guard streamUnknown, data == nil, context.sourceId != nil else { return nil }
-            return queueItem(song, sourceId: context.sourceId, quality: context.quality, source: source, albumOrder: orders[index])
+            return queueItem(song, sourceId: context.sourceId, quality: context.quality, format: context.format, source: source,
+                             albumOrder: orders[index])
         }
     }
 
@@ -125,7 +126,7 @@ struct PlayableItems {
                 let ref = StreamRef(sourceId: chosen.sourceId, serverId: chosen.nativeId, mimeType: chosen.mimeType, bitrate: bitrateOf(chosen),
                                     size: chosen.sizeBytes.map(Int64.init))
                 uri = streamUri(ref)
-                mime = phoneRequest(chosen.mimeType, bitrateOf(chosen), context.quality).mimeType(chosen.mimeType)
+                mime = context.request(ref).mimeType(chosen.mimeType)
             } else {
                 uri = chosen.uri ?? uri
                 mime = chosen.mimeType
@@ -146,7 +147,7 @@ struct PlayableItems {
         let ref = findStreamRef(sourceId: find.sourceId, serverId: find.nativeId, mimeType: find.mimeType)
         var item = QueueItem(
             trackId: find.id, uri: streamUri(ref), title: find.title, artist: find.artist, album: find.album,
-            durationMs: Int(find.durationMs), mimeType: ref.request(context.quality).mimeType(find.mimeType),
+            durationMs: Int(find.durationMs), mimeType: context.request(ref).mimeType(find.mimeType),
             // A find has no album or artist in the library to open.
             fileMime: find.mimeType, artwork: onlineArtwork(find.sourceId, find.coverId), albumId: "",
             artistId: "", explicit: find.explicit ?? false, source: source, isFind: true)

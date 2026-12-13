@@ -271,6 +271,8 @@ public enum SettingsIndex {
                                                      ["bitrate", "kbps", "offline"], section: "Downloads")
     public static let downloadFormat = SettingEntry("download_format", .streaming, DownloadFormat.title, DownloadFormat.help,
                                                     ["opus", "aac", "mp3", "format", "codec", "offline"], section: "Downloads")
+    public static let streamFormat = SettingEntry("stream_format", .audioQuality, DownloadFormat.streamTitle, DownloadFormat.streamHelp,
+                                                  ["opus", "aac", "mp3", "format", "codec", "data saver"], section: "This app")
     public static let wifiOnly = SettingEntry("wifi_only", .streaming, "Download on Wi-Fi only", "Downloads wait for Wi-Fi", ["mobile data", "cellular"],
                                               section: "Downloads")
     public static let keepLiked = SettingEntry("keep_liked", .streaming, "Keep Liked songs downloaded", "Liked songs follow your likes offline",
@@ -358,7 +360,7 @@ public enum SettingsIndex {
         changePassword, serverKind, serverAnswer, serverScan, octoAdmin, importMusic, family, signInElsewhere, lastSynced, syncNow,
         reportPlays, queueSync, playlistsToServer, shares, scanServer, listeningNow, disconnect,
         copies, accountHome, accountAway, deviceQuality, streamWifi, startAfter, streamMobile, cacheSize, fetchWifi, fetchMobile,
-        clearCache, downloadQuality, downloadFormat, wifiOnly, keepLiked, streamOnWifi, downloadedMusic,
+        clearCache, downloadQuality, downloadFormat, streamFormat, wifiOnly, keepLiked, streamOnWifi, downloadedMusic,
         lyricsOnline, lyricsScreenOn, lyricsStyle, lyricsEmphasis, lyricsGlow, lyricsLift, lyricsMotionSpeed, lyricsInactiveScale,
         lyricsFade, lyricsCascade, lyricsKeepCompleted, lyricsArc, lyricsBloomFast, lyricsOutputTiming,
         listenBrainz, sendPlays, nowPlaying, scrobblingDisconnect,

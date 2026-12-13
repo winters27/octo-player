@@ -162,11 +162,11 @@ import Testing
     @Test func qualityLinesSayTheirSizes() {
         #expect(SettingsWords.downloadDetail(.mp3(kbps: 320)) == "About 10 MB for a 4 minute song")
         #expect(SettingsWords.downloadDetail(.mp3(kbps: 128)) == "About 4 MB for a 4 minute song")
-        #expect(SettingsWords.streamDetail(.mp3(kbps: 320)) == "MP3, about 144 MB an hour")
-        #expect(SettingsWords.streamDetail(.mp3(kbps: 256)) == "MP3, about 115 MB an hour")
-        #expect(SettingsWords.streamDetail(.mp3(kbps: 192)) == "MP3, about 86 MB an hour")
-        #expect(SettingsWords.streamDetail(.mp3(kbps: 128)) == "MP3, about 58 MB an hour")
-        #expect(SettingsWords.streamDetail(.original) == nil)
+        #expect(SettingsWords.streamDetail(.mp3(kbps: 320), sentAs: .mp3) == "MP3, about 144 MB an hour")
+        #expect(SettingsWords.streamDetail(.mp3(kbps: 256), sentAs: .aac) == "AAC, about 115 MB an hour")
+        #expect(SettingsWords.streamDetail(.mp3(kbps: 192), sentAs: .mp3) == "MP3, about 86 MB an hour")
+        #expect(SettingsWords.streamDetail(.mp3(kbps: 128), sentAs: .opus) == "Opus, about 58 MB an hour")
+        #expect(SettingsWords.streamDetail(.original, sentAs: .opus) == nil)
     }
 
 }

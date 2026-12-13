@@ -119,6 +119,7 @@ final class AppSettings {
         let quality = movedStreamQuality(oldKbps: stored, alreadyMoved: moved, sizesChosen: chosen)
         if !moved { old.set(true, forKey: Self.oldQualityMovedKey) }
         guard let quality else { return }
+        if quality.kbps != nil { setStreamFormat(.mp3) }
         setStreamWifi(quality)
         setStreamMobile(quality)
     }
@@ -237,12 +238,24 @@ final class AppSettings {
     }
 
     func setStreamWifi(_ value: StreamQuality) {
+        keepFormat(choosing: value)
         playerStore.set(value.storedName, forKey: Keys.streamWifi)
         stream.wifi = value
         applyQuality()
     }
 
+    func setStreamFormat(_ value: DownloadFormat) {
+        playerStore.set(value.storedName, forKey: Keys.streamFormat)
+        stream.format = value
+    }
+
+    private func keepFormat(choosing quality: StreamQuality) {
+        guard stream.format == nil, let kept = stream.formatKept(choosing: quality) else { return }
+        setStreamFormat(kept)
+    }
+
     func setStreamMobile(_ value: StreamQuality) {
+        keepFormat(choosing: value)
         playerStore.set(value.storedName, forKey: Keys.streamMobile)
         stream.mobile = value
         applyQuality()
@@ -356,6 +369,7 @@ final class AppSettings {
             player = restored.player
         }
         setCopies(restoredStream.copies)
+        setStreamFormat(restoredStream.sentAs)
         setStreamWifi(restoredStream.wifi)
         setStreamMobile(restoredStream.mobile)
         setStartAfter(restoredStream.startAfter)
@@ -534,6 +548,7 @@ final class AppSettings {
         static let ambientPageArtwork = "ambient_page_artwork"
         static let streamWifi = "stream_wifi"
         static let streamMobile = "stream_mobile"
+        static let streamFormat = "stream_format"
         static let startAfter = "start_after"
         static let backgroundMode = "immersive_background"
         static let backgroundBrightnessCap = "immersive_bg_brightness_cap"
@@ -731,7 +746,8 @@ final class AppSettings {
             copies: CopyPreference.stored(s.string(forKey: Keys.copies), or: .phoneFirst),
             wifi: StreamQuality.stored(s.string(forKey: Keys.streamWifi), or: .original),
             mobile: StreamQuality.stored(s.string(forKey: Keys.streamMobile), or: .original),
-            startAfter: StartAfter.stored(s.string(forKey: Keys.startAfter), or: .short)
+            startAfter: StartAfter.stored(s.string(forKey: Keys.startAfter), or: .short),
+            format: s.string(forKey: Keys.streamFormat).map(DownloadFormat.named)
         )
     }
 

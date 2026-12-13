@@ -149,11 +149,10 @@ public func bitrateOf(_ copy: SongCopy) -> Int? {
     return Int(Double(size * 8) / seconds)
 }
 
-/// What to ask the server for: its file as it is, or a copy capped at `maxKbps` in `format`. Streams
-/// are MP3, since every server that makes smaller streams offers it and a constant-bitrate MP3 has a
-/// length the player can seek in and blend; they ask the server for that length up front
-/// (`estimate`). A download may be another format, and never asks for an estimated length: a copy of
-/// changing bitrate would be cut or padded to it.
+/// What to ask the server for: its file as it is, or a copy capped at `maxKbps` in `format`. An MP3
+/// stream asks the server for its length up front (`estimate`), since a constant bitrate has one the
+/// player can seek in. Opus and AAC never do, and neither does a download: a copy of changing
+/// bitrate would be cut or padded to it. They are sought by time instead.
 public struct StreamRequest: Sendable, Hashable {
     public var maxKbps: Int?
     public var format: DownloadFormat
@@ -176,11 +175,11 @@ public struct StreamRequest: Sendable, Hashable {
     public func mimeType(_ original: String?) -> String? { maxKbps == nil ? original : format.mimeType }
 }
 
-/// A lossy file already within the size plays as it is: making it an MP3 would only lose quality.
-public func streamRequest(_ mimeType: String?, _ bitrate: Int?, _ quality: StreamQuality) -> StreamRequest {
+/// A lossy file already within the size plays as it is: making it again would only lose quality.
+public func streamRequest(_ mimeType: String?, _ bitrate: Int?, _ quality: StreamQuality, _ format: DownloadFormat = .mp3) -> StreamRequest {
     guard let cap = quality.kbps else { return StreamRequest(nil) }
     if !isLossless(mimeType), let bitrate, bitrate / 1000 <= cap { return StreamRequest(nil) }
-    return StreamRequest(cap)
+    return StreamRequest(cap, format: format, estimate: format == .mp3)
 }
 
 /// The kinds of file the phone opens as they are. Anything else (Ogg, Opus, WMA, Monkey's Audio,
@@ -196,8 +195,8 @@ public func phoneOpens(_ mimeType: String?) -> Bool {
 
 /// The request as the phone sends it: `streamRequest`, except that a file the phone cannot open
 /// as it is comes as an MP3.
-public func phoneRequest(_ mimeType: String?, _ bitrate: Int?, _ quality: StreamQuality) -> StreamRequest {
-    let request = streamRequest(mimeType, bitrate, quality)
+public func phoneRequest(_ mimeType: String?, _ bitrate: Int?, _ quality: StreamQuality, _ format: DownloadFormat = .mp3) -> StreamRequest {
+    let request = streamRequest(mimeType, bitrate, quality, format)
     if request.maxKbps == nil && !phoneOpens(mimeType) { return StreamRequest(quality.kbps ?? 320) }
     return request
 }

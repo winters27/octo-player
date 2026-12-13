@@ -80,9 +80,9 @@ actor StreamCache {
 
     /// The request a server song loads with, by what is saved of it, and the name its saved copy
     /// is under: see `pickSavedRequest`.
-    func pick(_ sourceId: String, _ ref: StreamRef, _ quality: StreamQuality) -> (request: StreamRequest, key: String) {
+    func pick(_ sourceId: String, _ ref: StreamRef, _ quality: StreamQuality, _ format: DownloadFormat) -> (request: StreamRequest, key: String) {
         dropAllGone()
-        let picked = pickSavedRequest(sourceId, ref, quality, &index)
+        let picked = pickSavedRequest(sourceId, ref, quality, &index, format: format)
         settleDropped()
         return picked
     }

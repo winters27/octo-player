@@ -14,13 +14,16 @@ public struct OggOpusStream: Sendable, Equatable {
 public enum OggOpus {
     /// Reads the first logical stream of an Ogg file as Opus. Reading stops at the first byte after
     /// a whole page that does not start a page (padding a server added at the end); a page cut short
-    /// is refused (nil), as is a stream that is not Opus or has no audio.
+    /// is refused (nil), as is a stream that is not Opus or has no audio. A page with another serial
+    /// is another stream only when that stream started in this file: a copy fetched in two parts,
+    /// each made by the server anew, goes on under a second serial.
     public static func read(_ bytes: [UInt8]) -> OggOpusStream? {
         var at = 0
         var packets: [[UInt8]] = []
         var pending: [UInt8] = []
         var lastGranule: Int64 = 0
         var serial: UInt32?
+        var others: Set<UInt32> = []
         while at < bytes.count {
             guard at + 4 <= bytes.count, bytes[at] == 0x4F, bytes[at + 1] == 0x67, bytes[at + 2] == 0x67, bytes[at + 3] == 0x53 else {
                 break
@@ -35,7 +38,8 @@ public enum OggOpus {
             let granule = (0..<8).reduce(UInt64(0)) { $0 | (UInt64(bytes[at + 6 + $1]) << (8 * UInt64($1))) }
             let pageSerial = (0..<4).reduce(UInt32(0)) { $0 | (UInt32(bytes[at + 14 + $1]) << (8 * UInt32($1))) }
             if serial == nil { serial = pageSerial }
-            if pageSerial == serial {
+            if pageSerial != serial, bytes[at + 5] & 0x02 != 0 { others.insert(pageSerial) }
+            if !others.contains(pageSerial) {
                 var offset = body
                 for length in lacing {
                     pending.append(contentsOf: bytes[offset..<offset + Int(length)])

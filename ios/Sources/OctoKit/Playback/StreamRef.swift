@@ -48,8 +48,10 @@ public struct StreamRef: Sendable, Hashable {
         return copy
     }
 
-    /// What to ask for: the pinned request, or the one for this stream size.
-    public func request(_ quality: StreamQuality) -> StreamRequest { pinned ?? phoneRequest(mimeType, bitrate, quality) }
+    /// What to ask for: the pinned request, or the one for this stream size and format.
+    public func request(_ quality: StreamQuality, _ format: DownloadFormat = .mp3) -> StreamRequest {
+        pinned ?? phoneRequest(mimeType, bitrate, quality, format)
+    }
 }
 
 public func streamUri(_ ref: StreamRef) -> String {
@@ -170,10 +172,11 @@ public func savedCopyKey<Copies: SavedCopies>(_ sourceId: String, _ ref: StreamR
     }
 }
 
-/// Every request any stream size could make for this song: the file as it is first, then
-/// smaller MP3s, largest first.
-public func requestVariants(_ ref: StreamRef) -> [StreamRequest] {
-    distinctInOrder(StreamQuality.choices.map { phoneRequest(ref.mimeType, ref.bitrate, $0) })
+/// Every request any stream size and format could make for this song: the file as it is first, then
+/// the smaller ones, largest first, and of one size the format in use first.
+public func requestVariants(_ ref: StreamRef, _ format: DownloadFormat = .mp3) -> [StreamRequest] {
+    let formats = [format] + DownloadFormat.allCases.filter { $0 != format }
+    return distinctInOrder(formats.flatMap { each in StreamQuality.choices.map { phoneRequest(ref.mimeType, ref.bitrate, $0, each) } })
         .enumerated()
         .sorted { a, b in
             let x = a.element.maxKbps ?? Int.max, y = b.element.maxKbps ?? Int.max
@@ -187,14 +190,14 @@ public func requestVariants(_ ref: StreamRef) -> [StreamRequest] {
 /// works with no connection. Failing that, a size already partly saved, such as the one a song
 /// started playing in: a seek after moving from Wi-Fi to mobile data must read the same file, or
 /// it would land in the middle of a different one. `keyOf` names the saved copy of each request.
-public func chooseRequest(_ sourceId: String, _ ref: StreamRef, _ quality: StreamQuality, fullySaved: (String) -> Bool,
-                          partlySaved: (String) -> Bool = { _ in false },
+public func chooseRequest(_ sourceId: String, _ ref: StreamRef, _ quality: StreamQuality, _ format: DownloadFormat = .mp3,
+                          fullySaved: (String) -> Bool, partlySaved: (String) -> Bool = { _ in false },
                           keyOf: ((StreamRequest) -> String)? = nil) -> StreamRequest {
     if let pinned = ref.pinned { return pinned }
-    let wanted = phoneRequest(ref.mimeType, ref.bitrate, quality)
+    let wanted = phoneRequest(ref.mimeType, ref.bitrate, quality, format)
     let key = keyOf ?? { streamCacheKey(sourceId, ref, $0) }
     if fullySaved(key(wanted)) { return wanted }
-    let others = requestVariants(ref).filter { $0 != wanted }
+    let others = requestVariants(ref, format).filter { $0 != wanted }
     if let saved = others.first(where: { fullySaved(key($0)) }) { return saved }
     if partlySaved(key(wanted)) { return wanted }
     return others.first { partlySaved(key($0)) } ?? wanted

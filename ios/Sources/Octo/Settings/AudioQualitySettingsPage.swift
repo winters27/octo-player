@@ -28,6 +28,12 @@ final class AccountQualityModel {
         return session.active?.extensions.contains("\(octoFamilyExtension):1") ?? false
     }
 
+    /// Whether the server in use can send every Streaming format; true with none in use.
+    var serverStartsPartway: Bool {
+        guard let session, session.client != nil else { return true }
+        return session.startsPartway
+    }
+
     /// Whether this app's own stream size applies now.
     var appPicks: Bool { AccountQualityWords.appPicksQuality(familyOn: familyOn, follows: follows) }
 
@@ -140,11 +146,18 @@ struct AudioQualitySettingsPage: View {
                 if !model.appPicks {
                     NoteRow(AccountQualityWords.appQualityNote(deviceShown: me != nil && model.follows != nil))
                 }
-                ChoiceRow(SettingsIndex.streamWifi, value: settings.stream.wifi.label, values: StreamQuality.allCases.map(\.label),
-                          question: streamQuestion(SettingsIndex.streamWifi.title, settings.stream.wifi, limit: wifiLimit, pick: settings.setStreamWifi))
-                ChoiceRow(SettingsIndex.streamMobile, value: settings.stream.mobile.label, values: StreamQuality.allCases.map(\.label),
-                          question: streamQuestion(SettingsIndex.streamMobile.title, settings.stream.mobile, limit: mobileLimit,
+                let chosen = settings.stream.sentAs
+                let sent = chosen.from(serverStartsPartway: model.serverStartsPartway)
+                let sizes = StreamQuality.allCases.map { $0.downloadLabel(sent) }
+                ChoiceRow(SettingsIndex.streamWifi, value: settings.stream.wifi.downloadLabel(sent), values: sizes,
+                          question: streamQuestion(SettingsIndex.streamWifi.title, settings.stream.wifi, sent, limit: wifiLimit, pick: settings.setStreamWifi))
+                ChoiceRow(SettingsIndex.streamMobile, value: settings.stream.mobile.downloadLabel(sent), values: sizes,
+                          question: streamQuestion(SettingsIndex.streamMobile.title, settings.stream.mobile, sent, limit: mobileLimit,
                                                    pick: settings.setStreamMobile))
+                ChoiceRow(SettingsIndex.streamFormat, value: chosen.label, helper: sent == chosen ? DownloadFormat.streamHelp : DownloadFormat.streamMp3Only,
+                          values: DownloadFormat.allCases.map(\.label), question: SettingsQuestion(
+                    SettingsIndex.streamFormat.title, DownloadFormat.allCases, current: chosen,
+                    answer: { SettingsAnswer($0.label, $0.streamDetail) }, pick: settings.setStreamFormat))
             }
         }
         .task { await model.load() }
@@ -165,7 +178,8 @@ struct AudioQualitySettingsPage: View {
 
     /// A stream size as its list shows it, with roughly how much data an hour uses. Under a family
     /// limit Original cannot be picked and says why.
-    private func streamQuestion(_ title: String, _ current: StreamQuality, limit: Int, pick: @escaping (StreamQuality) -> Void) -> SettingsQuestion {
+    private func streamQuestion(_ title: String, _ current: StreamQuality, _ sent: DownloadFormat, limit: Int,
+                                pick: @escaping (StreamQuality) -> Void) -> SettingsQuestion {
         SettingsQuestion(title, StreamQuality.allCases, current: current, answer: { quality in
             guard quality.kbps != nil else {
                 if let blocked = AccountQualityWords.originalBlocked(by: limit) {
@@ -173,7 +187,7 @@ struct AudioQualitySettingsPage: View {
                 }
                 return SettingsAnswer(StreamQuality.originalLabel)
             }
-            return SettingsAnswer(quality.label, SettingsWords.streamDetail(quality))
+            return SettingsAnswer(quality.label, SettingsWords.streamDetail(quality, sentAs: sent))
         }, pick: pick)
     }
 }

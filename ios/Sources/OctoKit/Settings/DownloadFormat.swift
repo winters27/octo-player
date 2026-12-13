@@ -47,6 +47,30 @@ public enum DownloadFormat: String, CaseIterable, StoredChoice {
     /// The setting's title and the line under it, also its search line.
     public static let title = "Download format"
     public static let help = "What smaller downloads are saved as"
+
+    public static let streamTitle = "Streaming format"
+    public static let streamHelp = "What smaller streams are sent as"
+    public static let streamMp3Only = "MP3 for now: this server can't start the others partway through a song"
+
+    public var streamDetail: String {
+        switch self {
+        case .opus: "Best sound for the data it uses"
+        case .aac: "Close to Opus for the data it uses"
+        case .mp3: "Works with every server, a little worse for the data it uses"
+        }
+    }
+
+    public static func forStreams(picked: DownloadFormat?, hadSmallerStreams: Bool) -> DownloadFormat {
+        picked ?? (hadSmallerStreams ? .mp3 : .opus)
+    }
+
+    public func from(serverStartsPartway: Bool) -> DownloadFormat { serverStartsPartway ? self : .mp3 }
+}
+
+public let transcodeOffsetExtension = "transcodeOffset"
+
+public func startsPartway(extensions: [String], isOcto: Bool) -> Bool {
+    isOcto || extensions.contains { $0.hasPrefix(transcodeOffsetExtension + ":") || $0.hasPrefix("octo") }
 }
 
 /// Whether this phone's own system plays the Opus files it writes (Opus in CAF), as a short bundled
