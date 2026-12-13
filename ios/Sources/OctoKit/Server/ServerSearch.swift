@@ -54,7 +54,7 @@ public enum AddressResult: Equatable, Sendable {
 
 public struct AddressSearch: Equatable, Sendable {
     /// Octo's own port, then Navidrome's.
-    public static let usualPorts = [5274, 4533]
+    public static let knownPorts = [5274, 4533]
     public static let lookSeconds: TimeInterval = 6
     /// How long the phone's own question about the home network may keep a look waiting.
     public static let permissionSeconds: TimeInterval = 20
@@ -91,7 +91,7 @@ public struct AddressSearch: Equatable, Sendable {
             return
         }
         let bare = plain.port == nil && plain.path.isEmpty
-        let ports = bare ? Self.usualPorts.compactMap(plain.onPort) : []
+        let ports = bare ? Self.knownPorts.compactMap(plain.onPort) : []
         tries = picksPlain ? [plain] + ports + [secure] : [secure, plain] + ports
         asksForPlain = !picksPlain && (source == .picked || !home)
         otherwise = scheme == .http ? plain : secure
@@ -200,6 +200,7 @@ public final class AddressLooker: NSObject, URLSessionTaskDelegate, @unchecked S
         super.init()
         let setup = URLSessionConfiguration.ephemeral.namingOcto(version)
         setup.httpCookieStorage = nil
+        setup.httpShouldSetCookies = false
         setup.urlCache = nil
         setup.timeoutIntervalForRequest = AddressSearch.lookSeconds
         setup.timeoutIntervalForResource = waits ? AddressSearch.permissionSeconds : AddressSearch.lookSeconds

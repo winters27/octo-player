@@ -26,11 +26,13 @@ import Testing
 
     /// Server files that keep a session of their own, and the calls they may make on it: the
     /// server's sessions and the byte delegates, whose requests come from `client.prepared` and
-    /// whose redirects go through `hop`.
+    /// whose redirects go through `hop`. The sign-in's search asks an address who it is before
+    /// anything of the form or of a server is sent there, so its session knows neither.
     static let ownSessions: [String: Set<String>] = [
         "Octo/App/ServerTrust.swift": ["URLSession(configuration:"],
         "Octo/Playback/ByteSource.swift": ["URLSession(configuration:", "dataTask(with:"],
         "Octo/Data/OfflineDownloads.swift": ["URLSession(configuration:", "downloadTask(with:"],
+        "OctoKit/Server/ServerSearch.swift": ["URLSession(configuration:", "data(for:"],
     ]
 
     /// The byte delegates: each keeps the sign-in page's cookies on every hop and final answer.
