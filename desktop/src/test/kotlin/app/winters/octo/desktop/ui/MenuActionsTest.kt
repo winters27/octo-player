@@ -32,6 +32,15 @@ class MenuActionsTest {
     }
 
     @Test
+    fun aSongFoundOnlineCanOpenItsLinkedAlbum() {
+        val linked = songMenuActions(1, SongPlace.Library, outside = true, canOpenOutsideAlbum = true)
+        assertEquals(listOf(SongAction.GoToAlbum), linked.single { SongAction.GoToAlbum in it })
+        assertEquals(false, SongAction.GoToArtist in linked.flatten())
+        assertEquals(false, SongAction.GoToAlbum in songMenuActions(1, SongPlace.Library, outside = true).flatten())
+        assertEquals(false, SongAction.GoToAlbum in songMenuActions(2, SongPlace.Library, outside = true, canOpenOutsideAlbum = true).flatten())
+    }
+
+    @Test
     fun severalSongsHaveNoRadioDetailsOrGoTo() {
         assertEquals(
             listOf(

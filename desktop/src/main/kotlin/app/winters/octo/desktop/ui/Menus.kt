@@ -173,6 +173,7 @@ fun ColumnScope.SongMenu(
                 canEditTags = adminManage,
                 canFixCover = adminManage,
                 canMoveToTrash = adminManage,
+                canOpenOutsideAlbum = !one?.album.isNullOrBlank() && !one?.albumId.isNullOrEmpty(),
             ).forEachIndexed { index, group ->
                 if (index > 0) MenuSeparator()
                 group.forEach { action ->
