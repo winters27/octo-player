@@ -188,7 +188,7 @@ private fun baseOfLook(landed: HttpUrl): HttpUrl? {
 // Whether a failed https look reached something that speaks TLS: a certificate
 // was refused, or the far side answered with an alert of its own. A plain http
 // server answers with neither.
-internal fun metTls(e: Throwable): Boolean {
+fun metTls(e: Throwable): Boolean {
     val seen = HashSet<Throwable>()
     val queue = ArrayDeque(listOf(e))
     while (queue.isNotEmpty()) {

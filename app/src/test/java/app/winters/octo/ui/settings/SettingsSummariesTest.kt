@@ -103,6 +103,9 @@ class SettingsSummariesTest {
         assertEquals("Not connected yet", scrobblingSummary(ListenBrainzPrefs(enabled = true)))
         assertEquals("Needs a new token", scrobblingSummary(ListenBrainzPrefs(enabled = true, user = "me", needsAttention = true)))
         assertEquals("ListenBrainz as me", scrobblingSummary(ListenBrainzPrefs(enabled = true, user = "me")))
+        val own = ListenBrainzPrefs(enabled = true, user = "me", server = "http://koito.lan:4110/apis/listenbrainz/")
+        assertEquals("koito.lan:4110 as me", scrobblingSummary(own))
+        assertEquals("koito.lan:4110", scrobblingSummary(own.copy(user = "")))
     }
 
     @Test

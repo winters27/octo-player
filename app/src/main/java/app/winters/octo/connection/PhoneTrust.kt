@@ -20,8 +20,8 @@ fun phoneBuiltChain(platform: X509TrustManager): BuiltChain {
 // home server often has a private authority (step-ca, a homelab CA) whose
 // root the user installed on the phone, and its certificates are trusted
 // like any other, so a short-lived one renewed every day just works. The
-// app's other clients (phoneTls) keep the system's authorities only. Read
-// once, as the app starts.
+// app's other clients (phoneTls) keep the system's authorities only, save
+// the one for a listen server of the person's own (ownServerTrust).
 fun serverPlatformTrust(): X509TrustManager = runCatching {
     trustManagerFor(KeyStore.getInstance("AndroidCAStore").apply { load(null) })
 }.getOrElse { platformTrustManager() }
@@ -29,10 +29,11 @@ fun serverPlatformTrust(): X509TrustManager = runCatching {
 // The phone's own trust with distrusted authorities turned down, for a
 // client that must never use a server's pins, headers or client
 // certificate.
-fun phoneTrust(): X509TrustManager {
-    val platform = platformTrustManager()
-    return DistrustingTrustManager(platform, phoneBuiltChain(platform))
-}
+fun phoneTrust(): X509TrustManager = distrusting(platformTrustManager())
+
+fun ownServerTrust(): X509TrustManager = distrusting(serverPlatformTrust())
+
+private fun distrusting(platform: X509TrustManager) = DistrustingTrustManager(platform, phoneBuiltChain(platform))
 
 // Sets up a client builder to use the phone's own trust as above. Every
 // client the app makes for itself goes through this or ConnectionSecurity

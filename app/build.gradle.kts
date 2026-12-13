@@ -88,6 +88,7 @@ ksp {
 
 // Tests build old databases from these schemas and read the new one's SQL.
 tasks.withType<Test>().configureEach {
+    inputs.dir(rootProject.file("fixtures/listens"))
     systemProperty("octo.schemas", file("schemas/app.winters.octo.catalog.CatalogDatabase").absolutePath)
     // The desktop JVM's optimizing compiler (C2, JDK 17.0.19) crashes now
     // and then on Robolectric's rewritten classes, killing the test run, so

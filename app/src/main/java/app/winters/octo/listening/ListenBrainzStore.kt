@@ -29,6 +29,7 @@ private val Context.listenBrainzData by preferencesDataStore("listenbrainz")
 private val ENABLED = booleanPreferencesKey("enabled")
 private val USER = stringPreferencesKey("user")
 private val TOKEN_SEALED = stringPreferencesKey("token_sealed")
+private val SERVER = stringPreferencesKey("server")
 private val ATTENTION = booleanPreferencesKey("needs_attention")
 private val SEND_PLAYS = stringPreferencesKey("send_plays")
 private val NOW_PLAYING = booleanPreferencesKey("now_playing")
@@ -38,13 +39,16 @@ private val NOW_PLAYING = booleanPreferencesKey("now_playing")
 private const val TOKEN_KEY = "octo.listenbrainz.token"
 
 // The ListenBrainz settings. `user` is who the saved token belongs to, or
-// null when none is saved.
+// null when none is saved. `server` is where the token goes: blank for
+// ListenBrainz itself, or the address of a server of the listener's own.
+// With no token saved it is one a backup named, for the form to start from.
 data class ListenBrainzPrefs(
     val enabled: Boolean = false,
     val user: String? = null,
     val needsAttention: Boolean = false,
     val sendPlays: SendPlays = SendPlays.All,
     val nowPlaying: Boolean = true,
+    val server: String = "",
 ) {
     val connected: Boolean get() = user != null
 
@@ -53,7 +57,16 @@ data class ListenBrainzPrefs(
     val keepsPlays: Boolean get() = enabled && connected
 
     val sends: Boolean get() = keepsPlays && !needsAttention
+
+    val ownServer: Boolean get() = server.isNotEmpty()
+
+    val serverName: String get() = listenServerName(server)
 }
+
+// A saved token with the server it was typed for, read together so neither
+// is ever used with another's. `token` is null when it can no longer be
+// opened (a backup restored on another phone).
+class ListenDestination(val server: String, val token: String?, internal val sealed: String)
 
 // What ListenBrainz scrobbling remembers: its settings and the sealed token
 // in DataStore, and the plays waiting to be sent in a file of their own.
@@ -74,21 +87,28 @@ class ListenBrainzStore @Inject constructor(@ApplicationContext private val cont
 
     suspend fun current(): ListenBrainzPrefs = prefs.first()
 
-    // The token, opened only for the call that needs it. Null when none is
-    // saved, or when its key is gone (a backup restored on another phone).
-    suspend fun token(): String? = context.listenBrainzData.data.first()[TOKEN_SEALED]?.let(vault::open)
+    // Where plays go, the token opened only for the call that needs it. Null
+    // when none is saved.
+    suspend fun destination(): ListenDestination? {
+        val p = context.listenBrainzData.data.first()
+        val sealed = p[TOKEN_SEALED] ?: return null
+        return ListenDestination(p[SERVER].orEmpty(), vault.open(sealed), sealed)
+    }
 
-    // Saves a token that was just accepted. Plays waiting for someone else
-    // are let go.
-    suspend fun connect(token: String, user: String) {
+    // Saves a token that was just accepted, with the server that accepted
+    // it. Plays waiting for someone else there are let go; a move to another
+    // server keeps them, since names on two servers say nothing about who.
+    suspend fun connect(token: String, user: String, server: String = "", sendPlays: SendPlays? = null) {
         val sealed = vault.seal(token)
         var otherUser = false
         context.listenBrainzData.edit { p ->
-            otherUser = p[USER] != null && p[USER] != user
+            otherUser = p[USER] != null && p[USER] != user && p[SERVER].orEmpty() == server
             p[TOKEN_SEALED] = sealed
             p[USER] = user
+            if (server.isEmpty()) p.remove(SERVER) else p[SERVER] = server
             p[ATTENTION] = false
             p[ENABLED] = true
+            sendPlays?.let { p[SEND_PLAYS] = it.name }
         }
         if (otherUser) updateQueue { emptyList() }
     }
@@ -97,6 +117,7 @@ class ListenBrainzStore @Inject constructor(@ApplicationContext private val cont
         context.listenBrainzData.edit { p ->
             p.remove(TOKEN_SEALED)
             p.remove(USER)
+            p.remove(SERVER)
             p.remove(ATTENTION)
             p[ENABLED] = false
         }
@@ -104,7 +125,10 @@ class ListenBrainzStore @Inject constructor(@ApplicationContext private val cont
         updateQueue { emptyList() }
     }
 
-    suspend fun setNeedsAttention(on: Boolean) = context.listenBrainzData.edit { it[ATTENTION] = on }
+    // The token was refused, unless another has been saved since.
+    suspend fun setNeedsAttention(refused: ListenDestination) = context.listenBrainzData.edit {
+        if (it[TOKEN_SEALED] == refused.sealed) it[ATTENTION] = true
+    }
 
     suspend fun setEnabled(on: Boolean) = context.listenBrainzData.edit { it[ENABLED] = on }
 
@@ -113,9 +137,12 @@ class ListenBrainzStore @Inject constructor(@ApplicationContext private val cont
     suspend fun setNowPlaying(on: Boolean) = context.listenBrainzData.edit { it[NOW_PLAYING] = on }
 
     // Puts back the choices from a backup in one go. Who is connected is
-    // left as it is.
-    suspend fun restoreChoices(enabled: Boolean, sendPlays: SendPlays, nowPlaying: Boolean) =
+    // left as it is, so a saved token never goes to the backup's server.
+    suspend fun restoreChoices(enabled: Boolean, sendPlays: SendPlays, nowPlaying: Boolean, server: String = "") =
         context.listenBrainzData.edit { p ->
+            if (p[TOKEN_SEALED] == null) {
+                if (server.isBlank()) p.remove(SERVER) else p[SERVER] = server.trim()
+            }
             p[ENABLED] = enabled
             p[SEND_PLAYS] = sendPlays.name
             p[NOW_PLAYING] = nowPlaying
@@ -168,5 +195,6 @@ class ListenBrainzStore @Inject constructor(@ApplicationContext private val cont
         needsAttention = p[ATTENTION] ?: false,
         sendPlays = SendPlays.entries.firstOrNull { it.name == p[SEND_PLAYS] } ?: SendPlays.All,
         nowPlaying = p[NOW_PLAYING] ?: true,
+        server = p[SERVER].orEmpty(),
     )
 }

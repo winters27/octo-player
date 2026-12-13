@@ -11,34 +11,50 @@ import app.winters.octo.catalog.SourceDao
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.catalog.isFind
 import app.winters.octo.catalog.songDetails
+import app.winters.octo.data.SessionRepository
+import app.winters.octo.data.SessionState
+import app.winters.octo.diagnostics.crash.isOctoServer
 import app.winters.octo.playback.FindMap
 import app.winters.octo.playback.RealLengths
 import app.winters.octo.playback.isOpenedFile
 import app.winters.octo.playback.isRadio
 import app.winters.octo.playback.openedFileOf
+import app.winters.octo.subsonic.ListenOverlap
+import app.winters.octo.subsonic.ServerListens
+import app.winters.octo.subsonic.SubsonicException
+import app.winters.octo.subsonic.listens
+import app.winters.octo.subsonic.overlap
+import app.winters.octo.subsonic.scrobbleLinks
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 import javax.inject.Singleton
 
 // Sends what is played on this phone to the listener's ListenBrainz
-// profile, with or without a server. Each counted play waits in a queue on
-// the phone until ListenBrainz has it; sending never holds up playback or
-// shows a message, and what fails is tried again later.
+// profile, or to a listen server of their own, with or without a music
+// server. Each counted play waits in a queue on the phone until it is
+// there; sending never holds up playback or shows a message, and what fails
+// is tried again later. The settings say why plays wait for a server of the
+// listener's own.
 @Singleton
 class ListenBrainzSync @Inject constructor(
     @ApplicationContext private val context: Context,
-    http: OkHttpClient,
+    private val http: OkHttpClient,
     private val store: ListenBrainzStore,
     catalog: CatalogDao,
     sources: SourceDao,
@@ -49,10 +65,14 @@ class ListenBrainzSync @Inject constructor(
     lengths: RealLengths,
     // Finds a start plays before their rows are written.
     finds: FindMap,
+    // What the music server in use sends on by itself.
+    private val sessions: SessionRepository,
 ) {
     private val songs = ListenedSongs(catalog, sources, online, user, lengths, finds)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val api = ListenBrainzApi(listenBrainzClient(http, "Octo/${BuildConfig.VERSION_NAME} (Android)"))
+    private val agent = "Octo/${BuildConfig.VERSION_NAME} (Android)"
+    private val listenBrainz = ListenBrainzApi(listenBrainzClient(http, agent))
+    private var own: Pair<String, ListenBrainzApi>? = null
     private val sending = Mutex()
     private val version = BuildConfig.VERSION_NAME
     private var started = false
@@ -64,6 +84,11 @@ class ListenBrainzSync @Inject constructor(
 
     val prefs: Flow<ListenBrainzPrefs> = store.prefs
     val queued: StateFlow<Int> = store.queued
+
+    private val _waiting = MutableStateFlow<String?>(null)
+
+    // Why plays wait for a server of the listener's own.
+    val waiting: StateFlow<String?> = _waiting
 
     // At app start: sends what waited from last time, and again whenever a
     // connection comes back.
@@ -106,27 +131,66 @@ class ListenBrainzSync @Inject constructor(
             val song = songs.of(trackId) ?: return@launch
             if (!shouldSend(prefs.sendPlays, song.reachesServer)) return@launch
             val listen = song.listenAt(System.currentTimeMillis()) ?: return@launch
-            val token = store.token() ?: return@launch
-            if (api.playingNow(token, listen, version) == SubmitResult.Unauthorized) store.setNeedsAttention(true)
+            val to = store.destination() ?: return@launch
+            val token = to.token ?: return@launch
+            val api = apiFor(to.server) ?: return@launch
+            if (api.playingNow(token, listen, version) == SubmitResult.Unauthorized) store.setNeedsAttention(to)
         }
     }
 
-    // Checks a pasted token and, when ListenBrainz accepts it, keeps it and
-    // sends what is waiting.
-    suspend fun connect(token: String): TokenCheck {
+    // Finds where a typed address takes plays, before any key goes there.
+    suspend fun find(address: ListenAddress.Own): ListenServerFound = address.find(listenLookClient(http, agent))
+
+    // Checks a pasted token with the server it is for (`base`, or blank for
+    // ListenBrainz) and, when it is accepted, keeps both and sends what is
+    // waiting. Where the music server already sends its plays to the same
+    // account, a first connection starts with only this phone's songs.
+    suspend fun connect(token: String, base: String = ""): TokenCheck = coroutineScope {
         val clean = token.trim()
+        val api = apiFor(base) ?: return@coroutineScope TokenCheck.Unreachable
+        val first = !store.current().connected
+        val listens = async { if (first) serverListens() else null }
         val check = api.validate(clean)
         if (check is TokenCheck.Valid) {
-            store.connect(clean, check.user)
+            val same = listens.await().overlap(listenServerName(base), check.user) == ListenOverlap.Same
+            store.connect(clean, check.user, base, SendPlays.PhoneOnly.takeIf { same })
             failures = 0
             nextTryAt = 0
+            _waiting.value = null
             scope.launch { send(now = true) }
+        } else {
+            listens.cancel()
         }
-        return check
+        check
+    }
+
+    // What the Octo server in use sends on by itself, or null when it sends
+    // nothing, cannot say, or takes too long to.
+    suspend fun serverListens(): ServerListens? {
+        val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return null
+        if (!isOctoServer(session.isOcto, session.serverType, session.extensions)) return null
+        return withTimeoutOrNull(SERVER_LISTENS_MS) {
+            try {
+                session.client.scrobbleLinks().listens()
+            } catch (e: SubsonicException) {
+                null
+            }
+        }
+    }
+
+    @Synchronized
+    private fun apiFor(base: String): ListenBrainzApi? {
+        if (base.isEmpty()) return listenBrainz
+        own?.takeIf { it.first == base }?.let { return it.second }
+        val url = base.toHttpUrlOrNull() ?: return null
+        return ListenBrainzApi(ownServerClient(http, agent, url), url, ownServer = true).also { own = base to it }
     }
 
     fun disconnect() {
-        scope.launch { sending.withLock { store.disconnect() } }
+        scope.launch {
+            sending.withLock { store.disconnect() }
+            _waiting.value = null
+        }
     }
 
     fun setEnabled(on: Boolean) {
@@ -149,29 +213,34 @@ class ListenBrainzSync @Inject constructor(
     private suspend fun send(now: Boolean) = sending.withLock {
         if (!now && System.currentTimeMillis() < nextTryAt) return@withLock
         if (!store.current().sends) return@withLock
-        val token = store.token()
-        if (token == null) {
+        val to = store.destination() ?: return@withLock
+        val api = apiFor(to.server)
+        if (to.token == null || api == null) {
             // The saved token can no longer be opened, so it needs pasting again.
-            store.setNeedsAttention(true)
+            store.setNeedsAttention(to)
             return@withLock
         }
+        val ownServer = to.server.isNotEmpty()
+        val most = if (ownServer) MAX_LISTENS_TO_OWN_SERVER else MAX_LISTENS_PER_REQUEST
         while (true) {
-            val batch = nextBatch(store.queue())
+            val batch = nextBatch(store.queue(), most)
             if (batch.isEmpty()) break
-            when (val result = deliver(token, batch)) {
+            val result = deliver(api, to.token, batch)
+            if (ownServer) _waiting.value = whyWaiting(result, listenServerName(to.server))
+            when (result) {
                 SubmitResult.Sent -> {
                     failures = 0
                     nextTryAt = 0
                 }
                 SubmitResult.Unauthorized -> {
-                    store.setNeedsAttention(true)
+                    store.setNeedsAttention(to)
                     return@withLock
                 }
                 is SubmitResult.RateLimited -> {
                     retryIn(result.retryInMs)
                     return@withLock
                 }
-                SubmitResult.Failed, SubmitResult.Rejected -> {
+                SubmitResult.Failed, SubmitResult.NotListening, SubmitResult.Rejected -> {
                     failures++
                     retryIn(retryDelayMs(failures))
                     return@withLock
@@ -180,10 +249,16 @@ class ListenBrainzSync @Inject constructor(
         }
     }
 
+    private fun whyWaiting(result: SubmitResult, name: String): String? = when (result) {
+        SubmitResult.Failed -> ListenWords.notAnswering(name)
+        SubmitResult.NotListening -> ListenWords.answersOtherwise(name)
+        else -> null
+    }
+
     // Sends one batch. When ListenBrainz refuses a batch, its halves go on
     // their own, so one bad play does not hold back the rest; a single play
     // refused is let go.
-    private suspend fun deliver(token: String, batch: List<Listen>): SubmitResult {
+    private suspend fun deliver(api: ListenBrainzApi, token: String, batch: List<Listen>): SubmitResult {
         val result = api.submit(token, batch, version)
         return when {
             result == SubmitResult.Sent || (result == SubmitResult.Rejected && batch.size == 1) -> {
@@ -192,8 +267,8 @@ class ListenBrainzSync @Inject constructor(
             }
             result == SubmitResult.Rejected -> {
                 val half = batch.size / 2
-                val first = deliver(token, batch.subList(0, half))
-                if (first != SubmitResult.Sent) first else deliver(token, batch.subList(half, batch.size))
+                val first = deliver(api, token, batch.subList(0, half))
+                if (first != SubmitResult.Sent) first else deliver(api, token, batch.subList(half, batch.size))
             }
             else -> result
         }
@@ -208,6 +283,9 @@ class ListenBrainzSync @Inject constructor(
         }
     }
 
+    private companion object {
+        const val SERVER_LISTENS_MS = 8_000L
+    }
 }
 
 // What the app knows about a song that played. Radio streams are left out;

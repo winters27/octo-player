@@ -26,10 +26,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okhttp3.internal.tls.OkHostnameVerifier
 import java.io.IOException
 
-// Where plays go. The token is only ever sent here, over HTTPS.
+// Where plays go unless the listener has a server of their own (see
+// ListenServer). A token only ever goes to the server it was typed for.
 val LISTENBRAINZ_API: HttpUrl = "https://api.listenbrainz.org/".toHttpUrl()
 
 // Where the listener finds their token.
@@ -115,7 +115,7 @@ fun List<Listen>.plusListen(listen: Listen): List<Listen> =
         .takeLast(MAX_QUEUED_LISTENS)
 
 // The plays the next request carries: the oldest, up to the limit.
-fun nextBatch(queue: List<Listen>): List<Listen> = queue.take(MAX_LISTENS_PER_REQUEST)
+fun nextBatch(queue: List<Listen>, most: Int = MAX_LISTENS_PER_REQUEST): List<Listen> = queue.take(most)
 
 // "single" for one play, "import" for several.
 fun listenType(count: Int): String = if (count == 1) "single" else "import"
@@ -206,6 +206,7 @@ class RateLimits(private val clock: () -> Long = System::currentTimeMillis) {
     }
 }
 
+// Who the token is for may be blank on a server of the listener's own.
 sealed interface TokenCheck {
     data class Valid(val user: String) : TokenCheck
     data object Invalid : TokenCheck
@@ -226,14 +227,20 @@ sealed interface SubmitResult {
 
     // Could not reach ListenBrainz, or it had a problem of its own.
     data object Failed : SubmitResult
+
+    // A server of the listener's own answered, but not as a listen server.
+    data object NotListening : SubmitResult
 }
 
 // Talks to ListenBrainz. Tokens are passed in for each call and never kept,
-// printed or put in an address.
+// printed or put in an address. `ownServer` is a server of the listener's
+// own, whose answers count only as JSON: something else may stand at a home
+// address on another network.
 class ListenBrainzApi(
     private val http: OkHttpClient,
     private val base: HttpUrl = LISTENBRAINZ_API,
     private val limits: RateLimits = RateLimits(),
+    private val ownServer: Boolean = false,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -242,15 +249,19 @@ class ListenBrainzApi(
 
     // Whether the token is good, and whose it is.
     suspend fun validate(token: String): TokenCheck {
-        if (!looksLikeToken(token)) return TokenCheck.Invalid
+        if (!usable(token)) return TokenCheck.Invalid
         val request = Request.Builder().url(base.resolve("1/validate-token")!!).header(AUTH, "Token $token").get().build()
         val answer = call(request) ?: return TokenCheck.Unreachable
         return when {
             answer.code == 200 -> {
                 val body = runCatching { json.parseToJsonElement(answer.body).jsonObject }.getOrNull()
                 val valid = body?.get("valid")?.jsonPrimitive?.booleanOrNull == true
-                val user = body?.get("user_name")?.jsonPrimitive?.contentOrNull
-                if (valid && !user.isNullOrBlank()) TokenCheck.Valid(user) else TokenCheck.Invalid
+                val user = body?.get("user_name")?.jsonPrimitive?.contentOrNull.orEmpty().trim().take(MOST_NAME_CHARS)
+                when {
+                    valid && (ownServer || user.isNotEmpty()) -> TokenCheck.Valid(user)
+                    ownServer && body == null -> TokenCheck.Unreachable
+                    else -> TokenCheck.Invalid
+                }
             }
             answer.code == 400 || answer.code == 401 -> TokenCheck.Invalid
             else -> TokenCheck.Unreachable
@@ -271,20 +282,30 @@ class ListenBrainzApi(
     }
 
     private suspend fun post(token: String, body: JsonObject): SubmitResult {
-        if (!looksLikeToken(token)) return SubmitResult.Unauthorized
+        if (!usable(token)) return SubmitResult.Unauthorized
         val request = Request.Builder()
             .url(base.resolve("1/submit-listens")!!)
             .header(AUTH, "Token $token")
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
         val answer = call(request) ?: return SubmitResult.Failed
+        if (ownServer) notListening(answer)?.let { return it }
         return when (answer.code) {
             in 200..299 -> SubmitResult.Sent
             401 -> SubmitResult.Unauthorized
-            400, 413 -> SubmitResult.Rejected
+            400, 409, 413 -> SubmitResult.Rejected
             429 -> SubmitResult.RateLimited(answer.retryInMs)
             else -> SubmitResult.Failed
         }
+    }
+
+    private fun usable(token: String): Boolean = if (ownServer) looksLikeKey(token) else looksLikeToken(token)
+
+    private fun notListening(answer: Answer): SubmitResult? = when {
+        answer.code == 429 || answer.code >= 500 -> null
+        answer.code in 300..399 || answer.code == 404 || answer.code == 405 -> SubmitResult.NotListening
+        jsonObjectIn(answer.body) == null -> SubmitResult.NotListening
+        else -> null
     }
 
     private class Answer(val code: Int, val body: String, val retryInMs: Long)
@@ -302,7 +323,7 @@ class ListenBrainzApi(
                     limits.heard(response.header("X-RateLimit-Remaining")?.trim()?.toIntOrNull(), resetIn)
                     val retryIn = (resetIn ?: DEFAULT_RETRY_S).coerceIn(1, MAX_RETRY_S) * 1000
                     if (response.code == 429) limits.refused(retryIn)
-                    Answer(response.code, response.body.string(), retryIn)
+                    Answer(response.code, response.start(), retryIn)
                 }
             }
         } catch (e: IOException) {
@@ -314,6 +335,7 @@ class ListenBrainzApi(
         const val AUTH = "Authorization"
         const val DEFAULT_RETRY_S = 10L
         const val MAX_RETRY_S = 60L * 60
+        const val MOST_NAME_CHARS = 100
         val JSON_TYPE = "application/json".toMediaType()
     }
 }
@@ -322,26 +344,21 @@ class ListenBrainzApi(
 // would not be a valid header either.
 fun looksLikeToken(token: String): Boolean = token.length in 8..128 && token.all { (it.isLetterOrDigit() && it.code < 128) || it == '-' }
 
-// The client for ListenBrainz, made from the shared one so it reuses its
-// connections, but without anything the shared one adds for the signed-in
-// server: its extra headers, its trusted certificates and its client
-// certificate. It only ever talks to `allowed`, and never follows a
-// redirect anywhere else.
+fun looksLikeKey(key: String): Boolean = key.length in 1..256 && key.all { it.code in 33..126 }
+
+// The client for ListenBrainz, or with `allowed` for a server of the
+// listener's own, made from the shared one so it reuses its connections, but
+// without anything the shared one adds for the signed-in server: its extra
+// headers, its trusted certificates and its client certificate. It only ever
+// talks to `allowed`, and never follows a redirect anywhere else.
 fun listenBrainzClient(shared: OkHttpClient, userAgent: String, allowed: HttpUrl = LISTENBRAINZ_API): OkHttpClient =
-    shared.newBuilder()
-        .apply {
-            interceptors().clear()
-            networkInterceptors().clear()
-        }
+    bareClient(shared)
         .addInterceptor(OnlyListenBrainz(allowed, userAgent))
         .phoneTls()
-        .hostnameVerifier(OkHostnameVerifier)
-        .followRedirects(false)
-        .followSslRedirects(false)
         .build()
 
-// Refuses any request that is not for ListenBrainz, so the token cannot go
-// anywhere else.
+// Refuses any request that is not for the server the token was typed for,
+// so it cannot go anywhere else.
 private class OnlyListenBrainz(private val allowed: HttpUrl, private val userAgent: String) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val url = chain.request().url

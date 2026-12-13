@@ -451,7 +451,7 @@ class BackupTest {
             keepLiked = true,
             keptPlaylists = listOf("Road trip", "Gone"),
         ),
-        listenBrainz = ListenBrainzBackup(enabled = true, sendPlays = SendPlays.PhoneOnly, nowPlaying = false),
+        listenBrainz = ListenBrainzBackup(enabled = true, sendPlays = SendPlays.PhoneOnly, nowPlaying = false, server = "http://koito.lan:4110"),
         sortOrders = mapOf("songs" to "RecentlyAdded:desc", "albums" to "Year:asc"),
     )
 
@@ -519,7 +519,9 @@ class BackupTest {
         val lines = describeBackup(withEverything)
         assertEquals("Settings: player, streaming, sound, library, cache and downloads, scrobbling, sort orders", lines.first())
         assertTrue("2 playlists kept downloaded" in lines)
-        assertTrue("ListenBrainz: connect again to send plays." in lines)
+        assertTrue("koito.lan:4110: connect again to send plays." in lines)
+        val itself = describeBackup(withEverything.copy(listenBrainz = ListenBrainzBackup(enabled = true)))
+        assertTrue("ListenBrainz: connect again to send plays." in itself)
         val off = describeBackup(withEverything.copy(listenBrainz = ListenBrainzBackup(enabled = false)))
         assertTrue(off.none { it.startsWith("ListenBrainz") })
     }

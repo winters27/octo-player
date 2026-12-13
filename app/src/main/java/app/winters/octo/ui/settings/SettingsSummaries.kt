@@ -129,7 +129,8 @@ fun scrobblingSummary(prefs: ListenBrainzPrefs): String = when {
     !prefs.enabled -> "Off"
     !prefs.connected -> "Not connected yet"
     prefs.needsAttention -> "Needs a new token"
-    else -> "ListenBrainz as ${prefs.user}"
+    prefs.user.isNullOrBlank() -> prefs.serverName
+    else -> "${prefs.serverName} as ${prefs.user}"
 }
 
 const val BACKUP_SUMMARY = "Settings, playlists, likes and favorites"

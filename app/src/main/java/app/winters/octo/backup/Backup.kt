@@ -7,6 +7,7 @@ import app.winters.octo.catalog.matchKey
 import app.winters.octo.discovery.TitleIndex
 import app.winters.octo.discovery.sameSong
 import app.winters.octo.listening.SendPlays
+import app.winters.octo.listening.listenServerName
 import app.winters.octo.liveradio.LiveStation
 import app.winters.octo.lyrics.LyricsLook
 import app.winters.octo.offline.CacheSize
@@ -157,13 +158,15 @@ fun OfflinePrefs.toBackup(playlistNames: Map<String, String>) = OfflineBackup(
     keptPlaylists = keptPlaylists.mapNotNull(playlistNames::get).sorted(),
 )
 
-// The ListenBrainz choices. Who was connected, and how, is never in a
-// backup, so connecting again is needed.
+// The ListenBrainz choices, with the address of a server of the person's own
+// when plays go to one. Who was connected, and how, is never in a backup, so
+// connecting again is needed.
 @Serializable
 data class ListenBrainzBackup(
     val enabled: Boolean = false,
     val sendPlays: SendPlays = SendPlays.All,
     val nowPlaying: Boolean = true,
+    val server: String = "",
 )
 
 // The server signed in to, for reference: its address and user name only.
@@ -504,7 +507,7 @@ fun describeBackup(backup: Backup, sizes: BackupSizes = BackupSizes.of(backup)):
     backup.offline?.keptPlaylists?.takeIf { it.isNotEmpty() }?.let {
         add(plural(it.size, "playlist kept downloaded", "playlists kept downloaded"))
     }
-    if (backup.listenBrainz?.enabled == true) add("ListenBrainz: connect again to send plays.")
+    if (backup.listenBrainz?.enabled == true) add("${listenServerName(backup.listenBrainz.server)}: connect again to send plays.")
     backup.server?.let { add("Server: ${it.address} as ${it.username}. Sign in again to use it.") }
 }
 

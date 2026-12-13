@@ -12,8 +12,9 @@ data class PlainAsk(val url: HttpUrl, val detail: String) {
     val refused: String get() = SignInWords.plainRefused(namedAddress(url))
 }
 
-fun plainAsk(url: HttpUrl, search: AddressSearch, mode: AuthMode): PlainAsk =
-    PlainAsk(url, SignInWords.plainDetail(namedAddress(url), search.home, mode))
+fun plainAsk(url: HttpUrl, search: AddressSearch, mode: AuthMode): PlainAsk = plainAsk(url, search.home, mode)
+
+fun plainAsk(url: HttpUrl, home: Boolean, mode: AuthMode): PlainAsk = PlainAsk(url, SignInWords.plainDetail(namedAddress(url), home, mode))
 
 // A failed sign-in's words, or what the search before it tried when neither
 // reached anything.

@@ -537,6 +537,10 @@ object SettingsIndex {
         "listenbrainz", SettingsPage.Scrobbling, "ListenBrainz", "Add the songs you play to your profile",
         listOf("scrobble", "history", "stats", "profile", "token"),
     )
+    val ListenServer = add(
+        "listen_server", SettingsPage.Scrobbling, "Plays go to", "ListenBrainz, or a Koito or Maloja server of your own",
+        listOf("scrobble", "server address", "self-hosted", "own server", "listenbrainz", "api key"),
+    )
     val SendPlays = add(
         "send_plays", SettingsPage.Scrobbling, "Send plays of", "All songs, or only songs on this phone",
         listOf("phone only", "all songs", "counted twice"),

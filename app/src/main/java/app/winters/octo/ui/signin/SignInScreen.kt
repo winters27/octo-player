@@ -1100,10 +1100,10 @@ private fun ClientCertificate(vm: SignInViewModel) {
 private fun dateWords(date: Date): String =
     DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).format(date.toInstant().atZone(ZoneId.systemDefault()))
 
-// Asks before a server that answers only over plain http is signed in to.
-// Like the certificate question, a tap outside leaves it waiting.
+// Asks before a server that answers only over plain http is signed in to, or
+// sent plays. Like the certificate question, a tap outside leaves it waiting.
 @Composable
-private fun PlainSheet(ask: PlainAsk?, onUse: () -> Unit, onCancel: () -> Unit) = GlassPopup(
+internal fun PlainSheet(ask: PlainAsk?, onUse: () -> Unit, onCancel: () -> Unit) = GlassPopup(
     visible = ask != null,
     anchor = null,
     onDismiss = {},

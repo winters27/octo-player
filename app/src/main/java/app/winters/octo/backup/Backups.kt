@@ -26,6 +26,7 @@ import app.winters.octo.favourites.PinKey
 import app.winters.octo.favourites.PinStore
 import app.winters.octo.listening.FavouriteKind
 import app.winters.octo.listening.ListenBrainzStore
+import app.winters.octo.listening.shownListenAddress
 import app.winters.octo.liveradio.LiveRadioStore
 import app.winters.octo.lyrics.LyricsLookSettings
 import app.winters.octo.lyrics.LyricsTiming
@@ -161,7 +162,7 @@ class Backups @Inject constructor(
                 outputOffsets = lyrics.outputOffsets().toSortedMap(),
             ),
             offline = offline.prefs.first().toBackup(playlistNames),
-            listenBrainz = listenBrainz.current().let { ListenBrainzBackup(it.enabled, it.sendPlays, it.nowPlaying) },
+            listenBrainz = listenBrainz.current().let { ListenBrainzBackup(it.enabled, it.sendPlays, it.nowPlaying, shownListenAddress(it.server)) },
             homeSections = encodeHomeSections(home.homeSections.first()),
             sortOrders = sorts.saved(),
             keptStations = liveRadio.saved(),
@@ -233,7 +234,7 @@ class Backups @Inject constructor(
             queueSync.setEnabled(library.syncQueue)
             playlistSync.setNewOnServer(library.newPlaylistsOnServer)
         }
-        backup.listenBrainz?.let { listenBrainz.restoreChoices(it.enabled, it.sendPlays, it.nowPlaying) }
+        backup.listenBrainz?.let { listenBrainz.restoreChoices(it.enabled, it.sendPlays, it.nowPlaying, it.server) }
         backup.homeSections?.let { home.setHomeSections(homeSectionOrder(it)) }
         sorts.restore(backup.sortOrders)
         liveRadio.restore(backup)

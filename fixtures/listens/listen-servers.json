@@ -1,0 +1,89 @@
+{
+  "addresses": [
+    {"typed": "", "listenBrainz": true},
+    {"typed": "  ", "listenBrainz": true},
+    {"typed": "listenbrainz.org", "listenBrainz": true},
+    {"typed": "https://api.listenbrainz.org/1", "listenBrainz": true},
+    {"typed": "https://ListenBrainz.org/settings/?x=1", "listenBrainz": true},
+    {"typed": "192.168.1.5:4110", "tries": ["https://192.168.1.5:4110/", "http://192.168.1.5:4110/"], "home": true, "asksForPlain": false, "name": "192.168.1.5:4110"},
+    {"typed": " http://192.168.1.5:4110/ ", "tries": ["http://192.168.1.5:4110/", "https://192.168.1.5:4110/"], "home": true, "asksForPlain": false, "name": "192.168.1.5:4110"},
+    {"typed": "https://koito.lan", "tries": ["https://koito.lan/", "http://koito.lan/"], "home": true, "asksForPlain": true, "name": "koito.lan"},
+    {"typed": "koito.example", "tries": ["https://koito.example/", "http://koito.example/"], "home": false, "asksForPlain": true, "name": "koito.example"},
+    {"typed": "http://koito.example:4110", "tries": ["https://koito.example:4110/", "http://koito.example:4110/"], "home": false, "asksForPlain": true, "name": "koito.example:4110"},
+    {"typed": "https://koito.example/apis/listenbrainz/1/", "tries": ["https://koito.example/apis/listenbrainz/", "http://koito.example/apis/listenbrainz/"], "home": false, "asksForPlain": true, "name": "koito.example"},
+    {"typed": "https://maloja.example/apis/listenbrainz/1/submit-listens", "tries": ["https://maloja.example/apis/listenbrainz/", "http://maloja.example/apis/listenbrainz/"], "home": false, "asksForPlain": true, "name": "maloja.example"},
+    {"typed": "https://home.example/koito", "tries": ["https://home.example/koito/", "http://home.example/koito/"], "home": false, "asksForPlain": true, "name": "home.example"},
+    {"typed": "http://", "refused": "address"},
+    {"typed": "my server", "refused": "address"},
+    {"typed": "ftp://koito.lan", "refused": "address"},
+    {"typed": "http://koito.lan/?token=x", "refused": "address"},
+    {"typed": "http://koito.lan/#key", "refused": "address"},
+    {"typed": "http://me:secret@koito.lan", "refused": "signIn"}
+  ],
+  "bases": [
+    {"address": "http://koito:4110/", "bases": ["http://koito:4110/apis/listenbrainz/", "http://koito:4110/"]},
+    {"address": "https://home.example/koito/", "bases": ["https://home.example/koito/apis/listenbrainz/", "https://home.example/koito/"]},
+    {"address": "http://koito:4110/apis/listenbrainz/", "bases": ["http://koito:4110/apis/listenbrainz/"]}
+  ],
+  "shown": [
+    {"base": "", "address": "", "name": "ListenBrainz"},
+    {"base": "http://koito.lan:4110/apis/listenbrainz/", "address": "http://koito.lan:4110", "name": "koito.lan:4110"},
+    {"base": "https://home.example/koito/apis/listenbrainz/", "address": "https://home.example/koito", "name": "home.example"},
+    {"base": "http://koito.lan:4110/", "address": "http://koito.lan:4110", "name": "koito.lan:4110"}
+  ],
+  "answers": [
+    {"status": 401, "body": "{\"error\":\"unauthorized\"}", "look": "takes"},
+    {"status": 400, "body": "{\"code\":400,\"error\":\"You need to provide an Authorization token.\"}", "look": "takes"},
+    {"status": 200, "body": "{\"code\":200,\"message\":\"Token invalid.\",\"valid\":false}", "look": "takes"},
+    {"status": 200, "body": "{\"status\":\"ok\"}", "look": "next"},
+    {"status": 200, "body": "<!DOCTYPE html><title>Koito</title>", "look": "next"},
+    {"status": 401, "body": "Sign in first", "look": "next"},
+    {"status": 404, "body": "{\"error\":\"not found\"}", "look": "next"},
+    {"status": 502, "body": "<h1>Bad gateway</h1>", "look": "trouble 502"},
+    {"status": 302, "body": "", "location": "/login", "look": "next"},
+    {"status": 302, "body": "", "look": "next"},
+    {"status": 301, "body": "", "location": "https://koito.lan/apis/listenbrainz/1/validate-token", "look": "moved https://koito.lan"},
+    {"status": 302, "body": "", "location": "https://auth.lan/?rd=x", "look": "moved https://auth.lan"},
+    {"status": 302, "body": "", "location": "javascript:alert(1)", "look": "next"}
+  ],
+  "settles": [
+    {"typed": "koito.lan:4110", "https": "nothing", "http": "takes", "found": "http://koito.lan:4110/apis/listenbrainz/"},
+    {"typed": "koito.lan:4110", "https": "takes", "http": "takes", "found": "https://koito.lan:4110/apis/listenbrainz/"},
+    {"typed": "koito.lan", "https": "untrusted", "http": "takes", "found": "http://koito.lan/apis/listenbrainz/"},
+    {"typed": "http://koito.lan", "https": "takes", "http": "moved https://koito.lan/x", "found": "https://koito.lan/apis/listenbrainz/"},
+    {"typed": "https://koito.lan", "https": "nothing", "http": "takes", "asks": "http://koito.lan/apis/listenbrainz/"},
+    {"typed": "koito.example", "https": "takes", "http": "takes", "found": "https://koito.example/apis/listenbrainz/"},
+    {"typed": "koito.example", "https": "nothing", "http": "takes", "asks": "http://koito.example/apis/listenbrainz/"},
+    {"typed": "http://koito.example", "https": "nothing", "http": "takes", "asks": "http://koito.example/apis/listenbrainz/"},
+    {"typed": "koito.example", "https": "untrusted", "http": "takes", "missed": "Your phone doesn't trust koito.example's certificate, so nothing was sent there."},
+    {"typed": "koito.example", "https": "trouble 502", "http": "takes", "missed": "koito.example answered with an error (502). Check that it is running."},
+    {"typed": "koito.example", "https": "other", "http": "nothing", "missed": "koito.example answered, but not the way ListenBrainz does. Check the address."},
+    {"typed": "koito.example", "https": "moved https://auth.example/?rd=x", "http": "nothing", "missed": "koito.example sends callers on to https://auth.example. If that is a sign-in page, use an address that skips it, such as the server's own on your network."},
+    {"typed": "http://koito.lan:4110", "https": "nothing", "http": "moved https://koito.lan/x", "missed": "koito.lan:4110 sends callers on to https://koito.lan. Use that address instead."},
+    {"typed": "http://koito.lan", "https": "nothing", "http": "moved https://koito.lan/x", "missed": "Couldn't reach koito.lan. Check the address, that it is running, and that you're on the right network."},
+    {"typed": "192.168.1.5:4110", "https": "nothing", "http": "nothing", "missed": "Couldn't reach 192.168.1.5:4110. Check the address, that it is running, and that you're on the right network."}
+  ],
+  "words": {
+    "address": "Type the server's address, such as http://192.168.1.5:4110.",
+    "signIn": "Leave the username and password out of the address. The API key goes in its own box.",
+    "keyNote": "Make an API key in your Koito or Maloja server's own settings, then paste it here. It stays encrypted on this phone.",
+    "keyRefused": "koito.lan did not accept that API key. Copy it again from its settings.",
+    "keyStopped": "koito.lan no longer accepts the saved API key. Paste a new one; plays wait here until then.",
+    "notAnswering": "koito.lan isn't answering right now. Plays wait here until it does.",
+    "answersOtherwise": "koito.lan answered, but not the way ListenBrainz does, so plays wait here. Check its address.",
+    "serverSendsHere": "Your server already sends its plays to this koito.lan account. Choose Only songs on this phone so none count twice.",
+    "serverSendsMaybeHere": "Your server already sends its plays to koito.lan. If that is this same account, choose Only songs on this phone so none count twice.",
+    "serverSendsItsOwn": "Your server sends its own plays to koito.lan, so songs it also has are left out here."
+  },
+  "overlaps": [
+    {"links": {"listenBrainz": {"linked": true, "server": "koito.lan:4110", "sending": true, "valid": true, "account": "admin"}}, "server": "koito.lan:4110", "account": "Admin", "overlap": "same"},
+    {"links": {"listenBrainz": {"linked": true, "server": "koito.lan:4110", "sending": true, "valid": true, "account": "admin"}}, "server": "ListenBrainz", "account": "admin", "overlap": "none"},
+    {"links": {"listenBrainz": {"linked": true, "server": "ListenBrainz", "sending": true, "valid": true, "account": "mina"}}, "server": "ListenBrainz", "account": "alex", "overlap": "none"},
+    {"links": {"listenBrainz": {"sharedToken": true, "server": "koito.lan:4110", "sending": true, "account": null}}, "server": "koito.lan:4110", "account": "admin", "overlap": "maybe"},
+    {"links": {"listenBrainz": {"linked": true, "sending": true, "valid": true, "account": "mina"}}, "server": "ListenBrainz", "account": "mina", "overlap": "same"},
+    {"links": {"listenBrainz": {"linked": true, "server": "ListenBrainz", "sending": true, "valid": false, "account": null}}, "server": "ListenBrainz", "account": "mina", "overlap": "none"},
+    {"links": {"listenBrainz": {"linked": true, "server": "ListenBrainz", "sending": false, "valid": true, "account": "mina"}}, "server": "ListenBrainz", "account": "mina", "overlap": "none"},
+    {"links": {"scrobblingAllowed": false, "listenBrainz": {"linked": true, "server": "ListenBrainz", "sending": true, "valid": true, "account": "mina"}}, "server": "ListenBrainz", "account": "mina", "overlap": "none"},
+    {"links": {"listenBrainz": {"linked": false, "server": "ListenBrainz", "sending": true}}, "server": "ListenBrainz", "account": "mina", "overlap": "none"}
+  ]
+}

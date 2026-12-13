@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -243,7 +244,8 @@ fun ChoiceRow(
 // up to its share of the row (0.8 to the title's 1), or up to all the room
 // the title leaves when the title fits on one line beside it. The title
 // takes the rest, so a short value never leaves it wrapping beside an
-// empty gap. Busy, a spinner stands at the value's end in its place, and
+// empty gap. A value's longest word is never broken while the title's still
+// fits beside it. Busy, a spinner stands at the value's end in its place, and
 // the value keeps its room.
 @Composable
 private fun RowScope.TitleValue(
@@ -288,7 +290,10 @@ private fun RowScope.TitleValue(
             label.maxIntrinsicWidth(Constraints.Infinity),
             belows.maxOfOrNull { measurer.measure(it, OctoType.caption, maxLines = 1, softWrap = false).size.width } ?: 0,
         )
-        val most = maxOf((room * ValueShare).roundToInt(), room - labelWide)
+        fun longestWord(texts: List<String>, style: TextStyle): Int =
+            texts.flatMap { it.split(" ") }.maxOf { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width }
+        val wordRoom = minOf(longestWord(answers + value, OctoType.bodySmall), room - longestWord(listOf(title), OctoType.body))
+        val most = maxOf((room * ValueShare).roundToInt(), room - labelWide, wordRoom)
         val wide = minOf(need, most)
         // A row tall anyway beside a long line under its title may take a narrower value, its widest
         // answers wrapping to two lines at a space: as wide as its 2nd widest answer, then its 3rd, and
@@ -368,7 +373,7 @@ internal fun narrowValue(wide: Int, ones: List<Int>, twos: List<Int>, label: (In
 @Composable
 internal fun MarkOrIcon(@DrawableRes icon: Int, brand: Boolean, tint: Color, size: Dp) {
     if (brand) {
-        Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(size))
+        Image(octoIcon(icon), contentDescription = null, modifier = Modifier.size(size))
     } else {
         Icon(octoIcon(icon), contentDescription = null, tint = tint, modifier = Modifier.size(size))
     }
@@ -426,7 +431,7 @@ fun ActionRow(
         if (busy && trailing == null) CircularProgressIndicator(color = OctoColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
         if (chevron && !busy) {
             Icon(
-                painterResource(OctoIcons.Chevron),
+                octoIcon(OctoIcons.Chevron),
                 contentDescription = null,
                 tint = OctoColors.TextMuted,
                 modifier = Modifier.size(20.dp).alpha(if (enabled) 1f else 0.5f),
