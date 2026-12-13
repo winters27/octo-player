@@ -62,7 +62,7 @@ final class Session {
 
     @ObservationIgnored private let trust = ServerTrust.shared
     @ObservationIgnored private let network = NWPathMonitor()
-    @ObservationIgnored private var onLocalNetwork = false
+    @ObservationIgnored private(set) var onLocalNetwork = false
     /// The network last seen, nil before the first and after one was lost.
     @ObservationIgnored private var seenNetwork: SeenNetwork?
     @ObservationIgnored private var lastFailureCheck = Date.distantPast

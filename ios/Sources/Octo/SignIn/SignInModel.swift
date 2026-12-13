@@ -63,7 +63,11 @@ final class SignInModel {
     }
     /// The address is being split into its scheme and the rest.
     @ObservationIgnored private var splitting = false
-    private var schemePicked = false
+    private var schemeSource = SchemeSource.automatic
+    /// A server that answers only over plain http, where the person has to agree to that first.
+    private(set) var plainAsk: PlainAsk?
+    /// What the last search for the server came to when it found none.
+    @ObservationIgnored private var missed: String?
     var label = ""
     var username = ""
     var password = ""
@@ -168,11 +172,13 @@ final class SignInModel {
     var committing: Bool { busy && !waiting }
     /// A finished sign-up is held: its account is made but not yet signed in to.
     var holdsSignUp: Bool { signedUp != nil }
-    /// A sign-in is open here: running, a certificate question waiting, or a received sign-in or a
+    /// The certificate question, or the one before plain http, waits for an answer.
+    var asking: Bool { question != nil || plainAsk != nil }
+    /// A sign-in is open here: running, a question waiting, or a received sign-in or a
     /// finished sign-up held, each of which works only once. No link replaces it: one from outside
     /// waits as a message, and one taken here (pasted, or the page's own camera) is refused.
     var signInOpen: Bool {
-        OctoKit.signInOpen(busy: busy, question: question != nil, holdsReceived: received != nil, holdsSignUp: signedUp != nil)
+        OctoKit.signInOpen(busy: busy, question: asking, holdsReceived: received != nil, holdsSignUp: signedUp != nil)
     }
     /// What the saved server looked like, for telling a rename from a real change.
     private let saved: StoredServer?
@@ -188,7 +194,7 @@ final class SignInModel {
         let (scheme, rest) = ServerAddress.split(ServerAddress.shown(server.address))
         self.rest = rest
         self.scheme = scheme ?? .https
-        schemePicked = true
+        schemeSource = .given
         label = server.label ?? ""
         username = server.username
         legacy = server.mode == .legacyPassword
@@ -318,13 +324,13 @@ final class SignInModel {
     /// the address, http on the home network and https anywhere else.
     private func typed() {
         let (typedScheme, remainder) = ServerAddress.split(rest)
+        schemeSource = schemeSource.afterTyping(remainder, named: typedScheme, scheme: scheme)
         if let typedScheme {
             scheme = typedScheme
-            schemePicked = true
             rest = remainder
             return
         }
-        if !schemePicked, !rest.isEmpty { scheme = ServerAddress.automaticScheme(rest) }
+        if schemeSource == .automatic, !rest.isEmpty { scheme = ServerAddress.automaticScheme(rest) }
     }
 
     /// The address, its scheme or the home changed: the form is no longer tied to a saved server or
@@ -349,7 +355,7 @@ final class SignInModel {
 
     func toggleScheme() {
         scheme = scheme == .https ? .http : .https
-        schemePicked = true
+        schemeSource = .picked
         error = nil
         useGatewayForm(addressChanged(gatewayForm, address: sentAddress))
     }
@@ -493,8 +499,7 @@ final class SignInModel {
         guard !busy, ready, let url else { return }
         useGatewayForm(OctoKit.sending(gatewayForm))
         error = nil
-        let attempt = sentAddress
-        let home: URL?
+        var home: URL?
         switch readHome() {
         case .success(let read): home = read
         case .failure(let failure):
@@ -515,6 +520,12 @@ final class SignInModel {
             signedIn = true
             return
         }
+        busy = true
+        waiting = false
+        defer { busy = false }
+        guard await findAddress(session), let url = self.url else { return }
+        if case .success(let read) = readHome() { home = read }
+        let attempt = sentAddress
         let fields = Session.Form(
             address: url, homeAddress: home,
             label: name,
@@ -533,9 +544,6 @@ final class SignInModel {
         case .add: .add
         case .edit(let server), .editConnection(let server): .edit(server.id)
         }
-        busy = true
-        waiting = false
-        defer { busy = false }
         let previous = session.inUse != nil ? session.active : nil
         do {
             let kept = try await session.keepServer(fields, for: purpose)
@@ -570,10 +578,55 @@ final class SignInModel {
                 self.error = SignInWords.legacyUnsafe
             case .none:
                 // A sign-in page in front of the server opens Advanced at its fields.
-                self.error = userMessage(plainError(error))
+                self.error = wordsAfterSearch(userMessage(plainError(error)), missed: missed)
                 met(attempt, SubsonicError(error).gateway)
             }
         }
+    }
+
+    /// Finds how a typed address answers before anything private is sent to it, and shows the address
+    /// found in the field. False when the sign-in stops there: the person is asked about plain http
+    /// first, or changed the address meanwhile.
+    private func findAddress(_ session: Session) async -> Bool {
+        missed = nil
+        let kept = session.servers.flatMap { [$0.address, $0.homeAddress].compactMap { $0 } }
+        guard let search = AddressSearch(rest: rest, scheme: scheme, source: schemeSource, kept: kept, plainRefused: gatewayKind != .none)
+        else { return true }
+        let typed = sentAddress
+        let looker = AddressLooker(version: Session.appVersion, waits: search.home && session.onLocalNetwork)
+        let result = await search.run { await looker.look($0) }
+        looker.finish()
+        guard sentAddress == typed else { return false }
+        switch result {
+        case .found(let url):
+            useFound(url)
+        case .asksFirst(let url):
+            plainAsk = PlainAsk(url, search: search, mode: mode)
+            return false
+        case .notFound(let url):
+            missed = search.home && looker.heldBack ? SignInWords.localNetworkOff : SignInWords.missed(search)
+            scheme = url.scheme == "https" ? .https : .http
+        }
+        return true
+    }
+
+    private func useFound(_ url: URL) {
+        rest = ServerAddress.shown(url)
+        schemeSource = .found
+    }
+
+    /// The person agreed to plain http: the sign-in goes on at the address asked about.
+    func usePlain(_ session: Session, sync: ServerSync? = nil) async {
+        guard let asked = plainAsk else { return }
+        plainAsk = nil
+        useFound(asked.url)
+        await submit(session, sync: sync)
+    }
+
+    func refusePlain() {
+        guard let asked = plainAsk else { return }
+        plainAsk = nil
+        error = asked.refused
     }
 
     /// An edit that only gave the server another name: nothing to check with the server.
@@ -626,12 +679,12 @@ final class SignInModel {
     func startJoin(_ link: FamilyLink? = nil, session: Session? = nil) -> Bool {
         scanning = false
         guard let link else {
-            guard !busy, question == nil else { return false }
+            guard !busy, !asking else { return false }
             error = nil
             joining = true
             return true
         }
-        let action = linkState.take(link.facts, busy: busy || question != nil, home: homeAddress)
+        let action = linkState.take(link.facts, busy: busy || asking, home: homeAddress)
         guard case .take(let kind, let address, let home, _) = action else {
             linkState.took(action)
             return false
@@ -647,6 +700,7 @@ final class SignInModel {
             forgetLastServer(linkUsername: named)
         }
         if let address { rest = address }
+        if address != nil { schemeSource = .given }
         if let home { homeAddress = home }
         linkState.took(action)
         invite = nil
@@ -905,6 +959,7 @@ final class SignInModel {
                 homeAddress = home
                 linkState.adopted(check)
                 attempt = sentAddress
+                schemeSource = .given
             case .keep:
                 break
             }
@@ -1003,6 +1058,12 @@ extension SignInModel {
         }
         if let words { error = words }
         if let gateway { met(sentAddress, gateway) }
+    }
+
+    /// The question before plain http, as a search that found the server there leaves it.
+    func driveSampleAsksForPlain() {
+        guard let found = URL(string: "http://\(rest):5274"), let search = AddressSearch(rest: rest, scheme: .https, source: .automatic) else { return }
+        plainAsk = PlainAsk(found, search: search, mode: mode)
     }
 }
 #endif

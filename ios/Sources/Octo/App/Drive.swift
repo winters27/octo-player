@@ -57,7 +57,8 @@ import UIKit
 ///   (see `KeychainProbe`)
 /// - `signin:STATE` opens the sign-in page in a sign-in page state, with sample values only:
 ///   `signin:new` (nothing filled in), `signin:filled` (a link filled it in), `signin:focused`,
-///   `signin:checking`, `signin:failed`, `signin:invite`, `signin:handover`, `signin:add`,
+///   `signin:checking`, `signin:failed`, `signin:http` (a bare home address), `signin:asks` (the
+///   question before plain http), `signin:invite`, `signin:handover`, `signin:add`,
 ///   `signin:plain`, `signin:authentik`, `signin:cloudflare`, `signin:saved`, `signin:https`,
 ///   `signin:join`, `signin:tall` (a sign-in page group taller than the screen at the largest text
 ///   sizes), each also as `STATE@end`, scrolled to the page's end, and `signin:key` (Add a server
@@ -341,6 +342,14 @@ enum GatewayDrive {
             sample = { model in
                 filled(model)
                 model.error = SignInWords.wrongPassword
+            }
+        case "http":
+            // A server at home, typed as its bare address.
+            sample = { model in model.rest = "192.168.1.50:5274" }
+        case "asks":
+            sample = { model in
+                filled(model)
+                model.driveSampleAsksForPlain()
             }
         case "invite":
             sample = { model in

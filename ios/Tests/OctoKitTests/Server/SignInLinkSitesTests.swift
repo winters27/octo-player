@@ -14,7 +14,7 @@ import Testing
         let model = try SourceText.read(Self.model)
         let start = try SourceText.slice(model, from: "    func startJoin(", to: "\n    }\n")
         #expect(start.hasPrefix("    func startJoin(_ link: FamilyLink? = nil, session: Session? = nil) -> Bool {\n        scanning = false\n"))
-        let take = try SourceText.at("let action = linkState.take(link.facts, busy: busy || question != nil, home: homeAddress)", in: start)
+        let take = try SourceText.at("let action = linkState.take(link.facts, busy: busy || asking, home: homeAddress)", in: start)
         let address = try SourceText.at("if let address { rest = address }", in: start)
         let home = try SourceText.at("if let home { homeAddress = home }", in: start)
         let took = try SourceText.lastAt("linkState.took(action)", in: start)
@@ -70,7 +70,7 @@ import Testing
         #expect(SourceText.count("model.scanFamilyCode()", in: raw) == 2)
         let model = SourceText.squashed(try SourceText.read(Self.model))
         #expect(model.contains(
-            "func startJoin(_ link: FamilyLink? = nil, session: Session? = nil) -> Bool { scanning = false guard let link else { guard !busy, question == nil else { return false } error = nil joining = true return true }"))
+            "func startJoin(_ link: FamilyLink? = nil, session: Session? = nil) -> Bool { scanning = false guard let link else { guard !busy, !asking else { return false } error = nil joining = true return true }"))
         #expect(model.contains("func scanFamilyCode() { guard startJoin() else { return } scanning = true }"))
     }
 
@@ -242,7 +242,7 @@ import Testing
         #expect(view.contains(".onDisappear { router.markSignIn(model, open: false) model.leave()"))
         let model = try SourceText.read(Self.model)
         #expect(SourceText.squashed(model).contains(
-            "OctoKit.signInOpen(busy: busy, question: question != nil, holdsReceived: received != nil, holdsSignUp: signedUp != nil)"))
+            "OctoKit.signInOpen(busy: busy, question: asking, holdsReceived: received != nil, holdsSignUp: signedUp != nil)"))
         #expect(model.contains("    func noteLink(_ words: String) {\n        linkState.noted(words)\n    }"))
     }
 

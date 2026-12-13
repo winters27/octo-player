@@ -157,8 +157,19 @@ struct SignInView: View {
                     .transition(.opacity)
                 }
             }
+            .overlay {
+                if let ask = model.plainAsk {
+                    PlainSheet(detail: ask.detail) {
+                        Task { await model.usePlain(session, sync: sync) }
+                    } cancel: {
+                        model.refusePlain()
+                    }
+                    .transition(.opacity)
+                }
+            }
             .animation(.easeOut(duration: 0.2), value: model.scanning)
             .animation(.easeOut(duration: 0.2), value: model.question)
+            .animation(.easeOut(duration: 0.2), value: model.plainAsk)
     }
 
     /// `covered`, with what the page does as the model, the focus and the keyboard change.
@@ -518,15 +529,32 @@ struct SignInView: View {
         }
     }
 
-    /// The scheme inside the address field: a lock and "https://", or an open lock and "http://".
+    /// How the address travels, before the address: a small raised button with a lock, https or http,
+    /// and the two carets of something that changes when pressed. While the address is held it only
+    /// says which.
     private var schemeToggle: some View {
         Button(action: model.toggleScheme) {
             HStack(spacing: 4) {
                 Image(systemName: model.scheme == .https ? "lock.fill" : "lock.open.fill")
                     .font(.system(size: lockSize, weight: .semibold))
-                    .foregroundStyle(model.scheme == .https ? OctoColor.accent : OctoColor.textMuted)
-                Text(model.scheme.prefix).font(.octoJoinedValue).foregroundStyle(OctoColor.textMuted)
+                    .foregroundStyle(model.scheme == .https ? OctoColor.accent : OctoColor.textSecondary)
+                Text(model.scheme.rawValue).font(.octoJoinedValue)
+                    .foregroundStyle(model.holdsSignUp ? OctoColor.textSecondary : OctoColor.textPrimary)
+                if !model.holdsSignUp {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: lockSize * 0.75, weight: .semibold))
+                        .foregroundStyle(OctoColor.textSecondary)
+                }
             }
+            .padding(.horizontal, model.holdsSignUp ? 0 : 6)
+            .background {
+                if !model.holdsSignUp {
+                    // Clear of the row's label over it, and as far under its word.
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(OctoColor.textPrimary.opacity(0.11))
+                        .padding(.top, 1).padding(.bottom, -3)
+                }
+            }
+            .padding(.trailing, 4)
             .fixedSize()
             // Easier to touch than its own line, without making the row taller.
             .padding(.vertical, 12)
@@ -971,6 +999,41 @@ struct TrustSheet: View {
             }
             AnswerRow(gap: 10) {
                 AccentButton(SignInWords.trustConfirm, size: .medium, fillWidth: true, action: trust)
+                GlazeButton("Cancel", size: .medium, fillWidth: true, action: cancel)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Asks before a server that answers only over plain http is signed in to.
+struct PlainSheet: View {
+    let detail: String
+    let use: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: 380)
+        .octoGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Rectangle().fill(OctoShade(0.45)).ignoresSafeArea().onTapGesture(perform: cancel))
+        .accessibilityAddTraits(.isModal)
+        .accessibilityLabel(SignInWords.plainTitle)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(SignInWords.plainTitle).font(.octoHeadline)
+            Text(detail).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary)
+            AnswerRow(gap: 10) {
+                AccentButton(SignInWords.plainConfirm, size: .medium, fillWidth: true, action: use)
                 GlazeButton("Cancel", size: .medium, fillWidth: true, action: cancel)
             }
         }
