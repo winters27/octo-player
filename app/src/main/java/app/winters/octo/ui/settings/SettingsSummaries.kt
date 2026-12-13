@@ -17,6 +17,7 @@ import app.winters.octo.player.StreamPrefs
 import app.winters.octo.radio.radioDiscoverySummary
 import app.winters.octo.server.CopyRunState
 import app.winters.octo.server.copyStatus
+import app.winters.octo.theme.MATERIAL_LOOK
 import app.winters.octo.theme.ThemeChoice
 
 // The one line under each category on the front page, saying how it is set
@@ -62,9 +63,9 @@ fun radioSummary(prefs: PlayerPrefs, mode: OutsideMusic): String = line(
     "Live radio",
 )
 
-fun appearanceSummary(theme: ThemeChoice, ambient: AmbientPrefs, liveBackground: Boolean): String = line(
-    theme.label,
-    when (ambient.strength) {
+fun appearanceSummary(theme: ThemeChoice, ambient: AmbientPrefs, liveBackground: Boolean, material: Boolean = false): String = line(
+    if (material) MATERIAL_LOOK else theme.label,
+    if (material) null else when (ambient.strength) {
         AmbientStrength.Off -> "No glow"
         AmbientStrength.Subtle -> "Subtle glow"
         AmbientStrength.Rich -> "Rich glow"

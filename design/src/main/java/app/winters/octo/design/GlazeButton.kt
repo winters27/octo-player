@@ -32,6 +32,10 @@ fun GlazeButton(
     loading: Boolean = false,
     interactionSource: MutableInteractionSource? = null,
 ) {
+    LocalLookKit.current?.let { kit ->
+        kit.Button(text, onClick, modifier, enabled, loading, size, ButtonRole.Tonal, icon, interactionSource)
+        return
+    }
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
     val look = rememberButtonLook(interaction)
     Glaze(

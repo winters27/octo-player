@@ -67,6 +67,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.health.noLoneWord
 import app.winters.octo.ui.nav.BarBottomGap
+import app.winters.octo.ui.nav.barTop
 import app.winters.octo.ui.nav.BarHeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -143,10 +144,11 @@ internal fun feedbackBottomPaddingDp(
     navBarBottom: Dp,
     downloadsVisible: Boolean,
     playerOpen: Boolean,
+    bar: Dp = BarBottomGap + BarHeight,
 ): Dp = when {
     playerOpen -> navBarBottom + PlayerOverlayFeedbackBottom
-    downloadsVisible -> navBarBottom + BarBottomGap + BarHeight + AboveBar + DownloadsPillClearance
-    else -> navBarBottom + BarBottomGap + BarHeight + AboveBar
+    downloadsVisible -> navBarBottom + bar + AboveBar + DownloadsPillClearance
+    else -> navBarBottom + bar + AboveBar
 }
 
 // How far the action's capsule sits in from the pill's top, bottom and end.
@@ -205,7 +207,7 @@ fun FeedbackHost(
     }
     val current = last ?: return
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottom = feedbackBottomPaddingDp(navBottom, downloadsVisible = downloadsVisible, playerOpen = playerOpen)
+    val bottom = feedbackBottomPaddingDp(navBottom, downloadsVisible = downloadsVisible, playerOpen = playerOpen, bar = barTop())
     val density = LocalDensity.current
     val bottomPx = with(density) { bottom.roundToPx() }
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp

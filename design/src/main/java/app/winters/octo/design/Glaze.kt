@@ -140,6 +140,10 @@ fun statusFrostStops(inset: Float, fade: Float): Pair<Float, Float> {
 // still shows through.
 @Composable
 fun StatusGlaze(backdrop: HazeState, modifier: Modifier = Modifier) {
+    LocalLookKit.current?.let { kit ->
+        kit.StatusCover(modifier)
+        return
+    }
     val density = LocalDensity.current
     val inset = WindowInsets.statusBars.getTop(density).toFloat()
     val fade = with(density) { StatusFrostFade.toPx() }
@@ -223,6 +227,10 @@ fun Glaze(
     picture: GlassBackdrop? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    LocalLookKit.current?.let { kit ->
+        kit.Plate(modifier, shape, if (light.lift > 0f) PlateLevel.Raised else PlateLevel.Resting, content)
+        return
+    }
     val page = OctoColors.Background
     val card = OctoColors.BackgroundTertiary
     val blur = if (frost == GlazeFrost && saturation == GlazeSaturation) {
@@ -329,6 +337,10 @@ fun FloatingGlaze(
     light: GlazeLight = GlazeLight.Rest,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    LocalLookKit.current?.let { kit ->
+        kit.Plate(modifier, shape, PlateLevel.Floating, content)
+        return
+    }
     Box(modifier) {
         if (halo) {
             Box(Modifier.matchParentSize().dropShadow(shape, Shadow(radius = shadowBlur(20f), color = shadowColor(0.5f))))
@@ -364,6 +376,10 @@ fun FloatingGlaze(
 // a list shows; words on it read through SelectedFill.
 @Composable
 fun GlazeSelected(modifier: Modifier = Modifier, shape: Shape = CircleShape) {
+    LocalLookKit.current?.let { kit ->
+        kit.Selected(modifier, shape)
+        return
+    }
     if (LocalOctoSurfaces.current.light) {
         Box(modifier.clip(shape).background(OctoColors.AccentSelected).border(1.dp, OctoColors.Accent.copy(alpha = 0.25f), shape))
     } else {
@@ -376,6 +392,10 @@ fun GlazeSelected(modifier: Modifier = Modifier, shape: Shape = CircleShape) {
 // white words read on it.
 @Composable
 fun SelectedRow(modifier: Modifier = Modifier, shape: Shape = OctoShapes.Row) {
+    LocalLookKit.current?.let { kit ->
+        kit.Selected(modifier, shape)
+        return
+    }
     Box(
         modifier
             .clip(shape)

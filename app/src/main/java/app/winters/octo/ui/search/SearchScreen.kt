@@ -1,6 +1,7 @@
 package app.winters.octo.ui.search
 
 import app.winters.octo.ui.common.LocalReduceMotion
+import app.winters.octo.ui.common.barRoom
 import app.winters.octo.ui.common.LocalOwnedFinds
 import app.winters.octo.ui.common.rememberSteppedPulse
 import androidx.compose.foundation.background
@@ -130,7 +131,7 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
     val owned = LocalOwnedFinds.current
     val top = if (libraryOnly) anyTop?.inLibraryOnly(owned) else anyTop
     val chart = if (libraryOnly) anyChart?.inLibraryOnly(owned) else anyChart
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 120.dp
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + barRoom()
     val keyboard = LocalSoftwareKeyboardController.current
     val list = rememberLazyListState()
     val hider = rememberKeyboardHider(keyboard)

@@ -53,6 +53,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation3.runtime.NavKey
 import app.winters.octo.design.GlazeTint
 import app.winters.octo.design.LocalOctoSurfaces
+import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
 import app.winters.octo.playback.NowPlaying
@@ -172,6 +173,7 @@ fun AmbientBackdrop(
     awake: Boolean,
     vm: AmbienceViewModel = hiltViewModel(),
 ) {
+    if (LocalLookKit.current != null) return
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val source = ambientSource(prefs, route, pages.artworkFor(route), now.trackId != null, now.artwork)
     // Kept through a turn to none, so the old colors fade out as they are.

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -92,6 +93,7 @@ fun GlassInput(
             val litDeep = glassRim(0.15f)
             val page = OctoColors.Background
             val edge = OctoColors.Edge
+            val kitFill = LocalLookKit.current?.fieldFill()
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -99,7 +101,9 @@ fun GlassInput(
                     .focusRing(InputShape, { depth.coerceIn(0f, 1f) }, width = 1.5.dp, color = OctoColors.Accent.copy(alpha = 0.60f))
                     .clip(InputShape)
                     .then(
-                        if (well) {
+                        if (kitFill != null) {
+                            Modifier.clip(CircleShape).background(kitFill)
+                        } else if (well) {
                             Modifier.background(page).border(1.dp, edge, InputShape)
                         } else {
                             Modifier

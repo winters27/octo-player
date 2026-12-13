@@ -39,7 +39,12 @@ import androidx.compose.ui.unit.sp
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
 import app.winters.octo.theme.AccentChoice
+import app.winters.octo.theme.AppLook
+import app.winters.octo.theme.MATERIAL_LOOK
+import app.winters.octo.theme.ResolvedPalette
 import app.winters.octo.theme.ThemeChoice
+import app.winters.octo.theme.rememberWallpaperKit
+import app.winters.octo.ui.settings.rows.NoteRow
 import app.winters.octo.theme.ThemeStore
 import app.winters.octo.theme.activeTheme
 import app.winters.octo.theme.matchHelp
@@ -64,7 +69,9 @@ fun ThemePicker(
     onNameLayout: (ThemeChoice, TextLayoutResult) -> Unit = { _, _ -> },
 ) {
     val settings by store.settings.collectAsState()
-    val active = activeTheme(settings, deviceDark)
+    val look by store.look.collectAsState()
+    val material = look == AppLook.Material
+    val active = activeTheme(settings, deviceDark).takeIf { !material }
     Column {
         RowFrame(SettingsIndex.Theme) {
             Column(Modifier.weight(1f)) {
@@ -80,7 +87,7 @@ fun ThemePicker(
                                     theme = theme,
                                     selected = theme == active,
                                     tag = when {
-                                        !settings.match -> null
+                                        material || !settings.match -> null
                                         theme == settings.light -> "Day"
                                         theme == settings.dark -> "Night"
                                         else -> null
@@ -90,13 +97,15 @@ fun ThemePicker(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            repeat(CARDS_PER_ROW - row.size) { Spacer(Modifier.weight(1f)) }
+                            val offered = AppLook.materialOffered && row.last() == ThemeChoice.entries.last()
+                            if (offered) MaterialCard(material, onPick = { store.pickLook(AppLook.Material) }, deviceDark, Modifier.weight(1f))
+                            repeat(CARDS_PER_ROW - row.size - (if (offered) 1 else 0)) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
         }
-        SwitchRow(
+        if (material) NoteRow(MATERIAL_HELP) else SwitchRow(
             SettingsIndex.MatchSystem,
             checked = settings.match,
             onChange = { store.setMatch(it, deviceDark) },
@@ -118,6 +127,14 @@ private fun CheckMark(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
+private const val MATERIAL_HELP = "Colors from your wallpaper, with Android's own buttons, switches and navigation bar. It follows the phone's light and dark."
+
+@Composable
+private fun MaterialCard(selected: Boolean, onPick: () -> Unit, deviceDark: Boolean, modifier: Modifier) {
+    val kit = rememberWallpaperKit(deviceDark) ?: return
+    PreviewCard(MATERIAL_LOOK, kit.palette, selected, tag = null, onPick, onNameLayout = {}, modifier)
+}
+
 // One theme: its page in its own colors with a card on it and three dots
 // (accent, second and third colors), and its name under.
 @Composable
@@ -130,13 +147,26 @@ private fun ThemeCard(
     modifier: Modifier = Modifier,
 ) {
     val palette = remember(theme) { resolvePalette(theme, AccentChoice.Octo, null, false) }
+    PreviewCard(theme.label, palette, selected, tag, onPick, { onNameLayout(theme, it) }, modifier)
+}
+
+@Composable
+private fun PreviewCard(
+    name: String,
+    palette: ResolvedPalette,
+    selected: Boolean,
+    tag: String?,
+    onPick: () -> Unit,
+    onNameLayout: (TextLayoutResult) -> Unit,
+    modifier: Modifier,
+) {
     val ring = if (selected) OctoColors.Accent else OctoColors.Edge
     Column(
         modifier
             .clip(CardShape)
             .border(if (selected) 2.dp else 1.dp, ring, CardShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onPick)
-            .semantics { contentDescription = theme.label },
+            .semantics { contentDescription = name },
     ) {
         Box(Modifier.fillMaxWidth().height(MiniPageHeight).background(Color(palette.page))) {
             Box(
@@ -176,11 +206,11 @@ private fun ThemeCard(
         ) {
             if (selected) CheckMark(OctoColors.OnAccent, Modifier.size(14.dp))
             Text(
-                theme.label,
+                name,
                 style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold),
                 color = if (selected) OctoColors.OnAccent else OctoColors.TextPrimary,
                 maxLines = 2,
-                onTextLayout = { onNameLayout(theme, it) },
+                onTextLayout = onNameLayout,
                 modifier = Modifier.weight(1f),
             )
         }

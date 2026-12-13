@@ -40,7 +40,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -56,7 +55,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.winters.octo.design.LineSlider
+import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
+import app.winters.octo.ui.material.MaterialGroup
+import app.winters.octo.ui.material.MaterialIconTile
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoSwitch
 import app.winters.octo.design.OctoType
@@ -96,6 +98,10 @@ fun SettingsGroup(
     brand: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    if (LocalLookKit.current != null) {
+        MaterialGroup(modifier, title, footer, content)
+        return
+    }
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         title?.let {
             Row(
@@ -274,12 +280,7 @@ fun ChoiceRow(
     val sheet = LocalChoiceSheet.current
     RowFrame(entry, Modifier.choiceAnchor(sheet).clickable(enabled = enabled, role = Role.Button, onClick = onClick)) {
         TitleValue(title, helper, value, enabled, answers = answers, belows = if (helper != null) helpers else emptyList())
-        Icon(
-            octoIcon(OctoIcons.Chevron),
-            contentDescription = null,
-            tint = OctoColors.TextMuted,
-            modifier = Modifier.size(18.dp).alpha(if (enabled) 1f else 0.5f),
-        )
+        RowChevron(size = 18.dp, enabled = enabled)
     }
 }
 
@@ -475,12 +476,7 @@ fun ActionRow(
         }
         if (busy && trailing == null) CircularProgressIndicator(color = OctoColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
         if (chevron && !busy) {
-            Icon(
-                octoIcon(OctoIcons.Chevron),
-                contentDescription = null,
-                tint = OctoColors.TextMuted,
-                modifier = Modifier.size(20.dp).alpha(if (enabled) 1f else 0.5f),
-            )
+            RowChevron(enabled = enabled)
         }
     }
 }
@@ -516,20 +512,30 @@ fun CategoryRow(@DrawableRes icon: Int, title: String, summary: String, mark: St
         if (mark != null) {
             Box(Modifier.size(8.dp).background(OctoColors.Accent, CircleShape).semantics { contentDescription = mark })
         }
-        Icon(painterResource(OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
+        RowChevron()
     }
+}
+
+@Composable
+fun RowChevron(size: Dp = 20.dp, enabled: Boolean = true) {
+    if (LocalLookKit.current != null) return
+    Icon(octoIcon(OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(size).alpha(if (enabled) 1f else 0.5f))
 }
 
 // A row's icon on a small tinted tile, so a list of pages reads at a glance.
 @Composable
 fun IconTile(@DrawableRes icon: Int) {
+    if (LocalLookKit.current != null) {
+        MaterialIconTile(icon)
+        return
+    }
     Box(
         Modifier
             .size(IconTileSize)
             .background(OctoColors.Accent.copy(alpha = 0.14f), IconTileShape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = OctoColors.Accent, modifier = Modifier.size(20.dp))
+        Icon(octoIcon(icon), contentDescription = null, tint = OctoColors.Accent, modifier = Modifier.size(20.dp))
     }
 }
 

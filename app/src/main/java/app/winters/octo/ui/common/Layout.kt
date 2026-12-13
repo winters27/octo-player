@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.GlazedIconButton
+import app.winters.octo.design.LocalLookKit
+import app.winters.octo.ui.material.materialDockHeight
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
@@ -23,8 +25,11 @@ import app.winters.octo.design.OctoType
 fun screenPadding(extraTop: Dp = 0.dp): PaddingValues {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    return PaddingValues(top = top + 8.dp + extraTop, bottom = bottom + 120.dp)
+    return PaddingValues(top = top + 8.dp + extraTop, bottom = bottom + barRoom())
 }
+
+@Composable
+fun barRoom(): Dp = if (LocalLookKit.current != null) materialDockHeight() + 24.dp else 120.dp
 
 // A tab's big title, on the same line and baseline as every page header's.
 @Composable

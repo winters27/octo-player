@@ -1,0 +1,121 @@
+// The app's own composite parts in the Material look: a settings group, a
+// page's icon buttons, Play and Shuffle, and the text button.
+package app.winters.octo.ui.material
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.winters.octo.design.OctoIcons
+
+private val GroupShape = RoundedCornerShape(24.dp)
+private val RowShape = RoundedCornerShape(4.dp)
+private val RowGap = 2.dp
+
+@Composable
+fun MaterialGroup(modifier: Modifier, title: String?, footer: String?, content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        title?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.primary,
+                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp).semantics { heading() },
+            )
+        }
+        SubcomposeLayout(Modifier.fillMaxWidth().clip(GroupShape)) { constraints ->
+            val loose = constraints.copy(minHeight = 0)
+            val rows = subcompose("rows", content).map { it.measure(loose) }.filter { it.height > 0 }
+            val plates = rows.mapIndexed { at, row ->
+                subcompose("plate$at") { Box(Modifier.clip(RowShape).background(colors.surfaceContainer)) }
+                    .first()
+                    .measure(androidx.compose.ui.unit.Constraints.fixed(constraints.maxWidth, row.height))
+            }
+            val gap = RowGap.roundToPx()
+            layout(constraints.maxWidth, rows.sumOf { it.height } + gap * (rows.size - 1).coerceAtLeast(0)) {
+                var y = 0
+                rows.forEachIndexed { at, row ->
+                    plates[at].place(0, y)
+                    row.place(0, y)
+                    y += row.height + gap
+                }
+            }
+        }
+        footer?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) }
+    }
+}
+
+@Composable
+fun MaterialIconTile(@DrawableRes icon: Int) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(40.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, tint = colors.onSecondaryContainer, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+fun MaterialHeaderButton(icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean, loading: Boolean) {
+    IconButton(onClick, Modifier.size(40.dp).semantics { contentDescription = description }, enabled = enabled && !loading) {
+        if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
+    }
+}
+
+@Composable
+fun MaterialTextButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(text, maxLines = 1) }
+}
+
+@Composable
+fun MaterialPlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier, enabled: Boolean, loading: Boolean) {
+    Row(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        val tall = Modifier.weight(1f).height(48.dp)
+        val sides = PaddingValues(horizontal = 12.dp)
+        Button(onPlay, tall, enabled = enabled && !loading, contentPadding = sides) { Face(OctoIcons.Play, "Play", loading) }
+        FilledTonalButton(onShuffle, tall, enabled = enabled && !loading, contentPadding = sides) { Face(OctoIcons.Shuffle, "Shuffle", loading = false) }
+    }
+}
+
+@Composable
+private fun Face(@DrawableRes icon: Int, words: String, loading: Boolean) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(20.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+        } else {
+            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+        }
+        val style = MaterialTheme.typography.titleSmall
+        Text(words, style = style, maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp))
+    }
+}

@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -67,7 +68,11 @@ import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.design.FloatingGlaze
 import app.winters.octo.design.GlazeSelected
 import app.winters.octo.design.GlazeTint
+import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
+import app.winters.octo.ui.material.MaterialBar
+import app.winters.octo.ui.material.MaterialTab
+import app.winters.octo.ui.material.materialDockHeight
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.playback.NowPlaying
@@ -109,6 +114,9 @@ val BarBottomGap = 14.dp
 private val TabIconSize = 23.dp
 private val Gap = 10.dp
 
+@Composable
+fun barTop(): Dp = if (LocalLookKit.current != null) materialDockHeight() else BarBottomGap + BarHeight
+
 // How often a progress ring round a small artwork steps while playing.
 const val RingStepMs = 1_000L
 
@@ -147,6 +155,21 @@ fun BottomBar(
     // The tabs carrying a small dot, by index, each with what it means.
     marks: Map<Int, String> = emptyMap(),
 ) {
+    if (LocalLookKit.current != null) {
+        val shown = rememberPositionMs(now, positionMs, everyMs = RingStepMs)
+        val swipe = rememberBarSwipe(hasSong = now.trackId != null, actions)
+        MaterialBar(
+            tabs.mapIndexed { index, tab -> MaterialTab(tab.icon, tab.selectedIcon, tab.label, marks[index]) },
+            selected,
+            now,
+            progress = { now.fractionAt(shown.longValue) },
+            actions,
+            artModifier,
+            gestures = swipe.gestures,
+            modifier = modifier,
+        )
+        return
+    }
     val calm = LocalReduceMotion.current
     val target = if (playerShown) 1f else 0f
     val currentTarget = rememberUpdatedState(target)

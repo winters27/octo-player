@@ -413,7 +413,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 ) {
                     DownloadsPill(
                         haze,
-                        Modifier.navigationBarsPadding().padding(end = 20.dp, bottom = BarBottomGap + BarHeight + 10.dp),
+                        Modifier.navigationBarsPadding().padding(end = 20.dp, bottom = barTop() + 10.dp),
                         onVisibleChange = { downloadsPillActive = it },
                     )
                 }

@@ -69,6 +69,10 @@ fun OctoSwitch(
     size: SwitchSize = SwitchSize.Default,
     interactionSource: MutableInteractionSource? = null,
 ) {
+    LocalLookKit.current?.let { kit ->
+        kit.Switch(checked, onCheckedChange, modifier, enabled, interactionSource)
+        return
+    }
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val hovered by interaction.collectIsHoveredAsState()

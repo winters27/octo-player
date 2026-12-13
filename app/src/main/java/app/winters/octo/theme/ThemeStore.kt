@@ -37,6 +37,14 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
 
     val settings: StateFlow<ThemeSettings> = state.asStateFlow()
 
+    private val lookState = MutableStateFlow(AppLook.named(prefs.getString(LOOK, null)))
+    val look: StateFlow<AppLook> = lookState.asStateFlow()
+
+    fun pickLook(look: AppLook) {
+        prefs.edit().putString(LOOK, look.name).apply()
+        lookState.value = look
+    }
+
     // The four values at once, so nothing ever sees them disagree.
     fun write(next: ThemeSettings) {
         prefs.edit()
@@ -48,7 +56,10 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
         state.value = next
     }
 
-    fun pick(choice: ThemeChoice) = write(pickTheme(settings.value, choice))
+    fun pick(choice: ThemeChoice) {
+        pickLook(AppLook.Octo)
+        write(pickTheme(settings.value, choice))
+    }
 
     fun setMatch(on: Boolean, deviceDark: Boolean) = write(setMatch(settings.value, on, deviceDark))
 
@@ -76,6 +87,7 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
 
     private companion object {
         const val FILE = "octo_theme"
+        const val LOOK = "look"
         const val THEME = "theme"
         const val THEME_LIGHT = "theme_light"
         const val THEME_DARK = "theme_dark"

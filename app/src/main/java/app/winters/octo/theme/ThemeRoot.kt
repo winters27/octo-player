@@ -31,7 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.design.LocalThemeWrapper
-import app.winters.octo.design.OctoTheme
+import app.winters.octo.design.material.MaterialAwareTheme
 import app.winters.octo.design.ProvideOctoTheme
 import app.winters.octo.ui.settings.AccentSeed
 import app.winters.octo.ui.settings.AccentViewModel
@@ -48,7 +48,7 @@ val LocalActiveTheme = staticCompositionLocalOf { ThemeChoice.Octo }
 // Whether the phone itself is in dark mode, for Match.
 val LocalDeviceDark = staticCompositionLocalOf { true }
 
-private val MaterialWrapper: @Composable (@Composable () -> Unit) -> Unit = { inner -> OctoTheme(inner) }
+private val MaterialWrapper: @Composable (@Composable () -> Unit) -> Unit = { inner -> MaterialAwareTheme(inner) }
 
 // Draws everything inside in the theme showing, with the accent chosen, and
 // is the one writer of the window: its background and the bars. `launchFade`
@@ -75,7 +75,10 @@ fun ThemeRoot(
     val glass = tinted ?: seen.glass
     val art = firstFrameArt(chosen, seeded, seen.art)
 
-    val palette = remember(active, choice, art, glass) { resolvePalette(active, choice, art, glass) }
+    val own = remember(active, choice, art, glass) { resolvePalette(active, choice, art, glass) }
+    val look by store.look.collectAsState()
+    val kit = if (look == AppLook.Material) rememberWallpaperKit(deviceDark) else null
+    val palette = kit?.palette ?: own
 
     // What the first frame of the next run draws with, once the player's
     // settings are read. With From the album art and no cover yet, the cover
@@ -111,7 +114,7 @@ fun ThemeRoot(
         LocalThemeWrapper provides MaterialWrapper,
     ) {
         Box(Modifier.fillMaxSize()) {
-            ProvideOctoTheme(palette) { content() }
+            ProvideOctoTheme(palette, kit) { content() }
             if (fade.value > 0f) {
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }.background(Color(LAUNCH_PAGE)))
             }

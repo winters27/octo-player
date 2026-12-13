@@ -44,7 +44,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.Glaze
 import app.winters.octo.design.GlazeLight
+import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
+import app.winters.octo.ui.material.MaterialPlayShuffle
 import app.winters.octo.design.OctoDuration
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
@@ -105,6 +107,10 @@ fun PlayShuffle(
     enabled: Boolean = true,
     loading: Boolean = false,
 ) {
+    if (LocalLookKit.current != null) {
+        MaterialPlayShuffle(onPlay, onShuffle, modifier, enabled, loading)
+        return
+    }
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PlayCapsule(OctoIcons.Play, "Play", onPlay, lit = true, enabled = enabled && !loading, loading = loading, modifier = Modifier.weight(1f), inkNudge = PlayInkNudge)
         PlayCapsule(OctoIcons.Shuffle, "Shuffle", onShuffle, lit = false, enabled = enabled && !loading, modifier = Modifier.weight(1f))

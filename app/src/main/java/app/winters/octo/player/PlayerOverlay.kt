@@ -1690,7 +1690,7 @@ private fun LightOnDarkBars(darkIcons: Boolean, darkStatus: Boolean = darkIcons)
 }
 
 // The song's name in the player.
-private val TitleStyle = OctoType.title.copy(fontWeight = FontWeight.Bold)
+private val TitleStyle = OctoType.headings.title.copy(fontWeight = FontWeight.Bold)
 
 // The room between the player's content and the screen's sides.
 private val PlayerSideMargin = 24.dp

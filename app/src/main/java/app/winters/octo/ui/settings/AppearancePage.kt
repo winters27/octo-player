@@ -17,6 +17,7 @@ import app.winters.octo.ambient.AmbientStrength
 import app.winters.octo.covers.PlaylistCoverStyle
 import app.winters.octo.covers.playlistCoverStyleHelp
 import app.winters.octo.covers.playlistCoverStyleName
+import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.home.DefaultHomeSections
 import app.winters.octo.home.homeSectionsSummary
@@ -89,27 +90,30 @@ fun AppearancePage(
     val sheet = LocalChoiceSheet.current
 
     val themes = LocalThemeStore.current
+    val own = LocalLookKit.current == null
 
     SettingsPageFrame("Appearance", onBack, highlight) {
         if (themes != null) {
             SettingsGroup { ThemePicker(themes, LocalDeviceDark.current) }
         }
-        SettingsGroup {
-            AccentPicker(LocalActiveTheme.current)
-            GlassTintRow()
+        if (own) {
+            SettingsGroup {
+                AccentPicker(LocalActiveTheme.current)
+                GlassTintRow()
+            }
+            AmbientPreview(prefs.strength, Modifier.padding(horizontal = 16.dp))
+            SettingsGroup {
+                ChoiceRow(SettingsIndex.Ambient, value = StrengthChoices.getValue(prefs.strength).label, answers = AmbientStrength.entries.map { StrengthChoices.getValue(it).label }, onClick = {
+                    val options = AmbientStrength.entries
+                    sheet.show(
+                        ChoiceRequest(SettingsIndex.Ambient.title, options.map(StrengthChoices::getValue), options.indexOf(prefs.strength)) {
+                            vm.setStrength(options[it])
+                        },
+                    )
+                })
+            }
         }
-        AmbientPreview(prefs.strength, Modifier.padding(horizontal = 16.dp))
-        SettingsGroup {
-            ChoiceRow(SettingsIndex.Ambient, value = StrengthChoices.getValue(prefs.strength).label, answers = AmbientStrength.entries.map { StrengthChoices.getValue(it).label }, onClick = {
-                val options = AmbientStrength.entries
-                sheet.show(
-                    ChoiceRequest(SettingsIndex.Ambient.title, options.map(StrengthChoices::getValue), options.indexOf(prefs.strength)) {
-                        vm.setStrength(options[it])
-                    },
-                )
-            })
-        }
-        if (prefs.strength != AmbientStrength.Off) {
+        if (own && prefs.strength != AmbientStrength.Off) {
             SettingsGroup(title = "Where it shows", icon = OctoIcons.Layout) {
                 SwitchRow(SettingsIndex.AmbientHome, prefs.home, { vm.setArea(AmbientArea.Home, it) })
                 SwitchRow(

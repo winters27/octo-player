@@ -43,6 +43,15 @@ fun AccentButton(
     dense: Boolean = false,
     interactionSource: MutableInteractionSource? = null,
 ) {
+    LocalLookKit.current?.let { kit ->
+        val role = when (fill) {
+            AccentFill -> ButtonRole.Filled
+            OctoColors.DestructiveFill -> ButtonRole.Destructive
+            else -> ButtonRole.Tonal
+        }
+        kit.Button(text, onClick, modifier, enabled, loading, size, role, icon, interactionSource)
+        return
+    }
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
     val look = rememberButtonLook(interaction)
     val surfaces = LocalOctoSurfaces.current

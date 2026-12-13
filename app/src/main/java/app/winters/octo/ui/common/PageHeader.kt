@@ -34,7 +34,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import app.winters.octo.design.GlazedIconButton
+import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
+import app.winters.octo.ui.material.MaterialHeaderButton
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoInk
 import app.winters.octo.design.OctoType
@@ -44,7 +46,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 // The title of a page with a header: the big page title.
-val HeaderTitle = OctoType.display
+val HeaderTitle = OctoType.headings.display
 
 // How big the header's round buttons are: the back button and a page's
 // actions, like Play and Shuffle.
@@ -160,8 +162,9 @@ private fun TitleLine(title: String, onBack: (() -> Unit)?, count: String?, shor
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val room = constraints.maxWidth - if (onBack != null) with(density) { (HeaderButtonSize + Gap).roundToPx() } else 0
-        val style = remember(title, room, measurer, density) {
-            fittedTitle(HeaderTitle, room, density) { candidate -> measurer.measure(title, candidate, maxLines = 1, softWrap = false).size.width }
+        val full = OctoType.display
+        val style = remember(title, room, measurer, density, full) {
+            fittedTitle(full, room, density) { candidate -> measurer.measure(title, candidate, maxLines = 1, softWrap = false).size.width }
         }
         TitleLineLayout(title, style, onBack, count, shortCount, trailing)
     }
@@ -225,6 +228,10 @@ fun HeaderButton(
     loading: Boolean = false,
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
+        if (LocalLookKit.current != null) {
+            MaterialHeaderButton(LocalIconVectors.current(icon), description, onClick, enabled, loading)
+            return@Box
+        }
         GlazedIconButton(
             backdrop = LocalHaze.current,
             icon = LocalIconVectors.current(icon),

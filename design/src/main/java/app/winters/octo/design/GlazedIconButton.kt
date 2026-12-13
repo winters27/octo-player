@@ -73,6 +73,10 @@ fun GlazedIconButton(
     interactionSource: MutableInteractionSource? = null,
     enabled: Boolean = true,
 ) {
+    LocalLookKit.current?.let { kit ->
+        kit.FloatingIconButton(icon, contentDescription, onClick, modifier, size, enabled, interactionSource)
+        return
+    }
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
     val look = rememberChromeLook(interaction)
     val gesture = if (accent != null) rememberIconAccent(accent) else null

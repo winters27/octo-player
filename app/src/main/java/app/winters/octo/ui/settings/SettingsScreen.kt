@@ -46,6 +46,7 @@ import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.data.outsideMusic
 import app.winters.octo.design.GlassInput
+import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
@@ -77,6 +78,7 @@ import app.winters.octo.ui.settings.rows.CategoryRow
 import app.winters.octo.ui.settings.rows.IconRowInset
 import app.winters.octo.ui.settings.rows.IconTile
 import app.winters.octo.ui.settings.rows.NoteRow
+import app.winters.octo.ui.settings.rows.RowChevron
 import app.winters.octo.ui.settings.rows.SettingsGroup
 import app.winters.octo.ui.sound.SoundScreen
 import app.winters.octo.ui.sound.soundSummary
@@ -251,7 +253,7 @@ private fun AccountRow(@DrawableRes icon: Int, title: String, lines: List<Pair<S
                 Text(text, style = OctoType.caption, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Icon(painterResource(OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
+        RowChevron()
     }
 }
 
@@ -329,7 +331,7 @@ private fun Categories(onOpen: (NavKey) -> Unit, vm: SettingsViewModel) {
         CategoryRow(
             OctoIcons.Appearance,
             SettingsPage.Appearance.title,
-            appearanceSummary(LocalActiveTheme.current, player.ambient, player.liveBackground && LiveBackgroundSupported),
+            appearanceSummary(LocalActiveTheme.current, player.ambient, player.liveBackground && LiveBackgroundSupported, material = LocalLookKit.current != null),
         ) { open(SettingsPage.Appearance) }
     }
     SettingsGroup(title = "Your music", separatorInset = IconRowInset) {

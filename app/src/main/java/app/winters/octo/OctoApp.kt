@@ -41,6 +41,7 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -119,8 +120,8 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
         // (when allowed), also while an upgrade waits for space.
         crashReporting.start()
         // The system's night mode follows the theme, now and on every change.
-        ThemeApplier.applyNightMode(this, themes.settings.value)
-        scope.launch { themes.settings.collect { ThemeApplier.applyNightMode(this@OctoApp, it) } }
+        ThemeApplier.applyNightMode(this, themes.settings.value, themes.look.value)
+        scope.launch { combine(themes.settings, themes.look, ::Pair).collect { (settings, look) -> ThemeApplier.applyNightMode(this@OctoApp, settings, look) } }
         // An upgrade with no room on disk waits for the listener to free
         // some (MainActivity asks); nothing that reads the library starts
         // until then.

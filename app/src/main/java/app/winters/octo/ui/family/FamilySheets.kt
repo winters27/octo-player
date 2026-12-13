@@ -136,7 +136,7 @@ private val CardShape = RoundedCornerShape(14.dp)
 private val WellShape = RoundedCornerShape(20.dp)
 private val PillShape = RoundedCornerShape(50)
 private val Mono = OctoType.bodySmall.copy(fontFamily = MonoFontFamily)
-private val BigCode = OctoType.title.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 30.sp, letterSpacing = 0.5.sp)
+private val BigCode = OctoType.headings.title.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 30.sp, letterSpacing = 0.5.sp)
 
 // Test tags, for checking what is on screen.
 const val SHEET_QR_TAG = "family-sheet-qr"
