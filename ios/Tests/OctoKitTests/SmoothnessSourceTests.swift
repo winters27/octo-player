@@ -63,6 +63,14 @@ import Testing
         for draw in draws { #expect(draw.hasSuffix("canvas.isSeen, let drawable = canvas.metal.")) }
     }
 
+    /// Red when the player's first opening compiles its background's programs on the main thread.
+    @Test func theBackgroundsProgramsAreReadyBeforeThePlayerOpens() throws {
+        let wash = try MemorySourceTests.code("Octo/Player/WashRenderer.swift")
+        #expect(wash.contains("Task.detached(priority: .utility) { _ = shared }"))
+        let shell = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
+        #expect(shell.contains("if player.current != nil { await WashGPU.prepare() }"))
+    }
+
     /// Red when the seek and volume lines are drawn again for every frame the player moves or fades.
     @Test func theGlowingLineMovesAsOnePicture() throws {
         let code = try MemorySourceTests.code("Octo/Design/Controls.swift")

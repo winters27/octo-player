@@ -478,6 +478,7 @@ private struct BarHost: View {
                 showTabs: { mode.player = false }, openPlayer: openPlayer, film: film)
             .animation(.octoTween(fixed: AmbientTiming.crossMs), value: film)
             .onChange(of: mode.player) { _, now in if let now { saved = now } }
+            .task(id: player.current != nil) { if player.current != nil { await WashGPU.prepare() } }
     }
 }
 

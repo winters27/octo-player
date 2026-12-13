@@ -14,14 +14,13 @@ final class WashGPU: @unchecked Sendable {
     let finalPass: MTLRenderPipelineState
     let mesh: MTLRenderPipelineState
 
-    nonisolated(unsafe) private static var made: WashGPU??
-
     /// The programs, or nil on a phone that cannot run them.
-    static var shared: WashGPU? {
-        if let made { return made }
-        let built = WashGPU()
-        made = .some(built)
-        return built
+    static let shared: WashGPU? = WashGPU()
+
+    /// Builds the programs away from the main thread, once there is a song the player could open on,
+    /// so its first opening does not stop for them.
+    static func prepare() async {
+        await Task.detached(priority: .utility) { _ = shared }.value
     }
 
     private init?() {
