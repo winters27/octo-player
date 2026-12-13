@@ -50,6 +50,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.swing.SwingUtilities
 import kotlin.random.Random
 
 class EnginePlayerAndOfflineReloadTest {
@@ -512,14 +514,12 @@ class EnginePlayerAndOfflineReloadTest {
         server.answer("getPlaylists", """"playlists":{"playlist":[]}""")
         server.answer("search3", """"searchResult3":{"song":[]}""")
         server.answer("getSong", """"song":{"id":"tr-1","title":"Wick Man","artist":"Drake","duration":200}""")
+        val newest = AtomicLong(4)
         server.answerBy("getStreamVersionChanges") { request ->
-            val since = request.url.queryParameter("since")
-            val body = when (since) {
-                null -> """"streamVersionChanges":{"epoch":"e1","seq":4,"complete":true,"change":[]}"""
-                "4" -> """"streamVersionChanges":{"epoch":"e1","seq":5,"complete":true,"change":[{"seq":5,"ids":["tr-1"]}]}"""
-                "5" -> """"streamVersionChanges":{"epoch":"e1","seq":6,"complete":true,"change":[{"seq":6,"ids":["tr-1"]}]}"""
-                else -> """"streamVersionChanges":{"epoch":"e1","seq":6,"complete":true,"change":[]}"""
-            }
+            val since = request.url.queryParameter("since")?.toLong()
+            val seq = newest.get()
+            val changes = if (since == null) "" else (since + 1..seq).joinToString(",") { """{"seq":$it,"ids":["tr-1"]}""" }
+            val body = """"streamVersionChanges":{"epoch":"e1","seq":$seq,"complete":true,"change":[$changes]}"""
             server.ok(body, "octo")
         }
 
@@ -529,19 +529,24 @@ class EnginePlayerAndOfflineReloadTest {
         val connection = server.connection(listOf("octoSongFix:1", "$STREAM_VERSION_CHANGES_EXTENSION:1"))
         val sources = LocalOrServer(ServerSongs(client = { connection.client }, session = "run"))
         val player = EnginePlayer(engine, sources, Random(1))
-        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // On the window's thread, as the app makes it: its first read of the
+        // change list then starts once the server is in place.
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         var now = 1_000L
-        val app = AppState(
-            settings,
-            Accounts(settings, SessionOnlySecrets(), http),
-            http,
-            appScope,
-            DesktopOs.Windows,
-            player,
-            OnlineLyrics(http, server.address.toHttpUrl()),
-            restored = connection,
-        )
-        app.versions.clock = { now }
+        lateinit var app: AppState
+        SwingUtilities.invokeAndWait {
+            app = AppState(
+                settings,
+                Accounts(settings, SessionOnlySecrets(), http),
+                http,
+                appScope,
+                DesktopOs.Windows,
+                player,
+                OnlineLyrics(http, server.address.toHttpUrl()),
+                restored = connection,
+            )
+            app.versions.clock = { now }
+        }
         try {
             until("initial stream version cursor stored") {
                 settings.current.versionCursors[connection.server.id] == "4 e1"
@@ -556,6 +561,7 @@ class EnginePlayerAndOfflineReloadTest {
             val genBefore = app.offline.currentGeneration(connection.server.id, "tr-1")
             engine.calls.clear()
 
+            newest.set(5)
             app.evictAndReloadSong("tr-1", ReloadMode.Restart).join()
             until("cursor advanced past local echo seq 5") {
                 settings.current.versionCursors[connection.server.id] == "5 e1"
@@ -567,6 +573,7 @@ class EnginePlayerAndOfflineReloadTest {
             assertEquals(genBefore + 1, app.offline.currentGeneration(connection.server.id, "tr-1"))
 
             engine.calls.clear()
+            newest.set(6)
             now += 20_000L
             app.versions.refresh()
             assertEquals("6 e1", settings.current.versionCursors[connection.server.id])
