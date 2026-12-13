@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -87,11 +88,11 @@ fun SourceMark(track: TrackEntity) {
 }
 
 @Composable
-fun DownloadedMark() {
+fun DownloadedMark(size: Dp = 14.dp) {
     Icon(
         painterResource(OctoIcons.Downloaded),
         contentDescription = "Downloaded",
         tint = OctoColors.TextMuted,
-        modifier = Modifier.size(14.dp),
+        modifier = Modifier.size(size),
     )
 }

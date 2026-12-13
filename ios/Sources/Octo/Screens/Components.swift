@@ -101,7 +101,7 @@ struct TrackRow: View {
     /// the same space empty when `addSpace` so lengths line up.
     var offersAdd = false
     var addSpace = false
-    /// A list mixing library songs with finds: a check or the add button after the number.
+    /// A list mixing library songs with finds: the cloud or the add button after the number.
     var ownership = false
     /// An album's main song, starred.
     var highlighted = false
@@ -223,7 +223,7 @@ struct TrackRow: View {
     private var face: some View {
         HStack(alignment: stacksTail ? .top : .center, spacing: 12) {
             leadView
-            if ownership { ownershipMark }
+            if ownership { OwnershipMark(song: song, track: track) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 0) {
                     if highlighted {
@@ -263,7 +263,8 @@ struct TrackRow: View {
     }
 
     private var sourceAndLength: some View {
-        SourceAndLength(track: track, lengthMs: shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init)))
+        SourceAndLength(track: track, lengthMs: shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init)),
+                        marked: !ownership)
     }
 
     /// At the accessibility text sizes the length and the button sit on a second line under the
@@ -320,19 +321,6 @@ struct TrackRow: View {
     }
 
     @ViewBuilder
-    private var ownershipMark: some View {
-        ZStack {
-            if track.isFound && !adopted {
-                AddToLibraryButton(song: song, size: 32, iconSize: 20)
-            } else {
-                IconView(.check, size: 20, color: OctoColor.accent)
-                    .accessibilityLabel("In your library")
-            }
-        }
-        .frame(width: 32)
-    }
-
-    @ViewBuilder
     private var end: some View {
         if rowAddSign(isFind: track.isFound, adopted: adopted, offersAdd: offersAdd, add: outsideAdd) == .button && !ownership {
             AddToLibraryButton(song: song, size: 40, iconSize: 22)
@@ -349,11 +337,13 @@ struct TrackRow: View {
 private struct SourceAndLength: View {
     let track: LibraryTrack
     let lengthMs: Int64
+    /// False where the row already says where its song is, after the number.
+    var marked = true
     @Environment(LibraryActions.self) private var actions
 
     var body: some View {
         HStack(spacing: 6) {
-            sourceMark
+            if marked { sourceMark }
             ZStack(alignment: .trailing) {
                 Text(lengthSlotSample).hidden()
                 Text(rowLength(lengthMs) ?? "")
@@ -399,7 +389,7 @@ struct SongRow: View {
     var describe: ((Song) -> String)?
     /// Stars the album's main song.
     var highlight = false
-    /// Every row has a mark after its number: a check for a library song, the add button for a
+    /// Every row has a mark after its number: the cloud for a library song, the add button for a
     /// find.
     var ownership = false
     /// What a tap does in place of playing `list` from this song.
@@ -424,7 +414,7 @@ struct SongRow: View {
 
     var body: some View {
         if song.isExternal {
-            FindSwap(find: song, offersAdd: offersAdd) { shown in line(shown) }
+            FindSwap(find: song, offersAdd: offersAdd || ownership) { shown in line(shown) }
         } else {
             line(song)
         }
@@ -442,7 +432,7 @@ struct SongRow: View {
         } label: {
             HStack(alignment: stacksTail ? .top : .center, spacing: 12) {
                 lead(shown)
-                if ownership { OwnershipMark(song: shown) }
+                if ownership { OwnershipMark(song: shown, track: actions.state.provisional(shown)) }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         if highlight {
@@ -517,7 +507,7 @@ struct SongRow: View {
         let listedMs = shown.isExternal ? knownLengthMs(shown) : Int64(max(shown.duration, 0)) * 1_000
         let learned = (player.learnedLengths[actions.state.libraryId(shown) ?? shown.id] ?? player.learnedLengths[shown.id])
             .map(Int64.init)
-        return SourceAndLength(track: actions.state.provisional(shown), lengthMs: shownLengthMs(listedMs, learnedMs: learned))
+        return SourceAndLength(track: actions.state.provisional(shown), lengthMs: shownLengthMs(listedMs, learnedMs: learned), marked: !ownership)
     }
 
     @ViewBuilder

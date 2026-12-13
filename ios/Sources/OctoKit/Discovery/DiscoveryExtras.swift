@@ -59,18 +59,36 @@ public func cleanBiography(_ html: String) -> String? {
 
 /// A library album's songs as the server sent them (`sent`), resolved to library songs and finds in
 /// the same order (`resolved`). Only songs the server marks as outside the library stay finds, each
-/// numbered as the album numbers it: a song with no mark that the library lacks was added to the
-/// server since the last copy, and the next copy brings it in.
+/// numbered as the album numbers it, and so is a library song whose file has no track number: a
+/// song with no mark that the library lacks was added to the server since the last copy, and the
+/// next copy brings it in.
 public func outsideAlbumSongs(_ sent: [Song], _ resolved: [LibraryTrack]) -> [LibraryTrack] {
     var marked: [String: Song] = [:]
-    for song in sent where song.isExternal { marked[findId(song.id)] = song }
+    var owned: [String: Song] = [:]
+    for song in sent {
+        if song.isExternal { marked[findId(song.id)] = song } else { owned[song.id] = song }
+    }
     return resolved.compactMap { track in
-        if !isFind(track.id) { return track }
+        if !isFind(track.id) {
+            guard let song = owned[track.nativeId] else { return track }
+            return track.numbered(song.track, disc: song.discNumber)
+        }
         guard let song = marked[track.id] else { return nil }
         var numbered = track
         numbered.trackNo = song.track.flatMap { $0 > 0 ? $0 : nil }
         numbered.discNo = song.discNumber.flatMap { $0 > 0 ? $0 : nil }
         return numbered
+    }
+}
+
+private extension LibraryTrack {
+    /// This song with the album's number for it, when its own file has none.
+    func numbered(_ track: Int?, disc: Int?) -> LibraryTrack {
+        guard (trackNo ?? 0) <= 0, let track, track > 0 else { return self }
+        var copy = self
+        copy.trackNo = track
+        if (discNo ?? 0) <= 0 { copy.discNo = disc.flatMap { $0 > 0 ? $0 : nil } }
+        return copy
     }
 }
 
@@ -87,7 +105,7 @@ public func wholeAlbum(_ library: [LibraryTrack], server: [LibraryTrack], adopti
     for track in server {
         let adopted = isFind(track.id) ? adoptions[track.id].flatMap { ours[$0] } : nil
         let shown = adopted ?? ours[track.id] ?? track
-        if seen.insert(shown.id).inserted { placed.append(shown) }
+        if seen.insert(shown.id).inserted { placed.append(shown.numbered(track.trackNo, disc: track.discNo)) }
     }
     for track in library where seen.insert(track.id).inserted { placed.append(track) }
     return placed

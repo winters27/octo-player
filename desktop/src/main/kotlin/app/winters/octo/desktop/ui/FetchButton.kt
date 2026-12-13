@@ -169,9 +169,9 @@ private fun OutsideNoteMark(app: AppState, size: Dp, iconSize: Dp) {
 }
 
 // A song row's word on where the song is, in a list that mixes library
-// songs with songs found online: a check lit in the key colour for one in
-// the library, and for one that is not, a quiet "+" that adds it. Once
-// the "+" has brought the song in, the row has the lit check too.
+// songs with songs found online: the cloud for one in the library, and for
+// one that is not, a quiet "+" that adds it. Once the "+" has brought the
+// song in, its check has a moment, then turns into the cloud.
 @Composable
 fun LibraryMark(app: AppState, song: Song, outside: Boolean) {
     val fetches = app.fetches
@@ -185,7 +185,7 @@ fun LibraryMark(app: AppState, song: Song, outside: Boolean) {
                 Modifier.size(ControlHeight.S).semantics { contentDescription = "In your library" },
                 contentAlignment = Alignment.Center,
             ) {
-                Glyph(OctoIcons.Check, size = IconSize.Toolbar, tint = LocalKeyColour.current)
+                Glyph(OctoIcons.Cloud, size = IconSize.Table, tint = OctoColors.TextMuted)
             }
         }
     }

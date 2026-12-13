@@ -32,6 +32,15 @@ private func sent(_ id: String, _ number: Int?, outside: Bool, disc: Int? = 1) -
         #expect(outsideAlbumSongs([sent("s9", 9, outside: false)], [track("find:s9", "Song s9")]).isEmpty)
     }
 
+    // Red when a library song with no number in its file shows none.
+    @Test func aLibrarySongWithNoNumberOfItsOwnTakesTheAlbums() {
+        let bare = track("t2", "Pyramid Song")
+        let listing = [sent("s1", 1, outside: true), sent("t2", 2, outside: false), sent("t6", 9, outside: false)]
+        let out = wholeAlbum([bare, six], server: outsideAlbumSongs(listing, [track("find:s1", "One"), bare, six]))
+        #expect(out.map(\.id) == ["find:s1", "t2", "t6"])
+        #expect(out.map(\.trackNo) == [1, 2, 6])
+    }
+
     @Test func theWholeAlbumKeepsTheServersOrder() {
         let server = [track("find:s1", "One", trackNo: 1), two, track("find:s3", "Three", trackNo: 3), six]
         #expect(wholeAlbum([two, six], server: server).map(\.id) == ["find:s1", "t2", "find:s3", "t6"])

@@ -66,25 +66,35 @@ extension FindSwap where Item == LibraryTrack {
     }
 }
 
-/// The mark just after a song's number in a list mixing library songs with songs found online: a
-/// lit check for a song in the library, the add button for one that is not.
+/// The mark just after a song's number in a list mixing library songs with songs found online: the
+/// cloud for a song in the library (the arrow for one kept on the phone), the add button for one
+/// that is not. Once added, the button's check has its moment, then turns into the cloud.
 struct OwnershipMark: View {
     let song: Song
-    @Environment(Downloads.self) private var downloads
+    let track: LibraryTrack
+    @Environment(LibraryActions.self) private var actions
 
     var body: some View {
         ZStack {
-            if isOutsideLibrary(song, adopted: downloads.adopted) {
-                AddToLibraryButton(song: song, size: 32, iconSize: 20)
+            if song.isExternal {
+                FindSlot(serverId: findServerId(song.id)) {
+                    AddToLibraryButton(song: song, size: 32, iconSize: 20)
+                } heart: { _ in
+                    cloud
+                }
+            } else if track.onPhone || actions.state.kept(track.id)?.status == .done {
+                IconView(.downloaded, size: 18, color: OctoColor.textMuted)
+                    .accessibilityLabel("Downloaded")
             } else {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(OctoColor.accent)
-                    .frame(width: 20, height: 20)
-                    .accessibilityLabel("In your library")
+                cloud
             }
         }
-        .frame(width: 32)
+        .frame(width: 32, height: 32)
+    }
+
+    private var cloud: some View {
+        IconView(.cloud, size: 18, color: OctoColor.textMuted)
+            .accessibilityLabel("Streams from your server")
     }
 }
 

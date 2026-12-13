@@ -114,6 +114,17 @@ class NotInLibraryTest {
         assertFalse(all.contains("notInLibraryMarkSize"))
     }
 
+    // A song in the library has the cloud; the check only shows as the add
+    // button's own moment, and never stays.
+    @Test
+    fun aLibrarySongInAMixedListHasTheCloud() {
+        val mark = java.io.File("src/main/java/app/winters/octo/ui/common/Items.kt").readText()
+            .substringAfter("private fun OwnershipMark").substringBefore("\n}\n")
+        assertFalse(mark.contains("OctoIcons.Check"))
+        assertEquals(2, Regex("""CloudMark\(""").findAll(mark).count())
+        assertEquals(1, Regex("""FindSlotFace\(""").findAll(mark).count())
+    }
+
     @Test
     fun talkBackHearsWhatIsNotInTheLibrary() {
         assertNull(artworkDescription(null, outside = false))
