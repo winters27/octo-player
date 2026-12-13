@@ -46,11 +46,12 @@ private const val FirstFrameWaitNanos = 1_500_000_000L
 
 // The moving wash, on phones that can draw it; the still artwork on
 // others. `moving` off freezes the motion (a still wash) while covers
-// still fade into each other.
+// still fade into each other. Not `playing`, the motion eases to a stop and
+// the wash draws nothing until the music plays on.
 @Composable
-fun ImmersiveWash(cover: WashCover?, bpm: Float, speed: Float, moving: Boolean, dolly: () -> Float, glass: WashGlass? = null) {
+fun ImmersiveWash(cover: WashCover?, bpm: Float, speed: Float, moving: Boolean, dolly: () -> Float, glass: WashGlass? = null, playing: Boolean = true) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        WashCanvas(cover, bpm, speed, moving, dolly, glass)
+        WashCanvas(cover, bpm, speed, moving, dolly, glass, playing)
     } else {
         StillArtwork(cover, dolly)
     }
@@ -70,7 +71,7 @@ private class PictureHandoff {
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun WashCanvas(cover: WashCover?, bpm: Float, speed: Float, moving: Boolean, dolly: () -> Float, glass: WashGlass?) {
+private fun WashCanvas(cover: WashCover?, bpm: Float, speed: Float, moving: Boolean, dolly: () -> Float, glass: WashGlass?, playing: Boolean) {
     val renderer = remember { WashRenderer() }
     DisposableEffect(renderer) {
         onDispose {
@@ -162,18 +163,18 @@ private fun WashCanvas(cover: WashCover?, bpm: Float, speed: Float, moving: Bool
     // The one clock. It runs while the player is in view (hidden or with
     // the screen off it stops, as the app is no longer started) and while
     // there is something to move: the motion, or a cover fading in.
-    LaunchedEffect(lifecycle, moving, arrivals, pictures) {
+    LaunchedEffect(lifecycle, moving, playing, arrivals, pictures) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            clock.start(withFrameNanos { it })
+            clock.start(withFrameNanos { it }, playing)
             render()
             handoff.ticking = true
             if (moving) ticker?.running = true
             try {
-                while (clock.busy(moving)) {
+                while (clock.busy(moving, playing)) {
                     // Between drawn frames the clock rests rather than waking on
                     // every frame of a faster screen.
                     val rest = withFrameNanos { now ->
-                        if (clock.tick(now, target, tempo, pace, moving)) {
+                        if (clock.tick(now, target, tempo, pace, moving, playing)) {
                             if (handoff.waiting && pictures != null) {
                                 handoff.waiting = false
                                 renderer.pictureArrived(pictures)

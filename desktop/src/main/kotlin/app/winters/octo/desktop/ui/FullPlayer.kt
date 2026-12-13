@@ -140,10 +140,10 @@ fun WashCover.titleIconAlpha(): Float {
 // The full player's background: the moving wash of the cover, dimmed as its
 // words need (`playerInk`), easing between covers.
 @Composable
-internal fun PlayerBackdrop(cover: WashCover?, bpm: Float, fps: Int, speed: Float, moving: Boolean, dolly: () -> Float) {
+internal fun PlayerBackdrop(cover: WashCover?, bpm: Float, fps: Int, speed: Float, moving: Boolean, dolly: () -> Float, playing: Boolean = true) {
     val ink = remember(cover) { cover?.playerInk() }
     val show by animateFloatAsState(ink?.show ?: 1f, tween(motionScale().ms(CoverFadeMs.toInt())), label = "player wash")
-    ImmersiveWash(cover, bpm, fps, speed, moving, dolly = dolly, opacity = { show })
+    ImmersiveWash(cover, bpm, fps, speed, moving, dolly = dolly, opacity = { show }, playing = playing)
 }
 
 // The way in: the background dollies in over 0.8 s after 0.02 s, quick then
@@ -250,6 +250,7 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
                 // Still while the window is minimized or in the tray.
                 moving = wash.moving && !LocalReduceMotion.current && LocalWindowShown.current,
                 dolly = { dolly.value },
+                playing = state.playing,
             )
         }
         if (tall != null && albumId != null && base != null) {

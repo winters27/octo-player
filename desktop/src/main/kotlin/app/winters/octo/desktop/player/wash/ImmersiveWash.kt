@@ -81,6 +81,9 @@ fun ImmersiveWash(
     opacity: () -> Float = { 1f },
     // Whether `opacity` has reached the value it is easing to.
     settled: () -> Boolean = { true },
+    // Whether music plays. Paused, the motion eases to a stop and the wash
+    // draws nothing until it plays on.
+    playing: Boolean = true,
 ) {
     val renderer = remember { newRenderer() }
     val probe = LocalWashProbe.current
@@ -132,12 +135,12 @@ fun ImmersiveWash(
     // The one clock, while there is something to move: the motion, or a
     // cover fading in. Between frames it rests rather than asking for each
     // of the screen's, since every frame asked for redraws the window.
-    LaunchedEffect(moving, arrivals) {
-        clock.start(withFrameNanos { it })
+    LaunchedEffect(moving, playing, arrivals) {
+        clock.start(withFrameNanos { it }, playing)
         frames.intValue++
-        while (clock.busy(moving)) {
+        while (clock.busy(moving, playing)) {
             val now = withFrameNanos { now ->
-                if (clock.tick(now, target, tempo, pace, moving)) frames.intValue++
+                if (clock.tick(now, target, tempo, pace, moving, playing)) frames.intValue++
                 now
             }
             // The rest here keeps to the millisecond, so it runs right up to
@@ -157,7 +160,7 @@ fun ImmersiveWash(
                 val alpha = shown.value * opacity()
                 drawIntoCanvas { canvas ->
                     // Nothing moving and no cover fading.
-                    val still = !clock.busy(moving)
+                    val still = !clock.busy(moving, playing)
                     if (renderer.draw(canvas.skiaCanvas, size.width, size.height, clock.motion, clock.fade.mix, zoom, alpha, still, software)) {
                         first.drawn = true
                         probe?.drew(renderer, alpha, shown.value >= 1f && !clock.fade.running && settled())

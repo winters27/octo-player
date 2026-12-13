@@ -12,26 +12,38 @@ class WashClock(initialLimit: Float) {
     // The slot the last drawn frame filled (`nextSlot`).
     private var slot = 0L
 
-    // Whether there is anything to move: the motion, or a cover fading in.
-    fun busy(moving: Boolean): Boolean = moving || fade.running
+    // How far the motion is up to pace: 1 while music plays, easing to 0
+    // over RestMs once it pauses, and back up when it plays on. Null until
+    // the clock first starts.
+    private var pace: Float? = null
 
-    // The clock starts, or starts again after a rest, at this frame.
-    fun start(nowNanos: Long) {
+    // Whether there is anything to move: the motion until it has come to
+    // rest, or a cover fading in.
+    fun busy(moving: Boolean, playing: Boolean = true): Boolean = moving && (playing || (pace ?: 0f) > 0f) || fade.running
+
+    // The clock starts, or starts again after a rest, at this frame. The
+    // first time it is at full pace, or at rest for a song that is paused.
+    fun start(nowNanos: Long, playing: Boolean = true) {
         last = nowNanos
         slot = nowNanos
+        if (pace == null) pace = if (playing) 1f else 0f
     }
 
     // One frame the screen offers. `target` is the frame rate wanted now
     // (`targetFps`), `bpm` the tempo to pace by, `speed` the share of the
     // full pace. True when a frame is due, and so was stepped and should be
     // drawn.
-    fun tick(nowNanos: Long, target: Float, bpm: Float, speed: Float, moving: Boolean): Boolean {
+    fun tick(nowNanos: Long, target: Float, bpm: Float, speed: Float, moving: Boolean, playing: Boolean = true): Boolean {
         val elapsed = nowNanos - last
         if (!frameDue(nowNanos - slot, rate.limit)) return false
         slot = nextSlot(slot, nowNanos, rate.limit)
         last = nowNanos
         val limit = rate.ease(target)
-        if (moving) motion.step(frameFactor(bpm, limit) * framesElapsed(elapsed, limit) * speed, bpm, elapsed / 1e9f)
+        val step = elapsed / 1e6f / RestMs
+        val now = ((pace ?: 1f) + if (playing) step else -step).coerceIn(0f, 1f)
+        pace = now
+        val eased = now * now * (3f - 2f * now)
+        if (moving) motion.step(frameFactor(bpm, limit) * framesElapsed(elapsed, limit) * speed * eased, bpm, elapsed / 1e9f)
         fade.advance(elapsed / 1e6f)
         return true
     }
@@ -48,6 +60,10 @@ class WashClock(initialLimit: Float) {
         return (due - nowNanos - RestMarginNanos).coerceAtLeast(0L)
     }
 }
+
+// How long the motion takes to come to rest when the music pauses, and to
+// come back up to pace when it plays on.
+const val RestMs = 1_500f
 
 // How much sooner than due the clock wakes, for a timer that runs late.
 const val RestMarginNanos = 6_000_000L

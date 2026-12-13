@@ -106,6 +106,44 @@ class WashClockTest {
     }
 
     @Test
+    fun pausedTheMotionEasesToAStopAndTheClockRests() {
+        val clock = WashClock(60f)
+        clock.start(0L, playing = true)
+        var at = 0L
+        fun step(playing: Boolean): Float {
+            at += frame60
+            val before = clock.motion.time
+            clock.tick(at, 60f, BaseBpm, 1f, moving = true, playing = playing)
+            return clock.motion.time - before
+        }
+        val full = step(playing = true)
+        var last = full
+        var frames = 0
+        while (clock.busy(moving = true, playing = false)) {
+            val moved = step(playing = false)
+            assertTrue("never quicker than the frame before", moved <= last + 1e-6f)
+            assertTrue("no sudden stop", last - moved < full * 0.03f)
+            last = moved
+            frames++
+        }
+        // RestMs at 60 frames a second, then nothing more to draw.
+        assertEquals(90.0, frames.toDouble(), 2.0)
+        // Playing on comes back up the same way.
+        clock.start(at, playing = true)
+        assertTrue(clock.busy(moving = true, playing = true))
+        assertTrue(step(playing = true) < full * 0.03f)
+        repeat(95) { last = step(playing = true) }
+        assertEquals(full, last, 1e-5f)
+    }
+
+    @Test
+    fun openedOnAPausedSongItIsAtRestAtOnce() {
+        val clock = WashClock(60f)
+        clock.start(0L, playing = false)
+        assertFalse(clock.busy(moving = true, playing = false))
+    }
+
+    @Test
     fun hiddenKeepsTheLastLimitRatherThanStopping() {
         // A target of none (hidden) leaves the limit where it was; the
         // caller stops asking for frames instead.

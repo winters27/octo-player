@@ -13,22 +13,33 @@ public final class WashClock {
         rate = FrameRate(initialLimit)
     }
 
-    /// Whether there is anything to move: the motion, or a cover fading in.
-    public func busy(_ moving: Bool) -> Bool { moving || fade.running }
+    /// How far the motion is up to pace: 1 while music plays, easing to 0 over `RestMs` once it
+    /// pauses, and back up when it plays on. Nil until the clock first starts.
+    private var pace: Float?
 
-    /// The clock starts, or starts again after a rest, at this frame.
-    public func start(_ nowNanos: Int) {
+    /// Whether there is anything to move: the motion until it has come to rest, or a cover fading
+    /// in.
+    public func busy(_ moving: Bool, playing: Bool = true) -> Bool { moving && (playing || (pace ?? 0) > 0) || fade.running }
+
+    /// The clock starts, or starts again after a rest, at this frame. The first time it is at full
+    /// pace, or at rest for a song that is paused.
+    public func start(_ nowNanos: Int, playing: Bool = true) {
         last = nowNanos
+        if pace == nil { pace = playing ? 1 : 0 }
     }
 
     /// One frame the screen offers. True when a frame is due, and so was stepped and should be
     /// drawn.
-    public func tick(_ nowNanos: Int, target: Float, bpm: Float, speed: Float, moving: Bool) -> Bool {
+    public func tick(_ nowNanos: Int, target: Float, bpm: Float, speed: Float, moving: Bool, playing: Bool = true) -> Bool {
         let elapsed = nowNanos - last
         if !frameDue(elapsed, rate.limit) { return false }
         last = nowNanos
         let limit = rate.ease(target)
-        if moving { motion.step(frameFactor(bpm, limit) * framesElapsed(elapsed, limit) * speed, bpm, Float(elapsed) / 1e9) }
+        let step = Float(elapsed) / 1e6 / RestMs
+        let now = min(max((pace ?? 1) + (playing ? step : -step), 0), 1)
+        pace = now
+        let eased = now * now * (3 - 2 * now)
+        if moving { motion.step(frameFactor(bpm, limit) * framesElapsed(elapsed, limit) * speed * eased, bpm, Float(elapsed) / 1e9) }
         fade.advance(Float(elapsed) / 1e6)
         return true
     }
@@ -42,6 +53,10 @@ public final class WashClock {
         return max(due - nowNanos - RestMarginNanos, 0)
     }
 }
+
+/// How long the motion takes to come to rest when the music pauses, and to come back up to pace
+/// when it plays on.
+public let RestMs: Float = 1_500
 
 /// How much sooner than due the clock wakes, for a timer that runs late.
 public let RestMarginNanos = 6_000_000

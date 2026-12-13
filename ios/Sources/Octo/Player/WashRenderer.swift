@@ -258,6 +258,8 @@ struct WashInputs: Equatable {
     var fpsLimit: Int
     var speed: Float
     var moving: Bool
+    /// Whether music plays. Paused, the motion eases to a stop and nothing is drawn until it plays on.
+    var playing: Bool
     var focused: Bool
     var closing: Bool
     /// How much brighter than usual the wash is drawn.
@@ -265,7 +267,7 @@ struct WashInputs: Equatable {
 
     static func == (a: WashInputs, b: WashInputs) -> Bool {
         a.cover === b.cover && a.bpm == b.bpm && a.fpsLimit == b.fpsLimit && a.speed == b.speed && a.moving == b.moving
-            && a.focused == b.focused && a.closing == b.closing && a.gain == b.gain
+            && a.playing == b.playing && a.focused == b.focused && a.closing == b.closing && a.gain == b.gain
     }
 }
 
@@ -295,6 +297,8 @@ final class WashView: UIView {
     private var inputs: WashInputs?
     private var shownCover: WashCover?
     private var drawnFirst = false
+    /// A picture is owed since the last change, and drawn before the wash rests again.
+    private var owed = false
     private var openedAt = CACurrentMediaTime()
     private var closingAt: CFTimeInterval?
     private var fadeInFrom: CFTimeInterval?
@@ -333,7 +337,9 @@ final class WashView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let resized = canvas.frame.size != bounds.size
         canvas.frame = bounds
+        if resized { wake() }
     }
 
     func update(_ next: WashInputs) {
@@ -356,15 +362,16 @@ final class WashView: UIView {
     private var lowPower: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     private func wake() {
-        guard foreground, link == nil, inputs != nil else { return }
+        owed = true
+        guard foreground, link == nil, let inputs else { return }
         let link = CADisplayLink(target: WashTarget(self), selector: #selector(WashTarget.tick(_:)))
         // The clock paces the wash itself; the range never caps the screen below what the rest
         // of the app asks for (the system picks one rate that suits every link).
-        let limit = Float(inputs?.fpsLimit ?? 60)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 120, preferred: limit)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 120, preferred: Float(inputs.fpsLimit))
         link.add(to: .main, forMode: .common)
         self.link = link
-        clock?.start(Int(link.timestamp * 1e9))
+        // A new link has no time of its own yet.
+        clock?.start(Int(CACurrentMediaTime() * 1e9), playing: inputs.playing)
     }
 
     private func pause() {
@@ -383,12 +390,13 @@ final class WashView: UIView {
         let now = link.timestamp
         let target = targetFps(inputs.focused ? .focused : .unfocused, inputs.fpsLimit, powerSave: lowPower)
         let nanos = Int(now * 1e9)
-        let due = clock.tick(nanos, target: target, bpm: inputs.bpm, speed: inputs.speed, moving: inputs.moving)
+        let due = clock.tick(nanos, target: target, bpm: inputs.bpm, speed: inputs.speed, moving: inputs.moving, playing: inputs.playing)
         let dollyMoving = closingAt != nil || now - openedAt < 0.85
-        if due || dollyMoving { draw(now) }
+        if due || dollyMoving || owed { if draw(now) { owed = false } }
         if !drawnFirst && now - openedAt > 1.5 { fadeIn(now) }
         updateFade(now)
-        if !clock.busy(inputs.moving) && !dollyMoving && fadeInFrom.map({ now - $0 > 0.5 }) != false { pause() }
+        let waits = owed && newTexture != nil
+        if !clock.busy(inputs.moving, playing: inputs.playing) && !dollyMoving && !waits && fadeInFrom.map({ now - $0 > 0.5 }) != false { pause() }
     }
 
     /// The way in and out: in over 0.8 s after 0.02 s, quick then settling; out over 0.5 s, slow
@@ -414,14 +422,15 @@ final class WashView: UIView {
         canvas.alpha = CGFloat(min(max((now - from) / 0.5, 0), 1))
     }
 
-    private func draw(_ now: CFTimeInterval) {
+    /// Draws one picture of the wash; false when it could not.
+    private func draw(_ now: CFTimeInterval) -> Bool {
         guard let gpu, let clock, let oldTexture, let newTexture, bounds.width > 0, bounds.height > 0,
               !drawnFirst || canvas.isSeen,
               let drawable = canvas.metal.nextDrawable(), let buffer = gpu.queue.makeCommandBuffer()
-        else { return }
+        else { return false }
         if square == nil { square = gpu.square() }
         if blurred == nil { blurred = gpu.square() }
-        guard let square, let blurred else { return }
+        guard let square, let blurred else { return false }
         let motion = clock.motion
         let b = motion.breathing
         var placement = [Float](repeating: 0, count: 6 * WashCopies.count)
@@ -458,6 +467,7 @@ final class WashView: UIView {
             drawnFirst = true
             fadeIn(now)
         }
+        return true
     }
 
     private func pass(_ buffer: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, into target: MTLTexture,

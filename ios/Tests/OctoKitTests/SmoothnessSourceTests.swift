@@ -63,6 +63,16 @@ import Testing
         for draw in draws { #expect(draw.hasSuffix("canvas.isSeen, let drawable = canvas.metal.")) }
     }
 
+    /// Red when the player's background keeps drawing while its song is paused, or when waking it
+    /// counts the time it rested, so a new cover or the motion jumps instead of easing in.
+    @Test func theBackgroundRestsWhilePaused() throws {
+        let player = try MemorySourceTests.code("Octo/Player/PlayerBackground.swift")
+        #expect(player.contains("moving: live && !calm && !rests, playing: playing,"))
+        let wash = try MemorySourceTests.code("Octo/Player/WashRenderer.swift")
+        #expect(wash.contains("!clock.busy(inputs.moving, playing: inputs.playing)"))
+        #expect(wash.contains("clock?.start(Int(CACurrentMediaTime() * 1e9), playing: inputs.playing)"))
+    }
+
     /// Red when the player's first opening compiles its background's programs on the main thread.
     @Test func theBackgroundsProgramsAreReadyBeforeThePlayerOpens() throws {
         let wash = try MemorySourceTests.code("Octo/Player/WashRenderer.swift")

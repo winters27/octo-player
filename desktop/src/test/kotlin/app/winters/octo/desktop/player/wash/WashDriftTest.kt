@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.player.wash
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import app.winters.octo.player.immersive.WashTuning
@@ -48,6 +49,34 @@ class WashDriftTest {
         // A strobe changed every pixel by about 30 levels in a tenth of a
         // second; a drift moves a couple at most (the grain alone is half one).
         assertTrue(changes.average() < 3.0, "the picture changed by ${changes.average()} levels in a tenth of a second")
+    }
+
+    @Test
+    fun pausedItComesToRestAndAsksForNoMorePictures() {
+        val icon = app.winters.octo.desktop.system.OctopusArt.icon(512, shape = null)
+        val cover = WashCovers.prepared("rest-test", icon, WashTuning())
+        val playing = mutableStateOf(true)
+        val scene = ImageComposeScene(320, 200, Density(1f)) {
+            ImmersiveWash(cover, paceBpm(null, false), 60, 0.25f, moving = true, dolly = { 1f }, playing = playing.value)
+        }
+        var frame = 0L
+        // How many of the next `count` frames, a twentieth of a second apart,
+        // had something new to draw.
+        fun asked(count: Int) = (1..count).count {
+            val due = scene.hasInvalidations()
+            scene.render(frame++ * 50_000_000L).close()
+            Thread.sleep(2)
+            due
+        }
+        asked(30)
+        assertTrue(asked(10) > 0, "it moves while music plays")
+        playing.value = false
+        // Two seconds to ease to a stop.
+        asked(40)
+        assertEquals(0, asked(10))
+        playing.value = true
+        assertTrue(asked(10) > 0, "it moves again when the music plays on")
+        scene.close()
     }
 
     private fun pixels(image: Image): IntArray {

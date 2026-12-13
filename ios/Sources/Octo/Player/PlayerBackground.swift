@@ -50,8 +50,8 @@ struct PlayerBackground: View {
         case .immersive:
             if WashGPU.shared != nil {
                 ImmersiveWash(inputs: WashInputs(cover: cover, bpm: paceBpm(bpm, useBpm: prefs.useBpm), fpsLimit: prefs.fps,
-                                                 speed: Float(prefs.speed) / 100, moving: live && !calm && !rests, focused: focused,
-                                                 closing: entrance.closing, gain: Float(gain)))
+                                                 speed: Float(prefs.speed) / 100, moving: live && !calm && !rests, playing: playing,
+                                                 focused: focused, closing: entrance.closing, gain: Float(gain)))
             } else {
                 // A phone whose graphics cannot run the wash shows the still artwork in its place.
                 StillArtwork(cover: cover, dolly: entrance.dolly)

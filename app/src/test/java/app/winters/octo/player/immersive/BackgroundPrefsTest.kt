@@ -43,9 +43,9 @@ class BackgroundPrefsTest {
     @Test
     fun aMovingBackgroundNamesItsFrameLimit() {
         val wash = PlayerPrefs(background = BackgroundPrefs(fps = 30))
-        // The wash moves playing or not, at its own limit.
+        // The wash moves while music plays, at its own limit, and rests paused.
         assertEquals(30, movingBackgroundFps(wash, 33, playing = true))
-        assertEquals(30, movingBackgroundFps(wash, 33, playing = false))
+        assertNull(movingBackgroundFps(wash, 33, playing = false))
         // Faster limits draw at 30, all the slow drift needs.
         assertEquals(30, movingBackgroundFps(PlayerPrefs(background = BackgroundPrefs(fps = 120)), 33, playing = true))
         // Older phones show the still artwork instead.

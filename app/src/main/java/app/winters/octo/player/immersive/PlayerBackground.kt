@@ -117,13 +117,13 @@ fun drawnMode(mode: BackgroundMode, sdk: Int): BackgroundMode =
     if (mode == BackgroundMode.Default && sdk < Build.VERSION_CODES.TIRAMISU) BackgroundMode.Artwork else mode
 
 // The frame limit of the background while it moves: the live wash at the
-// rate it draws at (`WashMaxFps`), playing or not, and the classic mesh at its
-// full rate while music plays (paused it slows almost to a stop). Null when
-// it is still.
+// rate it draws at (`WashMaxFps`) and the classic mesh at its full rate, both
+// while music plays (paused, the wash rests and the mesh slows almost to a
+// stop). Null when it is still.
 fun movingBackgroundFps(prefs: PlayerPrefs, sdk: Int, playing: Boolean): Int? = when {
-    !prefs.liveBackground -> null
+    !prefs.liveBackground || !playing -> null
     drawnMode(prefs.background.mode, sdk) == BackgroundMode.Default -> WashMaxFps
-    prefs.background.mode == BackgroundMode.Classic && sdk >= Build.VERSION_CODES.TIRAMISU && playing -> MESH_FULL_FPS
+    prefs.background.mode == BackgroundMode.Classic && sdk >= Build.VERSION_CODES.TIRAMISU -> MESH_FULL_FPS
     else -> null
 }
 
@@ -154,7 +154,7 @@ private fun DrawnBackground(prefs: PlayerPrefs, colors: PlayerColors, now: NowPl
             val cover by vm.cover.collectAsStateWithLifecycle()
             val bpm by vm.bpm.collectAsStateWithLifecycle()
             val still = !prefs.liveBackground || prefs.reduceMotion || rememberSystemReduceMotion()
-            ImmersiveWash(cover, paceBpm(bpm, background.useBpm), background.speed / 100f, moving = !still, dolly = dolly, glass = glass)
+            ImmersiveWash(cover, paceBpm(bpm, background.useBpm), background.speed / 100f, moving = !still, dolly = dolly, glass = glass, playing = now.isPlaying)
         }
         BackgroundMode.Artwork -> {
             val cover by vm.cover.collectAsStateWithLifecycle()

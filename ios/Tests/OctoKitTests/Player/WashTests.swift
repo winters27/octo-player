@@ -64,6 +64,42 @@ private final class Picture {
         #expect(!clock.busy(false))
     }
 
+    @Test func pausedTheMotionEasesToAStopAndTheClockRests() {
+        let clock = WashClock(60)
+        clock.start(0, playing: true)
+        var at = 0
+        func step(playing: Bool) -> Float {
+            at += frame60
+            let before = clock.motion.time
+            _ = clock.tick(at, target: 60, bpm: BaseBpm, speed: 1, moving: true, playing: playing)
+            return clock.motion.time - before
+        }
+        let full = step(playing: true)
+        var last = full
+        var frames = 0
+        while clock.busy(true, playing: false), frames < 1_000 {
+            let moved = step(playing: false)
+            #expect(moved <= last + 1e-6, "never quicker than the frame before")
+            #expect(last - moved < full * 0.03, "no sudden stop")
+            last = moved
+            frames += 1
+        }
+        #expect((88...92).contains(frames))
+        // An hour later it plays on and comes back up the same way, with no jump.
+        at += 3_600_000_000_000
+        clock.start(at, playing: true)
+        #expect(clock.busy(true, playing: true))
+        #expect(step(playing: true) < full * 0.03)
+        for _ in 0..<95 { last = step(playing: true) }
+        #expect(washNear(last, full, 1e-5))
+    }
+
+    @Test func openedOnAPausedSongItIsAtRestAtOnce() {
+        let clock = WashClock(60)
+        clock.start(0, playing: false)
+        #expect(!clock.busy(true, playing: false))
+    }
+
     @Test func hiddenKeepsTheLastLimitRatherThanStopping() {
         let clock = WashClock(60)
         clock.start(0)
