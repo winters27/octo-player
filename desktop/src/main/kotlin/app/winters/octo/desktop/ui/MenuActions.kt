@@ -96,6 +96,8 @@ fun songMenuActions(
     // Whether the server saves songs found online: Find higher quality and
     // Find songs fetch copies, so they are left out while it does not.
     savesOutside: Boolean = true,
+    canOpenOutsideAlbum: Boolean = false,
+    canOpenOutsideArtist: Boolean = false,
 ): List<List<SongAction>> {
     val one = count == 1
     val toPlaylists = !outside || outsideToPlaylists
@@ -127,7 +129,11 @@ fun songMenuActions(
             SongAction.KeepOffline.takeIf { canKeep && !outside },
             SongAction.FindFlac.takeIf { canUpgrade && !outside && savesOutside },
         ),
-        if (one && !outside) listOfNotNull(SongAction.GoToAlbum, SongAction.GoToArtist, SongAction.ShowInFolder.takeIf { inFolder }) else emptyList(),
+        if (one) listOfNotNull(
+            SongAction.GoToAlbum.takeIf { !outside || canOpenOutsideAlbum },
+            SongAction.GoToArtist.takeIf { !outside || canOpenOutsideArtist },
+            SongAction.ShowInFolder.takeIf { !outside && inFolder },
+        ) else emptyList(),
         listOfNotNull(
             SongAction.Details.takeIf { one },
             SongAction.FixSong.takeIf { one && canFix },
