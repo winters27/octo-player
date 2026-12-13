@@ -66,7 +66,9 @@ object HorizonType {
     private val base = OctoType.label.copy(letterSpacing = 0.sp)
     val title: TextStyle = base.copy(fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.032).em, lineHeight = 1.1.em, textAlign = TextAlign.Center)
     val wideTitle: TextStyle = title.copy(fontSize = 38.sp)
+    val roomyTitle: TextStyle = title.copy(fontSize = 46.sp)
     val line: TextStyle = base.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal, lineHeight = 1.4.em, textAlign = TextAlign.Center)
+    val roomyLine: TextStyle = line.copy(fontSize = 17.sp)
     val label: TextStyle = base.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp)
     val value: TextStyle = base.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 22.sp)
     val hint: TextStyle = value.copy(fontWeight = FontWeight.Normal)
@@ -95,7 +97,8 @@ fun Modifier.saidAfter(measures: HorizonMeasures): Modifier = layout { measurabl
 // goes from how tall the form is closed, once for each `measures`: what the
 // person types, opens or is told afterward never moves what is already on
 // screen. `from` is how far under the window's top this column's view starts,
-// in pixels.
+// and `spare` the room kept for what filling the form in will add to it (the
+// note on how it connects), in pixels.
 @Composable
 fun HorizonColumn(
     state: HorizonState,
@@ -104,6 +107,7 @@ fun HorizonColumn(
     from: Int,
     end: Int,
     modifier: Modifier = Modifier,
+    spare: Int = 0,
     head: @Composable ColumnScope.() -> Unit,
     form: @Composable ColumnScope.() -> Unit,
     groups: @Composable ColumnScope.() -> Unit,
@@ -118,11 +122,11 @@ fun HorizonColumn(
         },
         modifier = modifier,
     ) { parts, constraints ->
-        val wide = minOf(Horizon.FormMax.roundToPx(), constraints.maxWidth - SideRoom.roundToPx() * 2).coerceAtLeast(0)
+        val wide = minOf(plan.form.roundToPx(), constraints.maxWidth - SideRoom.roundToPx() * 2).coerceAtLeast(0)
         val fit = Constraints.fixedWidth(wide)
         val (title, fields, opened, under) = parts.map { it.measure(fit) }
         val over = plan.title.roundToPx()
-        if (measures.closed < 0) measures.closed = over + title.height + fields.height + under.height + end - measures.said
+        if (measures.closed < 0) measures.closed = over + title.height + fields.height + under.height + end + spare - measures.said
         val top = plan.top(measures.closed.toDp()).roundToPx()
         if (state.top != top) state.top = top
         val start = (top + over - from).coerceAtLeast(0)
@@ -142,14 +146,16 @@ private val SideRoom = 24.dp
 // The title and the lines under it, centered, each wrapping rather than cut.
 @Composable
 fun HorizonTitle(title: String, lines: List<String>, plan: HorizonPlan, modifier: Modifier = Modifier) {
+    val words = if (plan.compact || plan.short) HorizonType.title else if (plan.roomy) HorizonType.roomyTitle else HorizonType.wideTitle
+    val under = if (plan.roomy) HorizonType.roomyLine else HorizonType.line
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText(
             title,
-            style = (if (plan.compact || plan.short) HorizonType.title else HorizonType.wideTitle).copy(color = OctoColors.TextPrimary),
+            style = words.copy(color = OctoColors.TextPrimary),
             modifier = Modifier.semantics { heading() },
         )
         lines.forEachIndexed { index, line ->
-            BasicText(line, style = HorizonType.line.copy(color = OctoColors.TextSecondary), modifier = Modifier.padding(top = if (index == 0) 8.dp else 1.dp))
+            BasicText(line, style = under.copy(color = OctoColors.TextSecondary), modifier = Modifier.padding(top = if (index == 0) 8.dp else 1.dp))
         }
     }
 }

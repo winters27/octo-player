@@ -118,29 +118,76 @@ object Horizon {
 
     // A wide window under this height packs the form tighter.
     val ShortUnder = 780.dp
+
+    // A computer's window, drawn as the web's sign-in is at its size: how far
+    // up the rim may go for a tall form (further in a window under
+    // `LowUnder`), the planet's radius as a start and a share of the width or
+    // as that share alone, how high the light reaches as a share of the sky,
+    // and the form's widest column, wide enough for Advanced's rows to keep
+    // to one line in Linux's widest face.
+    val WindowLeast = 136.dp
+    val LowUnder = 640.dp
+    val WindowRadius = 583.dp
+    const val WindowRadiusOfWidth = 0.4286f
+    const val WindowRadiusLeast = 0.834f
+    const val WindowSky = 1.03f
+    val WindowTitle = 40.dp
+    val WindowForm = 416.dp
+
+    // From this size everything in the sky and the title are a step larger.
+    val RoomyWidth = 1800.dp
+    val RoomyHeight = 1100.dp
+    val RoomyOctopus = 204.dp
+    val RoomyFoot = 31.dp
+    val RoomyTitle = 48.dp
 }
 
-// How the scene is laid out in a window of `width` by `height`, once the
-// rim's top is known.
+// How the scene is laid out on a screen of `width` by `height`, once the
+// rim's top is known. `window` says it is a computer's window rather than a
+// phone or a tablet. `over` is how much of its sky a banner covers: the
+// octopus stands clear of it.
 @Immutable
-data class HorizonPlan(val width: Dp, val height: Dp) {
+data class HorizonPlan(val width: Dp, val height: Dp, val window: Boolean = false, val over: Dp = 0.dp) {
     val compact: Boolean get() = width < Horizon.WideFrom
     val short: Boolean get() = !compact && height < Horizon.ShortUnder
-    val radius: Dp get() = if (compact) Horizon.CompactRadius else maxOf(Horizon.WideRadius, width * Horizon.RadiusOfWidth)
-    val title: Dp get() = if (compact) Horizon.CompactTitle else if (short) Horizon.ShortTitle else Horizon.WideTitle
+    val roomy: Boolean get() = window && width >= Horizon.RoomyWidth && height >= Horizon.RoomyHeight
+    val radius: Dp
+        get() = when {
+            compact -> Horizon.CompactRadius
+            window -> maxOf(Horizon.WindowRadius + width * Horizon.WindowRadiusOfWidth, width * Horizon.WindowRadiusLeast)
+            else -> maxOf(Horizon.WideRadius, width * Horizon.RadiusOfWidth)
+        }
+    val title: Dp
+        get() = when {
+            compact -> Horizon.CompactTitle
+            short -> Horizon.ShortTitle
+            roomy -> Horizon.RoomyTitle
+            window -> Horizon.WindowTitle
+            else -> Horizon.WideTitle
+        }
+    val form: Dp get() = if (window) Horizon.WindowForm else Horizon.FormMax
+    val foot: Dp get() = if (roomy) Horizon.RoomyFoot else Horizon.OctopusFoot
 
     // The least the rim's top may be: full on a screen of 800, and higher up
     // on a shorter one, so a small phone, or one held sideways, still shows
     // the form under it.
     private fun least(most: Dp): Dp = (height * 0.6f - 244.dp).coerceIn(Horizon.LeastTop, most)
 
-    // The rim's top, with a closed form that ends `form` under it. On a
-    // phone the form never moves it; a wide window lifts it until the form
-    // ends inside the window.
-    fun top(form: Dp): Dp =
-        if (compact) least(Horizon.CompactTop) else minOf(height * Horizon.WideShare, height - form).coerceAtLeast(least(Horizon.WideLeast))
+    private val wideLeast: Dp get() = if (!window) least(Horizon.WideLeast) else if (height < Horizon.LowUnder) Horizon.LeastTop else Horizon.WindowLeast
 
-    fun octopus(top: Dp): Dp = minOf(if (compact) Horizon.CompactOctopus else Horizon.WideOctopus, top * Horizon.OctopusOfSky)
+    // The rim's top, with a closed form that ends `form` under it. On a
+    // phone the form never moves it; a wide screen lifts it until the form
+    // ends inside it.
+    fun top(form: Dp): Dp =
+        if (compact) least(Horizon.CompactTop) else minOf(height * Horizon.WideShare, height - form).coerceAtLeast(wideLeast + over)
+
+    fun octopus(top: Dp): Dp {
+        val most = if (compact) Horizon.CompactOctopus else if (roomy) Horizon.RoomyOctopus else Horizon.WideOctopus
+        return minOf(most, (top - over) * Horizon.OctopusOfSky)
+    }
+
+    // How high over the rim's top the middle light reaches.
+    internal fun sky(top: Dp): Dp = if (window) (top * Horizon.WindowSky).coerceAtLeast(1.dp) else height * 0.40f
 }
 
 // One light behind the planet: an ellipse about a point under or over the
@@ -232,9 +279,9 @@ private fun fading(colors: List<Color>, vararg at: Float): List<Pair<Float, Colo
     colors.mapIndexed { i, c -> at[i] to c } + (1f to colors.last().copy(alpha = 0f))
 
 // The three lights in pixels, about the rim's top at (`middle`, `rim`).
-private fun lightsOf(look: HorizonLook, plan: HorizonPlan, density: Density, middle: Float, rim: Float): List<Light> = with(density) {
+private fun lightsOf(look: HorizonLook, plan: HorizonPlan, sky: Dp, density: Density, middle: Float, rim: Float): List<Light> = with(density) {
     val width = plan.width.toPx()
-    val height = plan.height.toPx()
+    val high = sky.toPx()
     if (plan.compact) {
         val aside = rim + 20.dp.toPx()
         listOf(
@@ -243,18 +290,18 @@ private fun lightsOf(look: HorizonLook, plan: HorizonPlan, density: Density, mid
             Light(middle, rim, 330.dp.toPx(), 250.dp.toPx(), fading(look.violet, 0f, 0.34f, 0.64f)),
         )
     } else {
-        val aside = rim + height * 0.04f
+        val aside = rim + high * 0.1f
         listOf(
-            Light(middle + width * 0.28f, aside, width * 0.38f, height * 0.44f, fading(look.rose, 0f, 0.55f)),
-            Light(middle - width * 0.28f, aside, width * 0.38f, height * 0.44f, fading(look.blue, 0f, 0.55f)),
-            Light(middle, rim, width * 0.46f, height * 0.40f, fading(look.violet, 0f, 0.30f, 0.60f)),
+            Light(middle + width * 0.28f, aside, width * 0.38f, high * 1.1f, fading(look.rose, 0f, 0.55f)),
+            Light(middle - width * 0.28f, aside, width * 0.38f, high * 1.1f, fading(look.blue, 0f, 0.55f)),
+            Light(middle, rim, width * 0.46f, high, fading(look.violet, 0f, 0.30f, 0.60f)),
         )
     }
 }
 
 // How far over the rim's top the light reaches, and how far under it the
 // planet's edge and its inner glow do.
-private fun above(plan: HorizonPlan): Dp = if (plan.compact) 280.dp else plan.height * 0.40f
+private fun above(plan: HorizonPlan, sky: Dp): Dp = if (plan.compact) 280.dp else sky
 private fun below(plan: HorizonPlan): Dp = maxOf(plan.radius - Dp(sqrt((plan.radius.value * plan.radius.value - plan.width.value * plan.width.value / 4f).coerceAtLeast(0f))) + 34.dp, 160.dp)
 
 private fun DrawScope.shine(lights: List<Light>, tone: (Color) -> Color = { it }) {
@@ -367,11 +414,11 @@ private class RimReach(val limb: Limb, val wide: Float, val tall: Float, val ful
     }
 }
 
-private fun reachOf(limb: Limb, plan: HorizonPlan, density: Density): RimReach = with(density) {
+private fun reachOf(limb: Limb, plan: HorizonPlan, sky: Dp, density: Density): RimReach = with(density) {
     if (plan.compact) {
         RimReach(limb, 340.dp.toPx(), 200.dp.toPx(), 0.30f, null)
     } else {
-        RimReach(limb, plan.width.toPx() * 0.52f, plan.height.toPx() * 0.40f, 0.10f, 0.45f)
+        RimReach(limb, plan.width.toPx() * 0.52f, (if (plan.window) sky + 20.dp else sky).toPx(), 0.10f, 0.45f)
     }
 }
 
@@ -480,8 +527,9 @@ fun HorizonScene(
     val look = if (surfaces.light) DawnLook else NightLook
     val ground = surfaces.page
     val grain by rememberGrain()
-    val over = with(density) { ceil(above(plan).toPx()) }
-    val tall = with(density) { (above(plan) + below(plan)).roundToPx() }
+    val sky = if (plan.window) plan.sky(with(density) { state.top.toDp() }) else plan.sky(0.dp)
+    val over = with(density) { ceil(above(plan, sky).toPx()) }
+    val tall = with(density) { (above(plan, sky) + below(plan)).roundToPx() }
     val center = with(density) { (middle ?: (plan.width / 2)).toPx() }
     val still = motionScale().still
     val moves = Modifier.graphicsLayer { translationY = (state.top - scrolled()).toFloat() }
@@ -491,7 +539,7 @@ fun HorizonScene(
                 val wide = plan.octopus(with(density) { state.top.toDp() })
                 val stands = wide * Horizon.OctopusTall
                 val rise = with(density) { 14.dp.toPx() }
-                HorizonLight(look, ground, plan, wide, center, over, tall, grain, Modifier.graphicsLayer { alpha = mark().coerceIn(0f, 1f) })
+                HorizonLight(look, ground, plan, sky, wide, center, over, tall, grain, Modifier.graphicsLayer { alpha = mark().coerceIn(0f, 1f) })
                 Image(
                     octopus,
                     contentDescription = octopusName,
@@ -502,19 +550,19 @@ fun HorizonScene(
                             val p = mark()
                             alpha = (p / 0.6f).coerceIn(0f, 1f)
                             translationX = (center - wide.toPx() / 2f).roundToInt().toFloat()
-                            translationY = -(stands + Horizon.OctopusFoot).toPx().roundToInt() + if (still) 0f else (1f - p) * rise
+                            translationY = -(stands + plan.foot).toPx().roundToInt() + if (still) 0f else (1f - p) * rise
                         },
                 )
             }
         }
-        Box(Modifier.fillMaxSize().then(moves)) { RimAtWork(look, plan, center, over, tall, busy, still) }
+        Box(Modifier.fillMaxSize().then(moves)) { RimAtWork(look, plan, sky, center, over, tall, busy, still) }
     }
 }
 
 // The light, the planet and its rim, drawn once into a layer that is only
 // moved after. The layer reaches `over` pixels over the rim's top.
 @Composable
-private fun BoxScope.HorizonLight(look: HorizonLook, ground: Color, plan: HorizonPlan, octopus: Dp, middle: Float, over: Float, tall: Int, grain: ImageBitmap?, modifier: Modifier) {
+private fun BoxScope.HorizonLight(look: HorizonLook, ground: Color, plan: HorizonPlan, sky: Dp, octopus: Dp, middle: Float, over: Float, tall: Int, grain: ImageBitmap?, modifier: Modifier) {
     Spacer(
         Modifier
             .align(Alignment.TopStart)
@@ -526,8 +574,8 @@ private fun BoxScope.HorizonLight(look: HorizonLook, ground: Color, plan: Horizo
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithCache {
                 val limb = Limb(middle, over, plan.radius.toPx(), size.width)
-                val reach = reachOf(limb, plan, this)
-                val lights = lightsOf(look, plan, this, middle, over)
+                val reach = reachOf(limb, plan, sky, this)
+                val lights = lightsOf(look, plan, sky, this, middle, over)
                 val glow = listOf(Light(middle, over, 640.dp.toPx(), 150.dp.toPx(), listOf(0f to look.inner, 1f to look.inner.copy(alpha = 0f))))
                 val specks = grain?.let { ShaderBrush(ImageShader(it, TileMode.Repeated, TileMode.Repeated)) }
                 val planet = limb.under(size.height)
@@ -535,7 +583,7 @@ private fun BoxScope.HorizonLight(look: HorizonLook, ground: Color, plan: Horizo
                 val lineBrush = reach.brush(look.rim)
                 val rim = rimLight(look, limb, reach, this)
                 val half = octopus.toPx() / 2f
-                val halo = Light(middle, over - Horizon.OctopusFoot.toPx() - half * 1.02f, half * 1.62f, half * 1.52f, haloStops(look.halo))
+                val halo = Light(middle, over - plan.foot.toPx() - half * 1.02f, half * 1.62f, half * 1.52f, haloStops(look.halo))
                 onDrawBehind {
                     HorizonProbe.lightDrawn++
                     drawRect(ground)
@@ -565,7 +613,7 @@ private fun haloStops(color: Color): List<Pair<Float, Color>> = List(9) { i ->
 // ends. With motion reduced the rim holds a steady brighter look instead.
 // Nothing here is drawn while nothing runs.
 @Composable
-private fun BoxScope.RimAtWork(look: HorizonLook, plan: HorizonPlan, middle: Float, over: Float, tall: Int, busy: Boolean, still: Boolean) {
+private fun BoxScope.RimAtWork(look: HorizonLook, plan: HorizonPlan, sky: Dp, middle: Float, over: Float, tall: Int, busy: Boolean, still: Boolean) {
     val shown by animateFloatAsState(if (busy) 1f else 0f, tween(if (busy) STREAK_IN_MS else STREAK_OUT_MS), label = "rim at work")
     if (!busy && shown == 0f) return
     val run: State<Float> = if (still) {
@@ -585,7 +633,7 @@ private fun BoxScope.RimAtWork(look: HorizonLook, plan: HorizonPlan, middle: Flo
             }
             .drawWithCache {
                 val limb = Limb(middle, over, plan.radius.toPx(), size.width)
-                val reach = reachOf(limb, plan, this)
+                val reach = reachOf(limb, plan, sky, this)
                 val line = limb.sliver(0.6.dp.toPx(), 2.2.dp.toPx())
                 val from = maxOf(0f, middle - reach.wide * 0.92f)
                 val to = minOf(size.width, middle + reach.wide * 0.92f)

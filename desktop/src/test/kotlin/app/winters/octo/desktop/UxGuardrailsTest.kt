@@ -39,7 +39,7 @@ class UxGuardrailsTest {
         assertTrue("FullPlayer must exist in top shell", fullPlayerAt > 0)
         assertTrue("PopupLayer must exist in top shell", popupLayerAt > fullPlayerAt)
         assertTrue("Notice must be mounted after PopupLayer at top level", noticeAt > popupLayerAt)
-        assertTrue("DragLabel must receive OverArt(enabled = overArt)", topShell.contains("OverArt(enabled = overArt) { DragLabel(drag) }"))
+        assertTrue("DragLabel must receive OverArt(enabled = playerShows)", topShell.contains("OverArt(enabled = playerShows) { DragLabel(drag) }"))
     }
 
     @Test

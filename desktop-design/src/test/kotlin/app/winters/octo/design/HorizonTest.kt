@@ -55,10 +55,33 @@ class HorizonTest {
         assertEquals(112f, top(360).value, 0.01f)
     }
 
-    // A wide window's rim is 39% down, and rises until the closed form ends
-    // inside the window, never above 196 in a window tall enough for that.
+    // A computer's window has the web sign-in's measures: the rim 39% down
+    // and up to 136 for a tall form (112 in a low window), the planet's curve,
+    // the light a hair taller than the sky, and from 1800 by 1100 a larger
+    // octopus. A banner over the sky pushes the least rim down and leaves the
+    // octopus room.
     @Test
-    fun aWideWindowsRimRisesUntilTheFormFits() {
+    fun aComputersWindowHasTheWebsMeasures() {
+        fun plan(width: Int, height: Int, over: Int = 0) = HorizonPlan(width.dp, height.dp, window = true, over = over.dp)
+        assertEquals(351f, plan(1440, 900).top(446.dp).value, 0.01f)
+        assertEquals(250f, plan(1440, 900).top(650.dp).value, 0.01f)
+        assertEquals(136f, plan(1280, 720).top(700.dp).value, 0.01f)
+        assertEquals(112f, plan(960, 600).top(700.dp).value, 0.01f)
+        assertEquals(188f, plan(1280, 720, over = 52).top(700.dp).value, 0.01f)
+        assertEquals(1201f, plan(1440, 900).radius.value, 0.1f)
+        assertEquals(994.5f, plan(960, 600).radius.value, 0.1f)
+        assertEquals(2135f, plan(2560, 1440).radius.value, 0.1f)
+        assertEquals(257.5f, plan(1440, 900).sky(250.dp).value, 0.01f)
+        assertEquals(164f, plan(1440, 900).octopus(351.dp).value, 0.01f)
+        assertEquals(204f, plan(2560, 1440).octopus(561.dp).value, 0.01f)
+        assertTrue(plan(1280, 720, over = 52).octopus(188.dp) < plan(1280, 720).octopus(188.dp))
+        assertEquals(416.dp, plan(1440, 900).form)
+    }
+
+    // A wide tablet's rim is 39% down, and rises until the closed form ends
+    // inside the screen, never above 196 on one tall enough for that.
+    @Test
+    fun aWideTabletsRimRisesUntilTheFormFits() {
         fun top(height: Int, form: Int) = HorizonPlan(1280.dp, height.dp).top(form.dp).value
         assertEquals(351f, top(900, 500), 0.01f)
         assertEquals(300f, top(900, 600), 0.01f)
@@ -111,12 +134,13 @@ class HorizonTest {
         busy: () -> Boolean = { false },
         still: Boolean = false,
         typed: () -> Float = { 0f },
+        window: Boolean = false,
         act: (Page, HorizonState) -> Unit,
     ) {
         val state = HorizonState()
         val scene = ImageComposeScene((wide.value * density).toInt(), (high.value * density).toInt(), Density(density)) {
             ProvideOctoTheme(resolvePalette(theme, AccentChoice.Octo, null, false)) {
-                val plan = HorizonPlan(wide, high)
+                val plan = HorizonPlan(wide, high, window)
                 val light = remember { HazeState() }
                 val measures = remember { HorizonMeasures() }
                 Box(Modifier.fillMaxSize()) {
@@ -176,23 +200,23 @@ class HorizonTest {
         }
     }
 
-    // The page's words on the light as drawn, in every theme, on a phone and
-    // a wide window: the worst pixel behind the title, its line, and the
+    // The page's words on the light as drawn, in every theme, on a phone, a
+    // tablet and a computer's window: the worst pixel behind the title, its line, and the
     // fields, against the ink each is drawn in. The panel is smooth: no grain
     // shows through it.
     @Test
     fun theWordsReadOnTheLightInEveryTheme() {
         for (theme in ThemeChoice.entries) {
-            for ((wide, high) in listOf(400.dp to 800.dp, 1280.dp to 800.dp)) {
-                page(theme, wide, high, 1f) { page, state ->
+            for ((wide, high, window) in listOf(Triple(400.dp, 800.dp, false), Triple(1280.dp, 800.dp, false), Triple(1280.dp, 800.dp, true))) {
+                page(theme, wide, high, 1f, window = window) { page, state ->
                     val map = page.settled()
                     val palette = resolvePalette(theme, AccentChoice.Octo, null, false)
-                    val plan = HorizonPlan(wide, high)
+                    val plan = HorizonPlan(wide, high, window)
                     val middle = wide.value.toInt() / 2
                     val titleTop = state.top + plan.title.value.toInt()
                     fun worst(ink: Int, rows: IntRange, reach: Int): Double =
                         rows.minOf { y -> (middle - reach..middle + reach step 3).minOf { x -> contrastRatio(ink, map[x, y].toArgb()) } }
-                    val where = "$theme at ${wide.value.toInt()}"
+                    val where = "$theme at ${wide.value.toInt()}${if (window) " window" else ""}"
                     val panel = titleTop + 70 + 28
                     val least = listOf(
                         "title" to worst(palette.text, titleTop..titleTop + 42, 130),

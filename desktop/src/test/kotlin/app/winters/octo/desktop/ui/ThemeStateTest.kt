@@ -66,9 +66,8 @@ class ThemeStateTest {
     @Test
     fun theFrameIsDarkOverArtAndOnDarkThemes() {
         val light = paletteFor(store().current.copy(appearance = store().current.appearance.copy(theme = ThemeChoice.Daylight)), true)
-        assertFalse(chromeDark(light, fullPlayer = false, signedOut = false))
-        assertTrue(chromeDark(light, fullPlayer = true, signedOut = false))
-        assertTrue(chromeDark(light, fullPlayer = false, signedOut = true))
-        assertTrue(chromeDark(paletteFor(store().current, true), fullPlayer = false, signedOut = false))
+        assertFalse(chromeDark(light, fullPlayer = false))
+        assertTrue(chromeDark(light, fullPlayer = true))
+        assertTrue(chromeDark(paletteFor(store().current, true), fullPlayer = false))
     }
 }
