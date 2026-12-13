@@ -32,8 +32,7 @@ struct OctoBar: View {
 
     var body: some View {
         GeometryReader { box in
-            BarFrame(grown: showsPlayer ? 1 : 0, pill: Double(tab.index), width: box.size.width, tab: tab,
-                     folded: showsPlayer, hasSong: player.current != nil, film: film,
+            BarFrame(width: box.size.width, tab: tab, folded: showsPlayer, hasSong: player.current != nil, film: film,
                      select: select, roundButton: roundButton, showTabs: showTabs, openPlayer: openPlayer)
         }
         .frame(height: Self.height)
@@ -44,11 +43,11 @@ struct OctoBar: View {
     }
 }
 
-/// The bar laid out from `grown` (0 open, 1 the small player shown) and the selected pill's
-/// place, both moving on springs. Widths follow `grown` as it overshoots; fades hold it to 0...1.
-private struct BarFrame: View, Animatable {
-    var grown: Double
-    var pill: Double
+/// The bar at either end of its change, the tabs open or the small player shown. It is built once
+/// for each change and the springs carry the widths, places and fades between the two, so nothing
+/// here is built again frame by frame; what has to follow the spring itself is a leaf of its own
+/// (`HiddenWhileFolded`, `GlidingIcon`).
+private struct BarFrame: View {
     let width: CGFloat
     let tab: AppTab
     let folded: Bool
@@ -59,21 +58,13 @@ private struct BarFrame: View, Animatable {
     let showTabs: () -> Void
     let openPlayer: () -> Void
 
-    nonisolated var animatableData: AnimatablePair<Double, Double> {
-        get { AnimatablePair(grown, pill) }
-        set {
-            grown = newValue.first
-            pill = newValue.second
-        }
-    }
-
     var body: some View {
         let height = ShellMeasures.barHeight
         let full = max(height, width - height - ShellMeasures.barGap)
-        let tray = full + (height - full) * grown
+        let tray = folded ? height : full
         GlassEffectContainer(spacing: ShellMeasures.barGap) {
             ZStack(alignment: .topLeading) {
-                TabTray(fullWidth: full, folded: grown, isFolded: folded, pill: pill, tab: tab, select: select)
+                TabTray(fullWidth: full, folded: folded, tab: tab, select: select)
                     .frame(width: max(0, tray), height: height, alignment: .leading)
                     .clipShape(Capsule())
                     .octoGlass(Capsule(), film: film, interactive: true)
@@ -89,7 +80,7 @@ private struct BarFrame: View, Animatable {
                                 .accessibilityAction { showTabs() }
                         }
                     }
-                NowPlayingGlass(fullWidth: full, grown: grown, shown: folded, hasSong: hasSong,
+                NowPlayingGlass(fullWidth: full, shown: folded, hasSong: hasSong,
                                 roundButton: roundButton, openPlayer: openPlayer)
                     .frame(width: max(0, width - tray - ShellMeasures.barGap), height: height, alignment: .trailing)
                     .clipShape(Capsule())
@@ -123,55 +114,81 @@ private struct BarShadow: View {
 /// the theme's words.
 private struct TabTray: View {
     let fullWidth: CGFloat
-    let folded: Double
-    let isFolded: Bool
-    let pill: Double
+    let folded: Bool
     let tab: AppTab
     let select: (AppTab) -> Void
 
     @State private var updates = ServerUpdates.shared
-    @Environment(\.octoPalette) private var palette
 
     private static let iconSize: CGFloat = 23
     private static let pillWidth: CGFloat = 62
 
     var body: some View {
         let height = ShellMeasures.barHeight
-        let fold = min(1, max(0, folded))
+        let fold: Double = folded ? 1 : 0
         let column = (fullWidth - 12) / CGFloat(AppTab.allCases.count)
-        let capsuleX = 6 + column * CGFloat(pill) + (column - Self.pillWidth) / 2
-        let pillX = capsuleX + (0 - capsuleX) * CGFloat(folded)
-        let pillW = Self.pillWidth + (height - Self.pillWidth) * CGFloat(folded)
-        let pillH = 44 + (height - 44) * CGFloat(folded)
+        let capsuleX = 6 + column * CGFloat(tab.index) + (column - Self.pillWidth) / 2
+        let pillX = folded ? 0 : capsuleX
+        let pillW = folded ? height : Self.pillWidth
         ZStack(alignment: .leading) {
-            if folded < 1 {
-                GlazeSelected(shape: Capsule())
-                    .frame(width: pillW, height: pillH)
-                    .opacity(1 - fold)
-                    .offset(x: pillX)
-                HStack(spacing: 0) {
-                    ForEach(AppTab.allCases, id: \.self) { item in
-                        TabButton(item: item, selected: item == tab, showIcon: folded <= 0 || item != tab,
-                                  marked: item == .settings && item != tab && updates.showsDot) {
-                            select(item)
-                        }
-                        .frame(width: column, height: height)
-                        .disabled(isFolded)
-                    }
-                }
-                .padding(.horizontal, 6)
-                .frame(width: fullWidth, height: height, alignment: .leading)
+            GlazeSelected(shape: Capsule())
+                .frame(width: pillW, height: folded ? height : 44)
                 .opacity(1 - fold)
+                .offset(x: pillX)
+            HStack(spacing: 0) {
+                ForEach(AppTab.allCases, id: \.self) { item in
+                    TabButton(item: item, selected: item == tab, fold: fold,
+                              marked: item == .settings && item != tab && updates.showsDot) {
+                        select(item)
+                    }
+                    .frame(width: column, height: height)
+                    .disabled(folded)
+                }
             }
-            if folded > 0 {
-                IconView(tab.selectedIcon, size: Self.iconSize,
-                         color: palette.color(.accent).mix(with: palette.color(.textPrimary), by: fold))
-                    .offset(x: pillX + (pillW - Self.iconSize) / 2)
-                    .accessibilityHidden(true)
-            }
+            .padding(.horizontal, 6)
+            .frame(width: fullWidth, height: height, alignment: .leading)
+            .opacity(1 - fold)
+            .accessibilityHidden(folded)
+            GlidingIcon(icon: tab.selectedIcon, size: Self.iconSize, fold: fold)
+                .offset(x: pillX + (pillW - Self.iconSize) / 2)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .frame(width: fullWidth, height: height, alignment: .leading)
     }
+}
+
+/// The selected tab's icon on its way between its column and the middle of the folded circle,
+/// turning from the accent to the theme's words; the tab's own icon shows in its place at rest.
+private struct GlidingIcon: View, Animatable {
+    let icon: OctoIcon
+    let size: CGFloat
+    var fold: Double
+    @Environment(\.octoPalette) private var palette
+
+    nonisolated var animatableData: Double {
+        get { fold }
+        set { fold = newValue }
+    }
+
+    var body: some View {
+        IconView(icon, size: size, color: palette.color(.accent).mix(with: palette.color(.textPrimary), by: min(1, max(0, fold))))
+            .opacity(fold > 0 ? 1 : 0)
+    }
+}
+
+/// Hides what it is on from the moment the tray starts to fold until it is open again. Only this
+/// follows the spring; what it is on is left as it is.
+private struct HiddenWhileFolded: ViewModifier, Animatable {
+    let applies: Bool
+    var fold: Double
+
+    nonisolated var animatableData: Double {
+        get { fold }
+        set { fold = newValue }
+    }
+
+    func body(content: Content) -> some View { content.opacity(applies && fold > 0 ? 0 : 1) }
 }
 
 /// One tab: its icon only, in the theme's words, or filled in the accent while selected. The whole column
@@ -179,7 +196,8 @@ private struct TabTray: View {
 private struct TabButton: View {
     let item: AppTab
     let selected: Bool
-    let showIcon: Bool
+    /// 1 while the tray is folded, when `GlidingIcon` draws the selected tab's icon.
+    let fold: Double
     /// Something waits on the tab: a small dot on the icon's corner.
     var marked = false
     let action: () -> Void
@@ -196,7 +214,7 @@ private struct TabButton: View {
                         Circle().fill(OctoColor.accent).frame(width: 7, height: 7).offset(x: 3, y: -2)
                     }
                 }
-                .opacity(showIcon ? 1 : 0)
+                .modifier(HiddenWhileFolded(applies: selected, fold: fold))
                 .animation(.octo(OctoSprings.state), value: selected)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -214,31 +232,30 @@ struct NoHighlight: ButtonStyle {
 
 /// The right-hand glass: the round now-playing button, or the small player grown from it. Its
 /// contents lean with a swipe; sideways skips, up opens the player. With no song, no swipes.
+/// Both faces stay built, the one out of sight at rest, so a tap never waits for one to be made.
 private struct NowPlayingGlass: View {
     let fullWidth: CGFloat
-    let grown: Double
     let shown: Bool
     let hasSong: Bool
     let roundButton: () -> Void
     let openPlayer: () -> Void
 
     var body: some View {
-        let fade = min(1, max(0, grown))
         ZStack(alignment: .leading) {
-            if grown < 1 {
-                NowPlayingFace(tap: roundButton)
-                    .frame(width: ShellMeasures.barHeight, height: ShellMeasures.barHeight)
-                    .opacity(1 - fade)
-                    .allowsHitTesting(!shown)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if grown > 0 {
-                MiniPlayerPill(open: openPlayer)
+            NowPlayingFace(rests: shown, tap: roundButton)
+                .frame(width: ShellMeasures.barHeight, height: ShellMeasures.barHeight)
+                .opacity(shown ? 0 : 1)
+                .allowsHitTesting(!shown)
+                .accessibilityHidden(shown)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if hasSong {
+                MiniPlayerPill(shown: shown, open: openPlayer)
                     .frame(width: fullWidth, height: ShellMeasures.barHeight)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .clipShape(Capsule())
-                    .opacity(fade)
+                    .opacity(shown ? 1 : 0)
                     .allowsHitTesting(shown)
+                    .accessibilityHidden(!shown)
             }
         }
         .barSwipes(enabled: hasSong, openPlayer: openPlayer)
@@ -360,6 +377,8 @@ private struct BarSwipes: ViewModifier {
 /// A tap opens the small player, which has play and pause. With nothing loaded it shows the play
 /// sign, since the button then shuffles the library.
 struct NowPlayingFace: View {
+    /// The small player shows in its place: its ring holds still.
+    let rests: Bool
     let tap: () -> Void
     @Environment(Player.self) private var player
     /// Where the sound goes when it is not the phone itself: AirPlay, for one.
@@ -377,7 +396,7 @@ struct NowPlayingFace: View {
                 if song == nil {
                     IconView(.play, size: 22, color: OctoColor.textPrimary)
                 } else {
-                    ProgressRing().padding(3)
+                    ProgressRing(rests: rests).padding(3)
                 }
             }
             .frame(width: OctoBar.height, height: OctoBar.height)
@@ -401,11 +420,18 @@ struct NowPlayingFace: View {
 /// The mini player in the bar: the cover with its progress ring, the song, and previous, play
 /// and next. A tap anywhere else opens the player, and the cover flies up into it.
 struct MiniPlayerPill: View {
+    /// False while the round button shows in its place: its ring holds still, its cover has no
+    /// place for a flight to start from, and no picture is made ready for one.
+    let shown: Bool
     let open: () -> Void
     @Environment(Player.self) private var player
     @Environment(Session.self) private var session
     @Environment(\.displayScale) private var scale
     @State private var flight = CoverFlight.shared
+    /// Where the cover is on screen, kept as it moves.
+    @State private var place = CoverPlace()
+
+    private final class CoverPlace { var frame: CGRect? }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -417,11 +443,15 @@ struct MiniPlayerPill: View {
                         BadgedCover(id: player.current?.coverArt, size: 36, radius: 18, external: player.current?.isExternal ?? false)
                     }
                 }
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight.barFrame = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    place.frame = frame
+                    if shown { flight.barFrame = frame }
+                }
                 .opacity(flight.hidesBar ? 0 : 1)
+                .onChange(of: shown, initial: true) { _, now in flight.barFrame = now ? place.frame : nil }
                 .onDisappear { flight.barFrame = nil }
                 if player.current != nil {
-                    ProgressRing().padding(1)
+                    ProgressRing(rests: !shown).padding(1)
                 }
             }
             .frame(width: MiniPillInsets.coverFrame, height: MiniPillInsets.coverFrame)
@@ -455,7 +485,8 @@ struct MiniPlayerPill: View {
         .padding(.trailing, MiniPillInsets.trailing)
         .contentShape(Capsule())
         .onTapGesture(perform: open)
-        .task(id: flightKey(player.current)) {
+        .task(id: shown ? flightKey(player.current) : nil) {
+            guard shown else { return }
             // The player's card is at most the phone's width less its margins, under 430 points;
             // the flight draws the cover at that size.
             if let live = player.live {
@@ -486,6 +517,9 @@ struct MiniPlayerPill: View {
 struct ProgressRing: View {
     var scrub: Double?
     var speaks: String?
+    /// Out of sight behind something else: once it has faded out, nothing ticks.
+    var rests = false
+    @State private var resting = false
     @Environment(Player.self) private var player
     @Environment(\.octoReduceMotion) private var calm
     @Environment(\.scenePhase) private var phase
@@ -499,7 +533,7 @@ struct ProgressRing: View {
     var body: some View {
         let live = player.live != nil
         let paused = player.current != nil && !player.liveOn
-        let away = phase != .active
+        let away = phase != .active || resting
         // A seek, a new song, play or pause: drawn again at once.
         let _ = player.timeEvents
         ZStack {
@@ -518,6 +552,10 @@ struct ProgressRing: View {
                     ring(sweep: sweep(live: false), arc: .of(paused: false, breath: nil), track: false)
                 }
             }
+        }
+        .task(id: rests) {
+            if rests { try? await Task.sleep(for: .seconds(1)) }
+            if !Task.isCancelled { resting = rests }
         }
         .task(id: BreathKey(paused: paused, active: !away)) {
             // Each pause breathes from its start, for a minute; coming back to the app starts it

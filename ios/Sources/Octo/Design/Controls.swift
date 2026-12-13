@@ -525,7 +525,9 @@ struct OctoSlider: View {
 }
 
 /// The glowing line: 3.5 thick, 8 while held, with a thumb of radius 9 while held (`line`), and
-/// three soft passes of glow that widen and brighten while held (`glow`).
+/// three soft passes of glow that widen and brighten while held (`glow`). It is a group, so a page
+/// around it that moves or fades carries the finished picture: without one it is drawn again for
+/// every frame, and while it is faded out that stops the app for a fifth of a second.
 private struct GlowLine: View, Animatable {
     let fraction: Double
     var line: Double
@@ -572,6 +574,7 @@ private struct GlowLine: View, Animatable {
                 context.fill(Path(ellipseIn: CGRect(x: end - thumb, y: y - thumb, width: thumb * 2, height: thumb * 2)), with: .color(color))
             }
         }
+        .compositingGroup()
     }
 }
 

@@ -64,6 +64,66 @@ private struct PageMotionInstaller: UIViewRepresentable {
     }
 }
 
+/// A change of tab: the stack coming to the front fades in and grows from just under full size, and
+/// the one leaving fades out. The system moves both as finished pictures; run as a view's
+/// animation, the whole page would be laid out and its words drawn again for every frame.
+struct TabChange: UIViewRepresentable {
+    let front: Bool
+    /// It was in front before the last change: coming straight back, it is already full size.
+    let leaves: Bool
+    @Environment(\.motionScale) private var motion
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        probe.front = front
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        if front != probe.front, let layer = probe.stack?.layer {
+            let from = layer.presentation()?.opacity ?? layer.opacity
+            if front {
+                Self.run(on: layer, "opacity", from: probe.leaves ? from : 0, to: 1, motion.ms(220), OctoEasing.standard, delay: motion.ms(40))
+                if !probe.leaves {
+                    Self.run(on: layer, "transform.scale", from: Float(motion.scale(0.97)), to: 1, motion.ms(260), OctoEasing.spring)
+                }
+            } else if leaves {
+                Self.run(on: layer, "opacity", from: from, to: 0, motion.ms(100), OctoEasing.standard)
+            }
+        }
+        probe.front = front
+        probe.leaves = leaves
+    }
+
+    private static func run(on layer: CALayer, _ path: String, from: Float, to: Float, _ ms: Int, _ curve: EasingCurve, delay: Int = 0) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.setValue(to, forKeyPath: path)
+        CATransaction.commit()
+        guard ms > 0, from != to else { return layer.removeAnimation(forKey: "octo.\(path)") }
+        let change = CABasicAnimation(keyPath: path)
+        change.fromValue = from
+        change.toValue = to
+        change.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + Double(delay) / 1_000
+        change.fillMode = .backwards
+        change.duration = Double(ms) / 1_000
+        change.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2))
+        layer.add(change, forKey: "octo.\(path)")
+    }
+
+    final class Probe: UIView {
+        var front = false
+        var leaves = false
+
+        var stack: UIView? {
+            var responder: UIResponder? = self
+            while let current = responder, !(current is UINavigationController) { responder = current.next }
+            return (responder as? UINavigationController)?.view
+        }
+    }
+}
+
 /// Stands in front of the stack's own delegate: it hands every message on, and adds Octo's page
 /// motion and the edge swipe that drives it.
 @MainActor

@@ -124,15 +124,12 @@ struct MainShell: View {
     @Environment(ServerDownloads.self) private var serverDownloads
     @Environment(LiveListStore.self) private var liveLists
     @Environment(AmbientSettings.self) private var ambience
-    @Environment(ArtworkColorStore.self) private var colorStore
     @Environment(Overlays.self) private var overlays
     @Environment(Accounts.self) private var accounts
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.motionScale) private var motion
-    @Environment(\.octoPalette) private var palette
     @SceneStorage("tab") private var tab: AppTab = .home
-    /// The bar's small player, kept through a relaunch of the scene.
-    @SceneStorage("bar.player") private var barPlayer = false
+    @State private var bar = BarMode()
     @SceneStorage("player.open") private var playerOpen = false
     /// Every tab's stack. A stack can hold any page value, so the other parts of the app can
     /// open pages of their own kinds.
@@ -171,11 +168,7 @@ struct MainShell: View {
             tabs
                 .onChange(of: playerOpen && hasTrack, initial: true) { _, open in playerShown(open) }
 
-            OctoBar(tab: tab, playerMode: barPlayer, select: select, roundButton: roundButton,
-                    showTabs: { barPlayer = false }, openPlayer: openPlayer,
-                    film: BarFilm.color(settings: ambience, store: colorStore, player: player, palette: palette))
-                .animation(.octoTween(fixed: AmbientTiming.crossMs),
-                           value: BarFilm.color(settings: ambience, store: colorStore, player: player, palette: palette))
+            BarHost(mode: bar, tab: tab, select: select, roundButton: roundButton, openPlayer: openPlayer)
                 .padding(.bottom, ShellMeasures.barEdgeGap)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(.container, edges: .bottom)
@@ -254,7 +247,7 @@ struct MainShell: View {
         }
         .onChange(of: hasTrack) { _, has in
             if !has {
-                barPlayer = false
+                bar.player = false
                 playerOpen = false
             }
         }
@@ -265,8 +258,8 @@ struct MainShell: View {
             case .tab(let item): select(item)
             case .openPlayer, .lyrics: openPlayer()
             case .closePlayer: leavePlayer()
-            case .barPlayer: if hasTrack { barPlayer = true }
-            case .showTabs: barPlayer = false
+            case .barPlayer: if hasTrack { bar.player = true }
+            case .showTabs: bar.player = false
             case .reselect: select(tab)
             case .back: back()
             }
@@ -333,23 +326,10 @@ struct MainShell: View {
     private var tabs: some View {
         ZStack {
             ForEach(AppTab.allCases, id: \.self) { item in
-                let front = item == tab
-                NavigationStack(path: path(item)) {
-                    TabRoot(item: item).equatable().rootPage(showsBar: item != .search)
-                        .background { PageBackdrop(page: item.rootPage, route: nil) }
-                        .pageMotion(rootBack: item == .home ? nil : { select(.home) })
-                        .routes()
-                        .environment(\.tabReselects, reselects[item, default: 0])
-                        .background(ScrollTopProbe(signal: reselects[item, default: 0]))
-                }
-                .environment(\.shellAwake, front && !pagesCovered)
-                .opacity(front ? 1 : 0)
-                .animation(front ? .octoTween(220, OctoEasing.standard, scale: motion, delay: 40)
-                                 : .octoTween(100, OctoEasing.standard, scale: motion), value: tab)
-                .scaleEffect(front || item == leaving ? 1 : motion.scale(0.97))
-                .animation(front ? .octoTween(260, OctoEasing.spring, scale: motion) : nil, value: tab)
-                .allowsHitTesting(front)
-                .accessibilityHidden(!front)
+                ShellTab(item: item, front: item == tab, leaves: item == leaving, covered: pagesCovered,
+                         reselects: reselects[item, default: 0], path: paths[item] ?? NavigationPath(),
+                         setPath: { paths[item] = $0 }, goHome: { select(.home) })
+                    .equatable()
             }
         }
     }
@@ -359,7 +339,7 @@ struct MainShell: View {
     private func restorePaths() {
         if Launch.shared.consumeSafeStart() {
             tab = .home
-            barPlayer = false
+            bar.player = false
             playerOpen = false
             savedPaths = nil
             paths = [:]
@@ -375,16 +355,11 @@ struct MainShell: View {
         paths = restored
     }
 
-
-    private func path(_ item: AppTab) -> Binding<NavigationPath> {
-        Binding(get: { paths[item] ?? NavigationPath() }, set: { paths[item] = $0 })
-    }
-
     /// A tab tapped. The tab in use goes back to its first page, or, already there, scrolls it
     /// to the top; another tab comes to the front as it was left. Either folds the bar's small
     /// player back into the round button.
     private func select(_ item: AppTab) {
-        barPlayer = false
+        bar.player = false
         if item == tab {
             if paths[item]?.isEmpty == false {
                 paths[item] = NavigationPath()
@@ -401,7 +376,7 @@ struct MainShell: View {
     /// shuffles the whole library.
     private func roundButton() {
         if hasTrack {
-            barPlayer = true
+            bar.player = true
         } else {
             Task { await player.shuffleLibrary() }
         }
@@ -471,6 +446,73 @@ struct MainShell: View {
         } else if tab != .home {
             select(.home)
         }
+    }
+}
+
+/// Whether the bar shows the small player instead of the tabs. Only the bar reads it, so opening
+/// and closing the small player never lays the pages out again.
+@MainActor
+@Observable
+final class BarMode {
+    /// Nil until something in this launch sets it: the bar then shows what the scene last showed.
+    var player: Bool?
+}
+
+/// The bar with what only it watches: whether the small player shows, kept through a relaunch of
+/// the scene, and the film the song tints its glass with.
+private struct BarHost: View {
+    let mode: BarMode
+    let tab: AppTab
+    let select: (AppTab) -> Void
+    let roundButton: () -> Void
+    let openPlayer: () -> Void
+    @SceneStorage("bar.player") private var saved = false
+    @Environment(Player.self) private var player
+    @Environment(AmbientSettings.self) private var ambience
+    @Environment(ArtworkColorStore.self) private var colorStore
+    @Environment(\.octoPalette) private var palette
+
+    var body: some View {
+        let film = BarFilm.color(settings: ambience, store: colorStore, player: player, palette: palette)
+        OctoBar(tab: tab, playerMode: mode.player ?? saved, select: select, roundButton: roundButton,
+                showTabs: { mode.player = false }, openPlayer: openPlayer, film: film)
+            .animation(.octoTween(fixed: AmbientTiming.crossMs), value: film)
+            .onChange(of: mode.player) { _, now in if let now { saved = now } }
+    }
+}
+
+/// One tab's stack. It is drawn again only for what changes about this tab, so a change of tab
+/// draws the two it is between and no others, and the shell being drawn again draws none.
+private struct ShellTab: View, Equatable {
+    let item: AppTab
+    let front: Bool
+    /// It was in front before the last change, still there while it fades.
+    let leaves: Bool
+    let covered: Bool
+    let reselects: Int
+    let path: NavigationPath
+    let setPath: (NavigationPath) -> Void
+    let goHome: () -> Void
+
+    nonisolated static func == (a: ShellTab, b: ShellTab) -> Bool {
+        a.item == b.item && a.front == b.front && a.leaves == b.leaves && a.reselects == b.reselects && a.path == b.path
+            && (a.front && !a.covered) == (b.front && !b.covered)
+    }
+
+    var body: some View {
+        NavigationStack(path: Binding(get: { path }, set: setPath)) {
+            TabRoot(item: item).equatable().rootPage(showsBar: item != .search)
+                .background { PageBackdrop(page: item.rootPage, route: nil) }
+                .pageMotion(rootBack: item == .home ? nil : goHome)
+                .routes()
+                .environment(\.tabReselects, reselects)
+                .background(ScrollTopProbe(signal: reselects))
+                .background(TabChange(front: front, leaves: leaves).allowsHitTesting(false).accessibilityHidden(true))
+        }
+        .environment(\.shellAwake, front && !covered)
+        .opacity(front || leaves ? 1 : 0)
+        .allowsHitTesting(front)
+        .accessibilityHidden(!front)
     }
 }
 

@@ -13,7 +13,11 @@ import UIKit
 @Observable
 final class AudioRoute {
     private(set) var elsewhere: String?
-    @ObservationIgnored private var watch: NSObjectProtocol?
+    @ObservationIgnored private nonisolated(unsafe) var watch: NSObjectProtocol?
+
+    deinit {
+        if let watch { NotificationCenter.default.removeObserver(watch) }
+    }
 
     init() {
         read()

@@ -230,6 +230,18 @@ final class MetalCanvas: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     var metal: CAMetalLayer { layer as! CAMetalLayer }
 
+    /// Whether anything of what is around this view shows. The screen takes no pictures from a
+    /// layer that is faded out, and once it holds every one, asking for the next stops the whole
+    /// app for up to a second; so nothing is drawn while the player is out of sight.
+    var isSeen: Bool {
+        var next = layer.superlayer
+        while let layer = next {
+            if layer.isHidden || (layer.presentation() ?? layer).opacity < 0.004 { return false }
+            next = layer.superlayer
+        }
+        return true
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let scale = window?.screen.scale ?? traitCollection.displayScale
@@ -405,6 +417,7 @@ final class WashView: UIView {
 
     private func draw(_ now: CFTimeInterval) {
         guard let gpu, let clock, let oldTexture, let newTexture, bounds.width > 0, bounds.height > 0,
+              !drawnFirst || canvas.isSeen,
               let drawable = canvas.metal.nextDrawable(), let buffer = gpu.queue.makeCommandBuffer()
         else { return }
         if square == nil { square = gpu.square() }
@@ -610,7 +623,7 @@ final class MeshView: UIView {
     }
 
     private func draw(_ now: CFTimeInterval) {
-        guard let gpu, bounds.width > 0, colorTo.count == 4, let drawable = canvas.metal.nextDrawable(),
+        guard let gpu, bounds.width > 0, colorTo.count == 4, canvas.isSeen, let drawable = canvas.metal.nextDrawable(),
               let buffer = gpu.queue.makeCommandBuffer()
         else { return }
         let colors = shownColors(now)
