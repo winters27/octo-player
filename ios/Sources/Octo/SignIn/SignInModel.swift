@@ -39,6 +39,9 @@ final class SignInModel {
     typealias Header = HeaderDraftRow
 
     let form: Form
+    /// The host of the server a link filled in on the plain form, as the page's line names it; typing
+    /// over the address leaves it as it was.
+    private(set) var filledHost: String?
     var rest = "" {
         didSet {
             // A scheme typed in moves into the button, which sets `rest` again: that inner set
@@ -229,28 +232,17 @@ final class SignInModel {
     /// Scanning a family code is offered only on the plain sign-in screen.
     var offersScan: Bool { form == .signIn }
 
-    /// The heading for the server list's forms; nil shows Octo's name.
-    var heading: String? {
-        switch form {
-        case .signIn, .editConnection, .join: nil
-        case .add: "Add a server"
-        case .edit(let server): "Edit \(server.name)"
-        case .again(let server, _): "Sign in to \(server.name)"
+    /// The page's title and the lines under it.
+    var head: SignInHead {
+        let page: SignInPageForm = switch form {
+        case .signIn, .join: .plain(host: filledHost)
+        case .add: .add
+        case .edit(let server): .edit(name: server.name)
+        case .again(let server, _):
+            .again(name: server.name, account: accountLine(username: server.username, address: ServerAddress.written(server.address)))
+        case .editConnection: .connection
         }
-    }
-
-    var subheading: String {
-        switch form {
-        case .add: return "Keep another server here and switch to it in one tap."
-        case .edit: return "Octo signs in with the new details before it saves them."
-        case .again(let server, _): return accountLine(username: server.username, address: ServerAddress.written(server.address))
-        case .signIn, .editConnection, .join:
-            if invite != nil { return "Sign up for your family's server" }
-            if handOver != nil { return "Signing in with your other device's login" }
-            if joining { return "Scan the QR code from your invite or your other device" }
-            if case .editConnection = form { return "Change how Octo connects" }
-            return "Sign in to your music server"
-        }
+        return signInHead(page, join: invite != nil ? .invite : handOver != nil ? .handOver : joining ? .scan : nil)
     }
 
     var buttonTitle: String {
@@ -673,6 +665,7 @@ final class SignInModel {
             if !prefill.username.trimmingCharacters(in: .whitespaces).isEmpty { username = prefill.username }
             password = ""
             useApiKey = false
+            filledHost = url?.host
         }
         return true
     }
@@ -721,6 +714,7 @@ final class SignInModel {
     /// Leaves the link: the sign-up or hand-over it held is spent.
     private func leaveJoin() {
         if let account = signedUp { username = account.username }
+        if let main = signedUp?.main { filledHost = main.host }
         joining = false
         invite = nil
         handOver = nil

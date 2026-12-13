@@ -56,6 +56,8 @@ import UIKit
 /// - `keychainProbe` checks the keychain's in-place update on a scratch item and leaves none behind
 ///   (see `KeychainProbe`)
 /// - `signin:STATE` opens the sign-in page in a sign-in page state, with sample values only:
+///   `signin:new` (nothing filled in), `signin:filled` (a link filled it in), `signin:focused`,
+///   `signin:checking`, `signin:failed`, `signin:invite`, `signin:handover`, `signin:add`,
 ///   `signin:plain`, `signin:authentik`, `signin:cloudflare`, `signin:saved`, `signin:https`,
 ///   `signin:join`, `signin:tall` (a sign-in page group taller than the screen at the largest text
 ///   sizes), each also as `STATE@end`, scrolled to the page's end, and `signin:key` (Add a server
@@ -315,8 +317,50 @@ enum GatewayDrive {
         let state = step.hasSuffix("@end") ? String(step.dropLast(4)) : step
         var form: SignInModel.Form = .signIn
         var then: ((SignInModel) -> Void)?
+        var typing: SignInView.Field?
         let sample: (SignInModel) -> Void
+        let filled: (SignInModel) -> Void = { model in
+            model.startJoin(.prefill(FamilySignInPrefill(server: "https://\(address)", username: "example")))
+            model.password = "example"
+        }
         switch state {
+        case "new":
+            sample = { _ in }
+        case "filled":
+            sample = filled
+        case "focused":
+            sample = filled
+            typing = .password
+        case "checking":
+            // As while a sign-in runs; nothing is sent, so it stays until the page is closed.
+            sample = { model in
+                filled(model)
+                model.busy = true
+            }
+        case "failed":
+            sample = { model in
+                filled(model)
+                model.error = SignInWords.wrongPassword
+            }
+        case "invite":
+            sample = { model in
+                model.startJoin(.invite(FamilyInviteLink(server: "https://\(address)", token: "drive-sample")))
+                model.joinName = "Example"
+                model.joinPassword = "example"
+            }
+        case "handover":
+            // Its step as it stands before a redeem: with no session handed in, none starts.
+            sample = { model in
+                model.startJoin(.handOver(FamilyHandOverLink(base: "https://\(address)", token: "drive-sample", key: "drive-sample",
+                                                             server: "https://\(address)")))
+            }
+        case "add":
+            form = .add
+            sample = { model in
+                model.label = "Example"
+                model.rest = address
+                model.username = "example"
+            }
         case "plain":
             // Add a server, Advanced open, the sign-in page section at None.
             form = .add
@@ -385,6 +429,7 @@ enum GatewayDrive {
         SignInView.sampleOnOpen = sample
         SignInView.endOnOpen = state != step || then != nil
         SignInView.thenOnOpen = then
+        SignInView.focusOnOpen = typing
         router.signIn = form
     }
 

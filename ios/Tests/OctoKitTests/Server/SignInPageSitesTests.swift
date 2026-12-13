@@ -115,17 +115,17 @@ import Testing
     @Test func everyFieldIsAsTheFieldTableSays() throws {
         let view = SourceText.squashed(try SourceText.read(Self.view))
         let anchors = [
-            "FormFieldRow(title: SignInWords.serverAddress, value: model.rest, onChange: { model.typeAddress($0, session: session) }, placeholder: \"music.example.com\", contentType: .URL, keyboardType: .URL, submitLabel: addressNext == nil ? .done : .next,",
-            "FormFieldRow(title: SignInWords.serverName, optional: true, value: model.label, onChange: { model.label = $0 }, placeholder: SignInWords.namePlaceholder, submitLabel: nameNext == nil ? .done : .next, capitalization: .words, autocorrect: true,",
-            "FormFieldRow(title: SignInWords.username, optional: model.useApiKey, value: model.username, onChange: { model.username = $0 }, placeholder: model.useApiKey ? \"\" : SignInWords.required, contentType: .username, submitLabel: .next,",
-            "FormFieldRow(title: SignInWords.password, value: model.password, onChange: { model.password = $0 }, placeholder: model.keepsPassword ? SignInWords.unchanged : SignInWords.required, secret: true, contentType: .password, submitLabel: .done,",
-            "FormFieldRow(title: SignInWords.apiKey, value: model.apiKey, onChange: { model.apiKey = $0 }, placeholder: model.keepsKey ? SignInWords.unchanged : SignInWords.required, secret: true, submitLabel: .done,",
+            "JoinedFieldRow(icon: .globe, title: SignInWords.serverAddress, value: model.rest, onChange: { model.typeAddress($0, session: session) }, placeholder: \"music.example.com\", contentType: .URL, keyboardType: .URL, submitLabel: addressNext == nil ? .done : .next,",
+            "JoinedFieldRow(icon: .rename, title: SignInWords.serverName, optional: true, value: model.label, onChange: { model.label = $0 }, placeholder: SignInWords.namePlaceholder, submitLabel: nameNext == nil ? .done : .next, capitalization: .words, autocorrect: true,",
+            "JoinedFieldRow(icon: .person, title: SignInWords.username, optional: model.useApiKey, value: model.username, onChange: { model.username = $0 }, placeholder: model.useApiKey ? \"\" : SignInWords.required, contentType: .username, submitLabel: .next,",
+            "JoinedFieldRow(icon: .lock, title: SignInWords.password, value: model.password, onChange: { model.password = $0 }, placeholder: model.keepsPassword ? SignInWords.unchanged : SignInWords.required, secret: true, contentType: .password, submitLabel: .done,",
+            "JoinedFieldRow(icon: .key, title: SignInWords.apiKey, value: model.apiKey, onChange: { model.apiKey = $0 }, placeholder: model.keepsKey ? SignInWords.unchanged : SignInWords.required, secret: true, submitLabel: .done,",
             "FormFieldRow(title: labels.first, value: model.gatewayFirst, onChange: { model.gatewayFirst = $0 }, placeholder: keptPage ? SignInWords.unchanged : SignInWords.required, keyboardType: model.gatewayKind == .cloudflareToken ? .asciiCapable : .default, submitLabel: .next,",
             "FormFieldRow(title: labels.second, value: model.gatewaySecond, onChange: { model.gatewaySecond = $0 }, placeholder: keptPage ? SignInWords.unchanged : SignInWords.required, secret: true, submitLabel: gatewaySubmit == nil ? .done : .go,",
             "FormFieldRow(title: SignInWords.homeAddress, optional: true, value: model.homeAddress, onChange: { model.homeAddress = $0 }, placeholder: SignInWords.homePlaceholder, keyboardType: .URL, submitLabel: homeNext == nil ? .done : .next,",
-            "FormFieldRow(title: SignInWords.yourName, value: model.joinName, onChange: { model.joinName = $0 }, placeholder: SignInWords.required, contentType: .name, submitLabel: .next, capitalization: .words, autocorrect: true,",
-            "FormFieldRow(title: SignInWords.password, description: model.strength, value: model.joinPassword, onChange: { model.joinPassword = $0 }, placeholder: SignInWords.required, secret: true, contentType: .newPassword, submitLabel: .next,",
-            "FormFieldRow(title: SignInWords.passwordAgain, value: model.joinAgain, onChange: { model.joinAgain = $0 }, placeholder: SignInWords.required, secret: true, contentType: .newPassword, submitLabel: .done,",
+            "JoinedFieldRow(icon: .person, title: SignInWords.yourName, value: model.joinName, onChange: { model.joinName = $0 }, placeholder: SignInWords.required, contentType: .name, submitLabel: .next, capitalization: .words, autocorrect: true,",
+            "JoinedFieldRow(icon: .lock, title: SignInWords.password, description: model.strength, value: model.joinPassword, onChange: { model.joinPassword = $0 }, placeholder: SignInWords.required, secret: true, contentType: .newPassword, submitLabel: .next,",
+            "JoinedFieldRow(icon: .lock, title: SignInWords.passwordAgain, value: model.joinAgain, onChange: { model.joinAgain = $0 }, placeholder: SignInWords.required, secret: true, contentType: .newPassword, submitLabel: .done,",
         ]
         for anchor in anchors {
             #expect(view.contains(anchor), "\(anchor)")
@@ -213,10 +213,10 @@ import Testing
 
     /// Red when a field skips the row that applies focus, a raw text field comes back to the page,
     /// or an entry gets a second focus binding.
-    @Test func everyFieldIsAFormFieldRowWithOneFocusBinding() throws {
+    @Test func everyFieldIsARowWithOneFocusBinding() throws {
         let view = try SourceText.read(Self.view)
         let groups = try SourceText.read(Self.groups)
-        let rows = SourceText.count("FormFieldRow(", in: view)
+        let rows = SourceText.count("JoinedFieldRow(", in: view) + SourceText.count("FormFieldRow(", in: view)
         #expect(rows == 11)
         #expect(SourceText.count("focus: $focus, field: .", in: SourceText.squashed(view)) == rows)
         #expect(SourceText.count(".focused(", in: view) == 0)
@@ -225,7 +225,7 @@ import Testing
         #expect(view.contains("SecureField(SignInWords.certPasswordField, text: $certificatePassword)"))
         #expect(SourceText.count(".focused(focus, equals: field)", in: groups) == 2)
         #expect(SourceText.count(".focused(", in: groups) == 2)
-        let secret = try SourceText.slice(groups, from: "struct SecretEntry: View {", to: ".focused(focus, equals: field)")
+        let secret = try SourceText.slice(groups, from: "struct SecretField: View {", to: ".focused(focus, equals: field)")
         let branches = try SourceText.slice(secret, from: "Group {", to: "SecureField(")
         #expect(!branches.contains(".focused("))
         #expect(SourceText.count("leading: {", in: view) == 1)
@@ -370,7 +370,7 @@ import Testing
         #expect(groups.contains("SignInWords.optionalName(title)"))
         let view = SourceText.squashed(try SourceText.read(Self.view))
         #expect(view.contains(
-            "FormFieldRow(title: SignInWords.serverName, optional: true, value: model.label, onChange: { model.label = $0 }, placeholder: SignInWords.namePlaceholder,"))
+            "JoinedFieldRow(icon: .rename, title: SignInWords.serverName, optional: true, value: model.label, onChange: { model.label = $0 }, placeholder: SignInWords.namePlaceholder,"))
         #expect(SourceText.count("SignInWords.namePlaceholder", in: view) == 1)
         #expect(!view.contains("Home or Work"))
     }

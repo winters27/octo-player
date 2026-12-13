@@ -230,6 +230,7 @@ private struct EntryWell<Content: View>: View {
 /// No `onSubmit` keeps the system's own return key. A read-only entry shows its words and takes no
 /// typing.
 private struct EntryLook: ViewModifier {
+    let font: Font
     let contentType: UITextContentType?
     let keyboardType: UIKeyboardType
     let submitLabel: SubmitLabel
@@ -240,7 +241,7 @@ private struct EntryLook: ViewModifier {
 
     func body(content: Content) -> some View {
         let shaped = content
-            .font(.octoFormValue)
+            .font(font)
             .foregroundStyle(OctoColor.textPrimary)
             .textContentType(contentType)
             .keyboardType(keyboardType)
@@ -271,18 +272,51 @@ struct PlainEntry: View {
     let focus: FocusState<SignInView.Field?>.Binding
     let field: SignInView.Field
     var readOnly = false
+    var font: Font = .octoFormValue
 
     var body: some View {
         TextField(text: Binding(get: { value }, set: { onChange($0) }), prompt: Text(placeholder).foregroundStyle(OctoColor.textMuted)) {
             Text(label)
         }
         .focused(focus, equals: field)
-        .modifier(EntryLook(contentType: contentType, keyboardType: keyboardType, submitLabel: submitLabel,
+        .modifier(EntryLook(font: font, contentType: contentType, keyboardType: keyboardType, submitLabel: submitLabel,
                             capitalization: capitalization, autocorrect: autocorrect, onSubmit: onSubmit, readOnly: readOnly))
     }
 }
 
-/// A secret entry with Show and Hide. Its two forms share one focus binding, on the group round them.
+/// A secret's words, hidden or shown. Its two forms share one focus binding, on the group round them.
+struct SecretField: View {
+    let label: String
+    let value: String
+    let onChange: (String) -> Void
+    let placeholder: String
+    let revealed: Bool
+    let contentType: UITextContentType?
+    let submitLabel: SubmitLabel
+    let onSubmit: (() -> Void)?
+    let focus: FocusState<SignInView.Field?>.Binding
+    let field: SignInView.Field
+    var font: Font = .octoFormValue
+
+    var body: some View {
+        Group {
+            if revealed {
+                TextField(text: text, prompt: prompt) { Text(label) }
+            } else {
+                SecureField(text: text, prompt: prompt) { Text(label) }
+            }
+        }
+        .focused(focus, equals: field)
+        .modifier(EntryLook(font: font, contentType: contentType, keyboardType: .default, submitLabel: submitLabel,
+                            capitalization: .never, autocorrect: false, onSubmit: onSubmit, readOnly: false))
+    }
+
+    private var text: Binding<String> { Binding(get: { value }, set: { onChange($0) }) }
+
+    private var prompt: Text { Text(placeholder).foregroundStyle(OctoColor.textMuted) }
+}
+
+/// A secret entry with Show and Hide after its words.
 struct SecretEntry: View {
     let label: String
     let value: String
@@ -310,25 +344,13 @@ struct SecretEntry: View {
     }
 
     var body: some View {
-        Group {
-            if revealed {
-                TextField(text: text, prompt: prompt) { Text(label) }
-            } else {
-                SecureField(text: text, prompt: prompt) { Text(label) }
-            }
-        }
-        .focused(focus, equals: field)
-        .modifier(EntryLook(contentType: contentType, keyboardType: .default, submitLabel: submitLabel, capitalization: .never,
-                            autocorrect: false, onSubmit: onSubmit, readOnly: false))
+        SecretField(label: label, value: value, onChange: onChange, placeholder: placeholder, revealed: revealed,
+                    contentType: contentType, submitLabel: submitLabel, onSubmit: onSubmit, focus: focus, field: field)
         Button(revealed ? "Hide" : "Show") { revealed.toggle() }
             .font(.octoLabel)
             .foregroundStyle(OctoColor.accent)
             .buttonStyle(.plain)
     }
-
-    private var text: Binding<String> { Binding(get: { value }, set: { onChange($0) }) }
-
-    private var prompt: Text { Text(placeholder).foregroundStyle(OctoColor.textMuted) }
 }
 
 /// A titled field row: the setting's name (with the Optional tag), the line under it, and the

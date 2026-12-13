@@ -373,6 +373,13 @@ extension Font {
     static var octoFormDescription: Font { octo(13, .regular, .footnote) }
     /// A note or an error under a card: 14 regular.
     static var octoFormNote: Font { octo(14, .regular, .subheadline) }
+    /// The sign-in page's title: 34 semibold.
+    static var octoSignInTitle: Font { octo(CGFloat(HorizonForm.titleSize), .semibold, .largeTitle) }
+    /// A joined field's small name, and the words typed in it.
+    static var octoJoinedLabel: Font { octo(12, .medium, .caption1) }
+    static var octoJoinedValue: Font { octo(16, .regular, .body) }
+    /// The words on the sign-in page's main button: 16 semibold.
+    static var octoSignInButton: Font { octo(16, .semibold, .body) }
     /// The Optional tag: 11 semibold, as caption 2.
     static var octoFormTag: Font { octo(11, .semibold, .caption2) }
 
