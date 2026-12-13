@@ -85,7 +85,7 @@ Each version is one release on the [Releases page](https://github.com/winters27/
 
 The desktop app carries its own Java 25 runtime, so nothing else needs installing.
 
-A sideloaded iPhone copy stops opening when its signing ends (every 7 days with a free Apple ID). Refresh it in AltStore or SideStore before then; Settings > About shows the date.
+A sideloaded iPhone copy stops opening when its signing ends (every 7 days with a free Apple ID). Refresh it in AltStore or SideStore before then; Settings > About shows the date. A free Apple ID can register 10 App IDs a week and Octo uses 3 of them. If you run out, choose **Remove App Extensions** when AltStore asks: Octo then uses 1, without its widgets and its entry in the share sheet.
 
 ## Build from source
 

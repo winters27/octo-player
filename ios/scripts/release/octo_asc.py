@@ -39,6 +39,7 @@ import plistlib
 import re
 import secrets
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -813,10 +814,71 @@ def cmd_sideload(tree: Path, unsigned: Path, out: Path, build: int = None) -> No
             with open(ent, "wb") as f:
                 plistlib.dump(expected_entitlements(tree, b, store=False), f, fmt=plistlib.FMT_XML)
             args += ["--bundle-entitlements", f"{b['id']}={ent}"]
-        staged = work / "staged.ipa"
+        staged, signed = work / "staged.ipa", work / "signed.ipa"
         zip_app(app, staged)
-        zsign(args + ["-z", "9", "-o", str(out.resolve()), str(staged)], work)
+        zsign(args + ["-z", "9", "-o", str(signed), str(staged)], work)
+        write_file_modes(signed, out)
     say("wrote", out, f"({out.stat().st_size >> 20} MB)")
+
+
+# ---------------------------------------------------------------- what a re-signing tool needs
+
+MACHO_64 = b"\xcf\xfa\xed\xfe"
+READABLE, RUNNABLE = 0o644, 0o755
+
+
+def write_file_modes(signed: Path, out: Path) -> None:
+    """The IPA with Unix file modes. zsign records none, and AltStore gives each file it unpacks the
+    mode the archive names: with none it cannot read the app's Info.plist and calls the app invalid."""
+    with zipfile.ZipFile(signed) as source, zipfile.ZipFile(out, "w") as target:
+        for entry in source.infolist():
+            data = source.read(entry)
+            written = zipfile.ZipInfo(entry.filename, entry.date_time)
+            written.create_system = 3
+            if entry.is_dir():
+                written.external_attr = (stat.S_IFDIR | RUNNABLE) << 16 | 0x10
+                target.writestr(written, b"", zipfile.ZIP_STORED)
+            else:
+                mode = RUNNABLE if data[:4] == MACHO_64 else READABLE
+                written.external_attr = (stat.S_IFREG | mode) << 16
+                target.writestr(written, data, zipfile.ZIP_DEFLATED, 9)
+
+
+def file_mode_problems(z: zipfile.ZipFile) -> list[str]:
+    """Files a re-signing tool could not read, or the phone could not run, once unpacked with the
+    modes the archive names."""
+    closed, not_runnable = [], []
+    for entry in z.infolist():
+        mode = stat.S_IMODE(entry.external_attr >> 16)
+        if entry.is_dir():
+            if mode & RUNNABLE != RUNNABLE:
+                closed.append(entry.filename)
+        elif mode & READABLE != READABLE:
+            closed.append(entry.filename)
+        elif mode & RUNNABLE != RUNNABLE:
+            with z.open(entry) as f:
+                if f.read(4) == MACHO_64:
+                    not_runnable.append(entry.filename)
+    problems = []
+    if closed:
+        problems.append("AltStore refuses the app (AltSign.Error 1) when the zip gives its files no read permission: "
+                        f"{closed[0]} and {len(closed) - 1} more")
+    if not_runnable:
+        problems.append(f"the zip does not mark these executables runnable: {not_runnable}")
+    return problems
+
+
+def string_table_gap(data: bytes):
+    """The bytes between the end of a Mach-O's string table and its code signature, or None."""
+    signature, table_end, off = code_signature(data), None, 32
+    if signature is None:
+        return None
+    for _ in range(struct.unpack("<I", data[16:20])[0]):
+        cmd, size = struct.unpack("<II", data[off:off + 8])
+        if cmd == 0x2:
+            table_end = sum(struct.unpack("<II", data[off + 16:off + 24]))
+        off += size
+    return None if table_end is None else signature - table_end
 
 
 # ---------------------------------------------------------------- reading a signed bundle
@@ -1084,6 +1146,8 @@ def validate_problems(tree: Path, ipa: Path, sideload: bool, dt: dict, dist_der:
         names = set(z.namelist())
         bundles = ipa_bundles(z)
         app_root = bundles[0][1]
+        if sideload:
+            problems += file_mode_problems(z)
         builds = set()
         for plist in sorted(n for n in names if n.startswith(app_root) and n.endswith("/Info.plist")):
             info = plistlib.loads(z.read(plist))
@@ -1114,6 +1178,10 @@ def validate_problems(tree: Path, ipa: Path, sideload: bool, dt: dict, dist_der:
             if sideload:
                 if prof_name in names:
                     problems.append(f"{b['id']}: the sideload IPA carries a profile")
+                gap = string_table_gap(data)
+                if gap is not None and not 0 <= gap <= 16:
+                    problems.append(f"{b['id']}: {gap} bytes between the string table and the signature; "
+                                    "AltStore's signer (ldid) takes 0 to 16")
             elif prof_name not in names:
                 problems.append(f"{b['id']}: no embedded.mobileprovision")
             else:

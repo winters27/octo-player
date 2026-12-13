@@ -184,6 +184,22 @@ class IOSReleaseTests(unittest.TestCase):
                 ipa.write_bytes(out.getvalue())
                 self.assertTrue(refuses(lambda: release.ipa_version(ipa)))
 
+    def test_a_carrier_whose_zip_closes_its_files_is_refused(self):
+        with repo() as git:
+            sha = git("rev-parse", "HEAD")
+            ipa = Path("built.ipa")
+            with zipfile.ZipFile(ipa, "w") as archive:
+                for name in ("Payload/Octo.app/", "Payload/Octo.app/Info.plist", "Payload/Octo.app/Octo"):
+                    entry = zipfile.ZipInfo(name)
+                    archive.writestr(entry, b"" if name.endswith("/") else
+                                     plistlib.dumps({"CFBundleShortVersionString": "1.16.0"}))
+                    entry.external_attr = 0
+            good = hashlib.sha256(ipa.read_bytes()).hexdigest()
+            git("-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "ios-v1.16.0", "-m",
+                f"Notes.\n\nipa-sha256: {good}\nipa-commit: {sha}")
+            self.assertEqual(release.unreadable_files(ipa), ["Payload/Octo.app/Info.plist", "Payload/Octo.app/Octo"])
+            self.assertTrue(refuses(lambda: release.verify_carrier("ios-v1.16.0", ipa)))
+
     def test_a_published_release_is_checked_against_the_keys_the_app_trusts(self):
         with tempfile.TemporaryDirectory() as temp:
             staged_release(Path(temp))

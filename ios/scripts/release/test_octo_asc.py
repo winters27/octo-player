@@ -248,7 +248,39 @@ def make_ipa(path: Path, tree: Path, sideload=False, edit=None) -> Path:
             if data is None:
                 continue
             z.writestr(name, plist(data) if isinstance(data, dict) else data)
+    if sideload:
+        bare = path.with_suffix(".bare")
+        path.rename(bare)
+        asc.write_file_modes(bare, path)
     return path
+
+
+def without_modes(source: Path, out: Path) -> None:
+    """The IPA the way zsign zips it: folders listed, and no Unix mode on any entry."""
+    with zipfile.ZipFile(source) as z, zipfile.ZipFile(out, "w") as bare:
+        folders = {name[:i + 1] for name in z.namelist() for i, c in enumerate(name) if c == "/"}
+        for name in sorted(folders | set(z.namelist())):
+            entry = zipfile.ZipInfo(name)
+            bare.writestr(entry, b"" if name.endswith("/") else z.read(name))
+            entry.external_attr = entry.create_system = 0
+
+
+def altstore_unpacks(ipa: Path, folder: Path) -> dict:
+    """The app's Info.plist read as AltStore reads it: every file gets the mode the archive names
+    (AltSign, NSFileManager+Zip.m), then the plist is opened. A file that mode closes raises."""
+    with zipfile.ZipFile(ipa) as z:
+        for entry in z.infolist():
+            target = folder / entry.filename
+            if entry.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(entry))
+            target.chmod(entry.external_attr >> 16 & 0o777)
+    path = folder / "Payload/Octo.app/Info.plist"
+    if not path.stat().st_mode & 0o400:
+        raise PermissionError(str(path))
+    return plistlib.loads(path.read_bytes())
 
 
 class Home(unittest.TestCase):
@@ -466,6 +498,39 @@ class ValidateTests(Home):
         def with_profile(files):
             files["Payload/Octo.app/embedded.mobileprovision"] = profile(asc.BUNDLES[0])
         self.assertProblem(self.problems(sideload=True, edit=with_profile), "the sideload IPA carries a profile")
+
+    def test_a_sideload_ipa_altstore_cannot_read_is_refused(self):
+        good = make_ipa(Path(self.temp.name) / "good.ipa", self.tree, sideload=True)
+        bare = Path(self.temp.name) / "as-zsign-left-it.ipa"
+        without_modes(good, bare)
+        found = asc.validate_problems(self.tree, bare, True, DT, None, symbols=fake_symbols, demangler=fake_demangle,
+                                      scan=lambda p: set())
+        self.assertEqual(len(found), 1)
+        self.assertProblem(found, "AltSign.Error 1")
+        with self.assertRaises(PermissionError):
+            altstore_unpacks(bare, Path(self.temp.name) / "bare")
+        self.assertEqual(altstore_unpacks(good, Path(self.temp.name) / "good")["CFBundleIdentifier"], asc.APP_ID)
+
+    def test_an_executable_the_zip_does_not_mark_runnable_is_refused(self):
+        path = Path(self.temp.name) / "flat.ipa"
+        with zipfile.ZipFile(path, "w") as z:
+            entry = zipfile.ZipInfo("Payload/Octo.app/Octo")
+            entry.external_attr = 0o100644 << 16
+            z.writestr(entry, macho(None))
+        with zipfile.ZipFile(path) as z:
+            self.assertProblem(asc.file_mode_problems(z), "executables runnable: ['Payload/Octo.app/Octo']")
+
+    def test_a_signature_away_from_the_string_table_is_refused(self):
+        def with_gap(gap):
+            def edit(files):
+                data = bytearray(macho(expected(asc.BUNDLES[0], store=False)))
+                data[16:20] = struct.pack("<I", 2)
+                moved = bytes(data[64:])
+                cmds = struct.pack("<IIII", 0x1D, 16, 96 + gap, len(moved)) + struct.pack("<IIIIII", 0x2, 24, 80, 0, 80, 16)
+                files["Payload/Octo.app/Octo"] = (bytes(data[:32]) + cmds).ljust(96 + gap, b"\0") + moved
+            return edit
+        self.assertEqual(self.problems(sideload=True, edit=with_gap(8)), [])
+        self.assertProblem(self.problems(sideload=True, edit=with_gap(32)), "32 bytes between the string table")
 
     def test_a_non_arm64_or_unsigned_executable_is_refused(self):
         self.assertProblem(self.problems(edit=lambda f: f.update({"Payload/Octo.app/Octo": macho(expected(asc.BUNDLES[0]), arch=7)})),
@@ -1162,7 +1227,7 @@ class StageTests(Home):
 
         def fake_zsign(args, work):
             signed.append(args)
-            shutil.copy(args[-1], args[args.index("-o") + 1])
+            without_modes(Path(args[-1]), Path(args[args.index("-o") + 1]))
 
         real = (asc.sdk_dt_keys, asc.scanned_categories, asc.zsign)
         asc.sdk_dt_keys, asc.scanned_categories, asc.zsign = (lambda: dict(DT)), (lambda p: set()), fake_zsign
@@ -1178,6 +1243,12 @@ class StageTests(Home):
         with zipfile.ZipFile(out) as z:
             info = plistlib.loads(z.read("Payload/Octo.app/Info.plist"))
             widget = plistlib.loads(z.read("Payload/Octo.app/PlugIns/OctoWidgets.appex/Info.plist"))
+            modes = {e.filename: e.external_attr >> 16 for e in z.infolist()}
+            self.assertEqual(asc.file_mode_problems(z), [])
+        self.assertEqual((modes["Payload/Octo.app/Info.plist"], modes["Payload/Octo.app/Octo"],
+                          modes["Payload/Octo.app/PlugIns/OctoShare.appex/OctoShare"], modes["Payload/Octo.app/PlugIns/"]),
+                         (0o100644, 0o100755, 0o100755, 0o040755))
+        self.assertEqual(altstore_unpacks(out, Path(self.temp.name) / "unpacked")["CFBundleIdentifier"], asc.APP_ID)
         self.assertEqual((info["CFBundleVersion"], info[asc.SOURCE_KEY]), ("1234", "sideload"))
         self.assertEqual(widget["CFBundleVersion"], "1234")
         self.assertEqual(len(signed), 1)

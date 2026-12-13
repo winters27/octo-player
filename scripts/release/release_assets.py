@@ -33,6 +33,7 @@ import os
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -339,6 +340,17 @@ def verify_carrier(tag: str, ipa: Path) -> None:
         fail(f"{tag} is on {commit}, but its IPA was built from {lines['commit']}")
     if ipa_version(ipa) != version:
         fail(f"the carrier's app reads version {ipa_version(ipa)}, but the tag is {tag}")
+    closed = unreadable_files(ipa)
+    if closed:
+        fail(f"AltStore could not install the carrier's IPA: its zip gives {closed[0]} and {len(closed) - 1} more files "
+             "no read permission")
+
+
+def unreadable_files(ipa: Path) -> list[str]:
+    """Files that stay closed once unpacked with the modes the archive names, as AltStore unpacks it."""
+    with zipfile.ZipFile(ipa) as archive:
+        return [entry.filename for entry in archive.infolist()
+                if not entry.is_dir() and not entry.external_attr >> 16 & stat.S_IRUSR]
 
 
 def swift_keys(path: Path) -> str:
