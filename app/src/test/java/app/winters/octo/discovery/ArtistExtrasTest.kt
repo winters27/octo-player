@@ -58,7 +58,7 @@ class ArtistExtrasTest {
         // lookup keeps nothing.
         assertTrue(
             extras.contains(
-                "private val outsideCache = PageAnswers<List<Pair<ReleaseGroup, List<OnlineAlbum>>>>(PAGE_ANSWERS_KEPT, outsideKept)",
+                "private val outsideCache = PageAnswers<OutsideReleases>(PAGE_ANSWERS_KEPT, outsideKept)",
             ),
         )
         assertTrue(extras.contains("outsideCache.forget { it.endsWith(\"|\$artistId\") }"))
@@ -99,7 +99,7 @@ class ArtistExtrasTest {
     fun theArtistPageTakesItsExtrasAsTheyCome() {
         val main = System.getProperty("octo.mainSources")!!
         val screen = File(main, "app/winters/octo/ui/artist/ArtistScreen.kt").readText().replace("\r\n", "\n")
-        assertTrue(screen.contains(".let { artists -> extrasAsTheyCome(artists, ::quickExtras, ::outsideReleases, extrasSource::keptOutside) }"))
+        assertTrue(screen.contains(".let { artists -> extrasAsTheyCome(artists, ::quickExtras, ::outsideReleases, extrasSource::keptOutside, ::moreReleases) }"))
         assertFalse(screen.contains(".transformLatest"))
     }
 
@@ -210,6 +210,38 @@ class ArtistExtrasTest {
         val (seen, run) = twoOpens(CompletableDeferred(), null)
         run()
         assertEquals(emptyList<Any>(), seen.last()!!.outside)
+    }
+
+    @Test
+    fun aLongerListFollowsTheFirstAndSaysItGrew() = runTest {
+        val seen = mutableListOf<ArtistExtras?>()
+        backgroundScope.launch {
+            extrasAsTheyCome(flowOf("x"), quick, { shelvesS }, { ArtistExtrasSource.Kept("s1", null) }, { flowOf(shelvesS + shelvesS2) }).toList(seen)
+        }
+        runCurrent()
+        assertEquals(listOf(emptyList<Any>(), shelvesS, shelvesS + shelvesS2), seen.map { it!!.outside })
+        assertEquals(listOf(false, false, true), seen.map { it!!.outsideGrown })
+        assertEquals("a", seen.last()!!.about)
+    }
+
+    @Test
+    fun noAnswerIsFollowedByNoAsking() = runTest {
+        val seen = mutableListOf<ArtistExtras?>()
+        backgroundScope.launch {
+            extrasAsTheyCome(flowOf("x"), quick, { null }, { ArtistExtrasSource.Kept("s1", shelvesS) }, { flowOf(shelvesS2) }).toList(seen)
+        }
+        runCurrent()
+        assertEquals(listOf<Any>(shelvesS), seen.map { it!!.outside })
+    }
+
+    @Test
+    fun theShelvesKeptFromAListStillComingGrowInPlace() = runTest {
+        val seen = mutableListOf<ArtistExtras?>()
+        backgroundScope.launch {
+            extrasAsTheyCome(flowOf("x"), quick, { shelvesS + shelvesS2 }, { ArtistExtrasSource.Kept("s1", shelvesS) }).toList(seen)
+        }
+        runCurrent()
+        assertEquals(listOf(false, true), seen.map { it!!.outsideGrown })
     }
 
     @Test

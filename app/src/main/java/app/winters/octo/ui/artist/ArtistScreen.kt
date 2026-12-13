@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation3.runtime.NavKey
@@ -84,7 +85,12 @@ import app.winters.octo.discovery.DownloadState
 import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.OnlineAlbum
 import app.winters.octo.discovery.OnlineArtist
+import app.winters.octo.discovery.ShelfSpot
+import app.winters.octo.discovery.ShelfTitle
+import app.winters.octo.discovery.ShelvesSeen
 import app.winters.octo.discovery.extrasAsTheyCome
+import app.winters.octo.discovery.rememberJoined
+import app.winters.octo.discovery.shelvesSeen
 import app.winters.octo.discovery.OwnedFinds
 import app.winters.octo.discovery.SimilarArtist
 import app.winters.octo.discovery.inLibraryOnly
@@ -138,9 +144,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -185,6 +193,14 @@ class ArtistViewModel @AssistedInject constructor(
     // Goes up by one each time the page is pulled, to ask the server again.
     private val reload = MutableStateFlow(0)
 
+    private val libraryOnly = combine(player.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) }.distinctUntilChanged()
+
+    private val onScreen = MutableStateFlow(false)
+
+    fun onScreen(now: Boolean) {
+        onScreen.value = now
+    }
+
     // What the server adds: top songs, a biography and similar artists.
     // Nothing until it answers, and nothing at all without a server. With
     // "Library songs only" on, only what is in the library.
@@ -195,8 +211,8 @@ class ArtistViewModel @AssistedInject constructor(
         // Top songs, the biography and similar artists first, with the
         // releases outside the library already kept; the releases follow
         // once the server has them.
-        .let { artists -> extrasAsTheyCome(artists, ::quickExtras, ::outsideReleases, extrasSource::keptOutside) }
-        .combine(combine(player.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) }.distinctUntilChanged()) { extras, libraryOnly ->
+        .let { artists -> extrasAsTheyCome(artists, ::quickExtras, ::outsideReleases, extrasSource::keptOutside, ::moreReleases) }
+        .combine(libraryOnly) { extras, libraryOnly ->
             if (libraryOnly) extras?.inLibraryOnly(owned.ids.value) else extras
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -220,6 +236,10 @@ class ArtistViewModel @AssistedInject constructor(
             Log.w("Octo", "artist releases failed: ${e.javaClass.simpleName}")
             null
         }
+
+    private fun moreReleases(artist: ArtistEntity): Flow<List<Pair<ReleaseGroup, List<OnlineAlbum>>>> =
+        extrasSource.moreOutside(artist, pageOpen = combine(onScreen, libraryOnly) { open, only -> open && !only })
+            .catch { e -> Log.w("Octo", "more artist releases failed: ${e.javaClass.simpleName}") }
 
     // Their songs in the library, the most played first once any have been
     // played, otherwise album by album: read in pages, never whole.
@@ -327,7 +347,10 @@ fun ArtistScreen(
     val top = extras?.topSongs.orEmpty()
     val about = extras?.about
     val similar = extras?.similar.orEmpty()
-    val outside = extras?.outside.orEmpty()
+    LifecycleStartEffect(vm) {
+        vm.onScreen(true)
+        onStopOrDispose { vm.onScreen(false) }
+    }
     val ownSongs by vm.songs.collectAsStateWithLifecycle()
     val radio by vm.radio.collectAsStateWithLifecycle()
     val discoveryRadioAvailable by vm.discoveryRadioAvailable.collectAsStateWithLifecycle()
@@ -335,6 +358,7 @@ fun ArtistScreen(
     var allSongs by rememberSaveable { mutableStateOf(false) }
     PageArtwork(ArtistRoute(id), artist?.artwork)
     val grid = rememberLazyGridState()
+    val outside = rememberOutsideShelves(extras?.outside.orEmpty(), extras?.outsideGrown == true, grid)
     val everySong = vm.pages.pages.collectAsLazyPagingItems()
     // With "See all" on, every song is a line of its own after the songs'
     // title line.
@@ -477,15 +501,15 @@ fun ArtistScreen(
             // outside the library, on the same shelves, each saying so
             // in its name. Each opens as the server has it.
             outside.forEach { (shelf, albums) ->
-                wide("outside:${shelf.name}") {
+                wide(outsideTitleKey(shelf)) {
                     SectionTitle("${shelf.title} ${NotInLibraryText.replaceFirstChar { it.lowercase() }}", Modifier.padding(top = 8.dp))
                 }
-                items(albums, key = { "outside:${it.id}" }) { album ->
+                items(albums, key = ::outsideCardKey) { album ->
                     AlbumCard(album, onClick = { onOpen(OnlineAlbumRoute(album.id)) }, modifier = Modifier.animateItem().padding(bottom = ArtistRowGap), width = null)
                 }
             }
             about?.let { text ->
-                wide("about") {
+                wide(ABOUT_KEY) {
                     Column {
                         SectionTitle("About", Modifier.padding(top = 8.dp))
                         About(text)
@@ -493,7 +517,7 @@ fun ArtistScreen(
                 }
             }
             if (similar.isNotEmpty()) {
-                wide("similar") {
+                wide(SIMILAR_KEY) {
                     Column {
                         SectionTitle("Similar artists", Modifier.padding(top = 8.dp))
                         SimilarRow(similar, onOpen)
@@ -503,6 +527,39 @@ fun ArtistScreen(
         }
         BackButton(onBack)
     }
+}
+
+internal const val ABOUT_KEY = "about"
+private const val SIMILAR_KEY = "similar"
+
+internal fun outsideTitleKey(shelf: ReleaseGroup) = "outside:${shelf.name}"
+
+internal fun outsideCardKey(album: OnlineAlbum) = "outside:${album.id}"
+
+@Composable
+internal fun rememberOutsideShelves(
+    outside: List<Pair<ReleaseGroup, List<OnlineAlbum>>>,
+    grown: Boolean,
+    grid: LazyGridState,
+): List<Pair<ReleaseGroup, List<OnlineAlbum>>> = rememberJoined(
+    outside,
+    grown,
+    id = { it.id },
+    name = { it.title },
+    seen = { shown ->
+        val spots = HashMap<Any, ShelfSpot<ReleaseGroup>>()
+        shown.forEach { (shelf, albums) ->
+            spots[outsideTitleKey(shelf)] = ShelfSpot(shelf, ShelfTitle)
+            albums.forEachIndexed { at, album -> spots[outsideCardKey(album)] = ShelfSpot(shelf, at..at) }
+        }
+        grid.shelvesSeen(spots::get) { it == ABOUT_KEY || it == SIMILAR_KEY }
+    },
+)
+
+internal fun <K> LazyGridState.shelvesSeen(spotOf: (Any) -> ShelfSpot<K>?, comesAfter: (Any) -> Boolean): ShelvesSeen<K>? {
+    if (isScrollInProgress) return null
+    val keys = layoutInfo.visibleItemsInfo.map { it.key }.ifEmpty { return null }
+    return shelvesSeen(keys, canScrollForward || canScrollBackward, spotOf, comesAfter)
 }
 
 // How many songs an artist page shows before "See all".

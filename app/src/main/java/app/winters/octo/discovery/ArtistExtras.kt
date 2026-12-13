@@ -24,6 +24,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transformLatest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,6 +51,7 @@ data class ArtistExtras(
     val about: String? = null,
     val similar: List<SimilarArtist> = emptyList(),
     val outside: List<Pair<ReleaseGroup, List<OnlineAlbum>>> = emptyList(),
+    val outsideGrown: Boolean = false,
 )
 
 // The extras as "Library songs only" shows them: top songs in the library
@@ -59,6 +62,7 @@ fun ArtistExtras.inLibraryOnly(owned: Set<String> = emptySet()): ArtistExtras =
         topSongs = librarySongsOnly(topSongs, true) { isFind(it.id) && it.id !in owned },
         similar = similar.filter { it.libraryId != null },
         outside = emptyList(),
+        outsideGrown = false,
     )
 
 // The releases a server lists for an artist that are outside the library,
@@ -79,6 +83,7 @@ internal fun <A> extrasAsTheyCome(
     extras: suspend (A) -> ArtistExtras?,
     outside: suspend (A) -> List<Pair<ReleaseGroup, List<OnlineAlbum>>>?,
     kept: (A) -> ArtistExtrasSource.Kept?,
+    more: (A) -> Flow<List<Pair<ReleaseGroup, List<OnlineAlbum>>>> = { emptyFlow() },
 ): Flow<ArtistExtras?> {
     // The shelves last shown, and the server they came from: shown again
     // only on that server, so another server's albums never stand in.
@@ -87,18 +92,23 @@ internal fun <A> extrasAsTheyCome(
         coroutineScope {
             val answer = async { outside(artist) }
             val now = kept(artist)
-            val before = now?.shelves ?: shown?.takeIf { it.server == now?.server }?.shelves.orEmpty()
+            val last = shown?.takeIf { it.server == now?.server }?.shelves
+            val before = now?.shelves ?: last.orEmpty()
             val quick = extras(artist)
-            emit(withOutside(quick, before))
-            val shelves = answer.await() ?: return@coroutineScope
-            if (now != null) shown = ArtistExtrasSource.Kept(now.server, shelves)
-            emit(withOutside(quick, shelves))
+            emit(withOutside(quick, before, grown = last != null))
+            suspend fun show(shelves: List<Pair<ReleaseGroup, List<OnlineAlbum>>>, grown: Boolean) {
+                if (now != null) shown = ArtistExtrasSource.Kept(now.server, shelves)
+                emit(withOutside(quick, shelves, grown))
+            }
+            show(answer.await() ?: return@coroutineScope, grown = now?.shelves != null)
+            more(artist).collect { show(it, grown = true) }
         }
     }
 }
 
-private fun withOutside(extras: ArtistExtras?, outside: List<Pair<ReleaseGroup, List<OnlineAlbum>>>): ArtistExtras? =
-    extras?.copy(outside = outside) ?: outside.takeIf { it.isNotEmpty() }?.let { ArtistExtras(outside = it) }
+private fun withOutside(extras: ArtistExtras?, outside: List<Pair<ReleaseGroup, List<OnlineAlbum>>>, grown: Boolean): ArtistExtras? =
+    extras?.copy(outside = outside, outsideGrown = grown)
+        ?: outside.takeIf { it.isNotEmpty() }?.let { ArtistExtras(outside = it, outsideGrown = grown) }
 
 // How many artists' answers a page source keeps: going back to any of the
 // last this many asks the server nothing again.
@@ -116,9 +126,9 @@ internal class PageAnswers<V : Any>(kept: Int, private val count: AtomicInteger)
     // The kept answer for `key`, read without asking.
     fun peek(key: String): V? = rows[key]
 
-    // The kept answer for `key`, else `ask`'s, kept when there is one.
-    suspend fun answer(key: String, ask: suspend () -> V?): V? {
-        rows[key]?.let { return it }
+    // The kept answer for `key` when it is `whole`, else `ask`'s, kept when there is one.
+    suspend fun answer(key: String, whole: (V) -> Boolean = { true }, ask: suspend () -> V?): V? {
+        rows[key]?.takeIf(whole)?.let { return it }
         val before = synchronized(lock) { forgets }
         val answer = ask() ?: return null
         synchronized(lock) {
@@ -156,7 +166,7 @@ class ArtistExtrasSource @Inject constructor(
     private val discovery: Discovery,
 ) {
     private val cache = PageAnswers<ArtistExtras>(PAGE_ANSWERS_KEPT, kept)
-    private val outsideCache = PageAnswers<List<Pair<ReleaseGroup, List<OnlineAlbum>>>>(PAGE_ANSWERS_KEPT, outsideKept)
+    private val outsideCache = PageAnswers<OutsideReleases>(PAGE_ANSWERS_KEPT, outsideKept)
     private val extensions = ConcurrentHashMap<String, Set<String>>()
 
     // Drops what was kept for one artist, so the next read asks the server again.
@@ -199,19 +209,48 @@ class ArtistExtrasSource @Inject constructor(
     // not be reached, so it is asked again next time.
     suspend fun outsideFor(artist: ArtistEntity): List<Pair<ReleaseGroup, List<OnlineAlbum>>>? {
         val client = (sessions.state.value as? SessionState.SignedIn)?.session?.client ?: return null
+        return askOutside(client, artist, knownId = null)?.shelves
+    }
+
+    private suspend fun askOutside(client: SubsonicClient, artist: ArtistEntity, knownId: String?): OutsideReleases? {
         val sourceId = serverSourceId(client.baseUrl)
-        return outsideCache.answer(outsideKey(client, artist)) {
+        return outsideCache.answer(outsideKey(client, artist), whole = { !it.moreComing }) {
             // No server id is no answer: the shown shelves stay and nothing is kept.
-            val serverId = serverArtistId(client, sourceId, artist) ?: return@answer null
-            answerOf { client.artist(serverId) }?.let { outsideAlbumShelves(it.album, sourceId) }
+            val serverId = knownId ?: serverArtistId(client, sourceId, artist) ?: return@answer null
+            answerOf { client.artist(serverId) }
+                ?.let { OutsideReleases(serverId, outsideAlbumShelves(it.album, sourceId), it.octoAlbumsPending) }
         }
     }
+
+    fun moreOutside(artist: ArtistEntity, pageOpen: Flow<Boolean>, following: AlbumFollowing = AlbumFollowing()): Flow<List<Pair<ReleaseGroup, List<OnlineAlbum>>>> =
+        flow {
+            val server = currentServer() ?: return@flow
+            val first = outsideCache.peek("$server|${artist.id}") ?: return@flow
+            followAlbums(
+                first,
+                moreComing = { it.moreComing },
+                following = following,
+                pageOpen = pageOpen,
+                ask = {
+                    askWhileOn(server, ::currentServer) {
+                        (sessions.state.value as? SessionState.SignedIn)?.session?.client?.let { askOutside(it, artist, first.serverId) }
+                    }
+                },
+                show = { emit(it.shelves) },
+            )
+        }
+
+    private class OutsideReleases(
+        val serverId: String,
+        val shelves: List<Pair<ReleaseGroup, List<OnlineAlbum>>>,
+        val moreComing: Boolean,
+    )
 
     // The releases outside the library kept from the last answer for this
     // artist on the server signed in now, read without asking, so the page
     // has them on its first frame. Null when nobody is signed in.
     fun keptOutside(artist: ArtistEntity): Kept? =
-        currentServer()?.let { server -> Kept(server, outsideCache.peek("$server|${artist.id}")) }
+        currentServer()?.let { server -> Kept(server, outsideCache.peek("$server|${artist.id}")?.shelves) }
 
     // Kept outside releases (none when nothing is kept), and the server they are for.
     data class Kept(val server: String, val shelves: List<Pair<ReleaseGroup, List<OnlineAlbum>>>?)

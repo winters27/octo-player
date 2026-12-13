@@ -140,7 +140,7 @@ data class ServerLists(
     val groups: List<Pair<OctoListGroup, List<Station>>> = emptyList(),
 )
 
-class OnlineArtistPage(val artist: OnlineArtist, val albums: List<OnlineAlbum>)
+class OnlineArtistPage(val artist: OnlineArtist, val albums: List<OnlineAlbum>, val moreComing: Boolean = false, val server: String = "")
 
 // An album as the server lists it, shown as one found online. How many of
 // its songs the library holds counts only for an album outside the library.
@@ -372,8 +372,17 @@ class Discovery @Inject constructor(
         return OnlineArtistPage(
             OnlineArtist(artist.id, artist.name, artist.albumCount, onlineArtwork(sourceId, artist.coverArt)),
             artist.album.map { it.toOnline(sourceId) },
+            moreComing = artist.octoAlbumsPending,
+            server = "${client.username}@${client.primaryUrl}",
         )
     }
+
+    suspend fun artistFrom(askedServer: String, id: String): OnlineArtistPage? =
+        try {
+            askWhileOn(askedServer, { server()?.let { (client, _) -> "${client.username}@${client.primaryUrl}" } }) { artist(id) }
+        } catch (e: SubsonicException) {
+            null
+        }
 
     // Songs from the signed-in server as the app shows them, in the order
     // sent. Nothing when no server is signed in.

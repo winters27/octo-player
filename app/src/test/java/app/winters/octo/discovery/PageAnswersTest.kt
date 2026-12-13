@@ -13,6 +13,18 @@ import java.util.concurrent.atomic.AtomicInteger
 // across a forget handed back but not kept.
 class PageAnswersTest {
     @Test
+    fun anAnswerThatIsNotWholeIsKeptToShowButAskedForAgain() = runBlocking {
+        val answers = PageAnswers<String>(PAGE_ANSWERS_KEPT, AtomicInteger())
+        val whole: (String) -> Boolean = { !it.endsWith("...") }
+        assertEquals("levels...", answers.answer("a", whole) { "levels..." })
+        assertEquals("levels...", answers.peek("a"))
+        assertEquals(null, answers.answer("a", whole) { null })
+        assertEquals("levels...", answers.peek("a"))
+        assertEquals("levels, covers", answers.answer("a", whole) { "levels, covers" })
+        assertEquals("levels, covers", answers.answer("a", whole) { error("a whole answer is not asked for again") })
+    }
+
+    @Test
     fun theLastFewHundredAreKeptAndTheOldestAsksAgain() = runBlocking {
         val count = AtomicInteger()
         val answers = PageAnswers<String>(PAGE_ANSWERS_KEPT, count)
