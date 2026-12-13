@@ -8,6 +8,7 @@ import app.winters.octo.desktop.pages.settingsCardOf
 import app.winters.octo.desktop.pages.settingsIndexFor
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.playback.DOWNLOAD_FORMAT_TITLE
+import app.winters.octo.playback.STREAM_FORMAT_TITLE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,6 +57,13 @@ class DesktopSettingsIndexTest {
     fun theDownloadFormatIsFoundByItsWords() {
         for (word in listOf("opus", "aac", "mp3", "codec", "download format")) {
             assertTrue(word, DOWNLOAD_FORMAT_TITLE in titles(word))
+        }
+    }
+
+    @Test
+    fun theStreamingFormatIsFoundByItsWords() {
+        for (word in listOf("opus", "aac", "mp3", "codec", "data saver", "streaming format")) {
+            assertTrue(word, STREAM_FORMAT_TITLE in titles(word))
         }
     }
 

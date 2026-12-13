@@ -12,6 +12,7 @@ import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.home.HOME_SECTIONS_TITLE
 import app.winters.octo.playback.START_AFTER_SETTING
 import app.winters.octo.playback.DOWNLOAD_FORMAT_TITLE
+import app.winters.octo.playback.STREAM_FORMAT_TITLE
 import app.winters.octo.sound.CROSSFEED_CUT_TITLE
 import app.winters.octo.sound.CROSSFEED_FEED_TITLE
 import app.winters.octo.sound.CROSSFEED_MONO
@@ -122,6 +123,7 @@ class SettingsGoldenRowsTest {
             THEME_CHOICE to "Appearance's Theme card offers the five themes",
             MATCH_THE_SYSTEM to "the Theme card's switch for day and night themes that follow the computer",
             DOWNLOAD_FORMAT_TITLE to "the Kept on this computer card's choice of what smaller downloads are saved as",
+            STREAM_FORMAT_TITLE to "the From your server card's choice of what smaller streams are sent as",
             "Check for updates on startup" to "About's Updates card: check a couple seconds after Octo opens and show the update glaze popup",
             "Send crash reports to your Octo server" to "About's Problems card: the switch for sending crash reports to an Octo server, drawn only with one",
             "Crash reports" to "About's Problems card: the list of crash reports kept on this computer",

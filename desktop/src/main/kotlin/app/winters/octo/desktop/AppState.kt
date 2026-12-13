@@ -57,6 +57,7 @@ import app.winters.octo.desktop.queue.ServerQueueSync
 import app.winters.octo.desktop.queue.autoplaySongs
 import app.winters.octo.desktop.queue.queueNameFor
 import app.winters.octo.desktop.search.COMMAND_MARK
+import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.playback.QueueSource
 import app.winters.octo.playback.queueAddWords
 import app.winters.octo.desktop.system.PortalWatcher
@@ -415,7 +416,8 @@ class AppState(
     // it is, and the server applies the account's choice.
     fun streamParams(): Map<String, String> {
         val quality = StreamQuality.entries.firstOrNull { it.name == settings.current.playback.streamQuality } ?: StreamQuality.Original
-        return streamParamsFor(appPicksQuality(connection?.family == true, family.deviceMode), quality)
+        val format = DownloadFormat.named(settings.current.playback.streamFormat)
+        return streamParamsFor(appPicksQuality(connection?.family == true, family.deviceMode), quality, format)
     }
 
 

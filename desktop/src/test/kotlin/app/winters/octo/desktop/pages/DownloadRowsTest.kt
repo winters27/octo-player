@@ -5,7 +5,7 @@ import app.winters.octo.subsonic.StreamQuality
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-// The words of the Download quality and Download format rows.
+// The words of the Download quality, Download format and Streaming format rows.
 class DownloadRowsTest {
     // Red when the quality caption names MP3, or no format, whatever is chosen.
     @Test
@@ -22,6 +22,12 @@ class DownloadRowsTest {
             "For songs fetched from now on. Smaller files fit more songs.",
             downloadQualityCaption(StreamQuality.Original, DownloadFormat.Aac),
         )
+    }
+
+    @Test
+    fun theStreamingFormatCaptionSaysWhatItIsForAndWhatTheChoiceIsLike() {
+        assertEquals("What smaller streams are sent as. Best sound for the data it uses.", streamFormatCaption(DownloadFormat.Opus))
+        assertEquals("What smaller streams are sent as. Works with every server, a little worse for the data it uses.", streamFormatCaption(DownloadFormat.Mp3))
     }
 
     @Test

@@ -97,6 +97,12 @@ rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "
 # cpal 0.18.2 with two leak fixes; see vendor/cpal/OCTO-PATCHES.md.
 cpal ={ path = "vendor/cpal" }
 
+# opus-decoder 0.1.1 shifts its one-byte band mask by up to 15 places (celt/vq.rs
+# extract_collapse_mask) and counts on the wrap, which is the RFC's own fold of
+# the two halves; checked, an ordinary song stops a debug build.
+[profile.dev.package.opus-decoder]
+overflow-checks = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 4

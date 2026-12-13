@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.audio
 
 import app.winters.octo.desktop.settings.SettingsStore
+import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.playback.StartAfter
 import app.winters.octo.subsonic.StreamQuality
 import app.winters.octo.subsonic.Credentials
@@ -76,6 +77,30 @@ class StreamChoicesTest {
         assertEquals("Standard", old.current.offline.downloadQuality)
         old.update { it.copy(offline = it.offline.copy(downloadFormat = app.winters.octo.playback.DownloadFormat.Mp3.name)) }
         assertEquals("Mp3", SettingsStore(file).current.offline.downloadFormat)
+    }
+
+    @Test
+    fun aSmallerStreamIsAskedForInThePickedFormatAndTheFileAsItIsNeverIs() {
+        val client = SubsonicClient("http://music.test/".toHttpUrl(), Credentials("u", "p"), OkHttpClient())
+        fun asked(quality: StreamQuality, format: DownloadFormat) =
+            ServerSongs(params = { streamParams(appPicks = true, quality = quality, format = format) }, client = { client })
+                .addressOf(Song("s1", "A", suffix = "flac"))!!.source
+        for (format in DownloadFormat.entries) {
+            val url = asked(StreamQuality.DataSaver, format)
+            assertTrue(url, url.contains("format=${format.param}") && url.contains("maxBitRate=96"))
+            assertTrue(asked(StreamQuality.Original, format).contains("format=raw"))
+        }
+    }
+
+    @Test
+    fun theStreamingFormatIsOpusUntilPickedAndAPickIsKept() {
+        val file = File(folder.root, "settings.json")
+        file.writeText("""{"playback":{"streamQuality":"Standard"}}""")
+        val old = SettingsStore(file)
+        assertEquals(DownloadFormat.Opus, DownloadFormat.named(old.current.playback.streamFormat))
+        assertEquals("Standard", old.current.playback.streamQuality)
+        old.update { it.copy(playback = it.playback.copy(streamFormat = DownloadFormat.Aac.name)) }
+        assertEquals("Aac", SettingsStore(file).current.playback.streamFormat)
     }
 
     @Test

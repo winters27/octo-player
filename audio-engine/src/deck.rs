@@ -756,6 +756,52 @@ mod tests {
         assert!(server.targets_asked().last().unwrap().ends_with("timeOffset=2"));
     }
 
+    fn sent_by_octo(format: &str, second: u32) -> Vec<u8> {
+        let name = format!("../app/src/test/resources/timed/{format}-{second}.{format}");
+        std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name)).unwrap()
+    }
+
+    #[test]
+    fn every_streaming_format_plays_whole_and_seeks_as_octo_sends_it() {
+        use std::io::Write;
+        for (format, kind) in [("opus", "audio/ogg"), ("aac", "audio/aac"), ("mp3", "audio/mpeg")] {
+            let (whole, rest) = (sent_by_octo(format, 0), sent_by_octo(format, 6));
+            let server = crate::testing::http_server::ScriptServer::start(move |asked, conn, _| {
+                let body = if asked.target.contains("timeOffset=6") { &rest } else { &whole };
+                let _ = conn.write_all(
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nAccept-Ranges: none\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                );
+                for piece in body.chunks(4_096) {
+                    let _ = conn.write_all(format!("{:x}\r\n", piece.len()).as_bytes());
+                    let _ = conn.write_all(piece);
+                    let _ = conn.write_all(b"\r\n");
+                }
+                let _ = conn.write_all(b"0\r\n\r\n");
+            });
+            let address = server.url(&format!("/rest/stream?id=1&format={format}&maxBitRate=128"));
+            let secs = |deck: &Deck| {
+                let (sound, failure) = read_all(deck);
+                assert!(failure.is_none(), "{format}: {failure:?}");
+                sound.len() as f64 / 2.0 / f64::from(deck.info().unwrap().sample_rate)
+            };
+            let deck = Deck::open(1, address.clone(), 0.0, HttpOptions::default());
+            wait_ready(&deck);
+            let played = secs(&deck);
+            assert!((played - 10.0).abs() < 0.1, "{format} played {played} s");
+
+            let deck = Deck::open(2, address, 0.0, HttpOptions::default());
+            wait_ready(&deck);
+            deck.seek(6.7);
+            let mut buf = vec![0.0; 64];
+            let r = read_after_seek(&deck, &mut buf, |r| r.start_secs >= 6.0);
+            assert!((r.start_secs - 6.0).abs() < 1e-9, "{format}: {}", r.start_secs);
+            let left = secs(&deck);
+            assert!((left - 4.0).abs() < 0.1, "{format} had {left} s left");
+            assert!(server.asked().last().unwrap().target.ends_with("timeOffset=6"), "{:?}", server.asked());
+        }
+    }
+
     // The original file still jumps by bytes.
     #[test]
     fn the_original_file_seeks_by_bytes() {

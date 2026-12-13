@@ -1,6 +1,7 @@
 package app.winters.octo.ui.family
 
 import app.winters.octo.offline.smallerKbps
+import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.subsonic.DeviceQualityMode
 import app.winters.octo.subsonic.FamilyQuality
 import app.winters.octo.subsonic.StreamQuality
@@ -100,10 +101,10 @@ fun appQualityNote(deviceShown: Boolean): String =
 fun appPicksQuality(familyOn: Boolean, mode: DeviceQualityMode?): Boolean = !familyOn || mode == DeviceQualityMode.App
 
 // What a stream asks the server for: the file as it is, unless this app
-// picks the quality and wants less, then Opus at that bitrate.
-fun streamParams(appPicks: Boolean, quality: StreamQuality): Map<String, String> =
+// picks the quality and wants less, then `format` at that bitrate.
+fun streamParams(appPicks: Boolean, quality: StreamQuality, format: DownloadFormat = DownloadFormat.Opus): Map<String, String> =
     if (!appPicks || quality == StreamQuality.Original) mapOf("format" to "raw")
-    else mapOf("format" to "opus", "maxBitRate" to quality.kbps.toString())
+    else mapOf("format" to format.param, "maxBitRate" to quality.kbps.toString())
 
 // What a stream of one song asks for: `params` (from streamParams), except
 // that a lossy song already at or under the bitrate asked comes as it is,

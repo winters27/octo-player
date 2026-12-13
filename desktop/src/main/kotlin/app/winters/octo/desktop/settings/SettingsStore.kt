@@ -450,9 +450,10 @@ data class PlaybackPrefs(
     // default, as on the phone.
     val autoplay: Boolean = true,
     // How songs stream when this app picks the quality: the file as it is,
-    // or Opus at a lower bitrate (a StreamQuality name); and how much of a
-    // stream is ready before it starts.
+    // or a lower bitrate (a StreamQuality name) in `streamFormat` (a
+    // DownloadFormat name); and how much of a stream is ready before it starts.
     val streamQuality: String = "Original",
+    val streamFormat: String = "Opus",
     val startAfter: StartAfter = StartAfter.Short,
     val radioDiscoveryPercent: Int = DEFAULT_RADIO_DISCOVERY_PERCENT,
     val radioDiscovery: RadioDiscovery = legacyRadioDiscoveryMirror(DEFAULT_RADIO_DISCOVERY_PERCENT),

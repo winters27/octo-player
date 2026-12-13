@@ -13,6 +13,8 @@ import app.winters.octo.home.HOME_SECTIONS_TITLE
 import app.winters.octo.playback.START_AFTER_SETTING
 import app.winters.octo.playback.DOWNLOAD_FORMAT_HELP
 import app.winters.octo.playback.DOWNLOAD_FORMAT_TITLE
+import app.winters.octo.playback.STREAM_FORMAT_HELP
+import app.winters.octo.playback.STREAM_FORMAT_TITLE
 import app.winters.octo.radio.SONG_RADIO
 import app.winters.octo.sound.CROSSFEED_CUT_TITLE
 import app.winters.octo.sound.CROSSFEED_FEED_TITLE
@@ -260,6 +262,7 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         }
         card("From your server", id = "stream", listed = false) {
             row("Stream quality", listOf("quality", "bitrate", "kbps", "streaming", "original", "opus", "mp3", "lossless"), "How songs stream from the server")
+            row(STREAM_FORMAT_TITLE, listOf("opus", "aac", "mp3", "format", "codec", "data saver"), STREAM_FORMAT_HELP)
         }
     }
     page(SettingsKey.Offline) {

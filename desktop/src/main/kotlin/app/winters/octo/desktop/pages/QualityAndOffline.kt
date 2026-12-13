@@ -28,9 +28,12 @@ import app.winters.octo.playback.DOWNLOAD_FORMAT_TITLE
 import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.playback.START_AFTER_HELP
 import app.winters.octo.playback.START_AFTER_SETTING
+import app.winters.octo.playback.STREAM_FORMAT_HELP
+import app.winters.octo.playback.STREAM_FORMAT_TITLE
 import app.winters.octo.playback.StartAfter
 import app.winters.octo.playback.detail
 import app.winters.octo.playback.downloadQualityLabel
+import app.winters.octo.playback.streamDetail
 import app.winters.octo.desktop.ui.ChoiceButton
 import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.offline.keptLine
@@ -97,6 +100,12 @@ internal fun AudioQualityRows(app: AppState, settings: AppSettings) {
             limit = if (family && me != null) homeLimit(me.quality) else 0,
             dim = !applies,
         ) { picked -> app.settings.update { it.copy(playback = it.playback.copy(streamQuality = picked.name)) } }
+        val format = DownloadFormat.named(settings.playback.streamFormat)
+        SettingRow(STREAM_FORMAT_TITLE, streamFormatCaption(format), dim = !applies, captionRoom = DownloadFormat.entries.map(::streamFormatCaption)) {
+            ChoiceButton(DownloadFormat.entries, format, { it.label }, { picked ->
+                app.settings.update { it.copy(playback = it.playback.copy(streamFormat = picked.name)) }
+            }, title = STREAM_FORMAT_TITLE)
+        }
     }
 }
 
@@ -139,14 +148,17 @@ internal fun downloadQualityCaption(quality: StreamQuality, format: DownloadForm
         "For songs fetched from now on, as ${downloadQualityLabel(quality.kbps, format)} at most. Smaller files fit more songs."
     }
 
-// What the Download format row says under its title: what it is for, and
-// what the chosen format is like. Its last two words are joined, so a
-// narrow window never leaves one word alone on the last line.
-internal fun downloadFormatCaption(format: DownloadFormat): String {
-    val detail = format.detail
+// What the Download format and Streaming format rows say under their title:
+// what it is for, and what the chosen format is like. Its last two words are
+// joined, so a narrow window never leaves one word alone on the last line.
+internal fun downloadFormatCaption(format: DownloadFormat): String = formatCaption(DOWNLOAD_FORMAT_HELP, format.detail)
+
+internal fun streamFormatCaption(format: DownloadFormat): String = formatCaption(STREAM_FORMAT_HELP, format.streamDetail)
+
+private fun formatCaption(help: String, detail: String): String {
     val last = detail.lastIndexOf(' ')
     val joined = if (last > 0) detail.substring(0, last) + ' ' + detail.substring(last + 1) else detail
-    return "$DOWNLOAD_FORMAT_HELP. $joined."
+    return "$help. $joined."
 }
 
 // Streaming and downloads: how long a song buffers before it starts, then
