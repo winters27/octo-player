@@ -1226,15 +1226,7 @@ class QueueWindow(
         val floors = floors
         val building = places.keys.toList()
         scope.launch {
-            // A list still being written counts the rows it has yet to
-            // write: those it wrote are among the generation's already.
-            val (count, expected) = withContext(Dispatchers.IO) {
-                store.inTurn {
-                    store.count(queueId, floors) to building.sumOf { id ->
-                        dao.list(id)?.let { list -> ((list.expected ?: 0L) - list.filled0 - list.filled1 - (if (list.qStep == null) 1 else 0)).coerceAtLeast(0) } ?: 0L
-                    }
-                }
-            }
+            val (count, expected) = withContext(Dispatchers.IO) { store.inTurn { store.countWithComing(queueId, floors, building) } }
             if (queueId != this@QueueWindow.queueId) return@launch
             _logicalCount.value = count + expected.toInt()
             _windowed = count > sizes.window

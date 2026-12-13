@@ -382,6 +382,15 @@ class QueueStore @Inject constructor(val db: CatalogDatabase) {
     suspend fun count(queueId: Long, floors: Floors = Floors.NONE): Int =
         dao.number(queueQuery(QUEUE_COUNT_SQL, queueId, floors.q, floors.s))?.toInt() ?: 0
 
+    // How many rows the generation has, and how many the lists still being
+    // written have yet to write: those they wrote are among its rows already.
+    // One read of both, so a page written meanwhile is in both or neither.
+    suspend fun countWithComing(queueId: Long, floors: Floors, building: List<Long>): Pair<Int, Long> = db.withTransaction {
+        count(queueId, floors) to building.sumOf { id ->
+            dao.list(id)?.let { list -> ((list.expected ?: 0L) - list.filled0 - list.filled1 - (if (list.qStep == null) 1 else 0)).coerceAtLeast(0) } ?: 0L
+        }
+    }
+
     // How many rows, and how long they play, after `from` in an order.
     suspend fun tail(queueId: Long, order: QueueOrder, from: QueueEntryEntity, floors: Floors): Pair<Int, Long> {
         val (countSql, lengthSql) = if (order == QueueOrder.Play) {
