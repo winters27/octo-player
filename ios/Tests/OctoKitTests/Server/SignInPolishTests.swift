@@ -373,8 +373,8 @@ import Testing
     /// it grow or shrink with the text size.
     @Test func iconsGrowWithTheWordsBesideThem() throws {
         let view = SourceText.squashed(try SourceText.read(Self.view))
-        #expect(view.contains("@ScaledMetric(relativeTo: .body) private var lockSize: CGFloat = 13"))
-        #expect(view.contains(".font(.system(size: lockSize, weight: .semibold))"))
+        #expect(view.contains("@ScaledMetric(relativeTo: .body) private var caretSize: CGFloat = 10"))
+        #expect(view.contains(".font(.system(size: caretSize, weight: .semibold))"))
         let buttons = SourceText.squashed(try SourceText.read(Self.buttons))
         #expect(buttons.contains("@ScaledMetric(relativeTo: .footnote) private var iconScale: CGFloat = 1"))
         #expect(buttons.contains("IconView(icon, size: CGFloat(size.iconSize) * iconScale, color: ink)"))
