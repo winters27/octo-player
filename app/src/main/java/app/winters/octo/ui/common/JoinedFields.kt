@@ -52,7 +52,7 @@ import app.winters.octo.design.Spinner
 // row is the field, so a tap anywhere on it puts the caret in. It keeps a
 // form field's rules (FormFieldRow): a screen reader hears it by its name,
 // the Optional tag included; `onSubmit` is what the keyboard's Done does;
-// `leading` sits before the words; `focus` lets the page move focus into it;
+// `after` sits at the words' end; `focus` lets the page move focus into it;
 // `readOnly` shows the value with no caret; and each time it takes focus the
 // callout host hears of it. `detail` is a line under it all, so what is being
 // typed never moves as the line comes and goes.
@@ -71,7 +71,7 @@ fun JoinedField(
     imeAction: ImeAction = ImeAction.Next,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     autocorrect: Boolean = false,
-    leading: (@Composable () -> Unit)? = null,
+    after: (@Composable () -> Unit)? = null,
     onSubmit: (() -> Unit)? = null,
     focus: FocusRequester? = null,
     readOnly: Boolean = false,
@@ -115,11 +115,11 @@ fun JoinedField(
                 trailing = if (secret) ({ RevealEye(revealed) { revealed = !revealed } }) else null,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    leading?.invoke()
                     Box(Modifier.weight(1f)) {
                         if (value.isEmpty()) Text(placeholder, style = HorizonType.hint, color = OctoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         field()
                     }
+                    after?.invoke()
                 }
             }
         },

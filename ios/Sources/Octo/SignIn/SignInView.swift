@@ -43,8 +43,8 @@ struct SignInView: View {
         guard let height = window?.safeAreaLayoutGuide.layoutFrame.height, height > 0 else { return nil }
         return height
     }
-    /// The address field's lock grows with the text size, as "https://" beside it does.
-    @ScaledMetric(relativeTo: .body) private var lockSize: CGFloat = 13
+    /// The address's carets grow with the text size, as "https" beside them does.
+    @ScaledMetric(relativeTo: .body) private var caretSize: CGFloat = 10
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = CGFloat(HorizonForm.titleSize)
     /// A field took focus while the group waited to come into view: the callout then leaves the
     /// page where the person is.
@@ -502,7 +502,7 @@ struct SignInView: View {
         JoinedFields {
             JoinedFieldRow(icon: .globe, title: SignInWords.serverAddress, value: model.rest, onChange: { model.typeAddress($0, session: session) },
                            placeholder: "music.example.com", contentType: .URL, keyboardType: .URL,
-                           submitLabel: addressNext == nil ? .done : .next, leading: { schemeToggle }, onSubmit: addressNext,
+                           submitLabel: addressNext == nil ? .done : .next, after: { schemeToggle }, onSubmit: addressNext,
                            focus: $focus, field: .address, readOnly: model.holdsSignUp)
                 // A refused link pasted here leaves the field drawn again without it, with focus back in it.
                 .id(model.addressResets)
@@ -529,42 +529,32 @@ struct SignInView: View {
         }
     }
 
-    /// How the address travels, before the address: a small raised button with a lock, https or http,
-    /// and the two carets of something that changes when pressed. While the address is held it only
-    /// says which.
-    private var schemeToggle: some View {
-        Button(action: model.toggleScheme) {
-            HStack(spacing: 4) {
-                Image(systemName: model.scheme == .https ? "lock.fill" : "lock.open.fill")
-                    .font(.system(size: lockSize, weight: .semibold))
-                    .foregroundStyle(model.scheme == .https ? OctoColor.accent : OctoColor.textSecondary)
-                Text(model.scheme.rawValue).font(.octoJoinedValue)
-                    .foregroundStyle(model.holdsSignUp ? OctoColor.textSecondary : OctoColor.textPrimary)
-                if !model.holdsSignUp {
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: lockSize * 0.75, weight: .semibold))
+    /// How a typed address travels, at the end of its own line: https or http in quiet ink, with the
+    /// two carets of something that changes when pressed. While the address is held it only says which.
+    @ViewBuilder private var schemeToggle: some View {
+        if !model.rest.isEmpty {
+            Button(action: model.toggleScheme) {
+                HStack(spacing: 4) {
+                    Text(model.scheme.rawValue).font(.octoJoinedValue)
                         .foregroundStyle(OctoColor.textSecondary)
+                    if !model.holdsSignUp {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: caretSize, weight: .semibold))
+                            .foregroundStyle(OctoColor.textMuted)
+                    }
                 }
+                .padding(.leading, 12)
+                .fixedSize()
+                // Easier to touch than its own line, without making the row taller.
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+                .padding(.vertical, -12)
             }
-            .padding(.horizontal, model.holdsSignUp ? 0 : 6)
-            .background {
-                if !model.holdsSignUp {
-                    // Clear of the row's label over it, and as far under its word.
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(OctoColor.textPrimary.opacity(0.11))
-                        .padding(.top, 1).padding(.bottom, -3)
-                }
-            }
-            .padding(.trailing, 4)
-            .fixedSize()
-            // Easier to touch than its own line, without making the row taller.
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-            .padding(.vertical, -12)
+            .buttonStyle(.plain)
+            .disabled(model.holdsSignUp)
+            .accessibilityLabel(model.scheme == .https ? "Encrypted, https" : "Not encrypted, http")
+            .accessibilityHint(model.scheme == .https ? "Use http" : "Use https")
         }
-        .buttonStyle(.plain)
-        .disabled(model.holdsSignUp)
-        .accessibilityLabel(model.scheme == .https ? "Encrypted, https" : "Not encrypted, http")
-        .accessibilityHint(model.scheme == .https ? "Use http" : "Use https")
     }
 
     /// Next on the address: to the Name where it shows, to Your name while an invite shows, else to

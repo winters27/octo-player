@@ -71,10 +71,10 @@ struct JoinedRow<Content: View, Trailing: View>: View {
 }
 
 /// A field of the panel: its icon, its name (with the Optional tag), the words typed in, and a line
-/// under them that never moves them as it comes and goes. A tap anywhere on the row starts typing in it. `leading` sits before the words (the
-/// address's scheme); a secret has an eye at the row's end. VoiceOver reads the field by its name,
-/// the tag merged in.
-struct JoinedFieldRow<Leading: View>: View {
+/// under them that never moves them as it comes and goes. A tap anywhere on the row starts typing in
+/// it. `after` sits at the words' end (the address's scheme); a secret has an eye at the row's end.
+/// VoiceOver reads the field by its name, the tag merged in.
+struct JoinedFieldRow<After: View>: View {
     let icon: OctoIcon
     let title: String
     let optional: Bool
@@ -88,7 +88,7 @@ struct JoinedFieldRow<Leading: View>: View {
     let submitLabel: SubmitLabel
     let capitalization: TextInputAutocapitalization
     let autocorrect: Bool
-    let leading: Leading
+    let after: After
     let onSubmit: (() -> Void)?
     let focus: FocusState<SignInView.Field?>.Binding
     let field: SignInView.Field
@@ -100,7 +100,7 @@ struct JoinedFieldRow<Leading: View>: View {
          onChange: @escaping (String) -> Void, placeholder: String = "", secret: Bool = false, contentType: UITextContentType? = nil,
          keyboardType: UIKeyboardType = .default, submitLabel: SubmitLabel = .done,
          capitalization: TextInputAutocapitalization = .never, autocorrect: Bool = false,
-         @ViewBuilder leading: () -> Leading, onSubmit: (() -> Void)? = nil,
+         @ViewBuilder after: () -> After, onSubmit: (() -> Void)? = nil,
          focus: FocusState<SignInView.Field?>.Binding, field: SignInView.Field, readOnly: Bool = false) {
         self.icon = icon
         self.title = title
@@ -115,7 +115,7 @@ struct JoinedFieldRow<Leading: View>: View {
         self.submitLabel = submitLabel
         self.capitalization = capitalization
         self.autocorrect = autocorrect
-        self.leading = leading()
+        self.after = after()
         self.onSubmit = onSubmit
         self.focus = focus
         self.field = field
@@ -136,7 +136,6 @@ struct JoinedFieldRow<Leading: View>: View {
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
                 entryLayout {
-                    leading
                     if secret {
                         SecretField(label: name, value: value, onChange: onChange, placeholder: placeholder, revealed: revealed,
                                     contentType: contentType, submitLabel: submitLabel, onSubmit: onSubmit, focus: focus, field: field,
@@ -147,6 +146,7 @@ struct JoinedFieldRow<Leading: View>: View {
                                    autocorrect: autocorrect, onSubmit: onSubmit, focus: focus, field: field, readOnly: readOnly,
                                    font: .octoJoinedValue)
                     }
+                    after
                 }
                 if let description {
                     Text(description)
@@ -161,8 +161,8 @@ struct JoinedFieldRow<Leading: View>: View {
         }
     }
 
-    /// What leads the words sits before them, or over them at the accessibility sizes, where it would
-    /// leave them no room.
+    /// What comes after the words sits at their end, or under them at the accessibility sizes, where it
+    /// would leave them no room.
     private var entryLayout: AnyLayout {
         size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 0))
     }
@@ -186,7 +186,7 @@ struct JoinedFieldRow<Leading: View>: View {
     private var name: String { optional ? SignInWords.optionalName(title) : title }
 }
 
-extension JoinedFieldRow where Leading == EmptyView {
+extension JoinedFieldRow where After == EmptyView {
     init(icon: OctoIcon, title: String, optional: Bool = false, description: String? = nil, value: String,
          onChange: @escaping (String) -> Void, placeholder: String = "", secret: Bool = false, contentType: UITextContentType? = nil,
          keyboardType: UIKeyboardType = .default, submitLabel: SubmitLabel = .done,
@@ -194,7 +194,7 @@ extension JoinedFieldRow where Leading == EmptyView {
          focus: FocusState<SignInView.Field?>.Binding, field: SignInView.Field, readOnly: Bool = false) {
         self.init(icon: icon, title: title, optional: optional, description: description, value: value, onChange: onChange,
                   placeholder: placeholder, secret: secret, contentType: contentType, keyboardType: keyboardType,
-                  submitLabel: submitLabel, capitalization: capitalization, autocorrect: autocorrect, leading: { EmptyView() },
+                  submitLabel: submitLabel, capitalization: capitalization, autocorrect: autocorrect, after: { EmptyView() },
                   onSubmit: onSubmit, focus: focus, field: field, readOnly: readOnly)
     }
 }

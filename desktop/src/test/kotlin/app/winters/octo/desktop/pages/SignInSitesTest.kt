@@ -145,18 +145,18 @@ class SignInSitesTest {
         assertTrue(groups.contains("GlassField("))
     }
 
-    // Only the address row passes a leading part (the scheme toggle), among
+    // Only the address row passes something after its words (the scheme), among
     // the page's joined rows and the sheet's.
     @Test
-    fun onlyTheAddressRowPassesLeading() {
+    fun onlyTheAddressRowPutsTheSchemeAfterItsWords() {
         listOf("SignInPage.kt" to page, "ServerSheet" to sheet).forEach { (name, text) ->
-            val leading = calls(text, "JoinedFieldRow(").filter { it.contains("leading =") }
-            assertEquals(name, 1, leading.size)
-            assertTrue(name, leading.single().contains("SignInWords.SERVER_ADDRESS"))
-            assertTrue(name, leading.single().contains("JoinedScheme("))
+            val after = calls(text, "JoinedFieldRow(").filter { it.contains("after =") }
+            assertEquals(name, 1, after.size)
+            assertTrue(name, after.single().contains("SignInWords.SERVER_ADDRESS"))
+            assertTrue(name, after.single().contains("JoinedScheme("))
         }
         assertTrue(calls(join, "JoinedFieldRow(").isNotEmpty())
-        assertTrue(calls(join, "JoinedFieldRow(").none { it.contains("leading =") })
+        assertTrue(calls(join, "JoinedFieldRow(").none { it.contains("after =") })
     }
 
     @Test

@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 // over what is typed, and, for a secret, the eye that shows it. The whole
 // row is the field, so a click anywhere on it puts the caret in. Enter runs
 // `onSubmit`; Tab goes from field to field, past the eye; `name` is what a
-// screen reader calls it; `leading` sits before the words. With `readOnly`
+// screen reader calls it; `after` sits at the words' end. With `readOnly`
 // it shows the value and takes no keyboard. `detail` is a line under it all,
 // so what is being typed never moves as the line comes and goes.
 @Composable
@@ -53,7 +53,7 @@ fun JoinedField(
     secret: Boolean = false,
     tag: (@Composable () -> Unit)? = null,
     detail: String? = null,
-    leading: (@Composable () -> Unit)? = null,
+    after: (@Composable () -> Unit)? = null,
     onSubmit: () -> Unit,
     focusRequester: FocusRequester? = null,
     readOnly: Boolean = false,
@@ -97,11 +97,11 @@ fun JoinedField(
                 trailing = if (secret) ({ Eye(reveal) { reveal = !reveal } }) else null,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    leading?.invoke()
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (value.isEmpty()) Txt(placeholder, HorizonType.hint, OctoColors.TextMuted)
                         field()
                     }
+                    after?.invoke()
                 }
             }
         },

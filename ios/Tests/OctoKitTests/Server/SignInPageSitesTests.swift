@@ -94,7 +94,7 @@ import Testing
             "struct JoinLabels: Hashable { let joining: Bool let invite: Bool let handOver: Bool let scanning: Bool }",
             ".onChange(of: JoinLabels(joining: model.joining, invite: model.invite != nil, handOver: model.handOver != nil, scanning: model.scanning)) { focus = nil }",
             "if model.joining && model.invite == nil && !model.showsName { return nil } return { if model.showsName { focus = .label } else if model.invite != nil { focus = .joinName } else { focus = .username } }",
-            "submitLabel: addressNext == nil ? .done : .next, leading: { schemeToggle }, onSubmit: addressNext,",
+            "submitLabel: addressNext == nil ? .done : .next, after: { schemeToggle }, onSubmit: addressNext,",
             "if model.joining && model.invite == nil { return nil } return { focus = model.invite != nil ? .joinName : .username }",
             "submitLabel: nameNext == nil ? .done : .next,",
             "onSubmit: nameNext,",
@@ -228,8 +228,8 @@ import Testing
         let secret = try SourceText.slice(groups, from: "struct SecretField: View {", to: ".focused(focus, equals: field)")
         let branches = try SourceText.slice(secret, from: "Group {", to: "SecureField(")
         #expect(!branches.contains(".focused("))
-        #expect(SourceText.count("leading: {", in: view) == 1)
-        #expect(view.contains("leading: { schemeToggle }"))
+        #expect(SourceText.count("after: {", in: view) == 1)
+        #expect(view.contains("after: { schemeToggle }"))
     }
 
     /// Red when VoiceOver can reach the page behind the camera, or a certificate question asked while

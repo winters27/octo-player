@@ -110,7 +110,7 @@ import app.winters.octo.design.JoinedPanel
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
-import app.winters.octo.design.SchemePill
+import app.winters.octo.design.SchemeWord
 import app.winters.octo.design.WideButton
 import app.winters.octo.design.saidAfter
 import app.winters.octo.subsonic.AuthMode
@@ -515,7 +515,7 @@ private fun MainCard(vm: SignInViewModel, light: HazeState, addressFocus: FocusR
             placeholder = "music.example.com",
             keyboardType = KeyboardType.Uri,
             imeAction = if (vm.joining && vm.invite == null && !showsName) ImeAction.Done else ImeAction.Next,
-            leading = { SchemeButton(vm.scheme, enabled = !vm.holdsSignUp, onClick = vm::toggleScheme) },
+            after = { SchemeButton(vm.address, vm.scheme, enabled = !vm.holdsSignUp, onClick = vm::toggleScheme) },
             focus = addressFocus,
             readOnly = vm.holdsSignUp,
         )
@@ -789,22 +789,21 @@ private const val OCTOPUS_LEFT = 72.6376f
 private const val OCTOPUS_TOP = 78.3519f
 private const val OCTOPUS_WIDE = 537f * 0.265782f
 
-// The start of the address, as a button (see SchemePill). A tap switches
-// between https and http; it is picked by itself as the address is typed
-// (http at home, https anywhere else), and a sign-in finds the one that
-// works. While the address is held (a finished sign-up signs in there) it
-// takes no tap.
+// The scheme of a typed address, at its line's end (see SchemeWord). A tap
+// switches between https and http; it is picked by itself as the address is
+// typed (http at home, https anywhere else), and a sign-in finds the one
+// that works. While the address is held (a finished sign-up signs in there)
+// it takes no tap.
 @Composable
-private fun SchemeButton(scheme: Scheme, enabled: Boolean, onClick: () -> Unit) {
+private fun SchemeButton(address: String, scheme: Scheme, enabled: Boolean, onClick: () -> Unit) {
+    if (address.isBlank()) return
     val secure = scheme == Scheme.Https
-    SchemePill(
+    SchemeWord(
         scheme.word,
-        lock = octoIcon(if (secure) OctoIcons.Lock else OctoIcons.LockOpen),
         carets = octoIcon(OctoIcons.UpDown),
-        secure = secure,
         changes = enabled,
         press = Modifier
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = if (secure) "Use http" else "Use https", onClick = onClick)
+            .clickable(enabled = enabled, interactionSource = null, indication = null, role = Role.Button, onClickLabel = if (secure) "Use http" else "Use https", onClick = onClick)
             .semantics { contentDescription = if (secure) "Encrypted, https" else "Not encrypted, http" },
     )
 }

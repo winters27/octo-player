@@ -563,7 +563,7 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
                         value = form.address,
                         onChange = { form.typeAddress(it) },
                         placeholder = SignInWords.REQUIRED,
-                        leading = { JoinedScheme(form.scheme, form::toggleScheme) },
+                        after = { JoinedScheme(form.address, form.scheme, form::toggleScheme) },
                         onSubmit = ::save,
                         focus = if (kind == SheetKind.Add || kind == SheetKind.Secure) first else null,
                     )

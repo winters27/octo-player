@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -21,6 +20,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -38,7 +39,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoSwitch
 import app.winters.octo.design.OctoTooltip
 import app.winters.octo.design.ProgressRing
-import app.winters.octo.design.SchemePill
+import app.winters.octo.design.SchemeWord
 import app.winters.octo.design.Space
 import app.winters.octo.design.SwitchSize
 import app.winters.octo.design.Txt
@@ -78,7 +79,7 @@ internal fun JoinedFieldRow(
     onChange: (String) -> Unit,
     placeholder: String = "",
     secret: Boolean = false,
-    leading: (@Composable () -> Unit)? = null,
+    after: (@Composable () -> Unit)? = null,
     onSubmit: () -> Unit,
     focus: FocusRequester? = null,
     readOnly: Boolean = false,
@@ -100,7 +101,7 @@ internal fun JoinedFieldRow(
         secret = secret,
         tag = if (optional) ({ OptionalTag() }) else null,
         detail = detail,
-        leading = leading,
+        after = after,
         onSubmit = onSubmit,
         focusRequester = focus,
         readOnly = readOnly,
@@ -139,23 +140,22 @@ internal fun JoinedSwitchRow(title: String, description: String, on: Boolean, ch
     }
 }
 
-// The scheme before the address, as a button (see SchemePill). A click
+// The scheme of a typed address, at its line's end (see SchemeWord). A click
 // switches between https and http. Not `enabled`, it only shows the scheme.
 @Composable
-internal fun JoinedScheme(scheme: Scheme, onClick: () -> Unit, enabled: Boolean = true) {
+internal fun JoinedScheme(address: String, scheme: Scheme, onClick: () -> Unit, enabled: Boolean = true) {
+    if (address.isBlank()) return
     val secure = scheme == Scheme.Https
     val says = if (secure) "Encrypted, https. Switch to http" else "Not encrypted, http. Switch to https"
     OctoTooltip(if (secure) "Switch to http" else "Switch to https") {
-        SchemePill(
+        SchemeWord(
             scheme.word,
-            lock = crispPainter(if (secure) OctoIcons.Lock else OctoIcons.LockOpen),
             carets = crispPainter(OctoIcons.UpDown),
-            secure = secure,
             changes = enabled,
             press = Modifier
                 .focusProperties { canFocus = false }
-                .hoverLift(RoundedCornerShape(7.dp), clickable = enabled)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                .clickable(enabled = enabled, interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = says },
         )
     }

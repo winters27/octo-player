@@ -347,7 +347,7 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                                         value = form.address,
                                         onChange = { if (!form.takeJoinLink(it, app.switching != null)) form.typeAddress(it) },
                                         placeholder = SignInWords.REQUIRED,
-                                        leading = { JoinedScheme(form.scheme, form::toggleScheme, enabled = !form.addressLocked) },
+                                        after = { JoinedScheme(form.address, form.scheme, form::toggleScheme, enabled = !form.addressLocked) },
                                         onSubmit = submit,
                                         focus = if (form.startsAtPassword) null else first,
                                         readOnly = form.addressLocked,
