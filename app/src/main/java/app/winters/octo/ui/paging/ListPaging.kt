@@ -108,6 +108,9 @@ class KeysetPagingSource<T : Any>(
     // A new filter's first rows: read from the top with no count yet.
     private val firstRows: Boolean = false,
     private val loaded: (PageRead<T>) -> Unit = {},
+    // Where the last refresh kept the screen's row, until the screen says
+    // where it stands.
+    private val kept: () -> Reanchor? = { null },
 ) : PagingSource<PageKey, ListItem<T>>() {
     override val jumpingSupported: Boolean get() = true
 
@@ -220,8 +223,9 @@ class KeysetPagingSource<T : Any>(
 
     // Where a refresh after this generation starts: the top for a new
     // question; around the place a jump landed when it is far from the rows
-    // read; around the screen's first visible row when it is among them;
-    // otherwise around the row nearest the screen's place.
+    // read; around the screen's first visible row when it is among them, or
+    // the row these pages or a later read kept for a screen yet to move to
+    // it; otherwise around the row nearest the screen's place.
     override fun getRefreshKey(state: PagingState<PageKey, ListItem<T>>): PageKey? {
         if (fromTop) return PageKey.Top
         val pages = state.pages
@@ -234,6 +238,10 @@ class KeysetPagingSource<T : Any>(
         }
         hint()?.let { key ->
             if (pages.any { page -> page.data.any { it.key == key } }) return PageKey.At(key, positionOf(pages, start) { it.key == key })
+        }
+        kept()?.let { row ->
+            val read = pages.firstNotNullOfOrNull { it.data.firstOrNull() }?.generation
+            if (read != null && row.generation >= read) return PageKey.At(row.key, row.index)
         }
         if (anchor == null) return state.firstItemOrNull()?.let { PageKey.At(it.key, start) }
         val item = state.closestItemToPosition(anchor) ?: return PageKey.Near(anchor)
