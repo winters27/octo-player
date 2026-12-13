@@ -316,6 +316,9 @@ public enum SettingsIndex {
     // Scrobbling
     public static let listenBrainz = SettingEntry("listenbrainz", .scrobbling, "ListenBrainz", "Add the songs you play to your profile",
                                                   ["scrobble", "history", "stats", "profile", "token"])
+    public static let listenServer = SettingEntry("listen_server", .scrobbling, "Plays go to",
+                                                  "ListenBrainz, or a Koito or Maloja server of your own",
+                                                  ["scrobble", "server address", "self-hosted", "own server", "listenbrainz", "api key"])
     public static let sendPlays = SettingEntry("send_plays", .scrobbling, "Send plays of", "All songs, or only songs on this phone",
                                                ["phone only", "all songs", "counted twice"])
     public static let nowPlaying = SettingEntry("now_playing", .scrobbling, "Show what I'm playing now", "Your profile shows the song while it plays",
@@ -363,7 +366,7 @@ public enum SettingsIndex {
         clearCache, downloadQuality, downloadFormat, streamFormat, wifiOnly, keepLiked, streamOnWifi, downloadedMusic,
         lyricsOnline, lyricsScreenOn, lyricsStyle, lyricsEmphasis, lyricsGlow, lyricsLift, lyricsMotionSpeed, lyricsInactiveScale,
         lyricsFade, lyricsCascade, lyricsKeepCompleted, lyricsArc, lyricsBloomFast, lyricsOutputTiming,
-        listenBrainz, sendPlays, nowPlaying, scrobblingDisconnect,
+        listenBrainz, listenServer, sendPlays, nowPlaying, scrobblingDisconnect,
         saveBackup, restoreBackup,
         version, whatsNew, checkUpdates, earlyVersions, checkNow, bugDetails, crashSend, crashReports,
     ]

@@ -3,7 +3,8 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Where plays go. The token is only ever sent here, over HTTPS.
+/// Where plays go unless the listener has a server of their own (see ListenServer). A token only ever
+/// goes to the server it was typed for.
 public let listenBrainzAPI = URL(string: "https://api.listenbrainz.org/")!
 
 /// Where the listener finds their token.
@@ -178,7 +179,7 @@ private struct ListenKey: Hashable {
 }
 
 /// The plays the next request carries: the oldest, up to the limit.
-public func nextBatch(_ queue: [Listen]) -> [Listen] { Array(queue.prefix(maxListensPerRequest)) }
+public func nextBatch(_ queue: [Listen], most: Int = maxListensPerRequest) -> [Listen] { Array(queue.prefix(most)) }
 
 /// "single" for one play, "import" for several.
 public func listenType(_ count: Int) -> String { count == 1 ? "single" : "import" }
@@ -258,6 +259,7 @@ public final class RateLimits: @unchecked Sendable {
     public func refused(retryInMs: Int64) { lock.withLock { blockedUntil = clock() + retryInMs } }
 }
 
+/// Who the token is for may be blank on a server of the listener's own.
 public enum TokenCheck: Sendable, Equatable {
     case valid(user: String)
     case invalid
@@ -274,6 +276,8 @@ public enum SubmitResult: Sendable, Equatable {
     case rateLimited(retryInMs: Int64)
     /// Could not reach ListenBrainz, or it had a problem of its own.
     case failed
+    /// A server of the listener's own answered, but not as a listen server.
+    case notListening
 }
 
 /// A token is letters, digits and dashes. Anything else is not one, and would not be a valid
@@ -282,6 +286,10 @@ public func looksLikeToken(_ token: String) -> Bool {
     (8...128).contains(token.count) && token.unicodeScalars.allSatisfy {
         ($0.isASCII && (CharacterSet.alphanumerics.contains($0))) || $0 == "-"
     }
+}
+
+public func looksLikeKey(_ key: String) -> Bool {
+    (1...256).contains(key.unicodeScalars.count) && key.unicodeScalars.allSatisfy { (33...126).contains($0.value) }
 }
 
 /// An answer from ListenBrainz: its status, body and the rate headers.
@@ -298,31 +306,36 @@ public struct ListenBrainzAnswer: Sendable {
 }
 
 /// Talks to ListenBrainz. Tokens are passed in for each call and never kept, printed or put in
-/// an address. `send` makes one request, nil when it could not be made.
+/// an address. `send` makes one request, nil when it could not be made. `ownServer` is a server of
+/// the listener's own, whose answers count only as JSON: something else may stand at a home address on
+/// another network.
 public actor ListenBrainzApi {
     public typealias Send = @Sendable (URLRequest) async -> ListenBrainzAnswer?
 
     private let send: Send
     private let base: URL
     private let limits: RateLimits
+    private let ownServer: Bool
     private let sleep: @Sendable (Int64) async -> Void
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
     static let defaultRetrySeconds: Int64 = 10
     static let maxRetrySeconds: Int64 = 60 * 60
+    static let mostNameCharacters = 100
 
-    public init(send: @escaping Send, base: URL = listenBrainzAPI, limits: RateLimits = RateLimits(),
+    public init(send: @escaping Send, base: URL = listenBrainzAPI, limits: RateLimits = RateLimits(), ownServer: Bool = false,
                 sleep: @escaping @Sendable (Int64) async -> Void = { ms in try? await Task.sleep(for: .milliseconds(ms)) }) {
         self.send = send
         self.base = base
         self.limits = limits
+        self.ownServer = ownServer
         self.sleep = sleep
     }
 
     /// Whether the token is good, and whose it is.
     public func validate(_ token: String) async -> TokenCheck {
-        guard looksLikeToken(token) else { return .invalid }
+        guard usable(token) else { return .invalid }
         var request = URLRequest(url: base.appendingPathComponent("1/validate-token"))
         request.httpMethod = "GET"
         request.setValue("Token \(token)", forHTTPHeaderField: "Authorization")
@@ -331,9 +344,9 @@ public actor ListenBrainzApi {
         case 200:
             let body = (try? JSONSerialization.jsonObject(with: answer.body)) as? [String: Any]
             let valid = body?["valid"] as? Bool == true
-            let user = body?["user_name"] as? String
-            if valid, let user, !user.trimmingCharacters(in: .whitespaces).isEmpty { return .valid(user: user) }
-            return .invalid
+            let user = String((body?["user_name"] as? String ?? "").trimmingCharacters(in: .whitespaces).prefix(Self.mostNameCharacters))
+            if valid, ownServer || !user.isEmpty { return .valid(user: user) }
+            return ownServer && body == nil ? .unreachable : .invalid
         case 400, 401: return .invalid
         default: return .unreachable
         }
@@ -354,20 +367,28 @@ public actor ListenBrainzApi {
     }
 
     private func post(_ token: String, _ body: [String: Any]) async -> SubmitResult {
-        guard looksLikeToken(token) else { return .unauthorized }
+        guard usable(token) else { return .unauthorized }
         var request = URLRequest(url: base.appendingPathComponent("1/submit-listens"))
         request.httpMethod = "POST"
         request.setValue("Token \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let answer = await call(request) else { return .failed }
+        if ownServer && answersOtherwise(answer) { return .notListening }
         switch answer.status {
         case 200..<300: return .sent
         case 401: return .unauthorized
-        case 400, 413: return .rejected
+        case 400, 409, 413: return .rejected
         case 429: return .rateLimited(retryInMs: retryIn(answer))
         default: return .failed
         }
+    }
+
+    private func usable(_ token: String) -> Bool { ownServer ? looksLikeKey(token) : looksLikeToken(token) }
+
+    private func answersOtherwise(_ answer: ListenBrainzAnswer) -> Bool {
+        if answer.status == 429 || answer.status >= 500 { return false }
+        return (300..<400).contains(answer.status) || answer.status == 404 || answer.status == 405 || jsonObject(in: answer.body) == nil
     }
 
     private func retryIn(_ answer: ListenBrainzAnswer) -> Int64 {
@@ -407,7 +428,8 @@ public actor ListenBrainzApi {
     }
 }
 
-/// Makes requests only to ListenBrainz: same scheme, host and port as `allowed`, no redirects,
+/// Makes requests only to ListenBrainz, or a server of the listener's own: same scheme, host and port
+/// as `allowed`, no redirects,
 /// the system's own certificate checks, no cookies or caches, and none of the signed-in server's
 /// headers. Anything else is refused before it is sent, so the token cannot go anywhere else.
 public final class ListenBrainzTransport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {

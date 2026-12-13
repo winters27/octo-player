@@ -959,15 +959,19 @@ public enum SendPlays: String, StoredChoice, Codable {
 }
 
 /// The ListenBrainz settings. `user` is who the saved token belongs to, or nil when none is saved.
+/// `server` is where the token goes: blank for ListenBrainz itself, or the address of a server of the
+/// listener's own. With no token saved it is one a backup named, for the form to start from.
 public struct ListenBrainzPrefs: Sendable, Equatable {
     public var enabled = false
     public var user: String?
     public var needsAttention = false
     public var sendPlays: SendPlays = .all
     public var nowPlaying = true
+    public var server = ""
 
     public init(enabled: Bool = false, user: String? = nil, needsAttention: Bool = false, sendPlays: SendPlays = .all,
-                nowPlaying: Bool = true) {
+                nowPlaying: Bool = true, server: String = "") {
+        self.server = server
         self.enabled = enabled
         self.user = user
         self.needsAttention = needsAttention
@@ -981,6 +985,10 @@ public struct ListenBrainzPrefs: Sendable, Equatable {
     public var keepsPlays: Bool { enabled && connected }
 
     public var sends: Bool { keepsPlays && !needsAttention }
+
+    public var ownServer: Bool { !server.isEmpty }
+
+    public var serverName: String { listenServerName(server) }
 }
 
 // MARK: Server

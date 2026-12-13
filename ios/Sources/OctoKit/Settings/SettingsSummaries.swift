@@ -125,7 +125,8 @@ public enum SettingsSummaries {
         if !prefs.enabled { return "Off" }
         if !prefs.connected { return "Not connected yet" }
         if prefs.needsAttention { return "Needs a new token" }
-        return "ListenBrainz as \(prefs.user ?? "")"
+        guard let user = prefs.user, !user.isEmpty else { return prefs.serverName }
+        return "\(prefs.serverName) as \(user)"
     }
 
     public static let backup = "Settings, playlists, likes and favorites"

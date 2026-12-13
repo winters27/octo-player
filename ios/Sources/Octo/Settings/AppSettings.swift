@@ -513,7 +513,8 @@ final class AppSettings {
             user: sealed ? store.string(forKey: Keys.user) : nil,
             needsAttention: store.bool(forKey: Keys.needsAttention),
             sendPlays: SendPlays.stored(store.string(forKey: Keys.sendPlays), or: .all),
-            nowPlaying: store.object(forKey: Keys.nowPlaying) as? Bool ?? true
+            nowPlaying: store.object(forKey: Keys.nowPlaying) as? Bool ?? true,
+            server: store.string(forKey: Keys.server) ?? ""
         )
     }
 
@@ -588,6 +589,7 @@ final class AppSettings {
         static let enabled = "enabled"
         static let user = "user"
         static let tokenSealed = "token_sealed"
+        static let server = "server"
         static let needsAttention = "needs_attention"
         static let sendPlays = "send_plays"
         static let nowPlaying = "now_playing"

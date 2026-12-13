@@ -263,7 +263,7 @@ import Testing
         offline.keepLiked = true
         offline.keptPlaylists = ["Gone", "Road trip"]
         b.offline = offline
-        b.listenBrainz = ListenBrainzBackup(enabled: true, sendPlays: .phoneOnly, nowPlaying: false)
+        b.listenBrainz = ListenBrainzBackup(enabled: true, sendPlays: .phoneOnly, nowPlaying: false, server: "http://koito.lan:4110")
         b.sortOrders = ["songs": "RecentlyAdded:desc", "albums": "Year:asc"]
         return b
     }
@@ -306,7 +306,7 @@ import Testing
         let lines = BackupPlanner.describe(withEverything)
         #expect(lines.first == "Settings: player, streaming, sound, library, cache and downloads, scrobbling, sort orders")
         #expect(lines.contains("2 playlists kept downloaded"))
-        #expect(lines.contains("ListenBrainz: connect again to send plays."))
+        #expect(lines.contains("koito.lan:4110: connect again to send plays."))
         var off = withEverything
         off.listenBrainz = ListenBrainzBackup(enabled: false)
         #expect(!BackupPlanner.describe(off).contains { $0.hasPrefix("ListenBrainz") })

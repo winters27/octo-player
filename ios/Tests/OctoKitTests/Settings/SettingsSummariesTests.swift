@@ -99,6 +99,10 @@ import Testing
         #expect(SettingsSummaries.scrobbling(ListenBrainzPrefs(enabled: true)) == "Not connected yet")
         #expect(SettingsSummaries.scrobbling(ListenBrainzPrefs(enabled: true, user: "me", needsAttention: true)) == "Needs a new token")
         #expect(SettingsSummaries.scrobbling(ListenBrainzPrefs(enabled: true, user: "me")) == "ListenBrainz as me")
+        var own = ListenBrainzPrefs(enabled: true, user: "me", server: "http://koito.lan:4110/apis/listenbrainz/")
+        #expect(SettingsSummaries.scrobbling(own) == "koito.lan:4110 as me")
+        own.user = ""
+        #expect(SettingsSummaries.scrobbling(own) == "koito.lan:4110")
     }
 
     @Test func aboutAndBackup() {

@@ -277,6 +277,7 @@ struct MainShell: View {
         .task(id: session.activeId) { await downloads.resume() }
         // The server's own updates are followed from the start, for the Settings tab's dot.
         .task { ServerUpdates.shared.start(session) }
+        .task { ListenBrainzSync.shared.start() }
         .onChange(of: session.client == nil) { _, _ in Task { await downloads.resume() } }
         .onChange(of: scenePhase, initial: true) { _, phase in
             downloads.setForeground(phase == .active)

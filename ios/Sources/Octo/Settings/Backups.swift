@@ -94,7 +94,7 @@ final class Backups {
         offline.keptPlaylists = offline.keptPlaylists.compactMap { names[$0] }.sorted()
         b.offline = offline
         let lb = settings.listenBrainz
-        b.listenBrainz = ListenBrainzBackup(enabled: lb.enabled, sendPlays: lb.sendPlays, nowPlaying: lb.nowPlaying)
+        b.listenBrainz = ListenBrainzBackup(enabled: lb.enabled, sendPlays: lb.sendPlays, nowPlaying: lb.nowPlaying, server: shownListenAddress(lb.server))
         b.homeSections = encodeHomeSections(settings.homeSections)
         b.keptStations = LiveRadioStore.shared.kept.stations
         return b
@@ -149,7 +149,7 @@ final class Backups {
             syncChoices.setNewPlaylistsOnServer(library.newPlaylistsOnServer)
         }
         if let lb = backup.listenBrainz {
-            ListenBrainzSync.shared.restoreChoices(enabled: lb.enabled, sendPlays: lb.sendPlays, nowPlaying: lb.nowPlaying)
+            ListenBrainzSync.shared.restoreChoices(enabled: lb.enabled, sendPlays: lb.sendPlays, nowPlaying: lb.nowPlaying, server: lb.server)
         }
         if let sections = backup.homeSections { settings.setHomeSections(homeSectionOrder(stored: sections)) }
         LiveRadioStore.shared.restore(backup.keptStations)

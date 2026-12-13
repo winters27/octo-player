@@ -191,25 +191,29 @@ public struct LyricsBackup: Codable, Sendable, Equatable {
 /// named by their name, since restored playlists get new ids.
 public typealias OfflineBackup = OfflinePrefs
 
-/// The ListenBrainz choices. Who was connected, and how, is never in a backup.
+/// The ListenBrainz choices, with the address of a server of the person's own when plays go to one.
+/// Who was connected, and how, is never in a backup.
 public struct ListenBrainzBackup: Codable, Sendable, Equatable {
     public var enabled = false
     public var sendPlays: SendPlays = .all
     public var nowPlaying = true
+    public var server = ""
 
-    public init(enabled: Bool = false, sendPlays: SendPlays = .all, nowPlaying: Bool = true) {
+    public init(enabled: Bool = false, sendPlays: SendPlays = .all, nowPlaying: Bool = true, server: String = "") {
+        self.server = server
         self.enabled = enabled
         self.sendPlays = sendPlays
         self.nowPlaying = nowPlaying
     }
 
-    enum CodingKeys: String, CodingKey { case enabled, sendPlays, nowPlaying }
+    enum CodingKeys: String, CodingKey { case enabled, sendPlays, nowPlaying, server }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = c.value(.enabled, or: false)
         sendPlays = c.choice(.sendPlays, or: .all)
         nowPlaying = c.value(.nowPlaying, or: true)
+        server = c.value(.server, or: "")
     }
 }
 
@@ -326,7 +330,8 @@ public enum BackupFile {
             ("lyrics", backup.lyrics.map(lyricsJSON)),
             ("offline", backup.offline.map(offlineJSON)),
             ("listenBrainz", backup.listenBrainz.map {
-                .object([("enabled", .bool($0.enabled)), ("sendPlays", .string($0.sendPlays.storedName)), ("nowPlaying", .bool($0.nowPlaying))])
+                .object([("enabled", .bool($0.enabled)), ("sendPlays", .string($0.sendPlays.storedName)), ("nowPlaying", .bool($0.nowPlaying)),
+                         ("server", .string($0.server))])
             }),
             ("homeSections", backup.homeSections.map { .string($0) }),
         ]
@@ -810,7 +815,7 @@ public enum BackupPlanner {
         if let kept = backup.offline?.keptPlaylists, !kept.isEmpty {
             lines.append(plural(kept.count, "playlist kept downloaded", "playlists kept downloaded"))
         }
-        if backup.listenBrainz?.enabled == true { lines.append("ListenBrainz: connect again to send plays.") }
+        if let listens = backup.listenBrainz, listens.enabled { lines.append("\(listenServerName(listens.server)): connect again to send plays.") }
         if let server = backup.server { lines.append("Server: \(server.address) as \(server.username). Sign in again to use it.") }
         return lines
     }

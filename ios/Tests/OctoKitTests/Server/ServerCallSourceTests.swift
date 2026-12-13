@@ -20,7 +20,7 @@ import Testing
     /// ListenBrainz, the radio catalog, the lyrics library, GitHub issue lookup), never to the server.
     static let outsideOnly: Set<String> = [
         "Octo/Playback/HlsStream.swift", "Octo/Playback/LiveStream.swift", "Octo/Discovery/StationLogo.swift",
-        "Octo/Settings/AppUpdates.swift", "OctoKit/Settings/ListenBrainz.swift", "OctoKit/Radio/LiveRadio.swift",
+        "Octo/Settings/AppUpdates.swift", "OctoKit/Settings/ListenBrainz.swift", "OctoKit/Settings/ListenServer.swift", "OctoKit/Radio/LiveRadio.swift",
         "OctoKit/LyricsEngine/OnlineLyrics.swift", "OctoKit/Diagnostics/GitHubIssues.swift",
     ]
 

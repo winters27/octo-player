@@ -167,9 +167,11 @@ public struct PlainAsk: Equatable, Sendable {
     public let detail: String
     public var refused: String { SignInWords.plainRefused(namedAddress(url)) }
 
-    public init(_ url: URL, search: AddressSearch, mode: AuthMode) {
+    public init(_ url: URL, search: AddressSearch, mode: AuthMode) { self.init(url, home: search.home, mode: mode) }
+
+    public init(_ url: URL, home: Bool, mode: AuthMode) {
         self.url = url
-        detail = SignInWords.plainDetail(namedAddress(url), home: search.home, mode: mode)
+        detail = SignInWords.plainDetail(namedAddress(url), home: home, mode: mode)
     }
 }
 
