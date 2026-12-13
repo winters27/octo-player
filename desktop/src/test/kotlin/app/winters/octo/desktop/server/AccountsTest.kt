@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.server
 
+import app.winters.octo.connection.SignInWords
 import app.winters.octo.data.HeaderDraft
 import app.winters.octo.desktop.FakeServer
 import app.winters.octo.desktop.secrets.SecretStore
@@ -306,9 +307,9 @@ class AccountsTest {
     }
 
     @Test
-    fun anHttpsHomeAddressThatCannotConnectSuggestsHttp() = runTest {
+    fun anHttpsAddressThatCannotConnectIsNeverToldToUseHttp() = runTest {
         val failed = accounts.test("https://127.0.0.1:1", "winters", "pw") as TestOutcome.Failed
-        assertTrue(failed.message, failed.message.endsWith("Switch to http:// and try again."))
+        assertEquals(SignInWords.UNREACHABLE, failed.message)
     }
 
     @Test

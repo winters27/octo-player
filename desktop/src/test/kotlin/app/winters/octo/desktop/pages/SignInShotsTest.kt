@@ -2,11 +2,16 @@ package app.winters.octo.desktop.pages
 
 import app.winters.octo.connection.GatewayWords
 import app.winters.octo.connection.SignInWords
+import app.winters.octo.connection.plainAsk
 import app.winters.octo.desktop.a11y.A11yScene
 import app.winters.octo.desktop.a11y.name
 import app.winters.octo.desktop.server.CertificateQuestion
 import app.winters.octo.desktop.settings.SavedServer
 import app.winters.octo.subsonic.AuthMode
+import app.winters.octo.subsonic.Scheme
+import app.winters.octo.subsonic.SchemeSource
+import app.winters.octo.subsonic.addressSearch
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import app.winters.octo.subsonic.FamilyHandOverLink
 import app.winters.octo.subsonic.FamilyInviteLink
 import app.winters.octo.subsonic.gateway.Gateway
@@ -159,5 +164,38 @@ class SignInShotsTest {
         s.fill()
         s.onUi { s.app.signInForm.question = CertificateQuestion("music.example.com", "AB".repeat(32)) }
         s.keep("trust-octo")
+    }
+
+    // A server at home typed as its bare address, and the same with the
+    // pointer over the scheme.
+    @Test(timeout = 300_000)
+    fun aHomeAddress() {
+        for (theme in ThemeChoice.entries) {
+            open(1_280, 720, theme) { s ->
+                s.onUi { s.app.signInForm.typeAddress("192.168.1.50:5274") }
+                s.keep("http-${theme.name.lowercase()}")
+            }
+        }
+        open(1_280, 720, text = 1.3f) { s ->
+            s.onUi { s.app.signInForm.typeAddress("192.168.1.50:5274") }
+            s.keep("http-text130")
+        }
+    }
+
+    // Plain http asked about first, and what a search that found nothing
+    // says, over the page and in the smallest window.
+    @Test(timeout = 300_000)
+    fun aServerWithoutHttps() {
+        val far = "http://music.example.com:5274/".toHttpUrl()
+        for ((name, theme, text) in listOf(Triple("octo", ThemeChoice.Octo, 1f), Triple("daylight", ThemeChoice.Daylight, 1f), Triple("text130", ThemeChoice.Octo, 1.3f))) {
+            open(1_280, 720, theme, text) { s ->
+                s.onUi { s.app.signInForm.typeAddress("music.example.com") }
+                val search = addressSearch("music.example.com", Scheme.Https, SchemeSource.Automatic)!!
+                s.onUi { s.app.signInForm.result = false to SignInWords.missed(search)!! }
+                s.keep("nowhere-$name")
+                s.onUi { s.app.signInForm.plainAsk = plainAsk(far, search, AuthMode.Token) }
+                s.keep("plain-question-$name")
+            }
+        }
     }
 }

@@ -3,13 +3,10 @@ package app.winters.octo.desktop.server
 import app.winters.octo.desktop.pages.SignInForm
 import app.winters.octo.desktop.settings.SavedServer
 import app.winters.octo.subsonic.Scheme
-import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.subsonic.automaticScheme
 import app.winters.octo.subsonic.serverUrl
 import app.winters.octo.subsonic.shownAddress
 import app.winters.octo.subsonic.splitScheme
-import java.net.ConnectException
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -93,14 +90,5 @@ class ServerAddressTest {
         assertFalse(form.rememberPassword)
         assertTrue(form.startsAtPassword)
         assertFalse(SignInForm().startsAtPassword)
-    }
-
-    @Test
-    fun anHttpsHomeAddressThatCannotConnectGetsAHint() {
-        val down = SubsonicException.Unreachable(ConnectException("refused"))
-        assertTrue(homeHttpsHint("https://192.168.1.20:4533/".toHttpUrl(), down).contains("Switch to http://"))
-        assertEquals("", homeHttpsHint("http://192.168.1.20:4533/".toHttpUrl(), down))
-        assertEquals("", homeHttpsHint("https://music.example.com/".toHttpUrl(), down))
-        assertEquals("", homeHttpsHint("https://192.168.1.20/".toHttpUrl(), SubsonicException.WrongCredentials("no")))
     }
 }

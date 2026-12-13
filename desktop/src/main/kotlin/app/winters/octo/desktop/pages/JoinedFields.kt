@@ -30,9 +30,7 @@ import androidx.compose.ui.unit.dp
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.design.Corner
 import app.winters.octo.design.FocusRing
-import app.winters.octo.design.Glyph
 import app.winters.octo.design.HorizonType
-import app.winters.octo.design.IconSize
 import app.winters.octo.design.JoinedField
 import app.winters.octo.design.JoinedRow
 import app.winters.octo.design.OctoColors
@@ -40,11 +38,13 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoSwitch
 import app.winters.octo.design.OctoTooltip
 import app.winters.octo.design.ProgressRing
+import app.winters.octo.design.SchemePill
 import app.winters.octo.design.Space
 import app.winters.octo.design.SwitchSize
 import app.winters.octo.design.Txt
 import app.winters.octo.design.crispPainter
 import app.winters.octo.design.hoverLift
+import app.winters.octo.subsonic.Scheme
 
 // The joined rows every sign-in form is made of, in the page's panel and in
 // a sheet's card: a field, what a hand-over is doing, and the remember
@@ -139,28 +139,25 @@ internal fun JoinedSwitchRow(title: String, description: String, on: Boolean, ch
     }
 }
 
-// The scheme before the address: a lock and "https://", or an open lock and
-// "http://", in quieter words, so the address reads whole. A click switches
-// between them. Not `enabled`, it only shows the scheme.
+// The scheme before the address, as a button (see SchemePill). A click
+// switches between https and http. Not `enabled`, it only shows the scheme.
 @Composable
-internal fun JoinedScheme(prefix: String, onClick: () -> Unit, enabled: Boolean = true) {
-    val shape = RoundedCornerShape(6.dp)
-    val secure = prefix == "https://"
-    val other = if (secure) "http://" else "https://"
-    OctoTooltip("Switch to $other") {
-        Row(
-            Modifier
+internal fun JoinedScheme(scheme: Scheme, onClick: () -> Unit, enabled: Boolean = true) {
+    val secure = scheme == Scheme.Https
+    val says = if (secure) "Encrypted, https. Switch to http" else "Not encrypted, http. Switch to https"
+    OctoTooltip(if (secure) "Switch to http" else "Switch to https") {
+        SchemePill(
+            scheme.word,
+            lock = crispPainter(if (secure) OctoIcons.Lock else OctoIcons.LockOpen),
+            carets = crispPainter(OctoIcons.UpDown),
+            secure = secure,
+            changes = enabled,
+            press = Modifier
                 .focusProperties { canFocus = false }
-                .hoverLift(shape, clickable = enabled)
+                .hoverLift(RoundedCornerShape(7.dp), clickable = enabled)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = "Switch to $other" }
-                .padding(end = 1.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Glyph(if (secure) OctoIcons.Lock else OctoIcons.LockOpen, size = IconSize.Table, tint = if (secure) OctoColors.Accent else OctoColors.TextMuted)
-            Txt(prefix, HorizonType.value, OctoColors.TextMuted, control = true)
-        }
+                .semantics { contentDescription = says },
+        )
     }
 }
 

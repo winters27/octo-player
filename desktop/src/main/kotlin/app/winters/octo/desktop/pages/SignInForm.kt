@@ -46,7 +46,11 @@ import app.winters.octo.connection.keepsPassword as keepsPasswordRule
 import app.winters.octo.connection.keyShown as keyShownRule
 import app.winters.octo.connection.pointTo as pointToRule
 import app.winters.octo.connection.sending as sendingRule
+import app.winters.octo.connection.PlainAsk
+import app.winters.octo.connection.plainAsk
+import app.winters.octo.connection.wordsAfterSearch
 import app.winters.octo.desktop.server.API_KEY_EXTENSION
+import app.winters.octo.desktop.server.Accounts
 import app.winters.octo.desktop.server.CertificateChoice
 import app.winters.octo.desktop.server.CertificateDraft
 import app.winters.octo.desktop.server.CertificateLoad
@@ -58,13 +62,18 @@ import app.winters.octo.desktop.server.SignInRequest
 import app.winters.octo.desktop.server.accountLine
 import app.winters.octo.desktop.settings.SavedServer
 import app.winters.octo.desktop.settings.name
+import app.winters.octo.subsonic.AddressResult
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.subsonic.Scheme
+import app.winters.octo.subsonic.SchemeSource
+import app.winters.octo.subsonic.addressSearch
+import app.winters.octo.subsonic.afterTyping
 import app.winters.octo.subsonic.automaticScheme
 import app.winters.octo.subsonic.gateway.Gateway
 import app.winters.octo.subsonic.gateway.GatewayKind
 import app.winters.octo.subsonic.isPrivateHost
 import app.winters.octo.subsonic.serverUrl
+import app.winters.octo.subsonic.shownAddress
 import app.winters.octo.subsonic.splitScheme
 import kotlinx.coroutines.Job
 import okhttp3.HttpUrl
@@ -102,8 +111,15 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
     var scheme by mutableStateOf(Scheme.Https)
         private set
 
-    // Picked by hand (or typed, or remembered): no longer follows the address.
-    private var schemePicked = false
+    private var schemeSource = SchemeSource.Automatic
+
+    // A server that answers only over plain http, where the person has to
+    // agree to that first.
+    var plainAsk by mutableStateOf<PlainAsk?>(null)
+        internal set
+
+    // What the last search for the server came to when it found none.
+    private var missed: String? = null
 
     var username by mutableStateOf(last?.username.orEmpty())
     var password by mutableStateOf("")
@@ -179,6 +195,9 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
 
     // A certificate the system does not trust, waiting for an answer.
     var question by mutableStateOf<CertificateQuestion?>(null)
+
+    // Either question waiting for an answer.
+    val asking: Boolean get() = question != null || plainAsk != null
 
     // The client certificate: what the form started with, what a sign-in
     // sends now (see CertificateDraft), and what reading the one the row
@@ -328,7 +347,7 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
 
     init {
         if (last != null) {
-            typeAddress(last.address.removeSuffix("/"))
+            typeAddress(last.address.removeSuffix("/"), given = true)
             headerList = headerList.replaced(last.headerNames.map { HeaderDraft(it, "", saved = true) })
             link = link.filled(LinkAnchor(last.address, last.home, last.username))
         }
@@ -340,19 +359,21 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
 
     // Takes what was typed or pasted into the address field. A full address
     // sets the scheme and leaves the rest; otherwise the scheme follows the
-    // address until one is picked: http at home, https anywhere else.
-    fun typeAddress(text: String) {
+    // address until one is picked: http at home, https anywhere else. `given`
+    // is an address a kept server, a link or a received sign-in brought, used
+    // as it is.
+    fun typeAddress(text: String, given: Boolean = false) {
         if (addressLocked) return
         val before = attemptAddress
         val was = scheme to address
         val (typed, rest) = splitScheme(text)
+        schemeSource = if (given) SchemeSource.Given else schemeSource.afterTyping(rest, typed, scheme)
         if (typed != null) {
             scheme = typed
-            schemePicked = true
             address = rest
         } else {
             address = text
-            if (!schemePicked) scheme = automaticScheme(text)
+            if (schemeSource == SchemeSource.Automatic) scheme = automaticScheme(text)
         }
         result = null
         movedFrom(before)
@@ -364,11 +385,67 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
         if (addressLocked) return
         val before = attemptAddress
         scheme = if (scheme == Scheme.Https) Scheme.Http else Scheme.Https
-        schemePicked = true
+        schemeSource = SchemeSource.Picked
         result = null
         movedFrom(before)
         edited()
     }
+
+    // Finds how a typed address answers before anything private is sent to
+    // it, and shows the address found in the field. False when the try stops
+    // there: the person is asked about plain http first, or changed the
+    // address meanwhile.
+    suspend fun findAddress(accounts: Accounts): Boolean {
+        missed = null
+        val kept = accounts.servers.flatMap { listOf(it.address, it.home) }.mapNotNull { it?.toHttpUrlOrNull() }
+        val search = addressSearch(address, scheme, schemeSource, kept, plainRefused = gatewayKind != GatewayKind.None) ?: return true
+        val typed = attemptAddress
+        val found = accounts.look(search)
+        if (attemptAddress != typed) return false
+        when (found) {
+            is AddressResult.Found -> useFound(found.url)
+            is AddressResult.AsksFirst -> {
+                plainAsk = plainAsk(found.url, search, mode)
+                return false
+            }
+            is AddressResult.NotFound -> {
+                missed = SignInWords.missed(search)
+                show(found.url)
+            }
+        }
+        return true
+    }
+
+    private fun useFound(found: HttpUrl) {
+        show(found)
+        schemeSource = SchemeSource.Found
+    }
+
+    private fun show(url: HttpUrl) {
+        val before = attemptAddress
+        val was = scheme to address
+        scheme = if (url.isHttps) Scheme.Https else Scheme.Http
+        if (attemptAddress != url.toString()) address = splitScheme(shownAddress(url)).second
+        movedFrom(before)
+        if (scheme to address != was) edited()
+    }
+
+    // The person agreed to plain http: the address asked about is used from
+    // here on.
+    fun usePlain() {
+        val asked = plainAsk ?: return
+        plainAsk = null
+        useFound(asked.url)
+    }
+
+    fun refusePlain() {
+        val asked = plainAsk ?: return
+        plainAsk = null
+        result = false to asked.refused
+    }
+
+    // A failed try's words, with what the search before it tried.
+    fun failure(message: String): Pair<Boolean, String> = false to wordsAfterSearch(message, missed)
 
     // The address, its scheme or the home changed: the form is no longer the
     // saved server's, and a link is compared with what was typed.
@@ -588,7 +665,7 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
     // any other link is refused with the open sign-in's words, and the held
     // step, the address and the home stay as they are.
     fun take(link: FamilyLink, switching: Boolean = false) {
-        val action = this.link.take(linkFacts(link), busy = busy || question != null || switching, home = home)
+        val action = this.link.take(linkFacts(link), busy = busy || asking || switching, home = home)
         val holds = signedUp != null || received != null
         if (action is LinkAction.Take && holds && (action.kind == LinkTake.Forget || !sameToken(link))) {
             this.link = this.link.noted(SignInWords.LINK_WHILE_SIGN_IN_OPEN)
@@ -596,7 +673,7 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
         }
         if (action is LinkAction.Take) {
             if (action.kind == LinkTake.Forget) forgetServerDetails(namedUsername(link))
-            action.address?.let(::typeAddress)
+            action.address?.let { typeAddress(it, given = true) }
             action.home?.let { home = it }
             invite = null
             handOver = null
@@ -701,7 +778,7 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
     // form starts over and takes that server and home, so a retry keeps them.
     fun adopt(action: ReceivedAction.ForgetAndAdopt, linkUsername: String?) {
         forgetServerDetails(linkUsername)
-        typeAddress(action.address)
+        typeAddress(action.address, given = true)
         home = action.home
         link = link.adopted(action)
     }

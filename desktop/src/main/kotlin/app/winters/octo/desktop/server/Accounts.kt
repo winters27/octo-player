@@ -50,8 +50,13 @@ import app.winters.octo.subsonic.gateway.GatewayNames
 import app.winters.octo.subsonic.gateway.savedGatewayKind
 import app.winters.octo.subsonic.gateway.savedGatewayNames
 import app.winters.octo.subsonic.gatewayOrigins
+import app.winters.octo.subsonic.AddressResult
+import app.winters.octo.subsonic.AddressSearch
+import app.winters.octo.subsonic.LOOK_SECONDS
 import app.winters.octo.subsonic.isPrivateHost
+import app.winters.octo.subsonic.lookAt
 import app.winters.octo.subsonic.normalizeServerUrl
+import app.winters.octo.subsonic.run
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -1052,6 +1057,11 @@ class Accounts(
         return CheckClient(own, builder.build())
     }
 
+    // Asks the addresses of a search who they are, through a client that
+    // knows nothing about any server or the form.
+    suspend fun look(search: AddressSearch): AddressResult =
+        checkClient(emptyList(), emptyMap(), null, LOOK_SECONDS).use { own -> search.run { lookAt(it, own.http) } }
+
     // The headers a family invite or hand-over asks for, from the form:
     // its rows, with saved values filled in from a server kept at its
     // address, and its sign-in page fields; or what is wrong with them.
@@ -1355,7 +1365,7 @@ class Accounts(
                 return when (legacyRetry(e, mode, main)) {
                     LegacyRetry.Retry -> attempt(request, editing, AuthMode.LegacyPassword, tried)
                     LegacyRetry.Unsafe -> Attempt.Failed(SignInWords.LEGACY_UNSAFE, tried = tried)
-                    LegacyRetry.None -> Attempt.Failed(e.userMessage() + homeHttpsHint(main, e), (e as? SubsonicException.NotSubsonic)?.gateway, tried = tried)
+                    LegacyRetry.None -> Attempt.Failed(e.userMessage(), (e as? SubsonicException.NotSubsonic)?.gateway, tried = tried)
                 }
             }
             // A home address with a certificate the system does not trust is
@@ -1537,12 +1547,6 @@ fun headersAccount(address: String): String = "headers@$address"
 private val headersJson = Json { ignoreUnknownKeys = true }
 private val headerList = ListSerializer(ServerHeader.serializer())
 private val certJson = Json { ignoreUnknownKeys = true }
-
-// A hint for an https address on the home network that could not be
-// reached: servers at home often speak only plain http. A certificate from
-// a distrusted authority did reach the server, so it gets no hint.
-fun homeHttpsHint(url: HttpUrl, e: Throwable): String =
-    if (e is SubsonicException.Unreachable && url.isHttps && isPrivateHost(url) && !e.isDistrusted()) " Home servers often use http://. Switch to http:// and try again." else ""
 
 // What to tell someone when a request fails, in the phone app's words. A
 // sign-in page in front of the server is named, with how to get through.

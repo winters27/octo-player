@@ -358,8 +358,8 @@ private fun serverSheet(
         scrim = true,
         scrollsItself = true,
         first = first,
-        busy = { signInOpen(form.committing, form.question != null, form.received != null, form.signedUp != null) },
-        open = { signInOpen(form.busy, form.question != null, form.received != null, form.signedUp != null) },
+        busy = { signInOpen(form.committing, form.asking, form.received != null, form.signedUp != null) },
+        open = { signInOpen(form.busy, form.asking, form.received != null, form.signedUp != null) },
         noteLink = form::noteLink,
     ) { close ->
         key(opening) { CompositionLocalProvider(LocalInSheet provides true) { ServerSheet(app, kind, server, form, first, close) } }
@@ -413,8 +413,12 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
         form.busy = true
         form.waiting = false
         form.result = null
-        val tried = form.attemptAddress
         scope.launch {
+            if (!form.findAddress(app.accounts)) {
+                form.busy = false
+                return@launch
+            }
+            val tried = form.attemptAddress
             when (val tested = app.accounts.test(form.request(), keptId = server?.id?.takeIf { form.keepsSecret })) {
                 is TestOutcome.Reached -> {
                     form.tried(tested.tried)
@@ -422,7 +426,7 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
                     form.result = true to tested.facts.summary()
                 }
                 is TestOutcome.Failed -> {
-                    form.result = false to tested.message
+                    form.result = form.failure(tested.message)
                     form.failed(tried, tested.gateway)
                     form.tried(tested.tried)
                     if (tested.certificate) form.askForCertificate()
@@ -450,8 +454,12 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
         // Taken now, so a switch, sign-out or removal asked for while this
         // is checked comes after it.
         val ticket = app.accounts.ticket()
-        val tried = form.attemptAddress
         scope.launch {
+            if (!form.findAddress(app.accounts)) {
+                form.busy = false
+                return@launch
+            }
+            val tried = form.attemptAddress
             val outcome = saveSheet(app.accounts, kind, server, form, ticket)
             form.busy = false
             when (outcome) {
@@ -471,7 +479,7 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
                     app.scope.launch { app.serverFacts.refresh() }
                 }
                 is SignInOutcome.Failed -> {
-                    form.result = false to outcome.message
+                    form.result = form.failure(outcome.message)
                     form.failed(tried, outcome.gateway)
                     form.tried(outcome.tried)
                     if (outcome.certificate) form.askForCertificate()
@@ -508,6 +516,21 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
         }
         return
     }
+    val plain = form.plainAsk
+    if (plain != null) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            PlainQuestion(
+                plain,
+                onUse = {
+                    form.usePlain()
+                    again?.invoke()
+                },
+                onCancel = form::refusePlain,
+            )
+            LinkNote(form)
+        }
+        return
+    }
 
     FormSheetTitle(
         when (kind) {
@@ -538,9 +561,9 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
                         SignInWords.SERVER_ADDRESS,
                         OctoIcons.Globe,
                         value = form.address,
-                        onChange = form::typeAddress,
+                        onChange = { form.typeAddress(it) },
                         placeholder = SignInWords.REQUIRED,
-                        leading = { JoinedScheme(form.scheme.prefix, form::toggleScheme) },
+                        leading = { JoinedScheme(form.scheme, form::toggleScheme) },
                         onSubmit = ::save,
                         focus = if (kind == SheetKind.Add || kind == SheetKind.Secure) first else null,
                     )

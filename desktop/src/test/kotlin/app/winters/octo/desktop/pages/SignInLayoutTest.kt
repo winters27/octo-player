@@ -1775,6 +1775,20 @@ class SignInLayoutTest {
         }
     }
 
+    // What a try came to is brought clear of the window's foot where the page
+    // is taller than the window. Red when it only appears under the fold.
+    @Test(timeout = 120_000)
+    fun whatATryCameToIsBroughtIntoView() {
+        page(height = 560).use { s ->
+            s.fill("https://music.example.com")
+            s.onUi { s.app.signInForm.result = false to SignInWords.nowhereOnPorts("music.example.com") }
+            s.settle(900).close()
+            val words = s.text(SignInWords.nowhereOnPorts("music.example.com"))
+            val foot = scrollOf(words).boundsInRoot.bottom
+            assertTrue("the words end at ${words.boundsInRoot.bottom} of $foot", words.positionInRoot.y + words.size.height <= foot - 20f)
+        }
+    }
+
     // Pictures for the polish pass, in desktop/build/shots. They run only
     // with OCTO_SHOTS=1, and each first checks the state it pictures.
 

@@ -275,7 +275,7 @@ fun AppState.openJoinLink(url: String) {
 fun AppState.openFamilyLink(link: FamilyLink) {
     if (connection == null) {
         val form = signInForm
-        if (switching != null || signInOpen(form.busy, form.question != null, form.received != null, form.signedUp != null)) {
+        if (switching != null || signInOpen(form.busy, form.asking, form.received != null, form.signedUp != null)) {
             form.noteLink(SignInWords.LINK_WHILE_SIGN_IN_OPEN)
             return
         }
@@ -298,8 +298,8 @@ fun AppState.openFamilyLink(link: FamilyLink) {
         maxHeight = SettingsSize.SheetMax,
         scrim = true,
         scrollsItself = true,
-        busy = { signInOpen(form.committing, form.question != null, form.received != null, form.signedUp != null) },
-        open = { signInOpen(form.busy, form.question != null, form.received != null, form.signedUp != null) },
+        busy = { signInOpen(form.committing, form.asking, form.received != null, form.signedUp != null) },
+        open = { signInOpen(form.busy, form.asking, form.received != null, form.signedUp != null) },
         noteLink = form::noteLink,
         link = true,
     ) { close -> CompositionLocalProvider(LocalInSheet provides true) { LinkSheet(this@openFamilyLink, form, close) } }

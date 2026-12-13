@@ -454,7 +454,7 @@ class ContrastTest {
                     Triple(SIGN_IN_INTRO, "line (secondary)", 4.5),
                     Triple(SIGN_IN_KINDS, "second line (secondary)", 4.5),
                     Triple(SignInWords.SERVER_ADDRESS, "field name (muted)", 4.5),
-                    Triple("https://", "scheme (muted)", 4.5),
+                    Triple("https", "scheme button (main)", 7.0),
                     Triple(SignInWords.REQUIRED, "placeholder (muted)", 4.5),
                     Triple("Remember password", "switch name (secondary)", 4.5),
                     Triple(rememberCaption(true), "switch line (muted)", 4.5),
