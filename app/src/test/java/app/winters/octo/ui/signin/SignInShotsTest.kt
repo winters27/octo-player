@@ -1,7 +1,11 @@
 package app.winters.octo.ui.signin
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.captureToImage
@@ -12,11 +16,18 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import app.winters.octo.connection.SignInWords
+import app.winters.octo.connection.plainAsk
 import app.winters.octo.data.SignInError
+import app.winters.octo.design.OctoColors
 import app.winters.octo.design.ProvideOctoTheme
+import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.subsonic.FamilyInviteLink
+import app.winters.octo.subsonic.Scheme
+import app.winters.octo.subsonic.SchemeSource
 import app.winters.octo.subsonic.SubsonicException
+import app.winters.octo.subsonic.addressSearch
 import app.winters.octo.subsonic.gateway.Gateway
 import app.winters.octo.testing.DrawnIcons
 import app.winters.octo.testing.PageLocals
@@ -25,8 +36,10 @@ import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.ThemeChoice
 import app.winters.octo.theme.resolvePalette
 import app.winters.octo.ui.common.LocalIconVectors
+import app.winters.octo.ui.common.PopupQuestion
 import app.winters.octo.ui.family.HandOverSignIn
 import app.winters.octo.ui.nav.ServerForm
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -199,6 +212,61 @@ class SignInShotsTest {
         open()
         fill()
         save("small-octo")
+    }
+
+    private fun atHome(theme: ThemeChoice) {
+        open(theme)
+        ui.compose.runOnIdle { vm.typeAddress("192.168.1.50:5274") }
+        save("http-${theme.name.lowercase()}")
+    }
+
+    @Test fun atHomeOcto() = atHome(ThemeChoice.Octo)
+
+    @Test fun atHomeDaylight() = atHome(ThemeChoice.Daylight)
+
+    // The question before plain http, in the card the phone's pop-up gives it;
+    // the pop-up's own window cannot be built in a unit test.
+    private fun withoutHttps(name: String, theme: ThemeChoice = ThemeChoice.Octo, text: Float = 1f) {
+        val typed = "music.example.com"
+        val ask = plainAsk("http://$typed:5274/".toHttpUrl(), addressSearch(typed, Scheme.Https, SchemeSource.Automatic)!!, AuthMode.Token)
+        ui.compose.setContent {
+            val density = LocalDensity.current.density
+            PageLocals {
+                CompositionLocalProvider(LocalDensity provides Density(density, text)) {
+                    ProvideOctoTheme(resolvePalette(theme, AccentChoice.Octo, null, false)) {
+                        Box(Modifier.background(OctoColors.Background).padding(12.dp)) {
+                            PopupQuestion(SignInWords.PLAIN_TITLE, ask.detail, SignInWords.PLAIN_CONFIRM, onConfirm = {}, onCancel = {}, width = 380.dp)
+                        }
+                    }
+                }
+            }
+        }
+        save("plain-question-$name")
+    }
+
+    @Test fun withoutHttpsOcto() = withoutHttps("octo")
+
+    @Test fun withoutHttpsDaylight() = withoutHttps("daylight", ThemeChoice.Daylight)
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun withoutHttpsSmallLargeText() = withoutHttps("small-text130", text = 1.3f)
+
+    @Test
+    fun nowhereOcto() {
+        harness.server.close()
+        open()
+        ui.compose.runOnIdle {
+            vm.typeAddress("192.168.1.50")
+            vm.username = "mina"
+            vm.password = "bright-river-stone"
+        }
+        harness.signIns.hold("mina")
+        vm.submit()
+        harness.signIns.awaitCall("mina")
+        harness.signIns.release("mina", SignInError.Failed(SubsonicException.Unreachable(java.io.IOException("refused"))) to null)
+        harness.settle(vm)
+        save("nowhere-octo")
     }
 
     @Test

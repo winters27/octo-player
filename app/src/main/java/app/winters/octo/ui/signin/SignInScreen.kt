@@ -17,7 +17,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.overscroll
@@ -33,7 +31,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.withoutEventHandling
 import androidx.compose.foundation.withoutVisualEffect
@@ -54,7 +51,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -95,6 +91,7 @@ import app.winters.octo.R
 import app.winters.octo.connection.AdvancedGroup
 import app.winters.octo.connection.AdvancedRow
 import app.winters.octo.connection.GatewayWords
+import app.winters.octo.connection.PlainAsk
 import app.winters.octo.connection.SignInVisit
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.connection.advancedLayout
@@ -108,12 +105,12 @@ import app.winters.octo.design.HorizonPlan
 import app.winters.octo.design.HorizonScene
 import app.winters.octo.design.HorizonState
 import app.winters.octo.design.HorizonTitle
-import app.winters.octo.design.HorizonType
 import app.winters.octo.design.JoinedDivider
 import app.winters.octo.design.JoinedPanel
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.design.SchemePill
 import app.winters.octo.design.WideButton
 import app.winters.octo.design.saidAfter
 import app.winters.octo.subsonic.AuthMode
@@ -304,6 +301,7 @@ fun SignInScreen(
     // composed last wins).
     BackHandler(enabled = vm.scanning) { closeScanner() }
     TrustSheet(vm.question?.let { TrustAsk(it.host, it.fingerprint) }, onTrust = vm::trust, onCancel = vm::distrust)
+    PlainSheet(vm.plainAsk, onUse = vm::usePlain, onCancel = vm::refusePlain)
 }
 
 // The sign-in page: Octo's octopus on a planet's lit edge (HorizonScene),
@@ -791,30 +789,24 @@ private const val OCTOPUS_LEFT = 72.6376f
 private const val OCTOPUS_TOP = 78.3519f
 private const val OCTOPUS_WIDE = 537f * 0.265782f
 
-// The start of the address: a lock and "https://", or an open lock and
-// "http://", in quieter words, so the address reads whole. A tap switches
-// between them; it is picked by itself as the address is typed (http at
-// home, https anywhere else). While the address is held (a finished sign-up
-// signs in there) it takes no tap.
+// The start of the address, as a button (see SchemePill). A tap switches
+// between https and http; it is picked by itself as the address is typed
+// (http at home, https anywhere else), and a sign-in finds the one that
+// works. While the address is held (a finished sign-up signs in there) it
+// takes no tap.
 @Composable
 private fun SchemeButton(scheme: Scheme, enabled: Boolean, onClick: () -> Unit) {
     val secure = scheme == Scheme.Https
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(6.dp))
+    SchemePill(
+        scheme.word,
+        lock = octoIcon(if (secure) OctoIcons.Lock else OctoIcons.LockOpen),
+        carets = octoIcon(OctoIcons.UpDown),
+        secure = secure,
+        changes = enabled,
+        press = Modifier
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = if (secure) "Use http" else "Use https", onClick = onClick)
-            .semantics { contentDescription = if (secure) "Encrypted, https" else "Not encrypted, http" }
-            .padding(end = 1.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            octoIcon(if (secure) OctoIcons.Lock else OctoIcons.LockOpen),
-            contentDescription = null,
-            tint = if (secure) OctoColors.Accent else OctoColors.TextMuted,
-            modifier = Modifier.padding(end = 5.dp).size(16.dp),
-        )
-        Text(scheme.prefix, style = HorizonType.value, color = OctoColors.TextMuted, maxLines = 1)
-    }
+            .semantics { contentDescription = if (secure) "Encrypted, https" else "Not encrypted, http" },
+    )
 }
 
 // How the connection travels, as a note under the main card with its lock:
@@ -1108,6 +1100,33 @@ private fun ClientCertificate(vm: SignInViewModel) {
 // A date in the phone's own way of writing one.
 private fun dateWords(date: Date): String =
     DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).format(date.toInstant().atZone(ZoneId.systemDefault()))
+
+// Asks before a server that answers only over plain http is signed in to.
+// Like the certificate question, a tap outside leaves it waiting.
+@Composable
+private fun PlainSheet(ask: PlainAsk?, onUse: () -> Unit, onCancel: () -> Unit) = GlassPopup(
+    visible = ask != null,
+    anchor = null,
+    onDismiss = {},
+    backdrop = LocalHaze.current,
+    title = SignInWords.PLAIN_TITLE,
+    maxWidth = 380.dp,
+    onBack = {
+        onCancel()
+        true
+    },
+) {
+    val shown = rememberLast(ask) ?: return@GlassPopup
+    PopupQuestion(
+        SignInWords.PLAIN_TITLE,
+        shown.detail,
+        SignInWords.PLAIN_CONFIRM,
+        onConfirm = onUse,
+        onCancel = onCancel,
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        width = 380.dp,
+    )
+}
 
 // A certificate to ask about: the host that showed it and its fingerprint.
 internal data class TrustAsk(val host: String, val fingerprint: String)

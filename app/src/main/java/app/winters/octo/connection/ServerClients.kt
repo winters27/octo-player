@@ -2,6 +2,7 @@ package app.winters.octo.connection
 
 import android.content.Context
 import app.winters.octo.BuildConfig
+import app.winters.octo.subsonic.LOOK_SECONDS
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -29,17 +30,19 @@ class ServerClients @Inject constructor(
     // refused, to ask about (joining a family pairs before signing in).
     override fun forJoin(main: HttpUrl, settings: ConnectionSettings, seconds: Long): Pair<OkHttpClient, ConnectionSecurity> = clientFor(main, settings, seconds)
 
+    override fun forLook(): OkHttpClient = named(LOOK_SECONDS).phoneTls().build()
+
     private fun clientFor(main: HttpUrl, settings: ConnectionSettings, seconds: Long): Pair<OkHttpClient, ConnectionSecurity> {
         val security = ConnectionSecurity(context, devices).apply { configure(main, settings) }
-        return OkHttpClient.Builder()
-            .connectTimeout(seconds, TimeUnit.SECONDS)
-            .callTimeout(seconds, TimeUnit.SECONDS)
-            .addInterceptor { chain ->
-                chain.proceed(chain.request().newBuilder().header("User-Agent", "Octo/${BuildConfig.VERSION_NAME} (Android)").build())
-            }
-            .let(security::install)
-            .build() to security
+        return named(seconds).let(security::install).build() to security
     }
+
+    private fun named(seconds: Long): OkHttpClient.Builder = OkHttpClient.Builder()
+        .connectTimeout(seconds, TimeUnit.SECONDS)
+        .callTimeout(seconds, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("User-Agent", "Octo/${BuildConfig.VERSION_NAME} (Android)").build())
+        }
 }
 
 // Lets a client made for one check go once the check is done: its threads

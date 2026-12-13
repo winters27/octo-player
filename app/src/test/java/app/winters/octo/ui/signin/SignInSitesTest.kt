@@ -232,7 +232,7 @@ class SignInSitesTest {
         assertTrue(all.contains("error = refused.gateway?.let { GatewayWords.failure(it, refused.loginSent) } ?: refused.message met(attempt, refused.gateway)"))
         assertTrue(all.contains("error = joined.gateway?.let { GatewayWords.failure(it, joined.loginSent) } ?: joined.message met(attempt, joined.gateway)"))
         assertEquals(2, Regex(Regex.escape("error = failed.userMessage() met(attempt, gatewayOf(failed))")).findAll(all).count())
-        assertTrue(all.contains("LegacyRetry.None -> error = failed.userMessage() } met(request.address, gatewayOf(failed))"))
+        assertTrue(all.contains("LegacyRetry.None -> error = wordsAfterSearch(failed.userMessage(), missedWords) } met(request.address, gatewayOf(failed))"))
     }
 
     // Red when the form state stops carrying the callout both ways, the

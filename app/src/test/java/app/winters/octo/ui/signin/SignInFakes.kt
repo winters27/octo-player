@@ -50,9 +50,11 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -114,6 +116,13 @@ class RecordingJoins(context: Context) : JoinClients {
     override fun forJoin(main: HttpUrl, settings: ConnectionSettings, seconds: Long): Pair<OkHttpClient, ConnectionSecurity> {
         made.update { it + settings }
         return real.forJoin(main, settings, seconds)
+    }
+
+    // Every name a search asks leads to the test server.
+    override fun forLook(): OkHttpClient = real.forLook().newBuilder().dns(here).build()
+
+    private val here = object : Dns {
+        override fun lookup(hostname: String) = listOf(InetAddress.getByName("127.0.0.1"))
     }
 }
 
@@ -204,6 +213,7 @@ class JoinHarness {
         main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         Dispatchers.setMain(main)
         installTestKeystore()
+        server.dispatcher = PathAnswers(emptyMap())
         address = server.startHome()
     }
 

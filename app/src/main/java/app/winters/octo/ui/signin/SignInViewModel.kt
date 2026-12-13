@@ -55,11 +55,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.winters.octo.connection.LegacyRetry
+import app.winters.octo.connection.PlainAsk
 import app.winters.octo.connection.SignInWords
+import app.winters.octo.connection.decodeConnection
 import app.winters.octo.connection.isHeaderName
 import app.winters.octo.connection.isHeaderValue
 import app.winters.octo.connection.legacyRetry
 import app.winters.octo.connection.pinKey
+import app.winters.octo.connection.plainAsk
+import app.winters.octo.connection.wordsAfterSearch
 import app.winters.octo.data.ConnectionDraft
 import app.winters.octo.data.HeaderDraft
 import app.winters.octo.data.SessionRepository
@@ -72,10 +76,17 @@ import app.winters.octo.server.accountLine
 import app.winters.octo.server.serverName
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.subsonic.isPrivateHost
+import app.winters.octo.subsonic.AddressResult
 import app.winters.octo.subsonic.Scheme
+import app.winters.octo.subsonic.SchemeSource
+import app.winters.octo.subsonic.addressSearch
+import app.winters.octo.subsonic.afterTyping
 import app.winters.octo.subsonic.automaticScheme
+import app.winters.octo.subsonic.lookAt
 import app.winters.octo.subsonic.normalizeServerUrl
+import app.winters.octo.subsonic.run
 import app.winters.octo.subsonic.serverUrl
+import app.winters.octo.subsonic.shownAddress
 import app.winters.octo.subsonic.splitScheme
 import app.winters.octo.ui.nav.ServerForm
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -159,8 +170,7 @@ class SignInViewModel @Inject constructor(
             linkEdited()
         }
 
-    // Picked by hand (or typed, or saved): no longer follows the address.
-    private var schemePicked = false
+    private var schemeSource = SchemeSource.Automatic
     var username by mutableStateOf("")
     var password by mutableStateOf("")
     var busy by mutableStateOf(false)
@@ -303,6 +313,16 @@ class SignInViewModel @Inject constructor(
     var question by mutableStateOf<SignInError.Untrusted?>(null)
         private set
 
+    // A server that answers only over plain http, where the person has to
+    // agree to that first.
+    var plainAsk by mutableStateOf<PlainAsk?>(null)
+        private set
+
+    // What the last search for the server came to when it found none.
+    private var missedWords: String? = null
+
+    private val asking: Boolean get() = question != null || plainAsk != null
+
     // Certificates the user trusted, by host.
     private val pins = HashMap<String, String>()
 
@@ -326,7 +346,7 @@ class SignInViewModel @Inject constructor(
     // whichever of the four facts changes it. It never ends while the form
     // lives.
     internal val marking: Job = viewModelScope.launch {
-        snapshotFlow { signInOpen(busy, question != null, received != null, signedUp != null) }.collect { running.mark(this@SignInViewModel, it) }
+        snapshotFlow { signInOpen(busy, asking, received != null, signedUp != null) }.collect { running.mark(this@SignInViewModel, it) }
     }
 
     // The server's address, or null while what is typed isn't one.
@@ -352,16 +372,17 @@ class SignInViewModel @Inject constructor(
 
     // Writes the address, as typed or as the app puts it. A full address
     // sets the scheme and leaves the rest; otherwise the scheme follows the
-    // address until one is picked: http at home, https anywhere else.
-    fun typeAddress(text: String) {
+    // address until one is picked: http at home, https anywhere else. `given`
+    // is an address a link or a received sign-in brought, used as it is.
+    fun typeAddress(text: String, given: Boolean = false) {
         val (typed, rest) = splitScheme(text)
+        schemeSource = if (given) SchemeSource.Given else schemeSource.afterTyping(rest, typed, scheme)
         if (typed != null) {
             scheme = typed
-            schemePicked = true
             address = rest
         } else {
             address = text
-            if (!schemePicked) scheme = automaticScheme(text)
+            if (schemeSource == SchemeSource.Automatic) scheme = automaticScheme(text)
         }
         error = null
         // A sign-in page met at another address is forgotten.
@@ -396,7 +417,7 @@ class SignInViewModel @Inject constructor(
     // camera over it. Never while a sign-in runs or its certificate question
     // waits, which is never switched halfway.
     fun scanFamilyCode() {
-        if (busy || question != null) return
+        if (busy || asking) return
         startJoin()
         scanning = true
     }
@@ -413,13 +434,13 @@ class SignInViewModel @Inject constructor(
     fun startJoin(link: FamilyLink? = null) {
         scanning = false
         if (link == null) {
-            if (busy || question != null) return
+            if (busy || asking) return
             error = null
             joining = true
             return
         }
         val facts = linkFacts(link)
-        val action = links.take(facts, busy || question != null, home)
+        val action = links.take(facts, busy || asking, home)
         if (action !is LinkAction.Take) {
             links = links.took(action)
             return
@@ -434,7 +455,7 @@ class SignInViewModel @Inject constructor(
         error = null
         if (action.kind == LinkTake.Forget) forget(facts.username)
         if (action.kind != LinkTake.Fitting) {
-            typeAddress(action.address ?: link.server)
+            typeAddress(action.address ?: link.server, given = true)
             home = action.home.orEmpty()
         }
         links = links.took(action)
@@ -630,7 +651,7 @@ class SignInViewModel @Inject constructor(
                 val note = links.note
                 val keep = check.addresses.filter { it in links.taken }.mapNotNull { it.toHttpUrlOrNull()?.host }.map(::pinKey).toSet()
                 forget(link.username, keep)
-                typeAddress(check.address)
+                typeAddress(check.address, given = true)
                 home = check.home
                 links = links.adopted(check)
                 attempt = sentAddress
@@ -719,7 +740,7 @@ class SignInViewModel @Inject constructor(
                         // link note set meanwhile stays through that write.
                         if (sentAddress != main.toString()) {
                             val note = links.note
-                            typeAddress(main.toString())
+                            typeAddress(main.toString(), given = true)
                             if (note != null) links = links.noted(note)
                         }
                     }
@@ -774,7 +795,7 @@ class SignInViewModel @Inject constructor(
     fun toggleScheme() {
         if (signedUp != null) return
         scheme = if (scheme == Scheme.Https) Scheme.Http else Scheme.Https
-        schemePicked = true
+        schemeSource = SchemeSource.Picked
         error = null
         useGatewayForm(addressChanged(gatewayForm, sentAddress))
     }
@@ -841,7 +862,7 @@ class SignInViewModel @Inject constructor(
         val (saved, rest) = splitScheme(draft.address.removeSuffix("/"))
         if (saved != null) {
             scheme = saved
-            schemePicked = true
+            schemeSource = SchemeSource.Given
         }
         address = rest
         username = draft.username
@@ -944,6 +965,59 @@ class SignInViewModel @Inject constructor(
             else -> username.isNotBlank() && (password.isNotEmpty() || keepsPassword)
         }
 
+    // Finds how a typed address answers before anything private is sent to
+    // it, and shows the address found in the field. False when the sign-in
+    // stops there: the person is asked about plain http first, or changed the
+    // address meanwhile.
+    private suspend fun findAddress(): Boolean {
+        missedWords = null
+        val search = addressSearch(address, scheme, schemeSource, keptAddresses(), plainRefused = gatewayKind != GatewayKind.None) ?: return true
+        val typed = sentAddress
+        val http = clients.forLook()
+        val result = try {
+            search.run { lookAt(it, http) }
+        } finally {
+            http.letGo()
+        }
+        if (sentAddress != typed) return false
+        when (result) {
+            is AddressResult.Found -> useFound(result.url)
+            is AddressResult.AsksFirst -> {
+                plainAsk = plainAsk(result.url, search, mode)
+                return false
+            }
+            is AddressResult.NotFound -> {
+                missedWords = SignInWords.missed(search)
+                scheme = if (result.url.isHttps) Scheme.Https else Scheme.Http
+            }
+        }
+        return true
+    }
+
+    private fun keptAddresses(): List<HttpUrl> = sessions.servers.value.servers
+        .flatMap { listOf(it.serverUrl, decodeConnection(it.connection.orEmpty())?.homeUrl) }
+        .mapNotNull { it?.toHttpUrlOrNull() }
+
+    private fun useFound(found: HttpUrl) {
+        scheme = if (found.isHttps) Scheme.Https else Scheme.Http
+        address = splitScheme(shownAddress(found)).second
+        schemeSource = SchemeSource.Found
+        useGatewayForm(addressChanged(gatewayForm, sentAddress))
+    }
+
+    fun usePlain() {
+        val asked = plainAsk ?: return
+        plainAsk = null
+        useFound(asked.url)
+        submit()
+    }
+
+    fun refusePlain() {
+        val asked = plainAsk ?: return
+        plainAsk = null
+        error = asked.refused
+    }
+
     fun submit() {
         if (busy || !ready) return
         useGatewayForm(sending(gatewayForm))
@@ -962,8 +1036,8 @@ class SignInViewModel @Inject constructor(
         busy = true
         waiting = false
         error = null
-        val request = SignInRequest(
-            address = url?.toString() ?: (scheme.prefix + address.trim()),
+        fun request() = SignInRequest(
+            address = sentAddress,
             username = username,
             secret = if (mode == AuthMode.ApiKey) apiKey.trim() else password,
             authMode = mode,
@@ -974,7 +1048,10 @@ class SignInViewModel @Inject constructor(
             label = label.takeIf { form == ServerForm.Add || form == ServerForm.Edit },
             gateway = gatewayDraft,
         )
+        val typed = request()
         launchLink {
+            if (!findAddress()) return@launchLink
+            val request = if (sentAddress == typed.address) typed else request()
             val id = serverId
             val failed = when {
                 // A new name alone needs nothing from the server.
@@ -1015,7 +1092,7 @@ class SignInViewModel @Inject constructor(
                             return@launchLink
                         }
                         LegacyRetry.Unsafe -> error = SignInWords.LEGACY_UNSAFE
-                        LegacyRetry.None -> error = failed.userMessage()
+                        LegacyRetry.None -> error = wordsAfterSearch(failed.userMessage(), missedWords)
                     }
                     // A sign-in page in front of the server opens Advanced
                     // at its fields.
