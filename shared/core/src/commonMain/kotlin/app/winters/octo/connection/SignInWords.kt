@@ -88,7 +88,7 @@ object SignInWords {
     }
 
     fun methodHelper(mode: AuthMode, takesApiKeys: Boolean?): String = when (mode) {
-        AuthMode.Token -> "Works with most servers. Your password goes as a one-time token."
+        AuthMode.Token -> "Works with most servers. Your password is scrambled before it's sent."
         AuthMode.LegacyPassword -> "Only for older servers that reject the normal sign-in."
         AuthMode.ApiKey -> if (takesApiKeys == true) "Your server gives out API keys." else "For servers that give out API keys."
     }
@@ -146,7 +146,7 @@ object SignInWords {
         home -> "That's fine on your home network."
         mode == AuthMode.LegacyPassword -> "Your password would travel as it is, and anyone on the way could read it."
         mode == AuthMode.ApiKey -> "Your API key would travel as it is, and anyone on the way could read it."
-        else -> "Your password goes as a one-time token, but anyone on the way can read the rest."
+        else -> "Your password is scrambled, but anyone on the way could still sign in as you."
     }
 
     fun plainRefused(address: String): String = "Not connected. $address only answers without encryption."

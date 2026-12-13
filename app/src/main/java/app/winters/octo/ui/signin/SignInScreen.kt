@@ -827,7 +827,7 @@ private fun ConnectionNote(vm: SignInViewModel) {
         )
         mode == AuthMode.ApiKey -> FormError(SignInWords.API_KEY_IN_THE_OPEN, JoinedNote, gap = JoinedNoteGap)
         else -> FormNote(
-            "Not encrypted. Your password goes as a one-time token, but the rest can be read on the way.",
+            "Not encrypted. Your password is scrambled, but anyone on the way could still sign in as you.",
             JoinedNote,
             icon = OctoIcons.LockOpen,
             iconTint = OctoColors.TextSecondary,

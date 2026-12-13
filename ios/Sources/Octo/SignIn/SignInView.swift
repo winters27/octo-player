@@ -679,7 +679,7 @@ struct SignInView: View {
         switch note {
         case .encrypted: FormNote(.encrypted, "Encrypted connection")
         case .homeNetwork: FormNote(.unencrypted, "Not encrypted. Fine on your home network.")
-        case .tokenInTheOpen: FormNote(.unencrypted, "Not encrypted. Your password goes as a one-time token, but the rest can be read on the way.")
+        case .tokenInTheOpen: FormNote(.unencrypted, "Not encrypted. Your password is scrambled, but anyone on the way could still sign in as you.")
         case .legacyInTheOpen: FormNote(.error, "Not encrypted, and a legacy password travels as it is. Anyone on the way can read it.")
         case .apiKeyInTheOpen: FormNote(.error, SignInWords.apiKeyInTheOpen)
         }

@@ -82,7 +82,7 @@ public enum SignInWords {
 
     public static func methodHelper(_ mode: AuthMode, takesApiKeys: Bool?) -> String {
         switch mode {
-        case .token: "Works with most servers. Your password goes as a one-time token."
+        case .token: "Works with most servers. Your password is scrambled before it's sent."
         case .legacyPassword: "Only for older servers that reject the normal sign-in."
         case .apiKey: takesApiKeys == true ? "Your server gives out API keys." : "For servers that give out API keys."
         }
@@ -152,7 +152,7 @@ public enum SignInWords {
             switch mode {
             case .legacyPassword: "Your password would travel as it is, and anyone on the way could read it."
             case .apiKey: "Your API key would travel as it is, and anyone on the way could read it."
-            case .token: "Your password goes as a one-time token, but anyone on the way can read the rest."
+            case .token: "Your password is scrambled, but anyone on the way could still sign in as you."
             }
         }
         return "\(address) answers over http, not https. " + why
