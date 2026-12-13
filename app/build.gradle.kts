@@ -73,6 +73,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions.unitTests.isIncludeAndroidResources = providers.gradleProperty("octoLookShots").isPresent
+
     // A call to an Android API newer than the phone running it stops the app
     // there, so one anywhere fails the release build (lintVitalRelease runs
     // with every assembleRelease).
