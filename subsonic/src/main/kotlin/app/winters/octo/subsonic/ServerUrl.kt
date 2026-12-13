@@ -24,20 +24,22 @@ fun normalizeServerUrl(input: String): HttpUrl? {
         .build()
 }
 
-// True when the address stays inside a home network, going only by the
-// address itself (no lookups).
+// Names that never leave a home network or a private one like Tailscale.
+private val homeSuffixes = listOf(".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".ts.net")
+
+// True when the address stays inside a home network or a private one, going
+// only by the address itself (no lookups). A name of one word ("nas") is one
+// the home's own router knows.
 fun isPrivateHost(url: HttpUrl): Boolean {
     val host = url.host.lowercase()
-    if (host == "localhost" || host.endsWith(".local") || host.endsWith(".lan") ||
-        host.endsWith(".home.arpa")
-    ) return true
     if (host.contains(':')) {
         return host == "::1" || host.startsWith("fc") || host.startsWith("fd") ||
             host.startsWith("fe80")
     }
-    val parts = host.split('.').mapNotNull { it.toIntOrNull() }
+    if ('.' !in host || homeSuffixes.any(host::endsWith)) return true
+    val parts = host.split('.').map { it.toIntOrNull() ?: return false }
     if (parts.size != 4) return false
     val (a, b) = parts
     return a == 10 || a == 127 || (a == 172 && b in 16..31) ||
-        (a == 192 && b == 168) || (a == 169 && b == 254)
+        (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 100 && b in 64..127)
 }

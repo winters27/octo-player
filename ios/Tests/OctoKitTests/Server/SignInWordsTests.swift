@@ -51,6 +51,13 @@ import Testing
             "error.missingSecret": SignInWords.missingSecret,
             "error.gone": SignInWords.gone,
             "error.alreadyKept": SignInWords.alreadyKept("{name}"),
+            "search.nowhere": SignInWords.nowhere("{name}"),
+            "search.nowhereOnPorts": SignInWords.nowhereOnPorts("{name}"),
+            "search.usedHttps": SignInWords.usedHttps("{name}"),
+            "plain.title": SignInWords.plainTitle,
+            "plain.confirm": SignInWords.plainConfirm,
+            "plain.detail.home": SignInWords.plainDetail("{name}", home: true, mode: .token),
+            "plain.refused": SignInWords.plainRefused("{name}"),
             "legacy.hint": SignInWords.legacyHint,
             "legacy.unsafe": SignInWords.legacyUnsafe,
             "cert.title": SignInWords.certTitle,
@@ -95,6 +102,7 @@ import Testing
         for (mode, name) in modes {
             words["method.\(name)"] = SignInWords.methodLabel(mode)
             words["method.helper.\(name)"] = SignInWords.methodHelper(mode, takesApiKeys: nil)
+            words["plain.detail.\(name)"] = SignInWords.plainDetail("{name}", home: false, mode: mode)
         }
         for gateway in Gateway.allCases {
             for sent in [false, true] {

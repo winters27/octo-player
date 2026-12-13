@@ -113,6 +113,53 @@ public enum SignInWords {
         "\(name) is already in your list with that address and username."
     }
 
+    /// A search for the server that found none: over https and http where the address names a port,
+    /// on the usual ports too where it names none, and never over http for a server that used https
+    /// before.
+    public static func nowhere(_ address: String) -> String {
+        "No music server answered at \(address), over https or http. Check the address, and that you're on the right network."
+    }
+
+    public static func nowhereOnPorts(_ address: String) -> String {
+        "No music server answered at \(address), or on its ports 5274 and 4533. Check the address, and that you're on the right network."
+    }
+
+    public static func usedHttps(_ address: String) -> String {
+        "\(address) used https before and doesn't answer that way now, so Octo didn't try it without encryption. Check that the server is running."
+    }
+
+    /// Nil where the plain words say it as well.
+    public static func missed(_ search: AddressSearch) -> String? {
+        let address = namedAddress(search.otherwise)
+        if search.usedHttps { return usedHttps(address) }
+        if !search.triesPlain { return nil }
+        return search.triesUsualPorts ? nowhereOnPorts(address) : nowhere(address)
+    }
+
+    /// The phone kept the app off the home network. The iPhone's alone, so not among the shared words.
+    public static let localNetworkOff =
+        "Your iPhone didn't let Octo onto your home network. Turn Octo on in Settings, Privacy & Security, Local Network, then try again."
+
+    /// The question before plain http is used where the person has to agree: across the internet, and
+    /// at home once they picked https.
+    public static let plainTitle = "Connect without encryption?"
+    public static let plainConfirm = "Use http"
+
+    public static func plainDetail(_ address: String, home: Bool, mode: AuthMode) -> String {
+        let why = if home {
+            "That's fine on your home network."
+        } else {
+            switch mode {
+            case .legacyPassword: "Your password would travel as it is, and anyone on the way could read it."
+            case .apiKey: "Your API key would travel as it is, and anyone on the way could read it."
+            case .token: "Your password goes as a one-time token, but anyone on the way can read the rest."
+            }
+        }
+        return "\(address) answers over http, not https. " + why
+    }
+
+    public static func plainRefused(_ address: String) -> String { "Not connected. \(address) only answers without encryption." }
+
     /// A server that cannot check a token, and one that needs the password itself where it would
     /// cross the internet unencrypted.
     public static let legacyHint = "This account can't sign in with a token. Choose Legacy password under Advanced, Signing in."

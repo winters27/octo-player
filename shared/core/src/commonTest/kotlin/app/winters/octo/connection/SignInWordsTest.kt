@@ -1,10 +1,14 @@
 package app.winters.octo.connection
 
 import app.winters.octo.subsonic.AuthMode
+import app.winters.octo.subsonic.Scheme
+import app.winters.octo.subsonic.SchemeSource
+import app.winters.octo.subsonic.addressSearch
 import app.winters.octo.subsonic.gateway.Gateway
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -67,6 +71,14 @@ class SignInWordsTest {
         put("error.missingSecret", SignInWords.MISSING_SECRET)
         put("error.gone", SignInWords.GONE)
         put("error.alreadyKept", SignInWords.alreadyKept("{name}"))
+        put("search.nowhere", SignInWords.nowhere("{name}"))
+        put("search.nowhereOnPorts", SignInWords.nowhereOnPorts("{name}"))
+        put("search.usedHttps", SignInWords.usedHttps("{name}"))
+        put("plain.title", SignInWords.PLAIN_TITLE)
+        put("plain.confirm", SignInWords.PLAIN_CONFIRM)
+        put("plain.detail.home", SignInWords.plainDetail("{name}", true, AuthMode.Token))
+        AuthMode.entries.forEach { put("plain.detail.${it.name}", SignInWords.plainDetail("{name}", false, it)) }
+        put("plain.refused", SignInWords.plainRefused("{name}"))
         put("legacy.hint", SignInWords.LEGACY_HINT)
         put("legacy.unsafe", SignInWords.LEGACY_UNSAFE)
         put("cert.title", SignInWords.CERT_TITLE)
@@ -114,6 +126,16 @@ class SignInWordsTest {
     @Test
     fun everyWordMatchesTheSharedFile() {
         assertEquals(fixture, kotlinWords())
+    }
+
+    @Test
+    fun aSearchThatFoundNothingSaysWhatItTried() {
+        fun search(rest: String, refused: Boolean = false, kept: String? = null) =
+            addressSearch(rest, Scheme.Https, SchemeSource.Automatic, listOfNotNull(kept?.toHttpUrl()), refused)!!
+        assertEquals(SignInWords.nowhere("nas:5274"), SignInWords.missed(search("nas:5274")))
+        assertEquals(SignInWords.nowhereOnPorts("music.example.com"), SignInWords.missed(search("music.example.com")))
+        assertEquals(SignInWords.usedHttps("music.example.com"), SignInWords.missed(search("music.example.com", kept = "https://music.example.com/")))
+        assertEquals(null, SignInWords.missed(search("music.example.com", refused = true)))
     }
 
     // Shared words are plain ASCII, so no dash or curly quote slips in. The

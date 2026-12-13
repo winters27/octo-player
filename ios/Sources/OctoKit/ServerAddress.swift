@@ -32,20 +32,23 @@ public enum ServerAddress {
         return parts.url
     }
 
-    /// True when the address stays inside a home network, going only by the address itself.
+    /// Names that never leave a home network or a private one like Tailscale.
+    private static let homeSuffixes = [".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".ts.net"]
+
+    /// True when the address stays inside a home network or a private one, going only by the address
+    /// itself. A name of one word ("nas") is one the home's own router knows.
     public static func isPrivate(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        if host == "localhost" || host.hasSuffix(".local") || host.hasSuffix(".lan") || host.hasSuffix(".home.arpa") {
-            return true
-        }
+        guard let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")), !host.isEmpty else { return false }
         if host.contains(":") {
             return host == "::1" || host.hasPrefix("fc") || host.hasPrefix("fd") || host.hasPrefix("fe80")
         }
-        let parts = host.split(separator: ".").compactMap { Int($0) }
-        guard parts.count == 4 else { return false }
+        if !host.contains(".") || homeSuffixes.contains(where: host.hasSuffix) { return true }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        let parts = labels.compactMap { Int($0) }
+        guard labels.count == 4, parts.count == 4 else { return false }
         let (a, b) = (parts[0], parts[1])
         return a == 10 || a == 127 || (a == 172 && (16...31).contains(b))
-            || (a == 192 && b == 168) || (a == 169 && b == 254)
+            || (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b))
     }
 
     /// How the sign-in page reaches a server: encrypted or plain.
@@ -65,9 +68,11 @@ public enum ServerAddress {
         return (nil, typed)
     }
 
-    /// The scheme for an address nobody picked one for: http on the home network, https elsewhere.
+    /// The scheme for an address nobody picked one for: http on the home network, https elsewhere. One
+    /// word with no port may be the start of a longer name, so it waits for more as https.
     public static func automaticScheme(_ rest: String) -> Scheme {
-        guard let url = normalize("http://" + rest.trimmingCharacters(in: .whitespaces)) else { return .https }
+        guard let url = normalize("http://" + rest.trimmingCharacters(in: .whitespaces)), let host = url.host else { return .https }
+        if !host.contains("."), !host.contains(":"), host.lowercased() != "localhost", url.port == nil { return .https }
         return isPrivate(url) ? .http : .https
     }
 

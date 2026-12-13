@@ -1,0 +1,733 @@
+{
+ "home": [
+  "192.168.50.21",
+  "10.0.0.2",
+  "172.16.0.1",
+  "172.31.9.9",
+  "169.254.1.1",
+  "127.0.0.1",
+  "100.64.0.1",
+  "100.127.255.254",
+  "nas.local",
+  "localhost",
+  "nas",
+  "music.lan",
+  "nas.home.arpa",
+  "music.home",
+  "music.internal",
+  "music.localdomain",
+  "nas.tail1234.ts.net",
+  "[::1]",
+  "[fd12:3456::1]",
+  "[fe80::1]"
+ ],
+ "public": [
+  "8.8.8.8",
+  "172.32.0.1",
+  "172.15.0.1",
+  "100.63.0.1",
+  "100.128.0.1",
+  "192.169.1.1",
+  "music.example.com",
+  "192.168.1.5.nip.io",
+  "10.0.0.1.example.com",
+  "lan.example.com",
+  "fd.example.com",
+  "[2001:db8::1]",
+  "ts.net.example.com"
+ ],
+ "searches": [
+  {
+   "name": "a home address with Octo's port answers over http",
+   "typed": "192.168.1.50:5274",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50:5274/",
+    "http://192.168.1.50:5274/"
+   ],
+   "looks": {
+    "https://192.168.1.50:5274/": "Nothing",
+    "http://192.168.1.50:5274/": "Music"
+   },
+   "kind": "Found",
+   "url": "http://192.168.1.50:5274/"
+  },
+  {
+   "name": "a home server with a certificate the phone trusts keeps its encryption",
+   "typed": "192.168.1.50:5274",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50:5274/",
+    "http://192.168.1.50:5274/"
+   ],
+   "looks": {
+    "https://192.168.1.50:5274/": "Music"
+   },
+   "kind": "Found",
+   "url": "https://192.168.1.50:5274/"
+  },
+  {
+   "name": "a home server only https answers on, with a certificate to ask about",
+   "typed": "192.168.1.50:5274",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50:5274/",
+    "http://192.168.1.50:5274/"
+   ],
+   "looks": {
+    "https://192.168.1.50:5274/": "Guarded",
+    "http://192.168.1.50:5274/": "Other"
+   },
+   "kind": "Found",
+   "url": "https://192.168.1.50:5274/"
+  },
+  {
+   "name": "a bare home address finds Octo past a router page",
+   "typed": "192.168.1.50",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50/",
+    "http://192.168.1.50/",
+    "http://192.168.1.50:5274/",
+    "http://192.168.1.50:4533/"
+   ],
+   "looks": {
+    "https://192.168.1.50/": "Nothing",
+    "http://192.168.1.50/": "Other",
+    "http://192.168.1.50:5274/": "Music"
+   },
+   "kind": "Found",
+   "url": "http://192.168.1.50:5274/"
+  },
+  {
+   "name": "a bare home address finds Octo past a NAS that guards the plain port",
+   "typed": "192.168.1.50",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50/",
+    "http://192.168.1.50/",
+    "http://192.168.1.50:5274/",
+    "http://192.168.1.50:4533/"
+   ],
+   "looks": {
+    "https://192.168.1.50/": "Guarded",
+    "http://192.168.1.50/": "Guarded",
+    "http://192.168.1.50:5274/": "Music"
+   },
+   "kind": "Found",
+   "url": "http://192.168.1.50:5274/"
+  },
+  {
+   "name": "a bare home address finds Navidrome",
+   "typed": "192.168.1.50",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50/",
+    "http://192.168.1.50/",
+    "http://192.168.1.50:5274/",
+    "http://192.168.1.50:4533/"
+   ],
+   "looks": {
+    "https://192.168.1.50/": "Nothing",
+    "http://192.168.1.50/": "Nothing",
+    "http://192.168.1.50:5274/": "Nothing",
+    "http://192.168.1.50:4533/": "Music"
+   },
+   "kind": "Found",
+   "url": "http://192.168.1.50:4533/"
+  },
+  {
+   "name": "Octo comes before Navidrome on one machine",
+   "typed": "192.168.1.50",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50/",
+    "http://192.168.1.50/",
+    "http://192.168.1.50:5274/",
+    "http://192.168.1.50:4533/"
+   ],
+   "looks": {
+    "https://192.168.1.50/": "Nothing",
+    "http://192.168.1.50/": "Nothing",
+    "http://192.168.1.50:5274/": "Music",
+    "http://192.168.1.50:4533/": "Music"
+   },
+   "kind": "Found",
+   "url": "http://192.168.1.50:5274/"
+  },
+  {
+   "name": "a short name is a home address",
+   "typed": "nas:5274",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://nas:5274/",
+    "http://nas:5274/"
+   ],
+   "looks": {
+    "https://nas:5274/": "Nothing",
+    "http://nas:5274/": "Music"
+   },
+   "kind": "Found",
+   "url": "http://nas:5274/"
+  },
+  {
+   "name": "a short name alone finds Octo",
+   "typed": "nas",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://nas/",
+    "http://nas/",
+    "http://nas:5274/",
+    "http://nas:4533/"
+   ],
+   "looks": {
+    "https://nas/": "Nothing",
+    "http://nas/": "Nothing",
+    "http://nas:5274/": "Music"
+   },
+   "kind": "Found",
+   "url": "http://nas:5274/"
+  },
+  {
+   "name": "a home address behind a sign-in page",
+   "typed": "music.lan/octo",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://music.lan/octo",
+    "http://music.lan/octo"
+   ],
+   "looks": {
+    "https://music.lan/octo": "Nothing",
+    "http://music.lan/octo": "Guarded"
+   },
+   "kind": "Found",
+   "url": "http://music.lan/octo"
+  },
+  {
+   "name": "nothing answers at home",
+   "typed": "192.168.1.50:5274",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50:5274/",
+    "http://192.168.1.50:5274/"
+   ],
+   "looks": {
+    "https://192.168.1.50:5274/": "Nothing",
+    "http://192.168.1.50:5274/": "Nothing"
+   },
+   "kind": "NotFound",
+   "url": "http://192.168.1.50:5274/"
+  },
+  {
+   "name": "a public name over https",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com/",
+    "http://music.example.com/",
+    "http://music.example.com:5274/",
+    "http://music.example.com:4533/"
+   ],
+   "looks": {
+    "https://music.example.com/": "Music"
+   },
+   "kind": "Found",
+   "url": "https://music.example.com/"
+  },
+  {
+   "name": "a public name only http answers at asks first",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com/",
+    "http://music.example.com/",
+    "http://music.example.com:5274/",
+    "http://music.example.com:4533/"
+   ],
+   "looks": {
+    "https://music.example.com/": "Nothing",
+    "http://music.example.com/": "Music"
+   },
+   "kind": "AsksFirst",
+   "url": "http://music.example.com/"
+  },
+  {
+   "name": "a public name that answers on Octo's port asks first",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com/",
+    "http://music.example.com/",
+    "http://music.example.com:5274/",
+    "http://music.example.com:4533/"
+   ],
+   "looks": {
+    "https://music.example.com/": "Other",
+    "http://music.example.com/": "Other",
+    "http://music.example.com:5274/": "Music"
+   },
+   "kind": "AsksFirst",
+   "url": "http://music.example.com:5274/"
+  },
+  {
+   "name": "http waits for what https says",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com/",
+    "http://music.example.com/",
+    "http://music.example.com:5274/",
+    "http://music.example.com:4533/"
+   ],
+   "looks": {
+    "http://music.example.com/": "Music",
+    "http://music.example.com:5274/": "Music",
+    "http://music.example.com:4533/": "Music"
+   },
+   "kind": null,
+   "url": null
+  },
+  {
+   "name": "a certificate error means https is there",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com/",
+    "http://music.example.com/",
+    "http://music.example.com:5274/",
+    "http://music.example.com:4533/"
+   ],
+   "looks": {
+    "https://music.example.com/": "Guarded",
+    "http://music.example.com/": "Music",
+    "http://music.example.com:5274/": "Music",
+    "http://music.example.com:4533/": "Nothing"
+   },
+   "kind": "Found",
+   "url": "https://music.example.com/"
+  },
+  {
+   "name": "a sign-in page over plain http is never used across the internet",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com/",
+    "http://music.example.com/",
+    "http://music.example.com:5274/",
+    "http://music.example.com:4533/"
+   ],
+   "looks": {
+    "https://music.example.com/": "Nothing",
+    "http://music.example.com/": "Guarded",
+    "http://music.example.com:5274/": "Nothing",
+    "http://music.example.com:4533/": "Nothing"
+   },
+   "kind": "NotFound",
+   "url": "https://music.example.com/"
+  },
+  {
+   "name": "an http address that moves to https",
+   "typed": "music.example.com:8080",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com:8080/",
+    "http://music.example.com:8080/"
+   ],
+   "looks": {
+    "https://music.example.com:8080/": "Nothing",
+    "http://music.example.com:8080/": "Music>https://music.example.com/"
+   },
+   "kind": "Found",
+   "url": "https://music.example.com/"
+  },
+  {
+   "name": "an address with a path keeps to the ports it names",
+   "typed": "music.example.com/octo",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com/octo",
+    "http://music.example.com/octo"
+   ],
+   "looks": {
+    "https://music.example.com/octo": "Music"
+   },
+   "kind": "Found",
+   "url": "https://music.example.com/octo"
+  },
+  {
+   "name": "https picked at home asks before http",
+   "typed": "192.168.1.50:5274",
+   "scheme": "Https",
+   "source": "Picked",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50:5274/",
+    "http://192.168.1.50:5274/"
+   ],
+   "looks": {
+    "https://192.168.1.50:5274/": "Nothing",
+    "http://192.168.1.50:5274/": "Music"
+   },
+   "kind": "AsksFirst",
+   "url": "http://192.168.1.50:5274/"
+  },
+  {
+   "name": "https picked at home with a certificate to ask about",
+   "typed": "192.168.1.50:5274",
+   "scheme": "Https",
+   "source": "Picked",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50:5274/",
+    "http://192.168.1.50:5274/"
+   ],
+   "looks": {
+    "https://192.168.1.50:5274/": "Guarded",
+    "http://192.168.1.50:5274/": "Music"
+   },
+   "kind": "Found",
+   "url": "https://192.168.1.50:5274/"
+  },
+  {
+   "name": "http picked for a public name is used without asking",
+   "typed": "music.example.com",
+   "scheme": "Http",
+   "source": "Picked",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "http://music.example.com/",
+    "http://music.example.com:5274/",
+    "http://music.example.com:4533/",
+    "https://music.example.com/"
+   ],
+   "looks": {
+    "http://music.example.com/": "Music"
+   },
+   "kind": "Found",
+   "url": "http://music.example.com/"
+  },
+  {
+   "name": "http picked where only https answers",
+   "typed": "music.example.com:5274",
+   "scheme": "Http",
+   "source": "Picked",
+   "kept": [],
+   "plainRefused": false,
+   "tries": [
+    "http://music.example.com:5274/",
+    "https://music.example.com:5274/"
+   ],
+   "looks": {
+    "http://music.example.com:5274/": "Other",
+    "https://music.example.com:5274/": "Music"
+   },
+   "kind": "Found",
+   "url": "https://music.example.com:5274/"
+  },
+  {
+   "name": "a kept server that used https is never looked for over http",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [
+    "https://music.example.com/"
+   ],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com/"
+   ],
+   "looks": {
+    "https://music.example.com/": "Nothing"
+   },
+   "kind": "NotFound",
+   "url": "https://music.example.com/"
+  },
+  {
+   "name": "a kept home server that used https keeps it",
+   "typed": "192.168.1.50:5274",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [
+    "https://192.168.1.50:5274/"
+   ],
+   "plainRefused": false,
+   "tries": [
+    "https://192.168.1.50:5274/"
+   ],
+   "looks": {
+    "https://192.168.1.50:5274/": "Nothing"
+   },
+   "kind": "NotFound",
+   "url": "https://192.168.1.50:5274/"
+  },
+  {
+   "name": "another port of a kept host is another server",
+   "typed": "music.example.com:5274",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [
+    "https://music.example.com/"
+   ],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com:5274/",
+    "http://music.example.com:5274/"
+   ],
+   "looks": {
+    "https://music.example.com:5274/": "Nothing",
+    "http://music.example.com:5274/": "Music"
+   },
+   "kind": "AsksFirst",
+   "url": "http://music.example.com:5274/"
+  },
+  {
+   "name": "a kept server over http says nothing about https",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [
+    "http://music.example.com/"
+   ],
+   "plainRefused": false,
+   "tries": [
+    "https://music.example.com/",
+    "http://music.example.com/",
+    "http://music.example.com:5274/",
+    "http://music.example.com:4533/"
+   ],
+   "looks": {
+    "https://music.example.com/": "Nothing",
+    "http://music.example.com/": "Music"
+   },
+   "kind": "AsksFirst",
+   "url": "http://music.example.com/"
+  },
+  {
+   "name": "sign-in page details never go looking over plain http",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": true,
+   "tries": [
+    "https://music.example.com/"
+   ],
+   "looks": {
+    "https://music.example.com/": "Nothing"
+   },
+   "kind": "NotFound",
+   "url": "https://music.example.com/"
+  },
+  {
+   "name": "sign-in page details at home",
+   "typed": "192.168.1.50:5274",
+   "scheme": "Http",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": true,
+   "tries": [
+    "https://192.168.1.50:5274/",
+    "http://192.168.1.50:5274/"
+   ],
+   "looks": {
+    "https://192.168.1.50:5274/": "Nothing",
+    "http://192.168.1.50:5274/": "Guarded"
+   },
+   "kind": "Found",
+   "url": "http://192.168.1.50:5274/"
+  },
+  {
+   "name": "a kept server's address is used as it is",
+   "typed": "music.example.com",
+   "scheme": "Https",
+   "source": "Given",
+   "kept": [],
+   "plainRefused": false,
+   "tries": null,
+   "looks": {},
+   "kind": null,
+   "url": null
+  },
+  {
+   "name": "an address already found",
+   "typed": "192.168.1.50:5274",
+   "scheme": "Http",
+   "source": "Found",
+   "kept": [],
+   "plainRefused": false,
+   "tries": null,
+   "looks": {},
+   "kind": null,
+   "url": null
+  },
+  {
+   "name": "not an address",
+   "typed": "",
+   "scheme": "Https",
+   "source": "Automatic",
+   "kept": [],
+   "plainRefused": false,
+   "tries": null,
+   "looks": {},
+   "kind": null,
+   "url": null
+  },
+  {
+   "name": "http picked with sign-in page details",
+   "typed": "music.example.com",
+   "scheme": "Http",
+   "source": "Picked",
+   "kept": [],
+   "plainRefused": true,
+   "tries": null,
+   "looks": {},
+   "kind": null,
+   "url": null
+  }
+ ],
+ "typing": [
+  {
+   "source": "Automatic",
+   "scheme": "Https",
+   "named": null,
+   "rest": "music.example.com",
+   "then": "Automatic"
+  },
+  {
+   "source": "Automatic",
+   "scheme": "Https",
+   "named": "Http",
+   "rest": "music.example.com",
+   "then": "Picked"
+  },
+  {
+   "source": "Automatic",
+   "scheme": "Https",
+   "named": "Https",
+   "rest": "",
+   "then": "Picked"
+  },
+  {
+   "source": "Picked",
+   "scheme": "Http",
+   "named": null,
+   "rest": "192.168.1.5",
+   "then": "Picked"
+  },
+  {
+   "source": "Picked",
+   "scheme": "Http",
+   "named": null,
+   "rest": "",
+   "then": "Automatic"
+  },
+  {
+   "source": "Given",
+   "scheme": "Https",
+   "named": null,
+   "rest": "music.example.org",
+   "then": "Picked"
+  },
+  {
+   "source": "Given",
+   "scheme": "Http",
+   "named": null,
+   "rest": "music.example.org",
+   "then": "Automatic"
+  },
+  {
+   "source": "Given",
+   "scheme": "Https",
+   "named": null,
+   "rest": "  ",
+   "then": "Automatic"
+  },
+  {
+   "source": "Found",
+   "scheme": "Http",
+   "named": null,
+   "rest": "music.example.org",
+   "then": "Automatic"
+  },
+  {
+   "source": "Found",
+   "scheme": "Http",
+   "named": "Http",
+   "rest": "music.example.org",
+   "then": "Picked"
+  }
+ ],
+ "automatic": {
+  "192.168.1.20:4533": "Http",
+  "10.0.0.5": "Http",
+  "localhost:4533": "Http",
+  "nas.local": "Http",
+  "nas:5274": "Http",
+  "100.101.102.103": "Http",
+  "m": "Https",
+  "nas": "Https",
+  "music.example.com": "Https",
+  "8.8.8.8": "Https",
+  "": "Https"
+ }
+}

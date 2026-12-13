@@ -5,7 +5,9 @@ import okhttp3.HttpUrl
 // How the sign-in page reaches a server: encrypted or plain.
 enum class Scheme(val prefix: String) {
     Https("https://"),
-    Http("http://"),
+    Http("http://");
+
+    val word: String get() = prefix.removeSuffix("://")
 }
 
 // A typed or pasted address, split into the scheme it starts with (null
@@ -21,8 +23,12 @@ fun splitScheme(typed: String): Pair<Scheme?, String> {
 
 // The scheme for an address nobody picked one for: plain http on the home
 // network, where servers seldom have a certificate, and https anywhere else.
+// One word with no port may be the start of a longer name, so it waits for
+// more as https.
 fun automaticScheme(rest: String): Scheme {
     val url = normalizeServerUrl(rest.trim()) ?: return Scheme.Https
+    val oneWord = '.' !in url.host && ':' !in url.host && url.host != "localhost"
+    if (oneWord && url.port == 80) return Scheme.Https
     return if (isPrivateHost(url)) Scheme.Http else Scheme.Https
 }
 
