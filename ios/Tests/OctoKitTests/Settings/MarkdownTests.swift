@@ -177,8 +177,8 @@ import Testing
             #expect(items.allSatisfy { $0.children.isEmpty })
             counts.append(items.count)
         }
-        #expect(counts == [2, 3, 2, 1, 1, 1, 1])
-        #expect(counts.reduce(0, +) == 11)
+        #expect(counts == [3, 3, 2, 1, 1, 2, 1])
+        #expect(counts.reduce(0, +) == 13)
     }
 
     @Test func theHomeCardLineIsShort() {
