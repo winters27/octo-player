@@ -2,7 +2,7 @@
 # F-Droid reads the version, permissions and icon from the APK itself.
 Categories:
   - Multimedia
-License: GPL-3.0-or-later
+License: PolyForm-Noncommercial-1.0.0
 AuthorName: winters27
 WebSite: https://github.com/winters27/octo
 IssueTracker: https://github.com/winters27/octo/issues

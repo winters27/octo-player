@@ -4,7 +4,7 @@
 
 **The Android, iPhone, Windows, macOS and Linux apps for your Octo music server.**
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPL_v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/winters27/octo-player?label=latest)](https://github.com/winters27/octo-player/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/winters27/octo-player/total?label=downloads)](https://github.com/winters27/octo-player/releases)
 
@@ -133,7 +133,15 @@ cd octo-player
 
 ## License
 
-[GPL-3.0](LICENSE)
+Octo Player is free, and it stays free. It is licensed under
+[PolyForm Noncommercial 1.0.0](LICENSE), with some extra permissions written at the top of that
+file:
+
+- **Use it anywhere**, at home or at work.
+- **Change it and share it**, as long as your version is free too. Donations are fine.
+- **Nobody may sell it**, put it behind a paywall, or build it into something they sell.
+
+Versions up to and including 1.16.0 came out under GPL-3.0 and stay available under it.
 
 "Octo" and the octopus logo are trademarks of Brandon Winters. The license covers the code,
 not the name: an app, build or service of your own needs a name of its own. Forking to send

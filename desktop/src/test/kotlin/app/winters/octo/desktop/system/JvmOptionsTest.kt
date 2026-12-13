@@ -19,7 +19,7 @@ class JvmOptionsTest {
 
     // The Mac's disk image opens straight to its window: the license page is
     // only for the Windows installer and the Linux packages (on a Mac,
-    // jpackage makes it an Agree/Disagree sheet the GPL does not ask for).
+    // jpackage makes it an Agree/Disagree sheet nobody needs).
     @Test
     fun theMacDiskImageHasNoLicenseSheet() {
         val script = File("build.gradle.kts").readText()
