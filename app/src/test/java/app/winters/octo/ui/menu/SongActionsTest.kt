@@ -52,6 +52,16 @@ class SongActionsTest {
     }
 
     @Test
+    fun anOnlineSongOffersOnlyThePagesItCanOpen() {
+        assertEquals(listOf(PlayNext, AddToQueue, Download, GoToAlbum, Info), songActions(find = true, radio = false, onlineAlbum = true))
+        assertEquals(listOf(PlayNext, AddToQueue, Download, GoToArtist, Info), songActions(find = true, radio = false, onlineArtist = true))
+        assertEquals(
+            listOf(PlayNext, AddToQueue, Download, GoToAlbum, GoToArtist, Info),
+            songActions(find = true, radio = false, onlineAlbum = true, onlineArtist = true),
+        )
+    }
+
+    @Test
     fun theMenuFromThePlayerEndsWithCastAndSound() {
         val player = MenuPlace(inPlayer = true)
         assertEquals(

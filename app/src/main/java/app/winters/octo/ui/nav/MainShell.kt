@@ -414,14 +414,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                             onCovers = { playerCovers = it },
                             artModifier = Modifier.sharedElement(rememberSharedContentState(ArtKey), this),
                             onClose = { playerOpen = false },
-                            onOpenArtist = { id ->
-                                playerOpen = false
-                                stack.add(ArtistRoute(id))
-                            },
-                            onOpenAlbum = { id ->
-                                playerOpen = false
-                                stack.add(AlbumRoute(id))
-                            },
+                            onOpen = openFromMenu,
                         )
                     }
                 }

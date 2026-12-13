@@ -218,6 +218,8 @@ private fun SongActionsPage(
     // A playlist the listener may only listen to, or for a song found online
     // an upkeep list that refuses it, is never the quick add.
     val find = isFind(trackId)
+    val links by remember(trackId) { vm.onlineSongLinks(trackId) }.collectAsStateWithLifecycle(null)
+    val online = links?.takeIf { it.trackId == trackId }
     val last = recent.firstOrNull()?.let { id -> playlists.firstOrNull { it.id == id && it.takesSongs && !(find && it.refusesFinds) } }
     val context = state.lastContext
     val isLiked by remember(trackId) { vm.liked(trackId) }.collectAsStateWithLifecycle(false)
@@ -258,6 +260,8 @@ private fun SongActionsPage(
         fixSong = fixRequest != null,
         outsideAdd = outsideActions.add,
         savesOutside = outsideMusic.savesOutside,
+        onlineAlbum = online?.album != null,
+        onlineArtist = online?.artist != null,
     )
     // A family account whose songs are saved rather than added.
     val saves = outsideActions.add == OutsideAdd.Save
@@ -368,11 +372,13 @@ private fun SongActionsPage(
                 )
                 SongAction.GoToAlbum -> GlassMenuAction(OctoIcons.Album, "Go to album", onClick = {
                     state.close()
-                    onOpen(AlbumRoute(song.albumId))
+                    val route: NavKey? = if (find) online?.album else AlbumRoute(song.albumId)
+                    route?.let(onOpen)
                 })
                 SongAction.GoToArtist -> GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
                     state.close()
-                    onOpen(ArtistRoute(song.artistId))
+                    val route: NavKey? = if (find) online?.artist else ArtistRoute(song.artistId)
+                    route?.let(onOpen)
                 })
                 SongAction.SetAsSound -> GlassMenuAction(OctoIcons.Ringtone, "Set as ringtone", onClick = {
                     state.close()
