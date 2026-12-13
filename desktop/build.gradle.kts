@@ -255,6 +255,7 @@ dependencies {
 tasks.withType<Test>().configureEach {
     inputs.dir(rootProject.file("fixtures/gateway/certs"))
     forkEvery = 150
+    testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
 // The performance harness (OCTO_PERF=1, perf/LibraryPerfTest.kt) runs each

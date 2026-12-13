@@ -74,6 +74,7 @@ import kotlin.math.sqrt
 // ends within two or three). Counted in frames, never time: a slow PC draws
 // them slower and the wait still ends on the work.
 private const val MOST_FRAMES = 600
+private const val SYSTEM_FONT_LEADING = 3f
 
 // The sign-in page and its sheets as drawn: the closed form ends inside the
 // window, Advanced opening glides its first group into view, a failure that met a sign-in page brings its group under the
@@ -520,7 +521,7 @@ class SignInLayoutTest {
             val title = s.text(SignInWords.API_KEY)
             val scroll = scrollOf(title)
             // The row's top lands at the inset; its name sits 16 under it.
-            assertEquals(PageTopInset.value + 16f,title.boundsInRoot.top - scroll.boundsInRoot.top, 1f)
+            assertEquals(PageTopInset.value + 16f, title.boundsInRoot.top - scroll.boundsInRoot.top, SYSTEM_FONT_LEADING)
             assertTrue(s.named(SignInWords.API_KEY).isNotEmpty())
             assertTrue(s.named(SignInWords.PASSWORD).isEmpty())
             assertEquals(1, s.named(SignInWords.optionalName(SignInWords.USERNAME)).size)

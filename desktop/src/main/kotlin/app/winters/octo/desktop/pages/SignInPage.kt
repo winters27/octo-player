@@ -314,7 +314,7 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                         spare = if (form.url == null) with(density) { ConnectionNoteRoom.roundToPx() } else 0,
                         head = { HorizonTitle(title, lines, plan, Modifier.comingIn(come.words, come)) },
                         form = {
-                            Column(Modifier.fillMaxWidth().padding(top = if (tight) 16.dp else 30.dp).comingIn(come.fields, come)) {
+                            Column(Modifier.fillMaxWidth().padding(top = if (tight) 12.dp else 30.dp).comingIn(come.fields, come)) {
                                 JoinedPanel(light) {
                                     JoinedFieldRow(
                                         SignInWords.SERVER_ADDRESS,
@@ -335,7 +335,7 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                                         ConnectionNotes(form)
                                         JoinNote(form)
                                     }
-                                    val top = Modifier.padding(top = if (tight) 12.dp else 16.dp)
+                                    val top = Modifier.padding(top = if (tight) 10.dp else 16.dp)
                                     val arrow = crispPainter(OctoIcons.ArrowBack)
                                     when {
                                         form.invite != null -> WideButton("Sign up", ::go, top, enabled = form.inviteReady && !held, loading = form.busy, arrow = arrow)
@@ -347,7 +347,7 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                                         LinkNote(form)
                                     }
                                 }
-                                SmallWays(form, held, ::test, Modifier.padding(top = if (tight) 10.dp else 12.dp))
+                                SmallWays(form, held, ::test, Modifier.padding(top = if (tight) 8.dp else 12.dp))
                                 AdvancedHead(form, places, Modifier.padding(top = if (tight) 0.dp else 14.dp))
                             }
                         },
