@@ -214,6 +214,7 @@ data class ArtistWithAlbums(
     val coverArt: String? = null,
     val albumCount: Int = 0,
     val album: List<Album> = emptyList(),
+    val octoAlbumsPending: Boolean = false,
 )
 
 @Serializable
