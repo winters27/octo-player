@@ -173,6 +173,11 @@ struct OnlineArtistView: View {
     @Environment(Discovery.self) private var discovery
     @State private var page: LoadState<OnlineArtistPage> = .loading
     @State private var width: CGFloat = 390
+    @State private var albums: [OnlineAlbum] = []
+    @State private var server: String?
+    @State private var round = 0
+    @State private var sights = AlbumSights<Int>()
+    @State private var screenBottom: CGFloat = 852
 
     var body: some View {
         LoadStateView(state: page, retry: { Task { await reload() } }) { found in
@@ -189,7 +194,7 @@ struct OnlineArtistView: View {
                         .multilineTextAlignment(.center)
                         .bigTitle()
                         .padding(.top, 16)
-                    Text("\(found.albums.count == 1 ? "1 album" : "\(found.albums.count) albums") • \(notInLibraryText)")
+                    Text("\(albums.count == 1 ? "1 album" : "\(albums.count) albums") • \(notInLibraryText)")
                         .font(.octoCaption)
                         .foregroundStyle(OctoColor.textMuted)
                         .padding(.top, 4)
@@ -199,10 +204,11 @@ struct OnlineArtistView: View {
                 .padding(.bottom, 8 + 18)
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 14, alignment: .top), count: columns),
                           alignment: .leading, spacing: 18) {
-                    ForEach(found.albums) { album in
+                    ForEach(albums) { album in
                         OnlineAlbumCard(album: album, width: cell)
                     }
                 }
+                .notesAlbums(cards: albums.count, columns: columns, screenBottom: screenBottom) { sights.note(0, $0, join: joinAlbums) }
                 .padding(.horizontal, 20)
             }
             .barClearance()
@@ -210,12 +216,35 @@ struct OnlineArtistView: View {
         .pageArtwork(.onlineArtist(id: id, name: name), coverId(of: page.value?.artist.artwork))
         .inlineTitle(page.value?.artist.name ?? name)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { screenBottom = $0 }
+        .background {
+            AlbumsFollow(answer: page.value, round: round, moreComing: \.moreComing,
+                         ask: { await discovery.artist(id, from: server) },
+                         show: { fuller in
+                             page = .ready(fuller)
+                             joinAlbums()
+                         })
+        }
         .task { if page.value == nil { await reload() } }
     }
 
     private func reload() async {
         page = .loading
-        if let state = await loadOnline({ try await discovery.artist(id) }) { page = state }
+        server = discovery.currentServer
+        if let state = await loadOnline({ try await discovery.artist(id) }) {
+            albums = state.value?.albums ?? []
+            page = state
+            round += 1
+        }
+    }
+
+    private func joinAlbums() {
+        guard let fresh = page.value?.albums else { return }
+        sights.waiting = albums != fresh
+        guard sights.waiting else { return }
+        let joined = joinShelves(shown: [(0, albums)], fresh: [(0, fresh)], seen: sights.seen([0]), id: \.id, name: \.title)
+        let now = joined.first?.items ?? []
+        if now != albums { albums = now }
     }
 }
 

@@ -26,6 +26,18 @@ struct ArtistExtras: Sendable {
     }
 }
 
+/// A server's answer for an artist's releases outside the library, and whether it is still finding more.
+struct OutsideAnswer {
+    let server: String
+    let serverId: String
+    let shelves: [(group: ReleaseGroup, items: [OnlineAlbum])]
+    let moreComing: Bool
+
+    var shown: OutsideShelves { (server, shelves) }
+
+    var asItStands: OutsideAnswer { OutsideAnswer(server: server, serverId: serverId, shelves: shelves, moreComing: false) }
+}
+
 /// Reads what the server knows about library artists: their top songs, a biography and artists like
 /// them. The last 200 artist pages are kept, per server and user, so going back to a page asks
 /// nothing again. Nothing comes back without a server, or when it cannot be reached.
@@ -36,7 +48,7 @@ final class ArtistExtrasSource {
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let discovery: Discovery
     @ObservationIgnored private var cache = CappedMap<String, ArtistExtras>(capacity: 200)
-    @ObservationIgnored private var outsideCache = CappedMap<String, [(group: ReleaseGroup, items: [OnlineAlbum])]>(capacity: 200)
+    @ObservationIgnored private var outsideCache = CappedMap<String, OutsideAnswer>(capacity: 200)
     /// Each artist's forgets, so an answer a forget overtook is shown but not kept.
     @ObservationIgnored private var forgets = ForgetCounts<String>()
     @ObservationIgnored private var extensions: [String: Set<String>] = [:]
@@ -63,15 +75,25 @@ final class ArtistExtrasSource {
     /// from. Asked for apart from the other extras, since Octo looks the whole discography up and answers more
     /// slowly. Kept like them; nothing when the server could not be reached or the artist's id could not be
     /// found, so it is asked again next time.
-    func outsideFor(_ artist: LibraryArtist) async -> OutsideShelves? {
+    /// An answer the server was still adding to is asked for again, and stands in when it cannot be.
+    func outsideFor(_ artist: LibraryArtist, after last: OutsideAnswer? = nil) async -> OutsideAnswer? {
         guard let client = session.client, let sourceId = session.active?.sourceId, let server = currentServer else { return nil }
-        if let kept = outsideCache["\(server)|\(artist.id)"] { return (server, kept) }
+        if let last, last.server != server { return nil }
+        let kept = keptOutside(artist)
+        if let kept, !kept.moreComing { return kept }
         let asked = forgets.count(artist.id)
-        guard let serverId = await serverArtistId(client, sourceId: sourceId, artist: artist) else { return nil }
-        guard let answer = try? await client.artist(serverId) else { return nil }
-        let shelves = outsideAlbumShelves(answer.album, sourceId: sourceId)
+        var knownId = last?.serverId
+        if knownId == nil { knownId = await serverArtistId(client, sourceId: sourceId, artist: artist) }
+        guard let serverId = knownId, let answer = try? await client.artist(serverId) else { return last == nil ? kept?.asItStands : nil }
+        let shelves = OutsideAnswer(server: server, serverId: serverId, shelves: outsideAlbumShelves(answer.album, sourceId: sourceId),
+                                    moreComing: answer.octoAlbumsPending)
         if forgets.stillCurrent(artist.id, since: asked) { outsideCache["\(server)|\(artist.id)"] = shelves }
-        return (server, shelves)
+        return shelves
+    }
+
+    /// The releases outside the library kept from the last answer, read without asking.
+    func keptOutside(_ artist: LibraryArtist) -> OutsideAnswer? {
+        currentServer.flatMap { outsideCache["\($0)|\(artist.id)"] }
     }
 
     func forArtist(_ artist: LibraryArtist) async -> ArtistExtras? {

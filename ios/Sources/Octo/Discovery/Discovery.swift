@@ -275,6 +275,18 @@ final class Discovery {
     /// An artist the server found, with the albums it lists.
     func artist(_ id: String) async throws -> OnlineArtistPage? { try await online.artist(id) }
 
+    /// The server signed in now, as `user@address`.
+    var currentServer: String? {
+        session.client.map { "\($0.credentials.username)@\($0.baseURL.absoluteString)" }
+    }
+
+    /// The artist again, only from the server asked before; nothing when it has changed or cannot answer.
+    func artist(_ id: String, from server: String?) async -> OnlineArtistPage? {
+        guard let server, currentServer == server else { return nil }
+        let page = try? await online.artist(id)
+        return currentServer == server ? page : nil
+    }
+
     /// The artist's top songs, for marking an album's main song: the last 200 kept, per user,
     /// server and artist; nothing when it cannot be reached (asked again then).
     func artistTopRefs(_ artist: String) async -> [TopSongRef] {

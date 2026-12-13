@@ -182,7 +182,8 @@ final class ServerDiscovery {
         let artist = try await client.artist(id)
         return OnlineArtistPage(artist: OnlineArtist(id: artist.id, name: artist.name, albumCount: artist.albumCount,
                                                      artwork: onlineArtwork(sourceId, artist.coverArt)),
-                                albums: artist.album.map { OnlineAlbum($0, sourceId: sourceId) })
+                                albums: artist.album.map { OnlineAlbum($0, sourceId: sourceId) },
+                                moreComing: artist.octoAlbumsPending)
     }
 
     /// A library album as the server lists it now, found from its songs (`trackIds`): the songs

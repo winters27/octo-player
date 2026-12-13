@@ -165,10 +165,12 @@ public struct OnlineAlbumPage: Sendable, Hashable {
 public struct OnlineArtistPage: Sendable, Hashable {
     public var artist: OnlineArtist
     public var albums: [OnlineAlbum]
+    public var moreComing: Bool
 
-    public init(artist: OnlineArtist, albums: [OnlineAlbum]) {
+    public init(artist: OnlineArtist, albums: [OnlineAlbum], moreComing: Bool = false) {
         self.artist = artist
         self.albums = albums
+        self.moreComing = moreComing
     }
 }
 

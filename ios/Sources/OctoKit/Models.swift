@@ -238,8 +238,9 @@ public struct Artist: Codable, Sendable, Hashable, Identifiable {
     public var starred: String?
     /// Only on `getArtist`.
     public var album: [Album]
+    public var octoAlbumsPending: Bool
 
-    enum CodingKeys: String, CodingKey { case id, name, coverArt, artistImageUrl, albumCount, starred, album }
+    enum CodingKeys: String, CodingKey { case id, name, coverArt, artistImageUrl, albumCount, starred, album, octoAlbumsPending }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -250,6 +251,7 @@ public struct Artist: Codable, Sendable, Hashable, Identifiable {
         albumCount = c.int(.albumCount) ?? 0
         starred = c.string(.starred)
         album = (try? c.decodeIfPresent([Album].self, forKey: .album)) ?? []
+        octoAlbumsPending = c.bool(.octoAlbumsPending) ?? false
     }
 }
 
