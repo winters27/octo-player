@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,7 +32,9 @@ import app.winters.octo.desktop.system.logFolder
 import app.winters.octo.desktop.update.UpdaterAvailability
 import app.winters.octo.update.InstallWhen
 import app.winters.octo.update.UpdatePrefs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // Settings > About Octo: Octo and its version, a ready update with what is
 // new in it, how Octo looks for new versions, and help for a bug report.
@@ -112,8 +116,10 @@ internal fun AboutRows(app: AppState, settings: AppSettings) {
                 if (on) app.crash?.noteArrived()
             }
         }
-        val count = remember(app.crash) { app.crash?.store?.list()?.size ?: 0 }
-        SettingRow("Crash reports", crashCaption(count)) {
+        val count by produceState<Int?>(null, app.crash) {
+            value = withContext(Dispatchers.IO) { app.crash?.store?.list()?.size ?: 0 }
+        }
+        SettingRow("Crash reports", count?.let(::crashCaption) ?: " ") {
             RowAction("Open", { openCrashList(app) })
         }
     }

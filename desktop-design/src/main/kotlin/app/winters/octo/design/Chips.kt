@@ -8,8 +8,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusProperties
+import androidx.compose.ui.focus.FocusPropertiesModifierNode
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.SemanticsModifierNode
+import androidx.compose.ui.node.invalidateSemantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.padding
@@ -17,14 +24,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -82,17 +89,64 @@ fun SideScroll(modifier: Modifier = Modifier, spacing: Dp = 8.dp, content: @Comp
     )
 }
 
+private class FitHideState {
+    var hidden = false
+        private set
+    var node: FitHideNode? = null
+
+    fun update(next: Boolean) {
+        if (hidden != next) {
+            hidden = next
+            node?.invalidateSemantics()
+        }
+    }
+}
+
+private data class FitHideElement(val state: FitHideState) : ModifierNodeElement<FitHideNode>() {
+    override fun create() = FitHideNode(state)
+    override fun update(node: FitHideNode) {
+        if (node.state !== state) {
+            node.state.node = null
+            node.state = state
+            state.node = node
+            node.invalidateSemantics()
+        }
+    }
+}
+
+private class FitHideNode(var state: FitHideState) : Modifier.Node(), SemanticsModifierNode, FocusPropertiesModifierNode {
+    override val shouldClearDescendantSemantics: Boolean get() = state.hidden
+
+    override fun onAttach() {
+        state.node = this
+    }
+
+    override fun onDetach() {
+        if (state.node === this) state.node = null
+    }
+
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        if (state.hidden) hideFromAccessibility()
+    }
+
+    override fun applyFocusProperties(focusProperties: FocusProperties) {
+        focusProperties.canFocus = !state.hidden
+    }
+}
+
 // `wide` when the whole of it fits the room it is given, else `narrow` in
 // its place (a row of choices, else one button opening them).
 @Composable
 fun FitOrElse(wide: @Composable () -> Unit, narrow: @Composable () -> Unit, modifier: Modifier = Modifier) {
+    val hideState = remember { FitHideState() }
     SubcomposeLayout(modifier) { constraints ->
         val loose = constraints.copy(minWidth = 0)
-        // The wide form is measured first, with nothing in it reachable by a
-        // screen reader; if it fits it is composed again to be shown.
-        val probe = subcompose("probe") { Box(Modifier.clearAndSetSemantics {}) { wide() } }.map { it.measure(loose.copy(maxWidth = Constraints.Infinity)) }
-        val fits = (probe.maxOfOrNull { it.width } ?: 0) <= constraints.maxWidth
-        val shown = if (fits) subcompose("wide", wide).map { it.measure(loose.copy(maxWidth = Constraints.Infinity)) } else subcompose("narrow", narrow).map { it.measure(loose) }
+        val wideShown = subcompose("wide") {
+            Box(FitHideElement(hideState)) { wide() }
+        }.map { it.measure(loose.copy(maxWidth = Constraints.Infinity)) }
+        val fits = (wideShown.maxOfOrNull { it.width } ?: 0) <= constraints.maxWidth
+        hideState.update(!fits)
+        val shown = if (fits) wideShown else subcompose("narrow", narrow).map { it.measure(loose) }
         val width = shown.maxOfOrNull { it.width } ?: 0
         val height = shown.maxOfOrNull { it.height } ?: 0
         layout(width, height) { shown.forEach { it.place(0, (height - it.height) / 2) } }

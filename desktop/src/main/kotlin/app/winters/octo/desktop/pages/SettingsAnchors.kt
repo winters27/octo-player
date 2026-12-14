@@ -229,6 +229,9 @@ internal fun HiddenRow(row: String, by: String) {
 // slowly; at once while motion is reduced.
 @Composable
 internal fun Modifier.flashFill(flash: SettingsFlash?, inset: Boolean): Modifier {
+    var active by remember { mutableStateOf(false) }
+    if (flash != null && !active) active = true
+    if (!active) return this
     val glow = remember { Animatable(0f) }
     val still = LocalReduceMotion.current
     LaunchedEffect(flash?.nonce, still) {

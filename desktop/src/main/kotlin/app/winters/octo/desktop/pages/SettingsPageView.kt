@@ -2,7 +2,7 @@ package app.winters.octo.desktop.pages
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +20,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -118,15 +119,14 @@ internal fun SettingsPageView(
         }
     }
     CompositionLocalProvider(LocalSettingsAnchors provides anchors) {
-        BoxWithConstraints(
+        Box(
             Modifier
                 .fillMaxSize()
                 .onSizeChanged { viewport.intValue = it.height }
                 .onGloballyPositioned { ui.column = it.windowRect() }
                 .topScrollFade(scroll, Space.Xl, eased = true),
         ) {
-            val side = maxOf(PageSide, (maxWidth - SettingsSize.Column) / 2)
-            Column(
+            Box(
                 Modifier
                     .fillMaxSize()
                     .scrollbar(scroll, bottomRoom)
@@ -134,13 +134,28 @@ internal fun SettingsPageView(
                     .onGloballyPositioned {
                         anchors.content = it
                         if (!anchors.laidOut) anchors.laidOut = true
-                    }
-                    .padding(start = side, end = side, top = Space.Xxl, bottom = bottomRoom + Space.Section),
+                    },
             ) {
-                PageTitle(title, bottom = Space.None)
-                if (lede != null) Txt(lede, DesktopType.table, OctoColors.TextSecondary, Modifier.padding(top = Space.S), maxLines = 2)
-                Column(Modifier.fillMaxWidth().padding(top = Space.Page), verticalArrangement = Arrangement.spacedBy(Space.Page)) {
-                    content()
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .layout { measurable, constraints ->
+                            val maxW = constraints.maxWidth
+                            val sidePx = maxOf(PageSide.roundToPx(), (maxW - SettingsSize.Column.roundToPx()) / 2)
+                            val topPx = Space.Xxl.roundToPx()
+                            val bottomPx = (bottomRoom + Space.Section).roundToPx()
+                            val innerW = (maxW - sidePx * 2).coerceAtLeast(0)
+                            val placeable = measurable.measure(constraints.copy(minWidth = innerW, maxWidth = innerW))
+                            layout(maxW, placeable.height + topPx + bottomPx) {
+                                placeable.place(sidePx, topPx)
+                            }
+                        },
+                ) {
+                    PageTitle(title, bottom = Space.None)
+                    if (lede != null) Txt(lede, DesktopType.table, OctoColors.TextSecondary, Modifier.padding(top = Space.S), maxLines = 2)
+                    Column(Modifier.fillMaxWidth().padding(top = Space.Page), verticalArrangement = Arrangement.spacedBy(Space.Page)) {
+                        content()
+                    }
                 }
             }
         }

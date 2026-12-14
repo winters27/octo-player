@@ -475,4 +475,55 @@ class SettingsShotsTest {
             s.shot("settings-import-${wide.label}", IMPORT, ms = 1_500)
         }
     }
+
+    @Test(timeout = 180_000)
+    fun phaseBVisualProofShots() {
+        assumeTrue(System.getenv("OCTO_SHOTS") == "1")
+        val vividCover = Surface.makeRasterN32Premul(256, 256).use { surface ->
+            val p = Paint()
+            try {
+                surface.canvas.clear(0xFF1D3557.toInt())
+                p.color = 0xFFE63946.toInt()
+                surface.canvas.drawCircle(72f, 80f, 96f, p)
+                p.color = 0xFFF4A261.toInt()
+                surface.canvas.drawCircle(190f, 110f, 88f, p)
+                p.color = 0xFF2A9D8F.toInt()
+                surface.canvas.drawCircle(130f, 195f, 92f, p)
+                surface.makeImageSnapshot().use { it.encodeToData(EncodedImageFormat.PNG)!!.bytes }
+            } finally {
+                p.close()
+            }
+        }
+        scene(wide, serve = { server -> server.fileBy("getCoverArt") { vividCover } }).use { s ->
+            // 1. Disabled Equalizer card hairlines dimmed uniformly with rows.
+            s.open(SettingsKey.Sound)
+            s.shot("phaseb-sound-off-${wide.label}", "Sound")
+
+            // 2. WindowGlow.Cover with real colorful artwork rendered via 160x65 pre-blurred bitmap.
+            s.onUi {
+                s.app.settings.update {
+                    it.copy(
+                        appearance = it.appearance.copy(
+                            ambientGlow = true,
+                            ambience = app.winters.octo.desktop.settings.AmbienceStyle.Glow,
+                        ),
+                    )
+                }
+                val first = s.app.library!!.index!!.songs.first().copy(coverArt = "cover-vivid")
+                s.app.play(listOf(first), 0)
+                s.app.player.pause()
+            }
+            s.open(SettingsKey.Playback)
+            s.shot("phaseb-cover-glow-${wide.label}", "Playback", ms = 1_500)
+
+            // 3. Daylight light theme verifying ChromeFilm, RowsLayout hairlines, and centering.
+            s.onUi {
+                s.app.settings.update {
+                    it.copy(appearance = it.appearance.copy(theme = app.winters.octo.theme.ThemeChoice.Daylight))
+                }
+            }
+            s.open(SettingsKey.Playback)
+            s.shot("phaseb-playback-daylight-${wide.label}", "Playback", ms = 1_000)
+        }
+    }
 }

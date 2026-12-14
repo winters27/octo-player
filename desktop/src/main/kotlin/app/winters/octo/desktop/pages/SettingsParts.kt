@@ -32,6 +32,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,7 +63,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -469,25 +470,70 @@ internal fun Rows(flash: SettingsFlash? = null, off: Boolean = false, content: @
     CompositionLocalProvider(LocalRowsOff provides quiet) { RowsLayout(inside, flash, off, onePixel, separator, content) }
 }
 
+private class DividerYs {
+    var offsets = IntArray(8)
+    var count = 0
+    var version by mutableIntStateOf(0)
+}
+
 @Composable
 private fun RowsLayout(inside: Boolean, flash: SettingsFlash?, off: Boolean, onePixel: Dp, separator: Color, content: @Composable () -> Unit) {
-    SubcomposeLayout(Modifier.fillMaxWidth().then(if (inside) Modifier else Modifier.cardSurface(flash)).switchedOff(off)) { constraints ->
+    val dividers = remember { DividerYs() }
+    val surface = if (inside) Modifier else Modifier.cardSurface(flash)
+    Layout(
+        content = { CompositionLocalProvider(LocalInCard provides true, content = content) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(surface)
+            .switchedOff(off)
+            .drawBehind {
+                dividers.version
+                if (dividers.count <= 0) return@drawBehind
+                val inset = RowInset.toPx()
+                val lineW = (size.width - inset * 2f).coerceAtLeast(0f)
+                val lineH = onePixel.toPx()
+                for (i in 0 until dividers.count) {
+                    drawRect(
+                        color = separator,
+                        topLeft = Offset(inset, dividers.offsets[i].toFloat()),
+                        size = Size(lineW, lineH),
+                    )
+                }
+            },
+    ) { measurables, constraints ->
         val loose = constraints.copy(minHeight = 0)
-        val rows = subcompose("rows") { CompositionLocalProvider(LocalInCard provides true, content = content) }.map { it.measure(loose) }.filter { it.height > 0 }
-        val lines = subcompose("lines") {
-            repeat((rows.size - 1).coerceAtLeast(0)) {
-                Box(Modifier.padding(horizontal = RowInset).fillMaxWidth().height(onePixel).background(separator))
+        val rows = ArrayList<androidx.compose.ui.layout.Placeable>(measurables.size)
+        for (i in measurables.indices) {
+            val p = measurables[i].measure(loose)
+            if (p.height > 0) rows.add(p)
+        }
+        val linePx = onePixel.roundToPx().coerceAtLeast(1)
+        val dividerCount = (rows.size - 1).coerceAtLeast(0)
+        var changed = dividers.count != dividerCount
+        if (dividers.offsets.size < dividerCount) {
+            dividers.offsets = IntArray(dividerCount)
+            changed = true
+        }
+        dividers.count = dividerCount
+        var totalHeight = 0
+        for (i in rows.indices) {
+            totalHeight += rows[i].height
+            if (i < dividerCount) {
+                if (dividers.offsets[i] != totalHeight) {
+                    dividers.offsets[i] = totalHeight
+                    changed = true
+                }
+                totalHeight += linePx
             }
-        }.map { it.measure(loose) }
-        layout(constraints.maxWidth, rows.sumOf { it.height } + lines.sumOf { it.height }) {
+        }
+        if (changed) dividers.version++
+        layout(constraints.maxWidth, totalHeight) {
             var y = 0
-            rows.forEachIndexed { index, row ->
+            for (i in rows.indices) {
+                val row = rows[i]
                 row.place(0, y)
                 y += row.height
-                lines.getOrNull(index)?.let { line ->
-                    line.place(0, y)
-                    y += line.height
-                }
+                if (i < dividerCount) y += linePx
             }
         }
     }

@@ -199,7 +199,8 @@ fun Sidebar(
             // Octo's own lists have a group of their own, below the listener's,
             // and its library upkeep lists another, closed until opened.
             val fromOcto = octoLists(app.playlists, listener, isOcto).flatMap { it.second }
-            val own = app.playlists.filter { it !in fromOcto }
+            val fromOctoIds = fromOcto.mapTo(HashSet(fromOcto.size)) { it.id }
+            val own = app.playlists.filter { it.id !in fromOctoIds }
             val upkeep = own.filter { it.octoUpkeep }
             val mine = own.filterNot { it.octoUpkeep }
             // Folders on a server that keeps them (sidebarPlaylistRows).

@@ -350,4 +350,25 @@ class SettingsTakeoverTest {
             assertTrue("panel restored after leaving Settings", s.nodes(merged = true).any { it.name() == "Close the panel" })
         }
     }
+
+    @Test(timeout = 120_000)
+    fun leavingSettingsLetsSidebarClicksThroughMidTransition() {
+        A11yScene(folder.root, reduceMotion = false).use { s ->
+            s.onUi { s.app.navigator.go(Page.Songs) }
+            s.render(4)
+            s.onUi { s.app.openSettings() }
+            val t0 = System.nanoTime()
+            s.frameAt(t0).close()
+            s.frameAt(t0 + 500_000_000L).close()
+            assertTrue(s.app.inSettings)
+
+            s.onUi { s.app.leaveSettings() }
+            val t1 = t0 + 550_000_000L
+            s.frameAt(t1).close()
+            // Advance 150ms (past SettingsLeaveMs=110ms, well before SettingsSwapMs=360ms).
+            s.frameAt(t1 + 150_000_000L).close()
+            s.click("Albums")
+            assertEquals("Sidebar click must not be swallowed during close transition", Page.Albums, s.app.navigator.current.page)
+        }
+    }
 }

@@ -26,6 +26,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusGroup
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -41,6 +42,7 @@ import app.winters.octo.design.OctoDuration
 import app.winters.octo.design.motionScale
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,14 +76,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import app.winters.octo.theme.keyForTheme
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -96,7 +102,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateMeasurement
-import androidx.compose.ui.node.invalidatePlacement
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -135,8 +140,20 @@ import app.winters.octo.desktop.setLibraryOnly
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.desktop.NoticeAction
 import app.winters.octo.desktop.actionFor
-import app.winters.octo.desktop.library.Cover
+import app.winters.octo.desktop.library.CoverArrivals
+import app.winters.octo.desktop.library.CoverRevisions
 import app.winters.octo.desktop.library.LocalCovers
+import app.winters.octo.desktop.library.coverPicture
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.FilterTileMode
+import org.jetbrains.skia.ImageFilter
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.Surface
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.pages.LiveRadioPage
@@ -405,16 +422,19 @@ private data class PutAwayElement(val away: Boolean, val collapse: Boolean) : Mo
         val changed = node.away != away || node.collapse != collapse
         node.away = away
         node.collapse = collapse
-        if (changed) {
-            if (collapse) node.invalidateMeasurement() else node.invalidatePlacement()
-        }
+        if (changed) node.invalidateMeasurement()
     }
 }
 
 private class PutAwayNode(var away: Boolean, var collapse: Boolean) : Modifier.Node(), LayoutModifierNode {
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        if (away) {
+            if (collapse) return layout(0, 0) {}
+            if (constraints.hasFixedWidth && constraints.hasFixedHeight) {
+                return layout(constraints.maxWidth, constraints.maxHeight) {}
+            }
+        }
         val placeable = measurable.measure(constraints)
-        if (away && collapse) return layout(0, 0) {}
         return layout(placeable.width, placeable.height) { if (!away) placeable.place(0, 0) }
     }
 }
@@ -511,6 +531,7 @@ private fun rememberSettingsSwap(inSettings: Boolean, widthDiffers: Boolean): Se
 // out is only drawn: a screen reader, the keyboard and the pointer pass it by.
 @Composable
 private fun Modifier.face(shift: () -> Float, alpha: () -> Float, leaving: Boolean): Modifier {
+    val leavingState = rememberUpdatedState(leaving)
     val layer = remember(shift, alpha) {
         Modifier
             .graphicsLayer {
@@ -520,19 +541,19 @@ private fun Modifier.face(shift: () -> Float, alpha: () -> Float, leaving: Boole
             .drawWithContent {
                 if (alpha() > 0f) drawContent()
             }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (leavingState.value) event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+            .focusProperties { onEnter = { if (leavingState.value) cancelFocusChange() } }
+            .focusGroup()
     }
-    val block = if (leaving) {
-        remember {
-            Modifier
-                .clearAndSetSemantics { }
-                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } }
-                .focusProperties { onEnter = { cancelFocusChange() } }
-                .focusGroup()
-        }
-    } else {
-        Modifier
-    }
-    return this.then(layer).then(block)
+    val semanticsMod = if (leaving) remember { Modifier.clearAndSetSemantics { } } else Modifier
+    return this.zIndex(if (leaving) 0f else 1f).then(layer).then(semanticsMod)
 }
 
 // Where the keyboard goes as Settings takes the sidebar's place or gives it
@@ -649,18 +670,20 @@ private fun SignedInFrame(
     handOff.swapped(inSettings, app.settingsUi.page)
     LaunchedEffect(inSettings) { handOff.handOff() }
     val windowShown = LocalWindowShown.current
-    // Stable phase lambdas for the two faces so animation ticks never recompose.
-    val sidebarShift = remember(swap, still, inSettings, shift) {
-        { -shift * (if (still) (if (inSettings) 1f else 0f) else swap.sidebarGone.value) }
+    // Stable phase lambdas for the two faces so animation ticks and swap starts
+    // never tear down and recreate face graphicsLayer modifiers.
+    val inSettingsState = rememberUpdatedState(inSettings)
+    val sidebarShift = remember(swap, still, shift) {
+        { -shift * (if (still) (if (inSettingsState.value) 1f else 0f) else swap.sidebarGone.value) }
     }
-    val sidebarAlpha = remember(swap, still, inSettings) {
-        { 1f - (if (still) (if (inSettings) 1f else 0f) else swap.sidebarGone.value) }
+    val sidebarAlpha = remember(swap, still) {
+        { 1f - (if (still) (if (inSettingsState.value) 1f else 0f) else swap.sidebarGone.value) }
     }
-    val listShift = remember(swap, still, inSettings, shift) {
-        { shift * (if (still) (if (inSettings) 0f else 1f) else swap.listGone.value) }
+    val listShift = remember(swap, still, shift) {
+        { shift * (if (still) (if (inSettingsState.value) 0f else 1f) else swap.listGone.value) }
     }
-    val listAlpha = remember(swap, still, inSettings) {
-        { 1f - (if (still) (if (inSettings) 0f else 1f) else swap.listGone.value) }
+    val listAlpha = remember(swap, still) {
+        { 1f - (if (still) (if (inSettingsState.value) 0f else 1f) else swap.listGone.value) }
     }
     val slotWidthMod = if (widthDiffers && !still) {
         remember(swap, fit.sidebar, listFit.sidebar) {
@@ -686,10 +709,10 @@ private fun SignedInFrame(
                         .then(slotWidthMod)
                         .fillMaxHeight()
                         .clipToBounds()
-                        .chromeFilm(chromeBackdrop)
                         .onFocusChanged { handOff.inSlot = it.hasFocus }
                         .part(parts, parts.sidebar, app),
                 ) {
+                    Box(Modifier.matchParentSize().chromeFilm(chromeBackdrop))
                     // Each face is laid out at its own width, so nothing in
                     // it wraps anew while the slot changes width.
                     // Both faces stay made the whole time, the one put away
@@ -703,7 +726,7 @@ private fun SignedInFrame(
                         ResizeHandle(
                             onDrag = { sidebar = (sidebar + it).coerceIn(FrameSize.SidebarMin, FrameSize.SidebarMax) },
                             onDone = { app.updateFrame { f -> f.copy(sidebarWidth = sidebar.value) } },
-                            modifier = Modifier.align(Alignment.CenterEnd),
+                            modifier = Modifier.align(Alignment.CenterEnd).zIndex(2f),
                         )
                     }
                     // Settings' list stays made while the sidebar shows, unseen,
@@ -1065,7 +1088,106 @@ private fun BoxScope.AmbientGlow(app: AppState) {
         WindowGlow.None -> Unit
         WindowGlow.Immersive -> ImmersiveAmbience(app)
         WindowGlow.Quiet -> OctoAmbience(app, moving = false, veil = 1f - quietOpacity(look.glowStrength))
-        WindowGlow.Cover -> if (cover != null) CoverGlow(look.glowStrength, veil) { blurred -> Cover(cover, blurred, shape = RectangleShape) }
+        WindowGlow.Cover -> if (cover != null) {
+            val blurred = rememberBlurredCoverGlow(app, cover)
+            CoverGlow(look.glowStrength, veil, blurred)
+        }
+    }
+}
+
+private const val COVER_GLOW_WIDTH_PX = 160
+// Isotropic 8x downscale of 1280 x Ambience.Height (520 dp).
+private const val COVER_GLOW_HEIGHT_PX = 65
+private const val COVER_GLOW_FETCH_PX = 160
+// 110 dp blur downscaled by 8x (1280/160), converted from blur radius to Skia sigma.
+private const val COVER_GLOW_SIGMA = 110f / 8f * 0.57735f
+
+internal fun blurCoverForGlow(source: org.jetbrains.skia.Image): ImageBitmap {
+    var surface: Surface? = null
+    var filter: ImageFilter? = null
+    var paint: Paint? = null
+    try {
+        surface = Surface.makeRasterN32Premul(COVER_GLOW_WIDTH_PX, COVER_GLOW_HEIGHT_PX)
+        filter = ImageFilter.makeBlur(COVER_GLOW_SIGMA, COVER_GLOW_SIGMA, FilterTileMode.DECAL)
+        paint = Paint().apply { imageFilter = filter }
+        val dstW = COVER_GLOW_WIDTH_PX.toFloat()
+        val dstH = COVER_GLOW_HEIGHT_PX.toFloat()
+        val srcW = source.width.toFloat()
+        val srcH = source.height.toFloat()
+        val dstAspect = dstW / dstH
+        val srcAspect = srcW / srcH
+        val srcRect = if (srcAspect > dstAspect) {
+            val cropW = srcH * dstAspect
+            val left = (srcW - cropW) / 2f
+            Rect.makeXYWH(left, 0f, cropW, srcH)
+        } else {
+            val cropH = srcW / dstAspect
+            val top = (srcH - cropH) / 2f
+            Rect.makeXYWH(0f, top, srcW, cropH)
+        }
+        surface.canvas.drawImageRect(source, srcRect, Rect.makeWH(dstW, dstH), paint)
+        return surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
+    } finally {
+        paint?.imageFilter = null
+        paint?.close()
+        filter?.close()
+        surface?.close()
+    }
+}
+
+@Composable
+private fun rememberBlurredCoverGlow(app: AppState, coverId: String): ImageBitmap? {
+    val connection = app.connection
+    val context = LocalPlatformContext.current
+    val revision = CoverRevisions.versionOf(coverId)
+    var blurred by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(coverId, connection, revision) {
+        if (connection == null) {
+            blurred = null
+            return@LaunchedEffect
+        }
+        val loader = SingletonImageLoader.get(context)
+        suspend fun loadOnce(): ImageBitmap? {
+            val img = coverPicture(loader, connection.client, coverId, COVER_GLOW_FETCH_PX) ?: return null
+            return try {
+                if (img.width <= 0 || img.height <= 0) null
+                else withContext(Dispatchers.Default) { blurCoverForGlow(img) }
+            } finally {
+                img.close()
+            }
+        }
+        val first = loadOnce()
+        if (first != null) {
+            blurred = first
+        } else {
+            blurred = null
+            CoverArrivals.arrived.first { it == coverId }
+            loadOnce()?.let { blurred = it }
+        }
+    }
+    return blurred
+}
+
+@Composable
+internal fun CoverGlow(strength: Float, veil: Float = 0f, blurred: ImageBitmap?) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(Ambience.Height)
+            .alpha(glowOpacity(strength)),
+    ) {
+        if (blurred != null) {
+            Image(
+                blurred,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds,
+                filterQuality = FilterQuality.Medium,
+            )
+        }
+        if (veil > 0f) Box(Modifier.fillMaxSize().alpha(veil).background(OctoColors.Background))
+        // Fades into the page below, so there is no edge.
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, OctoColors.Background))))
     }
 }
 

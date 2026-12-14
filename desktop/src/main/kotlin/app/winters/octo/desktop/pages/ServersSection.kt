@@ -58,6 +58,7 @@ import app.winters.octo.design.DesktopType
 import app.winters.octo.design.FrameSize
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.IconAction
+import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.IconSize
 import app.winters.octo.design.JoinedDivider
 import app.winters.octo.design.MenuRow
@@ -101,6 +102,7 @@ import app.winters.octo.server.passwordChangeWords
 import app.winters.octo.server.passwordDraftProblem
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.serverupdate.upToDateLine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Settings > Servers: a newer Octo for the server in use, the servers kept
@@ -112,9 +114,16 @@ import kotlinx.coroutines.launch
 internal fun ServerRows(app: AppState) {
     val settings by app.settings.state.collectAsState()
     val connection = app.connection
+    val still = LocalReduceMotion.current
+    var firstEntry by remember { mutableStateOf(true) }
     // Every server is asked how it is while the page is on screen, and
-    // again once another is in use.
-    LaunchedEffect(connection, settings.servers.size) { app.serverFacts.refresh() }
+    // again once another is in use. Wait for the Settings swap to finish
+    // on initial entry when motion is enabled so responses do not recompose mid-slide.
+    LaunchedEffect(connection, settings.servers.size) {
+        if (!still && firstEntry) delay(380L)
+        firstEntry = false
+        app.serverFacts.refresh()
+    }
     if (connection?.isOcto == true) ServerUpdateCard(app)
     SettingsCard("Your servers", OctoIcons.Servers) {
         settings.servers.forEach { server ->
