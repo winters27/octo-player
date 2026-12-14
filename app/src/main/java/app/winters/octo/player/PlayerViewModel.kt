@@ -253,6 +253,7 @@ class PlayerViewModel @Inject constructor(
     // Tells the poster which way the screen stands.
     fun setUpright(value: Boolean) = loopPosters.setUpright(value)
 
+    val timeEvents: StateFlow<Int> = playback.timeEvents
     fun positionMs() = playback.positionMs()
     fun seekTo(positionMs: Long) = playback.seekTo(positionMs)
     fun togglePlayPause() = playback.togglePlayPause()

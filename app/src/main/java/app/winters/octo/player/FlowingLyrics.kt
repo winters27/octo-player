@@ -6,7 +6,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +55,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -70,6 +74,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -139,7 +144,7 @@ private const val DOT_EM = 0.34f
 private const val DOT_GAP_EM = 0.22f
 
 // The time stamp pill: a dark glass fill and a faint white edge.
-private val StampFill = Color(0x52121214)
+private val StampFill = Color(0xC8121214)
 private val StampEdge = Color.White.copy(alpha = 0.16f)
 private val StampStyle = TextStyle(fontSize = 11.52.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
 
@@ -165,12 +170,15 @@ fun FlowingLyrics(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     textColor: Color = Color.White,
+    seekSource: Any? = null,
 ) {
     val lines = remember(lyrics) { LyricMapper.map(lyrics) }
     if (lines.isEmpty()) return
     val engine = remember(lines) { LyricEngine(lines) }
     val phoneCalm = rememberSystemReduceMotion()
     val calm = reduceMotion || phoneCalm
+    val minReadableAlpha = if (textColor.luminance() < 0.5f) maxOf(0.74f, LocalTitleIconAlpha.current) else 0f
+    val currentMinReadableAlpha by rememberUpdatedState(minReadableAlpha)
     SideEffect {
         engine.look = look
         engine.reduceMotion = calm
@@ -188,6 +196,16 @@ fun FlowingLyrics(
     // changed, and on play, pause and a new song.
     LaunchedEffect(engine, timeEvents) { timeEvents.collect { engine.clock.requestAnchor() } }
     LaunchedEffect(engine, now.isPlaying, now.trackId) { engine.clock.requestAnchor() }
+    val remoteSeek = LocalSeekSync.current?.current?.value
+    LaunchedEffect(remoteSeek?.seq) {
+        val announcement = remoteSeek ?: return@LaunchedEffect
+        if (announcement.source === seekSource) return@LaunchedEffect
+        if (announcement.songKey == (now.entryId ?: now.trackId) &&
+            android.os.SystemClock.uptimeMillis() < announcement.expiresAtMs
+        ) {
+            engine.clock.holdSeek(announcement.targetMs / 1000.0, System.nanoTime())
+        }
+    }
 
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -256,7 +274,7 @@ fun FlowingLyrics(
                                     val st = engine.states[index]
                                     val area = Size(shown.width.toFloat(), lineNodeHeight(st.line, shown.lines[index], shown).toFloat())
                                     copyScope.draw(drawDensity, LayoutDirection.Ltr, ComposeCanvas(canvas), area) {
-                                        drawLyricLine(engine, st, shown.lines[index], shown, textColor, calm, layerPaint)
+                                        drawLyricLine(engine, st, shown.lines[index], shown, textColor, currentMinReadableAlpha, calm, layerPaint)
                                     }
                                 },
                             )
@@ -292,7 +310,7 @@ fun FlowingLyrics(
                 val range = engine.shown.value
                 for (index in range) {
                     key(index) {
-                        LineNode(engine, index, shown, copies, rests.line(index), layerPaint, textColor, calm, onTap = tap, onLongPress = { stamp = it })
+                        LineNode(engine, index, shown, copies, rests.line(index), layerPaint, textColor, minReadableAlpha, calm, onTap = tap, onLongPress = { stamp = it })
                     }
                 }
                 stamp?.let { TimeStamp(engine, it, shown, totalOffset(offset, outputOffset)) }
@@ -309,15 +327,22 @@ fun FlowingLyrics(
                 .fillMaxSize()
                 .graphicsLayer { alpha = fade.value }
                 .pointerInput(engine) {
-                    detectVerticalDragGestures(
-                        onDragStart = { engine.dragStart() },
-                        onDragEnd = { engine.dragEnd() },
-                        onDragCancel = { engine.dragEnd() },
-                        onVerticalDrag = { change, dy ->
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
+                            if (over <= 0f || engine.canDragDown()) {
+                                change.consume()
+                            }
+                        } ?: return@awaitEachGesture
+                        engine.dragStart()
+                        engine.dragBy((start.position.y - down.position.y).toDouble())
+                        verticalDrag(start.id) { change ->
+                            val dy = change.position.y - change.previousPosition.y
                             change.consume()
                             engine.dragBy(dy.toDouble())
-                        },
-                    )
+                        }
+                        engine.dragEnd()
+                    }
                 },
         ) { measurables, constraints ->
             // Every line sits at the top; its layer moves it into place.
@@ -344,6 +369,7 @@ private fun LineNode(
     rest: IntState,
     layerPaint: Paint,
     color: Color,
+    minReadableAlpha: Float,
     calm: Boolean,
     onTap: (Int) -> Unit,
     onLongPress: (Int) -> Unit,
@@ -399,7 +425,7 @@ private fun LineNode(
                 if (blurred != null) {
                     drawIntoCanvas { blurred.draw(it.nativeCanvas) }
                 } else {
-                    drawLyricLine(engine, st, box, shown, color, calm, layerPaint, if (words) WordPass.Resting else WordPass.All)
+                    drawLyricLine(engine, st, box, shown, color, minReadableAlpha, calm, layerPaint, if (words) WordPass.Resting else WordPass.All)
                 }
             },
     ) {
@@ -410,7 +436,7 @@ private fun LineNode(
                     .graphicsLayer()
                     .drawBehind {
                         st.drawVersion.intValue
-                        if (copy?.value == null) drawLyricLine(engine, st, box, shown, color, calm, layerPaint, WordPass.Moving)
+                        if (copy?.value == null) drawLyricLine(engine, st, box, shown, color, minReadableAlpha, calm, layerPaint, WordPass.Moving)
                     },
             )
         }
@@ -480,26 +506,50 @@ private fun GraphicsLayerScope.placeLine(engine: LyricEngine, st: LineState, box
     scaleY = scale
 }
 
+private class ResolvedLineAlphas(val bright: Float, val dark: Float, val credit: Float, val extra: Float)
+
+private fun resolveLineAlphas(
+    bright: Double,
+    dark: Double,
+    background: Boolean,
+    minReadableAlpha: Float,
+): ResolvedLineAlphas {
+    if (minReadableAlpha <= 0f) {
+        val voice = if (background) BACKGROUND_ALPHA else 1f
+        return ResolvedLineAlphas(bright.toFloat() * voice, dark.toFloat() * voice, CREDIT_ALPHA, EXTRA_ALPHA)
+    }
+    val e = ((bright.toFloat() - 0.3f) / 0.7f).coerceIn(0f, 1f)
+    val resting = maxOf(0.54f, minReadableAlpha * 0.72f)
+    val sung = if (minReadableAlpha > 0.78f) 1f else 0.94f
+    val voice = if (background) 0.85f else 1f
+    return ResolvedLineAlphas(
+        bright = lerp(resting, sung, e) * voice,
+        dark = lerp(resting, minReadableAlpha, e) * voice,
+        credit = maxOf(CREDIT_ALPHA, minReadableAlpha),
+        extra = maxOf(EXTRA_ALPHA, minReadableAlpha),
+    )
+}
+
 // Draws a line: its dots, its words with their fill, lift and bloom, or its
 // text whole, then any translation or romanization under it.
 // `pass` draws all of it, only what holds still now (`Resting`), or only
 // the words moving now (`Moving`).
-private fun DrawScope.drawLyricLine(engine: LyricEngine, st: LineState, box: LineBox, shown: LyricsLayout, color: Color, calm: Boolean, layerPaint: Paint, pass: WordPass = WordPass.All) {
+private fun DrawScope.drawLyricLine(engine: LyricEngine, st: LineState, box: LineBox, shown: LyricsLayout, color: Color, minReadableAlpha: Float, calm: Boolean, layerPaint: Paint, pass: WordPass = WordPass.All) {
     val line = st.line
     if (line.isInterlude) {
-        if (pass != WordPass.Moving) drawDots(engine, st, shown, color, calm)
+        if (pass != WordPass.Moving) drawDots(engine, st, shown, color, minReadableAlpha, calm)
         return
     }
     val pair = st.brightness()
-    val voice = if (line.isBackground) BACKGROUND_ALPHA else 1f
+    val resolved = resolveLineAlphas(pair.bright, pair.dark, line.isBackground, minReadableAlpha)
     if (pass != WordPass.Moving) {
         box.block?.let { piece ->
-            val alpha = if (line.isCredit) CREDIT_ALPHA else pair.bright.toFloat() * voice
+            val alpha = if (line.isCredit) resolved.credit else resolved.bright
             drawText(piece.layout, color, Offset(piece.x, piece.y), alpha)
         }
     }
-    if (box.words.isNotEmpty()) drawWords(engine, st, box, color, calm, pair.bright.toFloat() * voice, pair.dark.toFloat() * voice, layerPaint, pass)
-    if (pass != WordPass.Moving) box.extras.forEach { drawText(it.layout, color, Offset(it.x, it.y), EXTRA_ALPHA) }
+    if (box.words.isNotEmpty()) drawWords(engine, st, box, color, calm, resolved.bright, resolved.dark, layerPaint, pass)
+    if (pass != WordPass.Moving) box.extras.forEach { drawText(it.layout, color, Offset(it.x, it.y), resolved.extra) }
 }
 
 // Which of a line's words a drawing takes.
@@ -608,7 +658,7 @@ private fun DrawScope.paintWord(
         val x = wb.x + glyph.x + (pose.dxEm * em).toFloat()
         val y = wb.top + rise + (pose.dyEm * em + bob).toFloat()
         val radius = (bloom.glowRadiusEm * em).toFloat()
-        val glow = if (pose.glowAlpha > 0.01 && radius > 0.5f) {
+        val glow = if (color.luminance() >= 0.5f && pose.glowAlpha > 0.01 && radius > 0.5f) {
             Shadow(Color.White.copy(alpha = pose.glowAlpha.toFloat().coerceAtMost(1f)), Offset.Zero, radius)
         } else {
             null
@@ -624,7 +674,7 @@ private fun DrawScope.paintWord(
 }
 
 // The three dots of an interlude, centred in its current height.
-private fun DrawScope.drawDots(engine: LyricEngine, st: LineState, shown: LyricsLayout, color: Color, calm: Boolean) {
+private fun DrawScope.drawDots(engine: LyricEngine, st: LineState, shown: LyricsLayout, color: Color, minReadableAlpha: Float, calm: Boolean) {
     if (st.status != LineStatus.Active) return
     val line = st.line
     val spec = shown.spec
@@ -634,12 +684,13 @@ private fun DrawScope.drawDots(engine: LyricEngine, st: LineState, shown: Lyrics
     val across = 3 * dot + 2 * gap
     val startX = if (line.alignRight) spec.left + spec.available - across else spec.left
     val middle = (st.height / 2).toFloat()
+    val dotFloor = if (minReadableAlpha > 0f) minReadableAlpha * 0.65f else 0f
     repeat(3) { k ->
         drawCircle(
             color = color,
             radius = dot / 2 * pose.scale.toFloat(),
             center = Offset(startX + dot / 2 + k * (dot + gap), middle),
-            alpha = (pose.opacity * pose.lights[k]).toFloat().coerceIn(0f, 1f),
+            alpha = (pose.opacity * pose.lights[k]).toFloat().coerceAtLeast(dotFloor).coerceIn(0f, 1f),
         )
     }
 }

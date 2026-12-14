@@ -192,6 +192,7 @@ private fun DiscoverySliderBody(
                     if (!libraryOnly) onCommit(draftPercent)
                 },
                 onCancel = { draftPercent = committed },
+                enabled = !libraryOnly,
                 modifier = Modifier.semantics {
                     contentDescription = title
                     stateDescription = "$shownPercent%"

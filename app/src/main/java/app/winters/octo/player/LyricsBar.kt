@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -28,23 +29,36 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import kotlin.math.abs
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.design.FloatingGlaze
+import app.winters.octo.design.Glaze
+import app.winters.octo.design.GlazeClearFilm
 import app.winters.octo.design.LocalGlassBackdrop
 import app.winters.octo.design.GlowIcon
 import app.winters.octo.design.OctoIcons
@@ -81,98 +95,154 @@ fun LyricsBar(
     modifier: Modifier = Modifier,
 ) {
     val ink = LocalContentColor.current
+    val songKey = now.entryId ?: now.trackId
+    val currentSongKey by rememberUpdatedState(songKey)
     // The ring round the artwork is short, so it steps once a second.
-    val position = rememberPositionMs(now, model::positionMs, everyMs = RingStepMs)
+    val position = rememberPositionMs(now, model::positionMs, everyMs = RingStepMs, timeEvents = model.timeEvents)
     val duration by rememberUpdatedState(now.durationMs)
     // Where a drag along the edge has got to, while one is under way.
     var scrub by remember { mutableStateOf<Float?>(null) }
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     val lyrics by model.lyrics.collectAsStateWithLifecycle()
+    LaunchedEffect(songKey) { scrub = null }
 
-    FloatingGlaze(
-        LocalHaze.current,
-        picture = LocalGlassBackdrop.current,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(LyricsBarHeight)
-            .pointerInput(Unit) {
-                val edge = ScrubEdge.toPx()
-                val inset = (LyricsBarHeight / 2).toPx()
-                fun at(x: Float) = ((x - inset) / (size.width - inset * 2).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (down.position.y < size.height - edge || duration <= 0) return@awaitEachGesture
-                    // Only a sideways drag scrubs, so taps still reach the buttons.
-                    val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
-                        ?: return@awaitEachGesture
-                    scrub = at(start.position.x)
-                    val finished = horizontalDrag(start.id) { change ->
-                        scrub = at(change.position.x)
-                        change.consume()
-                    }
-                    val landed = scrub
-                    if (finished && landed != null) {
-                        val target = (landed * duration).toLong()
-                        position.longValue = target
-                        model.seekTo(target)
-                    }
-                    scrub = null
-                }
-            },
-    ) {
-        Row(
-            // The artwork sits 12dp in; its ring takes the room around it.
-            Modifier.fillMaxSize().padding(start = 12.dp - RingRoom, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ArtWithRing(now, position, progress = { scrub ?: now.fractionAt(position.longValue) })
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clickable(
-                        interactionSource = null,
-                        indication = null,
-                        role = Role.Button,
-                        onClickLabel = "Leave lyrics",
-                        onClick = model::toggleLyrics,
+    Box(modifier.fillMaxWidth()) {
+        val previewFraction = scrub
+        if (previewFraction != null && duration > 0L) {
+            val density = LocalDensity.current
+            val scrubSeconds = ((previewFraction * duration).toLong() / 1000L).toInt().coerceAtLeast(0)
+            val totalSeconds = (duration / 1000L).toInt().coerceAtLeast(0)
+            Popup(
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(0, -with(density) { 40.dp.roundToPx() }),
+                properties = PopupProperties(focusable = false, clippingEnabled = false),
+            ) {
+                Glaze(
+                    backdrop = LocalHaze.current,
+                    film = GlazeClearFilm,
+                    picture = LocalGlassBackdrop.current,
+                ) {
+                    Text(
+                        "${scrubSeconds.asClock()} / ${totalSeconds.asClock()}",
+                        style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                        color = ink,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     )
-                    .closesPlayer(onClose)
-                    .padding(start = 10.dp - RingRoom, end = 10.dp, top = 8.dp, bottom = 8.dp),
-            ) {
-                Text(now.title.orEmpty(), style = OctoType.label, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    now.artist.orEmpty(),
-                    style = OctoType.caption.copy(fontSize = 11.sp),
-                    color = ink.copy(alpha = 0.6f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                }
             }
-            BarButton(OctoIcons.Previous, "Previous", 24.dp, model::previous)
-            BarButton(if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play, if (now.isPlaying) "Pause" else "Play", 28.dp, model::togglePlayPause)
-            BarButton(OctoIcons.Next, "Next", 24.dp, model::next)
+        }
+        FloatingGlaze(
+            LocalHaze.current,
+            picture = LocalGlassBackdrop.current,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(LyricsBarHeight)
+                .pointerInput(Unit) {
+                    val edge = ScrubEdge.toPx()
+                    val inset = (LyricsBarHeight / 2).toPx()
+                    fun at(x: Float) = ((x - inset) / (size.width - inset * 2).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (down.position.y < size.height - edge || duration <= 0) return@awaitEachGesture
+                        val startKey = currentSongKey
+                        // Only a sideways drag scrubs, so taps still reach the buttons.
+                        val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                            ?: return@awaitEachGesture
+                        var cancelled = false
+                        scrub = at(start.position.x)
+                        val finished = horizontalDrag(start.id) { change ->
+                            change.consume()
+                            val offBar = abs(change.position.y - size.height / 2f) > edge * 4f
+                            cancelled = offBar
+                            scrub = if (offBar) null else at(change.position.x)
+                        }
+                        val landed = scrub
+                        if (finished && !cancelled && landed != null && currentSongKey == startKey) {
+                            val target = (landed * duration).toLong()
+                            position.longValue = target
+                            model.seekTo(target)
+                        }
+                        scrub = null
+                    }
+                },
+        ) {
             Box(
                 Modifier
-                    .size(40.dp)
-                    .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = model::toggleLyrics)
-                    .semantics {
-                        contentDescription = "Lyrics"
-                        stateDescription = "Showing"
+                    .fillMaxSize()
+                    .drawBehind {
+                        if (duration <= 0L) return@drawBehind
+                        val inset = (LyricsBarHeight / 2).toPx()
+                        val trackW = (size.width - inset * 2f).coerceAtLeast(1f)
+                        val h = 2.dp.toPx()
+                        val y = size.height - h - 2.dp.toPx()
+                        val corner = CornerRadius(h / 2f, h / 2f)
+                        drawRoundRect(ink.copy(alpha = 0.14f), Offset(inset, y), Size(trackW, h), corner)
+                        val shown = (scrub ?: now.fractionAt(position.longValue)).coerceIn(0f, 1f)
+                        if (shown > 0f) {
+                            drawRoundRect(
+                                ink.copy(alpha = if (scrub != null) 0.85f else 0.42f),
+                                Offset(inset, y),
+                                Size(trackW * shown, h),
+                                corner,
+                            )
+                        }
                     },
-                contentAlignment = Alignment.Center,
             ) {
-                GlowIcon(painterResource(OctoIcons.Lyrics), tint = ink, lit = true, modifier = Modifier.size(22.dp))
-            }
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .onGloballyPositioned { menuAnchor = it.boundsInWindow().roundToIntRect() }
-                    .clickable(interactionSource = null, indication = null, role = Role.Button) { menuOpen = true }
-                    .semantics { contentDescription = "Lyrics menu" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(painterResource(OctoIcons.More), contentDescription = null, tint = ink.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
+                Row(
+                    // The artwork sits 12dp in; its ring takes the room around it.
+                    Modifier.fillMaxSize().padding(start = 12.dp - RingRoom, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ArtWithRing(now, position, progress = { scrub ?: now.fractionAt(position.longValue) })
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clickable(
+                                interactionSource = null,
+                                indication = null,
+                                role = Role.Button,
+                                onClickLabel = "Leave lyrics",
+                                onClick = model::toggleLyrics,
+                            )
+                            .closesPlayer(onClose)
+                            .padding(start = 10.dp - RingRoom, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    ) {
+                        Text(now.title.orEmpty(), style = OctoType.label, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            now.artist.orEmpty(),
+                            style = OctoType.caption.copy(fontSize = 11.sp),
+                            color = ink.copy(alpha = if (ink.luminance() < 0.5f) maxOf(0.76f, LocalTitleIconAlpha.current) else 0.6f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BarButton(OctoIcons.Previous, "Previous", 24.dp, model::previous)
+                    BarButton(if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play, if (now.isPlaying) "Pause" else "Play", 28.dp, model::togglePlayPause)
+                    BarButton(OctoIcons.Next, "Next", 24.dp, model::next)
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = model::toggleLyrics)
+                            .semantics {
+                                contentDescription = "Lyrics"
+                                stateDescription = "Showing"
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        GlowIcon(painterResource(OctoIcons.Lyrics), tint = ink, lit = true, modifier = Modifier.size(22.dp))
+                    }
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .onGloballyPositioned { menuAnchor = it.boundsInWindow().roundToIntRect() }
+                            .clickable(interactionSource = null, indication = null, role = Role.Button) { menuOpen = true }
+                            .semantics { contentDescription = "Lyrics menu" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(painterResource(OctoIcons.More), contentDescription = null, tint = ink.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
+                    }
+                }
             }
         }
     }

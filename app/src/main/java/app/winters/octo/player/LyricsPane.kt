@@ -1,11 +1,8 @@
 package app.winters.octo.player
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -37,6 +34,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.LongState
 import androidx.compose.runtime.derivedStateOf
@@ -48,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
@@ -58,10 +57,13 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -77,8 +79,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
+import app.winters.octo.design.Spinner
 import app.winters.octo.lyrics.LyricLine
 import app.winters.octo.lyrics.LyricWord
 import app.winters.octo.lyrics.Lyrics
@@ -96,7 +98,11 @@ import app.winters.octo.lyrics.shownLines
 import app.winters.octo.lyrics.totalOffset
 import app.winters.octo.playback.NowPlaying
 import app.winters.octo.playback.PlaybackConnection
+import app.winters.octo.player.immersive.mutedInk
 import app.winters.octo.sound.SoundEngine
+import app.winters.octo.ui.common.LocalReduceMotion
+import app.winters.octo.ui.common.rememberSteppedCycle
+import app.winters.octo.ui.common.rememberSystemReduceMotion
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -137,6 +143,54 @@ private val LyricStyle = TextStyle(fontWeight = FontWeight.Bold, lineHeight = 1.
 
 // How lines move as the song reaches them.
 private fun <T> lineSpring() = spring<T>(dampingRatio = 0.7f, stiffness = 80f)
+
+@Immutable
+private data class LyricAlphas(
+    val sung: Float,
+    val unsung: Float,
+    val resting: Float,
+    val backingSung: Float,
+    val backing: Float,
+    val backingResting: Float,
+    val translationRest: Float,
+    val translationActive: Float,
+    val dotRest: Float,
+)
+
+private val DarkSurfaceAlphas = LyricAlphas(
+    sung = SUNG_ALPHA,
+    unsung = UNSUNG_ALPHA,
+    resting = RESTING_ALPHA,
+    backingSung = BACKING_SUNG_ALPHA,
+    backing = BACKING_ALPHA,
+    backingResting = BACKING_RESTING_ALPHA,
+    translationRest = 0.30f,
+    translationActive = 0.60f,
+    dotRest = 0.25f,
+)
+
+@Composable
+private fun lyricAlphas(ink: Color): LyricAlphas {
+    if (ink.luminance() >= 0.5f) return DarkSurfaceAlphas
+    val minReadable = maxOf(0.74f, LocalTitleIconAlpha.current)
+    return LyricAlphas(
+        sung = if (minReadable > 0.78f) 1f else 0.94f,
+        unsung = minReadable,
+        resting = maxOf(0.54f, minReadable * 0.72f),
+        backingSung = maxOf(0.78f, minReadable * 0.95f),
+        backing = maxOf(0.62f, minReadable * 0.88f),
+        backingResting = maxOf(0.48f, minReadable * 0.68f),
+        translationRest = maxOf(0.50f, minReadable * 0.70f),
+        translationActive = maxOf(0.76f, minReadable),
+        dotRest = maxOf(0.48f, minReadable * 0.68f),
+    )
+}
+
+@Composable
+private fun quietColor(): Color {
+    val ink = LocalContentColor.current
+    return if (ink.luminance() < 0.5f) ink.copy(alpha = maxOf(0.84f, LocalTitleIconAlpha.current)) else mutedInk
+}
 
 // Each song's lyrics timing and the output's, whether the screen stays on
 // for lyrics, how they look, and the player's clock for the flowing style.
@@ -201,16 +255,25 @@ fun LyricsPane(
     val screenLead = remember(view) { screenLeadMs(view.display?.refreshRate ?: 60f) }
     val outputOffset = kept + screenLead
 
-    Crossfade(targetState = state, animationSpec = tween(300), modifier = modifier, label = "lyrics") { shown ->
+    val calm = LocalReduceMotion.current ||
+        timing.reduceMotion.collectAsStateWithLifecycle().value ||
+        rememberSystemReduceMotion()
+    val seekSync = LocalSeekSync.current
+    Crossfade(
+        targetState = state,
+        animationSpec = if (calm) snap() else tween(300),
+        modifier = modifier,
+        label = "lyrics",
+    ) { shown ->
         when (shown) {
             is LyricsState.Found -> {
                 val lyrics = shown.lyrics
                 val offset by remember(shown.trackId) { timing.offsetFor(shown.trackId) }.collectAsStateWithLifecycle(0L)
                 val look by timing.look.collectAsStateWithLifecycle()
-                val calm by timing.reduceMotion.collectAsStateWithLifecycle()
                 val flowing = lyrics.synced && !lyrics.instrumental && look?.style == LyricsStyle.Flowing
                 Box(Modifier.fillMaxSize().bleed(if (flowing) edgeBleed else 0.dp).fadedEdges()) {
                     val chosen = look
+                    val flowingKey = remember { Any() }
                     when {
                         lyrics.instrumental -> Quiet("Instrumental")
                         // The style is not known yet: nothing, for a moment.
@@ -225,11 +288,23 @@ fun LyricsPane(
                             outputOffset,
                             chosen,
                             calm,
-                            onSeek,
+                            onSeek = { playerMs ->
+                                seekSync?.announce(now.entryId ?: now.trackId, playerMs, source = flowingKey)
+                                onSeek(playerMs)
+                            },
                             // Dark on a pale background, white otherwise.
                             textColor = LocalContentColor.current,
+                            seekSource = flowingKey,
                         )
-                        lyrics.synced -> SyncedLyrics(lyrics, now, positionMs, onSeek, totalOffset(offset, outputOffset))
+                        lyrics.synced -> SyncedLyrics(
+                            lyrics,
+                            now,
+                            positionMs,
+                            onSeek,
+                            totalOffset(offset, outputOffset),
+                            timeEvents = timing.timeEvents,
+                            calm = calm,
+                        )
                         else -> PlainLyrics(lyrics)
                     }
                 }
@@ -242,7 +317,13 @@ fun LyricsPane(
                 Quiet("Couldn't load lyrics, tap to retry", onTap = { retry.retry(shown.trackId) })
             }
             LyricsState.HiddenForSong -> Quiet("Lyrics are hidden for this song")
-            LyricsState.Loading, LyricsState.Hidden -> Box(Modifier.fillMaxSize())
+            LyricsState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!calm) Spinner(size = 24.dp, color = LocalContentColor.current.copy(alpha = 0.72f))
+                    Text("Loading lyrics", style = OctoType.body, color = quietColor(), textAlign = TextAlign.Center)
+                }
+            }
+            LyricsState.Hidden -> Box(Modifier.fillMaxSize())
         }
     }
 }
@@ -265,7 +346,7 @@ private fun Quiet(text: String, onTap: (() -> Unit)? = null) {
         } else {
             Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onTap).padding(24.dp)
         }
-        Text(text, tappable, style = OctoType.body, color = OctoColors.TextMuted, textAlign = TextAlign.Center)
+        Text(text, tappable, style = OctoType.body, color = quietColor(), textAlign = TextAlign.Center)
     }
 }
 
@@ -288,22 +369,23 @@ internal fun Modifier.bleed(horizontal: Dp): Modifier = if (horizontal <= 0.dp) 
 
 // Lines fade out at the top and bottom edges instead of being cut off.
 private fun Modifier.fadedEdges() = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
-        drawContent()
-        val edge = (32.dp.toPx() / size.height).coerceAtMost(0.45f)
-        drawRect(
-            Brush.verticalGradient(
-                0f to Color.Transparent,
-                edge to Color.Black,
-                (1f - edge) to Color.Black,
-                1f to Color.Transparent,
-            ),
-            blendMode = BlendMode.DstIn,
+    .drawWithCache {
+        val edge = (32.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(0.45f)
+        val brush = Brush.verticalGradient(
+            0f to Color.Transparent,
+            edge to Color.Black,
+            (1f - edge) to Color.Black,
+            1f to Color.Transparent,
         )
+        onDrawWithContent {
+            drawContent()
+            drawRect(brush, blendMode = BlendMode.DstIn)
+        }
     }
 
 @Composable
-private fun PlainLyrics(lyrics: Lyrics) {
+internal fun PlainLyrics(lyrics: Lyrics, ink: Color = LocalContentColor.current) {
+    val alphas = lyricAlphas(ink)
     Column(
         Modifier
             .fillMaxSize()
@@ -317,7 +399,7 @@ private fun PlainLyrics(lyrics: Lyrics) {
                 Text(
                     line.text,
                     style = LyricStyle.copy(fontSize = OTHER_LINE_SP.sp),
-                    color = Color.White.copy(alpha = SUNG_ALPHA),
+                    color = ink.copy(alpha = alphas.sung),
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
             }
@@ -326,25 +408,33 @@ private fun PlainLyrics(lyrics: Lyrics) {
 }
 
 @Composable
-private fun SyncedLyrics(lyrics: Lyrics, now: NowPlaying, positionMs: () -> Long, onSeek: (Long) -> Unit, offsetMs: Long) {
+internal fun SyncedLyrics(
+    lyrics: Lyrics,
+    now: NowPlaying,
+    positionMs: () -> Long,
+    onSeek: (Long) -> Unit,
+    offsetMs: Long,
+    ink: Color = LocalContentColor.current,
+    timeEvents: Flow<Int>? = null,
+    calm: Boolean = LocalReduceMotion.current,
+) {
     val lines = remember(lyrics) { lyrics.shownLines() }
+    val reduceMotion = LocalReduceMotion.current || calm
+    val alphas = lyricAlphas(ink)
     // Everything here runs on the lyrics' own clock, which the song's and
     // the output's timing move together.
     val offset by rememberUpdatedState(offsetMs)
     val clock = remember(positionMs) { { lyricsClock(positionMs(), offset) } }
-    val position = rememberPositionMs(now, clock)
+    val position = rememberPositionMs(
+        now,
+        clock,
+        timeEvents = timeEvents,
+        toPlayerMs = { at -> heardAt(at, offset) },
+        fromPlayerMs = { ms -> lyricsClock(ms, offset) },
+    )
     val current by remember(lines) { derivedStateOf { lines.lineAt(position.longValue) } }
     val list = rememberLazyListState()
     var following by remember { mutableStateOf(true) }
-
-    // While paused the position only moves by seeking, which can happen from
-    // the progress line too, so it is checked now and then.
-    LaunchedEffect(now.isPlaying) {
-        while (!now.isPlaying) {
-            delay(300)
-            position.longValue = clock()
-        }
-    }
 
     // A drag stops the lyrics following the song until a few seconds after
     // the finger lifts.
@@ -369,12 +459,12 @@ private fun SyncedLyrics(lyrics: Lyrics, now: NowPlaying, positionMs: () -> Long
 
     // Keeps the line being sung in the middle, gliding there on a spring.
     // The first time, it is simply put there.
-    LaunchedEffect(list, lines) {
+    LaunchedEffect(list, lines, reduceMotion) {
         var first = true
         snapshotFlow { current.takeIf { following } }
             .filterNotNull()
             .collectLatest { index ->
-                list.centreOn(index.coerceAtLeast(0), animated = !first)
+                list.centreOn(index.coerceAtLeast(0), animated = !first && !reduceMotion)
                 first = false
             }
     }
@@ -394,7 +484,7 @@ private fun SyncedLyrics(lyrics: Lyrics, now: NowPlaying, positionMs: () -> Long
         ) {
             itemsIndexed(lines) { index, line ->
                 val active by remember(index) { derivedStateOf { current == index } }
-                LyricRow(line, lines.endOf(index), active, position, seek)
+                LyricRow(line, lines.endOf(index), active, position, ink, alphas, reduceMotion, seek)
             }
         }
     }
@@ -413,36 +503,53 @@ private suspend fun LazyListState.centreOn(index: Int, animated: Boolean) {
 }
 
 @Composable
-private fun LyricRow(line: LyricLine, end: Long?, active: Boolean, position: LongState, onSeek: (Long) -> Unit) {
-    val emphasis by animateFloatAsState(if (active) 1f else 0f, lineSpring(), label = "line")
+private fun LyricRow(
+    line: LyricLine,
+    end: Long?,
+    active: Boolean,
+    position: LongState,
+    ink: Color,
+    alphas: LyricAlphas,
+    calm: Boolean,
+    onSeek: (Long) -> Unit,
+) {
+    val emphasis by animateFloatAsState(if (active) 1f else 0f, if (calm) snap() else lineSpring(), label = "line")
     if (line.isGap) {
-        GapDots(line, end, active, emphasis, position, onSeek)
+        GapDots(line, end, active, emphasis, position, ink, alphas, calm, onSeek)
         return
     }
     val shown = emphasis.coerceIn(0f, 1f)
     val size = lerp(OTHER_LINE_SP, SUNG_LINE_SP, emphasis)
     val align = if (line.duet) TextAlign.End else TextAlign.Start
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "Play line",
+            ) { onSeek(line.startMs) }
+            .padding(vertical = 10.dp),
         horizontalAlignment = if (line.duet) Alignment.End else Alignment.Start,
     ) {
         if (line.background) {
             TimedText(
-                line.text, line.words, LyricStyle.copy(fontSize = (size * 0.8f).sp, textAlign = align), shown, end, position,
-                sung = BACKING_SUNG_ALPHA, unsung = BACKING_ALPHA, resting = BACKING_RESTING_ALPHA,
+                line.text, line.words, LyricStyle.copy(fontSize = (size * 0.8f).sp, textAlign = align), shown, end, position, ink,
+                sung = alphas.backingSung, unsung = alphas.backing, resting = alphas.backingResting,
                 onTap = { word -> onSeek(word?.startMs ?: line.startMs) },
             )
         } else {
             TimedText(
-                line.text, line.words, LyricStyle.copy(fontSize = size.sp, textAlign = align), shown, end, position,
-                sung = SUNG_ALPHA, unsung = UNSUNG_ALPHA, resting = RESTING_ALPHA,
+                line.text, line.words, LyricStyle.copy(fontSize = size.sp, textAlign = align), shown, end, position, ink,
+                sung = alphas.sung, unsung = alphas.unsung, resting = alphas.resting,
                 onTap = { word -> onSeek(word?.startMs ?: line.startMs) },
             )
         }
         if (line.backingText.isNotBlank()) {
             TimedText(
-                line.backingText, line.backing, LyricStyle.copy(fontSize = (size * 0.7f).sp, textAlign = align), shown, end, position,
-                sung = BACKING_SUNG_ALPHA, unsung = BACKING_ALPHA, resting = BACKING_RESTING_ALPHA,
+                line.backingText, line.backing, LyricStyle.copy(fontSize = (size * 0.7f).sp, textAlign = align), shown, end, position, ink,
+                sung = alphas.backingSung, unsung = alphas.backing, resting = alphas.backingResting,
                 onTap = { word -> onSeek(word?.startMs ?: line.startMs) },
                 modifier = Modifier.padding(top = 2.dp),
             )
@@ -451,7 +558,7 @@ private fun LyricRow(line: LyricLine, end: Long?, active: Boolean, position: Lon
             Text(
                 it,
                 style = OctoType.body.copy(textAlign = align),
-                color = Color.White.copy(alpha = lerp(0.3f, 0.6f, shown)),
+                color = ink.copy(alpha = lerp(alphas.translationRest, alphas.translationActive, shown)),
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -469,6 +576,7 @@ private fun TimedText(
     emphasis: Float,
     lineEnd: Long?,
     position: LongState,
+    ink: Color,
     sung: Float,
     unsung: Float,
     resting: Float,
@@ -477,10 +585,11 @@ private fun TimedText(
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val tap by rememberUpdatedState(onTap)
+    val pathCache = remember(words, lineEnd) { SungPathCache() }
     Text(
         text,
         style = style,
-        color = Color.White,
+        color = ink,
         onTextLayout = { layout = it },
         modifier = modifier
             .pointerInput(words) {
@@ -493,71 +602,115 @@ private fun TimedText(
                 val laid = layout ?: return@drawWithContent
                 val base = lerp(resting, if (words.isEmpty()) sung else unsung, emphasis)
                 if (words.isEmpty() || emphasis <= 0.01f) {
-                    drawText(laid, color = Color.White, alpha = base)
+                    drawText(laid, color = ink, alpha = base)
                     return@drawWithContent
                 }
-                val area = sungArea(laid, words, position.longValue, lineEnd)
-                clipPath(area, ClipOp.Difference) { drawText(laid, color = Color.White, alpha = base) }
-                clipPath(area) { drawText(laid, color = Color.White, alpha = lerp(resting, sung, emphasis)) }
+                val at = position.longValue
+                if (at < words.first().startMs) {
+                    drawText(laid, color = ink, alpha = base)
+                    return@drawWithContent
+                }
+                val area = pathCache.areaFor(laid, words, at, lineEnd)
+                if (area == null) {
+                    drawText(laid, color = ink, alpha = lerp(resting, sung, emphasis))
+                    return@drawWithContent
+                }
+                clipPath(area, ClipOp.Difference) { drawText(laid, color = ink, alpha = base) }
+                clipPath(area) { drawText(laid, color = ink, alpha = lerp(resting, sung, emphasis)) }
             },
     )
 }
 
-// The part of the text sung by now: every word that has ended, and the
-// share of the word being sung that has gone by.
-private fun sungArea(layout: TextLayoutResult, words: List<LyricWord>, at: Long, lineEnd: Long?): Path {
-    val length = layout.layoutInput.text.length
-    var sungTo = 0
-    var partial: Pair<LyricWord, Float>? = null
-    for ((index, word) in words.withIndex()) {
-        if (at < word.startMs) break
-        val end = word.endMs ?: words.getOrNull(index + 1)?.startMs ?: lineEnd ?: (word.startMs + 1_000)
-        if (at >= end) {
-            sungTo = word.to.coerceAtMost(length)
-        } else {
-            partial = word to ((at - word.startMs).toFloat() / (end - word.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
-            break
-        }
-    }
-    val area = if (sungTo > 0) layout.getPathForRange(0, sungTo) else Path()
-    partial?.let { (word, share) ->
-        val from = word.from.coerceIn(0, length)
-        val to = word.to.coerceIn(from, length)
-        if (to == from) return@let
-        val box = layout.getPathForRange(from, to).getBounds()
-        val width = box.width * share
-        val rightToLeft = layout.getBidiRunDirection(from) == ResolvedTextDirection.Rtl
-        area.addRect(
-            if (rightToLeft) {
-                Rect(box.right - width, box.top, box.right, box.bottom)
+private class SungPathCache {
+    private var lastLayout: TextLayoutResult? = null
+    private var lastWords: List<LyricWord>? = null
+    private var lastLineEnd: Long? = null
+    private var lastAt = Long.MIN_VALUE
+    private var lastArea: Path? = null
+
+    fun areaFor(layout: TextLayoutResult, words: List<LyricWord>, at: Long, lineEnd: Long?): Path? {
+        if (lastLayout === layout && lastWords === words && lastLineEnd == lineEnd && lastAt == at) return lastArea
+        val length = layout.layoutInput.text.length
+        var sungTo = 0
+        var partial: Pair<LyricWord, Float>? = null
+        for ((index, word) in words.withIndex()) {
+            if (at < word.startMs) break
+            val end = word.endMs ?: words.getOrNull(index + 1)?.startMs ?: lineEnd ?: (word.startMs + 1_000)
+            if (at >= end) {
+                sungTo = word.to.coerceAtMost(length)
             } else {
-                Rect(box.left, box.top, box.left + width, box.bottom)
-            },
-        )
+                partial = word to ((at - word.startMs).toFloat() / (end - word.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
+                break
+            }
+        }
+        val area = when {
+            sungTo >= length && partial == null -> null
+            else -> {
+                val built = if (sungTo > 0) layout.getPathForRange(0, sungTo) else Path()
+                partial?.let { (word, share) ->
+                    val from = word.from.coerceIn(0, length)
+                    val to = word.to.coerceIn(from, length)
+                    if (to > from) {
+                        val box = layout.getPathForRange(from, to).getBounds()
+                        val width = box.width * share
+                        val rightToLeft = layout.getBidiRunDirection(from) == ResolvedTextDirection.Rtl
+                        built.addRect(
+                            if (rightToLeft) {
+                                Rect(box.right - width, box.top, box.right, box.bottom)
+                            } else {
+                                Rect(box.left, box.top, box.left + width, box.bottom)
+                            },
+                        )
+                    }
+                }
+                built
+            }
+        }
+        lastLayout = layout
+        lastWords = words
+        lastLineEnd = lineEnd
+        lastAt = at
+        lastArea = area
+        return area
     }
-    return area
 }
 
 // A wait where nobody sings: three dots that bounce while it lasts and
 // fill in as it runs out.
 @Composable
-private fun GapDots(line: LyricLine, end: Long?, active: Boolean, emphasis: Float, position: LongState, onSeek: (Long) -> Unit) {
+private fun GapDots(
+    line: LyricLine,
+    end: Long?,
+    active: Boolean,
+    emphasis: Float,
+    position: LongState,
+    ink: Color,
+    alphas: LyricAlphas,
+    calm: Boolean,
+    onSeek: (Long) -> Unit,
+) {
     val shown = emphasis.coerceIn(0f, 1f)
+    val bounce = rememberSteppedCycle(periodMs = 1_400, running = active && !calm)
     Row(
         Modifier
             .padding(vertical = 10.dp)
-            .height(lerp(12f, 28f, shown).dp)
-            .clickable(interactionSource = null, indication = null, role = Role.Button) { onSeek(line.startMs) },
+            .height(if (calm) 24.dp else lerp(12f, 28f, shown).dp)
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "Play from break",
+            ) { onSeek(line.startMs) }
+            .semantics { contentDescription = "Instrumental break" },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val bounce = if (active) bounceOf() else null
         repeat(3) { dot ->
             Box(
                 Modifier
                     .size(8.dp)
                     .graphicsLayer {
-                        val phase = bounce?.let { (it() - dot * 0.15f) * 2f * PI.toFloat() } ?: 0f
+                        val phase = if (active && !calm) (bounce.value - dot * 0.15f) * 2f * PI.toFloat() else 0f
                         translationY = -abs(sin(phase)) * 4.dp.toPx() * shown
                         val scale = lerp(0.75f, 1f, shown)
                         scaleX = scale
@@ -566,22 +719,10 @@ private fun GapDots(line: LyricLine, end: Long?, active: Boolean, emphasis: Floa
                             (position.longValue - line.startMs).toFloat() / (stop - line.startMs).coerceAtLeast(1)
                         } ?: 0f
                         val lit = gone >= (dot + 1) / 3f
-                        alpha = lerp(0.25f, if (lit) SUNG_ALPHA else UNSUNG_ALPHA, shown)
+                        alpha = lerp(alphas.dotRest, if (lit) alphas.sung else alphas.unsung, shown)
                     }
-                    .background(Color.White, CircleShape),
+                    .background(ink, CircleShape),
             )
         }
     }
-}
-
-// A value going from 0 to 1 over and over, read while drawing.
-@Composable
-private fun bounceOf(): () -> Float {
-    val beat = rememberInfiniteTransition(label = "gap").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1_400, easing = LinearEasing)),
-        label = "gap beat",
-    )
-    return { beat.value }
 }

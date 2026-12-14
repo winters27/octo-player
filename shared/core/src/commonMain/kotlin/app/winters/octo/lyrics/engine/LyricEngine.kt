@@ -352,6 +352,14 @@ class LyricEngine(val lines: List<SyncLine>, private val nanoTime: () -> Long = 
         dragging = true
     }
 
+    fun canDragDown(): Boolean {
+        if (!ready || lines.isEmpty()) return false
+        val last = lines.lastIndex
+        val lowest = SCROLL_BOTTOM_LIMIT * viewHeight - (targets[last] + heights[last])
+        val highest = SCROLL_TOP_LIMIT * viewHeight - targets[0]
+        return if (lowest <= highest) scroll.target < highest - 0.5 else false
+    }
+
     // The finger moved; the lyrics follow it, but only so far.
     fun dragBy(dy: Double) {
         if (!ready) return

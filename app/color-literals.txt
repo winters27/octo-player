@@ -6,7 +6,7 @@ app/src/main/java/app/winters/octo/player/ArtworkPalette.kt | Color(0xFF3A4A50) 
 app/src/main/java/app/winters/octo/player/ArtworkPalette.kt | Color(0xFF0A0B0F) | over-art
 app/src/main/java/app/winters/octo/player/ArtworkPalette.kt | Color(0xFF0C0C0D) | over-art
 app/src/main/java/app/winters/octo/player/ArtworkPalette.kt | Color(0xFF0A0B0F) | over-art
-app/src/main/java/app/winters/octo/player/FlowingLyrics.kt | Color(0x52121214) | over-art
+app/src/main/java/app/winters/octo/player/FlowingLyrics.kt | Color(0xC8121214) | over-art
 app/src/main/java/app/winters/octo/player/FlowingLyrics.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/player/FlowingLyrics.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/player/FlowingLyrics.kt | Color.Black | over-art
@@ -17,13 +17,6 @@ app/src/main/java/app/winters/octo/player/LivePlayerParts.kt | Color(0xFFFF3B30)
 app/src/main/java/app/winters/octo/player/LyricsMenu.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/player/LyricsPane.kt | Color.Black | over-art
 app/src/main/java/app/winters/octo/player/LyricsPane.kt | Color.Black | over-art
-app/src/main/java/app/winters/octo/player/LyricsPane.kt | Color.White | over-art
-app/src/main/java/app/winters/octo/player/LyricsPane.kt | Color.White | over-art
-app/src/main/java/app/winters/octo/player/LyricsPane.kt | Color.White | over-art
-app/src/main/java/app/winters/octo/player/LyricsPane.kt | Color.White | over-art
-app/src/main/java/app/winters/octo/player/LyricsPane.kt | Color.White | over-art
-app/src/main/java/app/winters/octo/player/LyricsPane.kt | Color.White | over-art
-app/src/main/java/app/winters/octo/player/LyricsPane.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/player/PlayerOverlay.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/player/PlayerOverlay.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/player/PlayerOverlay.kt | Color.Black | over-art
