@@ -4,28 +4,45 @@ import app.winters.octo.diagnostics.crash.CrashRules
 
 import app.winters.octo.desktop.system.OctopusPainter
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.painter.Painter
+import app.winters.octo.design.ControlHeight
+import app.winters.octo.design.Corner
 import app.winters.octo.design.FrameSize
 import app.winters.octo.design.DesktopType
+import app.winters.octo.design.GlazeCapsule
+import app.winters.octo.design.MonoFontFamily
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.design.PopupPadding
+import app.winters.octo.design.SettingsSize
 import app.winters.octo.design.Space
 import app.winters.octo.design.Txt
+import app.winters.octo.design.scrollFades
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.settings.AppSettings
+import app.winters.octo.desktop.system.DesktopServices
 import app.winters.octo.desktop.system.LocalSystem
 import app.winters.octo.desktop.system.copyBugDetails
 import app.winters.octo.desktop.system.logFolder
@@ -123,11 +140,89 @@ internal fun AboutRows(app: AppState, settings: AppSettings) {
             RowAction("Open", { openCrashList(app) })
         }
     }
-    SettingsCard("Help", OctoIcons.Info) {
+    SettingsCard("Help", OctoIcons.Wrench) {
         SettingRow("Details for a bug report", "Version, graphics and memory, to paste into an issue.") {
             RowAction("Copy", { app.scope.launch { copyBugDetails(app, null, logFolder(app.os)) } })
         }
     }
+    SettingsCard("Licenses", OctoIcons.Info) {
+        SettingRow("Octo license", OCTO_LICENSE_HELPER) {
+            RowAction("Read", { openOctoLicense(app) })
+        }
+    }
+}
+
+private const val OCTO_LICENSE_RESOURCE = "OCTO-LICENSE.txt"
+private const val OCTO_LICENSE_HELPER =
+    "PolyForm Noncommercial 1.0.0. Free to use and share, not for commercial resale. \"Octo\" and the octopus logo are trademarks of Brandon Winters."
+
+private object OctoLicenseResource
+
+internal fun readOctoLicenseText(): String =
+    OctoLicenseResource::class.java.classLoader
+        ?.getResourceAsStream(OCTO_LICENSE_RESOURCE)
+        ?.bufferedReader(Charsets.UTF_8)
+        ?.use { it.readText() }
+        ?.replace("\r\n", "\n")
+        ?.replace("\r", "\n")
+        ?: "Octo Player is licensed under PolyForm Noncommercial License 1.0.0: https://polyformproject.org/licenses/noncommercial/1.0.0"
+
+internal fun openOctoLicense(app: AppState) {
+    val close = FocusRequester()
+    val text = readOctoLicenseText()
+    app.popups.showCentred(
+        width = SettingsSize.Column,
+        maxHeight = SettingsSize.SheetMax,
+        over = app.settingsColumn(),
+        scrim = true,
+        scrollsItself = true,
+        first = close,
+        holdTop = true,
+    ) { dismiss ->
+        val scroll = rememberScrollState()
+        PopupPadding {
+            SheetQuestion("Octo license", "PolyForm Noncommercial 1.0.0 and trademark notice.")
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .padding(vertical = Space.S)
+                    .clip(Corner.PanelShape)
+                    .background(OctoColors.SurfaceRaised)
+                    .border(FrameSize.Hairline, OctoColors.Edge, Corner.PanelShape),
+            ) {
+                SelectionContainer {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .scrollFades(scroll, Space.Page, eased = true)
+                            .verticalScroll(scroll)
+                            .padding(horizontal = Space.Xl, vertical = Space.L),
+                    ) {
+                        Txt(
+                            text,
+                            DesktopType.meta.copy(fontFamily = MonoFontFamily),
+                            OctoColors.TextSecondary,
+                            maxLines = Int.MAX_VALUE,
+                        )
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = Space.Xs, bottom = Space.Xs),
+                horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlazeCapsule(null, "Copy", { copyOctoLicense(app, text) }, height = ControlHeight.L)
+                GlazeCapsule(null, "Close", dismiss, Modifier.focusRequester(close), height = ControlHeight.L)
+            }
+        }
+    }
+}
+
+private fun copyOctoLicense(app: AppState, text: String) {
+    val ok = runCatching { DesktopServices.clipboard.put(text) }.isSuccess
+    app.notice = if (ok) "Copied the license." else "Could not copy the license."
 }
 
 // Octo's octopus, and its name with the version beside it.

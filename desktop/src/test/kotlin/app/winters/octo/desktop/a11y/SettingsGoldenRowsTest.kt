@@ -127,6 +127,7 @@ class SettingsGoldenRowsTest {
             "Check for updates on startup" to "About's Updates card: check a couple seconds after Octo opens and show the update glaze popup",
             "Send crash reports to your Octo server" to "About's Problems card: the switch for sending crash reports to an Octo server, drawn only with one",
             "Crash reports" to "About's Problems card: the list of crash reports kept on this computer",
+            "Octo license" to "About's Licenses card: PolyForm Noncommercial 1.0.0 license text and trademark notice",
         )
     }
 }

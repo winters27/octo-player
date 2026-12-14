@@ -381,6 +381,9 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         card("Help", listed = false) {
             row("Details for a bug report", listOf("bug", "issue", "report", "logs", "version", "copy", "support"), "Version, graphics and memory, to paste into an issue")
         }
+        card("Licenses", listed = false) {
+            row("Octo license", listOf("license", "polyform", "noncommercial", "trademark", "legal", "terms"), "PolyForm Noncommercial 1.0.0 and trademark notice")
+        }
     }
 }
 

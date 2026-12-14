@@ -164,4 +164,44 @@ private let longDashes: [Character] = ["\u{2014}", "\u{2013}"]
         #expect(titles("password").contains("Change password"))
         #expect(searchSettings("version").contains(SettingsIndex.serverKind))
     }
+
+    @Test func theOctoLicenseRowIsFoundOnAboutUnderLicenses() throws {
+        let entry = try #require(SettingsIndex.byId("octo_license"))
+        #expect(entry == SettingsIndex.octoLicense)
+        #expect(entry.page == .about)
+        #expect(entry.title == "Octo license")
+        #expect(entry.place == "About · Licenses")
+        for words in ["license", "polyform", "noncommercial", "trademark", "legal", "terms"] {
+            #expect(titles(words).contains("Octo license"), "\(words)")
+        }
+        #expect(SettingsIndex.searchable(updaterOn: false, octoServer: false).contains(entry))
+    }
+
+    @Test func theBundledOctoLicenseMatchesTheRepoRootLicense() throws {
+        let bundled = try SourceText.read("Octo/Licenses/OCTO-LICENSE.txt")
+        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        var rootLicense: URL?
+        while dir.path != "/" && !dir.path.isEmpty {
+            let candidate = dir.appendingPathComponent("LICENSE")
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                rootLicense = candidate
+                break
+            }
+            dir = dir.deletingLastPathComponent()
+        }
+        let licenseUrl = try #require(rootLicense, "repo-root LICENSE not found")
+        let canonical = try String(contentsOf: licenseUrl, encoding: .utf8)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        #expect(!bundled.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        #expect(bundled.contains("PolyForm Noncommercial License 1.0.0"))
+        #expect(bundled == canonical)
+
+        let about = try SourceText.read("Octo/Settings/AboutSettingsPage.swift")
+        let licensesGroup = try SourceText.at("SettingsGroup(title: \"Licenses\", icon: SettingsIcon.info)", in: about)
+        let octoRow = try SourceText.at("ActionRow(SettingsIndex.octoLicense", in: about)
+        let opusRow = try SourceText.at("title: \"Opus audio decoder\"", in: about)
+        #expect(licensesGroup < octoRow && octoRow < opusRow)
+        #expect(about.contains("LicenseSheet(title: \"Octo license\", text: Self.octoLicense)"))
+    }
 }

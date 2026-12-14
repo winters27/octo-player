@@ -3,6 +3,7 @@ package app.winters.octo.desktop.a11y
 import app.winters.octo.desktop.nav.SettingsKey
 import app.winters.octo.desktop.pages.DesktopSettingsIndex
 import app.winters.octo.desktop.pages.SettingsHere
+import app.winters.octo.desktop.pages.readOctoLicenseText
 import app.winters.octo.desktop.pages.searchDesktopSettings
 import app.winters.octo.desktop.pages.settingsCardOf
 import app.winters.octo.desktop.pages.settingsIndexFor
@@ -13,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 // Settings' search index: how it ranks, where a hit lands, what each
 // computer and build shows, and that every row the pages draw is in it.
@@ -176,6 +178,28 @@ class DesktopSettingsIndexTest {
         assertFalse("Send crash reports to your Octo server" in shown(everything))
         assertTrue("Crash reports" in titles("crash", octo))
         assertTrue("Send crash reports to your Octo server" in titles("freeze", octo))
+    }
+
+    @Test
+    fun theOctoLicenseRowIsFoundByItsWords() {
+        for (word in listOf("license", "polyform", "noncommercial", "trademark", "legal", "terms")) {
+            val hit = searchDesktopSettings(word, everything).firstOrNull { it.entry.title == "Octo license" }
+            assertTrue("\"$word\" finds Octo license: ${titles(word)}", hit != null)
+            assertEquals(SettingsKey.About to "licenses.octo-license", hit!!.entry.page to hit.entry.row)
+            assertEquals("About Octo · Licenses", hit.place)
+        }
+        for (word in listOf("license", "polyform", "noncommercial", "trademark")) {
+            assertTrue("\"$word\" finds About Octo page", "About Octo" in titles(word))
+        }
+    }
+
+    @Test
+    fun theBundledOctoLicenseMatchesTheRepoRootLicense() {
+        val canonical = File("../LICENSE").readText().replace("\r\n", "\n").replace("\r", "\n")
+        val bundled = readOctoLicenseText()
+        assertTrue(bundled.isNotBlank())
+        assertTrue(bundled.contains("PolyForm Noncommercial License 1.0.0"))
+        assertEquals(canonical, bundled)
     }
 
     private companion object {

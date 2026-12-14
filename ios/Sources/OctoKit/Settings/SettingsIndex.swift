@@ -348,6 +348,10 @@ public enum SettingsIndex {
                                                CrashWords.keywords, section: BugDetailsWords.group)
     public static let crashReports = SettingEntry(CrashWords.rowSearchId, .about, CrashWords.rowTitle, CrashWords.rowHelper, CrashWords.keywords,
                                                   section: BugDetailsWords.group)
+    public static let octoLicense = SettingEntry("octo_license", .about, "Octo license",
+                                                 "PolyForm Noncommercial 1.0.0 and trademark notice",
+                                                 ["license", "polyform", "noncommercial", "trademark", "legal", "terms"],
+                                                 section: "Licenses")
 
     /// Every setting, in the order written.
     public static let all: [SettingEntry] = [
@@ -368,7 +372,7 @@ public enum SettingsIndex {
         lyricsFade, lyricsCascade, lyricsKeepCompleted, lyricsArc, lyricsBloomFast, lyricsOutputTiming,
         listenBrainz, listenServer, sendPlays, nowPlaying, scrobblingDisconnect,
         saveBackup, restoreBackup,
-        version, whatsNew, checkUpdates, earlyVersions, checkNow, bugDetails, crashSend, crashReports,
+        version, whatsNew, checkUpdates, earlyVersions, checkNow, bugDetails, crashSend, crashReports, octoLicense,
     ]
 
     public static func byId(_ id: String) -> SettingEntry? { all.first { $0.id == id } }

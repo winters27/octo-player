@@ -12,6 +12,7 @@ struct AboutSettingsPage: View {
     @State private var updates = AppUpdates.shared
     @State private var navigator = SettingsNavigator.shared
     @State private var whatsNewOpen = false
+    @State private var octoLicenseOpen = false
     @State private var opusLicenseOpen = false
     @State private var details: BugDetailsModel?
     @State private var gatheringDetails = false
@@ -73,6 +74,9 @@ struct AboutSettingsPage: View {
                           chevron: true) { crashOpen = true }
             }
             SettingsGroup(title: "Licenses", icon: SettingsIcon.info) {
+                ActionRow(SettingsIndex.octoLicense,
+                          helper: "PolyForm Noncommercial 1.0.0. Free to use and share, not for commercial resale. \"Octo\" and the octopus logo are trademarks of Brandon Winters.",
+                          trailing: "Read", chevron: false) { octoLicenseOpen = true }
                 ActionRow(nil, title: "Opus audio decoder",
                           helper: "libopus 1.5.2, under the BSD license. Copyright Xiph.Org Foundation and others.",
                           trailing: "Read", enabled: true) { opusLicenseOpen = true }
@@ -80,6 +84,7 @@ struct AboutSettingsPage: View {
             credit
         }
         .whatsNewPanel(isPresented: $whatsNewOpen)
+        .sheet(isPresented: $octoLicenseOpen) { LicenseSheet(title: "Octo license", text: Self.octoLicense) }
         .sheet(isPresented: $opusLicenseOpen) { LicenseSheet(title: "Opus license", text: Self.opusLicense) }
         .sheet(isPresented: detailsOpen) {
             if let details { BugDetailsSheet(model: details) }
@@ -127,6 +132,15 @@ struct AboutSettingsPage: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Made by Winters with love")
     }
+
+    /// Octo Player's own license, bundled beside the app's other resources.
+    private static let octoLicense: String = {
+        guard let url = Bundle.module.url(forResource: "OCTO-LICENSE", withExtension: "txt", subdirectory: "Licenses"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return "Octo Player is licensed under PolyForm Noncommercial License 1.0.0: https://polyformproject.org/licenses/noncommercial/1.0.0"
+        }
+        return text
+    }()
 
     /// libopus's own notice, bundled beside the app's other resources.
     private static let opusLicense: String = {

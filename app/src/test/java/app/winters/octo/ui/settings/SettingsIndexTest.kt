@@ -1,6 +1,7 @@
 package app.winters.octo.ui.settings
 
 import app.winters.octo.diagnostics.BugDetailsFiles
+import java.io.File
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -206,5 +207,38 @@ class SettingsIndexTest {
         assertEquals(BugDetailsFiles.word("searchHelper"), entry.summary)
         assertEquals(BugDetailsFiles.words.getValue("keywords").jsonArray.map { it.jsonPrimitive.content }, entry.keywords)
         listOf("bug", "diagnostics", "crash", "logs").forEach { assertTrue(it, entry.title in titles(it)) }
+    }
+
+    @Test
+    fun theOctoLicenseRowIsFoundOnAboutUnderLicenses() {
+        val entry = SettingsIndex.byId("octo_license")
+        assertNotNull("the Octo license row is listed", entry)
+        assertEquals(SettingsIndex.OctoLicense, entry)
+        assertEquals(SettingsPage.About, entry!!.page)
+        assertEquals("Licenses", entry.section)
+        assertEquals("Octo license", entry.title)
+        assertEquals("About · Licenses", entry.place)
+        listOf("license", "polyform", "noncommercial", "trademark", "legal", "terms").forEach { word ->
+            assertTrue(word, "Octo license" in titles(word))
+        }
+        assertTrue(entry in SettingsIndex.searchable(octoServer = false))
+    }
+
+    @Test
+    fun theBundledOctoLicenseMatchesTheRepoRootLicense() {
+        val mainSources = System.getProperty("octo.mainSources")?.let(::File)
+        val bundledFile = if (mainSources != null) {
+            File(mainSources.parentFile, "assets/$OCTO_LICENSE_ASSET")
+        } else {
+            File("src/main/assets/$OCTO_LICENSE_ASSET")
+        }
+        val repoLicense = File(bundledFile.canonicalFile.parentFile.parentFile.parentFile.parentFile.parentFile, "LICENSE")
+        assertTrue("bundled asset exists at $bundledFile", bundledFile.isFile)
+        assertTrue("repo LICENSE exists at $repoLicense", repoLicense.isFile)
+        val bundled = bundledFile.readText().replace("\r\n", "\n").replace("\r", "\n")
+        val canonical = repoLicense.readText().replace("\r\n", "\n").replace("\r", "\n")
+        assertTrue(bundled.isNotBlank())
+        assertTrue(bundled.contains("PolyForm Noncommercial License 1.0.0"))
+        assertEquals(canonical, bundled)
     }
 }

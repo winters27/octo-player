@@ -92,6 +92,7 @@ class UpdatesViewModel @Inject constructor(
 @Composable
 fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) {
     var reading by rememberSaveable { mutableStateOf(false) }
+    var readingLicense by rememberSaveable { mutableStateOf(false) }
     val vm = hiltViewModel<UpdatesViewModel>()
     val state by vm.state.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
@@ -191,9 +192,19 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
                 )
             }
         }
+        SettingsGroup(title = "Licenses", icon = OctoIcons.Info) {
+            ActionRow(
+                SettingsIndex.OctoLicense,
+                onClick = { readingLicense = true },
+                helper = OCTO_LICENSE_HELPER,
+                trailing = "Read",
+                chevron = false,
+            )
+        }
         Credit()
     }
     WhatsNewPanel(visible = reading, onDismiss = { reading = false })
+    OctoLicenseSheet(visible = readingLicense, onDismiss = { readingLicense = false })
     BugDetailsSheet(
         details.shown,
         onShare = { details.shareIntent()?.let { context.startActivity(it) } },

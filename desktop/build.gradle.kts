@@ -64,6 +64,12 @@ val shareIcon by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/appIcon"))
 }
 
+// The repo's LICENSE text, bundled as a classpath resource for About > Licenses.
+val shareLicense by tasks.registering(Sync::class) {
+    from(rootProject.file("LICENSE")) { rename { "OCTO-LICENSE.txt" } }
+    into(layout.buildDirectory.dir("generated/license"))
+}
+
 // The system library in system-shim/ (media controls and sleep on Windows
 // and macOS), built with cargo for this machine and put where JNA looks for
 // it on the class path. Linux needs none: it talks D-Bus from the JVM.
@@ -206,6 +212,7 @@ val shareLyricsText = tasks.register<Sync>("shareLyricsText") {
 
 sourceSets.main {
     resources.srcDir(shareIcon)
+    resources.srcDir(shareLicense)
     resources.srcDir(shareSystemShim)
     resources.srcDir(shareAudioEngine)
     kotlin.srcDir(rootProject.file("audio-engine/bindings/kotlin"))

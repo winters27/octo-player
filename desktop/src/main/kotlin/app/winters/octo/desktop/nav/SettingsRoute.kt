@@ -46,7 +46,7 @@ fun settingsPages(windows: Boolean, discord: Boolean): List<SettingsPageInfo> = 
     SettingsPageInfo(SettingsKey.System, if (windows) "Window and startup" else "Window", "system window title bar tray startup mini player"),
     SettingsPageInfo(SettingsKey.Keys, "Keyboard", "keys keyboard shortcuts hotkeys global"),
     if (discord) SettingsPageInfo(SettingsKey.Discord, "Discord", "discord rich presence status friends") else null,
-    SettingsPageInfo(SettingsKey.About, "About Octo", "about version updates help"),
+    SettingsPageInfo(SettingsKey.About, "About Octo", "about version updates help license polyform noncommercial trademark"),
 )
 
 // The page Settings opens on before any other was shown.

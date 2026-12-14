@@ -604,6 +604,10 @@ object SettingsIndex {
         CrashReportsWords.SWITCH_ID, SettingsPage.About, CrashReportsWords.SWITCH_TITLE, CrashReportsWords.SWITCH_SUMMARY,
         CrashReportsWords.SWITCH_KEYWORDS, section = BugDetailsWords.GROUP,
     )
+    val OctoLicense = add(
+        "octo_license", SettingsPage.About, "Octo license", "PolyForm Noncommercial 1.0.0 and trademark notice",
+        listOf("license", "polyform", "noncommercial", "trademark", "legal", "terms"), section = "Licenses",
+    )
 
     val all: List<SettingEntry> get() = registered
 
