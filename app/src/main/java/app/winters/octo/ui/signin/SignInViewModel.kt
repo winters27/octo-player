@@ -609,7 +609,7 @@ class SignInViewModel @Inject constructor(
         error = null
         launchLink {
             val signIn = received?.signIn ?: run {
-                val (http, security) = clients.forJoin(base, connection)
+                val (http, security) = withContext(Dispatchers.IO) { clients.forJoin(base, connection) }
                 // Its own client, let go once the hand-over has answered.
                 val got = try {
                     withContext(Dispatchers.IO) {
@@ -725,7 +725,7 @@ class SignInViewModel @Inject constructor(
                 // Its own client, let go once the family page has answered;
                 // its security still holds a certificate it refused, to ask
                 // about.
-                val (http, security) = clients.forJoin(main, connection)
+                val (http, security) = withContext(Dispatchers.IO) { clients.forJoin(main, connection) }
                 val joined = try {
                     withContext(Dispatchers.IO) {
                         joinWithInvite(main, invited.token, inviteName, invitePassword, http, home = connection.home)
@@ -973,7 +973,7 @@ class SignInViewModel @Inject constructor(
         missedWords = null
         val search = addressSearch(address, scheme, schemeSource, keptAddresses(), plainRefused = gatewayKind != GatewayKind.None) ?: return true
         val typed = sentAddress
-        val http = clients.forLook()
+        val http = withContext(Dispatchers.IO) { clients.forLook() }
         val result = try {
             search.run { lookAt(it, http) }
         } finally {

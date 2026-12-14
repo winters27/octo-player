@@ -30,10 +30,13 @@ import java.security.cert.Certificate
 import java.security.cert.X509Certificate
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -72,7 +75,8 @@ class ConnectionSecurity internal constructor(
     private val chains: (String) -> Array<X509Certificate>?,
     // The authorities the server's connections trust: on the phone its
     // system ones and those the user installed (serverPlatformTrust).
-    serverTrust: X509TrustManager = platformTrustManager(),
+    // Null defers loading AndroidCAStore off the main thread at startup.
+    serverTrust: X509TrustManager? = null,
 ) {
     @Inject constructor(@ApplicationContext context: Context, devices: DeviceIds) : this(
         context,
@@ -80,7 +84,7 @@ class ConnectionSecurity internal constructor(
         ::phoneBuiltChain,
         { KeyChain.getPrivateKey(context, it) },
         { KeyChain.getCertificateChain(context, it) },
-        serverPlatformTrust(),
+        null,
     )
 
     // What decides who is signed in where: the addresses, the ones gateway
@@ -146,28 +150,85 @@ class ConnectionSecurity internal constructor(
     // go on.
     val trustedChanges: SharedFlow<Unit> = _trustedChanges
 
+    private val platformFuture: CompletableFuture<X509TrustManager> = if (serverTrust != null) {
+        CompletableFuture.completedFuture(serverTrust)
+    } else {
+        CompletableFuture.supplyAsync({ serverPlatformTrust() }, Dispatchers.IO.asExecutor())
+    }
+
+    private fun resolvePlatform(): X509TrustManager = try {
+        platformFuture.get()
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        platformTrustManager()
+    } catch (_: Exception) {
+        platformTrustManager()
+    }
+
+    private val builtFromReady = lazy { built(platformFuture.get()) }
+    private val deferredBuiltChain = BuiltChain { chain, authType, host ->
+        val b = if (platformFuture.isDone && !platformFuture.isCompletedExceptionally) builtFromReady.value else built(resolvePlatform())
+        b?.of(chain, authType, host).orEmpty()
+    }
+
     // Distrusted authorities are turned down before a pin is looked at.
-    private val platform = serverTrust
-    private val trustManager = DistrustingTrustManager(PinningTrustManager(platform, pins, remember), built(platform))
+    private val trustManager = DistrustingTrustManager(
+        PinningTrustManager(::resolvePlatform, pins, remember),
+        deferredBuiltChain,
+    )
 
     // The client certificate the factory's context was made for. Kept apart
     // from `current`, which clear() lets go of, so the next configuration
     // compares with what is installed rather than with nothing.
     @Volatile private var installedIdentity: String? = null
+    private val identityLock = Any()
+    @Volatile private var identityConfigured = false
 
     // Every socket a key manager here was asked about, with the alias its
     // host had then, held only as long as the socket is.
     private val marks: MutableMap<Socket, SocketMark> = Collections.synchronizedMap(WeakHashMap())
 
     // The key manager of the context installed now, for the leaf in use.
-    // contextFor sets it and the factory below makes the first context, so
-    // both this and `marks` are declared before the factory.
+    // buildContext returns it and the factory below or configure() installs
+    // both under `identityLock`, so both this and `marks` precede `init`.
     @Volatile private var keyManager: ClientCertKeyManager? = null
+
+    private val factory: SwappingFactory
+    private val initialFactoryFuture: CompletableFuture<SSLSocketFactory>?
 
     // One factory for every client installed here, over a context made for
     // the client certificate in use: another certificate swaps the context
     // behind it, so a session made with the old one is never resumed.
-    private val factory = SwappingFactory(contextFor().socketFactory)
+    init {
+        if (serverTrust != null) {
+            val (socketFactory, manager) = buildContext()
+            keyManager = manager
+            factory = SwappingFactory(socketFactory)
+            initialFactoryFuture = null
+        } else {
+            val deferred = CompletableFuture<SSLSocketFactory>()
+            factory = SwappingFactory(DeferredSocketFactory(deferred))
+            initialFactoryFuture = deferred
+            platformFuture.whenComplete { _, error ->
+                if (error != null) {
+                    deferred.completeExceptionally(error)
+                } else {
+                    runCatching {
+                        synchronized(identityLock) {
+                            if (!identityConfigured) {
+                                val (socketFactory, manager) = buildContext()
+                                keyManager = manager
+                                factory.delegate = socketFactory
+                                socketFactory
+                            } else {
+                                factory.delegate
+                            }
+                        }
+                    }.onSuccess(deferred::complete).onFailure(deferred::completeExceptionally)
+                }
+            }
+        }
+    }
 
     // The connections every client installed here keeps, closed when the
     // client certificate changes.
@@ -179,7 +240,7 @@ class ConnectionSecurity internal constructor(
 
     // A TLS context with a key manager of its own (nothing read from the
     // phone's certificate store carries over) and the shared trust manager.
-    private fun contextFor(): SSLContext {
+    private fun buildContext(): Pair<SSLSocketFactory, ClientCertKeyManager> {
         val manager = ClientCertKeyManager(
             context,
             choice = { current?.let { now -> now.identity.clientCert?.let { ClientCertChoice(it, now.hosts) } } },
@@ -187,8 +248,8 @@ class ConnectionSecurity internal constructor(
             keys = keys,
             chains = chains,
         )
-        keyManager = manager
-        return SSLContext.getInstance("TLS").apply { init(arrayOf(manager), arrayOf(trustManager), null) }
+        val ssl = SSLContext.getInstance("TLS").apply { init(arrayOf(manager), arrayOf(trustManager), null) }
+        return ssl.socketFactory to manager
     }
 
     // Uses the settings for the server at these addresses from now on. The
@@ -209,11 +270,18 @@ class ConnectionSecurity internal constructor(
         // A question about a host this server has no pin for is another
         // server's, and goes.
         _certificateChange.value?.let { asked -> if (!isPinnedHost(identity.pins, asked.host)) _certificateChange.compareAndSet(asked, null) }
-        if (settings.clientCertAlias != installedIdentity) {
-            factory.delegate = contextFor().socketFactory
-            installedIdentity = settings.clientCertAlias
-            pool.evictAll()
+        var certChanged = false
+        synchronized(identityLock) {
+            if (settings.clientCertAlias != installedIdentity) {
+                identityConfigured = true
+                val (socketFactory, manager) = buildContext()
+                keyManager = manager
+                factory.delegate = socketFactory
+                installedIdentity = settings.clientCertAlias
+                certChanged = true
+            }
         }
+        if (certChanged) pool.evictAll()
     }
 
     // Lets go of the configuration. The context installed stays until a
@@ -342,4 +410,37 @@ internal class SwappingFactory(@Volatile var delegate: SSLSocketFactory) : SSLSo
         delegate.createSocket(address, port, localAddress, localPort)
 
     override fun createSocket(): Socket = delegate.createSocket()
+}
+
+private class DeferredSocketFactory(private val future: CompletableFuture<SSLSocketFactory>) : SSLSocketFactory() {
+    private fun await(): SSLSocketFactory = try {
+        future.get()
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw java.io.InterruptedIOException("Interrupted while preparing TLS").apply { initCause(e) }
+    } catch (e: java.util.concurrent.ExecutionException) {
+        val cause = e.cause ?: e
+        throw (cause as? java.io.IOException) ?: java.io.IOException("Failed to prepare TLS", cause)
+    } catch (e: java.util.concurrent.CancellationException) {
+        throw java.io.InterruptedIOException("Cancelled while preparing TLS").apply { initCause(e) }
+    }
+
+    override fun getDefaultCipherSuites(): Array<String> = await().defaultCipherSuites
+
+    override fun getSupportedCipherSuites(): Array<String> = await().supportedCipherSuites
+
+    override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket =
+        await().createSocket(s, host, port, autoClose)
+
+    override fun createSocket(host: String?, port: Int): Socket = await().createSocket(host, port)
+
+    override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+        await().createSocket(host, port, localHost, localPort)
+
+    override fun createSocket(host: InetAddress?, port: Int): Socket = await().createSocket(host, port)
+
+    override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
+        await().createSocket(address, port, localAddress, localPort)
+
+    override fun createSocket(): Socket = await().createSocket()
 }

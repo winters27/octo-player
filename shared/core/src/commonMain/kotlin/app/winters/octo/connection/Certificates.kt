@@ -79,10 +79,17 @@ fun isPinnedHost(pins: Map<String, String>, host: String?): Boolean = host != nu
 // Shared by the phone and desktop apps.
 @Suppress("CustomX509TrustManager")
 class PinningTrustManager(
-    private val platform: X509TrustManager,
+    private val platformProvider: () -> X509TrustManager,
     private val pins: () -> Map<String, String>,
     private val onRejected: (host: String, leaf: X509Certificate) -> Unit,
 ) : X509ExtendedTrustManager() {
+    constructor(
+        platform: X509TrustManager,
+        pins: () -> Map<String, String>,
+        onRejected: (host: String, leaf: X509Certificate) -> Unit,
+    ) : this({ platform }, pins, onRejected)
+
+    private val platform: X509TrustManager get() = platformProvider()
     override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, socket: Socket?) {
         val host = (socket as? SSLSocket)?.handshakeSession?.peerHost
         check(chain, host) {

@@ -10,6 +10,8 @@ import app.winters.octo.subsonic.Credentials
 import app.winters.octo.subsonic.ServerInfo
 import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -39,7 +41,7 @@ class ConnectionCheck @Inject constructor(
     private val probe: OctoProbe,
 ) {
     suspend fun look(main: HttpUrl, settings: ConnectionSettings, creds: Credentials): Checked {
-        val (own, security) = clients.forJoin(main, settings, CHECK_SECONDS)
+        val (own, security) = withContext(Dispatchers.IO) { clients.forJoin(main, settings, CHECK_SECONDS) }
         // The look's own client goes once it is done.
         return try {
             look(own, security, main, settings.home, creds)
