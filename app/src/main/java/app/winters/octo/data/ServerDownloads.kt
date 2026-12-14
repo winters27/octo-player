@@ -11,6 +11,9 @@ import app.winters.octo.catalog.SourceDao
 import app.winters.octo.catalog.findId
 import app.winters.octo.catalog.isFind
 import app.winters.octo.playback.SongFixReloader
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.refusalNote
 import app.winters.octo.subsonic.Acquisition
 import app.winters.octo.subsonic.FoundCandidate
 import app.winters.octo.subsonic.FoundSongs
@@ -89,6 +92,19 @@ class ServerDownloads @Inject constructor(
 
     // Whether the signed-in server keeps a log of its downloads.
     val supported: StateFlow<Boolean> = _supported
+
+    // The server's Outside music: Find songs, Keep anyway and Replace anyway
+    // fetch a copy, so they wait while it saves no song found online.
+    val outsideMusic: StateFlow<OutsideMusic> = sessions.outsideMusic
+
+    // True, having said why, when a fetch of a copy is asked for while the
+    // server saves no song found online.
+    private fun refusedFetch(): Boolean {
+        val mode = sessions.outsideMusic.value
+        if (mode.savesOutside) return false
+        feedback.show(refusalNote(mode, OutsideAdd.None))
+        return true
+    }
 
     private val _view = MutableStateFlow<SheetView?>(null)
 
@@ -249,6 +265,7 @@ class ServerDownloads @Inject constructor(
 
     fun find(serverId: String, title: String, from: String? = null) {
         if (!_supported.value) return
+        if (refusedFetch()) return
         pendingFollow.set(null)
         logWatch.close()
         watch.open = true
@@ -370,6 +387,7 @@ class ServerDownloads @Inject constructor(
     // Keeps a held download anyway, by its log key, from its row or its
     // open log; both show how it went.
     fun keepAnyway(key: String) {
+        if (refusedFetch()) return
         scope.launch { watch.keepAnyway(key) { logWatch.readAgain(key) } }
     }
 

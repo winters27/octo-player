@@ -441,7 +441,7 @@ internal fun ColumnScope.MoreMenu(app: AppState, close: () -> Unit, compact: Boo
             // Songs like this one after it, as the song menu's Start radio.
             // A file opened from this computer has none on the server.
             MenuRow("Start radio", { song?.let(app::startRadio); close() }, OctoIcons.Radio, enabled = song != null && app.connection != null && !isOpenedFile(song.id))
-            if (!app.settings.current.libraryOnly && song != null && app.connection != null && !isOpenedFile(song.id)) {
+            if (!app.libraryOnlyNow && song != null && app.connection != null && !isOpenedFile(song.id)) {
                 MenuRow(
                     "Discovery radio",
                     {

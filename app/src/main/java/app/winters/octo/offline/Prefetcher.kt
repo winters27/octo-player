@@ -9,6 +9,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheWriter
 import app.winters.octo.catalog.isFind
+import app.winters.octo.data.SessionRepository
+import app.winters.octo.server.cachesFoundSongs
 import app.winters.octo.playback.Streams
 import app.winters.octo.playback.parseStreamUri
 import app.winters.octo.playback.streamUri
@@ -36,14 +38,16 @@ private const val MAX_PREFETCH_FINDS = 1
 // While music plays, fetches the next few server songs of the queue into
 // the saved songs, so they start at once and still play if the connection
 // drops. How many depends on the connection: Wi-Fi and mobile data have
-// their own counts. Any change to what comes next starts it over. Songs
-// found online are never fetched ahead, only saved as they play.
+// their own counts. Any change to what comes next starts it over. A song
+// found online is fetched ahead only when it plays next, and only while
+// the server saves songs found online (cachesFoundSongs).
 @OptIn(UnstableApi::class)
 @Singleton
 class Prefetcher @Inject constructor(
     private val streams: Streams,
     private val settings: OfflineSettings,
     private val saved: StreamCache,
+    private val sessions: SessionRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var player: Player? = null
@@ -136,6 +140,7 @@ class Prefetcher @Inject constructor(
         val uris = ArrayList<String>()
         var index = player.currentMediaItemIndex
         var finds = 0
+        val findsAhead = if (cachesFoundSongs(sessions.outsideMusic.value)) MAX_PREFETCH_FINDS else 0
         repeat(count) { step ->
             index = timeline.getNextWindowIndex(index, repeat, player.shuffleModeEnabled)
             if (index == C.INDEX_UNSET || index == player.currentMediaItemIndex) return uris
@@ -143,7 +148,7 @@ class Prefetcher @Inject constructor(
             val uri = item.localConfiguration?.uri?.toString()
             if (uri != null && parseStreamUri(uri) != null) {
                 val external = isFind(item.mediaId)
-                if (!external || (step == 0 && finds < MAX_PREFETCH_FINDS)) {
+                if (!external || (step == 0 && finds < findsAhead)) {
                     uris += uri
                     if (external) finds++
                 }

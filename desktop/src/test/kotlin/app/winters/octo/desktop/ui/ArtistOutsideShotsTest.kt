@@ -104,11 +104,11 @@ class ArtistOutsideShotsTest {
                     File(out, "outside-$name-$tag.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
                 }
                 shot("start", 3_000)
-                SwingUtilities.invokeAndWait { settings.update { it.copy(libraryOnly = false) }; app.navigator.go(Page.Artist("r1")) }
+                SwingUtilities.invokeAndWait { settings.update { it.copy(libraryOnlyChoice = false) }; app.navigator.go(Page.Artist("r1")) }
                 shot("artist")
-                SwingUtilities.invokeAndWait { settings.update { it.copy(libraryOnly = true) } }
+                SwingUtilities.invokeAndWait { settings.update { it.copy(libraryOnlyChoice = true) } }
                 shot("artist-library-only")
-                SwingUtilities.invokeAndWait { settings.update { it.copy(libraryOnly = false) }; app.navigator.go(Page.Search) }
+                SwingUtilities.invokeAndWait { settings.update { it.copy(libraryOnlyChoice = false) }; app.navigator.go(Page.Search) }
                 SwingUtilities.invokeAndWait { app.search?.type("charli") }
                 shot("search-all")
                 SwingUtilities.invokeAndWait { app.search?.pick(SearchFilter.Albums) }

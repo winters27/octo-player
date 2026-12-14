@@ -17,6 +17,19 @@ class UxGuardrailsTest {
     private fun source(path: String): String =
         File("src/main/java/app/winters/octo/$path").readText().replace("\r\n", "\n")
 
+    private val root = File("src/main/java/app/winters/octo")
+
+    private val sources: Map<String, String> by lazy {
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .associate { it.relativeTo(root).invariantSeparatorsPath to it.readText().replace("\r\n", "\n") }
+    }
+
+    private fun count(text: String, needle: String): Int = text.split(needle).size - 1
+
+    // Each file that holds `needle`, with how many times.
+    private fun sitesOf(needle: String): Map<String, Int> =
+        sources.mapValues { (_, text) -> count(text, needle) }.filterValues { it > 0 }
+
     @Test
     fun feedbackHostUsesNonFocusablePopupAndClearsDownloadsPillAndPlayer() {
         val feedback = source("ui/common/Feedback.kt")
@@ -70,5 +83,60 @@ class UxGuardrailsTest {
         assertEquals(215_000L, cache.get("src|a"))
         assertNull(cache.get("src|b"))
         assertEquals(240_000L, cache.get("src|c"))
+    }
+
+    @Test
+    fun onlyTheDispatcherMakesTheDownloadToken() {
+        assertEquals(mapOf("discovery/OutsideMode.kt" to 1), sitesOf(": OutsideDownloadOk()"))
+        assertEquals(mapOf("discovery/OutsideMode.kt" to 1), sitesOf("downloads.requestResult("))
+    }
+
+    @Test
+    fun everyAddOfASongFoundOnlineGoesThroughTheDispatcher() {
+        assertEquals(
+            mapOf(
+                "playback/OctoPlaybackService.kt" to 1,
+                "player/LivePlayerViewModel.kt" to 1,
+                "ui/album/AlbumScreen.kt" to 2,
+                "ui/common/AddToLibraryButton.kt" to 1,
+                "ui/menu/SongMenu.kt" to 1,
+            ),
+            sitesOf(".addOutside("),
+        )
+        assertEquals(mapOf("ui/common/AlbumAddButton.kt" to 1), sitesOf(".startOutsideAlbum("))
+        assertEquals(mapOf("ui/online/OnlineAlbumScreen.kt" to 1), sitesOf(".addOutsideAlbum("))
+    }
+
+    @Test
+    fun libraryOnlyChoiceIsReadOnlyByItsSetting() {
+        val sites = sitesOf("libraryOnlyChoice")
+        assertEquals(setOf("player/PlayerSettings.kt", "ui/settings/LibraryPage.kt"), sites.keys)
+        assertEquals(1, sites["ui/settings/LibraryPage.kt"])
+    }
+
+    @Test
+    fun songsFoundOnlineAreCachedOnlyWhileTheServerSavesThem() {
+        assertEquals(1, count(source("playback/Streams.kt"), "keeping = ::keepsCopy"))
+        assertEquals(1, count(source("playback/Streams.kt"), "cachesFoundSongs(sessions.outsideMusic.value)"))
+        assertEquals(1, count(source("offline/Prefetcher.kt"), "cachesFoundSongs(sessions.outsideMusic.value)"))
+    }
+
+    @Test
+    fun theServersExtensionsAreReadWithRetryKeptAndReadAgainOnReturn() {
+        val sessions = source("data/SessionRepository.kt")
+        assertEquals(0, count(sessions, ".extensions()"))
+        assertEquals(3, count(sessions, ".extensionsWithRetry()"))
+        assertEquals(3, count(sessions, "keepExtensions("))
+        assertEquals(1, count(source("data/ConnectionCheck.kt"), ".extensionsWithRetry()"))
+        assertEquals(1, count(source("MainActivity.kt"), "sessions.refreshExtensions()"))
+    }
+
+    @Test
+    fun theSongMenuFollowsTheAddAndTheServer() {
+        val popup = source("ui/menu/SongMenuPopup.kt")
+        assertEquals(1, count(popup, "outsideAdd = outsideActions.add"))
+        assertEquals(1, count(popup, "savesOutside = outsideMusic.savesOutside"))
+        assertEquals(1, count(popup, "vm.family.outside.collectAsStateWithLifecycle()"))
+        assertEquals(0, count(popup, "vm.family.outside.offersRequest") + count(popup, "vm.family.outside.addLabel"))
     }
 }

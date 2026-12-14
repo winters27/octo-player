@@ -206,7 +206,7 @@ internal class AppVersionsPort(
         playback.restartFresh(entryId)
     }
 
-    override suspend fun readFeed() = feed.refresh()
+    override suspend fun readFeed() = feed.refreshAfterChange()
 }
 
 @HiltViewModel

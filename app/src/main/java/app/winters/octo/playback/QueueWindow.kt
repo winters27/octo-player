@@ -12,6 +12,7 @@ import app.winters.octo.catalog.QUEUE_HOLDING_SQL
 import app.winters.octo.catalog.QueueAccountEntity
 import app.winters.octo.catalog.QueueEntryEntity
 import app.winters.octo.catalog.QueueListEntity
+import app.winters.octo.catalog.isFind
 import app.winters.octo.catalog.queueQuery
 import app.winters.octo.radio.partitionUpcomingForRetune
 import com.google.common.util.concurrent.ListenableFuture
@@ -1225,15 +1226,7 @@ class QueueWindow(
         val floors = floors
         val building = places.keys.toList()
         scope.launch {
-            // A list still being written counts the rows it has yet to
-            // write: those it wrote are among the generation's already.
-            val (count, expected) = withContext(Dispatchers.IO) {
-                store.inTurn {
-                    store.count(queueId, floors) to building.sumOf { id ->
-                        dao.list(id)?.let { list -> ((list.expected ?: 0L) - list.filled0 - list.filled1 - (if (list.qStep == null) 1 else 0)).coerceAtLeast(0) } ?: 0L
-                    }
-                }
-            }
+            val (count, expected) = withContext(Dispatchers.IO) { store.inTurn { store.countWithComing(queueId, floors, building) } }
             if (queueId != this@QueueWindow.queueId) return@launch
             _logicalCount.value = count + expected.toInt()
             _windowed = count > sizes.window
@@ -2082,8 +2075,19 @@ class QueueWindow(
         record(QueueEdit.FloorsExpire(account()))
     }
 
-    // Songs taken out wherever they are (their files are being deleted):
-    // their rows go to a generation held for the Undo.
+    // The songs found online anywhere in the queue in use: its rows, and the
+    // player's items not written yet.
+    suspend fun findIds(): Set<String> {
+        val queueId = queueId
+        val now = inner()
+        val held = (0 until now.mediaItemCount).map { now.getMediaItemAt(it).mediaId }.filter(::isFind)
+        if (queueId == 0L) return held.toSet()
+        return withContext(Dispatchers.IO) { dao.findIds(queueId) }.toSet() + held
+    }
+
+    // Songs taken out wherever they are (their files are being deleted, or
+    // the server turned songs found online off): their rows go to a
+    // generation held for the Undo.
     suspend fun removeSongs(trackIds: Set<String>): (() -> Unit)? {
         val queueId = queueId
         if (queueId == 0L || trackIds.isEmpty()) return null

@@ -8,8 +8,14 @@ enum LibraryLook {
     static let labelMedium = Font.system(size: 13.5, weight: .medium)
 }
 
+/// How strongly a quiet icon and the album heart at rest are drawn: one level for every lesser
+/// action beside Play and Shuffle.
+let quietIconOpacity = 0.7
+
 /// Play and Shuffle across a detail page: two glass capsules of equal width. Play has the lifted
 /// glass, Shuffle the resting glass. While loading, Play shows a spinner in place of its icon.
+/// When a capsule is too narrow for its icon and word (a small phone, large text), the icon goes
+/// first, then the word is set just small enough to stay on one line.
 struct PlayShuffle: View {
     var enabled = true
     var loading = false
@@ -19,24 +25,31 @@ struct PlayShuffle: View {
     var body: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                capsule("Play", icon: .play, lifted: true, spinner: loading, action: play)
-                capsule("Shuffle", icon: .shuffle, lifted: false, spinner: false, action: shuffle)
+                capsule("Play", icon: .play, lifted: true, spinner: loading, nudge: -2, action: play)
+                capsule("Shuffle", icon: .shuffle, lifted: false, spinner: false, nudge: 0, action: shuffle)
             }
         }
         .disabled(!enabled || loading)
         .opacity(enabled || loading ? 1 : 0.4)
     }
 
-    private func capsule(_ word: String, icon: OctoIcon, lifted: Bool, spinner: Bool, action: @escaping () -> Void) -> some View {
+    /// `nudge` moves the icon and word sideways so the glyph's ink looks centered: the play
+    /// triangle fills less of its box than the shuffle arrows fill theirs.
+    private func capsule(_ word: String, icon: OctoIcon, lifted: Bool, spinner: Bool, nudge: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                if spinner {
-                    Spinner(size: 18).frame(width: 22, height: 22)
-                } else {
-                    IconView(icon, size: 22)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    if spinner {
+                        Spinner(size: 18).frame(width: 22, height: 22)
+                    } else {
+                        IconView(icon, size: 22)
+                    }
+                    Text(word).font(.octoBody).lineLimit(1).fixedSize()
                 }
-                Text(word).font(.octoBody)
+                .offset(x: nudge)
+                Text(word).font(.octoBody).lineLimit(1).minimumScaleFactor(0.5)
             }
+            .padding(.horizontal, 12)
             .foregroundStyle(OctoColor.textPrimary)
             .frame(maxWidth: .infinity)
             .frame(height: 46)
@@ -391,7 +404,7 @@ struct FavoriteHeart: View {
 
     var body: some View {
         Button(action: toggle) {
-            IconView(on ? .liked : .like, size: 24, color: on ? palette.color(.highlight) : palette.color(.textPrimary).opacity(0.6))
+            IconView(on ? .liked : .like, size: 24, color: on ? palette.color(.highlight) : palette.color(.textPrimary).opacity(quietIconOpacity))
                 .shadow(color: on ? palette.color(.highlight).opacity(0.5) : .clear, radius: 6)
                 .iconAccent(on ? .pulse : nil, trigger: on)
                 .frame(width: 44, height: 44)

@@ -303,7 +303,7 @@ fun ColumnScope.QueueSheet(
         RadioMixBar(
             effectivePercent = radioEffectivePercent,
             isRetuning = activeRadio.isRetuning,
-            hasNotice = activeRadio.shortfallNotice != null,
+            hasNotice = activeRadio.shownNotice != null,
             onClick = onOpenRadioMix,
         )
     }
@@ -533,8 +533,8 @@ private fun queueMore(upcoming: Boolean, played: Boolean, current: Boolean, acti
 @Composable
 private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (NavKey) -> Unit, onDone: () -> Unit) {
     val entry = shown.entry
-    val links by remember(entry.trackId) { model.onlineSongLinks(entry.trackId) }.collectAsStateWithLifecycle(null)
-    val online = links?.takeIf { it.trackId == entry.trackId }
+    val song by remember(entry.trackId) { model.onlineSong(entry.trackId) }.collectAsStateWithLifecycle(null)
+    val online = song?.links?.takeIf { it.trackId == entry.trackId }
     GlassMenuPage(
         header = {
             GlassMenuHeader(entry.title, entry.artist) {

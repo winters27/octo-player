@@ -82,6 +82,39 @@ final class ServerDiscovery {
         return resolveRadioCandidates(seedId: seed.id, rawSongs: raw, resolvedInPlace: resolved)
     }
 
+    var followsUpRadio: Bool {
+        session.profile?.lists(RadioFollowUp.extensionName, version: RadioFollowUp.version) ?? false
+    }
+
+    func radioCandidatesInParts(
+        _ seed: LibraryTrack,
+        count: Int,
+        discoveryPercent: Int?,
+        first: ([ResolvedRadioCandidate], Bool) async -> Void
+    ) async throws -> [ResolvedRadioCandidate] {
+        guard let (client, _) = server() else {
+            await first([], false)
+            return []
+        }
+        let copies = await library.copies(seed.id)
+        guard let seedId = try await radioSeedId(seed, copies: copies, search: { @Sendable text in
+            try await client.search(text, artists: 0, albums: 0, songs: discoverySearchSongs).song
+        }) else {
+            await first([], false)
+            return []
+        }
+        let calls = RadioCalls.on(client, id: seedId, count: count, discoveryPercent: discoveryPercent, progressive: followsUpRadio)
+        let rest = try await radioInParts(calls, seedId: seedId) { songs, partial in
+            await first(await self.radioCandidates(seed, from: songs), partial)
+        }
+        return await radioCandidates(seed, from: rest)
+    }
+
+    private func radioCandidates(_ seed: LibraryTrack, from raw: [Song]) async -> [ResolvedRadioCandidate] {
+        let resolved = await resolveInPlace(raw)
+        return resolveRadioCandidates(seedId: seed.id, rawSongs: raw, resolvedInPlace: resolved)
+    }
+
     /// The song first, then up to `count` songs like it, each once. Passes `discoveryPercent`
     /// (`octoDiscovery` + `octoOutsideOnly=true` at 100%) when supplied.
     func radio(_ seed: LibraryTrack, count: Int = discoveryRadioSongs, discoveryPercent: Int? = nil) async throws -> [LibraryTrack] {

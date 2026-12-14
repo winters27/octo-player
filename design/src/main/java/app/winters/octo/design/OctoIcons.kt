@@ -142,7 +142,10 @@ object OctoIcons {
     // Another version of a song found online, as desktop and iPhone draw it.
     val LeftRight = R.drawable.sym_arrows_left_right
 
-    // Signing in: the address, whether it is encrypted, and an API key.
+    // Signing in: the address, whether it is encrypted, an API key, and a
+    // password shown or hidden.
+    val Reveal = R.drawable.sym_visibility
+    val Conceal = R.drawable.sym_visibility_off
     val Globe = R.drawable.sym_globe
     val Lock = R.drawable.sym_lock
     val LockOpen = R.drawable.sym_lock_open

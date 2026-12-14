@@ -32,8 +32,9 @@ import app.winters.octo.design.AccentButton
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.GlazeCapsule
+import app.winters.octo.design.JoinedDivider
+import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.PopupPadding
-import app.winters.octo.design.ProgressRing
 import app.winters.octo.design.SettingsSize
 import app.winters.octo.design.Space
 import app.winters.octo.design.TextAction
@@ -53,6 +54,7 @@ import app.winters.octo.desktop.server.SignInRequest
 import app.winters.octo.desktop.server.familyPlatform
 import app.winters.octo.desktop.system.openInBrowser
 import app.winters.octo.subsonic.AuthMode
+import app.winters.octo.subsonic.FamilyHandOverLink
 import app.winters.octo.subsonic.FamilyLink
 import app.winters.octo.subsonic.FamilyPlatform
 import app.winters.octo.subsonic.parseFamilyLink
@@ -409,114 +411,99 @@ private fun ColumnScope.LinkSheet(app: AppState, form: SignInForm, close: () -> 
     PopupPadding { LinkFooter(form, ::go, onLeave = { if (form.invite != null) form.leaveLink() else if (!form.committing) close() }, held = app.switching != null, onClose = { if (!form.committing) close() }) }
 }
 
-// The part of the sign-in a family link fills, as the page's main card:
-// signing up from an invite (a name and a password, twice, the strength
-// under the first), a sign-in coming from another device (what is
-// happening, with a spinner at the end while it goes, or that it is not
-// signed in yet once a try failed), or the server and
-// username filled in, waiting for the password or key. On the page the
-// address row comes first, with its notes. The invite's sentence and the
-// hand-over's "choose Allow" are notes under the card.
+// The invite's sentence, or the hand-over's "choose Allow".
 @Composable
-internal fun LinkCard(
-    form: SignInForm,
-    go: () -> Unit,
-    places: FormPlaces,
-    address: (@Composable () -> Unit)? = null,
-    addressNotes: @Composable ColumnScope.() -> Unit = {},
-) {
+internal fun JoinNote(form: SignInForm) {
     val invite = form.invite
-    val handOver = form.handOver
-    FormGroup(
-        null,
-        notes = {
-            addressNotes()
-            when {
-                invite != null -> FormNote("You're invited to ${shownServer(invite.server)}. Choose your name and a password. Your login then works in Octo and any other music app.")
-                handOver != null -> FormNote("On your other device, choose Allow when it asks about this computer.")
-            }
-        },
-    ) {
-        address?.invoke()
-        when {
-            invite != null -> {
-                FormFieldRow(
-                    SignInWords.YOUR_NAME,
-                    value = form.inviteName,
-                    onChange = {
-                        form.inviteName = it
-                        form.result = null
-                    },
-                    placeholder = "As the family sees you",
-                    onSubmit = go,
-                )
-                FormFieldRow(
-                    SignInWords.PASSWORD,
-                    description = passwordStrength(form.invitePassword),
-                    value = form.invitePassword,
-                    onChange = {
-                        form.invitePassword = it
-                        form.result = null
-                    },
-                    placeholder = "At least $MIN_PASSWORD characters",
-                    secret = true,
-                    onSubmit = go,
-                )
-                FormFieldRow(
-                    SignInWords.PASSWORD_AGAIN,
-                    value = form.inviteAgain,
-                    onChange = {
-                        form.inviteAgain = it
-                        form.result = null
-                    },
-                    placeholder = "The same password",
-                    secret = true,
-                    onSubmit = go,
-                )
-            }
-            handOver != null -> {
-                val host = shownServer(handOver.server)
-                FormRow(form.handOverStep ?: if (form.result?.first == false) "Not signed in to $host yet" else "Ready to sign in to $host") {
-                    if (form.busy) ProgressRing(null)
-                }
-            }
-            else -> {
-                FormFieldRow(
-                    SignInWords.USERNAME,
-                    optional = form.useApiKey,
-                    value = form.username,
-                    onChange = {
-                        form.username = it
-                        form.result = null
-                    },
-                    placeholder = if (form.useApiKey) "" else SignInWords.REQUIRED,
-                    onSubmit = go,
-                )
-                SecretRow(form, go, places, null)
-            }
-        }
+    when {
+        invite != null -> FormNote("You're invited to ${shownServer(invite.server)}. Choose your name and a password. Your login then works in Octo and any other music app.")
+        form.handOver != null -> FormNote("On your other device, choose Allow when it asks about this computer.")
     }
 }
 
-// The foot of a link's card: the result line and a refused link's words,
-// then the buttons on the right: Cancel where there is a way out, and the
-// page's filled button that goes on. With an invite held, Cancel closes the
-// sheet (`onClose`; the page has none) and is off while a sign-up made here
-// is held, which only the password sign-in leaves; the way to that sign-in
-// sits under the buttons on their right edge, as Paste a family link does.
-// With anything else Cancel leaves the link (`onLeave`). Nothing leaves
-// while the request commits, and nothing goes while `held` (a switch on its
-// way). The page draws it in its card; the sheet keeps it under its
-// scrolling part.
+// What a hand-over is doing now, or that it is not signed in yet once a try
+// failed.
+private fun handOverWords(form: SignInForm, link: FamilyHandOverLink): String {
+    val host = shownServer(link.server)
+    return form.handOverStep ?: if (form.result?.first == false) "Not signed in to $host yet" else "Ready to sign in to $host"
+}
+
+// A family link's own joined rows, under the address on the page: signing
+// up from an invite (a name and a password, twice, the strength under the
+// first), or what a sign-in from another device is doing.
 @Composable
-internal fun ColumnScope.LinkFooter(form: SignInForm, go: () -> Unit, onLeave: () -> Unit, held: Boolean = false, onClose: (() -> Unit)? = null) {
+internal fun JoinRows(form: SignInForm, go: () -> Unit) {
+    form.handOver?.let {
+        JoinedStatusRow(handOverWords(form, it), form.busy)
+        return
+    }
+    if (form.invite == null) return
+    JoinedFieldRow(
+        SignInWords.YOUR_NAME,
+        OctoIcons.Artist,
+        value = form.inviteName,
+        onChange = {
+            form.inviteName = it
+            form.result = null
+        },
+        placeholder = "As the family sees you",
+        onSubmit = go,
+    )
+    JoinedDivider()
+    JoinedFieldRow(
+        SignInWords.PASSWORD,
+        OctoIcons.Lock,
+        detail = passwordStrength(form.invitePassword),
+        value = form.invitePassword,
+        onChange = {
+            form.invitePassword = it
+            form.result = null
+        },
+        placeholder = "At least $MIN_PASSWORD characters",
+        secret = true,
+        onSubmit = go,
+    )
+    JoinedDivider()
+    JoinedFieldRow(
+        SignInWords.PASSWORD_AGAIN,
+        OctoIcons.Lock,
+        value = form.inviteAgain,
+        onChange = {
+            form.inviteAgain = it
+            form.result = null
+        },
+        placeholder = "The same password",
+        secret = true,
+        onSubmit = go,
+    )
+}
+
+// The part of the sign-in a family link fills, in its sheet: the same rows
+// as the page's (see JoinRows), or the server and username filled in,
+// waiting for the password or key, with the link's note under the card.
+@Composable
+internal fun LinkCard(form: SignInForm, go: () -> Unit, places: FormPlaces) {
+    JoinedGroup(notes = { JoinNote(form) }) {
+        if (form.invite != null || form.handOver != null) JoinRows(form, go) else SignInRows(form, go, places, null, remember = false)
+    }
+}
+
+// The foot of a link's sheet, under its scrolling part: the result line and
+// a refused link's words, then the buttons on the right: Cancel, and the
+// page's filled button that goes on. With an invite held, Cancel closes the
+// sheet (`onClose`) and is off while a sign-up made here is held, which only
+// the password sign-in leaves; the way to that sign-in sits under the
+// buttons on their right edge. With anything else Cancel leaves the link
+// (`onLeave`). Nothing leaves while the request commits, and nothing goes
+// while `held` (a switch on its way).
+@Composable
+private fun ColumnScope.LinkFooter(form: SignInForm, go: () -> Unit, onLeave: () -> Unit, held: Boolean, onClose: () -> Unit) {
     val invite = form.invite
     val handOver = form.handOver
     ResultLine(form)
     LinkNote(form)
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-        val out = if (invite != null) onClose else onLeave
-        out?.let { GlazeCapsule(null, "Cancel", it, enabled = !form.committing && (invite == null || form.signedUp == null), height = ControlHeight.L) }
+        GlazeCapsule(null, "Cancel", if (invite != null) onClose else onLeave, enabled = !form.committing && (invite == null || form.signedUp == null), height = ControlHeight.L)
         when {
             invite != null -> AccentButton("Sign up", go, Modifier.widthIn(min = 150.dp), enabled = form.inviteReady && !held, loading = form.busy, size = ButtonSize.Medium)
             handOver != null -> if (!form.busy) AccentButton("Try again", go, Modifier.widthIn(min = 150.dp), enabled = !held, size = ButtonSize.Medium)

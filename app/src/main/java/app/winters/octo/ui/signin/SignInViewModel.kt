@@ -208,6 +208,12 @@ class SignInViewModel @Inject constructor(
     // The name the listener gives the server, when adding or editing one.
     var label by mutableStateOf("")
 
+    // The host of the server a link or a finished sign-up filled in for the
+    // person, for the line under the page's title. Typing over the address
+    // leaves it as it was filled.
+    var filledHost by mutableStateOf<String?>(null)
+        private set
+
     // What the screen says it is for, when opened from the list of servers.
     var heading by mutableStateOf<String?>(null)
         private set
@@ -450,6 +456,7 @@ class SignInViewModel @Inject constructor(
                 if (link.username.isNotBlank()) username = link.username
                 password = ""
                 useApiKey = false
+                filledHost = url?.host
             }
         }
     }
@@ -478,7 +485,10 @@ class SignInViewModel @Inject constructor(
     // a sign-up made from it, whose new username stays in the username field
     // (the server chose it, and the person may not have seen it).
     private fun leaveLink() {
-        signedUp?.let { username = it.account.username }
+        signedUp?.let {
+            username = it.account.username
+            filledHost = it.main.host
+        }
         signedUp = null
         received = null
         joining = false
@@ -525,6 +535,7 @@ class SignInViewModel @Inject constructor(
         if (linkUsername.isNullOrBlank()) username = ""
         takesApiKeys = null
         clientCert = null
+        filledHost = null
         pins.keys.retainAll(keepPins)
     }
 
@@ -791,7 +802,7 @@ class SignInViewModel @Inject constructor(
         heading = when (form) {
             ServerForm.Add -> "Add a server"
             ServerForm.Edit -> "Edit ${kept?.name.orEmpty()}"
-            ServerForm.SignIn -> "Sign in to ${kept?.name.orEmpty()}"
+            ServerForm.SignIn -> SignInWords.signInTo(kept?.name.orEmpty())
         }
         subheading = when (form) {
             ServerForm.Add -> "Keep another server here and switch to it in one tap."

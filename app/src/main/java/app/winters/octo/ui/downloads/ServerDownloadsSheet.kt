@@ -81,6 +81,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.data.ServerDownloads
 import app.winters.octo.data.SheetView
+import app.winters.octo.server.downloadsEmptyLine
 import app.winters.octo.design.AccentButton
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.GlassSheet
@@ -239,6 +240,7 @@ private fun ColumnScope.DownloadList(model: ServerDownloads, onRemove: (Download
     val loaded by model.loaded.collectAsStateWithLifecycle()
     val keeping by model.keeping.collectAsStateWithLifecycle()
     val removeErrors by model.removeErrors.collectAsStateWithLifecycle()
+    val mode by model.outsideMusic.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(SERVER_DOWNLOADS, style = OctoType.section, color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
@@ -247,7 +249,7 @@ private fun ColumnScope.DownloadList(model: ServerDownloads, onRemove: (Download
         if (rows.any { it.finished }) QuietButton("Clear finished") { model.clear() }
     }
     if (rows.isEmpty()) {
-        Text(if (loaded) DOWNLOADS_EMPTY else "Asking the server", style = OctoType.bodySmall, color = OctoColors.TextMuted, modifier = Modifier.padding(20.dp))
+        Text(if (loaded) downloadsEmptyLine(mode) else "Asking the server", style = OctoType.bodySmall, color = OctoColors.TextMuted, modifier = Modifier.padding(20.dp))
         return
     }
     LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(vertical = 8.dp)) {
@@ -255,7 +257,7 @@ private fun ColumnScope.DownloadList(model: ServerDownloads, onRemove: (Download
             // A higher quality copy still waiting its turn has no log yet; a
             // finished one without its log can still be looked for again.
             Column {
-                val keep = keepAnywayLabel(row)
+                val keep = keepAnywayLabel(row)?.takeIf { mode.savesOutside }
                 val remove = removeLabel(row)
                 DownloadLine(row, model.artwork(row.coverArt), keepBelow = keep != null || remove != null) {
                     row.logKey?.let(model::showLog) ?: if (row.finished) row.findId?.let { model.find(it, row.title) } else Unit
@@ -369,10 +371,11 @@ private fun ColumnScope.DownloadLog(model: ServerDownloads, key: String, onRemov
     val rows by model.rows.collectAsStateWithLifecycle()
     val log by model.log.collectAsStateWithLifecycle()
     val problem by model.logProblem.collectAsStateWithLifecycle()
+    val mode by model.outsideMusic.collectAsStateWithLifecycle()
     val keeping by model.keeping.collectAsStateWithLifecycle()
     val row = rows.firstOrNull { it.logKey == key } ?: log?.let { rowOf(it) }
     // Offered while the log's own reading of the download says so.
-    val keep = log?.let { keepAnywayLabel(rowOf(it)) }
+    val keep = log?.takeIf { mode.savesOutside }?.let { keepAnywayLabel(rowOf(it)) }
     val keepState = keeping[key]
     // Offered while the log's own reading of the download says so.
     val removable = log?.let { rowOf(it) }?.takeIf { removeLabel(it) != null }
@@ -396,7 +399,7 @@ private fun ColumnScope.DownloadLog(model: ServerDownloads, key: String, onRemov
         if (follow == true && events.isNotEmpty()) list.animateScrollToItem(events.lastIndex)
     }
     Bar(LOG_TITLE, back = "Back to $SERVER_DOWNLOADS", onBack = model::showList) {
-        row?.let(::logFindId)?.let { id -> QuietButton(FIND_SONGS) { model.find(id, row.title, key) } }
+        if (mode.savesOutside) row?.let(::logFindId)?.let { id -> QuietButton(FIND_SONGS) { model.find(id, row.title, key) } }
         keep?.let { QuietButton(it, enabled = keepState?.sending != true) { model.keepAnyway(key) } }
         removable?.let { QuietButton(REMOVE, enabled = true, color = OctoColors.TextMuted) { onRemove(it) } }
         if (row?.finished == true) QuietButton("Clear") {

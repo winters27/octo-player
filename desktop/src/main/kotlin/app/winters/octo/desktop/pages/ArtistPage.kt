@@ -142,15 +142,16 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
     val index = rememberIndex(app)
     // Top songs found online are left out with "Library songs only" on.
     val settings by app.settings.state.collectAsState()
+    val libraryOnly = settings.libraryOnly(app.outsideMusic)
     val topOutside = rememberOutside(app, artist.top)
-    val top = remember(artist, topOutside, settings.libraryOnly) { librarySongs(artist.top, topOutside, settings.libraryOnly) }
+    val top = remember(artist, topOutside, libraryOnly) { librarySongs(artist.top, topOutside, libraryOnly) }
     val own = remember(artist) { artist.albums.mapTo(HashSet()) { it.id } }
     // What the page counts and plays (the library's albums, or an online
     // artist's), and what its shelves show (outside albums marked).
     // The library decides whether it knows the artist, not the albums' marks.
     val known = index?.hasArtist(id) == true
-    val playAlbums = remember(artist, settings.libraryOnly, known) { artistPlayAlbums(artist.albums, settings.libraryOnly, known) }
-    val shelfAlbums = remember(artist, settings.libraryOnly) { shelfAlbumsOf(artist.albums, settings.libraryOnly) }
+    val playAlbums = remember(artist, libraryOnly, known) { artistPlayAlbums(artist.albums, libraryOnly, known) }
+    val shelfAlbums = remember(artist, libraryOnly) { shelfAlbumsOf(artist.albums, libraryOnly) }
     // Albums by others they are on, from the library's songs, worked out
     // away from the window's thread.
     val appears by produceState(emptyList<Album>(), index, id) {
@@ -222,7 +223,7 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                 EntityHeader(
                     name,
                     picture = { ArtistPicture(name, artist.coverArt, artist.picture, it) },
-                    facts = artistFacts(artist.albums, settings.libraryOnly, known),
+                    facts = artistFacts(artist.albums, libraryOnly, known),
                     control = {
                         JumpLinks(
                             app,
@@ -242,7 +243,7 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                     val starred = app.isArtistStarred(id, index?.artists?.firstOrNull { it.id == id }?.starred)
                     HeaderIcon(if (starred) OctoIcons.Liked else OctoIcons.Like, if (starred) "Remove from favorites" else "Add to favorites", { app.setArtistStarred(id, !starred) })
                     HeaderIcon(OctoIcons.Radio, "Start radio", { app.startArtistRadio(id, name) })
-                    if (!settings.libraryOnly && app.connection != null && besideName) {
+                    if (!libraryOnly && app.connection != null && besideName) {
                         TextAction(
                             "Discovery radio",
                             {

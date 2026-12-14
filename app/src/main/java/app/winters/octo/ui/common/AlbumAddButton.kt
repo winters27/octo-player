@@ -41,8 +41,10 @@ import app.winters.octo.discovery.DownloadPhase
 import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.OnlineAlbum
 import app.winters.octo.discovery.albumAddPhase
+import app.winters.octo.discovery.OutsideMode
 import app.winters.octo.discovery.albumMissing
 import app.winters.octo.family.FamilyHub
+import app.winters.octo.server.albumAddShown
 import app.winters.octo.player.PlayerSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -78,6 +80,7 @@ class AlbumAddViewModel @Inject constructor(
     private val serverDownloads: app.winters.octo.data.ServerDownloads,
     player: PlayerSettings,
     val family: FamilyHub,
+    private val outside: OutsideMode,
 ) : ViewModel() {
     val phases: StateFlow<Map<String, DownloadPhase>> = downloads.phases
     val asking: StateFlow<Set<String>> = adds.asking
@@ -96,7 +99,7 @@ class AlbumAddViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    fun add(album: OnlineAlbum) = adds.start(album.id, album.title)
+    fun add(album: OnlineAlbum) = outside.startOutsideAlbum(album.id, album.title)
 
     // Opens the server downloads sheet at the album's first song asked for.
     fun follow(albumId: String) {
@@ -114,11 +117,12 @@ fun albumButtonShows(done: Boolean, doneAtFirst: Boolean, held: Boolean): Boolea
 // asks for the whole album (or the songs the library lacks), which becomes
 // the download ring, then the check, then fades. A tap on it never opens
 // the card, in any state; a failed one asks again; one on its way follows
-// it in the server downloads sheet. A family member whose adds are saves
-// gets none.
+// it in the server downloads sheet. An account whose adds do not download
+// (a family save, or a server that saves no song found online) gets none.
 @Composable
 fun BoxScope.AlbumAddButton(album: OnlineAlbum, vm: AlbumAddViewModel = hiltViewModel()) {
-    if (vm.family.outside.addLabel != null) return
+    val outsideActions by vm.family.outside.collectAsStateWithLifecycle()
+    if (!albumAddShown(outsideActions.add)) return
     val phases by vm.phases.collectAsStateWithLifecycle()
     val asking by vm.asking.collectAsStateWithLifecycle()
     val finds by vm.finds.collectAsStateWithLifecycle()

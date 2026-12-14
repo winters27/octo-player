@@ -134,7 +134,7 @@ struct QueueSheet: View {
                     .font(.octoCaption.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                if session.notice != nil {
+                if session.shownNotice != nil {
                     Circle()
                         .fill(palette.color(.accent))
                         .frame(width: 6, height: 6)

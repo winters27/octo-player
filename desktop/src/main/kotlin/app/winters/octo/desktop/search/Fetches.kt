@@ -1,6 +1,11 @@
 package app.winters.octo.desktop.search
 
+import app.winters.octo.desktop.OutsideDownloadOk
 import app.winters.octo.desktop.library.LibraryIndex
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.mayDownloadOutside
+import app.winters.octo.server.refusalNote
 import app.winters.octo.desktop.library.askableSongs
 import app.winters.octo.desktop.library.outsideIds
 import app.winters.octo.desktop.server.userMessage
@@ -88,8 +93,24 @@ class Fetches(
     private val onAsked: () -> Unit = {},
     private val pollMs: Long = FETCH_POLL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
+    // What an add does for this account, and the server's mode: a download
+    // is asked for only while the add downloads, whatever a screen drew
+    // before the mode changed.
+    private val outsideAdd: () -> OutsideAdd = { OutsideAdd.Download },
+    private val mode: () -> OutsideMusic = { OutsideMusic.Unreported },
+    // Says why an ask was not sent.
+    private val onRefused: (String) -> Unit = {},
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+
+    // Whether this account's add does not download now: then nothing is
+    // starred, no phase changes, and the words say why.
+    private fun refused(): Boolean {
+        val add = outsideAdd()
+        if (mayDownloadOutside(add)) return false
+        onRefused(refusalNote(mode(), add))
+        return true
+    }
 
     private val _phases = MutableStateFlow<Map<String, FetchPhase>>(emptyMap())
 
@@ -171,7 +192,8 @@ class Fetches(
     // Asks for an album in one album star call (matching Android and iOS),
     // marking its songs that the library lacks and are not already on their way
     // as waiting before listing the album so a card never flashes a plus between.
-    fun requestAlbum(albumId: String, songs: List<Song>, outside: Set<String>) {
+    fun requestAlbum(albumId: String, songs: List<Song>, outside: Set<String>, ok: OutsideDownloadOk) {
+        if (refused()) return
         _albumFailures.update { it - albumId }
         val outsideSet = songs.filter { song -> song.id in outside }.map { song -> song.id }.toSet()
         val askable = askableSongs(songs, outside, phases.value).map(Song::id)
@@ -204,7 +226,8 @@ class Fetches(
     // first, the library telling which songs it lacks (`index`). A second
     // press while it reads does nothing. An album that cannot be read, or
     // lists no songs, fails before anything is starred.
-    fun requestAlbum(albumId: String, index: LibraryIndex?) {
+    fun requestAlbum(albumId: String, index: LibraryIndex?, ok: OutsideDownloadOk) {
+        if (refused()) return
         if (albumId in _askingAlbums.getAndUpdate { it + albumId }) return
         _albumFailures.update { it - albumId }
         scope.launch {
@@ -213,7 +236,7 @@ class Fetches(
                 if (songs.isEmpty()) {
                     _albumFailures.update { capAlbumFailures((it - albumId) + (albumId to "the server listed no songs for it")) }
                 } else {
-                    requestAlbum(albumId, songs, outsideIds(songs, index, canFetch = true))
+                    requestAlbum(albumId, songs, outsideIds(songs, index, canFetch = true), ok)
                 }
             } catch (e: SubsonicException) {
                 _albumFailures.update { capAlbumFailures((it - albumId) + (albumId to e.userMessage())) }
@@ -253,7 +276,8 @@ class Fetches(
     }
 
     // Asks the server to fetch a song. A failed one can be asked again.
-    fun request(id: String) {
+    fun request(id: String, ok: OutsideDownloadOk) {
+        if (refused()) return
         val now = phase(id)
         if (now != FetchPhase.None && now !is FetchPhase.Failed) return
         askedAt.remove(id)

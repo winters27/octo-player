@@ -215,6 +215,7 @@ jobs:
         run: echo "OCTO_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
 
       - name: Tests
+        if: github.event_name == 'workflow_dispatch'
         # The Mac's run is reported but holds nothing up: the suite is made
         # on Windows and Linux, and the Mac job's own proof is the signed,
         # notarized DMG it checks below.

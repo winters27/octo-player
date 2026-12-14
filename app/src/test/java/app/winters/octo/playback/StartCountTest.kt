@@ -6,6 +6,7 @@ import app.winters.octo.sort.SongScope
 import app.winters.octo.sort.SongSort
 import app.winters.octo.sort.SortOrder
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -57,6 +58,30 @@ class StartCountTest {
         rig.joined()
         rig.settle()
         assertEquals(2_000, rig.window.logicalCount.value)
+    }
+
+    @Test
+    fun everyCountWhileAPageLandsIsTheWholeList() {
+        rig.db.songs(2_000)
+        rig.builds.buildHooks = object : BuildHooks() {
+            override suspend fun beforePage(listId: Long, page: Int) = delay(5)
+        }
+        rig.play(PlayRequest(titles, null, shuffle = true, shownOverWindow = true))
+        val listId = rig.lists().single().listId
+        val counts = HashSet<Long>()
+        var reads = 0
+        while (rig.lists().single().fillState != QueueBuilds.JOINED) {
+            rig.run {
+                repeat(20) {
+                    val (count, coming) = rig.store.inTurn { rig.store.countWithComing(rig.window.queueId, Floors.NONE, listOf(listId)) }
+                    counts += count + coming
+                    reads++
+                }
+            }
+            rig.settle()
+        }
+        assertTrue("read $reads times", reads >= 20)
+        assertEquals(setOf(2_000L), counts)
     }
 
     @Test

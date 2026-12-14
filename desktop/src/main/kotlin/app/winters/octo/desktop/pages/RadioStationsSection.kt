@@ -84,9 +84,10 @@ private fun SongRadioRows(app: AppState, settings: AppSettings) {
     SettingsCard(SONG_RADIO, OctoIcons.Radio, footer = SONG_RADIO_ABOUT) {
         DiscoverySliderControl(
             percent = playback.radioDiscoveryPercent,
-            libraryOnly = settings.libraryOnly,
+            libraryOnly = settings.libraryOnlyChoice,
+            mode = app.outsideMusic,
             where = "Playback",
-            conflict = settingsDiscoveryConflict(playback.radioDiscoveryPercent, app.activeRadioSession, settings.libraryOnly),
+            conflict = settingsDiscoveryConflict(playback.radioDiscoveryPercent, app.activeRadioSession, settings.libraryOnly(app.outsideMusic)),
             onCommit = { pct ->
                 app.settings.update { it.copy(playback = it.playback.copy(radioDiscoveryPercent = pct)) }
             },

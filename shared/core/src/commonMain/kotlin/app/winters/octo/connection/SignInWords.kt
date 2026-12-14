@@ -2,12 +2,36 @@ package app.winters.octo.connection
 
 import app.winters.octo.subsonic.AuthMode
 
+// What brought someone to the sign-in page: signing in with nothing filled
+// in; with a server filled in, or to a kept one again; an invite; a sign-in
+// sent from another device; scanning a family code; or changing how the
+// server in use is reached.
+enum class SignInVisit { New, Known, Invite, HandOver, Scan, Connection }
+
 // The sign-in page's words and the words a sign-in that went wrong ends
 // with, the same on the phone, the desktop and the iPhone (OctoKit's
 // SignInWords). All three are checked against
 // fixtures/gateway/signin-words.json, where a template carries `{name}` in
 // place of a name and a blank name has a form of its own.
 object SignInWords {
+    // The page's title, by what brought the person to it. Adding and editing
+    // a kept server say their own heading instead.
+    fun title(visit: SignInVisit): String = when (visit) {
+        SignInVisit.New -> "Welcome to Octo"
+        SignInVisit.Known -> "Welcome back"
+        SignInVisit.Invite -> "You're invited"
+        SignInVisit.HandOver -> "Signing you in"
+        SignInVisit.Scan -> "Join a family server"
+        SignInVisit.Connection -> "Your connection"
+    }
+
+    // The line under Welcome back: where a page that starts with a server
+    // filled in signs in, by that server's host alone; and which kept server
+    // is signed in to again, by its name.
+    fun musicAt(host: String): String = "Sign in to the music at $host"
+
+    fun signInTo(name: String): String = "Sign in to $name"
+
     // Advanced: its title, the line under it naming what is inside, and its
     // three groups.
     const val ADVANCED = "Advanced"

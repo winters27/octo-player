@@ -9,6 +9,7 @@ import app.winters.octo.radio.DualBucketCache
 import app.winters.octo.radio.LIBRARY_ONLY_EMPTY_NOTICE
 import app.winters.octo.radio.RadioSessionKind
 import app.winters.octo.radio.clampDiscoveryPercent
+import app.winters.octo.radio.retuneFailedNotice
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,6 +99,7 @@ class RadioSessionController @Inject constructor(
             retuneGen = nextGen,
             overridePercent = overridePercent?.let(::clampDiscoveryPercent),
             isRetuning = true,
+            retuneNotice = null,
         )
         nextGen
     }
@@ -131,6 +133,27 @@ class RadioSessionController @Inject constructor(
         if (current.isRetuning) {
             _session.value = current.copy(isRetuning = false)
         }
+    }
+
+    // The words to show, or null when a newer change or radio took its place.
+    fun retuneFailed(
+        sessionId: Long,
+        retuneGen: Long,
+        previousOverride: Int?,
+        globalDefaultPercent: Int,
+        cache: DualBucketCache<TrackEntity>? = null,
+        words: String? = null,
+    ): String? = synchronized(lock) {
+        val current = _session.value ?: return@synchronized null
+        if (current.sessionId != sessionId || current.retuneGen != retuneGen) return@synchronized null
+        val kept = current.afterFailedRetune(
+            previousOverride,
+            globalDefaultPercent,
+            cache ?: current.cache,
+            words ?: retuneFailedNotice(current.appliedPercent),
+        )
+        _session.value = kept
+        kept.retuneNotice
     }
 
     fun onSavedAsDefault(newDefault: Int) = synchronized(lock) {

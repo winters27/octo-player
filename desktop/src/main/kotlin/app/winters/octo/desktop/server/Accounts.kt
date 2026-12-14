@@ -33,6 +33,9 @@ import app.winters.octo.server.changeOwnPassword
 import app.winters.octo.server.freshServerId
 import app.winters.octo.server.passwordRefusedWords
 import app.winters.octo.server.switchFailedWords
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.keepExtensions
+import app.winters.octo.server.outsideMusicOf
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.subsonic.Credentials
 import app.winters.octo.subsonic.Extension
@@ -110,6 +113,10 @@ class Connection(
     val acquires: Boolean get() = supports(OCTO_ACQUISITIONS)
 
     val lyricsByIdOn: Boolean get() = supports(SONG_LYRICS)
+
+    // The server's Outside music, as it reports it (octoOutsideMusic); an
+    // older server reads as Unreported, which streams and saves.
+    val outsideMusic: OutsideMusic get() = outsideMusicOf(server.extensions)
 
     // Whether the server has Family on: members, requests and devices.
     val family: Boolean get() = supports(OCTO_FAMILY)
@@ -640,7 +647,7 @@ class Accounts(
                 return SwitchOutcome.Failed(switchFailedWords(server.name, why))
             }
             val extensions = if (info.openSubsonic) {
-                runCatching { SubsonicClient(reachedUrl, creds, own.http).extensions() }.getOrNull()
+                runCatching { SubsonicClient(reachedUrl, creds, own.http).extensionsWithRetry() }.getOrNull()
             } else {
                 emptyList()
             }
@@ -759,8 +766,9 @@ class Accounts(
     // with it. Null when the list is the same, when the server gives none
     // (what was saved stands), or when `connection` is no longer in use.
     suspend fun refreshExtensions(connection: Connection): Connection? {
-        val fresh = runCatching { connection.client.extensions() }.getOrNull()?.let(::extensionKeysOf) ?: return null
-        if (fresh.isEmpty() || fresh == connection.server.extensions) return null
+        val read = runCatching { connection.client.extensionsWithRetry() }.getOrNull()?.let(::extensionKeysOf) ?: return null
+        val fresh = keepExtensions(connection.server.extensions, read)
+        if (fresh == connection.server.extensions) return null
         return synchronized(handover) {
             val id = connection.server.id
             if (!isInUse(connection) || active?.takeIf { it.id == id && !it.signedOut } == null) return null
@@ -1363,7 +1371,7 @@ class Accounts(
                 val owner = runCatching { client.tokenInfo() }.getOrNull()
                 if (!owner.isNullOrBlank()) creds = creds.named(owner)
             }
-            val extensions = if (info.openSubsonic) runCatching { client.extensions() }.getOrDefault(emptyList()) else emptyList()
+            val extensions = if (info.openSubsonic) runCatching { client.extensionsWithRetry() }.getOrDefault(emptyList()) else emptyList()
             Attempt.Reached(main, home, creds, headers, ServerFacts(info, extensions), tried)
         }
     }

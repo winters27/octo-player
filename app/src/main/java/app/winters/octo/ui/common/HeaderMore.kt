@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.GlassPopup
 import app.winters.octo.design.MenuRowHeight
@@ -53,9 +54,10 @@ class MoreItem(
 // A page header's More button: the round glass button with the three dots,
 // opening a glass menu of the page's lesser actions beside it. With nothing
 // to offer it is not drawn. A `quiet` one is the plain icon with no glass,
-// for a sheet's top, where the glass would frost the page under the sheet;
-// its menu frosts `backdrop`. `icon` puts another mark on the button, like
-// the plus of a menu of things to make.
+// for a sheet's top, where the glass would frost the page under the sheet,
+// or beside an album's Play and Shuffle, drawn `iconSize`; its menu frosts
+// `backdrop`. `icon` puts another mark on the button, like the plus of a
+// menu of things to make.
 @Composable
 fun HeaderMore(
     items: List<MoreItem>,
@@ -64,11 +66,12 @@ fun HeaderMore(
     quiet: Boolean = false,
     backdrop: HazeState = LocalHaze.current,
     @DrawableRes icon: Int = OctoIcons.More,
+    iconSize: Dp = 22.dp,
 ) {
     if (items.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     val spot = modifier.pressSpot(LocalPressSpot.current)
-    if (quiet) QuietIconAction(icon, title, { open = true }, spot) else HeaderButton(icon, title, { open = true }, spot)
+    if (quiet) QuietIconAction(icon, title, { open = true }, spot, iconSize = iconSize) else HeaderButton(icon, title, { open = true }, spot)
     GlassPopup(
         visible = open,
         anchor = rememberOpenedBeside(open),

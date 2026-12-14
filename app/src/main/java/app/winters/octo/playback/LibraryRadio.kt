@@ -17,8 +17,10 @@ import app.winters.octo.discovery.OwnedFinds
 import app.winters.octo.discovery.librarySongsOnly
 import app.winters.octo.listening.PlayCount
 import app.winters.octo.listening.PlayTotals
+import app.winters.octo.data.SessionRepository
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.PlayerSettings
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.radio.RADIO_CANDIDATES
 import app.winters.octo.radio.RadioInput
 import app.winters.octo.radio.RadioPool
@@ -26,6 +28,7 @@ import app.winters.octo.radio.RadioSong
 import app.winters.octo.radio.RadioTuning
 import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.effectiveDiscoveryPercent
+import app.winters.octo.radio.firstRadioPicks
 import app.winters.octo.radio.radioArtistKey
 import app.winters.octo.radio.radioMixPooled
 import app.winters.octo.subsonic.SubsonicException
@@ -99,10 +102,27 @@ class LibraryRadio internal constructor(
     private val prefs: Flow<PlayerPrefs>,
     private val page: Int = RADIO_PAGE,
     private val owned: () -> Set<String> = { emptySet() },
+    // The server's Outside music: Off keeps radio to the library.
+    private val mode: () -> OutsideMusic = { OutsideMusic.Unreported },
+    private val suggestionsInParts: (suspend (TrackEntity, Int, Int?, suspend (List<TrackEntity>, Boolean) -> Unit) -> List<TrackEntity>)? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    @Inject constructor(db: CatalogDatabase, totals: PlayTotals, discovery: Discovery, settings: PlayerSettings, ownedFinds: OwnedFinds) :
-        this(db, totals, { seed, count, pct -> discovery.radio(seed, count, pct) }, settings.prefs, owned = { ownedFinds.ids.value })
+    @Inject constructor(
+        db: CatalogDatabase,
+        totals: PlayTotals,
+        discovery: Discovery,
+        settings: PlayerSettings,
+        ownedFinds: OwnedFinds,
+        sessions: SessionRepository,
+    ) : this(
+        db,
+        totals,
+        { seed, count, pct -> discovery.radio(seed, count, pct) },
+        settings.prefs,
+        owned = { ownedFinds.ids.value },
+        mode = { sessions.outsideMusic.value },
+        suggestionsInParts = { seed, count, pct, first -> discovery.radioInParts(seed, count, pct, first) },
+    )
 
     internal var hooks = RadioHooks()
 
@@ -157,21 +177,81 @@ class LibraryRadio internal constructor(
     ): MixResult {
         val seed = seeds.firstOrNull() ?: return MixResult(emptyList(), 0, emptyList(), emptyList(), serverFetched = false)
         if (count <= 0) return MixResult(emptyList(), 0, emptyList(), emptyList(), serverFetched = false)
-        val prefs = prefs.first()
-        val effectivePct = effectiveDiscoveryPercent(prefs.radioDiscoveryPercent, overridePercent, prefs.libraryOnly)
-        val tuning = prefs.radioTuning.copy(discoveryPercent = effectivePct)
+        val tuned = tuned(overridePercent)
         var serverFetched = preloadedSuggested != null
-        val suggested = (preloadedSuggested ?: try {
-            withContext(Dispatchers.IO) { suggestions(seed, tuning.suggestions, effectivePct) }.also {
+        val suggested = preloadedSuggested ?: try {
+            withContext(Dispatchers.IO) { suggestions(seed, tuned.tuning.suggestions, tuned.effectivePct) }.also {
                 serverFetched = true
             }
         } catch (e: SubsonicException) {
             Log.w("Octo", "radio: server suggestions failed: ${e.javaClass.simpleName}")
             emptyList()
-        }).filter { it.id != seed.id }
+        }
+        return mixed(seeds, count, excluded, before, random, tuned, suggested, serverFetched)
+    }
+
+    suspend fun songsLikeInParts(
+        seeds: List<TrackEntity>,
+        count: Int,
+        excluded: suspend (ids: List<String>) -> Set<String> = { emptySet() },
+        before: List<String> = emptyList(),
+        random: Random = Random.Default,
+        overridePercent: Int? = null,
+        first: suspend (MixResult) -> Unit,
+    ): MixResult {
+        val parts = suggestionsInParts
+        val seed = seeds.firstOrNull()
+        if (parts == null || seed == null || count <= 0) return songsLikeDetailed(seeds, count, excluded, before, random, overridePercent)
+        val tuned = tuned(overridePercent)
+        var firstPart: List<TrackEntity>? = null
+        var head: MixResult? = null
+        val rest = try {
+            withContext(Dispatchers.IO) {
+                parts(seed, tuned.tuning.suggestions, tuned.effectivePct) { songs, partial ->
+                    firstPart = songs
+                    if (partial) {
+                        val picks = mixed(seeds, firstRadioPicks(count), excluded, before, random, tuned, songs, serverFetched = true)
+                        head = picks
+                        first(picks)
+                    }
+                }
+            }
+        } catch (e: SubsonicException) {
+            Log.w("Octo", "radio: server suggestions failed: ${e.javaClass.simpleName}")
+            emptyList()
+        }
+        val offered = firstPart.orEmpty() + rest
+        val sent = head?.ids.orEmpty()
+        if (sent.isEmpty()) return mixed(seeds, count, excluded, before, random, tuned, offered, serverFetched = firstPart != null)
+        val skip = sent.toHashSet()
+        val restExcluded: suspend (List<String>) -> Set<String> = { ids -> excluded(ids) + ids.filter(skip::contains) }
+        return mixed(seeds, count - sent.size, restExcluded, before + sent, random, tuned, offered, serverFetched = true)
+    }
+
+    private class Tuned(val libraryOnly: Boolean, val effectivePct: Int, val tuning: RadioTuning)
+
+    private suspend fun tuned(overridePercent: Int?): Tuned {
+        val prefs = prefs.first()
+        val libraryOnly = prefs.libraryOnly(mode())
+        val effectivePct = effectiveDiscoveryPercent(prefs.radioDiscoveryPercent, overridePercent, libraryOnly)
+        return Tuned(libraryOnly, effectivePct, prefs.radioTuning.copy(discoveryPercent = effectivePct))
+    }
+
+    private suspend fun mixed(
+        seeds: List<TrackEntity>,
+        count: Int,
+        excluded: suspend (ids: List<String>) -> Set<String>,
+        before: List<String>,
+        random: Random,
+        tuned: Tuned,
+        offered: List<TrackEntity>,
+        serverFetched: Boolean,
+    ): MixResult {
+        val seedId = seeds.first().id
+        val suggested = offered.filter { it.id != seedId }
         val mine = owned()
         val isOutside = { track: TrackEntity -> isFind(track.id) && track.id !in mine }
-        val kept = librarySongsOnly(suggested, prefs.libraryOnly, isOutside)
+        val kept = librarySongsOnly(suggested, tuned.libraryOnly, isOutside)
         val (outsideBucket, libraryBucket) = kept.partition(isOutside)
         val genres = seeds.mapNotNullTo(HashSet()) { genreKeyOf(it.genre) }
         val artists = seeds.mapNotNullTo(HashSet()) { artistKeyOf(it.artist, it.artistId) }
@@ -179,10 +259,10 @@ class LibraryRadio internal constructor(
         val ids = withContext(Dispatchers.IO) {
             totals.read(HoldKind.Read, prepare = { walked = walk(genres, artists, random).also { hooks.walked(it.offered, it.ids) } }) {
                 hooks.reading()
-                pick(walked!!, seeds, kept, before, count, excluded, tuning, mine, random)
+                pick(walked!!, seeds, kept, before, count, excluded, tuned.tuning, mine, random)
             }
         }
-        return MixResult(ids, effectivePct, outsideBucket, libraryBucket, serverFetched = serverFetched)
+        return MixResult(ids, tuned.effectivePct, outsideBucket, libraryBucket, serverFetched = serverFetched)
     }
 
     // What the walks found: how many songs the library has, the sampled

@@ -36,6 +36,19 @@ internal fun TitleHeart(filled: Boolean, accent: IconAccentState? = null) {
     )
 }
 
+// The search glyph where the heart would be, for a song on air that opens
+// Search: none Octo is sure of, or one this account cannot add.
+@Composable
+internal fun TitleSearch() {
+    val icons = titleIcons()
+    GlowIcon(
+        painterResource(OctoIcons.Search),
+        tint = LocalContentColor.current.copy(alpha = LocalTitleIconAlpha.current),
+        lit = false,
+        modifier = Modifier.size(icons.size),
+    )
+}
+
 // The plus a song not in the library shows where the heart would be.
 @Composable
 internal fun TitlePlus() {

@@ -244,19 +244,26 @@ private struct OctoGlassFace<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         var glass = Glass.regular
         if lifted {
-            glass = glass.tint(palette.color(.textPrimary).opacity(0.14))
+            glass = glass.tint(palette.light ? Color.white.opacity(lightLiftWhite) : palette.color(.textPrimary).opacity(0.14))
         } else if let tint = film ?? palette.glassTintColor {
             glass = glass.tint(tint)
         }
         if interactive { glass = glass.interactive() }
-        return content.glassEffect(glass, in: shape)
+        return content
+            .glassEffect(glass, in: shape)
+            .shadow(color: lifted && palette.light ? palette.shadowColor(lightLiftShadow) : .clear, radius: 4, y: 2)
     }
 }
+
+/// How a lifted glass stands out on a light theme: white in its tint (the text color there
+/// would only grey it) and a soft shadow under it, so the main button of a pair reads as raised.
+private let lightLiftWhite = 0.6
+private let lightLiftShadow = 0.14
 
 extension View {
     /// Octo's glass in `shape`: Apple's untinted glass, or tinted with `film` (or with the accent
     /// while the glass takes it). `interactive` lets it answer the finger the way Liquid Glass
-    /// controls do; `lifted` brightens it a little, for the main button of a pair.
+    /// controls do; `lifted` brightens it, for the main button of a pair, on light themes too.
     func octoGlass<S: Shape>(_ shape: S, film: Color? = nil, interactive: Bool = false, lifted: Bool = false) -> some View {
         modifier(OctoGlassFace(shape: shape, film: film, interactive: interactive, lifted: lifted))
     }
@@ -366,6 +373,13 @@ extension Font {
     static var octoFormDescription: Font { octo(13, .regular, .footnote) }
     /// A note or an error under a card: 14 regular.
     static var octoFormNote: Font { octo(14, .regular, .subheadline) }
+    /// The sign-in page's title: 34 semibold.
+    static var octoSignInTitle: Font { octo(CGFloat(HorizonForm.titleSize), .semibold, .largeTitle) }
+    /// A joined field's small name, and the words typed in it.
+    static var octoJoinedLabel: Font { octo(12, .medium, .caption1) }
+    static var octoJoinedValue: Font { octo(16, .medium, .body) }
+    /// The words on the sign-in page's main button: 16 semibold.
+    static var octoSignInButton: Font { octo(16, .semibold, .body) }
     /// The Optional tag: 11 semibold, as caption 2.
     static var octoFormTag: Font { octo(11, .semibold, .caption2) }
 

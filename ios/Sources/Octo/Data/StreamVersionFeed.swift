@@ -32,10 +32,19 @@ actor StreamVersionFeed {
             await settle?(opening)
             return
         }
-        let read = Task { await readOnce(opening) }
+        let read = Task {
+            await readOnce(opening)
+            running = nil
+        }
         running = read
         await read.value
-        running = nil
+    }
+
+    /// For a change made just now: a read already on its way may have had its answer before the
+    /// change, so one that starts after it is made too.
+    func refreshAfterChange() async {
+        await running?.value
+        await refresh()
     }
 
     private func readOnce(_ opening: String?) async {

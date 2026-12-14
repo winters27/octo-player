@@ -129,6 +129,22 @@ extension SubsonicClient {
         return body.song
     }
 
+    public func radioStart(from songId: String, count: Int = 50, discoveryPercent: Int? = nil) async throws -> RadioStart {
+        let body: RadioFirstPartBody = try await get(
+            "getSimilarSongs2",
+            Self.radioQueryParams(songId: songId, count: count, discoveryPercent: discoveryPercent)
+                + [(RadioFollowUp.progressiveParam, "true")],
+            key: "similarSongs2",
+            timeout: 120)
+        return RadioStart(songs: body.song, followUp: body.followUp)
+    }
+
+    public func radioFollowUp(_ token: String) async throws -> [Song] {
+        let body: SongsBody = try await get(
+            "getSimilarSongs2", [(RadioFollowUp.tokenField, token)], key: "similarSongs2", timeout: RadioFollowUp.readTimeout)
+        return body.song
+    }
+
     public func randomSongs(count: Int = 50) async throws -> [Song] {
         let body: SongsBody = try await get("getRandomSongs", [("size", "\(count)")], key: "randomSongs")
         return body.song

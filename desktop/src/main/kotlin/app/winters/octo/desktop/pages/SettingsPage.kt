@@ -62,6 +62,7 @@ import app.winters.octo.desktop.ui.LocalSoftwareDrawing
 import app.winters.octo.discovery.LIBRARY_ONLY_HELP
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.server.serverOffers
+import app.winters.octo.server.librarySongsFoundOnlineGroup
 import kotlin.math.roundToInt
 
 // Settings: one page at a time, picked in Settings' list in the sidebar's
@@ -128,7 +129,7 @@ private fun settingsLede(app: AppState, key: String): String? = when (key) {
 
 // What the server brings beyond the music, in plain words.
 internal fun serverOffers(connection: Connection): String? =
-    serverOffers(lyrics = connection.lyricsByIdOn || connection.supports(OCTO_LYRICS), adds = connection.acquires)
+    serverOffers(lyrics = connection.lyricsByIdOn || connection.supports(OCTO_LYRICS), adds = connection.acquires, mode = connection.outsideMusic)
 
 // What follows the queue's end, songs found online, then, with the sound
 // engine, how songs blend and how fast they play.
@@ -139,8 +140,13 @@ private fun PlaybackCards(app: AppState, settings: AppSettings) {
             app.setAutoplay(on)
         }
     }
-    SettingsCard("Songs found online", OctoIcons.Globe) {
-        SwitchRow(LIBRARY_ONLY_SETTING, LIBRARY_ONLY_HELP, settings.libraryOnly) { on -> app.setLibraryOnly(on) }
+    val foundOnline = librarySongsFoundOnlineGroup(app.outsideMusic)
+    SettingsCard("Songs found online", OctoIcons.Globe, footer = foundOnline.note.takeIf { foundOnline.showsSwitch }) {
+        if (foundOnline.showsSwitch) {
+            SwitchRow(LIBRARY_ONLY_SETTING, LIBRARY_ONLY_HELP, settings.libraryOnlyChoice) { on -> app.setLibraryOnly(on) }
+        } else {
+            SettingRow(foundOnline.note.orEmpty(), null, dim = true)
+        }
     }
     CrossfadeAndSpeed(app)
 }

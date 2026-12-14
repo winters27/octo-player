@@ -530,31 +530,40 @@ final class Player {
                     self.autoplay?.check()
                 }
             }
-            let outcome = await LibraryRadio(data: data).buildAndMix(
+            let stillStarted = { [weak self] () -> Bool in
+                guard let self else { return false }
+                return !Task.isCancelled
+                    && self.radioRetuneGeneration == startGen
+                    && self.activeRadio?.id == sessionId
+                    && self.engine.queue.items.first?.entryId == startedEntryId
+                    && self.engine.queue.items.first?.trackId == startedTrackId
+            }
+            var queued = 0
+            let outcome = await LibraryRadio(data: data).buildAndMixInParts(
                 allSeeds,
                 count: radioLength,
                 exclude: exclude,
                 before: [seed.id],
-                overridePercent: initialOverride)
-            guard !Task.isCancelled,
-                  self.radioRetuneGeneration == startGen,
-                  self.activeRadio?.id == sessionId,
-                  self.engine.queue.items.first?.entryId == startedEntryId,
-                  self.engine.queue.items.first?.trackId == startedTrackId else { return }
+                overridePercent: initialOverride
+            ) { head in
+                guard stillStarted() else { return }
+                let items = head.ids.isEmpty ? [] : await self.playable.items(ids: head.ids, source: source).compactMap { $0 }
+                guard stillStarted(), !items.isEmpty else { return }
+                queued = items.count
+                self.engine.add(items, at: self.engine.queue.count)
+            }
+            guard stillStarted() else { return }
 
             let more = outcome.ids.isEmpty ? [] : await self.playable.items(ids: outcome.ids, source: source).compactMap { $0 }
-            guard !Task.isCancelled,
-                  self.radioRetuneGeneration == startGen,
-                  self.activeRadio?.id == sessionId,
-                  self.engine.queue.items.first?.entryId == startedEntryId,
-                  self.engine.queue.items.first?.trackId == startedTrackId else { return }
+            guard stillStarted() else { return }
 
-            let notice = radioShortfallNotice(effectivePercent: outcome.effectivePercent, pickedCount: more.count, requestedCount: radioLength)
+            let notice = radioShortfallNotice(effectivePercent: outcome.effectivePercent, pickedCount: queued + more.count, requestedCount: radioLength)
             self.activeRadio?.cache = outcome.cache
             self.activeRadio?.appliedPercent = outcome.effectivePercent
             self.activeRadio?.notice = notice
             if !more.isEmpty {
-                self.engine.add(more, at: self.engine.queue.count)
+                let after = self.engine.queue.items.lastIndex { $0.source == source }.map { $0 + 1 } ?? self.engine.queue.count
+                self.engine.add(more, at: after)
             }
             if let notice {
                 self.announce(notice)
@@ -612,26 +621,42 @@ final class Player {
                 }
             }
             let requestCount = effective >= 50 ? 100 : radioLength
-            guard let raw = try? await client.radio(from: song.id, count: requestCount, discoveryPercent: effective) else { return }
-            guard !Task.isCancelled,
-                  self.radioRetuneGeneration == startGen,
-                  self.activeRadio?.id == sessionId,
-                  self.engine.queue.items.first?.entryId == startedEntryId,
-                  self.engine.queue.items.first?.trackId == startedTrackId else { return }
+            let stillStarted = { [weak self] () -> Bool in
+                guard let self else { return false }
+                return !Task.isCancelled
+                    && self.radioRetuneGeneration == startGen
+                    && self.activeRadio?.id == sessionId
+                    && self.engine.queue.items.first?.entryId == startedEntryId
+                    && self.engine.queue.items.first?.trackId == startedTrackId
+            }
+            let followsUp = self.session.profile?.lists(RadioFollowUp.extensionName, version: RadioFollowUp.version) ?? false
+            let calls = RadioCalls.on(client, id: song.id, count: requestCount, discoveryPercent: effective, progressive: followsUp)
+            var oneList: [Song] = []
+            var queued = 0
+            guard let rest = try? await radioInParts(calls, seedId: song.id, first: { songs, partial in
+                guard partial else {
+                    oneList = songs
+                    return
+                }
+                guard stillStarted() else { return }
+                let filtered = filterFallbackRadioSongs(songs, seedId: song.id, effectivePercent: effective, libraryOnly: libraryOnly)
+                let items = filtered.isEmpty ? [] : await self.playable.items(filtered, source: source).compactMap { $0 }
+                guard stillStarted(), !items.isEmpty else { return }
+                queued = items.count
+                self.engine.add(items, at: self.engine.queue.count)
+            }) else { return }
+            guard stillStarted() else { return }
 
-            let filtered = filterFallbackRadioSongs(raw, seedId: song.id, effectivePercent: effective, libraryOnly: libraryOnly)
+            let filtered = filterFallbackRadioSongs(oneList + rest, seedId: song.id, effectivePercent: effective, libraryOnly: libraryOnly)
             let more = filtered.isEmpty ? [] : await self.playable.items(filtered, source: source).compactMap { $0 }
-            guard !Task.isCancelled,
-                  self.radioRetuneGeneration == startGen,
-                  self.activeRadio?.id == sessionId,
-                  self.engine.queue.items.first?.entryId == startedEntryId,
-                  self.engine.queue.items.first?.trackId == startedTrackId else { return }
+            guard stillStarted() else { return }
 
-            let notice = radioShortfallNotice(effectivePercent: effective, pickedCount: more.count, requestedCount: radioLength)
+            let notice = radioShortfallNotice(effectivePercent: effective, pickedCount: queued + more.count, requestedCount: radioLength)
             self.activeRadio?.appliedPercent = effective
             self.activeRadio?.notice = notice
             if !more.isEmpty {
-                self.engine.add(more, at: self.engine.queue.count)
+                let after = self.engine.queue.items.lastIndex { $0.source == source }.map { $0 + 1 } ?? self.engine.queue.count
+                self.engine.add(more, at: after)
             }
             if let notice { self.announce(notice) }
         }
@@ -701,6 +726,7 @@ final class Player {
         let sessionId = session.id
 
         activeRadio?.overridePercent = nextOverride
+        activeRadio?.retuneNotice = nil
         retuningRadio = true
         pendingBlendRetune = false
         autoplay?.check()
@@ -730,6 +756,15 @@ final class Player {
                 exclude: context.excludeTrackIds,
                 before: context.beforeTrackIds)
             guard !Task.isCancelled, self.radioRetuneGeneration == gen, self.activeRadio?.id == sessionId else { return }
+
+            if outcome.keepsQueue {
+                self.activeRadio?.keepAfterFailedRetune(
+                    previousOverride: session.overridePercent,
+                    globalDefaultPercent: AppSettings.shared.player.radioDiscoveryPercent,
+                    cache: outcome.cache)
+                if let words = self.activeRadio?.retuneNotice { self.announce(words) }
+                return
+            }
 
             let replacement = outcome.ids.isEmpty ? [] : await self.playable.items(ids: outcome.ids, source: radioSource).compactMap { $0 }
             guard !Task.isCancelled, self.radioRetuneGeneration == gen, self.activeRadio?.id == sessionId else { return }
@@ -1877,7 +1912,7 @@ extension Player {
     }
 
     func readVersionChanges() {
-        Task { await StreamVersionFeed.shared.refresh() }
+        Task { await StreamVersionFeed.shared.refreshAfterChange() }
     }
 
     func versionsChanged(_ plan: FeedPlan, sourceId: String, opening: String?) async {

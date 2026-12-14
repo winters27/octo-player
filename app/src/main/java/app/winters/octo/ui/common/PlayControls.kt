@@ -10,7 +10,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +37,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.Glaze
 import app.winters.octo.design.GlazeLight
@@ -101,15 +106,27 @@ fun PlayShuffle(
     loading: Boolean = false,
 ) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        PlayCapsule(OctoIcons.Play, "Play", onPlay, lit = true, enabled = enabled && !loading, loading = loading, modifier = Modifier.weight(1f))
+        PlayCapsule(OctoIcons.Play, "Play", onPlay, lit = true, enabled = enabled && !loading, loading = loading, modifier = Modifier.weight(1f), inkNudge = PlayInkNudge)
         PlayCapsule(OctoIcons.Shuffle, "Shuffle", onShuffle, lit = false, enabled = enabled && !loading, modifier = Modifier.weight(1f))
     }
 }
 
+// The play triangle fills less of its box than the shuffle arrows fill
+// theirs, so Play's icon and word sit this far left to look centered.
+private val PlayInkNudge = (-2).dp
+
+// The room kept at each end of a capsule, the icon's box and the gap
+// between the icon and the word.
+private val CapsuleEnd = 12.dp
+private val CapsuleIcon = 22.dp
+private val CapsuleIconGap = 8.dp
+
 // One glass capsule with a white icon and word. A lit one wears the glaze
 // as a control under the finger does; any capsule does while pressed, and
 // gives a little, as the player's buttons do. A spinner takes the icon's
-// place while the songs are gathered, keeping the word where it is.
+// place while the songs are gathered, keeping the word where it is. When
+// the word and icon do not fit (a narrow phone, large text), the icon goes
+// first, then the word is set just small enough to fit on one line.
 @Composable
 private fun PlayCapsule(
     @DrawableRes icon: Int,
@@ -119,6 +136,7 @@ private fun PlayCapsule(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     loading: Boolean = false,
+    inkNudge: Dp = 0.dp,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -141,15 +159,30 @@ private fun PlayCapsule(
                 },
             light = if (lit || pressed) GlazeLight.Lifted else GlazeLight.Rest,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-                    if (loading) {
-                        CircularProgressIndicator(color = OctoColors.TextPrimary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    } else {
-                        Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(22.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val measurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val word = remember(text, measurer, density) { measurer.measure(text, OctoType.body, maxLines = 1, softWrap = false).size.width }
+                val room = with(density) { maxWidth.roundToPx() - (CapsuleEnd * 2).roundToPx() }
+                val withIcon = with(density) { (CapsuleIcon + CapsuleIconGap).roundToPx() } + word <= room
+                val scale = if (word <= room || word == 0) 1f else room.toFloat() / word
+                val style = if (scale < 1f) OctoType.body.copy(fontSize = OctoType.body.fontSize * scale) else OctoType.body
+                Row(
+                    Modifier.offset(x = if (withIcon) inkNudge else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(CapsuleIconGap),
+                ) {
+                    if (withIcon || loading) {
+                        Box(Modifier.size(CapsuleIcon), contentAlignment = Alignment.Center) {
+                            if (loading) {
+                                CircularProgressIndicator(color = OctoColors.TextPrimary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(CapsuleIcon))
+                            }
+                        }
                     }
+                    Text(text, style = style, color = OctoColors.TextPrimary, maxLines = 1, softWrap = false)
                 }
-                Text(text, style = OctoType.body, color = OctoColors.TextPrimary, maxLines = 1)
             }
         }
     }
@@ -199,8 +232,8 @@ private val GlassButtonHeight = 34.dp
 // Small glass gives as much as the sort capsule does.
 private const val SmallPressScale = 0.94f
 
-// A lesser action on the line above Play and Shuffle, like More: a plain
-// white icon with no glass, a step quieter than the capsules below.
+// A lesser action beside Play and Shuffle, like More: a plain white icon
+// with no glass, a step quieter than the capsules, at the heart's tint.
 @Composable
 fun QuietIconAction(
     @DrawableRes icon: Int,
@@ -208,6 +241,7 @@ fun QuietIconAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    iconSize: Dp = 22.dp,
 ) {
     Box(
         modifier
@@ -217,9 +251,13 @@ fun QuietIconAction(
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary.copy(alpha = 0.8f), modifier = Modifier.size(22.dp))
+        Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary.copy(alpha = QuietIconAlpha), modifier = Modifier.size(iconSize))
     }
 }
+
+// How strongly a quiet icon and the album heart at rest are drawn: one
+// level for every lesser action beside Play and Shuffle.
+const val QuietIconAlpha = 0.7f
 
 // A lesser action under or beside the Play line, like "Download album": a
 // small icon and a word in the quiet accent, with no border and no fill.

@@ -53,7 +53,7 @@ fun FavouriteHeart(kind: FavouriteKind, id: String, modifier: Modifier = Modifie
     ) {
         GlowIcon(
             painterResource(if (on) OctoIcons.Liked else OctoIcons.Like),
-            tint = if (on) OctoColors.Highlight else OctoColors.TextPrimary.copy(alpha = 0.6f),
+            tint = if (on) OctoColors.Highlight else OctoColors.TextPrimary.copy(alpha = QuietIconAlpha),
             lit = on,
             modifier = Modifier.size(24.dp),
             accent = pulse,

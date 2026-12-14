@@ -123,6 +123,17 @@ class IOSReleaseTests(unittest.TestCase):
         self.assertTrue(refuses(lambda: release.describe("Octo-1.11.0.ipa", "ios", "1.11.0")))
         self.assertTrue(refuses(lambda: release.describe("Octo-1.10.0-iPhone.ipa", "ios", "1.11.0")))
 
+    def test_the_apps_read_the_notes_as_plain_words(self):
+        notes = (
+            "<!-->\n\n![Octo](https://example.com/banner.webp)\n\n<!-- -->\n\nThe Octo apps.\n\n---\n\n"
+            "## On TestFlight\n\nJoin from **[octoplayer.app/testflight](https://octoplayer.app/testflight/)**.\n\n"
+            '<!-->\n\n<a href="https://octoplayer.app/"><img src="https://example.com/b.png" alt="Join"></a>\n\n<!-- -->\n\n'
+            "## Issues fixed\n\n- The **+** adds songs (winters27/octo#200), and covers show (winters27/octo#179, winters27/octo-player#36).\n"
+            "- Songs < 3 minutes and > 1 (live) stay.\n\n## Thank you\n\n**Reported:** @someone.\n")
+        self.assertEqual(release.plain_notes(notes), (
+            "The Octo apps.\n\nOn TestFlight\n\nJoin from octoplayer.app/testflight.\n\n"
+            "Issues fixed\n\n- The + adds songs, and covers show.\n- Songs < 3 minutes and > 1 (live) stay."))
+
     def test_the_tag_lines_never_reach_the_notes(self):
         with repo() as git:
             sha = git("rev-parse", "HEAD")

@@ -30,10 +30,13 @@ import app.winters.octo.subsonic.Album
 import app.winters.octo.subsonic.AlbumWithSongs
 import app.winters.octo.subsonic.OCTO_LIST_KINDS
 import app.winters.octo.subsonic.Playlist
+import app.winters.octo.subsonic.RADIO_FOLLOW_UP_EXTENSION
+import app.winters.octo.subsonic.RADIO_FOLLOW_UP_VERSION
 import app.winters.octo.subsonic.RadioStation
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
+import app.winters.octo.subsonic.radioInParts
 import app.winters.octo.ui.paging.serverAlbumVote
 import android.util.Log
 import app.winters.octo.catalog.findId
@@ -252,6 +255,25 @@ class Discovery @Inject constructor(
         return (listOf(seed) + similar).distinctBy { it.id }
     }
 
+    suspend fun radioInParts(
+        seed: TrackEntity,
+        count: Int,
+        discoveryPercent: Int?,
+        first: suspend (List<TrackEntity>, Boolean) -> Unit,
+    ): List<TrackEntity> {
+        val server = server()
+        val seedId = server?.let { (client, _) -> serverIdOf(client, seed) }
+        if (server == null || seedId == null) {
+            first(emptyList(), false)
+            return emptyList()
+        }
+        val (client, sourceId) = server
+        val rest = client.radioInParts(seedId, count, discoveryPercent, followsUp) { songs, partial ->
+            first(resolve(client, sourceId, songs), partial)
+        }
+        return resolve(client, sourceId, rest)
+    }
+
     // Only Octo runs stations. Other servers list internet radio here, which
     // is a stream, not songs, so nothing is shown for them.
     suspend fun stations(): List<Station> {
@@ -308,6 +330,10 @@ class Discovery @Inject constructor(
     val keepsStationsGoing: Boolean
         get() = (sessions.state.value as? SessionState.SignedIn)?.session?.extensions
             ?.any { it == OCTO_STATIONS || it.startsWith("$OCTO_STATIONS:") } == true
+
+    private val followsUp: Boolean
+        get() = (sessions.state.value as? SessionState.SignedIn)?.session?.extensions
+            ?.contains("$RADIO_FOLLOW_UP_EXTENSION:$RADIO_FOLLOW_UP_VERSION") == true
 
     // A station's next songs, none of `after` (its songs already queued, by
     // the phone's ids; the server is told its own ids for them).

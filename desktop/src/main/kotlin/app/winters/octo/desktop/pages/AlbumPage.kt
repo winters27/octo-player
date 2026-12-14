@@ -24,6 +24,9 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.TextAction
 import app.winters.octo.design.Txt
 import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.addOutsideAlbum
+import app.winters.octo.server.albumAddShown
+import app.winters.octo.server.refusalNote
 import app.winters.octo.desktop.SidePanel
 import app.winters.octo.desktop.library.Cover
 import app.winters.octo.desktop.library.LibraryShare
@@ -90,8 +93,9 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
         // out before the table and Play count them.
         val outside = rememberOutside(app, whole)
         val settings by app.settings.state.collectAsState()
+        val libraryOnly = settings.libraryOnly(app.outsideMusic)
         var onlyMine by remember(album.id) { mutableStateOf(false) }
-        val songs = remember(whole, outside, settings.libraryOnly, onlyMine) { librarySongs(whole, outside, settings.libraryOnly || onlyMine) }
+        val songs = remember(whole, outside, libraryOnly, onlyMine) { librarySongs(whole, outside, libraryOnly || onlyMine) }
         val headings = remember(album, songs) { discHeadings(songs, album.discTitles) }
         val fetches = app.fetches
         val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
@@ -104,7 +108,7 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
         val artistName = album.displayArtist ?: album.artist
         // "More by" as the artist page's shelves show them: outside albums
         // marked, and left out with "Library songs only" on.
-        val others = remember(view.others, settings.libraryOnly) { shelfAlbumsOf(view.others, settings.libraryOnly) }
+        val others = remember(view.others, libraryOnly) { shelfAlbumsOf(view.others, libraryOnly) }
         BoxWithConstraints {
             val columns = cardColumns(maxWidth)
             SongTable(
@@ -148,18 +152,20 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
                                     it,
                                     follow = if (app.downloads?.supported == true && onTheWay(whole, outside, phases)) ({ app.downloads?.showList(); app.showSidePanel(SidePanel.Downloads) }) else null,
                                     // The setting already leaves them out; the toggle is for this album alone.
-                                    onlyMine = if (settings.libraryOnly || outside.isEmpty()) null else onlyMine,
+                                    onlyMine = if (libraryOnly || outside.isEmpty()) null else onlyMine,
                                     onOnlyMine = { onlyMine = !onlyMine },
+                                    addNote = app.outside.add.takeIf { !albumAddShown(it) }?.let { refusalNote(app.outsideMusic, it) },
                                 ) {
-                                    fetches?.requestAlbum(id, whole, outside)
+                                    app.addOutsideAlbum(id, whole, outside)
                                 }
                             }
                         },
+                        actionsLead = true,
                     ) {
-                        PlayAndShuffle({ app.play(songs) }, { app.play(songs, shuffle = true) }, enabled = songs.isNotEmpty())
+                        PlayAndShuffleWords({ app.play(songs) }, { app.play(songs, shuffle = true) }, enabled = songs.isNotEmpty())
                         if (inLibrary) {
                             val starred = app.isAlbumStarred(album.id, album.starred ?: app.library?.index?.albums?.firstOrNull { it.id == album.id }?.starred)
-                            HeaderIcon(if (starred) OctoIcons.Liked else OctoIcons.Like, if (starred) "Remove from favorites" else "Add to favorites", { app.setAlbumStarred(album.id, !starred) })
+                            HeaderIcon(if (starred) OctoIcons.Liked else OctoIcons.Like, if (starred) "Remove from favorites" else "Add to favorites", { app.setAlbumStarred(album.id, !starred) }, toggled = starred)
                         }
                         HeaderIcon(OctoIcons.AddToQueue, "Add to queue", { app.addToQueue(songs) }, enabled = songs.isNotEmpty())
                         MoreButton(app, "More for this album") { close -> AlbumMenu(app, album.asAlbum(), close, outside = !inLibrary) }
@@ -199,11 +205,14 @@ private fun LibraryNote(
     follow: (() -> Unit)? = null,
     onlyMine: Boolean? = null,
     onOnlyMine: () -> Unit = {},
+    // Why the album cannot be added here, in place of its add, or null.
+    addNote: String? = null,
     addRest: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Txt(share.line, DesktopType.meta, OctoColors.TextSecondary)
-        share.action?.let { TextAction(it, addRest, icon = OctoIcons.AddToLibrary) }
+        val note = addNote?.takeIf { share.action != null }
+        Txt(if (note != null) "${share.line}. $note" else share.line, DesktopType.meta, OctoColors.TextSecondary)
+        if (note == null) share.action?.let { TextAction(it, addRest, icon = OctoIcons.AddToLibrary) }
         follow?.let { TextAction("Show downloads", it, icon = OctoIcons.Downloading) }
         onlyMine?.let { on -> TextAction(ONLY_MY_SONGS, onOnlyMine, icon = OctoIcons.Library, checked = on) }
     }

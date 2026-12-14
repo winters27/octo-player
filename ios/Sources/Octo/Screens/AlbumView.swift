@@ -3,9 +3,9 @@ import SwiftUI
 
 // MARK: Album
 
-/// An album's page: the cover, the title and who it is by, the details line with the heart and
-/// More (sharing, downloading and the rest), Play and Shuffle, then its songs disc by disc and
-/// more by the artist.
+/// An album's page: the cover, the title and who it is by, the details, Play and Shuffle with
+/// the heart and More (sharing, downloading and the rest) after them, then its songs disc by
+/// disc and more by the artist.
 struct AlbumView: View {
     let album: Album
     @Environment(Library.self) private var library
@@ -146,19 +146,19 @@ struct AlbumView: View {
         return hit.flatMap { native in tracks.first { $0.nativeId == native }?.id }
     }
 
-    private func details(_ album: LibraryAlbum) -> String {
+    private func details(_ album: LibraryAlbum) -> [String] {
         let count = mixed ? listed.count : album.songCount
         let length = mixed ? Int(listed.reduce(0) { $0 + $1.durationMs } / 1_000) : Int(album.durationMs / 1_000)
-        return [album.year.map(String.init), songsCount(count), asLength(length)].compactMap { $0 }.joined(separator: " • ")
+        return [album.year.map(String.init), songsCount(count), asLength(length)].compactMap { $0 }
     }
 
     /// The album on the server in use whose animated art the header plays: the one its songs'
     /// server copies come from, or the server's own album the page shows.
     private var loopAlbumId: String? { serverAlbum ?? online?.id }
 
-    /// Under the cover: the title, who it is by, one details line (year, songs, length, genre,
-    /// rating, how much is in the library) with the heart and More at its end, then Play and
-    /// Shuffle. Sharing, downloading, adding the missing songs and Only my songs are in More.
+    /// Under the cover: the title, who it is by, the details (year, songs, length, genre, rating,
+    /// how much is in the library), then Play and Shuffle with the heart and More after them.
+    /// Sharing, downloading, adding the missing songs and Only my songs are in More.
     @ViewBuilder
     private func header(_ album: LibraryAlbum) -> some View {
         VStack(spacing: 0) {
@@ -182,26 +182,25 @@ struct AlbumView: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 4)
-            HStack(spacing: 0) {
-                Text(fullDetails(album))
-                    .font(.octoCaption)
-                    .foregroundStyle(OctoColor.textMuted)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, 8)
-                FavoriteHeart(on: state.favoriteAlbumIds.contains(album.id)) {
-                    actions.setFavorite(album: album.id, !state.favoriteAlbumIds.contains(album.id))
+            FactsLine(facts: fullDetails(album))
+                .padding(.top, 6)
+            HStack(spacing: 8) {
+                PlayShuffle(enabled: !listed.isEmpty) {
+                    actions.play(listed, source: album.title)
+                } shuffle: {
+                    actions.play(listed, shuffled: true, source: album.title)
                 }
-                GlassMoreMenu { moreItems(album) }
+                HStack(spacing: 0) {
+                    FavoriteHeart(on: state.favoriteAlbumIds.contains(album.id)) {
+                        actions.setFavorite(album: album.id, !state.favoriteAlbumIds.contains(album.id))
+                    }
+                    .frame(width: 48, height: 48)
+                    GlassMoreMenu(quiet: true) { moreItems(album) }
+                }
             }
+            .frame(maxWidth: 520)
             .padding(.top, 14)
-            .padding(.trailing, -7)
-            PlayShuffle(enabled: !listed.isEmpty) {
-                actions.play(listed, source: album.title)
-            } shuffle: {
-                actions.play(listed, shuffled: true, source: album.title)
-            }
-            .padding(.top, 10)
+            .padding(.trailing, -16)
         }
         .padding(.horizontal, 20)
         .padding(.top, detailTopGap)
@@ -210,11 +209,11 @@ struct AlbumView: View {
 
     /// The details line: year, songs and length, then the genre and the average rating when the
     /// songs have them, then how many of the songs are in the library while some are not.
-    private func fullDetails(_ album: LibraryAlbum) -> String {
+    private func fullDetails(_ album: LibraryAlbum) -> [String] {
         let genre = albumGenre(tracks.map(\.genre))
         let average = averageRating(tracks.map { state.rating(of: $0) })
         let note = finds.isEmpty ? nil : albumLibraryNote(inLibrary: tracks.count, songs: (whole ?? tracks).count)
-        return [details(album), genre, average.map { "★ \(starsText($0)) average" }, note].compactMap { $0 }.joined(separator: " • ")
+        return details(album) + [genre, average.map { "★ \(starsText($0)) average" }, note].compactMap { $0 }
     }
 
     /// The album's other actions, in More.
@@ -286,6 +285,7 @@ struct AlbumView: View {
     private func songs(_ album: LibraryAlbum) -> some View {
         let list = listed
         let discs = discGroups(list)
+        let numbered = hasTrackNumbers(list.map(\.trackNo))
         ForEach(Array(discs.enumerated()), id: \.offset) { _, disc in
             if discs.count > 1 {
                 Text("Disc \(disc.number)")
@@ -297,7 +297,7 @@ struct AlbumView: View {
             }
             ForEach(disc.positions, id: \.self) { position in
                 let track = list[position]
-                TrackRow(track: track, lead: .number(track.trackNo), subtitle: track.artist == album.artist ? "" : track.artist,
+                TrackRow(track: track, lead: numbered ? .number(track.trackNo) : .artwork, subtitle: track.artist == album.artist ? "" : track.artist,
                          context: SongMenuContext(albumId: album.id), ownership: mixed, highlighted: track.id == highlight) {
                     actions.play(list, from: position, source: album.title)
                 }

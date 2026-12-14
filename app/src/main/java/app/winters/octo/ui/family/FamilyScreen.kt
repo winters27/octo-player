@@ -63,8 +63,12 @@ import app.winters.octo.design.GlazeButton
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.family.FamilyHub
 import app.winters.octo.family.FamilyNotifier
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.familyRequestsEmptyLine
+import app.winters.octo.server.familySavedEmptyLine
 import app.winters.octo.subsonic.FamilyDevice
 import app.winters.octo.subsonic.FamilyMe
 import app.winters.octo.subsonic.FamilyMember
@@ -90,6 +94,8 @@ class FamilyShellViewModel @Inject constructor(val hub: FamilyHub, val passwords
 fun FamilyScreen(onBack: () -> Unit, onImport: () -> Unit = {}, owner: FamilyShellViewModel = hiltViewModel()) {
     val hub = owner.hub
     val model = hub.model
+    val mode by hub.mode.collectAsStateWithLifecycle()
+    val outside by hub.outside.collectAsStateWithLifecycle()
     var changingPassword by remember { mutableStateOf(false) }
     var resetting by remember { mutableStateOf<FamilyMember?>(null) }
     DisposableEffect(Unit) {
@@ -109,10 +115,10 @@ fun FamilyScreen(onBack: () -> Unit, onImport: () -> Unit = {}, owner: FamilyShe
                     model.login?.let { login(model, hub, it, onPassword = { changingPassword = true }) }
                     if (model.approves) inbox(model)
                     info.manager?.let { members(model, it.members, it.liveStreams, onReset = { resetting = it }) }
-                    plan(info.me, onImport)
-                    requests(model)
+                    plan(info.me, mode, onImport)
+                    requests(model, mode)
                     devices(model, onPassword = { changingPassword = true })
-                    saved(hub, info.me)
+                    saved(hub, mode, outside.offersRequest)
                 }
             }
         }
@@ -196,7 +202,7 @@ private fun NoticesRow() {
     }
 }
 
-private fun LazyListScope.plan(me: FamilyMe, onImport: () -> Unit) {
+private fun LazyListScope.plan(me: FamilyMe, mode: OutsideMusic, onImport: () -> Unit) {
     val can = me.abilities
     title("plan", MY_PLAN)
     item(key = "plan:who") {
@@ -208,12 +214,12 @@ private fun LazyListScope.plan(me: FamilyMe, onImport: () -> Unit) {
                 library.value?.let { Text(it, style = OctoType.caption, color = OctoColors.TextSecondary) }
             }
             library.share?.let { Meter(it) }
-            if (can.weeklyRequestLimit > 0 || me.requestsThisWeek > 0) {
+            if (mode.savesOutside && (can.weeklyRequestLimit > 0 || me.requestsThisWeek > 0)) {
                 Text(weeklyLine(me.requestsThisWeek, can.weeklyRequestLimit), style = OctoType.caption, color = OctoColors.TextMuted)
             }
         }
     }
-    items(abilityLines(can), key = { "ability:${it.text}" }) { line ->
+    items(familyPlanLines(can, mode), key = { "ability:${it.text}" }) { line ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 painterResource(if (line.on) OctoIcons.Check else OctoIcons.Close),
@@ -243,10 +249,10 @@ private fun Meter(fraction: Float) {
     }
 }
 
-private fun LazyListScope.requests(model: FamilyModel) {
+private fun LazyListScope.requests(model: FamilyModel, mode: OutsideMusic) {
     title("requests", REQUESTS)
     if (model.requests.isEmpty()) {
-        item(key = "requests:none") { Line("No requests yet. Ask for a copy of a song found online from its menu: $REQUEST_A_COPY.") }
+        item(key = "requests:none") { Line(familyRequestsEmptyLine(mode)) }
         return
     }
     items(model.requests, key = { "request:${it.id}" }) { request ->
@@ -282,14 +288,13 @@ private fun DeviceLine(model: FamilyModel, device: FamilyDevice) {
     }
 }
 
-private fun LazyListScope.saved(hub: FamilyHub, me: FamilyMe) {
+private fun LazyListScope.saved(hub: FamilyHub, mode: OutsideMusic, asks: Boolean) {
     val saved = hub.model.saved
     title("saved", SAVED)
     if (saved.isEmpty) {
-        item(key = "saved:none") { Line("Songs and albums found online that you save show here.") }
+        item(key = "saved:none") { Line(familySavedEmptyLine(mode)) }
         return
     }
-    val asks = outsideActions(me).offersRequest
     items(saved.songs, key = { "saved:song:${it.id}" }) { song ->
         ItemLine(song.title, listOfNotNull(song.artist, song.album).joinToString(" · ")) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

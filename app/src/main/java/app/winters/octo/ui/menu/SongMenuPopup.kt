@@ -59,6 +59,7 @@ import app.winters.octo.ui.common.SelectionBarHost
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.nav.AlbumRoute
 import app.winters.octo.ui.nav.ArtistRoute
+import app.winters.octo.ui.nav.OnlineSongLinks
 import app.winters.octo.ui.nav.SoundRoute
 import app.winters.octo.ui.output.OutputList
 import app.winters.octo.ui.output.OutputsViewModel
@@ -70,6 +71,8 @@ import app.winters.octo.ui.server.ShareLinkPage
 import app.winters.octo.ui.server.ShareRequest
 import app.winters.octo.player.StreamVersionsHost
 import app.winters.octo.playback.isRadio
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.refusalNote
 import app.winters.octo.songfix.SONG_FIX_EXTENSION_V1
 import app.winters.octo.songfix.SongFixWords
 import app.winters.octo.songfix.offersSongFix
@@ -117,8 +120,9 @@ fun SongMenuHost(
         onBack = state.pages::back,
     ) {
         val trackId = state.lastTrackId ?: return@GlassPopup
-        val track by remember(trackId) { vm.track(trackId) }.collectAsStateWithLifecycle(null)
-        val song = track ?: return@GlassPopup
+        val current by remember(trackId) { vm.menuSong(trackId) }.collectAsStateWithLifecycle(null)
+        val item = current?.takeIf { it.track.id == trackId } ?: return@GlassPopup
+        val song = item.track
         val sharing by vm.sharing.collectAsStateWithLifecycle()
         val shareId by produceState<String?>(null, trackId, sharing) { value = if (sharing) vm.shareId(trackId) else null }
         val extensions by vm.sessionExtensions.collectAsStateWithLifecycle()
@@ -160,7 +164,7 @@ fun SongMenuHost(
         val back: () -> Unit = { state.pages.back() }
         PopupPager(state.pages) { page, _ ->
             when (page) {
-                SongPage.Actions -> SongActionsPage(state, song, shareId, fixRequest, vm, phoneFiles, onOpen, sheets)
+                SongPage.Actions -> SongActionsPage(state, song, item.links, shareId, fixRequest, vm, phoneFiles, onOpen, sheets)
                 SongPage.AddToPlaylist -> PlaylistPickerPage(listOf(trackId), onBack = back, onDone = state::close, vm = sheets)
                 SongPage.AddToLastPlaylist -> {
                     val recent by sheets.recentIds.collectAsStateWithLifecycle()
@@ -202,6 +206,7 @@ fun SongMenuHost(
 private fun SongActionsPage(
     state: SongMenuState,
     song: TrackEntity,
+    online: OnlineSongLinks?,
     shareId: String?,
     fixRequest: SongFixRequest?,
     vm: SongMenuViewModel,
@@ -216,8 +221,6 @@ private fun SongActionsPage(
     // A playlist the listener may only listen to, or for a song found online
     // an upkeep list that refuses it, is never the quick add.
     val find = isFind(trackId)
-    val links by remember(trackId) { vm.onlineSongLinks(trackId) }.collectAsStateWithLifecycle(null)
-    val online = links?.takeIf { it.trackId == trackId }
     val last = recent.firstOrNull()?.let { id -> playlists.firstOrNull { it.id == id && it.takesSongs && !(find && it.refusesFinds) } }
     val context = state.lastContext
     val isLiked by remember(trackId) { vm.liked(trackId) }.collectAsStateWithLifecycle(false)
@@ -227,6 +230,8 @@ private fun SongActionsPage(
     val discoveryRadioAvailable by vm.discoveryRadioAvailable.collectAsStateWithLifecycle()
     val canUpgrade by vm.canUpgrade.collectAsStateWithLifecycle()
     val canFindSongs by vm.canFindSongs.collectAsStateWithLifecycle()
+    val outsideActions by vm.family.outside.collectAsStateWithLifecycle()
+    val outsideMusic by vm.outsideMusic.collectAsStateWithLifecycle()
     val offersVersions by vm.streamVersions.collectAsStateWithLifecycle()
     val upgradable by produceState(emptyList<UpgradeAsk>(), trackId, canUpgrade) { value = if (canUpgrade) vm.upgradable(trackId) else emptyList() }
     val canRemove by vm.canRemove.collectAsStateWithLifecycle()
@@ -234,7 +239,7 @@ private fun SongActionsPage(
     val removesFromMine = vm.family.removesFromMine
     val inMine by produceState(false, trackId, removesFromMine) { value = removesFromMine && vm.removableFromMine(trackId) }
     val byHand = keptRow?.reasons?.contains(Reasons.MANUAL) == true
-    val place = menuPlace(context, song.albumId, song.artistId)
+    val place = menuPlace(context, online?.album?.id ?: song.albumId, online?.artist?.id ?: song.artistId)
     val phone = song.onPhone && !isFind(trackId)
     val actions = songActions(
         isFind(trackId),
@@ -247,18 +252,20 @@ private fun SongActionsPage(
         upgrade = upgradable.isNotEmpty(),
         findSongs = canFindSongs,
         disk = onDisk,
-        requestCopy = vm.family.outside.offersRequest,
+        requestCopy = outsideActions.offersRequest,
         removeFromMine = inMine,
         owned = trackId in LocalOwnedFinds.current,
         streamVersions = offersVersions && vm.playingEntry(trackId) != null,
         playlistAdds = vm.playlistAdds,
         discoveryRadio = radio && discoveryRadioAvailable,
         fixSong = fixRequest != null,
+        outsideAdd = outsideActions.add,
+        savesOutside = outsideMusic.savesOutside,
         onlineAlbum = online?.album != null,
         onlineArtist = online?.artist != null,
     )
-    // A family member whose songs are saved rather than added.
-    val saves = vm.family.outside.addLabel != null
+    // A family account whose songs are saved rather than added.
+    val saves = outsideActions.add == OutsideAdd.Save
 
     GlassMenuPage(
         header = {
@@ -298,6 +305,7 @@ private fun SongActionsPage(
                     }
                     GlassMenuAction(icon, downloadLabel(download), enabled = download == DownloadState.None, onClick = { vm.download(song) })
                 }
+                SongAction.OutsideNote -> GlassMenuAction(OctoIcons.Info, refusalNote(outsideMusic, outsideActions.add), enabled = false, onClick = {})
                 SongAction.RequestCopy -> GlassMenuAction(OctoIcons.Download, REQUEST_A_COPY, opensPage = true, onClick = {
                     state.close()
                     vm.family.ask(trackId, song.title)

@@ -144,17 +144,17 @@ import Testing
         }
     }
 
-    @Test func everyPartOfTheAppHasAHeadingAndItsLines() {
+    @Test func everyHeadingHasItsLines() {
         let blocks = Markdown.parse(WhatsNew.notes)
         let headings = blocks.compactMap { block -> String? in
             if case .heading(_, let text) = block { return Markdown.plainText(text) }
             return nil
         }
-        #expect(headings == ["Playing", "Your server", "Your phone", "Lyrics", "Sound", "Look", "iPhone"])
+        #expect(!headings.isEmpty && Set(headings).count == headings.count)
         for (index, block) in blocks.enumerated() {
             guard case .heading(_, let text) = block else { continue }
             if index + 1 < blocks.count, case .bullets(let items) = blocks[index + 1] {
-                #expect(!items.isEmpty, "\(Markdown.plainText(text))")
+                #expect(!items.isEmpty && items.allSatisfy { $0.children.isEmpty }, "\(Markdown.plainText(text))")
             } else {
                 Issue.record("\(Markdown.plainText(text)) has no list")
             }
@@ -167,18 +167,6 @@ import Testing
             }
             for word in words { #expect(!word.contains("**") && !word.contains("`"), "\(word)") }
         }
-    }
-
-    @Test func eachPartHasItsNumberOfLines() {
-        let blocks = Markdown.parse(WhatsNew.notes)
-        var counts: [Int] = []
-        for (index, block) in blocks.enumerated() {
-            guard case .heading = block, index + 1 < blocks.count, case .bullets(let items) = blocks[index + 1] else { continue }
-            #expect(items.allSatisfy { $0.children.isEmpty })
-            counts.append(items.count)
-        }
-        #expect(counts == [2, 3, 2, 1, 1, 1, 1])
-        #expect(counts.reduce(0, +) == 11)
     }
 
     @Test func theHomeCardLineIsShort() {

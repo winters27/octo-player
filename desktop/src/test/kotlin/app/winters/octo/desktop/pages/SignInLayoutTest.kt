@@ -18,7 +18,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.IntOffset
 import app.winters.octo.connection.GatewayWords
 import app.winters.octo.connection.SignInWords
-import app.winters.octo.design.FrameSize
 import app.winters.octo.design.IconSize
 import app.winters.octo.design.MenuRow
 import app.winters.octo.design.OctoDuration
@@ -69,16 +68,16 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 // The most frames a wait here draws for work that lands in a few (a glide
 // ends within two or three). Counted in frames, never time: a slow PC draws
 // them slower and the wait still ends on the work.
 private const val MOST_FRAMES = 600
+private const val SYSTEM_FONT_LEADING = 3f
 
-// The sign-in page and its sheets as drawn: Advanced opening glides the
-// card up to sit balanced, a failure that met a sign-in page brings its group under the
+// The sign-in page and its sheets as drawn: the closed form ends inside the
+// window, Advanced opening glides its first group into view, a failure that met a sign-in page brings its group under the
 // top (or ends a tall group's last note 8 above the bottom), picking API key
 // brings its row up, header rows keep their focus and Show through adds and
 // removes, a late answer or a swapped form never shows a secret, and Tab
@@ -243,24 +242,84 @@ class SignInLayoutTest {
         }
     }
 
-    // The room the card has in a window 720 or taller: from the window's
-    // title bar and the page's 32 over the card, to the page's 32 under it.
-    private fun A11yScene.room(): Pair<Float, Float> = pagePad to height - 32f
+    // The top and bottom, in the window, of the view the form scrolls in:
+    // from under the title bar to the window's foot.
+    private fun A11yScene.viewEdges(): Pair<Float, Float> = scrollOf(text(SignInWords.ADVANCED)).boundsInRoot.let { it.top to it.bottom }
 
-    // Opening Advanced in a tall window glides the card up from its rest:
-    // its top rises on every frame it moves, never by more than the glide's
-    // own curve moves it in that frame's time, its words going up with it,
-    // until the open card, which fits the room, sits in the room's middle.
-    // Opened with a click and drawn with motion on. Red with the card left at
-    // its rest as Advanced opens (431 over it and 33 under at 1600), or set
-    // in its place in one frame.
+    // How far the page has left to scroll.
+    private fun A11yScene.left(): Float = scrollOf(text(SignInWords.ADVANCED)).config[SemanticsProperties.VerticalScrollAxisRange].let { it.maxValue() - it.value() }
+
+    // The closed form ends inside the window: at the size Octo first opens
+    // at and at 1280 by 720, empty, then filled in with the note on how it
+    // connects, nothing is left to scroll. Red with the roomier gaps kept on
+    // a short window (the Advanced head runs past 720).
+    @Test(timeout = 240_000)
+    fun theClosedFormEndsInsideTheWindow() {
+        for ((width, height) in listOf(1_280 to 720, 1_440 to 900, 1_600 to 1_000)) {
+            A11yScene(folder.newFolder(), width = width, height = height, reduceMotion = true, signedOut = true).use { s ->
+                s.settle(600).close()
+                assertEquals("empty at $width by $height", 0f, s.left(), 0.5f)
+                s.fill("https://music.example.com")
+                s.settle(600).close()
+                assertTrue(s.withText("Connects to https://music.example.com").isNotEmpty())
+                assertEquals("filled in at $width by $height", 0f, s.left(), 0.5f)
+            }
+        }
+    }
+
+    // What a try came to shows under the button, and nothing above it moves,
+    // nor the button. Red with the result over the button, or with the form
+    // set higher to make room for it.
     @Test(timeout = 120_000)
-    fun openingAdvancedGlidesTheCardUpToSitBalanced() {
-        A11yScene(folder.newFolder(), height = 1_600, signedOut = true).use { s ->
-            s.settle(800).close()
-            val rest = s.cardTop()
-            val inside = s.text("Octo").positionInRoot.y - rest
-            s.clickOnly(generateSequence(s.text(SignInWords.ADVANCED)) { it.parent }.first { it.clickable })
+    fun aResultMovesNothingAboveIt() {
+        page().use { s ->
+            s.fill("https://music.example.com")
+            s.settle(600).close()
+            val above = listOf("Welcome to Octo", SignInWords.SERVER_ADDRESS, SignInWords.PASSWORD, "Sign in")
+            val before = above.map { s.text(it).positionInRoot.y }
+            s.onUi { s.app.signInForm.result = false to SignInWords.WRONG_PASSWORD }
+            s.settle(600).close()
+            assertEquals(before, above.map { s.text(it).positionInRoot.y })
+            assertTrue("under the button", s.text(SignInWords.WRONG_PASSWORD).positionInRoot.y > before.last())
+        }
+    }
+
+    // The page's title for a fresh form, a kept server to sign in to again,
+    // an invite and a sign-in from another device, with the words under it.
+    @Test(timeout = 120_000)
+    fun theTitleSaysWhatThePageIsFor() {
+        page().use { s ->
+            s.settle(600).close()
+            assertEquals("Welcome to Octo" to listOf(SIGN_IN_INTRO, SIGN_IN_KINDS), s.app.signInForm.head)
+            for (words in listOf("Welcome to Octo", SIGN_IN_INTRO, SIGN_IN_KINDS)) assertEquals(words, 1, s.withText(words).size)
+            s.onUi { s.app.fillSignIn(SavedServer("https://music.example.com/", "winters", id = "s1")) }
+            s.settle(600).close()
+            assertEquals(1, s.withText("Welcome back").size)
+            assertTrue(s.withText("Welcome to Octo").isEmpty())
+            assertEquals(listOf("Sign in to music.example.com"), s.app.signInForm.head.second)
+            s.onUi { s.app.fillSignIn(SavedServer("https://music.example.com/", "winters", id = "s1", label = "Attic")) }
+            s.settle(600).close()
+            assertEquals(listOf("Sign in to Attic", "winters at music.example.com"), s.app.signInForm.head.second)
+            s.onUi { s.app.signInForm.take(FamilyInviteLink("https://music.example.com", "t1")) }
+            s.settle(600).close()
+            assertEquals(1, s.withText("You're invited").size)
+        }
+    }
+
+    // Opening Advanced from its head on a window it runs past glides the page
+    // up, never by more than the glide's own curve moves it in a frame's
+    // time and never back, until the first group's title shows; the form and
+    // its head only move with the page. Drawn with motion on. Red with the
+    // page left where it was, or set in its place in one frame.
+    @Test(timeout = 120_000)
+    fun openingAdvancedGlidesItsFirstGroupIntoView() {
+        A11yScene(folder.newFolder(), height = 760, signedOut = true).use { s ->
+            s.settle(1_800).close()
+            val title = s.text("Welcome to Octo")
+            val head = s.text(SignInWords.ADVANCED)
+            val rest = title.positionInRoot.y
+            val apart = head.positionInRoot.y - rest
+            s.clickOnly(generateSequence(head) { it.parent }.first { it.clickable })
             // Frames 16 ms apart on the scene's clock, however long each
             // takes to draw, so the glide is seen frame by frame.
             val start = System.nanoTime()
@@ -269,66 +328,85 @@ class SignInLayoutTest {
             for (frame in 1..60) {
                 val now = start + frame * 16_000_000L
                 s.frameAt(now).close()
-                val top = s.cardTop()
-                if (top > s.room().first + 0.5f) assertEquals("the words lift with the card at $top", inside, s.text("Octo").positionInRoot.y - top, 0.5f)
-                tops += top
+                assertEquals("the form moves as one", apart, head.positionInRoot.y - title.positionInRoot.y, 0.5f)
+                tops += title.positionInRoot.y
                 times += now
             }
             assertTrue(s.app.signInForm.advancedOpen)
-            val (top, bottom) = s.cardEdges()
-            val (roomTop, roomBottom) = s.room()
-            assertTrue("the open card, $top to $bottom, fits the room from $roomTop to $roomBottom", bottom - top < roomBottom - roomTop - 1f)
-            assertEquals("the open card sits in the room's middle: ${top - roomTop} over it, ${roomBottom - bottom} under", top - roomTop, roomBottom - bottom, 1f)
-            val distance = rest - top
-            assertTrue("the card rose $distance", distance > 100f)
-            val rises = tops.zipWithNext().filter { (a, b) -> b > a + 0.5f }
-            assertTrue("the card's top fell back ${rises.take(3)} on its way up", rises.isEmpty())
+            s.firstGroupShows("760 tall")
+            val distance = rest - tops.last()
+            assertTrue("the page rose $distance", distance > 24f)
+            // A scroll stands on whole pixels, so its rounding may step back one.
+            val falls = tops.zipWithNext().filter { (a, b) -> b > a + 1.5f }
+            assertTrue("the page fell back ${falls.take(3)} on its way up: $tops", falls.isEmpty())
             // The glide's tween, at its steepest, per nanosecond of its 300 ms.
             val steepest = (0 until 1_000).maxOf { i -> FastOutSlowInEasing.transform((i + 1) / 1_000f) - FastOutSlowInEasing.transform(i / 1_000f) } * 1_000f
             val perNano = distance * steepest / (OctoDuration.Neutral * 1_000_000f)
             val jumps = tops.indices.drop(1).filter { i -> tops[i - 1] - tops[i] > perNano * (times[i] - times[i - 1]) + 1f }
             assertTrue("frames that jumped past the glide: ${jumps.take(3).map { tops[it - 1] to tops[it] }}", jumps.isEmpty())
-            val between = tops.count { it < rest - 1f && it > top + 1f }
+            val between = tops.count { it < rest - 1f && it > tops.last() + 1f }
             assertTrue("$between frames between rest and its place", between >= 6)
         }
     }
 
-    // In a shorter window, where the open card does not fit, opening
-    // Advanced lifts the card to the window's top pad with its words still
-    // at their top inside it, and goes no further. Red with the card left at
-    // its rest.
+    // Where the open groups fit, opening Advanced moves nothing: they come in
+    // under the form where it sits. Red with the form centered anew for its
+    // open height.
     @Test(timeout = 120_000)
-    fun openingAdvancedInAShorterWindowLiftsTheCardToTheTop() {
-        page(height = 900).use { s ->
+    fun openingAdvancedWhereItFitsMovesNothing() {
+        page(height = 1_600).use { s ->
             s.settle(600).close()
-            val rest = s.cardTop()
-            val title = s.text("Octo")
-            val inside = title.positionInRoot.y - rest
-            assertTrue("the closed card rests under the pad at $rest", rest > pagePad + 10f)
+            val rest = s.text("Welcome to Octo").positionInRoot.y
             s.click(s.text(SignInWords.ADVANCED))
-            s.settle(300).close()
+            s.settle(600).close()
             assertTrue(s.app.signInForm.advancedOpen)
-            val (top, bottom) = s.cardEdges()
-            assertEquals("lifted to the pad", pagePad, top, 0.5f)
-            assertEquals("to the room's foot: the words run on past it", s.room().second, bottom, 0.5f)
-            assertEquals("the words still at their top inside it", inside, title.positionInRoot.y - top, 0.5f)
+            assertEquals(rest, s.text("Welcome to Octo").positionInRoot.y, 0.5f)
+            s.firstGroupShows("1600 tall")
         }
     }
 
-    // Advanced's first group's title shows on the card, clear of its soft
+    // Closing Advanced glides the page back to where the closed form rests,
+    // never past it or up again on the way. Drawn with motion on. Red when the
+    // page drops back only once the groups have left it.
+    @Test(timeout = 120_000)
+    fun closingAdvancedGlidesThePageHome() {
+        A11yScene(folder.newFolder(), height = 900, signedOut = true).use { s ->
+            s.settle(1_800).close()
+            val title = s.text("Welcome to Octo")
+            val rest = title.positionInRoot.y
+            s.onUi { s.app.signInForm.advancedOpen = true }
+            s.settle(800).close()
+            s.placeTop(title, rest - 160f)
+            s.settle(300).close()
+            s.onUi { s.app.signInForm.advancedOpen = false }
+            val start = System.nanoTime()
+            val tops = mutableListOf(title.positionInRoot.y)
+            for (frame in 1..60) {
+                s.frameAt(start + frame * 16_000_000L).close()
+                tops += title.positionInRoot.y
+            }
+            val rises = tops.zipWithNext().filter { (a, b) -> b < a - 1.5f }
+            assertTrue("the page rose ${rises.take(3)} on its way home", rises.isEmpty())
+            assertEquals("home", rest, tops.last(), 1f)
+            val largest = tops.zipWithNext().maxOf { (a, b) -> b - a }
+            assertTrue("it fell $largest in one frame", largest < 40f)
+        }
+    }
+
+    // Advanced's first group's title shows in the view, clear of its soft
     // edges.
     private fun A11yScene.firstGroupShows(how: String) {
-        val (top, bottom) = cardEdges()
+        val (top, bottom) = viewEdges()
         val title = text(SignInWords.GROUP_GETTING_THERE)
         val y = title.positionInRoot.y
-        assertTrue("$how: the first group's title at $y to ${y + title.size.height}, on a card from $top to $bottom", y >= top + PageFade.value && y + title.size.height <= bottom - PageFade.value)
+        assertTrue("$how: the first group's title at $y to ${y + title.size.height}, in a view from $top to $bottom", y >= top + PageFade.value && y + title.size.height <= bottom - PageFade.value)
     }
 
     // Opened from its head with none of its groups in view, Advanced brings
-    // its first group's title over the card's soft foot in the same glide:
-    // at 130% text in a 900 window, opened from the keyboard, and in a 600
-    // window scrolled down to the head, opened with a click. Red when only
-    // the chevron turns (the title starts under the card's foot).
+    // its first group's title over the view's soft foot: at 130% text in a 900
+    // window, opened from the keyboard, and in a 600 window scrolled down to
+    // the head, opened with a click. Red when only the chevron turns (the
+    // title starts under the view's foot).
     @Test(timeout = 240_000)
     fun openingAdvancedFromItsHeadShowsItsFirstGroup() {
         largerText().use { s ->
@@ -428,7 +506,7 @@ class SignInLayoutTest {
     }
 
     // Picking API key with Advanced scrolled down to the Method brings the
-    // key row, in the main card, under the top. Red when the key row is
+    // key row, in the fields' panel, under the top. Red when the key row is
     // left out of view.
     @Test(timeout = 120_000)
     fun pickingApiKeyBringsTheKeyRowUnderTheTop() {
@@ -442,8 +520,8 @@ class SignInLayoutTest {
             s.render(4)
             val title = s.text(SignInWords.API_KEY)
             val scroll = scrollOf(title)
-            // The row's top lands at the inset; its name sits 12 under it.
-            assertEquals(PageTopInset.value + 12f, title.boundsInRoot.top - scroll.boundsInRoot.top, 1f)
+            // The row's top lands at the inset; its name sits 16 under it.
+            assertEquals(PageTopInset.value + 16f, title.boundsInRoot.top - scroll.boundsInRoot.top, SYSTEM_FONT_LEADING)
             assertTrue(s.named(SignInWords.API_KEY).isNotEmpty())
             assertTrue(s.named(SignInWords.PASSWORD).isEmpty())
             assertEquals(1, s.named(SignInWords.optionalName(SignInWords.USERNAME)).size)
@@ -882,9 +960,9 @@ class SignInLayoutTest {
         return if (y > 0.008856) 116 * Math.cbrt(y) - 16 else 903.3 * y
     }
 
-    // The 16 square of the mark a note draws before its words.
-    private fun markOf(words: SemanticsNode): Area {
-        val x = words.positionInRoot.x.toInt() - 24
+    // The 16 square of the mark a note draws `gap` before its words.
+    private fun markOf(words: SemanticsNode, gap: Int = 8): Area {
+        val x = words.positionInRoot.x.toInt() - 16 - gap
         val y = words.positionInRoot.y.toInt() + 2
         return Area(x, y, x + 16, y + 16)
     }
@@ -915,7 +993,10 @@ class SignInLayoutTest {
     @Test(timeout = 120_000)
     fun wordsUnderThePagesTopEdgeFadeOut() {
         page(height = 600).use { s ->
-            s.onUi { s.app.signInForm.advancedOpen = true }
+            s.onUi {
+                s.app.signInForm.advancedOpen = true
+                s.app.signInForm.pickGateway(GatewayKind.Password)
+            }
             s.settle(800).close()
             s.fadesUnderTheTop(SignInWords.GROUP_GETTING_THERE)
         }
@@ -1048,7 +1129,7 @@ class SignInLayoutTest {
             }
             s.settle(600).close()
             val image = s.settle(300)
-            val error = inkShare(image, markOf(s.text(SignInWords.WRONG_PASSWORD)))
+            val error = inkShare(image, markOf(s.text(SignInWords.WRONG_PASSWORD), gap = JoinedNoteRoom.gap.value.toInt()))
             val info = inkShare(image, markOf(s.text(SignInWords.HOME_NOTE)))
             image.close()
             assertTrue("the error mark's ink $error", error > 0.35)
@@ -1079,15 +1160,20 @@ class SignInLayoutTest {
         }
     }
 
-    // Paste a family link sits under the buttons, its words ending on Sign
-    // in's right edge. Red when it is centered.
+    // Paste a family link sits under the wide button, its capsule ending on
+    // Sign in's right edge, with Test connection before it on one line. Red
+    // when it is centered.
     @Test(timeout = 120_000)
     fun pasteAFamilyLinkEndsOnTheButtonsRightEdge() {
         page().use { s ->
             s.settle(600).close()
-            val words = s.text("Paste a family link")
-            val button = generateSequence(s.text("Sign in")) { it.parent }.first { it.clickable }
-            assertEquals(button.positionInRoot.x + button.size.width, words.positionInRoot.x + words.size.width, 1f)
+            val (paste, test, button) = listOf("Paste a family link", "Test connection", "Sign in").map { words ->
+                generateSequence(s.text(words)) { it.parent }.first { it.clickable || it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
+            }
+            assertEquals(button.positionInRoot.x + button.size.width, paste.positionInRoot.x + paste.size.width, 1f)
+            assertEquals(paste.positionInRoot.y, test.positionInRoot.y, 0.5f)
+            assertTrue(test.positionInRoot.x + test.size.width < paste.positionInRoot.x)
+            assertTrue("under the button", paste.positionInRoot.y >= button.positionInRoot.y + button.size.height)
         }
     }
 
@@ -1797,8 +1883,8 @@ class SignInLayoutTest {
     }
 
     // Where Advanced's opening glide ends, opened from its head: in a 1600
-    // window, where the open card sits in the middle, in a 900 one, where it
-    // is lifted to the top, and in a 600 one scrolled down to the head.
+    // window, where the open form fits, in a 900 one, and in a 600 one
+    // scrolled down to the head.
     @Test(timeout = 300_000)
     fun picturesOfTheOpenGlide() {
         assumeTrue(System.getenv("OCTO_SHOTS") == "1")
@@ -1820,27 +1906,6 @@ class SignInLayoutTest {
             s.settle(600).close()
             assertTrue(s.app.signInForm.advancedOpen)
             s.shot("polish-page-open-600")
-        }
-    }
-
-    // The card's scrollbar shown by the pointer over the card, with Advanced
-    // open in a 900 window: at rest after the glide, and at the scroll's end.
-    @Test(timeout = 300_000)
-    fun picturesOfTheCardsScrollbar() {
-        assumeTrue(System.getenv("OCTO_SHOTS") == "1")
-        page(height = 900).use { s ->
-            s.settle(600).close()
-            s.click(s.text(SignInWords.ADVANCED))
-            s.settle(600).close()
-            val (top, bottom) = s.cardEdges()
-            s.onUi { s.scene.sendPointerEvent(PointerEventType.Move, Offset(s.width / 2f, (top + bottom) / 2f)) }
-            s.shot("polish-page-scrollbar-rest", ms = 300)
-            s.onUi { s.scene.sendPointerEvent(PointerEventType.Move, Offset(5f, s.height - 5f)) }
-            s.settle(600).close()
-            s.shot("polish-page-scrollbar-resting", ms = 300)
-            s.scrollToEnd(s.text("Octo"))
-            s.onUi { s.scene.sendPointerEvent(PointerEventType.Move, Offset(s.width / 2f, (top + bottom) / 2f)) }
-            s.shot("polish-page-scrollbar-end", ms = 300)
         }
     }
 
@@ -1960,81 +2025,11 @@ class SignInLayoutTest {
         return goal
     }
 
-    // Scrolls the node's scroll back to its start, gliding as bringUp does:
-    // the card back at its pin with its words at their top.
-    private fun A11yScene.scrollToStart(node: SemanticsNode) {
-        val scroll = scrollOf(node)
-        val range = scroll.config[SemanticsProperties.VerticalScrollAxisRange]
-        onUi { scroll.config[SemanticsActions.ScrollBy].action?.invoke(0f, -range.value()) }
-        render(1)
-        var drawn = 0
-        do {
-            check(drawn++ < MOST_FRAMES) { "waited too long" }
-            frameAt(System.nanoTime()).close()
-        } while (range.value() > 0.5f)
-    }
-
-    // The rows from `top` until `bottom` where the card shows the page
-    // unfrosted. Taking the card's film (0xFF1A1A1E at 0.79) off its pixels
-    // leaves the page as the glass shows it, whose chroma (the spread of its
-    // channels) the frost raises about 1.8 times over the bare page's beside
-    // the card; a row counts when that is under `least`. Each row averages 13
-    // columns 6 to 18 in from the card's left edge, against 13 columns 6 to 18
-    // out from it.
-    private fun unfrostedRows(image: Image, cardLeft: Int, top: Int, bottom: Int, least: Double): List<Int> {
-        val bitmap = Bitmap.makeFromImage(image)
-        fun mean(from: Int, y: Int): DoubleArray {
-            val sum = DoubleArray(3)
-            for (x in from until from + 13) {
-                val c = bitmap.getColor(x, y)
-                sum[0] += (c shr 16 and 0xFF).toDouble()
-                sum[1] += (c shr 8 and 0xFF).toDouble()
-                sum[2] += (c and 0xFF).toDouble()
-            }
-            return DoubleArray(3) { sum[it] / 13 }
-        }
-        val film = doubleArrayOf(26.0, 26.0, 30.0)
-        val rows = (top until bottom).filter { y ->
-            val card = mean(cardLeft + 6, y)
-            val seen = DoubleArray(3) { (card[it] - 0.79 * film[it]) / 0.21 }
-            val page = mean(cardLeft - 18, y)
-            (seen.max() - seen.min()) / (page.max() - page.min()) < least
-        }
-        bitmap.close()
-        return rows
-    }
-
-    // The card's glass stays frosted however far its words scroll: on every
-    // row of the card clear of its soft edges, the page seen through the glass
-    // has 1.7 times the bare page's chroma or more. The card is 480 wide in
-    // the middle of the window. Measured once the scroll has lifted the card
-    // from its pin to the window's top pad and taken its words to their end.
-    // Red when the glass scrolls with the page (past the rows its frost was
-    // first drawn for: film over the raw page, about 1.0), or when the card
-    // stays at its pin.
+    // A wheel turned over the scene beside the form scrolls the page, as it
+    // does over the form. Red when only the form takes the wheel (the words
+    // stay at the top).
     @Test(timeout = 120_000)
-    fun theCardStaysFrostedWhenItsWordsScroll() {
-        page().use { s ->
-            s.settle(600).close()
-            s.onUi { s.app.signInForm.advancedOpen = true }
-            s.settle(800).close()
-            val title = s.text(SignInWords.ADVANCED)
-            val far = s.scrollToEnd(title)
-            assertTrue("the words scroll $far", far > 200f)
-            val image = s.settle(300)
-            val view = scrollOf(title).boundsInRoot
-            val flat = unfrostedRows(image, (s.width - 480) / 2, view.top.toInt() + 24, view.bottom.toInt() - 24, 1.7)
-            image.close()
-            assertTrue("${flat.size} rows unfrosted, the first ${flat.take(5)}", flat.isEmpty())
-            assertEquals("the card lifted to the window's top pad", pagePad, s.cardTop(), 0.5f)
-        }
-    }
-
-    // A wheel turned over the page beside the card scrolls the card's words,
-    // as it does over the card. Red when only the card takes the wheel (the
-    // words stay at the top).
-    @Test(timeout = 120_000)
-    fun aWheelBesideTheCardScrollsItsWords() {
+    fun aWheelBesideTheFormScrollsThePage() {
         page(height = 600).use { s ->
             s.onUi { s.app.signInForm.advancedOpen = true }
             s.settle(800).close()
@@ -2046,215 +2041,14 @@ class SignInLayoutTest {
         }
     }
 
-    // The top of the room the card lifts to in a window 720 or taller: the
-    // window's title bar, then the page's 32 over the card.
-    private val pagePad = FrameSize.TitleBar.value + 32f
-
-    // The top and bottom, in the window, of the card's glass, found by the
-    // tag SignInPage gives it.
-    private fun A11yScene.cardEdges(): Pair<Float, Float> {
-        val card = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "sign-in-card" }
-        assertNotNull("the card's glass is tagged", card)
-        return card!!.positionInRoot.y to card.positionInRoot.y + card.size.height
-    }
-
-    private fun A11yScene.cardTop(): Float = cardEdges().first
-
-    // One turn of the wheel at `at`, toward the end (1) or the start (-1),
-    // drawn on the real clock until `scroll` has been still for four frames.
-    private fun A11yScene.wheel(at: Offset, toward: Float, scroll: SemanticsNode) {
-        val range = scroll.config[SemanticsProperties.VerticalScrollAxisRange]
-        onUi { scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, toward)) }
-        val begin = System.currentTimeMillis()
-        var last = range.value()
-        var still = 0
-        var drawn = 0
-        while (still < 4 || System.currentTimeMillis() - begin < 150) {
-            check(drawn++ < MOST_FRAMES) { "waited too long" }
-            frameAt(System.nanoTime()).close()
-            Thread.sleep(16)
-            val now = range.value()
-            still = if (abs(now - last) < 0.01f) still + 1 else 0
-            last = now
-        }
-    }
-
-    // Where a turn of the wheel goes: on odd turns over the card, in its
-    // left margin halfway down, and on even ones over the page beside it.
-    private fun A11yScene.wheelSpot(turn: Int): Offset {
-        val (top, bottom) = cardEdges()
-        return if (turn % 2 == 1) Offset((width - 480) / 2f + 16f, (top + bottom) / 2f) else Offset(200f, height / 2f)
-    }
-
-    // Advanced open on a tall window with more than fits even once the card
-    // is lifted: three headers and a sign-in page with its two fields.
-    private fun A11yScene.tallAdvanced() {
-        threeHeaders()
-        onUi { app.signInForm.pickGateway(GatewayKind.Password) }
-        settle(600).close()
-    }
-
-    // Opens Advanced with a click in a tall window, where the open card
-    // glides up to sit balanced, then gives it more than fits (three headers
-    // and a sign-in page's two fields): the card stays where it sat, under
-    // the window's top pad, with its words running past the room. Gives where
-    // the card sat.
-    private fun A11yScene.balancedThenTall(): Float {
-        settle(600).close()
-        click(text(SignInWords.ADVANCED))
-        settle(600).close()
-        val balanced = cardTop()
-        tallAdvanced()
-        assertEquals("the card stays where it sat as rows are added", balanced, cardTop(), 1f)
-        assertTrue("it sits under the pad at $balanced", balanced > pagePad + 40f)
-        return balanced
-    }
-
-    // In a tall window with Advanced open and the card under the top pad
-    // (it sat balanced, then rows were added; a wheel turned back never takes
-    // an open card under its balanced place, so this is the one way there),
-    // the wheel's first turns toward the end lift the whole card, its words
-    // going up with it and never moving inside it, until its top meets the
-    // window's top pad; only then do the words move inside it. Over the card
-    // and beside it alike, the words move once for each pixel scrolled. Red
-    // with the card held where it rests, where the words move inside it from
-    // the first turn.
-    @Test(timeout = 120_000)
-    fun theWheelLiftsTheCardBeforeItsWordsMoveInsideIt() {
-        page(height = 1_600).use { s ->
-            val balanced = s.balancedThenTall()
-            val title = s.text("Octo")
-            val scroll = scrollOf(title)
-            val range = scroll.config[SemanticsProperties.VerticalScrollAxisRange]
-            assertTrue("more than fits once lifted: ${range.maxValue() - range.value()} left past a card at $balanced", range.maxValue() - range.value() > balanced - pagePad + 100f)
-            val rest = title.positionInRoot.y
-            val from = range.value()
-            val inside = rest - s.cardTop()
-            var turn = 0
-            while (title.positionInRoot.y - s.cardTop() > inside - 100f) {
-                check(turn < 60) { "the wheel stopped at ${range.value()} of ${range.maxValue()}" }
-                turn++
-                s.wheel(s.wheelSpot(turn), 1f, scroll)
-                val top = s.cardTop()
-                val y = title.positionInRoot.y
-                assertEquals("turn $turn: the words move once per pixel scrolled", rest - (range.value() - from), y, 0.5f)
-                if (top > pagePad + 0.5f) assertEquals("turn $turn: the card at $top lifts with its words still inside it", inside, y - top, 0.5f)
-            }
-            assertTrue("it took more than one turn", turn > 1)
-            assertEquals("the card's top meets the pad", pagePad, s.cardTop(), 0.5f)
-        }
-    }
-
-    // Opened with a click in a tall window, the card glides up to sit
-    // balanced, and there it stays while Advanced is open: ten wheel turns
-    // back, over the card and over the page beside it, leave its top within 1
-    // of where the glide left it. Red with the scroll free to go back past
-    // that place, where the first turn lowers the card toward its rest (431
-    // of bare page over it at 1600).
-    @Test(timeout = 120_000)
-    fun aWheelBackLeavesTheOpenCardWhereItsGlideEnded() {
-        page(height = 1_600).use { s ->
-            s.settle(600).close()
-            s.click(s.text(SignInWords.ADVANCED))
-            s.settle(600).close()
-            assertTrue(s.app.signInForm.advancedOpen)
-            val (top, bottom) = s.cardEdges()
-            val (roomTop, roomBottom) = s.room()
-            assertEquals("balanced once the glide ends: ${top - roomTop} over, ${roomBottom - bottom} under", top - roomTop, roomBottom - bottom, 1f)
-            val scroll = scrollOf(s.text("Octo"))
-            for (turn in 1..10) {
-                s.wheel(s.wheelSpot(turn), -1f, scroll)
-                assertEquals("turn $turn back: the card's top", top, s.cardTop(), 1f)
-            }
-        }
-    }
-
-    // How many pixels of the card's bar lane (its right 14 columns, top to
-    // foot) change when the pointer moves over the middle of the card, from a
-    // frame with the pointer away from it.
-    private fun A11yScene.barShown(): Int {
-        val (top, bottom) = cardEdges()
-        val right = (width + 480) / 2
-        onUi { scene.sendPointerEvent(PointerEventType.Move, Offset(5f, height - 5f)) }
-        val hidden = settle(1_800)
-        onUi { scene.sendPointerEvent(PointerEventType.Move, Offset(width / 2f, (top + bottom) / 2f)) }
-        val shown = settle(300)
-        val before = Bitmap.makeFromImage(hidden)
-        val after = Bitmap.makeFromImage(shown)
-        var changed = 0
-        for (x in right - 14 until right) {
-            for (y in top.toInt() until bottom.toInt()) {
-                if (distance(before.getColor(x, y), after.getColor(x, y)) > 24.0) changed++
-            }
-        }
-        before.close()
-        after.close()
-        hidden.close()
-        shown.close()
-        onUi { scene.sendPointerEvent(PointerEventType.Move, Offset(5f, height - 5f)) }
-        return changed
-    }
-
-    // The balanced open card shows all its words, so a pointer moving over it
-    // wakes no thumb: the card's bar counts from where a scroll back stops,
-    // and from there the card fits. Red with the bar counting from the
-    // scroll's start (a thumb at 83% of the track, saying there is more above
-    // a card that shows everything).
-    @Test(timeout = 120_000)
-    fun theBalancedOpenCardWakesNoThumb() {
-        page(height = 1_600).use { s ->
-            s.settle(600).close()
-            s.onUi { s.app.signInForm.advancedOpen = true }
-            s.settle(600).close()
-            val (top, bottom) = s.cardEdges()
-            val (roomTop, roomBottom) = s.room()
-            assertEquals("balanced: ${top - roomTop} over, ${roomBottom - bottom} under", top - roomTop, roomBottom - bottom, 1f)
-            assertEquals("pixels of a thumb over the balanced card", 0, s.barShown())
-        }
-    }
-
-    // With more than fits once lifted, the wheel turned back brings the words
-    // home to the top of the lifted card and stops there: on every turn the
-    // card's top stays at the window's top pad, and it never lowers toward its
-    // pin while Advanced is open. Red with the scroll free to go back past
-    // the lift, where the card comes down to its pin once the words are home.
-    @Test(timeout = 120_000)
-    fun theWheelBackTakesTheWordsHomeAndStopsAtThePad() {
-        page(height = 1_600).use { s ->
-            s.settle(600).close()
-            val inside = s.text("Octo").positionInRoot.y - s.cardTop()
-            s.tallAdvanced()
-            val title = s.text("Octo")
-            val scroll = scrollOf(title)
-            val range = scroll.config[SemanticsProperties.VerticalScrollAxisRange]
-            s.scrollToEnd(title)
-            assertEquals("lifted to the pad", pagePad, s.cardTop(), 0.5f)
-            var turn = 0
-            var last = range.value()
-            var still = 0
-            while (still < 3) {
-                check(turn < 80) { "the wheel kept going at ${range.value()} of ${range.maxValue()}" }
-                turn++
-                s.wheel(s.wheelSpot(turn), -1f, scroll)
-                assertEquals("turn $turn back: the card's top stays at the pad", pagePad, s.cardTop(), 0.5f)
-                still = if (abs(range.value() - last) < 0.5f) still + 1 else 0
-                last = range.value()
-            }
-            assertEquals("the words are home at the top of the card", inside, title.positionInRoot.y - s.cardTop(), 0.5f)
-        }
-    }
-
-    // A failure that met a sign-in page, in a tall window, lifts the card
-    // toward the window's top as it brings the group up, as the page did
-    // before the glass held still: the ringed group (its title and its error
-    // note) and the pointer over the buttons all show on the card, clear of
-    // its soft edges. Red with the card held at its pin, where the words
-    // scroll inside it until the pointer leaves the card.
+    // A failure that met a sign-in page, in a tall window, shows the ringed
+    // group (its title and its error note) and the pointer under the button
+    // together, clear of the view's soft edges. Red when the group is brought
+    // to the top with the pointer scrolled out over it.
     @Test(timeout = 120_000)
     fun aCalloutInATallWindowShowsTheGroupAndThePointer() {
         page(height = 1_600).use { s ->
             s.settle(600).close()
-            val pin = s.cardTop()
             s.onUi {
                 val form = s.app.signInForm
                 form.typeAddress("https://music.example.com")
@@ -2263,104 +2057,14 @@ class SignInLayoutTest {
             }
             s.until { s.app.signInForm.showsCallout && !s.app.signInForm.calloutPending }
             s.settle(300).close()
-            val (top, bottom) = s.cardEdges()
-            assertTrue("the card lifted from its pin at $pin to $top", top < pin - 0.5f)
+            val (top, bottom) = s.viewEdges()
             fun shows(node: SemanticsNode, what: String) {
                 val y = node.positionInRoot.y
-                assertTrue("$what at $y to ${y + node.size.height}, on a card from $top to $bottom", y >= top + PageFade.value && y + node.size.height <= bottom - PageFade.value)
+                assertTrue("$what at $y to ${y + node.size.height}, in a view from $top to $bottom", y >= top + PageFade.value && y + node.size.height <= bottom - PageFade.value)
             }
             shows(s.text(GatewayWords.POINTER), "the pointer")
             shows(s.text(SignInWords.GROUP_GETTING_THERE), "the group's title")
             shows(s.text(GatewayWords.inGroup(s.app.signInForm.result!!.second)), "the group's error")
-        }
-    }
-
-    // Advanced closing under a lifted card brings the card back down to its
-    // pin as the groups fade, its top never rising on the way. Drawn with
-    // motion on. Red when the card lets go of its pin as Advanced closes (it
-    // fills the window while the groups fade out, then drops back).
-    @Test(timeout = 120_000)
-    fun closingAdvancedBringsALiftedCardDownToItsPin() {
-        A11yScene(folder.newFolder(), height = 900, signedOut = true).use { s ->
-            s.settle(800).close()
-            val pin = s.cardTop()
-            s.onUi { s.app.signInForm.advancedOpen = true }
-            s.settle(800).close()
-            val title = s.text("Octo")
-            s.placeTop(title, title.positionInRoot.y - 60f)
-            s.settle(300).close()
-            val tops = mutableListOf(s.cardTop())
-            s.onUi { s.app.signInForm.advancedOpen = false }
-            // On until a frame drawn 1.5 s in, however slowly each one draws.
-            val begin = System.nanoTime()
-            do {
-                val now = System.nanoTime()
-                s.frameAt(now).close()
-                tops += s.cardTop()
-                Thread.sleep(15)
-            } while (now - begin < 1_500_000_000L)
-            val rises = tops.zipWithNext().filter { (a, b) -> b < a - 0.5f }
-            assertTrue("the card's top rose ${rises.take(3)} on its way from ${tops.first()} to ${tops.last()}", rises.isEmpty())
-            assertEquals("back at its pin", pin, tops.last(), 1f)
-        }
-    }
-
-    // The lift in a tall window: Advanced open with the card where it sat
-    // balanced before rows were added (under the top pad), the card lifted
-    // half way from there, and lifted to the top with its words moved 120
-    // inside it.
-    @Test(timeout = 300_000)
-    fun picturesOfTheLift() {
-        assumeTrue(System.getenv("OCTO_SHOTS") == "1")
-        page(height = 1_600).use { s ->
-            val balanced = s.balancedThenTall()
-            s.shot("polish-page-lift-rest")
-            val title = s.text("Octo")
-            s.placeTop(title, title.positionInRoot.y - ((balanced - pagePad) / 2f).toInt())
-            s.shot("polish-page-lift-half")
-            val range = scrollOf(title).config[SemanticsProperties.VerticalScrollAxisRange]
-            val inside = minOf(120f, range.maxValue() - range.value() - (s.cardTop() - pagePad))
-            s.placeTop(title, title.positionInRoot.y - (s.cardTop() - pagePad) - inside)
-            assertEquals(pagePad, s.cardTop(), 0.5f)
-            s.shot("polish-page-lift-top")
-        }
-    }
-
-    // A wheel turned back on the open card: the balanced card in a 1600
-    // window after three turns back, at rest and with the pointer over it;
-    // and the card with more than fits, wheeled back from its end until the
-    // wheel moves nothing.
-    @Test(timeout = 300_000)
-    fun picturesOfTheWheelBack() {
-        assumeTrue(System.getenv("OCTO_SHOTS") == "1")
-        page(height = 1_600).use { s ->
-            s.settle(600).close()
-            s.click(s.text(SignInWords.ADVANCED))
-            s.settle(600).close()
-            val scroll = scrollOf(s.text("Octo"))
-            for (turn in 1..3) s.wheel(s.wheelSpot(turn), -1f, scroll)
-            s.onUi { s.scene.sendPointerEvent(PointerEventType.Move, Offset(5f, s.height - 5f)) }
-            s.shot("polish-page-open-1600-wheel-back", ms = 1_800)
-            val (top, bottom) = s.cardEdges()
-            s.onUi { s.scene.sendPointerEvent(PointerEventType.Move, Offset(s.width / 2f, (top + bottom) / 2f)) }
-            s.shot("polish-page-open-1600-pointer", ms = 300)
-        }
-        page(height = 1_600).use { s ->
-            s.settle(600).close()
-            s.tallAdvanced()
-            val title = s.text("Octo")
-            val scroll = scrollOf(title)
-            val range = scroll.config[SemanticsProperties.VerticalScrollAxisRange]
-            s.scrollToEnd(title)
-            var turn = 0
-            var last = -1f
-            while (abs(range.value() - last) >= 0.5f && turn < 60) {
-                last = range.value()
-                turn++
-                s.wheel(s.wheelSpot(turn), -1f, scroll)
-            }
-            s.onUi { s.scene.sendPointerEvent(PointerEventType.Move, Offset(5f, s.height - 5f)) }
-            s.shot("polish-page-lift-wheel-back", ms = 1_800)
         }
     }
 
@@ -2664,121 +2368,6 @@ class SignInLayoutTest {
         }
     }
 
-    // How many pixels change when the card's scrollbar shows, outside the
-    // card's rounded corner at its top (or its foot) in the lane the bar runs
-    // down: the corner's arc, 22 round, with a pixel's grace. The bar shows
-    // while the pointer moves over the card, and the frame it is compared
-    // with has the pointer away from the card. Also how many change inside
-    // the card in that lane, 24 to 60 from that end, where the bar's end is.
-    private fun A11yScene.barAroundTheCorner(atTop: Boolean): Pair<Int, Int> {
-        val (top, bottom) = cardEdges()
-        val right = (width + 480) / 2
-        val radius = 22f
-        onUi { scene.sendPointerEvent(PointerEventType.Move, Offset(5f, height - 5f)) }
-        val hidden = settle(600)
-        onUi { scene.sendPointerEvent(PointerEventType.Move, Offset(width / 2f, (top + bottom) / 2f)) }
-        val shown = settle(300)
-        val before = Bitmap.makeFromImage(hidden)
-        val after = Bitmap.makeFromImage(shown)
-        val cx = right - radius
-        val cy = if (atTop) top + radius else bottom - radius
-        var outside = 0
-        var inside = 0
-        for (x in right - 14 until right) {
-            for (y in (top.toInt() - 2)..(bottom.toInt() + 1)) {
-                val changed = distance(before.getColor(x, y), after.getColor(x, y)) > 24.0
-                if (!changed) continue
-                val dx = x + 0.5f - cx
-                val dy = if (atTop) cy - (y + 0.5f) else y + 0.5f - cy
-                val beyond = dx > 0f && dy > 0f && dx * dx + dy * dy > (radius + 1f) * (radius + 1f)
-                val fromEnd = if (atTop) y - top else bottom - y
-                if (beyond) outside++ else if (fromEnd in 24f..60f) inside++
-            }
-        }
-        before.close()
-        after.close()
-        hidden.close()
-        shown.close()
-        onUi { scene.sendPointerEvent(PointerEventType.Move, Offset(5f, height - 5f)) }
-        return outside to inside
-    }
-
-    // The card's scrollbar keeps inside its rounded corners: shown with the
-    // words at their top and again at their end, no pixel outside the
-    // corner's arc changes. Red with the bar from 3 under the card's top,
-    // where its end stands up to 8 outside the arc over the bare page.
-    @Test(timeout = 120_000)
-    fun theCardsScrollbarKeepsInsideItsCorners() {
-        page(height = 600).use { s ->
-            s.onUi { s.app.signInForm.advancedOpen = true }
-            s.settle(600).close()
-            val title = s.text("Octo")
-            s.scrollToStart(title)
-            val (topOutside, topInside) = s.barAroundTheCorner(atTop = true)
-            assertTrue("the bar shows at the top: $topInside pixels", topInside > 20)
-            assertEquals("pixels outside the top corner", 0, topOutside)
-            s.scrollToEnd(title)
-            val (footOutside, footInside) = s.barAroundTheCorner(atTop = false)
-            assertTrue("the bar shows at the foot: $footInside pixels", footInside > 20)
-            assertEquals("pixels outside the foot's corner", 0, footOutside)
-        }
-    }
-
-    // The rows of the card's bar lane where its resting thumb draws: the
-    // lane 4 to 7 in from the card's right edge standing 8 or more over the
-    // glass 15 to 18 in (where no words are) in lightness, between the ends
-    // of the bar's track. Drawn with the pointer away and the bar at rest.
-    private fun A11yScene.restingRows(): Int {
-        onUi { scene.sendPointerEvent(PointerEventType.Move, Offset(5f, height - 5f)) }
-        val image = settle(1_800)
-        val (top, bottom) = cardEdges()
-        val right = (width + 480) / 2
-        val bitmap = Bitmap.makeFromImage(image)
-        fun mean(from: Int, y: Int): Double = (from until from + 4).map { lightness(bitmap.getColor(it, y)) }.average()
-        val rows = (top.toInt() + 22 until bottom.toInt() - 22).count { y -> mean(right - 7, y) - mean(right - 18, y) >= 8.0 }
-        bitmap.close()
-        image.close()
-        return rows
-    }
-
-    // The window height at which the closed card at 130% text runs past its
-    // view by `by`, from a window short enough to hold the card to it: there
-    // the view is the window less its margins and the card's words are the
-    // view and its scroll, so the height holds in any system face (Segoe UI
-    // runs past a 900 window by 1, Linux's DejaVu Sans fits in it). The
-    // window measured in is 780: its page, under the 40 title bar, is just
-    // over the 720 below which the card packs tighter.
-    private fun closedCardRunsPastBy(by: Float): Int {
-        val measured = 780
-        return largerText(measured).use { s ->
-            s.settle(600).close()
-            val range = scrollOf(s.text("Octo")).config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
-            assertTrue("the closed card runs past a $measured window by $range", range > by)
-            (measured + range - by).roundToInt()
-        }
-    }
-
-    // The card's resting thumb says there is more only while words are
-    // hidden past the card's own padding: none on the closed card at 130%
-    // text in a window it runs past by half its 32 of padding, and there on
-    // the open card in that window, lifted with its words running on. Red
-    // with the thumb shown whenever the card runs past at all (a rail down
-    // the closed card's whole edge for about 1 of empty padding).
-    @Test(timeout = 120_000)
-    fun theRestingThumbShowsOnlyWhenWordsAreHidden() {
-        largerText(closedCardRunsPastBy(16f)).use { s ->
-            s.settle(600).close()
-            val range = scrollOf(s.text("Octo")).config[SemanticsProperties.VerticalScrollAxisRange]
-            assertTrue("the closed card runs past its view by ${range.maxValue()}, under its padding", range.maxValue() > 0f && range.maxValue() < 32f)
-            assertEquals("rows of a resting thumb on the closed card", 0, s.restingRows())
-            s.onUi { s.app.signInForm.advancedOpen = true }
-            s.settle(800).close()
-            assertEquals("lifted to the pad", pagePad, s.cardTop(), 0.5f)
-            val open = s.restingRows()
-            assertTrue("rows of a resting thumb on the open card: $open", open > 50)
-        }
-    }
-
     // Opened, Advanced's chevron still sits on its title, and an open
     // choice's on its name: within 1 of the middle of their words' capitals
     // at the usual text size and at 130%. Red with the chevrons set a fixed
@@ -3079,9 +2668,9 @@ class SignInLayoutTest {
         }
     }
 
-    // On a light theme a sheet's field wells stand a step over the tray their
-    // card is: on Paper and Daylight 3 or more over it in lightness. Red with
-    // the page-colored wells (0.6 under the tray on Paper).
+    // On a light theme a sheet's field wells (Advanced's) stand a step over
+    // the tray their card is: on Paper and Daylight 3 or more over it in
+    // lightness. Red with the page-colored wells (0.6 under the tray on Paper).
     @Test(timeout = 120_000)
     fun aSheetsWellsStandOverTheTrayOnALightTheme() {
         signedIn().use { s ->
@@ -3092,9 +2681,13 @@ class SignInLayoutTest {
                 }
                 s.settle(600).close()
                 s.onUi { addServer(s.app) }
+                s.settle(600).close()
+                s.click(s.inPopup(SignInWords.ADVANCED))
+                s.settle(600).close()
+                s.bringUp(s.inPopup(SignInWords.HOME_ADDRESS))
                 val image = s.settleStill(700, quiet = 150)
-                val name = s.inPopup(SignInWords.USERNAME)
-                val field = s.named(SignInWords.USERNAME).single { it.inPopup() }
+                val name = s.inPopup(SignInWords.HOME_ADDRESS)
+                val field = s.named(SignInWords.optionalName(SignInWords.HOME_ADDRESS)).single { it.inPopup() }
                 val tray = pixel(image, s.popupLeft().toInt() + Space.Xl.value.toInt() + 4, (name.positionInRoot.y + name.size.height / 2f).toInt())
                 val well = pixel(image, (field.positionInRoot.x + field.size.width).toInt() - 6, (field.positionInRoot.y + field.size.height / 2f).toInt())
                 image.close()
@@ -3123,8 +2716,8 @@ class SignInLayoutTest {
         }
     }
 
-    // A family sign-in's way out on the page is a Cancel capsule, as in every
-    // sheet. Red with the bare text Cancel (no capsule named for it).
+    // A family sign-in's way out on the page is a Cancel capsule on the wide
+    // button's right edge. Red with the bare text Cancel (no button of it).
     @Test(timeout = 120_000)
     fun theHandOversCancelIsACapsule() {
         page(height = 1_000).use { s ->
@@ -3135,7 +2728,11 @@ class SignInLayoutTest {
                 form.result = false to SignInWords.WRONG_PASSWORD
             }
             s.settle(600).close()
-            assertEquals(1, s.named("Cancel").size)
+            val cancel = generateSequence(s.text("Cancel")) { it.parent }.first { it.clickable }
+            val again = generateSequence(s.text("Try again")) { it.parent }.first { it.clickable }
+            assertEquals(Role.Button, cancel.config[SemanticsProperties.Role])
+            assertEquals(again.positionInRoot.x + again.size.width, cancel.positionInRoot.x + cancel.size.width, 1f)
+            assertTrue("under the button", cancel.positionInRoot.y >= again.positionInRoot.y + again.size.height)
         }
     }
 

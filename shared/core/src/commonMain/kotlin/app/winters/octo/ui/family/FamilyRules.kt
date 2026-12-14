@@ -1,39 +1,60 @@
 package app.winters.octo.ui.family
 
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.subsonic.AddToLibrary
 import app.winters.octo.subsonic.FamilyMe
 import app.winters.octo.subsonic.FamilyRole
 import app.winters.octo.subsonic.RequestQuality
 
-// What an outside song (one found online) offers this account. Without a
-// family, or for an account that adds directly, nothing changes: the add
-// reads as it always has. An account that must ask sees its add as Save,
-// and asks for a copy separately; one that may only save gets no request.
+// What an outside song (one found online) offers this account.
 data class OutsideActions(
     // The add action's words, or null to keep the app's usual ones.
     val addLabel: String?,
     // Whether "Request a copy" is offered.
     val offersRequest: Boolean,
+    // What the add does.
+    val add: OutsideAdd,
 )
 
-val USUAL_OUTSIDE_ACTIONS = OutsideActions(addLabel = null, offersRequest = false)
+private val USUAL_OUTSIDE_ACTIONS = OutsideActions(addLabel = null, offersRequest = false, add = OutsideAdd.Download)
 
-fun outsideActions(me: FamilyMe?): OutsideActions {
+private val NO_OUTSIDE_ADD = OutsideActions(addLabel = null, offersRequest = false, add = OutsideAdd.None)
+
+// What a song found online offers this account (`me`, null for an account
+// outside the family) on a server in `mode`. Stream only keeps a family
+// account's Save heart and gives everyone else no add; Off gives no add;
+// Stream and save, and an older server, follow the family plan.
+fun outsideActions(me: FamilyMe?, mode: OutsideMusic): OutsideActions = when (mode) {
+    OutsideMusic.Off -> NO_OUTSIDE_ADD
+    OutsideMusic.StreamOnly -> if (me == null) NO_OUTSIDE_ADD else OutsideActions(addLabel = SAVE, offersRequest = false, add = OutsideAdd.Save)
+    OutsideMusic.StreamAndSave, OutsideMusic.Unreported -> familyOutsideActions(me)
+}
+
+// Without a family, or for an account that adds directly, nothing changes:
+// the add downloads and reads as it always has. An account that must ask
+// sees its add as Save, and asks for a copy separately; one that may only
+// save gets no request.
+private fun familyOutsideActions(me: FamilyMe?): OutsideActions {
     val can = me?.abilities ?: return USUAL_OUTSIDE_ACTIONS
     return when (can.addToLibrary) {
         AddToLibrary.Direct -> if (!can.musicGoesToShared && storageFull(me.storageUsedBytes, can.storageLimitGb)) {
-            OutsideActions(addLabel = SAVE, offersRequest = true)
+            OutsideActions(addLabel = SAVE, offersRequest = true, add = OutsideAdd.Save)
         } else {
             USUAL_OUTSIDE_ACTIONS
         }
-        AddToLibrary.Request -> OutsideActions(addLabel = SAVE, offersRequest = true)
-        AddToLibrary.SaveOnly -> OutsideActions(addLabel = SAVE, offersRequest = false)
+        AddToLibrary.Request -> OutsideActions(addLabel = SAVE, offersRequest = true, add = OutsideAdd.Save)
+        AddToLibrary.SaveOnly -> OutsideActions(addLabel = SAVE, offersRequest = false, add = OutsideAdd.Save)
     }
 }
 
 // Whether this account may ask the server to find higher quality copies.
 // SaveOnly members cannot add files to the library, so the server refuses upgrades.
 fun upgradeAllowed(me: FamilyMe?): Boolean = me?.abilities?.addToLibrary != AddToLibrary.SaveOnly
+
+// The same on a server in `mode`: a better copy is a saved file, so never
+// while saves are off.
+fun upgradeAllowed(me: FamilyMe?, mode: OutsideMusic): Boolean = mode.savesOutside && upgradeAllowed(me)
 
 // Plain-language note when a playlist hides songs kept in a member's private
 // library because "Owner sees member libraries" is off.

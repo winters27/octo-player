@@ -623,10 +623,10 @@ private fun HeaderRow(
             horizontalArrangement = Arrangement.spacedBy(ColumnGap),
         ) {
             shown.forEachIndexed { at, column ->
-                // The mark column's heading says what its checks and "+"s mean.
+                // The mark column's heading says what its clouds and "+"s mean.
                 if (marks && at == markAt(shown)) {
                     OctoTooltip(MarkHeading, Modifier.width(MarkWidth)) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Glyph(OctoIcons.Check, size = IconSize.Inline, tint = OctoColors.TextMuted) }
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Glyph(OctoIcons.Cloud, size = IconSize.Inline, tint = OctoColors.TextMuted) }
                     }
                 }
                 val sortable = onSort != null && order != null && column.sort != null
@@ -672,7 +672,7 @@ private fun HeaderRow(
 }
 
 // The tooltip on the mark column's heading.
-internal const val MarkHeading = "Which songs are in your library: a check is in it, a + adds a song found online"
+internal const val MarkHeading = "Which songs are in your library: a cloud is in it, a + adds a song found online"
 
 // The stuck heading's plate: under the heading, and over the list's top and
 // side margins beside and above it. Nearly solid, so rows passing under it

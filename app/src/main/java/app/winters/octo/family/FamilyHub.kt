@@ -1,7 +1,11 @@
 package app.winters.octo.family
 
+import androidx.compose.runtime.snapshotFlow
 import app.winters.octo.catalog.ArtworkRef
+import app.winters.octo.data.outsideMusic
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.subsonic.parseFamilyLink
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import app.winters.octo.subsonic.FamilyLink
@@ -23,7 +27,6 @@ import app.winters.octo.subsonic.removeFromMyLibrary
 import app.winters.octo.ui.common.Feedback
 import app.winters.octo.ui.family.FamilyModel
 import app.winters.octo.ui.family.OutsideActions
-import app.winters.octo.ui.family.USUAL_OUTSIDE_ACTIONS
 import app.winters.octo.ui.family.offersRemoveFromMyLibrary
 import app.winters.octo.ui.family.outsideActions
 import app.winters.octo.ui.family.upgradeAllowed
@@ -137,18 +140,30 @@ class FamilyHub @Inject constructor(
 
     val me: FamilyMe? get() = model.me
 
-    // Whether the signed-in account's Family plan permits asking the server for higher quality copies.
+    // Whether the signed-in account may ask the server for higher quality
+    // copies: its Family plan permits it, and the server saves songs.
     val canUpgrade: StateFlow<Boolean> = combine(sessions.state, model.meFlow) { state, me ->
         val familyOn = (state as? SessionState.SignedIn)?.session?.family == true
-        !familyOn || upgradeAllowed(me)
+        upgradeAllowed(if (familyOn) me else null, state.outsideMusic)
     }.stateIn(scope, SharingStarted.Eagerly, true)
 
     // The abilities, read now if they are not yet, for code that must
     // follow them (offline copies). Null without a family.
     suspend fun plan(): FamilyMe? = model.plan()
 
-    // What a song found online offers this account.
-    val outside: OutsideActions get() = if (session()?.family == true) outsideActions(model.me) else USUAL_OUTSIDE_ACTIONS
+    // The server in use's Outside music.
+    val mode: StateFlow<OutsideMusic> = sessions.outsideMusic
+
+    // What a song found online offers this account: its family plan (with
+    // Family on) under the server's Outside music.
+    val outside: StateFlow<OutsideActions> = combine(sessions.state, model.meFlow) { state, me ->
+        val familyOn = (state as? SessionState.SignedIn)?.session?.family == true
+        outsideActions(if (familyOn) me else null, state.outsideMusic)
+    }.stateIn(scope, SharingStarted.Eagerly, outsideActions(null, OutsideMusic.Unreported))
+
+    // The songs found online saved to Family's Saved, by find id, as that
+    // changes: saved here, or on the server's list.
+    val savedIds: Flow<Set<String>> = snapshotFlow { savedHere + model.saved.songs.map { FIND_PREFIX + it.id } }
 
     val removesFromMine: Boolean get() = session()?.family == true && offersRemoveFromMyLibrary(model.me)
 

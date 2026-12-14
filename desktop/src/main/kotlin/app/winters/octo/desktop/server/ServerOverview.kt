@@ -12,6 +12,7 @@ import app.winters.octo.server.libraryCounts
 import app.winters.octo.server.scanWords
 import app.winters.octo.server.serverKind
 import app.winters.octo.server.serverOffers
+import app.winters.octo.server.outsideMusicOf
 import app.winters.octo.server.statusLine
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.subsonic.ScanStatus
@@ -66,7 +67,7 @@ fun overviewOf(
     val mayChange = user?.settingsRole != false
     return ServerOverview(
         kind = serverKind(server.serverType, server.serverVersion),
-        offers = serverOffers(lyrics, adds),
+        offers = serverOffers(lyrics, adds, outsideMusicOf(server.extensions)),
         counts = libraryCounts(songs, albums, artists, playlists),
         scan = scanWords(scan, now),
         scanning = scan?.scanning == true,

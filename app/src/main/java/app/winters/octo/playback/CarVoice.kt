@@ -183,7 +183,7 @@ private class AppVoiceSource(
     override suspend fun songs(key: String): List<TrackEntity> = catalog.searchTracks(key, 50)
 
     override suspend fun outsideAllowed(): Boolean =
-        sessions.state.value is SessionState.SignedIn && !player.prefs.first().libraryOnly
+        sessions.state.value is SessionState.SignedIn && !player.prefs.first().libraryOnly(sessions.outsideMusic.value)
 
     override suspend fun outside(words: String): Discovered? = discovery.search(words)
 

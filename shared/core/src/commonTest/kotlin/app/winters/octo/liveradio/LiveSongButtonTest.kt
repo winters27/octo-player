@@ -1,5 +1,6 @@
 package app.winters.octo.liveradio
 
+import app.winters.octo.server.OutsideAdd
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -8,8 +9,25 @@ class LiveSongButtonTest {
     private val inLibrary = HeartCandidate("1", "Petal", "Ariana Grande", inLibrary = true)
     private val outside = HeartCandidate("find:1", "Petal", "Ariana Grande", inLibrary = false)
 
-    private fun button(onAir: OnAir = petal, match: HeartCandidate? = null, looked: Boolean = true, starred: Boolean = false, now: Boolean = false, adding: Boolean = false) =
-        liveSongButton(onAir, match, looked, starred, now, adding)
+    private fun button(
+        onAir: OnAir = petal,
+        match: HeartCandidate? = null,
+        looked: Boolean = true,
+        starred: Boolean = false,
+        now: Boolean = false,
+        adding: Boolean = false,
+        add: OutsideAdd = OutsideAdd.Download,
+    ) = liveSongButton(onAir, match, looked, starred, now, adding, add)
+
+    @Test
+    fun anOutsideSongFollowsWhatTheAccountCanDoWithIt() {
+        assertEquals(LiveSongButton.Save(false), button(match = outside, add = OutsideAdd.Save))
+        assertEquals(LiveSongButton.Save(true), button(match = outside, starred = true, add = OutsideAdd.Save))
+        assertEquals(LiveSongButton.Search, button(match = outside, add = OutsideAdd.None))
+        assertEquals(LiveSongButton.Heart(false), button(match = inLibrary, add = OutsideAdd.None))
+        assertEquals("Save Petal by Ariana Grande", liveSongButtonLabel(LiveSongButton.Save(false), petal))
+        assertEquals("Remove Petal by Ariana Grande from Saved", liveSongButtonLabel(LiveSongButton.Save(true), petal))
+    }
 
     @Test
     fun aLibrarySongGetsTheHeart() {

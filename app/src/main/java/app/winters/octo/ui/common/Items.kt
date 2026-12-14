@@ -221,12 +221,12 @@ fun SongCard(track: TrackEntity, onClick: () -> Unit) {
 // Marks a song that is not on the phone, so it streams from the server,
 // or anything else that lives on the server.
 @Composable
-internal fun CloudMark(description: String = "Streams from your server") {
+internal fun CloudMark(description: String = "Streams from your server", size: Dp = 14.dp) {
     Icon(
         painterResource(OctoIcons.Cloud),
         contentDescription = description,
         tint = OctoColors.TextMuted,
-        modifier = Modifier.size(14.dp),
+        modifier = Modifier.size(size),
     )
 }
 
@@ -253,22 +253,28 @@ private val AddButtonSize = 40.dp
 private val AddIconSize = 22.dp
 
 // The column just after a song's number, in a list mixing library songs
-// with songs found online: a lit check for a song in the library, the add
-// button for one that is not, which turns into the check once it is in.
+// with songs found online: the cloud for a song in the library (the arrow
+// for one kept on the phone), the add button for one that is not. Once
+// added, the button's check has its moment, then turns into the cloud.
 private val OwnershipWidth = 32.dp
+private val OwnedIconSize = 18.dp
 
 @Composable
 private fun OwnershipMark(track: TrackEntity) {
     Box(Modifier.width(OwnershipWidth), contentAlignment = Alignment.Center) {
-        if (isOutsideLibrary(track.id)) {
-            AddToLibraryButton(track, size = OwnershipWidth, iconSize = 20.dp)
+        if (isFind(track.id) && track.id !in LocalOwnedFinds.current) {
+            FindSlotFace(
+                track.id,
+                LocalReduceMotion.current,
+                OwnershipWidth,
+                add = { AddToLibraryButton(track, size = OwnershipWidth, iconSize = 20.dp) },
+            ) {
+                CloudMark(size = OwnedIconSize)
+            }
+        } else if (track.onPhone || isDownloaded(track)) {
+            DownloadedMark(OwnedIconSize)
         } else {
-            Icon(
-                painterResource(OctoIcons.Check),
-                contentDescription = "In your library",
-                tint = OctoColors.Accent,
-                modifier = Modifier.size(20.dp),
-            )
+            CloudMark(size = OwnedIconSize)
         }
     }
 }
@@ -288,7 +294,7 @@ private fun OwnershipMark(track: TrackEntity) {
 // place: after the check has its moment when that happens in view, or
 // straight away when it already had. The swipe and the menu are then the
 // library song's, and so is what plays. With `ownership`, every row has a
-// mark just after its number instead: a check for a library song, the add
+// mark just after its number instead: the cloud for a library song, the add
 // button for a find (an album with songs found online).
 @Composable
 fun SongRow(
@@ -305,7 +311,7 @@ fun SongRow(
     highlight: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
-    val swap = if (isFind(track.id)) rememberFindSwap(track.id, offerAdd, LocalReduceMotion.current) else null
+    val swap = if (isFind(track.id)) rememberFindSwap(track.id, offerAdd || ownership, LocalReduceMotion.current) else null
     // The song the row is for now: the library song once a find has become it.
     val song = swap?.library ?: track
     val nowId = LocalNowPlayingId.current.trackId
@@ -506,7 +512,7 @@ private fun SongFace(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             // A song found online has no mark here: its artwork or add
             // button says it. Its length may only be learned by playing it.
-            SourceMark(track)
+            if (!ownership) SourceMark(track)
             LengthSlot(shownLengthMs(track.durationMs, LocalLearnedLengths.current[track.id]))
         }
         end?.invoke()

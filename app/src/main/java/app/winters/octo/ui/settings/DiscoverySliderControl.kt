@@ -49,6 +49,7 @@ import app.winters.octo.radio.SettingsDiscoveryConflict
 import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.discoveryRatioCopy
 import app.winters.octo.radio.discoveryRowLook
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.radio.snapDiscoveryPercent
 import app.winters.octo.ui.settings.rows.RowFrame
 import kotlin.math.roundToInt
@@ -59,6 +60,7 @@ private val ConflictCardShape = RoundedCornerShape(12.dp)
 fun DiscoverySliderControl(
     percent: Int,
     libraryOnly: Boolean,
+    mode: OutsideMusic,
     onCommit: (Int) -> Unit,
     modifier: Modifier = Modifier,
     entry: SettingEntry? = null,
@@ -66,6 +68,7 @@ fun DiscoverySliderControl(
     sessionBadge: String? = null,
     conflict: SettingsDiscoveryConflict? = null,
     onApplyNow: (() -> Unit)? = null,
+    settled: Any? = null,
 ) {
     if (entry != null) {
         RowFrame(entry, modifier = modifier) {
@@ -73,10 +76,12 @@ fun DiscoverySliderControl(
                 title = title,
                 percent = percent,
                 libraryOnly = libraryOnly,
+                mode = mode,
                 sessionBadge = sessionBadge,
                 conflict = conflict,
                 onCommit = onCommit,
                 onApplyNow = onApplyNow,
+                settled = settled,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -85,10 +90,12 @@ fun DiscoverySliderControl(
             title = title,
             percent = percent,
             libraryOnly = libraryOnly,
+            mode = mode,
             sessionBadge = sessionBadge,
             conflict = conflict,
             onCommit = onCommit,
             onApplyNow = onApplyNow,
+            settled = settled,
             modifier = modifier.fillMaxWidth(),
         )
     }
@@ -99,10 +106,12 @@ private fun DiscoverySliderBody(
     title: String,
     percent: Int,
     libraryOnly: Boolean,
+    mode: OutsideMusic,
     sessionBadge: String?,
     conflict: SettingsDiscoveryConflict?,
     onCommit: (Int) -> Unit,
     onApplyNow: (() -> Unit)?,
+    settled: Any?,
     modifier: Modifier = Modifier,
 ) {
     val committed = clampDiscoveryPercent(percent)
@@ -110,13 +119,13 @@ private fun DiscoverySliderBody(
     val sliderInteraction = remember { MutableInteractionSource() }
     val dragging by sliderInteraction.collectIsDraggedAsState()
 
-    LaunchedEffect(committed) {
+    LaunchedEffect(committed, settled) {
         if (!dragging) draftPercent = committed
     }
 
     val shownPercent = if (libraryOnly) 0 else draftPercent
     val helperText = if (libraryOnly) {
-        discoveryRowLook(0, libraryOnly = true, where = "Library settings").helper
+        discoveryRowLook(0, libraryOnly = true, mode = mode, where = "Library settings").helper
     } else {
         discoveryRatioCopy(shownPercent)
     }

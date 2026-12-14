@@ -168,9 +168,12 @@ final class SystemEntries {
         guard board.changeCount != lastPasteboard else { return }
         lastPasteboard = board.changeCount
         guard board.hasStrings || board.hasURLs else { return }
-        board.detectPatterns(for: [\.probableWebURL]) { [weak self] result in
+        board.detectPatterns(for: [\.probableWebURL]) { @Sendable [weak self] result in
             guard case .success(let found) = result, !found.isEmpty else { return }
-            Task { @MainActor in self?.family.offerClipboard(board.string ?? board.url?.absoluteString) }
+            Task { @MainActor in
+                let general = UIPasteboard.general
+                self?.family.offerClipboard(general.string ?? general.url?.absoluteString)
+            }
         }
     }
 }

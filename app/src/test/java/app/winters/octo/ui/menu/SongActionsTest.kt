@@ -1,11 +1,14 @@
 package app.winters.octo.ui.menu
 
+import app.winters.octo.catalog.OnlineSongEntity
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.output.DeviceShape
 import app.winters.octo.output.OutputChoice
 import app.winters.octo.output.OutputDevice
 import app.winters.octo.output.OutputFamily
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.ui.menu.SongAction.AddToLastPlaylist
 import app.winters.octo.ui.menu.SongAction.AddToPlaylist
 import app.winters.octo.ui.menu.SongAction.AddToQueue
@@ -27,6 +30,9 @@ import app.winters.octo.ui.menu.SongAction.Share
 import app.winters.octo.ui.menu.SongAction.ShareFile
 import app.winters.octo.ui.menu.SongAction.Sound
 import app.winters.octo.ui.menu.SongAction.StartRadio
+import app.winters.octo.ui.nav.OnlineAlbumRoute
+import app.winters.octo.ui.nav.OnlineArtistRoute
+import app.winters.octo.ui.nav.linksFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,6 +55,35 @@ class SongActionsTest {
         assertEquals(listOf(PlayNext, AddToQueue, Download, Info, FindSongs), songActions(find = true, radio = false, findSongs = true))
         assertEquals(listOf(Info, FindSongs), songMenuGroups(songActions(find = false, radio = false, findSongs = true))[3])
         assertEquals(false, FindSongs in songActions(find = false, radio = true))
+    }
+
+    @Test
+    fun onlineLinksUseOnlyTheCurrentServersIdsWhenOutsideMusicIsAvailable() {
+        val song = OnlineSongEntity(
+            id = "find:1", sourceId = "server:a", nativeId = "1", title = "Song", artist = "Artist",
+            album = "Album", albumId = "42", artistId = "7", durationMs = 0L,
+            coverId = null, mimeType = null, bitrate = null, seenAt = 0L,
+        )
+        val links = song.linksFor("server:a", OutsideMusic.StreamOnly)
+        assertEquals(OnlineAlbumRoute("42"), links?.album)
+        assertEquals(OnlineArtistRoute("7"), links?.artist)
+        assertNull(song.linksFor("server:b", OutsideMusic.StreamAndSave))
+        assertNull(song.linksFor("server:a", OutsideMusic.Off))
+        val missing = song.copy(albumId = " ", artistId = null).linksFor("server:a", OutsideMusic.Unreported)
+        assertNull(missing?.album)
+        assertNull(missing?.artist)
+    }
+
+    @Test
+    fun aStreamOnlySongOnItsAlbumStillLinksToItsArtist() {
+        val place = menuPlace(SongMenuContext(albumId = "42"), albumId = "42", artistId = "7")
+        assertEquals(
+            listOf(PlayNext, AddToQueue, SongAction.OutsideNote, GoToArtist, Info),
+            songActions(
+                find = true, radio = false, place = place, outsideAdd = OutsideAdd.None,
+                savesOutside = false, onlineAlbum = true, onlineArtist = true,
+            ),
+        )
     }
 
     @Test

@@ -9,7 +9,6 @@ import app.winters.octo.catalog.OnlineDao
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.isFind
 import app.winters.octo.data.SessionRepository
-import app.winters.octo.discovery.asTrack
 import app.winters.octo.lyrics.Lyrics
 import app.winters.octo.lyrics.LyricsAnswer
 import app.winters.octo.lyrics.LyricsChoices
@@ -37,9 +36,10 @@ import app.winters.octo.player.immersive.drawnMode
 import app.winters.octo.player.immersive.drawnRange
 import app.winters.octo.player.immersive.over
 import app.winters.octo.player.immersive.washSource
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.subsonic.AnimatedArt
 import app.winters.octo.ui.common.Feedback
-import app.winters.octo.ui.nav.songLinks
+import app.winters.octo.ui.nav.songWithLinks
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -93,6 +93,9 @@ class PlayerViewModel @Inject constructor(
     private val sessions: SessionRepository,
 ) : ViewModel() {
     fun suggestedBy(trackId: String): String? = discovery.suggestedBy(trackId)
+
+    // The server's Outside music, for the Discovery slider's line.
+    val outsideMusic: StateFlow<OutsideMusic> = sessions.outsideMusic
     val now: StateFlow<NowPlaying> = playback.now
     val upNext: StateFlow<List<QueueEntry>> = playback.upNext
     val played: StateFlow<List<QueueEntry>> = playback.played
@@ -101,8 +104,7 @@ class PlayerViewModel @Inject constructor(
         .map { it.radioDiscoveryPercent }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DEFAULT_RADIO_DISCOVERY_PERCENT)
-    val libraryOnly: StateFlow<Boolean> = settings.prefs
-        .map { it.libraryOnly }
+    val libraryOnly: StateFlow<Boolean> = combine(settings.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
@@ -157,10 +159,10 @@ class PlayerViewModel @Inject constructor(
     // A song past the window plays: the queue's window moves to it.
     fun playEntry(entry: QueueEntry) = playback.playEntry(entry.key)
 
-    internal fun onlineSongLinks(id: String) = online.songLinks(id, finds, sessions)
+    internal fun onlineSong(id: String) = online.songWithLinks(id, sessions) { finds[id] }
 
-    internal val nowOnlineLinks = playback.now.map { it.trackId }.distinctUntilChanged()
-        .flatMapLatest { id -> if (id == null) flowOf(null) else onlineSongLinks(id) }
+    internal val nowOnlineSong = playback.now.map { it.trackId }.distinctUntilChanged()
+        .flatMapLatest { id -> if (id == null) flowOf(null) else onlineSong(id) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // The library album's name for the top of the player, or nothing for a single.
@@ -197,12 +199,7 @@ class PlayerViewModel @Inject constructor(
 
     // The song on now when it was found online, for the download button
     // that stands where the heart would be.
-    val find: StateFlow<TrackEntity?> = playback.now
-        .map { it.trackId }
-        .distinctUntilChanged()
-        .flatMapLatest { id ->
-            if (id != null && isFind(id)) online.songFlow(id).map { (it ?: finds[id])?.asTrack() } else flowOf(null)
-        }
+    val find: StateFlow<TrackEntity?> = nowOnlineSong.map { it?.track }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val prefs: StateFlow<PlayerPrefs> = settings.prefs

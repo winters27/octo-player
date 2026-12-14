@@ -121,7 +121,8 @@ class SignInSitesTest {
             assertTrue(name, text.contains("CalloutEffect(form.keyPending, host, { places.key }) { form.keyShown() }"))
         }
         assertTrue(groups.contains("LaunchedEffect(pending) {"))
-        assertFalse(slice(page, "internal fun ColumnScope.Advanced(", "\n}\n").contains("CalloutEffect("))
+        assertFalse(slice(page, "internal fun Advanced(", "\n}\n").contains("CalloutEffect("))
+        assertFalse(slice(page, "private fun AdvancedGroups(", "\n}\n").contains("CalloutEffect("))
     }
 
     // The hosts draw only the form's own entries; FormGroups is where the
@@ -135,7 +136,7 @@ class SignInSitesTest {
         listOf("SignInPage.kt" to page, "JoinFlow.kt" to join, "ServerSheet" to sheet, "ServersSection.kt" to servers, "CertificateRow.kt" to certificate).forEach { (name, text) ->
             raw.forEach { assertFalse("$name holds $it", text.contains(it)) }
         }
-        assertTrue(sheet.contains("FormFieldRow("))
+        assertTrue(sheet.contains("JoinedFieldRow("))
         listOf("PasswordSheet" to password, "CertificatePassword" to certificate.substringAfter("private fun ColumnScope.CertificatePassword(")).forEach { (name, text) ->
             assertTrue(name, text.contains("FormSheetTitle("))
             assertEquals(name, 0, count(text, "MenuTitle("))
@@ -144,25 +145,30 @@ class SignInSitesTest {
         assertTrue(groups.contains("GlassField("))
     }
 
-    // Only the address row passes a leading part (the scheme toggle).
+    // Only the address row passes a leading part (the scheme toggle), among
+    // the page's joined rows and the sheet's.
     @Test
     fun onlyTheAddressRowPassesLeading() {
         listOf("SignInPage.kt" to page, "ServerSheet" to sheet).forEach { (name, text) ->
-            val leading = calls(text, "FormFieldRow(").filter { it.contains("leading =") }
+            val leading = calls(text, "JoinedFieldRow(").filter { it.contains("leading =") }
             assertEquals(name, 1, leading.size)
             assertTrue(name, leading.single().contains("SignInWords.SERVER_ADDRESS"))
-            assertTrue(name, leading.single().contains("SchemeToggle("))
+            assertTrue(name, leading.single().contains("JoinedScheme("))
         }
-        assertTrue(calls(join, "FormFieldRow(").isNotEmpty())
-        assertTrue(calls(join, "FormFieldRow(").none { it.contains("leading =") })
+        assertTrue(calls(join, "JoinedFieldRow(").isNotEmpty())
+        assertTrue(calls(join, "JoinedFieldRow(").none { it.contains("leading =") })
     }
 
     @Test
     fun theSubmitSitesPassTheirActions() {
-        assertTrue(page.contains("onSubmit = { if (form.invite != null || form.handOver != null) go() else signIn() }"))
+        assertTrue(page.contains("val submit = { if (joining) go() else signIn() }"))
+        assertTrue(calls(page, "JoinedFieldRow(").size >= 4)
+        assertTrue(calls(page, "JoinedFieldRow(").all { it.contains("onSubmit = submit") })
         assertTrue(page.contains("submit = submit,"))
-        assertTrue(calls(join, "FormFieldRow(").all { it.contains("onSubmit = go") })
-        assertTrue(calls(sheet, "FormFieldRow(").all { it.contains("onSubmit = ::save") })
+        assertTrue(calls(join, "JoinedFieldRow(").all { it.contains("onSubmit = go") })
+        assertTrue(join.contains("JoinRows(form, go) else SignInRows(form, go, "))
+        assertTrue(calls(sheet, "JoinedFieldRow(").all { it.contains("onSubmit = ::save") })
+        assertTrue(sheet.contains("SignInRows(form, ::save, "))
     }
 
     @Test
@@ -267,7 +273,7 @@ class SignInSitesTest {
     // carries it.
     @Test
     fun theLinkNoteSitsUnderEveryResultLine() {
-        assertTrue(page.contains("ResultLine(form)\n                        LinkNote(form)"))
+        assertTrue(page.contains("ResultLine(form)\n                                        LinkNote(form)"))
         assertTrue(join.contains("ResultLine(form)\n    LinkNote(form)"))
         assertTrue(sheet.contains("ResultLine(form)\n        LinkNote(form)"))
         assertTrue(page.contains("onCancel = close,\n            )\n            LinkNote(form)"))

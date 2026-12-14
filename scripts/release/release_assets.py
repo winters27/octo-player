@@ -192,6 +192,21 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+# The notes as the apps' update windows show them, line by line as they come:
+# no pictures, no markdown marks, no issue numbers, and no thanks, which are
+# for the release's page.
+def plain_notes(notes: str) -> str:
+    text = notes.replace("\r\n", "\n")
+    text = re.sub(r"<!-->.*?<!-- -->|<!--.*?-->", "", text, flags=re.S)
+    text = re.sub(r"^#+ Thank you\s*$.*?(?=^#+ |\Z)", "", text, flags=re.S | re.M)
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)|</?[A-Za-z][^>]*>", "", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\s*\((?:[\w./-]*#\d+(?:,\s*)?)+\)", "", text)
+    text = re.sub(r"^#+ +|^ *-{3,} *$", "", text, flags=re.M)
+    text = text.replace("**", "").replace("`", "")
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 # update.json: the version, the notes, and each file with its SHA-256 and
 # size, as compact JSON with sorted keys. The workflow signs these exact
 # bytes, and the apps check the signature before reading a word of it.
@@ -203,7 +218,7 @@ def write_manifest(app: str, tag: str, notes: str, folder: Path) -> Path:
     assets = []
     for path in files:
         assets.append({"name": path.name, "sha256": sha256(path), "size": path.stat().st_size, **describe(path.name, app, version)})
-    manifest = {"format": 1, "product": app, "version": version, "tag": tag, "notes": notes, "assets": assets}
+    manifest = {"format": 1, "product": app, "version": version, "tag": tag, "notes": plain_notes(notes), "assets": assets}
     target = folder / MANIFEST
     target.write_bytes(json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
     sums = "".join(f"{asset['sha256']}  {asset['name']}\n" for asset in assets)

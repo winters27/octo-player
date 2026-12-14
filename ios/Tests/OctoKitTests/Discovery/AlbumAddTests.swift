@@ -111,4 +111,17 @@ import Testing
         #expect(swap.contains("struct FindSlot<Add: View, Heart: View>"))
         #expect(checkMomentMs == 1_500)
     }
+
+    /// A song in the library has the cloud; the check only shows as the add button's own moment,
+    /// and never stays. Every row that has the mark turns through that moment.
+    @Test func aLibrarySongInAMixedListHasTheCloud() throws {
+        let sources = try LaunchSourceTests.sources()
+        let swap = try LaunchSourceTests.code(at: "Octo/Discovery/FindSwap.swift", in: sources)
+        let mark = try #require(swap.components(separatedBy: "struct OwnershipMark").last?.components(separatedBy: "struct FindSlot").first)
+        #expect(!mark.contains("check"))
+        #expect(mark.contains("IconView(.cloud"))
+        #expect(mark.contains("FindSlot(serverId: findServerId(song.id))"))
+        let rows = try LaunchSourceTests.code(at: "Octo/Screens/Components.swift", in: sources)
+        #expect(rows.components(separatedBy: "offersAdd: offersAdd || ownership)").count - 1 == 2)
+    }
 }

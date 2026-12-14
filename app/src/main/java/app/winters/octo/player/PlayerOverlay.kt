@@ -222,6 +222,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
     val activeRadio by model.activeRadio.collectAsStateWithLifecycle()
     val globalDiscoveryPercent by model.globalDiscoveryPercent.collectAsStateWithLifecycle()
     val libraryOnly by model.libraryOnly.collectAsStateWithLifecycle()
+    val outsideMusic by model.outsideMusic.collectAsStateWithLifecycle()
     val configuration = LocalConfiguration.current
     val upright = configuration.screenHeightDp >= configuration.screenWidthDp
     // The tall loop's poster, which the background and the words follow,
@@ -424,6 +425,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
             session = activeRadio,
             globalPercent = globalDiscoveryPercent,
             libraryOnly = libraryOnly,
+            mode = outsideMusic,
             onRetune = model::retuneRadio,
             onSaveDefault = model::saveRadioDefault,
             onDismiss = { showRadioMix = false },
@@ -629,8 +631,8 @@ private fun TopLine(
         contentAlignment = Alignment.Center,
     ) {
         val libraryAlbum by model.albumLabel.collectAsStateWithLifecycle()
-        val links by model.nowOnlineLinks.collectAsStateWithLifecycle()
-        val online = links?.takeIf { it.trackId == now.trackId }
+        val onlineSong by model.nowOnlineSong.collectAsStateWithLifecycle()
+        val online = onlineSong?.links?.takeIf { it.trackId == now.trackId }
         val find = now.trackId?.let(::isFind) == true
         val route: NavKey? = if (find) online?.album else now.albumId?.takeIf(String::isNotEmpty)?.let(::AlbumRoute)
         val album = if (find) online?.takeIf { it.album != null }?.albumName?.ifBlank { "Open album" } else libraryAlbum
@@ -902,7 +904,7 @@ private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Uni
         val live = now.live
         val liveModel: LivePlayerViewModel? = if (live != null) hiltViewModel() else null
         val calm = model.prefs.collectAsStateWithLifecycle().value.reduceMotion || rememberSystemReduceMotion()
-        val links by model.nowOnlineLinks.collectAsStateWithLifecycle()
+        val onlineSong by model.nowOnlineSong.collectAsStateWithLifecycle()
         // The buttons sit on the middle of the name's capitals, the same for a
         // song and a station, their icons sized from those capitals.
         val capHeight = rememberCapHeightPx(TitleStyle)
@@ -915,7 +917,7 @@ private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Uni
                 titleBaseline = titleBaseline,
                 icons = icons,
                 sideMargin = PlayerSideMargin,
-                title = { TitleBlock(now, calm || !scrolls, links, onOpen, onClose) },
+                title = { TitleBlock(now, calm || !scrolls, onlineSong?.links, onOpen, onClose) },
             ) {
                 if (live != null && liveModel != null) {
                     LiveSongButtons(live, liveModel, calm = calm)
@@ -978,7 +980,7 @@ private fun SwitchRow(
             RadioMixPill(
                 effectivePercent = effective,
                 isRetuning = session.isRetuning,
-                hasNotice = session.shortfallNotice != null,
+                hasNotice = session.shownNotice != null,
                 onClick = onOpenRadioMix,
             )
         }

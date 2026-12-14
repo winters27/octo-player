@@ -3,8 +3,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The sign-in page: the octopus over Octo's name, the main card with the address and the sign-in
-/// fields, the button, then Advanced and its three groups. Joining a family swaps the username and
+/// The sign-in page: the Horizon scene with the octopus on the planet's rim, the title under it, the
+/// address and the sign-in fields joined on one panel, the button, then Advanced and its three
+/// groups. Joining a family swaps the username and
 /// password for the invite's sign-up or a sign-in handed over from another device. A failure that
 /// met a sign-in page in front of the server opens Advanced and brings that group into view, with
 /// the failure as its error note and a pointer under the button.
@@ -14,7 +15,6 @@ struct SignInView: View {
     @Environment(ServerSwitch.self) private var serverSwitch
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.octoPalette) private var palette
     @Environment(\.octoReduceMotion) private var still
     @State private var model: SignInModel
     @State private var choosingCertificate = false
@@ -44,7 +44,8 @@ struct SignInView: View {
         return height
     }
     /// The address field's lock grows with the text size, as "https://" beside it does.
-    @ScaledMetric(relativeTo: .subheadline) private var lockSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .body) private var lockSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = CGFloat(HorizonForm.titleSize)
     /// A field took focus while the group waited to come into view: the callout then leaves the
     /// page where the person is.
     @State private var focusedWhilePending = false
@@ -54,6 +55,13 @@ struct SignInView: View {
     @State private var revealsAdvanced = false
     /// Where Advanced's first row ends and where the scroll's visible bottom is, on screen.
     @State private var marks = RevealMarks()
+    /// The screen the scene is drawn for, and how far the page has scrolled over it.
+    @State private var fit = HorizonFit.now ?? HorizonFit()
+    @State private var scroll = HorizonScroll()
+    /// The page has appeared: its words, fields and button come in.
+    @State private var arrived = false
+    /// The on-screen keyboard has finished showing and has not started to hide.
+    @State private var keyboardSettled = false
     let done: (String?) -> Void
 
     enum Field: Hashable {
@@ -70,6 +78,8 @@ struct SignInView: View {
     static var endOnOpen = false
     /// Set by a launch step: run on the model once the page has been scrolled to its end.
     static var thenOnOpen: ((SignInModel) -> Void)?
+    /// Set by a launch step: the field that takes focus once the next sign-in screen is up.
+    static var focusOnOpen: Field?
     /// The launch step's scroll to the end is still to come.
     @State private var endPending = false
     #endif
@@ -84,7 +94,7 @@ struct SignInView: View {
     private var covered: some View {
         scrolled
             // What scrolls up under the clock and the back button melts away over the gap above
-            // the octopus instead of showing through behind them.
+            // the title instead of showing through behind them.
             .mask {
                 GeometryReader { geo in
                     let top: CGFloat = geo.safeAreaInsets.top
@@ -106,7 +116,8 @@ struct SignInView: View {
                     .ignoresSafeArea()
                 }
             }
-            .background { PageBackdrop(page: glowPage, route: nil) }
+            .background { HorizonBackdrop(geometry: fit.geometry, scroll: scroll, busy: model.busy) }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in if let now = HorizonFit.now, now != fit { fit = now } }
             .overlay(alignment: .topLeading) {
                 Button {
                     // A request that commits finishes first. With a finished sign-up held, Back leaves
@@ -156,6 +167,7 @@ struct SignInView: View {
             .onAppear {
                 model.serverSwitch = serverSwitch
                 model.appeared()
+                arrived = true
                 #if DEBUG
                 if Self.scanOnOpen {
                     Self.scanOnOpen = false
@@ -164,6 +176,13 @@ struct SignInView: View {
                 if let sample = Self.sampleOnOpen {
                     Self.sampleOnOpen = nil
                     sample(model)
+                }
+                if let field = Self.focusOnOpen {
+                    Self.focusOnOpen = nil
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        focus = field
+                    }
                 }
                 if Self.endOnOpen {
                     Self.endOnOpen = false
@@ -218,6 +237,8 @@ struct SignInView: View {
                 keyboardUp = false
                 wait.send(.hidden)
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in keyboardSettled = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardSettled = false }
     }
 
     var body: some View {
@@ -241,15 +262,16 @@ struct SignInView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 page
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, CGFloat(HorizonGeometry.sideMargin))
                     .padding(.bottom, 60)
-                    .frame(maxWidth: 420)
+                    .frame(maxWidth: CGFloat(HorizonGeometry.formWidth + 2 * HorizonGeometry.sideMargin))
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .bottom) {
                         Color.clear.frame(height: 1).allowsHitTesting(false).accessibilityHidden(true).id("pageEnd")
                     }
             }
             .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, moved in scroll.moved = moved }
             .background {
                 GeometryReader { geo in
                     Color.clear
@@ -263,6 +285,7 @@ struct SignInView: View {
             .task(id: CalloutKey(pending: model.calloutPending, open: model.advancedOpen)) { await gatewayCallout(proxy) }
             .task(id: model.keyPending) { await keyCallout(proxy) }
             .task(id: model.advancedOpen) { await revealAdvanced(proxy) }
+            .task(id: LiftKey(focus: focus, keyboard: keyboardSettled)) { await liftButton(proxy) }
             #if DEBUG
             .task(id: EndKey(pending: endPending, callout: model.calloutPending)) { await scrollToEnd(proxy) }
             #endif
@@ -357,6 +380,19 @@ struct SignInView: View {
         if first { wait.send(.measured) }
     }
 
+    /// Typing in one of the panel's fields with the button under the keyboard: the page glides up until
+    /// the button's foot clears it, as long as the field stays clear of the top fade (see
+    /// `horizonButtonLift`). Never while a callout or the API key row's scroll is on its way.
+    private func liftButton(_ proxy: ScrollViewProxy) async {
+        guard keyboardSettled, let focus, marks.fieldTops[focus] != nil, !model.calloutPending, !model.keyPending else { return }
+        await Task.yield()
+        guard !Task.isCancelled, let field = marks.fieldTops[focus], let button = marks.buttonBottom, let bottom = marks.visibleBottom,
+              horizonButtonLift(buttonBottom: Double(button) + 8, fieldTop: Double(field), visibleTop: Double(fit.top) + 56,
+                                visibleBottom: Double(bottom)) != nil else { return }
+        let move = { proxy.scrollTo("buttonEnd", anchor: .bottom) }
+        if still { move() } else { withAnimation(.snappy) { move() } }
+    }
+
     /// Closes the on-screen keyboard before a callout: no field keeps focus, and whatever UIKit
     /// still holds lets go too.
     private func closeKeyboard() {
@@ -380,53 +416,51 @@ struct SignInView: View {
     }
     #endif
 
-    /// What kind of page the form is, as the glow sees it: each is a Settings page.
-    private var glowPage: AmbientPage {
-        switch model.form {
-        case .signIn: .signIn
-        case .editConnection: .editConnection
-        case .add, .edit, .again: .serverForm
-        case .join: .familyJoin
-        }
-    }
-
+    /// The title and the lines under it, on the planet under the octopus. Both wrap, never cut.
     private var header: some View {
-        VStack(spacing: 6) {
-            OctopusMark()
-                .frame(width: 132)
-                .shadow(color: palette.color(.accent).opacity(0.35), radius: 36)
-                .padding(.top, 56)
-                .padding(.bottom, 10)
-            if let heading = model.heading {
-                Text(heading).font(.octoTitle).multilineTextAlignment(.center)
-            } else {
-                Text("Octo").font(.octoDisplay)
-            }
-            Text(model.subheading)
-                .font(.octoBodySmall)
-                .foregroundStyle(OctoColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.top, 4)
+        let head = model.head
+        return VStack(spacing: 2) {
+            Text(head.title)
+                .font(.octoSignInTitle)
+                .tracking(titleSize * CGFloat(HorizonForm.titleTracking))
+                .foregroundStyle(OctoColor.textPrimary)
+                .padding(.bottom, 6)
+            Text(head.line)
+            if let account = head.account { Text(account) }
         }
+        .font(.octoFormValue)
+        .foregroundStyle(OctoColor.textSecondary)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The page from the octopus down: the main card and its notes, the button and the line under
-    /// it, the join buttons or the scan button on the button's trailing edge, then Advanced.
-    /// Opened from its head, Advanced brings its first group into view.
+    /// The page from its title down, each part coming in a beat after the one over it. The title's
+    /// place is the scene's: under the octopus, on the planet.
     private var page: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .frame(maxWidth: .infinity)
+                .padding(.top, fit.titleRoom)
                 .padding(.bottom, 28)
+                .arrives(arrived, after: 120)
+            form.arrives(arrived, after: 220)
+        }
+    }
+
+    /// The joined fields and their notes, the button and the line under it, the join buttons or the
+    /// scan button on the button's trailing edge, then Advanced. Opened from its head, Advanced
+    /// brings its first group into view.
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 0) {
             card
             cardNotes
             if model.joining {
                 joinButtons
             } else {
-                AccentButton(model.buttonTitle, enabled: model.ready, loading: model.busy, fillWidth: true) {
+                SignInButton(model.buttonTitle, enabled: model.ready, loading: model.busy) {
                     Task { await model.submit(session, sync: sync) }
                 }
-                .padding(.top, 20)
+                .modifier(MainButtonPlace(marks: marks))
                 failureLine
                 if model.offersScan {
                     // Off while a sign-in runs.
@@ -450,28 +484,31 @@ struct SignInView: View {
         }
     }
 
-    /// The main card: the address, the Name on the server list's Add and Edit, then the username
+    /// The joined fields: the address, the Name on the server list's Add and Edit, then the username
     /// with the password or the API key, or while joining the invite's sign-up or the hand-over's
     /// step.
     private var card: some View {
-        FormCard {
-            FormFieldRow(title: SignInWords.serverAddress, value: model.rest, onChange: { model.typeAddress($0, session: session) },
-                         placeholder: "music.example.com", contentType: .URL, keyboardType: .URL,
-                         submitLabel: addressNext == nil ? .done : .next, leading: { schemeToggle }, onSubmit: addressNext,
-                         focus: $focus, field: .address, readOnly: model.holdsSignUp)
+        JoinedFields {
+            JoinedFieldRow(icon: .globe, title: SignInWords.serverAddress, value: model.rest, onChange: { model.typeAddress($0, session: session) },
+                           placeholder: "music.example.com", contentType: .URL, keyboardType: .URL,
+                           submitLabel: addressNext == nil ? .done : .next, leading: { schemeToggle }, onSubmit: addressNext,
+                           focus: $focus, field: .address, readOnly: model.holdsSignUp)
                 // A refused link pasted here leaves the field drawn again without it, with focus back in it.
                 .id(model.addressResets)
                 .task(id: model.addressResets) { if model.addressResets > 0 { focus = .address } }
+                .placed(.address, in: marks)
             if let note = model.linkNote {
                 FormNote(.info, note)
-                    .padding(.horizontal, 16)
+                    .environment(\.formNoteGap, CGFloat(HorizonForm.noteGap))
+                    .padding(.horizontal, CGFloat(HorizonForm.noteMargin))
                     .padding(.bottom, 12)
             }
             if model.showsName {
-                FormDivider()
-                FormFieldRow(title: SignInWords.serverName, optional: true, value: model.label, onChange: { model.label = $0 },
-                             placeholder: SignInWords.namePlaceholder, submitLabel: nameNext == nil ? .done : .next,
-                             capitalization: .words, autocorrect: true, onSubmit: nameNext, focus: $focus, field: .label)
+                JoinedDivider()
+                JoinedFieldRow(icon: .rename, title: SignInWords.serverName, optional: true, value: model.label, onChange: { model.label = $0 },
+                               placeholder: SignInWords.namePlaceholder, submitLabel: nameNext == nil ? .done : .next,
+                               capitalization: .words, autocorrect: true, onSubmit: nameNext, focus: $focus, field: .label)
+                    .placed(.label, in: marks)
             }
             if model.joining {
                 joinRows
@@ -488,8 +525,13 @@ struct SignInView: View {
                 Image(systemName: model.scheme == .https ? "lock.fill" : "lock.open.fill")
                     .font(.system(size: lockSize, weight: .semibold))
                     .foregroundStyle(model.scheme == .https ? OctoColor.accent : OctoColor.textMuted)
-                Text(model.scheme.prefix).font(.octoFormValue).foregroundStyle(OctoColor.textMuted)
+                Text(model.scheme.prefix).font(.octoJoinedValue).foregroundStyle(OctoColor.textMuted)
             }
+            .fixedSize()
+            // Easier to touch than its own line, without making the row taller.
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .padding(.vertical, -12)
         }
         .buttonStyle(.plain)
         .disabled(model.holdsSignUp)
@@ -529,21 +571,24 @@ struct SignInView: View {
     /// Username, then the password, or the API key in its place when that is the Method.
     @ViewBuilder
     private var signInRows: some View {
-        FormDivider()
-        FormFieldRow(title: SignInWords.username, optional: model.useApiKey, value: model.username, onChange: { model.username = $0 },
-                     placeholder: model.useApiKey ? "" : SignInWords.required, contentType: .username, submitLabel: .next,
-                     onSubmit: { focus = model.useApiKey ? .apiKey : .password }, focus: $focus, field: .username)
-        FormDivider()
+        JoinedDivider()
+        JoinedFieldRow(icon: .person, title: SignInWords.username, optional: model.useApiKey, value: model.username, onChange: { model.username = $0 },
+                       placeholder: model.useApiKey ? "" : SignInWords.required, contentType: .username, submitLabel: .next,
+                       onSubmit: { focus = model.useApiKey ? .apiKey : .password }, focus: $focus, field: .username)
+            .placed(.username, in: marks)
+        JoinedDivider()
         if model.useApiKey {
-            FormFieldRow(title: SignInWords.apiKey, value: model.apiKey, onChange: { model.apiKey = $0 },
-                         placeholder: model.keepsKey ? SignInWords.unchanged : SignInWords.required, secret: true, submitLabel: .done,
-                         onSubmit: { Task { await model.submit(session, sync: sync) } }, focus: $focus, field: .apiKey)
+            JoinedFieldRow(icon: .key, title: SignInWords.apiKey, value: model.apiKey, onChange: { model.apiKey = $0 },
+                           placeholder: model.keepsKey ? SignInWords.unchanged : SignInWords.required, secret: true, submitLabel: .done,
+                           onSubmit: { Task { await model.submit(session, sync: sync) } }, focus: $focus, field: .apiKey)
+                .placed(.apiKey, in: marks)
                 .calloutMarker("keyMarker")
         } else {
-            FormFieldRow(title: SignInWords.password, value: model.password, onChange: { model.password = $0 },
-                         placeholder: model.keepsPassword ? SignInWords.unchanged : SignInWords.required, secret: true,
-                         contentType: .password, submitLabel: .done,
-                         onSubmit: { Task { await model.submit(session, sync: sync) } }, focus: $focus, field: .password)
+            JoinedFieldRow(icon: .lock, title: SignInWords.password, value: model.password, onChange: { model.password = $0 },
+                           placeholder: model.keepsPassword ? SignInWords.unchanged : SignInWords.required, secret: true,
+                           contentType: .password, submitLabel: .done,
+                           onSubmit: { Task { await model.submit(session, sync: sync) } }, focus: $focus, field: .password)
+                .placed(.password, in: marks)
         }
     }
 
@@ -551,31 +596,32 @@ struct SignInView: View {
     @ViewBuilder
     private var joinRows: some View {
         if let handOver = model.handOver {
-            FormDivider()
-            HStack(spacing: 12) {
+            JoinedDivider()
+            JoinedRow(icon: .phone) {
                 Text(handOverRowLine(step: model.handOverStep, failed: model.error != nil, server: handOver.server))
-                    .font(.octoFormValue)
+                    .font(.octoJoinedValue)
                     .foregroundStyle(OctoColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if model.busy { LoadingSpinner(size: 22) }
+            } trailing: {
+                if model.busy { LoadingSpinner(size: 22).padding(.leading, 12) }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
         } else if model.invite != nil {
-            FormDivider()
-            FormFieldRow(title: SignInWords.yourName, value: model.joinName, onChange: { model.joinName = $0 },
-                         placeholder: SignInWords.required, contentType: .name, submitLabel: .next, capitalization: .words,
-                         autocorrect: true, onSubmit: { focus = .joinPassword }, focus: $focus, field: .joinName)
-            FormDivider()
-            FormFieldRow(title: SignInWords.password, description: model.strength, value: model.joinPassword,
-                         onChange: { model.joinPassword = $0 }, placeholder: SignInWords.required, secret: true,
-                         contentType: .newPassword, submitLabel: .next, onSubmit: { focus = .joinAgain }, focus: $focus,
-                         field: .joinPassword)
-            FormDivider()
-            FormFieldRow(title: SignInWords.passwordAgain, value: model.joinAgain, onChange: { model.joinAgain = $0 },
-                         placeholder: SignInWords.required, secret: true, contentType: .newPassword, submitLabel: .done,
-                         onSubmit: { Task { await model.signUp(session) } }, focus: $focus, field: .joinAgain)
+            JoinedDivider()
+            JoinedFieldRow(icon: .person, title: SignInWords.yourName, value: model.joinName, onChange: { model.joinName = $0 },
+                           placeholder: SignInWords.required, contentType: .name, submitLabel: .next, capitalization: .words,
+                           autocorrect: true, onSubmit: { focus = .joinPassword }, focus: $focus, field: .joinName)
+                .placed(.joinName, in: marks)
+            JoinedDivider()
+            JoinedFieldRow(icon: .lock, title: SignInWords.password, description: model.strength, value: model.joinPassword,
+                           onChange: { model.joinPassword = $0 }, placeholder: SignInWords.required, secret: true,
+                           contentType: .newPassword, submitLabel: .next, onSubmit: { focus = .joinAgain }, focus: $focus,
+                           field: .joinPassword)
+                .placed(.joinPassword, in: marks)
+            JoinedDivider()
+            JoinedFieldRow(icon: .lock, title: SignInWords.passwordAgain, value: model.joinAgain, onChange: { model.joinAgain = $0 },
+                           placeholder: SignInWords.required, secret: true, contentType: .newPassword, submitLabel: .done,
+                           onSubmit: { Task { await model.signUp(session) } }, focus: $focus, field: .joinAgain)
+                .placed(.joinAgain, in: marks)
         }
     }
 
@@ -594,7 +640,8 @@ struct SignInView: View {
                 FormNote(.info, "Your invite shows a QR code. So does Sign in on another device, in Octo on your other phone or computer. Scan it, or open its link on this\u{00A0}phone.")
             }
         }
-        .padding(.horizontal, 16)
+        .environment(\.formNoteGap, CGFloat(HorizonForm.noteGap))
+        .padding(.horizontal, CGFloat(HorizonForm.noteMargin))
         .padding(.top, 8)
     }
 
@@ -617,11 +664,13 @@ struct SignInView: View {
         if model.calloutShowing {
             Button { model.pointTo() } label: { FormNote(.error, GatewayWords.pointer) }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 16)
+                .environment(\.formNoteGap, CGFloat(HorizonForm.noteGap))
+                .padding(.horizontal, CGFloat(HorizonForm.noteMargin))
                 .padding(.top, 12)
         } else if let error = model.error {
             FormNote(.error, error)
-                .padding(.horizontal, 16)
+                .environment(\.formNoteGap, CGFloat(HorizonForm.noteGap))
+                .padding(.horizontal, CGFloat(HorizonForm.noteMargin))
                 .padding(.top, 12)
         }
     }
@@ -631,13 +680,13 @@ struct SignInView: View {
     @ViewBuilder
     private var joinButtons: some View {
         if model.invite != nil {
-            AccentButton("Sign up", enabled: model.joinMissing == nil, loading: model.busy, fillWidth: true) {
+            SignInButton("Sign up", enabled: model.joinMissing == nil, loading: model.busy) {
                 Task { await model.signUp(session) }
             }
-            .padding(.top, 20)
+            .modifier(MainButtonPlace(marks: marks))
         } else if model.handOver != nil, !model.busy {
-            AccentButton("Try again", fillWidth: true) { model.receive(session) }
-                .padding(.top, 20)
+            SignInButton("Try again") { model.receive(session) }
+                .modifier(MainButtonPlace(marks: marks))
         }
         failureLine
         // One block on the trailing edge, both ways as wide as the wider.
@@ -833,12 +882,42 @@ struct CalloutKey: Hashable {
     let open: Bool
 }
 
-/// Where Advanced's first row ends and where the scroll's visible bottom is, on screen. Kept out of
-/// the page's observed state: both move with every scroll and keyboard, and redraw nothing.
+/// What starts the glide that keeps the button over the keyboard: another field, or the keyboard
+/// settling.
+struct LiftKey: Hashable {
+    let focus: SignInView.Field?
+    let keyboard: Bool
+}
+
+/// Where Advanced's first row ends, where the scroll's visible bottom is, and where the panel's
+/// fields and the button are, on screen. Kept out of the page's observed state: they move with every
+/// scroll and keyboard, and redraw nothing.
 @MainActor
 final class RevealMarks {
     var rowBottom: CGFloat?
     var visibleBottom: CGFloat?
+    var buttonBottom: CGFloat?
+    var fieldTops: [SignInView.Field: CGFloat] = [:]
+}
+
+private extension View {
+    /// Notes where a field of the panel is each time it moves, and forgets it once it goes.
+    func placed(_ field: SignInView.Field, in marks: RevealMarks) -> some View {
+        onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { marks.fieldTops[field] = $0 }
+            .onDisappear { marks.fieldTops[field] = nil }
+    }
+}
+
+/// The main button's room over it, and the mark under it the page glides to.
+private struct MainButtonPlace: ViewModifier {
+    let marks: RevealMarks
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { marks.buttonBottom = $0 }
+            .calloutEnd("buttonEnd")
+            .padding(.top, 16)
+    }
 }
 
 #if DEBUG
