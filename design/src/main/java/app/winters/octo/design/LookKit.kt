@@ -65,7 +65,7 @@ interface LookKit {
     fun Plate(modifier: Modifier, shape: Shape, level: PlateLevel, content: @Composable BoxScope.() -> Unit)
 
     @Composable
-    fun panel(modifier: Modifier, shape: Shape): Modifier
+    fun panel(modifier: Modifier, shape: Shape, raised: Boolean = false): Modifier
 
     @Composable
     fun Selected(modifier: Modifier, shape: Shape)

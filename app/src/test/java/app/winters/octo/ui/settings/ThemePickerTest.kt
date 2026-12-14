@@ -8,6 +8,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import app.winters.octo.design.ProvideOctoTheme
 import app.winters.octo.theme.AccentChoice
+import app.winters.octo.theme.AppLook
+import app.winters.octo.theme.MATERIAL_LOOK
 import app.winters.octo.theme.ThemeChoice
 import app.winters.octo.theme.ThemeStore
 import app.winters.octo.theme.resolvePalette
@@ -31,34 +33,57 @@ class ThemePickerTest {
         ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("octo_theme", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    private data class LaidOutNames(
+        val themes: Map<ThemeChoice, TextLayoutResult>,
+        val material: TextLayoutResult?,
+    )
+
     // Draws the picker on a 320 dp wide screen at `fontScale` and returns
     // how each theme's name was laid out, with the theme showing as given.
-    private fun laidOut(fontScale: Float, showing: ThemeChoice): Map<ThemeChoice, TextLayoutResult> {
+    private fun laidOut(fontScale: Float, showing: ThemeChoice): LaidOutNames {
         RuntimeEnvironment.setFontScale(fontScale)
         val store = ThemeStore(ApplicationProvider.getApplicationContext())
         store.pick(showing)
         val names = mutableMapOf<ThemeChoice, TextLayoutResult>()
+        var materialLayout: TextLayoutResult? = null
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         activity.setContent {
             ProvideOctoTheme(resolvePalette(showing, AccentChoice.Octo, null, false)) {
-                ThemePicker(store, deviceDark = true) { theme, layout -> names[theme] = layout }
+                ThemePicker(
+                    store = store,
+                    deviceDark = true,
+                    onNameLayout = { theme, layout -> names[theme] = layout },
+                    onMaterialNameLayout = { layout -> materialLayout = layout },
+                )
             }
         }
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-        return names
+        return LaidOutNames(names, materialLayout)
     }
 
     private fun assertEveryNameFullyDrawn(fontScale: Float) {
-        for (showing in ThemeChoice.entries) {
-            val names = laidOut(fontScale, showing)
-            assertEquals("every theme has a card", ThemeChoice.entries.toSet(), names.keys)
-            for ((theme, layout) in names) {
-                val label = "${theme.label} at $fontScale showing ${showing.label}"
-                assertTrue("$label takes at most two lines", layout.lineCount in 1..2)
-                assertFalse("$label overflows its height", layout.didOverflowHeight)
-                assertFalse("$label overflows its width", layout.didOverflowWidth)
-                assertEquals("$label is drawn whole", theme.label.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = false))
+        try {
+            for (showing in ThemeChoice.entries) {
+                val (names, material) = laidOut(fontScale, showing)
+                assertEquals("every theme has a card", ThemeChoice.entries.toSet(), names.keys)
+                for ((theme, layout) in names) {
+                    val label = "${theme.label} at $fontScale showing ${showing.label}"
+                    assertEquals("$label fits on one line", 1, layout.lineCount)
+                    assertFalse("$label overflows its height", layout.didOverflowHeight)
+                    assertFalse("$label overflows its width", layout.didOverflowWidth)
+                    assertEquals("$label is drawn whole", theme.label.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = false))
+                }
+                if (AppLook.materialOffered) {
+                    val layout = requireNotNull(material) { "Material You card laid out" }
+                    val label = "$MATERIAL_LOOK at $fontScale showing ${showing.label}"
+                    assertEquals("$label fits on one line", 1, layout.lineCount)
+                    assertFalse("$label overflows its height", layout.didOverflowHeight)
+                    assertFalse("$label overflows its width", layout.didOverflowWidth)
+                    assertEquals("$label is drawn whole", MATERIAL_LOOK.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = false))
+                }
             }
+        } finally {
+            RuntimeEnvironment.setFontScale(1.0f)
         }
     }
 

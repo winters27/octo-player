@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
@@ -50,8 +52,10 @@ import app.winters.octo.design.motionScale
 import app.winters.octo.ui.common.octoIcon
 
 private val GroupShape = RoundedCornerShape(24.dp)
+private val CompactGroupShape = RoundedCornerShape(16.dp)
 private val RowShape = RoundedCornerShape(4.dp)
 private val RowGap = 2.dp
+private val PlayInkNudge = (-2).dp
 private val ExpressivePressSpring = spring<Dp>(dampingRatio = 0.6f, stiffness = 800f)
 
 @Composable
@@ -66,16 +70,25 @@ fun MaterialGroup(modifier: Modifier, title: String?, footer: String?, content: 
                 modifier = Modifier.padding(start = 16.dp, bottom = 8.dp).semantics { heading() },
             )
         }
-        SubcomposeLayout(Modifier.fillMaxWidth().clip(GroupShape)) { constraints ->
+        SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
             val loose = constraints.copy(minHeight = 0)
             val rows = subcompose("rows", content).map { it.measure(loose) }.filter { it.height > 0 }
+            val gap = RowGap.roundToPx()
+            val totalHeight = rows.sumOf { it.height } + gap * (rows.size - 1).coerceAtLeast(0)
+            val compactSingle = rows.size == 1 && rows[0].height < 48.dp.roundToPx()
+            val outerShape = if (compactSingle) CompactGroupShape else GroupShape
             val plates = rows.mapIndexed { at, row ->
-                subcompose("plate$at") { Box(Modifier.clip(RowShape).background(colors.surfaceContainer)) }
+                val shape = when {
+                    rows.size == 1 -> outerShape
+                    at == 0 -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+                    at == rows.lastIndex -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+                    else -> RowShape
+                }
+                subcompose("plate$at") { Box(Modifier.clip(shape).background(colors.surfaceContainer)) }
                     .first()
                     .measure(androidx.compose.ui.unit.Constraints.fixed(constraints.maxWidth, row.height))
             }
-            val gap = RowGap.roundToPx()
-            layout(constraints.maxWidth, rows.sumOf { it.height } + gap * (rows.size - 1).coerceAtLeast(0)) {
+            layout(constraints.maxWidth, totalHeight) {
                 var y = 0
                 rows.forEachIndexed { at, row ->
                     plates[at].place(0, y)
@@ -113,14 +126,14 @@ fun MaterialIconAction(
 
 @Composable
 fun MaterialHeaderButton(icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean, loading: Boolean) {
-    IconButton(onClick, Modifier.size(40.dp).semantics { contentDescription = description }, enabled = enabled && !loading) {
+    IconButton(onClick, Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = description }, enabled = enabled && !loading) {
         if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
     }
 }
 
 @Composable
 fun MaterialTextButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    TextButton(onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(text, maxLines = 1) }
+    TextButton(onClick, enabled = enabled, contentPadding = PaddingValues(start = 12.dp, end = 4.dp)) { Text(text, maxLines = 1) }
 }
 
 @Composable
@@ -140,7 +153,7 @@ fun MaterialPlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Mod
             shape = RoundedCornerShape(playCorner),
             contentPadding = sides,
             interactionSource = playInteraction,
-        ) { Face(OctoIcons.Play, "Play", loading) }
+        ) { Face(OctoIcons.Play, "Play", loading, inkNudge = PlayInkNudge) }
         FilledTonalButton(
             onClick = onShuffle,
             modifier = tall,
@@ -165,8 +178,8 @@ private fun rememberExpressiveCorner(interaction: MutableInteractionSource, enab
 }
 
 @Composable
-private fun Face(@DrawableRes icon: Int, words: String, loading: Boolean) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Face(@DrawableRes icon: Int, words: String, loading: Boolean, inkNudge: Dp = 0.dp) {
+    Row(Modifier.offset(x = inkNudge), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (loading) {
             CircularProgressIndicator(Modifier.size(20.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
         } else {

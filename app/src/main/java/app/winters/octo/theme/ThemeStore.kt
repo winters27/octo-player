@@ -42,9 +42,10 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
     val settings: StateFlow<ThemeSettings> = state.asStateFlow()
     val look: StateFlow<AppLook> = lookState.asStateFlow()
 
-    fun pickLook(look: AppLook) {
-        prefs.edit().putString(LOOK, look.name).apply()
-        lookState.value = look
+    fun pickLook(look: AppLook, offered: Boolean = AppLook.materialOffered) {
+        val clean = if (look == AppLook.Material && !offered) AppLook.Octo else look
+        prefs.edit().putString(LOOK, clean.name).apply()
+        lookState.value = clean
     }
 
     // The four values at once, so nothing ever sees them disagree.
@@ -58,9 +59,13 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
         state.value = next
     }
 
-    fun pick(choice: ThemeChoice) {
+    fun pick(choice: ThemeChoice, deviceDark: Boolean? = null) {
+        val leavingMaterial = lookState.value == AppLook.Material
         pickLook(AppLook.Octo)
-        write(pickTheme(settings.value, choice))
+        val current = settings.value
+        val next = pickTheme(current, choice)
+        val oppositePolarity = leavingMaterial && current.match && deviceDark != null && choice.light == deviceDark
+        write(if (oppositePolarity) next.copy(match = false) else next)
     }
 
     fun setMatch(on: Boolean, deviceDark: Boolean) = write(setMatch(settings.value, on, deviceDark))

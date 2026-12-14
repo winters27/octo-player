@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,19 +29,21 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -54,6 +57,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.playback.NowPlaying
 import app.winters.octo.player.LiveStopIcon
 import app.winters.octo.ui.common.Artwork
+import app.winters.octo.ui.common.LocalReduceMotion
 import app.winters.octo.ui.common.SongTitle
 import app.winters.octo.ui.common.isOutsideLibrary
 import app.winters.octo.ui.common.octoIcon
@@ -82,7 +86,7 @@ private fun navBarHeight(): Dp = with(LocalDensity.current) {
     if (isCompactHeight()) {
         56.dp
     } else {
-        maxOf(80.dp, 56.dp + MaterialTheme.typography.labelMedium.lineHeight.toDp())
+        maxOf(80.dp, 64.dp + MaterialTheme.typography.labelMedium.lineHeight.toDp())
     }
 }
 
@@ -106,12 +110,14 @@ fun MaterialBar(
     actions: BarActions,
     artModifier: Modifier,
     gestures: Modifier,
+    follow: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val wide = isWideDock()
     val compactHeight = isCompactHeight()
     val dockShape = if (wide) WideDockShape else PortraitDockShape
+    val calm = LocalReduceMotion.current
     val dockModifier = if (wide) {
         modifier
             .navigationBarsPadding()
@@ -126,23 +132,33 @@ fun MaterialBar(
             .fillMaxWidth()
             .clip(dockShape)
             .background(colors.surfaceContainer)
+            .navigationBarsPadding()
+    }
+    val navModifier = if (compactHeight) {
+        Modifier.fillMaxWidth().height(56.dp)
+    } else {
+        Modifier.fillMaxWidth().heightIn(min = navBarHeight())
     }
     Column(dockModifier.semantics { isTraversalGroup = true }) {
         if (now.trackId != null) {
-            MiniPlayer(now, progress, actions, artModifier, Modifier.then(gestures))
+            MiniPlayer(
+                now = now,
+                progress = progress,
+                actions = actions,
+                artModifier = artModifier,
+                modifier = Modifier.then(gestures),
+                follow = if (calm) Modifier else follow,
+            )
         } else {
             EmptyMiniPlayer(actions)
         }
         NavigationBar(
             containerColor = colors.surfaceContainer,
-            windowInsets = if (wide) WindowInsets(0) else NavigationBarDefaults.windowInsets,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (compactHeight) Modifier.height(56.dp) else Modifier)
-                .semantics {
-                    isTraversalGroup = true
-                    traversalIndex = 1f
-                },
+            windowInsets = WindowInsets(0),
+            modifier = navModifier.semantics {
+                isTraversalGroup = true
+                traversalIndex = 1f
+            },
         ) {
             tabs.forEachIndexed { index, tab ->
                 val chosen = index == selected
@@ -168,6 +184,7 @@ fun MaterialBar(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+                                modifier = Modifier.padding(horizontal = 6.dp),
                             )
                         }
                     },
@@ -191,60 +208,57 @@ private fun EmptyMiniPlayer(actions: BarActions) {
             },
     ) {
         Row(
-            Modifier.fillMaxWidth().fillMaxHeight().padding(end = 4.dp),
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .clickable(role = Role.Button, onClickLabel = "Shuffle your library", onClick = actions.onRoundButton)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Shuffle your library. Tap to play"
+                }
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
+            Box(
                 Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable(role = Role.Button, onClickLabel = "Shuffle your library", onClick = actions.onRoundButton)
-                    .padding(start = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .size(44.dp)
+                    .clip(ArtShape)
+                    .background(colors.primaryContainer),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .clip(ArtShape)
-                        .background(colors.secondaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        octoIcon(OctoIcons.Shuffle),
-                        contentDescription = null,
-                        tint = colors.onSecondaryContainer,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Column(
-                    Modifier.weight(1f).padding(start = 12.dp, end = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    Text(
-                        "Shuffle your library",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "Tap to play",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Icon(
+                    octoIcon(OctoIcons.Shuffle),
+                    contentDescription = null,
+                    tint = colors.onPrimaryContainer,
+                    modifier = Modifier.size(22.dp),
+                )
             }
-            PlayerKey(OctoIcons.Play, "Play", actions.onRoundButton)
+            Column(
+                Modifier.weight(1f).padding(start = 12.dp, end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    "Shuffle your library",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "Tap to play",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                octoIcon(OctoIcons.Play),
+                contentDescription = null,
+                tint = colors.onSurface,
+                modifier = Modifier.size(26.dp),
+            )
         }
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.outlineVariant.copy(alpha = 0.45f)),
-        )
+        SeamHairline(Modifier.align(Alignment.BottomCenter))
     }
 }
 
@@ -255,6 +269,7 @@ private fun MiniPlayer(
     actions: BarActions,
     artModifier: Modifier,
     modifier: Modifier,
+    follow: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val live = now.live
@@ -263,13 +278,18 @@ private fun MiniPlayer(
             .fillMaxWidth()
             .height(miniPlayerHeight())
             .background(colors.surfaceContainerHigh)
+            .clipToBounds()
             .semantics {
                 isTraversalGroup = true
                 traversalIndex = 0f
             },
     ) {
         Row(
-            Modifier.fillMaxWidth().fillMaxHeight().padding(end = 4.dp),
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .then(follow)
+                .padding(end = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -280,8 +300,11 @@ private fun MiniPlayer(
                     .semantics(mergeDescendants = true) {
                         contentDescription = nowPlayingWords(now)
                         nowPlayingState(now).takeIf(String::isNotEmpty)?.let { stateDescription = it }
+                        if (live == null) {
+                            customActions = listOf(CustomAccessibilityAction("Previous") { actions.onPrevious(); true })
+                        }
                     }
-                    .padding(start = 12.dp, end = 4.dp),
+                    .padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
@@ -348,20 +371,34 @@ private fun MiniPlayer(
                 }
             }
         }
-        LinearProgressIndicator(
-            progress = if (live != null) ({ if (now.playWhenReady) 1f else 0f }) else progress,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .height(3.dp),
-            color = colors.primary,
-            trackColor = colors.surfaceContainerHighest,
-            strokeCap = StrokeCap.Round,
-            gapSize = 0.dp,
-            drawStopIndicator = {},
-        )
+        if (live != null) {
+            SeamHairline(Modifier.align(Alignment.BottomCenter))
+        } else {
+            LinearProgressIndicator(
+                progress = progress,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(3.dp),
+                color = colors.primary,
+                trackColor = colors.outlineVariant.copy(alpha = 0.55f),
+                strokeCap = StrokeCap.Round,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
+            )
+        }
     }
+}
+
+@Composable
+private fun SeamHairline(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    )
 }
 
 @Composable

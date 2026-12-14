@@ -9,7 +9,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,15 +94,16 @@ fun GlassInput(
             val page = OctoColors.Background
             val edge = OctoColors.Edge
             val kitFill = LocalLookKit.current?.fieldFill()
+            val shape = if (kitFill != null) CircleShape else InputShape
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(height)
-                    .focusRing(InputShape, { depth.coerceIn(0f, 1f) }, width = 1.5.dp, color = OctoColors.Accent.copy(alpha = 0.60f))
-                    .clip(InputShape)
+                    .heightIn(min = height)
+                    .focusRing(shape, { depth.coerceIn(0f, 1f) }, width = 1.5.dp, color = OctoColors.Accent.copy(alpha = 0.60f))
+                    .clip(shape)
                     .then(
                         if (kitFill != null) {
-                            Modifier.clip(CircleShape).background(kitFill)
+                            Modifier.background(kitFill)
                         } else if (well) {
                             Modifier.background(page).border(1.dp, edge, InputShape)
                         } else {
@@ -125,7 +126,7 @@ fun GlassInput(
                                 .border(1.dp, accent.copy(alpha = 0.10f), InputShape)
                         },
                     )
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = if (kitFill != null) 16.dp else 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 leading?.invoke()

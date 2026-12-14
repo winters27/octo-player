@@ -166,6 +166,7 @@ fun BottomBar(
             actions,
             artModifier,
             gestures = swipe.gestures,
+            follow = swipe.follow,
             modifier = modifier,
         )
         return

@@ -29,7 +29,7 @@ fun Modifier.glassPanel(shape: Shape): Modifier = LocalLookKit.current?.panel(th
 // surface a clear step up from the page, with a faint rim, so each group
 // stands apart and the lines between its rows show.
 @Composable
-fun Modifier.raisedPanel(shape: Shape): Modifier = LocalLookKit.current?.panel(this, shape) ?: this
+fun Modifier.raisedPanel(shape: Shape): Modifier = LocalLookKit.current?.panel(this, shape, raised = true) ?: this
     .dropShadow(shape, Shadow(radius = 0.dp, spread = 0.5.dp, color = shadowColor(0.40f)))
     .elevation1(shape)
     .clip(shape)

@@ -6,8 +6,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,6 +18,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -68,6 +71,7 @@ fun ThemePicker(
     store: ThemeStore,
     deviceDark: Boolean,
     onNameLayout: (ThemeChoice, TextLayoutResult) -> Unit = { _, _ -> },
+    onMaterialNameLayout: (TextLayoutResult) -> Unit = {},
 ) {
     val settings by store.settings.collectAsState()
     val look by store.look.collectAsState()
@@ -82,7 +86,7 @@ fun ThemePicker(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ThemeChoice.entries.chunked(CARDS_PER_ROW).forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { theme ->
                                 ThemeCard(
                                     theme = theme,
@@ -93,15 +97,21 @@ fun ThemePicker(
                                         theme == settings.dark -> "Night"
                                         else -> null
                                     },
-                                    onPick = { store.pick(theme) },
+                                    onPick = { store.pick(theme, deviceDark) },
                                     onNameLayout = onNameLayout,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
                                 )
                             }
                             val offered = AppLook.materialOffered && row.last() == ThemeChoice.entries.last()
                             if (offered) {
                                 val previewDark = if (material || settings.match) deviceDark else isSystemDark(fallback = deviceDark)
-                                MaterialCard(material, onPick = { store.pickLook(AppLook.Material) }, previewDark, Modifier.weight(1f))
+                                MaterialCard(
+                                    selected = material,
+                                    onPick = { store.pickLook(AppLook.Material) },
+                                    deviceDark = previewDark,
+                                    onNameLayout = onMaterialNameLayout,
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                )
                             }
                             repeat(CARDS_PER_ROW - row.size - (if (offered) 1 else 0)) { Spacer(Modifier.weight(1f)) }
                         }
@@ -131,12 +141,19 @@ private fun CheckMark(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-private const val MATERIAL_HELP = "Colors from your wallpaper, with Android's own buttons, switches and navigation bar. It follows the phone's light and dark."
+private const val MATERIAL_HELP =
+    "Colors from your wallpaper, with Android's own buttons, switches and navigation bar. It follows the phone's light and dark. Your Octo accent color and ambient glow stay saved if you switch back."
 
 @Composable
-private fun MaterialCard(selected: Boolean, onPick: () -> Unit, deviceDark: Boolean, modifier: Modifier) {
+private fun MaterialCard(
+    selected: Boolean,
+    onPick: () -> Unit,
+    deviceDark: Boolean,
+    onNameLayout: (TextLayoutResult) -> Unit,
+    modifier: Modifier,
+) {
     val kit = rememberWallpaperKit(deviceDark) ?: return
-    PreviewCard(MATERIAL_LOOK, kit.palette, selected, tag = null, onPick, onNameLayout = {}, modifier)
+    PreviewCard(MATERIAL_LOOK, kit.palette, selected, tag = null, onPick, onNameLayout = onNameLayout, modifier)
 }
 
 // One theme: its page in its own colors with a card on it and three dots
@@ -209,11 +226,14 @@ private fun PreviewCard(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (selected) CheckMark(OctoColors.OnAccent, Modifier.size(14.dp))
+            val labelStyle = OctoType.caption.copy(fontWeight = FontWeight.SemiBold)
             Text(
                 name,
-                style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold),
+                style = labelStyle,
                 color = if (selected) OctoColors.OnAccent else OctoColors.TextPrimary,
-                maxLines = 2,
+                maxLines = 1,
+                softWrap = false,
+                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = OctoType.caption.fontSize, stepSize = 0.5.sp),
                 onTextLayout = onNameLayout,
                 modifier = Modifier.weight(1f),
             )
