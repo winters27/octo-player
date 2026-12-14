@@ -39,11 +39,12 @@ class ThemePickerTest {
     )
 
     // Draws the picker on a 320 dp wide screen at `fontScale` and returns
-    // how each theme's name was laid out, with the theme showing as given.
-    private fun laidOut(fontScale: Float, showing: ThemeChoice): LaidOutNames {
+    // how each theme's name was laid out, with the theme or Material look showing as given.
+    private fun laidOut(fontScale: Float, showing: ThemeChoice, materialSelected: Boolean = false): LaidOutNames {
         RuntimeEnvironment.setFontScale(fontScale)
         val store = ThemeStore(ApplicationProvider.getApplicationContext())
         store.pick(showing)
+        if (materialSelected) store.pickLook(AppLook.Material)
         val names = mutableMapOf<ThemeChoice, TextLayoutResult>()
         var materialLayout: TextLayoutResult? = null
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
@@ -63,11 +64,14 @@ class ThemePickerTest {
 
     private fun assertEveryNameFullyDrawn(fontScale: Float) {
         try {
-            for (showing in ThemeChoice.entries) {
-                val (names, material) = laidOut(fontScale, showing)
+            val cases = ThemeChoice.entries.map { it to false } +
+                if (AppLook.materialOffered) listOf(ThemeChoice.Octo to true) else emptyList()
+            for ((showing, materialSelected) in cases) {
+                val (names, material) = laidOut(fontScale, showing, materialSelected)
+                val stateLabel = if (materialSelected) MATERIAL_LOOK else showing.label
                 assertEquals("every theme has a card", ThemeChoice.entries.toSet(), names.keys)
                 for ((theme, layout) in names) {
-                    val label = "${theme.label} at $fontScale showing ${showing.label}"
+                    val label = "${theme.label} at $fontScale showing $stateLabel"
                     assertEquals("$label fits on one line", 1, layout.lineCount)
                     assertFalse("$label overflows its height", layout.didOverflowHeight)
                     assertFalse("$label overflows its width", layout.didOverflowWidth)
@@ -75,7 +79,7 @@ class ThemePickerTest {
                 }
                 if (AppLook.materialOffered) {
                     val layout = requireNotNull(material) { "Material You card laid out" }
-                    val label = "$MATERIAL_LOOK at $fontScale showing ${showing.label}"
+                    val label = "$MATERIAL_LOOK at $fontScale showing $stateLabel"
                     assertEquals("$label fits on one line", 1, layout.lineCount)
                     assertFalse("$label overflows its height", layout.didOverflowHeight)
                     assertFalse("$label overflows its width", layout.didOverflowWidth)

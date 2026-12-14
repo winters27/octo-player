@@ -233,7 +233,7 @@ private fun PreviewCard(
                 color = if (selected) OctoColors.OnAccent else OctoColors.TextPrimary,
                 maxLines = 1,
                 softWrap = false,
-                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = OctoType.caption.fontSize, stepSize = 0.5.sp),
+                autoSize = TextAutoSize.StepBased(minFontSize = 5.sp, maxFontSize = OctoType.caption.fontSize, stepSize = 0.5.sp),
                 onTextLayout = onNameLayout,
                 modifier = Modifier.weight(1f),
             )
