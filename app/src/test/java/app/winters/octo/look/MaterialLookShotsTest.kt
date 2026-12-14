@@ -40,7 +40,10 @@ class MaterialLookShotsTest {
     fun asked() = assumeTrue(shotsAsked())
 
     @After
-    fun close() = stage.close()
+    fun close() {
+        RuntimeEnvironment.setFontScale(1.0f)
+        stage.close()
+    }
 
     @Test
     fun everyWallpaper() {
@@ -98,6 +101,7 @@ class MaterialLookShotsTest {
             }
             stage.setPlayingDefault()
             val folder = "look/material-200-${if (night) "dark" else "light"}"
+            stage.tab("Home")
             stage.tab("Home")
             stage.shoot(folder, "home")
             stage.tap("Harbor Lights")
