@@ -7,6 +7,7 @@ import app.winters.octo.playback.isRadio
 import app.winters.octo.playback.radioDetailsOf
 import app.winters.octo.playback.radioId
 import app.winters.octo.playback.radioOf
+import app.winters.octo.server.OutsideAdd
 
 // A Radio Browser station's queue id, with what the live player shows
 // about it.
@@ -136,27 +137,46 @@ fun liveShown(id: String, streamTitle: String?, streamUrl: String? = null): Live
 }
 
 // The button beside the song on air. A song in the library gets the heart;
-// a song Octo finds outside it, or none it is sure of, gets the plus, since
-// tapping adds it (or searches for it); nothing named gets no button.
+// a song Octo finds outside it gets what an add does for this account: the
+// plus that adds it, or the heart that saves it; none it is sure of, or one
+// this account cannot add, gets the search button; nothing named gets no
+// button.
 sealed interface LiveSongButton {
     data object None : LiveSongButton
     // The song is in the library: the heart, filled once starred.
     data class Heart(val starred: Boolean) : LiveSongButton
     // An outside song Octo can bring in; `adding` while it is on its way.
     data class Add(val adding: Boolean) : LiveSongButton
-    // No song Octo is sure of: the plus opens Search with the query.
+    // An outside song this account saves to Family's Saved: the heart,
+    // filled once saved.
+    data class Save(val saved: Boolean) : LiveSongButton
+    // No song Octo is sure of, or one this account cannot add: the search
+    // button opens Search with the query.
     data object Search : LiveSongButton
 }
 
 // `match` is the song the lookup found (null while it is still looking or
 // found none), `looked` whether the lookup has answered, `starred` whether
 // that song is starred, `inLibrary` whether it is in the library now (an
-// added outside song lands there), `adding` whether it is on its way.
-fun liveSongButton(onAir: OnAir, match: HeartCandidate?, looked: Boolean, starred: Boolean, inLibrary: Boolean, adding: Boolean): LiveSongButton = when {
+// added outside song lands there), `adding` whether it is on its way (or
+// saved), `add` what an add does for this account.
+fun liveSongButton(
+    onAir: OnAir,
+    match: HeartCandidate?,
+    looked: Boolean,
+    starred: Boolean,
+    inLibrary: Boolean,
+    adding: Boolean,
+    add: OutsideAdd,
+): LiveSongButton = when {
     !onAir.named -> LiveSongButton.None
     match == null -> if (looked) LiveSongButton.Search else LiveSongButton.Add(adding = false)
     match.inLibrary || inLibrary -> LiveSongButton.Heart(starred)
-    else -> LiveSongButton.Add(adding || starred)
+    else -> when (add) {
+        OutsideAdd.Download -> LiveSongButton.Add(adding || starred)
+        OutsideAdd.Save -> LiveSongButton.Save(adding || starred)
+        OutsideAdd.None -> LiveSongButton.Search
+    }
 }
 
 // What a reader hears for the button: "Heart Petal by Ariana Grande", "Add
@@ -168,6 +188,7 @@ fun liveSongButtonLabel(button: LiveSongButton, onAir: OnAir): String {
         LiveSongButton.None -> ""
         is LiveSongButton.Heart -> if (button.starred) "Remove heart from $song" else "Heart $song"
         is LiveSongButton.Add -> if (button.adding) "Adding $song to your library" else "Add $song to your library"
+        is LiveSongButton.Save -> if (button.saved) "Remove $song from Saved" else "Save $song"
         LiveSongButton.Search -> "Search for $song"
     }
 }

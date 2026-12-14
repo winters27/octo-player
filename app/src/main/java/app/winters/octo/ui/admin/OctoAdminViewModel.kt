@@ -12,6 +12,8 @@ import app.winters.octo.admin.DownloadRecord
 import app.winters.octo.admin.LibraryStatus
 import app.winters.octo.admin.OctoAdmin
 import app.winters.octo.admin.RadioState
+import app.winters.octo.data.SessionRepository
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.ui.common.LoadState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -31,7 +33,15 @@ sealed interface AdminPlace {
 }
 
 @HiltViewModel
-class OctoAdminViewModel @Inject constructor(private val admin: OctoAdmin) : ViewModel() {
+class OctoAdminViewModel @Inject constructor(private val admin: OctoAdmin, sessions: SessionRepository) : ViewModel() {
+    // The server's Outside music, for the library card's line.
+    var outsideMusic by mutableStateOf(sessions.outsideMusic.value)
+        private set
+
+    init {
+        viewModelScope.launch { sessions.outsideMusic.collect { outsideMusic = it } }
+    }
+
     var place by mutableStateOf<AdminPlace>(AdminPlace.Looking)
         private set
 

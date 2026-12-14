@@ -1,35 +1,21 @@
-**Add an album right from its cover**, **live seven-stage download rings**, **smooth animated cover washes**, and **on-device crash reports**.
+**Radio that starts right away**, **Fix this song**, and **Shuffle in Android Auto**.
 
-## Sound
+## Radio
 
-- Sound works as before. Nothing changed here in this update.
+- **Radio starts right away.** With the newest Octo server, a station's first songs are in the queue almost at once, and the rest follow.
+- **Discovery slider.** On an Octo server, move it while a station plays to lean toward songs you know or songs you've never heard.
 
-## Library
+## Your library
 
-- **Add an album from its cover.** Outside and partly owned album cards carry a dark glass plus button in the bottom-right corner. Tapping it asks your Octo server for the album or its missing songs, fills a progress ring as it downloads, flashes a checkmark, and fades away once the album is in your library.
+- **Fix this song.** On an Octo server that offers it, open a song's menu and pick what's wrong with it. Octo finds a better copy and swaps it in while you listen, and Put back returns the old one.
+- **Family members** can fix their own library from Library health, when your Octo server allows it.
 
-## Playback
+## Android Auto
 
-- **Smooth handoff from outside songs.** When a song you started playing from outside your library finishes downloading, playback hands off quietly to your library copy without interrupting the track.
-- **Full-screen animated covers melt cleanly into the background** without a visible box edge, and the player color wash follows the animated cover's poster frame.
+- **Shuffle and Repeat** are on the screen, and your music picks up where you left off when the car starts.
+- Covers show for the song that's playing, the queue is in shuffled order, and it stays where you scrolled it.
 
-## Server
+## Your server
 
-- **Live download rings everywhere.** Song and album add buttons show every stage of the download (waiting, searching, downloading, checking, adding to your library) with live progress. Needs Octo server 2026.12.05 for live YouTube byte progress.
-
-## Lyrics
-
-- Lyrics work as before. Nothing changed here in this update.
-
-## Offline
-
-- Offline works as before. Nothing changed here in this update.
-
-## Everyday touches
-
-- Add buttons and progress rings carry clear voice labels for each stage of a download.
-
-## Settings
-
-- **Crash reports.** Settings > About > Crash reports collects app crashes, ANRs and launch loops on the phone, takes out names, paths, addresses and tokens, and opens a pre-filled or matching GitHub issue when you press Report on GitHub.
-- When connected to an Octo server, an opt-in switch can also send scrubbed reports to your own server. Nothing ever goes to GitHub on its own.
+- **Outside music follows your server.** Octo shows and saves songs found online the way your server is set: Off, Stream only, or Stream and save.
+- **A new sign-in screen**, with Octo's octopus over a lit horizon.

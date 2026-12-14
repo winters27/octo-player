@@ -12,6 +12,7 @@ import app.winters.octo.sound.SoundSettings
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.update.InstallWhen
 import app.winters.octo.update.UpdatePrefs
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.theme.ThemeChoice
 import app.winters.octo.theme.ThemeSettings
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,21 @@ class SettingsStoreTest {
     @get:Rule val folder = TemporaryFolder()
 
     private fun file() = File(folder.root, "octo/${SettingsStore.FILE_NAME}")
+
+    @Test
+    fun libraryOnlyChoiceKeepsItsStoredName() {
+        file().parentFile.mkdirs()
+        file().writeText("""{"libraryOnly":true}""")
+        val read = SettingsStore(file()).current
+        assertTrue(read.libraryOnlyChoice)
+        assertTrue(read.libraryOnly(OutsideMusic.StreamOnly))
+        assertFalse(AppSettings().libraryOnly(OutsideMusic.StreamAndSave))
+        assertTrue(AppSettings().libraryOnly(OutsideMusic.Off))
+        SettingsStore(file()).update { it.copy(libraryOnlyChoice = false) }
+        val text = file().readText()
+        assertTrue(text.contains("\"libraryOnly\": false"))
+        assertFalse(text.contains("libraryOnlyChoice"))
+    }
 
     @Test
     fun everySettingSurvivesARestart() {

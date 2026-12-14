@@ -47,6 +47,11 @@ import androidx.lifecycle.viewModelScope
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.data.accountId
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.importGetMissingShown
+import app.winters.octo.server.importMissingNote
+import app.winters.octo.server.importRetryShown
+import kotlinx.coroutines.flow.StateFlow
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.GlassInput
 import app.winters.octo.design.GlassPopup
@@ -91,6 +96,9 @@ class ImportViewModel @Inject constructor(
         viewModelScope,
         openUrl = { openInBrowser(context, it) },
     )
+
+    // The server's Outside music: getting missing songs fetches them.
+    val outsideMusic: StateFlow<OutsideMusic> = sessions.outsideMusic
 
     // Whether the screen is showing, so the new server is asked at once.
     private var showing = false
@@ -146,6 +154,7 @@ fun ImportScreen(onBack: () -> Unit, owner: ImportViewModel = hiltViewModel()) {
     val pickFile = { pick.launch(IMPORT_PICK_TYPES) }
     // A list shared to Octo is sent once the server is known to answer.
     val shared by owner.inbox.pending.collectAsStateWithLifecycle()
+    val mode by owner.outsideMusic.collectAsStateWithLifecycle()
     val ready = vm.overview != null
     LaunchedEffect(shared, ready) {
         if (shared == null || !ready) return@LaunchedEffect
@@ -161,7 +170,7 @@ fun ImportScreen(onBack: () -> Unit, owner: ImportViewModel = hiltViewModel()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding()) {
             val overview = vm.overview
             if (opened != null) {
-                openedList(vm, opened)
+                openedList(vm, opened, mode)
             } else {
                 item(key = "title") { PageHeader(IMPORT, onBack) }
                 if (overview == null) {
@@ -177,8 +186,8 @@ fun ImportScreen(onBack: () -> Unit, owner: ImportViewModel = hiltViewModel()) {
                         link(vm)
                         vm.said?.let { item(key = "said") { Line(it, OctoColors.TextSecondary) } }
                     }
-                    lists(vm, overview)
-                    trickle(vm, overview)
+                    lists(vm, overview, mode)
+                    trickle(vm, overview, mode)
                 }
             }
         }
@@ -222,7 +231,7 @@ private fun LazyListScope.link(vm: ImportModel) {
     }
 }
 
-private fun LazyListScope.lists(vm: ImportModel, overview: ImportOverview) {
+private fun LazyListScope.lists(vm: ImportModel, overview: ImportOverview, mode: OutsideMusic) {
     item(key = "lists:title") { SectionTitle("Your lists", Modifier.padding(top = 8.dp)) }
     if (overview.lists.isEmpty()) {
         item(key = "lists:none") {
@@ -232,7 +241,7 @@ private fun LazyListScope.lists(vm: ImportModel, overview: ImportOverview) {
             )
         }
     }
-    items(overview.lists, key = { "list:${it.id}" }) { list -> ListRow(vm, list) }
+    items(overview.lists, key = { "list:${it.id}" }) { list -> ListRow(vm, list, mode) }
 }
 
 // One list, compact: its name, how much of it the library has and where it
@@ -240,7 +249,7 @@ private fun LazyListScope.lists(vm: ImportModel, overview: ImportOverview) {
 // its menu holds the rest: keeping it as a playlist, getting what it is
 // missing, reading it again and removing it, which asks first.
 @Composable
-private fun ListRow(vm: ImportModel, list: ImportListSummary) {
+private fun ListRow(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic) {
     var confirming by remember(list.id) { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open") { vm.open(list.id) }.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
@@ -253,7 +262,7 @@ private fun ListRow(vm: ImportModel, list: ImportListSummary) {
             list.partial?.let { Text(it, style = OctoType.caption, color = OctoColors.TextMuted) }
             list.playlistNote?.let { Text(it, style = OctoType.caption, color = OctoColors.TextMuted) }
         }
-        HeaderMore(listMenu(vm, list) { confirming = true }, quiet = true, title = "More for ${list.name}")
+        HeaderMore(listMenu(vm, list, mode) { confirming = true }, quiet = true, title = "More for ${list.name}")
     }
     GlassPopup(
         visible = confirming,
@@ -280,11 +289,15 @@ enum class ListMenu { Open, KeepAsPlaylist, GetMissing, ReadAgain, Remove }
 
 fun listMenu(readsAgain: Boolean): List<ListMenu> = ListMenu.entries.filter { it != ListMenu.ReadAgain || readsAgain }
 
-private fun listMenu(vm: ImportModel, list: ImportListSummary, onRemove: () -> Unit): List<MoreItem> = listMenu(list.readsAgain).map { entry ->
+private fun listMenu(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic, onRemove: () -> Unit): List<MoreItem> = listMenu(list.readsAgain).map { entry ->
     when (entry) {
         ListMenu.Open -> MoreItem("Open", OctoIcons.Playlists, opensPage = true) { vm.open(list.id) }
         ListMenu.KeepAsPlaylist -> MoreItem(KEEP_AS_PLAYLIST, OctoIcons.AddToPlaylist, checked = list.keepPlaylist, enabled = !vm.working) { vm.keepPlaylist(list.id, !list.keepPlaylist) }
-        ListMenu.GetMissing -> MoreItem(GET_MISSING_SONGS, OctoIcons.AddToLibrary, checked = list.getMissing, enabled = !vm.working) { vm.getMissing(list.id, !list.getMissing) }
+        ListMenu.GetMissing -> if (importGetMissingShown(mode)) {
+            MoreItem(GET_MISSING_SONGS, OctoIcons.AddToLibrary, checked = list.getMissing, enabled = !vm.working) { vm.getMissing(list.id, !list.getMissing) }
+        } else {
+            MoreItem(GET_MISSING_SONGS, OctoIcons.Info, detail = importMissingNote(mode), enabled = false) {}
+        }
         ListMenu.ReadAgain -> MoreItem("Read again", OctoIcons.Sync, enabled = !vm.working) { vm.readList(list.id) }
         ListMenu.Remove -> MoreItem("Remove", OctoIcons.Delete, destructive = true, opensPage = true, enabled = !vm.working, onClick = onRemove)
     }
@@ -301,14 +314,14 @@ private fun Meter(fraction: Float) {
 // what it is missing now on the control line, one line on how much the
 // library has of it and where it came from, then its songs, each with where
 // it stands. Back closes it.
-private fun LazyListScope.openedList(vm: ImportModel, list: ImportListSummary) {
+private fun LazyListScope.openedList(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic) {
     val detail = vm.detail?.takeIf { it.list.id == list.id }
     val askable = detail?.tracks.orEmpty().filter { it.stage.askable }
     item(key = "open:title") {
         PageHeader(
             list.name,
             onBack = vm::close,
-            actions = if (askable.isEmpty() || list.getMissing) null else ({
+            actions = if (askable.isEmpty() || list.getMissing || !importGetMissingShown(mode)) null else ({
                 GlazeButton(
                     getNowLabel(askable.size),
                     { vm.getSongs(list.id, askable.map { it.key }) },
@@ -319,6 +332,7 @@ private fun LazyListScope.openedList(vm: ImportModel, list: ImportListSummary) {
         )
     }
     item(key = "open:origin") { Line("${list.countsLine()}. ${list.originLine()}") }
+    importMissingNote(mode)?.let { note -> item(key = "open:outside") { Line(note) } }
     vm.said?.let { item(key = "open:said") { Line(it, OctoColors.TextSecondary) } }
     if (detail == null) {
         item(key = "open:reading") { Line("Reading the list…") }
@@ -352,19 +366,23 @@ private fun stateColor(state: ImportTrackState) = when (state) {
     else -> OctoColors.TextSecondary
 }
 
-private fun LazyListScope.trickle(vm: ImportModel, overview: ImportOverview) {
+private fun LazyListScope.trickle(vm: ImportModel, overview: ImportOverview, mode: OutsideMusic) {
     val trickle = overview.trickle
+    val fetches = importRetryShown(mode)
     item(key = "trickle:title") { SectionTitle("Trickle", Modifier.padding(top = 12.dp)) }
     item(key = "trickle:state") {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(trickle.title(), style = OctoType.body, color = OctoColors.TextPrimary)
             Text(trickle.line(), style = OctoType.caption, color = OctoColors.TextMuted)
+            if (!fetches) importMissingNote(mode)?.let { Text(it, style = OctoType.caption, color = OctoColors.TextMuted) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (trickle.stage != TrickleState.Idle || trickle.queued > 0) {
                     val paused = trickle.stage == TrickleState.Paused
-                    GlazeButton(if (paused) "Go on" else "Pause", { if (paused) vm.resume() else vm.pause() }, size = ButtonSize.Small, enabled = !vm.working)
+                    if (!paused || fetches) {
+                        GlazeButton(if (paused) "Go on" else "Pause", { if (paused) vm.resume() else vm.pause() }, size = ButtonSize.Small, enabled = !vm.working)
+                    }
                 }
-                if (trickle.notFound > 0) GlazeButton("Try not found again", { vm.retry() }, size = ButtonSize.Small, enabled = !vm.working)
+                if (trickle.notFound > 0 && fetches) GlazeButton("Try not found again", { vm.retry() }, size = ButtonSize.Small, enabled = !vm.working)
                 if (trickle.done + trickle.notFound + trickle.skipped > 0) GlazeButton("Clear finished", { vm.clearFinished() }, size = ButtonSize.Small, enabled = !vm.working)
             }
         }
@@ -374,7 +392,7 @@ private fun LazyListScope.trickle(vm: ImportModel, overview: ImportOverview) {
         TrackLine(track) { GlazeButton("Skip", { vm.skip(track.key) }, size = ButtonSize.ExtraSmall, enabled = !vm.working, modifier = Modifier.padding(start = 8.dp)) }
     }
     items(trickle.recent, key = { "recent:${it.key}" }) { track ->
-        val again = track.stage == ImportTrackState.NotFound || track.stage == ImportTrackState.Skipped
+        val again = fetches && (track.stage == ImportTrackState.NotFound || track.stage == ImportTrackState.Skipped)
         TrackLine(track, if (again) {
             { GlazeButton("Try again", { vm.retry(listOf(track.key)) }, size = ButtonSize.ExtraSmall, enabled = !vm.working, modifier = Modifier.padding(start = 8.dp)) }
         } else null)

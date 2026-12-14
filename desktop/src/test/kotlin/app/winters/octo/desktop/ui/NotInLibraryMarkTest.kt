@@ -20,6 +20,14 @@ class NotInLibraryMarkTest {
         assertEquals(true, search.contains("if (look == OutsideLook.Found) OutsideDividerWords() else OutsideWords(app, look, text, online)"))
     }
 
+    // A song in the library has the cloud; the check only shows as the add button's own moment, and never stays.
+    @Test
+    fun aLibrarySongInAMixedListHasTheCloud() {
+        val mark = java.io.File("src/main/kotlin/app/winters/octo/desktop/ui/FetchButton.kt").readText().substringAfter("fun LibraryMark(")
+        assertEquals(false, mark.contains("OctoIcons.Check"))
+        assertEquals(true, mark.contains("OctoIcons.Cloud"))
+    }
+
     // All's line holds every cover that fits: at a 1000 px window four covers
     // fit in 703 dp once the last card's own inset may sit in the margin.
     @Test

@@ -44,7 +44,8 @@ import app.winters.octo.desktop.search.albumKey
 import app.winters.octo.desktop.search.albumMissing
 import app.winters.octo.desktop.search.phaseText
 import app.winters.octo.subsonic.Album
-import app.winters.octo.ui.family.outsideActions
+import app.winters.octo.desktop.addOutsideAlbum
+import app.winters.octo.server.albumAddShown
 import kotlinx.coroutines.delay
 
 // The glass disc, which is also what a pointer presses (a pointer is
@@ -70,7 +71,7 @@ private fun addMissingLabel(count: Int) = if (count == 1) "Add the missing song"
 // none.
 @Composable
 fun AlbumAddButton(app: AppState, album: Album) {
-    if (outsideActions(app.family.me).addLabel != null) return
+    if (!albumAddShown(app.outside.add)) return
     val fetches = app.fetches ?: return
     val phases by fetches.phases.collectAsState()
     val albums by fetches.albums.collectAsState()
@@ -125,7 +126,7 @@ fun AlbumAddButton(app: AppState, album: Album) {
                     .hoverLift(CircleShape, clickable = acts)
                     .clickable(interactionSource = null, indication = FocusRing(CircleShape), role = Role.Button) {
                         if (!acts) return@clickable
-                        if (canAsk) fetches.requestAlbum(album.id, app.library?.index) else ids.firstOrNull()?.let(app::followDownload)
+                        if (canAsk) app.addOutsideAlbum(album.id) else ids.firstOrNull()?.let(app::followDownload)
                     }
                     .semantics {
                         contentDescription = label

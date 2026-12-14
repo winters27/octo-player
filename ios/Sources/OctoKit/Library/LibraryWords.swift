@@ -16,6 +16,12 @@ public func rowLength(_ durationMs: Int64) -> String? { durationMs >= 1_000 ? as
 /// The widest length the row's length column is sized for: anything under an hour.
 public let lengthSlotSample = "00:00"
 
+/// Whether an album's rows start with track numbers: when at least half its songs carry one. Any
+/// other shows their covers, as the Songs page does, rather than a mostly empty column.
+public func hasTrackNumbers(_ trackNumbers: [Int?]) -> Bool {
+    !trackNumbers.isEmpty && trackNumbers.filter { ($0 ?? 0) > 0 }.count * 2 >= trackNumbers.count
+}
+
 /// The album a row names. A song found online often has its own title for an album, which says
 /// nothing new, so that is left off.
 public func rowAlbum(title: String, album: String, find: Bool) -> String {

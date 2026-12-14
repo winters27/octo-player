@@ -64,5 +64,10 @@ class SettingsSectionsTest {
         assertEquals("Offers synced lyrics and adding songs you find online to your library.", serverOffers(server.connection(listOf("songLyrics:1", "octoAcquisitions:1"))))
         assertEquals("Offers synced lyrics.", serverOffers(server.connection(listOf("octoLyrics:1"))))
         assertNull(serverOffers(server.connection()))
+        assertEquals(
+            "Offers synced lyrics. Plays songs found online. This server doesn't save them.",
+            serverOffers(server.connection(listOf("songLyrics:1", "octoAcquisitions:1", "octoOutsideMusic:2"))),
+        )
+        assertEquals("Songs found online are off on this server.", serverOffers(server.connection(listOf("octoAcquisitions:1", "octoOutsideMusic:1"))))
     }
 }

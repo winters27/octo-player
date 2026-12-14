@@ -7,6 +7,7 @@ import app.winters.octo.liveradio.OnAir
 import app.winters.octo.liveradio.SongLookup
 import app.winters.octo.liveradio.heartQuery
 import app.winters.octo.liveradio.liveSongButton
+import app.winters.octo.server.OutsideAdd
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,11 +24,14 @@ data class LiveSongState(
 
 // What the library says about the song: the library's liked songs, how
 // each outside song asked for is coming along, and the library song each
-// arrived one became.
+// arrived one became, what an add does for this account (`add`), and the
+// songs found online it saved to Family's Saved (`saved`).
 data class LibraryNow(
     val liked: Set<String> = emptySet(),
     val phases: Map<String, DownloadPhase> = emptyMap(),
     val adoptions: Map<String, String> = emptyMap(),
+    val add: OutsideAdd = OutsideAdd.Download,
+    val saved: Set<String> = emptySet(),
 )
 
 // What a tap on the song button came to.
@@ -36,6 +40,8 @@ sealed interface SongTap {
     data class Unhearted(val songId: String) : SongTap
     // An outside song asked for: Octo downloads it into the library.
     data class Adding(val song: TrackEntity) : SongTap
+    // An outside song saved to (or taken off) Family's Saved; Family says so.
+    data class Saving(val song: TrackEntity) : SongTap
     data class Searched(val query: String) : SongTap
     data object Failed : SongTap
     data object Ignored : SongTap
@@ -45,10 +51,11 @@ sealed interface SongTap {
 // as it comes on (`look`, the same strict match the cover uses), so the
 // button is known before any tap:
 // - a song in the library: the heart, filled once liked;
-// - a song outside it: a plus that has Octo download it, showing it on its
-//   way, then the filled heart once it is in the library;
-// - no song Octo is sure of: a plus that searches for it, never starring
-//   anything;
+// - a song outside it: what an add does for this account: a plus that has
+//   Octo download it, showing it on its way, then the filled heart once it
+//   is in the library; or the heart that saves it to Family's Saved;
+// - no song Octo is sure of, or one this account cannot add: the search
+//   button, never starring anything;
 // - no song named: no button.
 // A tap while the look is still under way waits for its answer.
 class LiveSong(
@@ -56,6 +63,7 @@ class LiveSong(
     private val like: suspend (songId: String, on: Boolean) -> Unit,
     private val add: suspend (TrackEntity) -> Boolean,
     private val search: (String) -> Unit,
+    private val save: suspend (TrackEntity) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(LiveSongState())
     val state: StateFlow<LiveSongState> = _state.asStateFlow()
@@ -89,7 +97,8 @@ class LiveSong(
             else -> asked
         }
         val adding = asked && !inLibrary && phase !is DownloadPhase.Failed
-        return liveSongButton(state.onAir, match, state.lookup != null, starred, inLibrary, adding)
+        val shownAdding = if (library.add == OutsideAdd.Save) match != null && match.id in library.saved else adding
+        return liveSongButton(state.onAir, match, state.lookup != null, starred, inLibrary, shownAdding, library.add)
     }
 
     suspend fun tap(library: () -> LibraryNow): SongTap {
@@ -124,6 +133,11 @@ class LiveSong(
                 if (!add(song)) return SongTap.Failed
                 _state.update { if (same(it.onAir, air)) it.copy(requested = it.requested + match.id) else it }
                 SongTap.Adding(song)
+            }
+            is LiveSongButton.Save -> {
+                val song = match?.let { found.songs[it.id] } ?: return SongTap.Failed
+                save(song)
+                SongTap.Saving(song)
             }
         }
     }

@@ -63,7 +63,12 @@ class SettingsHeldWindowTest {
                 // The page itself, under the banner and within its width.
                 val below = nodes.filter { it !== banner && it.boundsInRoot.top >= top.bottom && it.boundsInRoot.left >= top.left - 1 }
                 assertTrue("$where's words under it", below.any { it.name().isNotBlank() })
-                if (signedOut) assertTrue("the sign-in page's Octo under it", below.any { it.name() == "Octo" })
+                if (signedOut) {
+                    assertTrue("the sign-in page's title under it", below.any { it.name() == "Welcome to Octo" })
+                    val again = s.nodes(merged = true).first { it.name() == SETTINGS_TRY_AGAIN && it.clickable }
+                    val octopus = nodes.single { it.name() == "Octo" }
+                    assertTrue("its octopus stands clear of it", octopus.boundsInRoot.top > again.boundsInRoot.bottom)
+                }
                 if (System.getenv("OCTO_SHOTS") == "1") {
                     val out = File(System.getenv("OCTO_SHOTS_DIR") ?: "build/shots").apply { mkdirs() }
                     val image = s.settle(700)

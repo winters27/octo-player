@@ -77,6 +77,9 @@ import app.winters.octo.songfix.SongFixSubmitKind
 import app.winters.octo.songfix.SongFixTarget
 import app.winters.octo.songfix.SongFixWords
 import app.winters.octo.subsonic.FixIssue
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.refusalNote
+import app.winters.octo.server.songFixIssues
 import app.winters.octo.subsonic.PutBackInfo
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.WrongVersionKind
@@ -245,8 +248,9 @@ private fun ColumnScope.SongFixDialog(
                                     ?: if (!current.hasAnyAction) SongFixWords.NOTHING_AVAILABLE else null
                                 reason?.let { NoticeBanner(it, error = false) }
                             }
+                            if (!app.outsideMusic.savesOutside) NoticeBanner(refusalNote(app.outsideMusic, OutsideAdd.None), error = false)
                             Column(verticalArrangement = Arrangement.spacedBy(Space.S)) {
-                                FixIssue.entries.forEach { issue ->
+                                songFixIssues(app.outsideMusic.savesOutside, FixIssue.entries).forEach { issue ->
                                     val chosen = current.selectedIssue == issue
                                     IssueCard(
                                         issue = issue,

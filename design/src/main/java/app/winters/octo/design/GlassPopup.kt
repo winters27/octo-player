@@ -63,7 +63,8 @@ data class PopupSpot(
 }
 
 // Places a pop-up of `size` in a window of `window`, keeping `margin` clear of
-// every edge and of the system bars (`top` and `bottom` tall). It goes under
+// the top and bottom edges and of the system bars (`top` and `bottom` tall),
+// and `sideMargin` clear of the sides. It goes under
 // the control, `gap` away, when it fits there; over it when only that fits;
 // otherwise on the roomier side, pushed back inside. It lines up with the
 // control's start edge, or its end edge when the control is on the far half
@@ -79,9 +80,10 @@ fun placePopup(
     top: Int = 0,
     bottom: Int = 0,
     keepAbove: Boolean? = null,
+    sideMargin: Int = margin,
 ): PopupSpot {
-    val left = margin
-    val right = window.width - margin
+    val left = sideMargin
+    val right = window.width - sideMargin
     val roof = top + margin
     val floor = window.height - bottom - margin
     // Too big to fit, it keeps to the start and the top.
@@ -112,7 +114,11 @@ fun placePopup(
 
 private val PopupShape = RoundedCornerShape(20.dp)
 
+// A pop-up keeps 12dp from the screen's top and bottom (and the system
+// bars), and the page's own 20dp at its sides, so a menu never reaches past
+// the edge the page's words line up on.
 private val EdgeMargin = 12.dp
+private val SideMargin = 20.dp
 private val AnchorGap = 6.dp
 
 // The widest a pop-up gets, so a menu stays a menu on a wide screen.
@@ -260,12 +266,13 @@ private fun PopupBody(
         ) { measurables, constraints ->
             val window = IntSize(constraints.maxWidth, constraints.maxHeight)
             val margin = EdgeMargin.roundToPx()
-            val widest = minOf(maxWidth.roundToPx(), window.width - margin * 2).coerceAtLeast(0)
+            val side = SideMargin.roundToPx()
+            val widest = minOf(maxWidth.roundToPx(), window.width - side * 2).coerceAtLeast(0)
             val room = window.height - top - bottom - margin * 2
             val tallest = minOf((window.height * heightShare).toInt(), room).coerceAtLeast(0)
             val card = measurables.first().measure(Constraints(maxWidth = widest, maxHeight = tallest))
             val size = IntSize(card.width, card.height)
-            val spot = placePopup(anchor, size, window, margin, AnchorGap.roundToPx(), top, bottom, placing.keepAbove)
+            val spot = placePopup(anchor, size, window, margin, AnchorGap.roundToPx(), top, bottom, placing.keepAbove, sideMargin = side)
             if (placing.keepAbove == null && !spot.centred) placing.keepAbove = spot.above
             placing.spot = spot
             placing.card = IntRect(IntOffset(spot.x, spot.y), size)

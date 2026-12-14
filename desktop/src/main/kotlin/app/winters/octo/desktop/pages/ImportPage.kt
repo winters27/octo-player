@@ -53,6 +53,10 @@ import app.winters.octo.subsonic.ImportTrack
 import app.winters.octo.subsonic.ImportTrackState
 import app.winters.octo.subsonic.TrickleState
 import app.winters.octo.ui.imports.GET_MISSING_SONGS
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.importGetMissingShown
+import app.winters.octo.server.importMissingNote
+import app.winters.octo.server.importRetryShown
 import app.winters.octo.ui.imports.GET_MY_MUSIC
 import app.winters.octo.ui.imports.IMPORT
 import app.winters.octo.ui.imports.KEEP_AS_PLAYLIST
@@ -102,17 +106,17 @@ fun ImportPage(app: AppState, visit: Visit) {
             add(PageSection("get", GET_MY_MUSIC, OctoIcons.Download, detail = getDetail(model)) { GetMyMusicSection(model, services) })
         }
         add(PageSection("link", "Public link", OctoIcons.Link, detail = "A Spotify playlist or album") { LinkSection(model, files = services != null) })
-        add(PageSection("lists", "Your lists", OctoIcons.Playlists, detail = listsDetail(overview)) { ListsSection(model, overview) })
+        add(PageSection("lists", "Your lists", OctoIcons.Playlists, detail = listsDetail(overview)) { ListsSection(model, overview, app.outsideMusic) })
         add(
             PageSection(
                 "trickle",
                 "Trickle",
                 OctoIcons.Downloading,
                 detail = "Getting your missing songs",
-                trailing = if (trickle.stage == TrickleState.Idle && trickle.queued == 0) null else {
+                trailing = if ((trickle.stage == TrickleState.Idle && trickle.queued == 0) || !importRetryShown(app.outsideMusic)) null else {
                     { PauseSwitch(model, trickle.stage == TrickleState.Paused) }
                 },
-            ) { TrickleSection(model, overview) },
+            ) { TrickleSection(model, overview, app.outsideMusic) },
         )
     }
     // A list file dropped anywhere on the page is sent, once the server takes files.
@@ -167,13 +171,13 @@ private fun LinkRow(model: ImportModel) {
 }
 
 @Composable
-private fun ListsSection(model: ImportModel, overview: ImportOverview) {
+private fun ListsSection(model: ImportModel, overview: ImportOverview, mode: OutsideMusic) {
     overview.libraryProblem?.let { Txt(it, DesktopType.body, OctoColors.SignalOrange, Modifier.padding(horizontal = RowInset), maxLines = 4) }
     Said(model)
     val openId = model.openId
     val opened = overview.lists.firstOrNull { it.id == openId }
     if (opened != null) {
-        OpenedList(model, opened)
+        OpenedList(model, opened, mode)
         return
     }
     if (overview.lists.isEmpty()) {
@@ -187,14 +191,14 @@ private fun ListsSection(model: ImportModel, overview: ImportOverview) {
         return
     }
     Rows {
-        overview.lists.forEach { list -> ListRow(model, list) }
+        overview.lists.forEach { list -> ListRow(model, list, mode) }
     }
 }
 
 // One list: its name and where it is from, what the library has of it, and
 // its two switches. A click on its name opens its songs.
 @Composable
-private fun ListRow(model: ImportModel, list: ImportListSummary) {
+private fun ListRow(model: ImportModel, list: ImportListSummary, mode: OutsideMusic) {
     Column(Modifier.fillMaxWidth().padding(horizontal = RowInset, vertical = Space.L), verticalArrangement = Arrangement.spacedBy(Space.S)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
             Column(
@@ -214,7 +218,11 @@ private fun ListRow(model: ImportModel, list: ImportListSummary) {
         list.playlistNote?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, maxLines = 2) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xl)) {
             LabelledSwitch(KEEP_AS_PLAYLIST, list.keepPlaylist, enabled = !model.working) { model.keepPlaylist(list.id, it) }
-            LabelledSwitch(GET_MISSING_SONGS, list.getMissing, enabled = !model.working) { model.getMissing(list.id, it) }
+            if (importGetMissingShown(mode)) {
+                LabelledSwitch(GET_MISSING_SONGS, list.getMissing, enabled = !model.working) { model.getMissing(list.id, it) }
+            } else {
+                importMissingNote(mode)?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, Modifier.weight(1f, fill = false), maxLines = 2) }
+            }
             Box(Modifier.weight(1f))
             if (list.readsAgain) RowAction("Read again", { model.readList(list.id) }, enabled = !model.working)
             val popups = LocalPopups.current
@@ -255,7 +263,7 @@ private fun PauseSwitch(model: ImportModel, paused: Boolean) {
 }
 
 @Composable
-private fun OpenedList(model: ImportModel, list: ImportListSummary) {
+private fun OpenedList(model: ImportModel, list: ImportListSummary, mode: OutsideMusic) {
     val detail = model.detail?.takeIf { it.list.id == list.id }
     Rows {
         SettingRow(list.name, "${list.countsLine()}. ${list.originLine()}") {
@@ -267,7 +275,10 @@ private fun OpenedList(model: ImportModel, list: ImportListSummary) {
         return
     }
     val askable = detail.tracks.filter { it.stage.askable }
-    if (askable.isNotEmpty() && !list.getMissing) {
+    val missingNote = importMissingNote(mode)
+    if (missingNote != null && askable.isNotEmpty()) {
+        Rows { SettingRow(missingNote, null) }
+    } else if (askable.isNotEmpty() && !list.getMissing) {
         Rows {
             ActionRow(
                 "Get the ${askable.size} missing ${if (askable.size == 1) "song" else "songs"} now",
@@ -313,11 +324,12 @@ private fun stateColor(state: ImportTrackState) = when (state) {
 }
 
 @Composable
-private fun TrickleSection(model: ImportModel, overview: ImportOverview) {
+private fun TrickleSection(model: ImportModel, overview: ImportOverview, mode: OutsideMusic) {
     val trickle = overview.trickle
+    val retries = importRetryShown(mode)
     Rows {
         SettingRow(trickle.title(), trickle.line()) {
-            if (trickle.notFound > 0) RowAction("Try not found again", { model.retry() }, enabled = !model.working)
+            if (trickle.notFound > 0 && retries) RowAction("Try not found again", { model.retry() }, enabled = !model.working)
         }
         if (trickle.done + trickle.notFound + trickle.skipped > 0) {
             ActionRow("Clear finished", "Forget the songs fetched, not found or skipped. The songs themselves stay.", "Clear", model::clearFinished, enabled = !model.working)
@@ -332,7 +344,7 @@ private fun TrickleSection(model: ImportModel, overview: ImportOverview) {
     if (trickle.recent.isNotEmpty()) {
         Group("Lately") {
             trickle.recent.forEach { track ->
-                TrackRow(track, if (track.stage == ImportTrackState.NotFound || track.stage == ImportTrackState.Skipped) {
+                TrackRow(track, if (retries && (track.stage == ImportTrackState.NotFound || track.stage == ImportTrackState.Skipped)) {
                     { RowAction("Try again", { model.retry(listOf(track.key)) }, enabled = !model.working) }
                 } else null)
             }

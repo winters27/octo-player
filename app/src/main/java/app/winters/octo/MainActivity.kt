@@ -70,6 +70,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var updates: AppUpdates
     // Family links and family notices.
     @Inject lateinit var family: FamilyHub
+    // The server's extensions, read again on coming back (Outside music).
+    @Inject lateinit var sessions: app.winters.octo.data.SessionRepository
     // Lists shared to Octo, for Import.
     @Inject lateinit var imports: ImportInbox
     // The theme showing, kept where the first frame can read it.
@@ -221,6 +223,7 @@ class MainActivity : ComponentActivity() {
         playback.connect()
         // A queue left on another device may be waiting on the server.
         queueSync.check()
+        sessions.refreshExtensions()
         totals.foreground()
         versionFeed.foreground()
     }

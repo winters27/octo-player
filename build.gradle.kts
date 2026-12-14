@@ -33,6 +33,11 @@ subprojects {
         environment("TMP", scratch.absolutePath)
         environment("TEMP", scratch.absolutePath)
         environment("TMPDIR", scratch.absolutePath)
+        // Tests read and write emoji in text and file names; a host without a UTF-8 locale
+        // gives the JVM ASCII file names (sun.jnu.encoding follows only the locale).
+        environment("LC_ALL", "C.UTF-8")
+        defaultCharacterEncoding = "UTF-8"
+        jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")
         doFirst {
             TestTemp.pruneStale(scratch)
             TestTemp.empty(scratch, "from an earlier run")

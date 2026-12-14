@@ -15,6 +15,9 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
+private const val NO_EXTENSIONS =
+    """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"octo","serverVersion":"1","openSubsonic":true,"openSubsonicExtensions":[]}}"""
+
 class ClientTest {
     private val server = MockWebServer()
     private val password = "correct horse battery staple"
@@ -76,6 +79,29 @@ class ClientTest {
         val second = server.takeRequest().url
         assertNotEquals(first.queryParameter("s"), second.queryParameter("s"))
         assertNotEquals(first.queryParameter("t"), second.queryParameter("t"))
+    }
+
+    @Test
+    fun anEmptyExtensionsAnswerIsAskedOnceMore() = runTest {
+        server.enqueue(MockResponse.Builder().body(NO_EXTENSIONS).build())
+        answer("getOpenSubsonicExtensions")
+        assertEquals(6, client().extensionsWithRetry().size)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun aFailedExtensionsAnswerIsAskedOnceMore() = runTest {
+        server.enqueue(MockResponse.Builder().code(503).build())
+        answer("getOpenSubsonicExtensions")
+        assertEquals(6, client().extensionsWithRetry().size)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun aListedExtensionsAnswerIsAskedOnce() = runTest {
+        answer("getOpenSubsonicExtensions")
+        assertEquals(6, client().extensionsWithRetry().size)
+        assertEquals(1, server.requestCount)
     }
 
     @Test

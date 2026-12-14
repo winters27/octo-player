@@ -293,7 +293,7 @@ fun ColumnScope.QueueSheet(
         RadioMixBar(
             effectivePercent = radioEffectivePercent,
             isRetuning = activeRadio.isRetuning,
-            hasNotice = activeRadio.shortfallNotice != null,
+            hasNotice = activeRadio.shownNotice != null,
             onClick = onOpenRadioMix,
         )
     }

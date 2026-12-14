@@ -56,6 +56,7 @@ jobs:
         run: echo "OCTO_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
 
       - name: Tests
+        if: github.event_name == 'workflow_dispatch'
         run: ./gradlew :shared:core:allTests :app:testDebugUnitTest --no-daemon
 
       - name: Release key

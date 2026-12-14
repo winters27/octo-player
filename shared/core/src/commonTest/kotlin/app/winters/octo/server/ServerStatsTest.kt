@@ -22,9 +22,10 @@ class ServerStatsTest {
 
     @Test
     fun whatItOffersIsSaidWithoutItsMachinery() {
-        assertEquals("Offers synced lyrics and adding songs you find online to your library.", serverOffers(lyrics = true, adds = true))
-        assertEquals("Offers synced lyrics.", serverOffers(lyrics = true, adds = false))
-        assertNull(serverOffers(lyrics = false, adds = false))
+        val mode = OutsideMusic.Unreported
+        assertEquals("Offers synced lyrics and adding songs you find online to your library.", serverOffers(lyrics = true, adds = true, mode = mode))
+        assertEquals("Offers synced lyrics.", serverOffers(lyrics = true, adds = false, mode = mode))
+        assertNull(serverOffers(lyrics = false, adds = false, mode = mode))
     }
 
     @Test

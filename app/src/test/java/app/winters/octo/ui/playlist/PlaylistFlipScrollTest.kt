@@ -32,7 +32,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 // 20,000 is first visible keeps that row first: a family pull keeps every
 // row's key, so the next generation finds the row by it even though 100
 // songs came in above it; a pull that is not the family's gives fresh keys,
-// and the next generation reads around the place the row stood.
+// and the next generation reads around the place the row stood. A pull that
+// comes once the new rows are drawn, but before the screen has moved to the
+// row's new place, keeps it too.
 @RunWith(RobolectricTestRunner::class)
 class PlaylistFlipScrollTest {
     private val db = openTestCatalog()
@@ -79,6 +81,34 @@ class PlaylistFlipScrollTest {
             shown.settle(until = { handle.presented > beforeFresh && handle.presented == handle.generationNow })
             val fresh = anchors.last { it.generation > beforeFresh }
             assertEquals("the screen keeps the row's place", 5_100, fresh.index)
+            assertEquals("song5000", shown.peek(5_100)!!.row.track.id)
+        }
+    }
+
+    @Test
+    fun aFlipBeforeTheScreenMovesKeepsTheRowInView() = timed(120) {
+        db.songs(0 until 20_100)
+        sets.playlistOf("p", 20_000)
+        val owners = WorkOwners()
+        val handle = ListHandle<Unit, PlaylistRowView>(scope, Unit, { PlaylistLoader(db, sets, "p", owners.walk()) }, ListReads.Plain, { _, l -> db.tableChanges(l.tables) })
+        val anchors = CopyOnWriteArrayList<Reanchor>()
+        Presented(handle.pages, scope).use { shown ->
+            scope.launch { handle.reanchors.collect { anchors += it } }
+            shown.settle()
+            shown.get(5_000)
+            shown.settle()
+            handle.visible(shown.get(5_000)!!.key)
+
+            val before = handle.presented
+            sets.writeBack(db, "p", (20_000 until 20_100).map { NewItem("song$it", "k$it") } + db.shownRows("p").kept())
+            shown.settle(until = { handle.presented > before && handle.presented == handle.generationNow && anchors.last().generation == handle.presented })
+            assertEquals(5_100, anchors.last().index)
+            assertEquals("the screen still draws its old place", "song4900", shown.get(5_000)!!.row.track.id)
+
+            val beforeFresh = handle.presented
+            sets.writeBack(db, "p", db.shownRows("p").map { NewItem(it.trackId, it.relinkKey) })
+            shown.settle(until = { handle.presented > beforeFresh && handle.presented == handle.generationNow && anchors.last().generation == handle.presented })
+            assertEquals("the screen keeps the row's place", 5_100, anchors.last().index)
             assertEquals("song5000", shown.peek(5_100)!!.row.track.id)
         }
     }

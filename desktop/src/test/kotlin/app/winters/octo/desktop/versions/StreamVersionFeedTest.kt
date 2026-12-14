@@ -6,8 +6,11 @@ import app.winters.octo.subsonic.STREAM_VERSION_CHANGES_EXTENSION
 import app.winters.octo.subsonic.Song
 import app.winters.octo.versions.FeedPlan
 import app.winters.octo.versions.StreamVersionCursor
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +58,33 @@ class StreamVersionFeedTest {
             // Another run reads on from the kept cursor.
             StreamVersionFeed(this, settings, { connection }) {}.refresh()
             assertEquals(listOf(null, "7", "8"), since)
+        }
+    }
+
+    // Red when a change made while a read is on its way joins that read: the
+    // first read has its answer, and is still handing it on, when it comes.
+    @Test(timeout = 30_000)
+    fun aChangeMadeDuringAReadIsReadByOneThatStartsAfterIt() = runBlocking {
+        FakeServer().use { server ->
+            server.answerBy("getStreamVersionChanges") { request ->
+                when (request.url.queryParameter("since")) {
+                    null -> server.ok(changes("e1", 4, ""), "octo")
+                    else -> server.ok(changes("e1", 5, """{"seq":5,"ids":["tr-1"]}"""), "octo")
+                }
+            }
+            val settings = SettingsStore(File(temp.root, "settings.json"), 0)
+            val connection = server.connection(listOf("$STREAM_VERSION_CHANGES_EXTENSION:1"))
+            val plans = mutableListOf<FeedPlan>()
+            lateinit var feed: StreamVersionFeed
+            lateinit var change: Job
+            feed = StreamVersionFeed(this, settings, { connection }) {
+                plans += it
+                if (plans.size == 1) change = launch(start = CoroutineStart.UNDISPATCHED) { feed.refreshAfterChange() }
+            }
+            feed.refresh()
+            change.join()
+            assertEquals("5 e1", settings.current.versionCursors[""])
+            assertEquals(setOf("tr-1"), plans.last().dropIds)
         }
     }
 

@@ -73,6 +73,7 @@ import app.winters.octo.design.Txt
 import app.winters.octo.design.hoverLift
 import app.winters.octo.design.scrollbar
 import app.winters.octo.desktop.AppState
+import app.winters.octo.server.refusalNote
 import app.winters.octo.desktop.addLiveToServer
 import app.winters.octo.desktop.copyWords
 import app.winters.octo.desktop.dropLive
@@ -286,7 +287,25 @@ fun OnAirButton(app: AppState, live: LiveNow, size: Dp, iconSize: Dp, tint: Colo
         } else {
             IconAction(OctoIcons.AddToLibrary, label, { heart.press() }, size = size, iconSize = iconSize, tint = soft, tooltip = "Not in your library. Press to add it")
         }
-        LiveSongButton.Search -> IconAction(OctoIcons.Add, label, { heart.press() }, size = size, iconSize = iconSize, tint = soft, tooltip = "Octo isn't sure which song this is. Press to search for it")
+        is LiveSongButton.Save -> IconAction(
+            if (button.saved) OctoIcons.Liked else OctoIcons.Like,
+            label,
+            { heart.press(starredNow = starred) },
+            size = size,
+            iconSize = iconSize,
+            tint = if (button.saved) tint else soft,
+            toggled = button.saved,
+            tooltip = if (button.saved) "Saved. Press to take it off Saved" else "Not in your library. Press to save it",
+        )
+        LiveSongButton.Search -> IconAction(
+            OctoIcons.Search,
+            label,
+            { heart.press() },
+            size = size,
+            iconSize = iconSize,
+            tint = soft,
+            tooltip = if (found == null) "Octo isn't sure which song this is. Press to search for it" else "${refusalNote(app.outsideMusic, app.outside.add)} Press to search for it",
+        )
     }
 }
 

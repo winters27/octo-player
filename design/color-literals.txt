@@ -4,6 +4,25 @@ design/src/main/java/app/winters/octo/design/GlassSheet.kt | Color.Black | scrim
 design/src/main/java/app/winters/octo/design/Glaze.kt | Color.Black | mask
 design/src/main/java/app/winters/octo/design/Glaze.kt | Color.Black | mask
 design/src/main/java/app/winters/octo/design/Glaze.kt | Color.Black | mask
+design/src/main/java/app/winters/octo/design/Glaze.kt | Color.White | shadow
+design/src/main/java/app/winters/octo/design/Glaze.kt | Color.White | shadow
+design/src/main/java/app/winters/octo/design/HorizonForm.kt | Color.White | self-contained pill
+design/src/main/java/app/winters/octo/design/HorizonForm.kt | Color(0xFFE9E7F0) | self-contained pill
+design/src/main/java/app/winters/octo/design/HorizonForm.kt | Color(0xFF131019) | self-contained pill
+design/src/main/java/app/winters/octo/design/HorizonForm.kt | Color(0xFF241C36) | self-contained pill
+design/src/main/java/app/winters/octo/design/HorizonForm.kt | Color(0xFF1A1426) | self-contained pill
+design/src/main/java/app/winters/octo/design/HorizonForm.kt | Color.White | self-contained pill
+design/src/main/java/app/winters/octo/design/HorizonForm.kt | Color(0xFF1A1426) | self-contained pill
+design/src/main/java/app/winters/octo/design/HorizonForm.kt | Color.White | self-contained pill
+design/src/main/java/app/winters/octo/design/HorizonScene.kt | Color.White | over-art
+design/src/main/java/app/winters/octo/design/HorizonScene.kt | Color(0xFF7FE7FF) | over-art
+design/src/main/java/app/winters/octo/design/HorizonScene.kt | Color(0xFFFF7AD9) | over-art
+design/src/main/java/app/winters/octo/design/HorizonScene.kt | Color.White | over-art
+design/src/main/java/app/winters/octo/design/HorizonScene.kt | Color.White | over-art
+design/src/main/java/app/winters/octo/design/HorizonScene.kt | Color(0xFF58C8EC) | over-art
+design/src/main/java/app/winters/octo/design/HorizonScene.kt | Color(0xFFF27CC4) | over-art
+design/src/main/java/app/winters/octo/design/HorizonScene.kt | Color.White | over-art
+design/src/main/java/app/winters/octo/design/HorizonScene.kt | Color.White | mask
 design/src/main/java/app/winters/octo/design/Materials.kt | Color(0xFF282828) | over-art
 design/src/main/java/app/winters/octo/design/Materials.kt | Color(0xFF161618) | over-art
 design/src/main/java/app/winters/octo/design/Materials.kt | Color.Black | shadow

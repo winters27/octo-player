@@ -97,7 +97,7 @@ class RadioPoolParityTest {
     fun libraryOnlyLeavesFindsOut() = timed(60) {
         val tracks = library()
         db.putTracks(tracks)
-        val prefs = PlayerPrefs(libraryOnly = true)
+        val prefs = PlayerPrefs(libraryOnlyChoice = true)
         val rig = RadioRig(db, page = 50, prefs = prefs).started()
         val ordered = tracks.sortedWith { a, b -> SqlOrder.text(a.sortKey, b.sortKey).takeIf { it != 0 } ?: SqlOrder.text(a.id, b.id) }
         val seed = tracks[3]

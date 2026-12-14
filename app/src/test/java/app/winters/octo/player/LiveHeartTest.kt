@@ -9,6 +9,7 @@ import app.winters.octo.liveradio.SongLookup
 import app.winters.octo.liveradio.liveShown
 import app.winters.octo.liveradio.liveSongButtonLabel
 import app.winters.octo.liveradio.songLookupOf
+import app.winters.octo.server.OutsideAdd
 import app.winters.octo.playback.LiveNow
 import app.winters.octo.playback.RadioDetails
 import app.winters.octo.playback.radioId
@@ -40,6 +41,7 @@ class LiveHeartTest {
         val liked = mutableSetOf<String>()
         val added = mutableListOf<String>()
         val searched = mutableListOf<String>()
+        val saved = mutableListOf<String>()
         var looks = 0
         var library = LibraryNow()
         val song = LiveSong(
@@ -47,6 +49,7 @@ class LiveHeartTest {
             like = { id, on -> if (on) liked += id else liked -= id; library = library.copy(liked = liked.toSet()) },
             add = { added += it.id; true },
             search = { searched += it },
+            save = { saved += it.id },
         )
 
         fun button() = song.button(song.state.value, library)
@@ -103,6 +106,32 @@ class LiveHeartTest {
         assertEquals(listOf("Ariana Grande Petal"), fake.searched)
         assertTrue(fake.added.isEmpty())
         assertTrue(fake.liked.isEmpty())
+    }
+
+    @Test
+    fun aSaveAccountsOutsideSongShowsTheHeartThatSavesIt() = runTest {
+        val fake = Fake { outside }
+        fake.library = LibraryNow(add = OutsideAdd.Save)
+        fake.song.onAir(petal)
+        fake.song.lookUp()
+        assertEquals(LiveSongButton.Save(saved = false), fake.button())
+        assertEquals("find:9", (fake.tap() as SongTap.Saving).song.id)
+        assertEquals(listOf("find:9"), fake.saved)
+        assertTrue(fake.added.isEmpty())
+        fake.library = fake.library.copy(saved = setOf("find:9"))
+        assertEquals(LiveSongButton.Save(saved = true), fake.button())
+    }
+
+    @Test
+    fun anAccountWithNoAddSearchesForAnOutsideSong() = runTest {
+        val fake = Fake { outside }
+        fake.library = LibraryNow(add = OutsideAdd.None)
+        fake.song.onAir(petal)
+        fake.song.lookUp()
+        assertEquals(LiveSongButton.Search, fake.button())
+        assertEquals(SongTap.Searched("Ariana Grande Petal"), fake.tap())
+        assertTrue(fake.added.isEmpty())
+        assertTrue(fake.saved.isEmpty())
     }
 
     @Test

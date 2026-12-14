@@ -232,7 +232,7 @@ private class AppSearchSource(
 
     override fun signedIn(): Boolean = sessions.state.value is SessionState.SignedIn
 
-    override suspend fun libraryOnly(): Boolean = player.prefs.first().libraryOnly
+    override suspend fun libraryOnly(): Boolean = player.prefs.first().libraryOnly(sessions.outsideMusic.value)
 
     override suspend fun library(key: String): LibraryFound {
         if (key.length < 2) return LibraryFound()

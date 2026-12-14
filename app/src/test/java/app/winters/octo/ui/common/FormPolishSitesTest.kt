@@ -95,7 +95,7 @@ class FormPolishSitesTest {
             "val below = ((scroll.maxValue - scroll.value) / bottom).coerceIn(0f, 1f)",
             "Brush.verticalGradient(*easedStops(1f, 1f - below), startY = size.height - bottom, endY = size.height)",
         ).forEach { assertTrue(it, fades.contains(it)) }
-        assertTrue(screen.contains(".imePadding()\n                .pageFades(scroll)\n                .verticalScroll(scroll),"))
+        assertTrue(screen.contains(".imePadding()\n                    .pageFades(scroll)\n                    .verticalScroll(scroll, overscrollEffect = pull?.withoutVisualEffect()),"))
         assertFalse(screen.contains("topFade("))
         assertTrue(screen.contains("fade = with(density) { BottomFade.roundToPx() },"))
     }

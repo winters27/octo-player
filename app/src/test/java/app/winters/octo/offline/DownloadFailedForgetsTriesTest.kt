@@ -55,7 +55,7 @@ class DownloadFailedForgetsTriesTest {
     fun downloadsCountTheirTriesThroughTheRule() {
         val source = File(System.getProperty("octo.mainSources")!!, "app/winters/octo/offline/OfflineDownloads.kt").readText()
         assertTrue(source.contains("private val tries = DownloadTries()"))
-        assertFalse(source.contains("tries["))
-        assertFalse(source.contains("tries.remove"))
+        assertFalse(Regex("""\btries\[""").containsMatchIn(source))
+        assertFalse(Regex("""\btries\.remove""").containsMatchIn(source))
     }
 }

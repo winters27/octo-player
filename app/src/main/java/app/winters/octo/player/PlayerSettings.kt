@@ -49,12 +49,15 @@ import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.legacyRadioDiscoveryMirror
 import app.winters.octo.radio.needsDiscoveryReconcile
 import app.winters.octo.radio.resolveRadioDiscoveryPercent
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.effectiveLibraryOnly
 import app.winters.octo.theme.AccentChoice
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -118,9 +121,10 @@ data class PlayerPrefs(
     // casting ends by itself (otherwise it pauses).
     val castRenderers: Boolean = true,
     val castKeepPlaying: Boolean = false,
-    // Only songs in the library: albums, search, artists and radio leave
-    // out songs found online.
-    val libraryOnly: Boolean = false,
+    // The person's Library songs only: albums, search, artists and radio
+    // leave out songs found online. Read through libraryOnly(mode), which a
+    // server with songs found online off also turns on.
+    @SerialName("libraryOnly") val libraryOnlyChoice: Boolean = false,
     // What swiping a song row right does.
     val swipeAction: SwipeAction = SwipeAction.PlayNext,
     // The accent the app is drawn in, or the playing cover's.
@@ -148,6 +152,11 @@ data class PlayerPrefs(
 
     // How radio and Autoplay pick their songs.
     val radioTuning: RadioTuning get() = RadioTuning(radioDiscoveryPercent, radioAdventure, radioVariety, radioFavorites)
+
+    // Library songs only as it holds on a server in `mode`. A bare
+    // `libraryOnly` names this function, so a read that forgets the server
+    // does not compile.
+    fun libraryOnly(mode: OutsideMusic): Boolean = effectiveLibraryOnly(libraryOnlyChoice, mode)
 }
 
 // Where songs play from when a server is connected, and how big a stream
@@ -377,7 +386,7 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
             reduceMotion = stored[REDUCE_MOTION] ?: defaults.reduceMotion,
             castRenderers = stored[CAST_RENDERERS] ?: defaults.castRenderers,
             castKeepPlaying = stored[CAST_KEEP_PLAYING] ?: defaults.castKeepPlaying,
-            libraryOnly = stored[LIBRARY_ONLY] ?: defaults.libraryOnly,
+            libraryOnlyChoice = stored[LIBRARY_ONLY] ?: defaults.libraryOnlyChoice,
             swipeAction = choice(stored[SWIPE_ACTION], defaults.swipeAction),
             accent = choice(stored[ACCENT], defaults.accent),
             glassTint = stored[GLASS_TINT] ?: defaults.glassTint,
@@ -571,7 +580,7 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
             it[REDUCE_MOTION] = player.reduceMotion
             it[CAST_RENDERERS] = player.castRenderers
             it[CAST_KEEP_PLAYING] = player.castKeepPlaying
-            it[LIBRARY_ONLY] = player.libraryOnly
+            it[LIBRARY_ONLY] = player.libraryOnlyChoice
             it[SWIPE_ACTION] = player.swipeAction.name
             it[ACCENT] = player.accent.name
             it[GLASS_TINT] = player.glassTint

@@ -110,6 +110,11 @@ struct FormDivider: View {
     }
 }
 
+extension EnvironmentValues {
+    /// The room between a note's glyph and its words.
+    @Entry var formNoteGap: CGFloat = 8
+}
+
 /// What a note under a card is: an aside, an error, or how the connection travels.
 enum FormNoteKind {
     case info, error, encrypted, unencrypted
@@ -120,6 +125,7 @@ enum FormNoteKind {
 struct FormNote: View {
     let kind: FormNoteKind
     let text: String
+    @Environment(\.formNoteGap) private var gap
     @ScaledMetric(relativeTo: .subheadline) private var glyph: CGFloat = 16
 
     init(_ kind: FormNoteKind, _ text: String) {
@@ -128,7 +134,7 @@ struct FormNote: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: gap) {
             // Every glyph in one slot, so every note's words start on one column whichever mark
             // leads, and switching http and https moves only the lock.
             Image(systemName: symbol)
@@ -230,6 +236,7 @@ private struct EntryWell<Content: View>: View {
 /// No `onSubmit` keeps the system's own return key. A read-only entry shows its words and takes no
 /// typing.
 private struct EntryLook: ViewModifier {
+    let font: Font
     let contentType: UITextContentType?
     let keyboardType: UIKeyboardType
     let submitLabel: SubmitLabel
@@ -240,7 +247,7 @@ private struct EntryLook: ViewModifier {
 
     func body(content: Content) -> some View {
         let shaped = content
-            .font(.octoFormValue)
+            .font(font)
             .foregroundStyle(OctoColor.textPrimary)
             .textContentType(contentType)
             .keyboardType(keyboardType)
@@ -271,18 +278,51 @@ struct PlainEntry: View {
     let focus: FocusState<SignInView.Field?>.Binding
     let field: SignInView.Field
     var readOnly = false
+    var font: Font = .octoFormValue
 
     var body: some View {
-        TextField(text: Binding(get: { value }, set: { onChange($0) }), prompt: Text(placeholder).foregroundStyle(OctoColor.textMuted)) {
+        TextField(text: Binding(get: { value }, set: { onChange($0) }), prompt: Text(placeholder).fontWeight(.regular).foregroundStyle(OctoColor.textMuted)) {
             Text(label)
         }
         .focused(focus, equals: field)
-        .modifier(EntryLook(contentType: contentType, keyboardType: keyboardType, submitLabel: submitLabel,
+        .modifier(EntryLook(font: font, contentType: contentType, keyboardType: keyboardType, submitLabel: submitLabel,
                             capitalization: capitalization, autocorrect: autocorrect, onSubmit: onSubmit, readOnly: readOnly))
     }
 }
 
-/// A secret entry with Show and Hide. Its two forms share one focus binding, on the group round them.
+/// A secret's words, hidden or shown. Its two forms share one focus binding, on the group round them.
+struct SecretField: View {
+    let label: String
+    let value: String
+    let onChange: (String) -> Void
+    let placeholder: String
+    let revealed: Bool
+    let contentType: UITextContentType?
+    let submitLabel: SubmitLabel
+    let onSubmit: (() -> Void)?
+    let focus: FocusState<SignInView.Field?>.Binding
+    let field: SignInView.Field
+    var font: Font = .octoFormValue
+
+    var body: some View {
+        Group {
+            if revealed {
+                TextField(text: text, prompt: prompt) { Text(label) }
+            } else {
+                SecureField(text: text, prompt: prompt) { Text(label) }
+            }
+        }
+        .focused(focus, equals: field)
+        .modifier(EntryLook(font: font, contentType: contentType, keyboardType: .default, submitLabel: submitLabel,
+                            capitalization: .never, autocorrect: false, onSubmit: onSubmit, readOnly: false))
+    }
+
+    private var text: Binding<String> { Binding(get: { value }, set: { onChange($0) }) }
+
+    private var prompt: Text { Text(placeholder).fontWeight(.regular).foregroundStyle(OctoColor.textMuted) }
+}
+
+/// A secret entry with Show and Hide after its words.
 struct SecretEntry: View {
     let label: String
     let value: String
@@ -310,25 +350,13 @@ struct SecretEntry: View {
     }
 
     var body: some View {
-        Group {
-            if revealed {
-                TextField(text: text, prompt: prompt) { Text(label) }
-            } else {
-                SecureField(text: text, prompt: prompt) { Text(label) }
-            }
-        }
-        .focused(focus, equals: field)
-        .modifier(EntryLook(contentType: contentType, keyboardType: .default, submitLabel: submitLabel, capitalization: .never,
-                            autocorrect: false, onSubmit: onSubmit, readOnly: false))
+        SecretField(label: label, value: value, onChange: onChange, placeholder: placeholder, revealed: revealed,
+                    contentType: contentType, submitLabel: submitLabel, onSubmit: onSubmit, focus: focus, field: field)
         Button(revealed ? "Hide" : "Show") { revealed.toggle() }
             .font(.octoLabel)
             .foregroundStyle(OctoColor.accent)
             .buttonStyle(.plain)
     }
-
-    private var text: Binding<String> { Binding(get: { value }, set: { onChange($0) }) }
-
-    private var prompt: Text { Text(placeholder).foregroundStyle(OctoColor.textMuted) }
 }
 
 /// A titled field row: the setting's name (with the Optional tag), the line under it, and the

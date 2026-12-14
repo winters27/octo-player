@@ -79,13 +79,14 @@ extension Route {
 enum ShellMeasures {
     static let barHeight: CGFloat = 56
     static let barGap: CGFloat = 10
-    /// How far above the bottom safe area the bar floats.
-    static let barBottomGap: CGFloat = 14
     /// The bar's side margins, and the widest it gets inside them.
     static let sideMargin: CGFloat = 20
     static let maxWidth: CGFloat = 520
-    /// Messages and the downloads pill sit this far above the bottom safe area: just above the bar.
-    static let aboveBar: CGFloat = barBottomGap + barHeight + 10
+    /// How far the bar sits from the screen's bottom edge: the same as from its sides, so the
+    /// bar's round ends follow the phone's rounded corners.
+    static let barEdgeGap: CGFloat = sideMargin
+    /// Messages and the downloads pill sit this far above the screen's bottom edge: just above the bar.
+    static let aboveBar: CGFloat = barEdgeGap + barHeight + 10
     /// Room pages leave under their content for the bar.
     static let clearance: CGFloat = 120
 }
@@ -175,8 +176,9 @@ struct MainShell: View {
                     film: BarFilm.color(settings: ambience, store: colorStore, player: player, palette: palette))
                 .animation(.octoTween(fixed: AmbientTiming.crossMs),
                            value: BarFilm.color(settings: ambience, store: colorStore, player: player, palette: palette))
-                .padding(.bottom, ShellMeasures.barBottomGap)
+                .padding(.bottom, ShellMeasures.barEdgeGap)
                 .frame(maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea(.container, edges: .bottom)
                 .opacity(playerOpen && hasTrack ? 0 : 1)
                 .allowsHitTesting(!(playerOpen && hasTrack))
                 .animation(.octoTween(fixed: 300), value: playerOpen && hasTrack)
@@ -481,6 +483,7 @@ struct AboveBarTrailing<Content: View>: View {
             .padding(.trailing, ShellMeasures.sideMargin)
             .padding(.bottom, ShellMeasures.aboveBar)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .ignoresSafeArea(.container, edges: .bottom)
             .ignoresSafeArea(.keyboard)
     }
 }

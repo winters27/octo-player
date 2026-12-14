@@ -18,8 +18,11 @@ import app.winters.octo.playlists.PieceBody
 import app.winters.octo.subsonic.Song
 import app.winters.octo.testing.counted
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,6 +77,9 @@ class CopyFailureAfterStartTest {
     fun aStreamThatFailsAfterTheStartLeavesTheTappedSong() {
         val first = NetworkQueueRig(songs)
         var later: NetworkQueueRig? = null
+        // A stopped app runs nothing more: the build stays where it stood,
+        // deaf to the cancel, until the test ends.
+        val testEnded = CompletableDeferred<Unit>()
         try {
             val db = first.db
             val server = first.server
@@ -85,7 +91,7 @@ class CopyFailureAfterStartTest {
             first.builds.buildHooks = object : BuildHooks() {
                 override suspend fun beforePage(listId: Long, page: Int) {
                     held.complete(Unit)
-                    CompletableDeferred<Unit>().await()
+                    withContext(NonCancellable) { testEnded.await() }
                 }
             }
             assertTrue(first.play(PlayRequest(ListSpec.Online(OnlineKind.List, "L"), ListStart.Row(tapped, null), shownOverWindow = true)).started)
@@ -93,6 +99,7 @@ class CopyFailureAfterStartTest {
             first.until("the build is about to write") { held.isCompleted }
             first.window.saveState()
             first.settle()
+            val written = first.count("SELECT COUNT(*) FROM server_entry")
             // The app stops.
             first.window.release()
             first.scope.cancel()
@@ -101,6 +108,8 @@ class CopyFailureAfterStartTest {
             // The next launch: its open deletes no row, and its sweep takes
             // the stopped launch's.
             val kept = first.count("SELECT COUNT(*) FROM server_entry")
+            assertTrue("the stopped launch wrote rows", written > 0)
+            assertEquals("the stop deleted no row", written, kept)
             LaunchMark.next()
             CatalogCallback.onOpen(db.openHelper.writableDatabase)
             assertEquals("the open deleted no row", kept, first.count("SELECT COUNT(*) FROM server_entry"))
@@ -128,6 +137,8 @@ class CopyFailureAfterStartTest {
             assertEquals(0, back.count("SELECT COUNT(*) FROM server_head WHERE owner LIKE '${WorkOwners.marked("queue:")}%'"))
             assertEquals(0, back.count("SELECT COUNT(*) FROM server_key"))
         } finally {
+            testEnded.complete(Unit)
+            runBlocking { first.store.scope.coroutineContext.job.join() }
             // The later rig holds the first one's database and server.
             val back = later
             if (back == null) {

@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.design.ButtonSize
@@ -80,7 +81,6 @@ import app.winters.octo.design.GlazeButton
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
-import app.winters.octo.design.Spinner
 import app.winters.octo.design.raisedPanel
 import app.winters.octo.player.capMiddle
 import app.winters.octo.player.rememberCapHeightPx
@@ -522,35 +522,22 @@ private fun RemoveButton(name: String, onClick: () -> Unit) {
     }
 }
 
-// One status row: what is happening, in the row's words, with a spinner at
-// its end while it goes on.
-@Composable
-fun FormStatusRow(text: String, busy: Boolean) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = RowSides, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(text, style = OctoType.formName, color = OctoColors.TextPrimary, modifier = Modifier.weight(1f))
-        if (busy) Spinner(size = 20.dp)
-    }
-}
-
 // A note under its card, on the content edge: a glyph (the accent's info by
 // default; the locks for how the connection travels) on the middle of the
 // first line's capitals at any font scale, and words a step quieter than
-// the rows'.
+// the rows'. `gap` is the room between the two.
 @Composable
 fun FormNote(
     text: String,
     modifier: Modifier = Modifier,
     @DrawableRes icon: Int = OctoIcons.Info,
     iconTint: Color = OctoColors.Accent,
+    gap: Dp = 8.dp,
 ) {
     val cap = rememberCapHeightPx(OctoType.formNote)
     Row(
         modifier.fillMaxWidth().padding(start = RowSides, end = RowSides, top = NoteGap),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         Icon(octoIcon(icon), contentDescription = null, tint = iconTint, modifier = Modifier.alignBy { it.measuredHeight / 2 }.size(16.dp))
         Text(text, style = OctoType.formNote, color = OctoColors.TextSecondary, modifier = Modifier.weight(1f).alignBy { capMiddle(it[FirstBaseline].toFloat(), cap).roundToInt() })
@@ -568,6 +555,7 @@ fun FormError(
     modifier: Modifier = Modifier,
     @DrawableRes icon: Int = OctoIcons.Error,
     onClick: (() -> Unit)? = null,
+    gap: Dp = 8.dp,
 ) {
     val red = OctoColors.ErrorWords
     val cap = rememberCapHeightPx(OctoType.formNote)
@@ -577,7 +565,7 @@ fun FormError(
             .padding(start = RowSides, end = RowSides, top = NoteGap)
             .then(if (onClick != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         Icon(octoIcon(icon), contentDescription = null, tint = red, modifier = Modifier.alignBy { it.measuredHeight / 2 }.size(16.dp))
         Text(text, style = OctoType.formNote, color = red, modifier = Modifier.weight(1f).alignBy { capMiddle(it[FirstBaseline].toFloat(), cap).roundToInt() })
@@ -600,9 +588,11 @@ fun OptionalTag(modifier: Modifier = Modifier) {
 }
 
 // Whether a field took focus since the callout started waiting: a field the
-// person moves into ends the wait where they are.
+// person moves into ends the wait where they are. `row` is the joined field
+// that holds focus now, if one does.
 class CalloutFocus {
     var taken by mutableStateOf(false)
+    var row by mutableStateOf<LayoutCoordinates?>(null)
 }
 
 // What a callout scrolls and reads, from the page that hosts it: the scroll,

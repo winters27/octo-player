@@ -292,11 +292,13 @@ struct RoundPlayShuffle: View {
 struct GlassMoreMenu<Content: View>: View {
     var icon: OctoIcon = .more
     var label = "More"
+    var quiet = false
     let content: Content
 
-    init(icon: OctoIcon = .more, label: String = "More", @ViewBuilder content: () -> Content) {
+    init(icon: OctoIcon = .more, label: String = "More", quiet: Bool = false, @ViewBuilder content: () -> Content) {
         self.icon = icon
         self.label = label
+        self.quiet = quiet
         self.content = content()
     }
 
@@ -304,11 +306,17 @@ struct GlassMoreMenu<Content: View>: View {
         Menu {
             content
         } label: {
-            IconView(icon, size: 17, color: OctoColor.textPrimary)
-                .frame(width: 34, height: 34)
-                .octoGlass(Circle(), interactive: true)
-                .frame(width: 48, height: 48)
-                .contentShape(Circle())
+            if quiet {
+                IconView(icon, size: 28, color: OctoColor.textPrimary.opacity(quietIconOpacity))
+                    .frame(width: 48, height: 48)
+                    .contentShape(Circle())
+            } else {
+                IconView(icon, size: 17, color: OctoColor.textPrimary)
+                    .frame(width: 34, height: 34)
+                    .octoGlass(Circle(), interactive: true)
+                    .frame(width: 48, height: 48)
+                    .contentShape(Circle())
+            }
         }
         .accessibilityLabel(label)
     }

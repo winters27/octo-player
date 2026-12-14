@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import app.winters.octo.data.userMessage
 import app.winters.octo.discovery.DownloadPhase
 import app.winters.octo.discovery.Downloads
+import app.winters.octo.discovery.OutsideMode
+import app.winters.octo.family.FamilyHub
 import app.winters.octo.liveradio.AddResult
 import app.winters.octo.liveradio.KeptStations
 import app.winters.octo.liveradio.LiveLookup
@@ -58,14 +60,17 @@ class LivePlayerViewModel @Inject constructor(
     private val controls: ServerControls,
     private val feedback: Feedback,
     private val searches: SearchAsks,
+    private val outside: OutsideMode,
+    private val family: FamilyHub,
 ) : ViewModel() {
     // The song button weighs the same look the cover came from: kept per
     // song, so Octo is asked again only when that look could not reach it.
     private val song = LiveSong(
         look = { air, again -> lookup.look(air, again) },
         like = { id, on -> if (likes.isLiked(id) != on) likes.toggle(id) },
-        add = { track -> downloads.request(track) },
+        add = { track -> outside.addOutside(track).asked },
         search = searches::ask,
+        save = { track -> family.toggleSaved(track.id, track.title) },
     )
 
     // The likes of the song on air only: the library song it matched, and
@@ -75,9 +80,10 @@ class LivePlayerViewModel @Inject constructor(
         listOfNotNull(match?.id, match?.let { adoptions.orEmpty()[it.id] })
     }.distinctUntilChanged().flatMapLatest { ids -> likes.likedAmong(ids) }
 
-    private val library: StateFlow<LibraryNow> = combine(liked, downloads.phases, downloads.adoptions) { liked, phases, adoptions ->
-        LibraryNow(liked, phases, adoptions.orEmpty())
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryNow())
+    private val library: StateFlow<LibraryNow> =
+        combine(liked, downloads.phases, downloads.adoptions, outside.actions, family.savedIds) { liked, phases, adoptions, actions, saved ->
+            LibraryNow(liked, phases, adoptions.orEmpty(), actions.add, saved)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryNow())
 
     // The button for the song on air: the heart, the plus that adds it or
     // searches for it, or none.
@@ -120,7 +126,7 @@ class LivePlayerViewModel @Inject constructor(
                 is SongTap.Hearted -> feedback.done("Added to Liked songs")
                 is SongTap.Adding -> feedback.done("Adding ${outcome.song.title} to your library")
                 SongTap.Failed -> feedback.show("Could not add this song")
-                is SongTap.Unhearted, is SongTap.Searched, SongTap.Ignored -> Unit
+                is SongTap.Unhearted, is SongTap.Searched, is SongTap.Saving, SongTap.Ignored -> Unit
             }
         }
     }

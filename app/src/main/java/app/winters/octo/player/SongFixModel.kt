@@ -24,6 +24,7 @@ import app.winters.octo.songfix.SongFixEvent
 import app.winters.octo.songfix.SongFixSheetState
 import app.winters.octo.songfix.SongFixTarget
 import app.winters.octo.songfix.SongFixWords
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.songfix.on
 import app.winters.octo.subsonic.FixIssue
 import app.winters.octo.subsonic.ReloadMode
@@ -936,7 +937,7 @@ class AppSongFixPort internal constructor(
         playback.restartFresh(entryId)
     }
 
-    override suspend fun readFeed() = feed.refresh()
+    override suspend fun readFeed() = feed.refreshAfterChange()
 
     override fun followManualPick(songId: String, title: String, searchId: String) {
         serverDownloads.follow(songId, title, searchId)
@@ -958,7 +959,7 @@ class AppSongFixPort internal constructor(
                 preservePosition = reloadMode == ReloadMode.KeepPosition,
                 reloadIfPlaying = reloadMode != ReloadMode.None,
             )
-            feed.refreshInBackground()
+            feed.refreshAfterChangeSoon()
         }
         when {
             wasPutBack -> feedback.done(SongFixWords.PUT_BACK_DONE)
@@ -983,7 +984,7 @@ class AppSongFixPort internal constructor(
                                     preservePosition = revertedMode == ReloadMode.KeepPosition,
                                     reloadIfPlaying = revertedMode != ReloadMode.None,
                                 )
-                                feed.refreshInBackground()
+                                feed.refreshAfterChangeSoon()
                             },
                             showDone = feedback::done,
                             showMessage = { message -> feedback.show(message) },
@@ -1036,7 +1037,12 @@ class AppSongFixPort internal constructor(
 class SongFixViewModel @Inject constructor(
     port: AppSongFixPort,
     watcher: SongFixWatcher,
+    sessions: SessionRepository,
 ) : ViewModel() {
+    // The server's Outside music: while it saves no song found online the
+    // chooser keeps only the details fix.
+    val outsideMusic: StateFlow<OutsideMusic> = sessions.outsideMusic
+
     private val controller = SongFixController(
         scope = viewModelScope,
         port = port,

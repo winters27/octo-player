@@ -30,8 +30,6 @@ desktop/src/main/kotlin/app/winters/octo/desktop/pages/SettingsPictures.kt | Col
 desktop/src/main/kotlin/app/winters/octo/desktop/pages/SettingsPictures.kt | Color(0xFFD7A35E) | over-art
 desktop/src/main/kotlin/app/winters/octo/desktop/pages/SettingsPictures.kt | Color.White | over-art
 desktop/src/main/kotlin/app/winters/octo/desktop/pages/SettingsPictures.kt | Color.White | over-art
-desktop/src/main/kotlin/app/winters/octo/desktop/pages/SignInPage.kt | Color(0xFF1A1A1E) | over-art
-desktop/src/main/kotlin/app/winters/octo/desktop/pages/SignInPage.kt | Color.Black | over-art
 desktop/src/main/kotlin/app/winters/octo/desktop/sound/EqCurve.kt | Color.White | self-contained pill
 desktop/src/main/kotlin/app/winters/octo/desktop/sound/EqCurve.kt | Color.Black | self-contained pill
 desktop/src/main/kotlin/app/winters/octo/desktop/system/MiniPlayer.kt | Color.Black | over-art

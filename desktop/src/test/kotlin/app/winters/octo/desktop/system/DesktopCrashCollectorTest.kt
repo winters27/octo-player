@@ -114,17 +114,25 @@ class DesktopCrashCollectorTest {
     fun anHsErrFileBecomesANativeReportAndIsDeleted() {
         val dir = Files.createTempDirectory("octo-hsdir").toFile()
         try {
-            val text = HsErrSample.text("jna111.tmp")
-            val file = File(dir, "hs_err_pid4242.log").apply { writeText(text) }
-            now = file.lastModified() + 1_000
+            val crashedAt = ms(10, 0, 9)
+            val file = File(dir, "hs_err_pid4242.log").apply {
+                writeText(HsErrSample.text("jna111.tmp"))
+                setLastModified(crashedAt)
+            }
+            now = crashedAt + 1_000
             collector(listOf(dir)).run()
             val first = store().list().single().report
             assertEquals("native", first.kind)
             assertTrue(!file.exists())
-            val other = File(dir, "hs_err_pid4243.log").apply { writeText(HsErrSample.text("jna222.tmp").replace("12.500000", "13.500000")) }
-            now = other.lastModified() + 1_000
+            val other = File(dir, "hs_err_pid4243.log").apply {
+                writeText(HsErrSample.text("jna222.tmp").replace("10:00:09", "10:00:10").replace("12.500000", "13.500000"))
+                setLastModified(ms(10, 0, 10))
+            }
+            now = ms(10, 0, 11)
             collector(listOf(dir)).run()
-            assertTrue(store().list().all { it.report.signature == first.signature })
+            val both = store().list()
+            assertEquals(2, both.size)
+            assertTrue(both.all { it.report.signature == first.signature })
         } finally {
             dir.deleteRecursively()
         }

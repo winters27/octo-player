@@ -15,6 +15,11 @@ class ServerFactsTest {
         )
         assertEquals("Offers synced lyrics.", offersOf(setOf("octoLyrics:1")))
         assertNull(offersOf(setOf("formPost:1")))
+        assertEquals(
+            "Offers synced lyrics. Plays songs found online. This server doesn't save them.",
+            offersOf(setOf("songLyrics:1", "octoAcquisitions:1", "octoOutsideMusic:2")),
+        )
+        assertEquals("Songs found online are off on this server.", offersOf(setOf("octoAcquisitions:1", "octoOutsideMusic:1")))
     }
 
     @Test

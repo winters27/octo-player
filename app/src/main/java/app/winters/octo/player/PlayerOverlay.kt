@@ -219,6 +219,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
     val activeRadio by model.activeRadio.collectAsStateWithLifecycle()
     val globalDiscoveryPercent by model.globalDiscoveryPercent.collectAsStateWithLifecycle()
     val libraryOnly by model.libraryOnly.collectAsStateWithLifecycle()
+    val outsideMusic by model.outsideMusic.collectAsStateWithLifecycle()
     val configuration = LocalConfiguration.current
     val upright = configuration.screenHeightDp >= configuration.screenWidthDp
     // The tall loop's poster, which the background and the words follow,
@@ -421,6 +422,7 @@ fun AnimatedVisibilityScope.PlayerOverlay(
             session = activeRadio,
             globalPercent = globalDiscoveryPercent,
             libraryOnly = libraryOnly,
+            mode = outsideMusic,
             onRetune = model::retuneRadio,
             onSaveDefault = model::saveRadioDefault,
             onDismiss = { showRadioMix = false },
@@ -973,7 +975,7 @@ private fun SwitchRow(
             RadioMixPill(
                 effectivePercent = effective,
                 isRetuning = session.isRetuning,
-                hasNotice = session.shortfallNotice != null,
+                hasNotice = session.shownNotice != null,
                 onClick = onOpenRadioMix,
             )
         }

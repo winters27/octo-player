@@ -4,6 +4,7 @@ import app.winters.octo.desktop.search.FetchPhase
 import app.winters.octo.liveradio.LiveSongButton
 import app.winters.octo.liveradio.OnAir
 import app.winters.octo.liveradio.liveSongButtonLabel
+import app.winters.octo.server.OutsideAdd
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,7 +42,31 @@ class LiveHeartTest {
         { _, q -> missed += q },
         add = { added += it.id },
         landed = { it.id in landed },
+        outsideAdd = { addKind },
     )
+
+    private var addKind = OutsideAdd.Download
+
+    @Test
+    fun anOutsideMatchFollowsWhatTheAccountCanDoWithIt() = runTest(UnconfinedTestDispatcher()) {
+        val heart = heart { listOf(FoundSong(outside, false)) }
+        heart.follow(petal)
+        runCurrent()
+        addKind = OutsideAdd.Save
+        assertEquals(LiveSongButton.Save(saved = false), heart.button(FetchPhase.None, false))
+        heart.press()
+        assertEquals(listOf("ext-1"), added)
+        assertEquals(HeartPhase.Idle, heart.phase)
+        assertEquals(LiveSongButton.Save(saved = true), heart.button(FetchPhase.None, true))
+        heart.press(starredNow = true)
+        assertEquals("a second press takes it off Saved", listOf("ext-1", "ext-1"), added)
+        addKind = OutsideAdd.None
+        assertEquals(LiveSongButton.Search, heart.button(FetchPhase.None, false))
+        heart.press()
+        assertEquals(listOf("Ariana Grande Petal"), missed)
+        assertEquals(2, added.size)
+        assertTrue(starred.isEmpty())
+    }
 
     @Test
     fun aLibraryMatchGetsTheHeartAndIsStarred() = runTest(UnconfinedTestDispatcher()) {

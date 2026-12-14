@@ -4,7 +4,7 @@ import Foundation
 /// as markdown. Both are rewritten with each update.
 public enum WhatsNew {
     /// The one line the card on Home shows. Kept short.
-    public static let summary = "Radio discovery slider, Fix this song, fewer crashes"
+    public static let summary = "Radio starts right away, Fix this song, a new sign-in"
 
     /// Whether the card about what is new should show: once after each new version, not again
     /// for a later build of the same version (TestFlight raises the build on every upload), and
@@ -26,38 +26,26 @@ public enum WhatsNew {
     }
 
     public static let notes = """
-    **Choose how much new music radio plays**, **fix a song that came in wrong**, and **a steadier app**.
+    **Radio that starts right away**, **a slider for how much new music it plays**, and **Fix this song**.
 
-    ## Playing
+    ## Radio
 
-    - **Discovery slider for radio.** Set how much of a station comes from your library and how much is new to you, from Library only to All new, and change it while the station plays. Needs the next Octo server update.
-    - **Steadier streaming.** Songs recover from a dropped connection instead of skipping, an offline queue passes over songs that aren't downloaded, and long converted songs start sooner.
+    - **Radio starts right away.** With the newest Octo server, a station's first songs are in the queue almost at once, and the rest follow.
+    - **Discovery slider.** On an Octo server, move it while a station plays to lean toward songs you know or songs you've never heard.
+
+    ## Your library
+
+    - **Fix this song.** On an Octo server that offers it, open a song's menu and pick what's wrong with it. Octo finds a better copy and swaps it in while you listen, and Put back returns the old one.
+    - **Family members** can fix their own library from Library health, when your Octo server allows it.
 
     ## Your server
 
-    - **Fix this song.** When a song came in wrong (no vocals, the wrong version, glitchy, or wrong tags), pick what's wrong from its menu and Octo finds a better copy, with Put back if you change your mind. Shows when your Octo server offers it.
-    - **Listen first counts real listening.** With the next Octo server update, time spent paused no longer counts toward a play.
-    - **Family members fix their own library.** Listed Family members can fix Library health findings in their own library. Deleting from disk stays with the admin.
-
-    ## Your phone
-
-    - **Fewer crashes.** Octo no longer crashes when it reopens to a page you left, starts clean on Home after two quick failed launches, and keeps widget crashes out of the app's own crash reports.
-    - **Memory stays flat.** Long listening, big libraries and live radio no longer make Octo grow over time.
-
-    ## Lyrics
-
-    - Lyrics work as before.
-
-    ## Sound
-
-    - Sound works as before.
-
-    ## Look
-
-    - The look is the same as before.
+    - **Outside music follows your server.** Octo shows and saves songs found online the way your server is set: Off, Stream only, or Stream and save.
+    - **A new sign-in screen**, with Octo's octopus over a lit horizon.
 
     ## iPhone
 
-    - Playlist menus show only what your server allows, and a failed action says what went wrong instead of doing nothing.
+    - The **+** button adds songs found online again.
+    - Octo no longer crashes when you open it with a link copied.
     """
 }

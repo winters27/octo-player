@@ -8,6 +8,25 @@ import FoundationNetworking
 /// fixtures/gateway/signin-words.json, where a template carries `{name}` in place of a name and a
 /// blank name has a form of its own.
 public enum SignInWords {
+    /// The page's title, by what brought the person to it. Adding and editing a kept server say
+    /// their own heading instead.
+    public static func title(_ visit: SignInVisit) -> String {
+        switch visit {
+        case .new: "Welcome to Octo"
+        case .known: "Welcome back"
+        case .invite: "You're invited"
+        case .handOver: "Signing you in"
+        case .scan: "Join a family server"
+        case .connection: "Your connection"
+        }
+    }
+
+    /// The line under Welcome back: where a page that starts with a server filled in signs in, by
+    /// that server's host alone; and which kept server is signed in to again, by its name.
+    public static func musicAt(_ host: String) -> String { "Sign in to the music at \(host)" }
+
+    public static func signInTo(_ name: String) -> String { "Sign in to \(name)" }
+
     /// Advanced: its title, the line under it naming what is inside, and its three groups.
     public static let advanced = "Advanced"
     /// The line keeps to one line on a 390 pt phone; at larger text a no-break space keeps its last

@@ -80,10 +80,9 @@ fun paletteFor(settings: AppSettings, deviceDark: Boolean): ResolvedPalette {
 }
 
 // Whether a window's frame (the system title bar, the traffic lights) is
-// drawn dark: a dark theme, the full player, or the sign-in page, where
-// the window sits over a cover or the dark backdrop.
-fun chromeDark(palette: ResolvedPalette, fullPlayer: Boolean, signedOut: Boolean): Boolean =
-    !palette.light || fullPlayer || signedOut
+// drawn dark: a dark theme, or the full player, where the window sits over a
+// cover.
+fun chromeDark(palette: ResolvedPalette, fullPlayer: Boolean): Boolean = !palette.light || fullPlayer
 
 // The main color of the playing song's cover while the accent follows the
 // art, null with nothing playing, no server or another accent. The last

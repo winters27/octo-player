@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.search
 
 import app.winters.octo.desktop.FakeServer
+import app.winters.octo.desktop.downloadGrantForTests
 import app.winters.octo.desktop.songJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,9 +106,9 @@ class AlbumAskTest {
         )
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, pollMs = 60_000)
-        fetches.request("x2")
+        fetches.request("x2", downloadGrantForTests())
         withTimeout(5_000) { while (stars().size < 1) delay(10) }
-        fetches.requestAlbum("al", index = null)
+        fetches.requestAlbum("al", index = null, ok = downloadGrantForTests())
         assertEquals(true, "al" in fetches.askingAlbums.value)
         withTimeout(5_000) { fetches.askingAlbums.first { it.isEmpty() } }
         withTimeout(5_000) { while (albumStars().size < 1) delay(10) }
@@ -130,11 +131,11 @@ class AlbumAskTest {
         )
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, pollMs = 60_000)
-        fetches.request("solo")
+        fetches.request("solo", downloadGrantForTests())
         val songPhase = withTimeout(5_000) { fetches.phases.first { it["solo"] is FetchPhase.Failed }["solo"] as FetchPhase.Failed }
         assertTrue(songPhase.reason.contains("Album downloads are turned off"))
 
-        fetches.requestAlbum("al", index = null)
+        fetches.requestAlbum("al", index = null, ok = downloadGrantForTests())
         val albumErr = withTimeout(5_000) { fetches.albumFailures.first { "al" in it }["al"]!! }
         assertTrue(albumErr.contains("Album downloads are turned off"))
         assertEquals(FetchPhase.Failed(albumErr), fetches.phase("x1"))
@@ -150,10 +151,10 @@ class AlbumAskTest {
         server.fail("getAlbum", 70, "not found")
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, pollMs = 60_000)
-        fetches.requestAlbum("gone", index = null)
+        fetches.requestAlbum("gone", index = null, ok = downloadGrantForTests())
         withTimeout(5_000) { fetches.albumFailures.first { "gone" in it } }
         server.answer("getAlbum", """"album":{"id":"empty","name":"E","songCount":0,"song":[]}""")
-        fetches.requestAlbum("empty", index = null)
+        fetches.requestAlbum("empty", index = null, ok = downloadGrantForTests())
         withTimeout(5_000) { fetches.albumFailures.first { "empty" in it } }
         assertEquals(emptyList<String>(), stars())
         assertEquals(emptySet<String>(), fetches.askingAlbums.value)

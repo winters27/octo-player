@@ -70,6 +70,8 @@ import app.winters.octo.ui.server.ShareLinkPage
 import app.winters.octo.ui.server.ShareRequest
 import app.winters.octo.player.StreamVersionsHost
 import app.winters.octo.playback.isRadio
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.refusalNote
 import app.winters.octo.songfix.SONG_FIX_EXTENSION_V1
 import app.winters.octo.songfix.SongFixWords
 import app.winters.octo.songfix.offersSongFix
@@ -225,6 +227,8 @@ private fun SongActionsPage(
     val discoveryRadioAvailable by vm.discoveryRadioAvailable.collectAsStateWithLifecycle()
     val canUpgrade by vm.canUpgrade.collectAsStateWithLifecycle()
     val canFindSongs by vm.canFindSongs.collectAsStateWithLifecycle()
+    val outsideActions by vm.family.outside.collectAsStateWithLifecycle()
+    val outsideMusic by vm.outsideMusic.collectAsStateWithLifecycle()
     val offersVersions by vm.streamVersions.collectAsStateWithLifecycle()
     val upgradable by produceState(emptyList<UpgradeAsk>(), trackId, canUpgrade) { value = if (canUpgrade) vm.upgradable(trackId) else emptyList() }
     val canRemove by vm.canRemove.collectAsStateWithLifecycle()
@@ -245,16 +249,18 @@ private fun SongActionsPage(
         upgrade = upgradable.isNotEmpty(),
         findSongs = canFindSongs,
         disk = onDisk,
-        requestCopy = vm.family.outside.offersRequest,
+        requestCopy = outsideActions.offersRequest,
         removeFromMine = inMine,
         owned = trackId in LocalOwnedFinds.current,
         streamVersions = offersVersions && vm.playingEntry(trackId) != null,
         playlistAdds = vm.playlistAdds,
         discoveryRadio = radio && discoveryRadioAvailable,
         fixSong = fixRequest != null,
+        outsideAdd = outsideActions.add,
+        savesOutside = outsideMusic.savesOutside,
     )
-    // A family member whose songs are saved rather than added.
-    val saves = vm.family.outside.addLabel != null
+    // A family account whose songs are saved rather than added.
+    val saves = outsideActions.add == OutsideAdd.Save
 
     GlassMenuPage(
         header = {
@@ -294,6 +300,7 @@ private fun SongActionsPage(
                     }
                     GlassMenuAction(icon, downloadLabel(download), enabled = download == DownloadState.None, onClick = { vm.download(song) })
                 }
+                SongAction.OutsideNote -> GlassMenuAction(OctoIcons.Info, refusalNote(outsideMusic, outsideActions.add), enabled = false, onClick = {})
                 SongAction.RequestCopy -> GlassMenuAction(OctoIcons.Download, REQUEST_A_COPY, opensPage = true, onClick = {
                     state.close()
                     vm.family.ask(trackId, song.title)

@@ -64,7 +64,10 @@ public struct ActiveRadioSession: Sendable, Equatable {
     public var overridePercent: Int?
     public var appliedPercent: Int
     public var notice: String?
+    public var retuneNotice: String?
     public var cache: DualBucketCache
+
+    public var shownNotice: String? { retuneNotice ?? notice }
 
     public init(id: UInt64, kind: RadioSessionKind, sourceName: String, seedTrackIds: [String],
                 excludeTrackIds: Set<String> = [], overridePercent: Int? = nil,
@@ -87,6 +90,32 @@ public struct ActiveRadioSession: Sendable, Equatable {
     public func needsRetune(to targetPercent: Int, isRetuning: Bool) -> Bool {
         isRetuning || clampDiscoveryPercent(targetPercent) != clampDiscoveryPercent(appliedPercent)
     }
+
+    /// A change that failed leaves the radio at the share its songs were picked with, and says so.
+    public mutating func keepAfterFailedRetune(previousOverride: Int?, globalDefaultPercent: Int, cache: DualBucketCache) {
+        overridePercent = overrideAfterFailedRetune(
+            previousOverride: previousOverride, globalDefaultPercent: globalDefaultPercent, appliedPercent: appliedPercent)
+        retuneNotice = retuneFailedNotice(appliedPercent)
+        self.cache = cache
+    }
+}
+
+/// Whether a change that could not fetch what it needed leaves the queue as it is: without its
+/// outside songs it can't be the share that was asked for. The library alone still fills a change
+/// that only lacks the server's library suggestions, and Library songs only always takes effect.
+public func retuneKeepsQueue(outsideFailed: Bool, libraryFailed: Bool, picked: Int, libraryOnly: Bool) -> Bool {
+    !libraryOnly && (outsideFailed || (libraryFailed && picked == 0))
+}
+
+public func overrideAfterFailedRetune(previousOverride: Int?, globalDefaultPercent: Int, appliedPercent: Int) -> Int? {
+    let applied = clampDiscoveryPercent(appliedPercent)
+    let before = effectiveDiscoveryPercent(
+        globalDefaultPercent: globalDefaultPercent, sessionOverridePercent: previousOverride, libraryOnly: false)
+    return before == applied ? previousOverride : applied
+}
+
+public func retuneFailedNotice(_ appliedPercent: Int) -> String {
+    "Couldn't update this radio, so it stays at \(clampDiscoveryPercent(appliedPercent))%"
 }
 
 /// A resolved server radio suggestion paired with the server's original `Song.isExternal` flag so

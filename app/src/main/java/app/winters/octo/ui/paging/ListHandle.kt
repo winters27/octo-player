@@ -67,6 +67,7 @@ class ListHandle<Q, T : Any>(
     private var top = false
     private var firstRows = filtered(first)
     @Volatile private var hintKey: RowKey? = initialKey
+    @Volatile private var kept: Reanchor? = null
     private val metas = ArrayDeque<ListMeta>()
     private var reach: Reach<T>? = null
     private var reachShown: Reach<T>? = null
@@ -103,6 +104,7 @@ class ListHandle<Q, T : Any>(
             question = next
             loaderNow = loaderOf(next)
             top = true
+            kept = null
             firstRows = filtered(next)
             current
         }
@@ -113,6 +115,7 @@ class ListHandle<Q, T : Any>(
     // The screen's first visible row, or null while that is a placeholder.
     fun visible(key: RowKey?) {
         hintKey = key
+        kept = null
     }
 
     // The count and letters a generation published, while it is one of the
@@ -143,7 +146,7 @@ class ListHandle<Q, T : Any>(
     private fun newSource(): KeysetPagingSource<T> = synchronized(lock) {
         val gen = ++generation
         val loader = if (gen == 1L) loaderNow else loaderOf(question).also { loaderNow = it }
-        val source = KeysetPagingSource(loader, gen, reads, ::published, { hintKey }, ::reanchored, fromTop = top, firstRows = firstRows, loaded = ::loaded)
+        val source = KeysetPagingSource(loader, gen, reads, ::published, { hintKey }, ::reanchored, fromTop = top, firstRows = firstRows, loaded = ::loaded, kept = { kept })
         source.registerInvalidatedCallback { retire(loader) }
         top = false
         firstRows = false
@@ -178,6 +181,7 @@ class ListHandle<Q, T : Any>(
     }
 
     private fun reanchored(reanchor: Reanchor) {
+        if (reanchor.follow) kept = reanchor
         _reanchors.tryEmit(reanchor)
     }
 

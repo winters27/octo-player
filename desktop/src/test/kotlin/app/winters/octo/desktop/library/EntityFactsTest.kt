@@ -221,7 +221,8 @@ class EntityFactsTest {
     @Test
     fun moreByFollowsTheShelfRule() {
         val page = java.io.File("src/main/kotlin/app/winters/octo/desktop/pages/AlbumPage.kt").readText()
-        assertTrue(page.contains("shelfAlbumsOf(view.others, settings.libraryOnly)"))
+        assertTrue(page.contains("shelfAlbumsOf(view.others, libraryOnly)"))
+        assertTrue(page.contains("val libraryOnly = settings.libraryOnly(app.outsideMusic)"))
     }
 
     // A library artist with no album of their own (featured, or only on

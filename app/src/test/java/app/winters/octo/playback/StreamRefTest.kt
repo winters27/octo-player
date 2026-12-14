@@ -238,6 +238,15 @@ class StreamRefTest {
     }
 
     @Test
+    fun aSongFoundOnlineIsKnownBeforeAndAfterItsQueueEntry() {
+        val find = StreamRef("server:music.example", "ext-deezer-song-3135556", "audio/mpeg", 320_000)
+        assertTrue(isFoundOnlineStream(streamUri(find)))
+        assertTrue(isFoundOnlineStream(streamUri(flac.copy(find = true))))
+        assertFalse(isFoundOnlineStream(streamUri(flac)))
+        assertFalse(isFoundOnlineStream("content://media/external/audio/7"))
+    }
+
+    @Test
     fun aPinnedRequestIsNeverChanged() {
         val pinned = flac.pin(StreamRequest(256))
         assertEquals(StreamRequest(256), chooseRequest("server:a", pinned, StreamQuality.Original, fullySaved = { true }))

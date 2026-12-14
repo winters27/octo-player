@@ -25,6 +25,7 @@ import app.winters.octo.connection.LinkFormState
 import app.winters.octo.connection.LinkRefusal
 import app.winters.octo.connection.LinkTake
 import app.winters.octo.connection.ReceivedAction
+import app.winters.octo.connection.SignInVisit
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.connection.addressChanged
 import app.winters.octo.connection.linkFacts
@@ -54,7 +55,9 @@ import app.winters.octo.desktop.server.CertificateTry
 import app.winters.octo.desktop.server.PickedCertificate
 import app.winters.octo.desktop.server.SavedGateway
 import app.winters.octo.desktop.server.SignInRequest
+import app.winters.octo.desktop.server.accountLine
 import app.winters.octo.desktop.settings.SavedServer
+import app.winters.octo.desktop.settings.name
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.subsonic.Scheme
 import app.winters.octo.subsonic.automaticScheme
@@ -286,7 +289,27 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
     // The kept server this form signs in to again, when it was filled in
     // for one (AppState.fillSignIn): signing in then brings that server up
     // to date rather than keeping another.
-    var keptId: String? = null
+    var keptId by mutableStateOf<String?>(null)
+
+    // The host of the server filled in for the person (the one signed in to
+    // last, a sign-in link's, or a finished sign-up's), for the line under
+    // the page's title. Typing over the address leaves it as it was filled.
+    var filledHost by mutableStateOf(last?.address?.toHttpUrlOrNull()?.host)
+        private set
+
+    // The page's title and the lines under it.
+    val head: Pair<String, List<String>>
+        get() {
+            val again = lastServer?.takeIf { it.id == keptId }
+            val host = filledHost
+            return when {
+                invite != null -> SignInWords.title(SignInVisit.Invite) to listOf("Sign up for your family's Octo server.")
+                handOver != null -> SignInWords.title(SignInVisit.HandOver) to listOf("Signing in with the login from your other device.")
+                again != null -> SignInWords.title(SignInVisit.Known) to listOfNotNull(SignInWords.signInTo(again.name), accountLine(again).takeIf { again.label.isNotBlank() })
+                host != null -> SignInWords.title(SignInVisit.Known) to listOf(SignInWords.musicAt(host))
+                else -> SignInWords.title(SignInVisit.New) to listOf(SIGN_IN_INTRO, SIGN_IN_KINDS)
+            }
+        }
 
     // The kept server a sign-in brings up to date: the one the form was
     // filled in for, while its host is the one typed and, unless an API key
@@ -585,6 +608,7 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
                     if (link.username.isNotBlank()) username = link.username
                     password = ""
                     useApiKey = false
+                    filledHost = url?.host
                 }
             }
             result = null
@@ -615,6 +639,7 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
     // the server stays: it is never sent anywhere.
     private fun forgetServerDetails(linkUsername: String?) {
         keptId = null
+        filledHost = null
         filledFrom = null
         lastMode = null
         headerList = headerList.replaced(emptyList())
@@ -647,7 +672,10 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
     fun leaveLink() {
         if (committing) return
         if (busy) stopRunning()
-        signedUp?.let { username = it.username }
+        signedUp?.let {
+            username = it.username
+            filledHost = it.main.toHttpUrlOrNull()?.host
+        }
         invite = null
         handOver = null
         handOverStep = null

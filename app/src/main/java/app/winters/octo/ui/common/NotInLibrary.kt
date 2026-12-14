@@ -14,7 +14,11 @@ import app.winters.octo.discovery.AdoptedSongs
 import app.winters.octo.discovery.DownloadPhase
 import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.OwnedFinds
+import app.winters.octo.data.SessionRepository
+import app.winters.octo.family.FamilyHub
 import app.winters.octo.player.PlayerSettings
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.OutsideMusic
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -49,18 +53,31 @@ val LocalAdoptedSongs = staticCompositionLocalOf<AdoptedSongs?> { null }
 val LocalLibraryOnly = compositionLocalOf { false }
 val LocalSetLibraryOnly = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
+// The server's Outside music, and what an add on a song found online does
+// for this account, for every screen.
+val LocalOutsideMusic = compositionLocalOf { OutsideMusic.Unreported }
+val LocalOutsideAdd = compositionLocalOf { OutsideAdd.Download }
+
 @HiltViewModel
 class AdoptedFindsViewModel @Inject constructor(
     downloads: Downloads,
     private val player: PlayerSettings,
     val songs: AdoptedSongs,
     ownedFinds: OwnedFinds,
+    sessions: SessionRepository,
+    family: FamilyHub,
 ) : ViewModel() {
-    // "Library songs only", for every screen.
-    val libraryOnly: StateFlow<Boolean> = player.prefs
-        .map { it.libraryOnly }
+    // "Library songs only" as it holds, for every screen: the setting, or a
+    // server with songs found online off.
+    val libraryOnly: StateFlow<Boolean> = combine(player.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val outsideMusic: StateFlow<OutsideMusic> = sessions.outsideMusic
+
+    val outsideAdd: StateFlow<OutsideAdd> = family.outside.map { it.add }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OutsideAdd.Download)
 
     fun setLibraryOnly(on: Boolean) {
         viewModelScope.launch { player.setLibraryOnly(on) }
@@ -90,8 +107,12 @@ fun ProvideAdoptedFinds(vm: AdoptedFindsViewModel = hiltViewModel(), content: @C
     val owned by vm.owned.collectAsStateWithLifecycle()
     val appCalm by vm.reduceMotion.collectAsStateWithLifecycle()
     val libraryOnly by vm.libraryOnly.collectAsStateWithLifecycle()
+    val outsideMusic by vm.outsideMusic.collectAsStateWithLifecycle()
+    val outsideAdd by vm.outsideAdd.collectAsStateWithLifecycle()
     CompositionLocalProvider(
         LocalLibraryOnly provides libraryOnly,
+        LocalOutsideMusic provides outsideMusic,
+        LocalOutsideAdd provides outsideAdd,
         LocalSetLibraryOnly provides vm::setLibraryOnly,
         LocalAdoptedFinds provides adopted,
         LocalOwnedFinds provides owned,
