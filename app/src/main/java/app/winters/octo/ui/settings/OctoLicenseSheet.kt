@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,7 +37,9 @@ import app.winters.octo.design.OctoType
 import app.winters.octo.design.raisedPanel
 import app.winters.octo.ui.common.softScrollEdges
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 internal const val OCTO_LICENSE_ASSET = "octo_license.txt"
 internal const val OCTO_LICENSE_TITLE = "Octo license"
@@ -46,13 +49,22 @@ internal const val OCTO_LICENSE_HELPER =
 private val LicensePanelShape = RoundedCornerShape(20.dp)
 private val LicenseFade = 28.dp
 
+@Volatile
+private var cachedOctoLicense: String? = null
+
 // Octo Player's full license text, scrollable and selectable inside a glass
 // sheet matching BugDetailsSheet, with Copy and Done actions pinned below.
 @Composable
 fun OctoLicenseSheet(visible: Boolean, onDismiss: () -> Unit) {
     GlassSheet(visible = visible, onDismiss = onDismiss, scrolls = false) {
         val context = LocalContext.current
-        val text = remember(context) { readOctoLicense(context) }
+        val text by produceState(initialValue = cachedOctoLicense, context) {
+            if (value == null) {
+                val loaded = withContext(Dispatchers.IO) { readOctoLicense(context.applicationContext) }
+                cachedOctoLicense = loaded
+                value = loaded
+            }
+        }
         val scroll = rememberScrollState()
         var copied by remember { mutableStateOf(false) }
         LaunchedEffect(copied) {
@@ -82,7 +94,7 @@ fun OctoLicenseSheet(visible: Boolean, onDismiss: () -> Unit) {
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                     ) {
                         Text(
-                            text,
+                            text.orEmpty(),
                             style = OctoType.caption.copy(fontFamily = FontFamily.Monospace),
                             color = OctoColors.TextSecondary,
                         )
@@ -93,11 +105,16 @@ fun OctoLicenseSheet(visible: Boolean, onDismiss: () -> Unit) {
                 GlazeButton(
                     if (copied) "Copied" else "Copy",
                     {
-                        val clipboard = context.getSystemService(ClipboardManager::class.java)
-                        clipboard?.setPrimaryClip(ClipData.newPlainText(OCTO_LICENSE_TITLE, text))
-                        copied = true
+                        val licenseText = text ?: return@GlazeButton
+                        val ok = runCatching {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return@runCatching false
+                            clipboard.setPrimaryClip(ClipData.newPlainText(OCTO_LICENSE_TITLE, licenseText))
+                            true
+                        }.getOrDefault(false)
+                        if (ok) copied = true
                     },
                     Modifier.weight(1f),
+                    enabled = text != null,
                     size = ButtonSize.Medium,
                 )
                 AccentButton("Done", onDismiss, Modifier.weight(1f), size = ButtonSize.Medium)

@@ -19,14 +19,23 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.Corner
 import app.winters.octo.design.FrameSize
@@ -40,6 +49,7 @@ import app.winters.octo.design.SettingsSize
 import app.winters.octo.design.Space
 import app.winters.octo.design.Txt
 import app.winters.octo.design.scrollFades
+import app.winters.octo.design.scrollbar
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.desktop.system.DesktopServices
@@ -158,14 +168,20 @@ private const val OCTO_LICENSE_HELPER =
 
 private object OctoLicenseResource
 
-internal fun readOctoLicenseText(): String =
-    OctoLicenseResource::class.java.classLoader
-        ?.getResourceAsStream(OCTO_LICENSE_RESOURCE)
-        ?.bufferedReader(Charsets.UTF_8)
-        ?.use { it.readText() }
-        ?.replace("\r\n", "\n")
-        ?.replace("\r", "\n")
+private val OctoLicenseText: String by lazy {
+    runCatching {
+        OctoLicenseResource::class.java.classLoader
+            ?.getResourceAsStream(OCTO_LICENSE_RESOURCE)
+            ?.bufferedReader(Charsets.UTF_8)
+            ?.use { it.readText() }
+            ?.replace("\r\n", "\n")
+            ?.replace("\r", "\n")
+    }.getOrNull()
+        ?.takeIf(String::isNotBlank)
         ?: "Octo Player is licensed under PolyForm Noncommercial License 1.0.0: https://polyformproject.org/licenses/noncommercial/1.0.0"
+}
+
+internal fun readOctoLicenseText(): String = OctoLicenseText
 
 internal fun openOctoLicense(app: AppState) {
     val close = FocusRequester()
@@ -173,48 +189,69 @@ internal fun openOctoLicense(app: AppState) {
     app.popups.showCentred(
         width = SettingsSize.Column,
         maxHeight = SettingsSize.SheetMax,
-        over = app.settingsColumn(),
         scrim = true,
         scrollsItself = true,
         first = close,
         holdTop = true,
     ) { dismiss ->
         val scroll = rememberScrollState()
-        PopupPadding {
-            SheetQuestion("Octo license", "PolyForm Noncommercial 1.0.0 and trademark notice.")
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .padding(vertical = Space.S)
-                    .clip(Corner.PanelShape)
-                    .background(OctoColors.SurfaceRaised)
-                    .border(FrameSize.Hairline, OctoColors.Edge, Corner.PanelShape),
-            ) {
-                SelectionContainer {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .scrollFades(scroll, Space.Page, eased = true)
-                            .verticalScroll(scroll)
-                            .padding(horizontal = Space.Xl, vertical = Space.L),
-                    ) {
-                        Txt(
-                            text,
-                            DesktopType.meta.copy(fontFamily = MonoFontFamily),
-                            OctoColors.TextSecondary,
-                            maxLines = Int.MAX_VALUE,
-                        )
+        val scope = rememberCoroutineScope()
+        var viewportHeight by remember { mutableIntStateOf(0) }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val step = (viewportHeight * 0.85f).toInt().coerceAtLeast(1)
+                    val target = when (event.key) {
+                        Key.PageDown -> (scroll.value + step).coerceAtMost(scroll.maxValue)
+                        Key.PageUp -> (scroll.value - step).coerceAtLeast(0)
+                        Key.MoveHome -> 0
+                        Key.MoveEnd -> scroll.maxValue
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    scope.launch { scroll.scrollTo(target) }
+                    true
+                },
+        ) {
+            PopupPadding {
+                SheetQuestion("Octo license", "PolyForm Noncommercial 1.0.0 and trademark notice.")
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(vertical = Space.S)
+                        .clip(Corner.PanelShape)
+                        .background(OctoColors.SurfaceRaised)
+                        .border(FrameSize.Hairline, OctoColors.Edge, Corner.PanelShape)
+                        .onSizeChanged { viewportHeight = it.height },
+                ) {
+                    SelectionContainer {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .scrollbar(scroll, resting = true, top = Space.S, bottom = Space.S)
+                                .scrollFades(scroll, Space.Page, eased = true)
+                                .verticalScroll(scroll)
+                                .padding(horizontal = Space.Xl, vertical = Space.L),
+                        ) {
+                            Txt(
+                                text,
+                                DesktopType.meta.copy(fontFamily = MonoFontFamily),
+                                OctoColors.TextSecondary,
+                                maxLines = Int.MAX_VALUE,
+                            )
+                        }
                     }
                 }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(top = Space.Xs, bottom = Space.Xs),
-                horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                GlazeCapsule(null, "Copy", { copyOctoLicense(app, text) }, height = ControlHeight.L)
-                GlazeCapsule(null, "Close", dismiss, Modifier.focusRequester(close), height = ControlHeight.L)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = Space.Xs, bottom = Space.Xs),
+                    horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlazeCapsule(null, "Copy", { copyOctoLicense(app, text) }, height = ControlHeight.L)
+                    GlazeCapsule(null, "Close", dismiss, Modifier.focusRequester(close), height = ControlHeight.L)
+                }
             }
         }
     }

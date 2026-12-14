@@ -1,6 +1,7 @@
 import OctoKit
 import OctoSystem
 import SwiftUI
+import UIKit
 
 /// Which Octo this is, until when a sideloaded copy is signed, what's new in it, and looking for a newer one.
 struct AboutSettingsPage: View {
@@ -157,6 +158,7 @@ private struct LicenseSheet: View {
     let title: String
     let text: String
     @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
 
     var body: some View {
         NavigationStack {
@@ -170,7 +172,19 @@ private struct LicenseSheet: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(copied ? "Copied" : "Copy") {
+                        UIPasteboard.general.string = text
+                        copied = true
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .sensoryFeedback(.success, trigger: copied)
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .milliseconds(1800))
+                copied = false
             }
         }
     }

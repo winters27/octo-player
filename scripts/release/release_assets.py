@@ -81,11 +81,13 @@ PLATFORM_HEADINGS = {
     "ios": "New on iPhone",
 }
 BANNER_LEADING = re.compile(r"\A\s*(<!-->.*?<!-- -->)\s*", re.S)
-ISSUE_TOKEN = re.compile(r"(?:[\w-]+/[\w.-]+)?#\d+")
-BOLD_LEAD = re.compile(r"^[-*]\s+\*\*(.+?)\*\*")
+REPO_ISSUE = re.compile(r"\b([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)#(\d+)\b")
+PAREN_GROUP = re.compile(r"\(([^()]+)\)")
+PAREN_ISSUE_PART = re.compile(r"^(?:(?:[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+))?#(\d+)$")
+BOLD_LEAD = re.compile(r"^[-*]\s+\*\*(.+?)\*\*(:)?")
 THANK_LABEL = re.compile(r"^\*\*(Contributors|Reported[^*]*?):?\*\*:?\s*(.+)$", re.I)
-HANDLE_REF = re.compile(r"(@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)(?:\s*\(([^)]+)\))?")
-REF_SORT = re.compile(r"^(.*)#(\d+)$")
+HANDLE_ONLY = re.compile(r"(?<![A-Za-z0-9._-])(@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)")
+REF_SORT = re.compile(r"(?:([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+))?#(\d+)")
 MANIFEST = "update.json"
 SIGNATURE = "update.json.sig"
 SUMS = "SHA256SUMS"
@@ -292,19 +294,80 @@ def _norm_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def _issue_tokens(text: str) -> frozenset[str]:
-    return frozenset(m.group(0).lower() for m in ISSUE_TOKEN.finditer(text))
+def _issue_tokens(text: str) -> frozenset[tuple[str, str]]:
+    tokens: set[tuple[str, str]] = set()
+    for match in REPO_ISSUE.finditer(text):
+        tokens.add((match.group(1).lower(), match.group(2)))
+    for group in PAREN_GROUP.finditer(text):
+        parts = [part.strip() for part in group.group(1).split(",") if part.strip()]
+        if not parts:
+            continue
+        parsed: list[tuple[str, str]] = []
+        all_refs = True
+        for part in parts:
+            plain = re.sub(r"^\[([^\]]+)\]\([^)]*\)$", r"\1", part).strip()
+            ref_match = PAREN_ISSUE_PART.fullmatch(plain)
+            if not ref_match:
+                all_refs = False
+                break
+            repo = plain.split("#", 1)[0].lower()
+            parsed.append((repo, ref_match.group(1)))
+        if all_refs:
+            tokens.update(parsed)
+    return frozenset(tokens)
 
 
 def _bold_lead(bullet: str) -> str:
     match = BOLD_LEAD.match(bullet.strip())
-    return _norm_text(match.group(1)) if match else ""
+    if not match:
+        return ""
+    raw = match.group(1).strip()
+    if raw.endswith(":") or match.group(2) == ":":
+        return ""
+    norm = _norm_text(raw)
+    if len(norm.split()) < 2:
+        return ""
+    return norm
+
+
+def _token_overlap(first: str, second: str) -> float:
+    words_a = set(_norm_text(first).split())
+    words_b = set(_norm_text(second).split())
+    if not words_a or not words_b:
+        return 0.0
+    return len(words_a & words_b) / len(words_a | words_b)
+
+
+def _tokens_compatible_via_bare(tokens_a: frozenset[tuple[str, str]], tokens_b: frozenset[tuple[str, str]]) -> bool:
+    nums_a = {num for _, num in tokens_a}
+    nums_b = {num for _, num in tokens_b}
+    if nums_a != nums_b:
+        return False
+    for num in nums_a:
+        repos_a = {repo for repo, n in tokens_a if n == num and repo}
+        repos_b = {repo for repo, n in tokens_b if n == num and repo}
+        if repos_a and repos_b and repos_a != repos_b:
+            return False
+    return True
+
+
+def _strip_issue_refs(text: str) -> str:
+    cleaned = REPO_ISSUE.sub("", text)
+    cleaned = re.sub(r"\(\s*(?:(?:[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)?#\d+(?:\s*,\s*)?)+\s*\)", "", cleaned)
+    return _norm_text(cleaned)
 
 
 def _bullets_match(first: str, second: str) -> bool:
     tokens_a, tokens_b = _issue_tokens(first), _issue_tokens(second)
     if tokens_a and tokens_b:
-        return tokens_a == tokens_b
+        if tokens_a == tokens_b:
+            return True
+        if _tokens_compatible_via_bare(tokens_a, tokens_b):
+            lead_a, lead_b = _bold_lead(first), _bold_lead(second)
+            if (lead_a and lead_b and lead_a == lead_b) or _strip_issue_refs(first) == _strip_issue_refs(second):
+                return True
+            return _token_overlap(_strip_issue_refs(first), _strip_issue_refs(second)) >= 0.7
+        return False
     lead_a, lead_b = _bold_lead(first), _bold_lead(second)
     if lead_a and lead_b and lead_a == lead_b:
         return True
@@ -370,29 +433,45 @@ def _parse_section_items(text: str) -> list[tuple[str, str]]:
 
 
 def _merge_section_items(existing: list[tuple[str, str]], incoming: list[tuple[str, str]]) -> None:
+    # Match only against items from earlier apps so distinct items within one app never collide.
+    prior_count = len(existing)
+    new_bullets: list[tuple[str, str]] = []
+    new_paras: list[tuple[str, str]] = []
     for kind, text in incoming:
         if kind == "bullet":
-            matched = next((idx for idx, (k, t) in enumerate(existing) if k == "bullet" and _bullets_match(t, text)), None)
+            matched = next(
+                (idx for idx in range(prior_count) if existing[idx][0] == "bullet" and _bullets_match(existing[idx][1], text)),
+                None,
+            )
             if matched is not None:
                 if len(text) > len(existing[matched][1]):
                     existing[matched] = ("bullet", text)
             else:
-                last_bullet = max((idx for idx, (k, _) in enumerate(existing) if k == "bullet"), default=-1)
-                if last_bullet >= 0:
-                    existing.insert(last_bullet + 1, ("bullet", text))
-                else:
-                    existing.append(("bullet", text))
+                new_bullets.append(("bullet", text))
         else:
             norm = _norm_text(text)
             if norm:
-                matched = next((idx for idx, (k, t) in enumerate(existing) if k == "para" and _norm_text(t) == norm), None)
+                matched = next(
+                    (idx for idx in range(prior_count) if existing[idx][0] == "para" and _norm_text(existing[idx][1]) == norm),
+                    None,
+                )
             else:
-                matched = next((idx for idx, (k, t) in enumerate(existing) if k == "para" and t.strip() == text.strip()), None)
+                matched = next(
+                    (idx for idx in range(prior_count) if existing[idx][0] == "para" and existing[idx][1].strip() == text.strip()),
+                    None,
+                )
             if matched is not None:
                 if len(text) > len(existing[matched][1]):
                     existing[matched] = ("para", text)
             else:
-                existing.append(("para", text))
+                new_paras.append(("para", text))
+    if new_bullets:
+        last_bullet = max((idx for idx, (k, _) in enumerate(existing) if k == "bullet"), default=-1)
+        if last_bullet >= 0:
+            existing[last_bullet + 1:last_bullet + 1] = new_bullets
+        else:
+            existing.extend(new_bullets)
+    existing.extend(new_paras)
 
 
 def _render_section_items(items: list[tuple[str, str]]) -> str:
@@ -408,10 +487,60 @@ def _render_section_items(items: list[tuple[str, str]]) -> str:
 
 
 def _ref_sort_key(ref: str) -> tuple[str, int, str]:
-    match = REF_SORT.match(ref)
+    match = REF_SORT.search(ref)
     if match:
-        return (match.group(1).lower(), int(match.group(2)), ref.lower())
+        return ((match.group(1) or "").lower(), int(match.group(2)), ref.lower())
     return (ref.lower(), 0, ref.lower())
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            part = text[start:idx].strip()
+            if part:
+                parts.append(part)
+            start = idx + 1
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _extract_handle_refs(text: str) -> list[tuple[str, list[str]]]:
+    found: list[tuple[str, list[str]]] = []
+    pos = 0
+    while pos < len(text):
+        match = HANDLE_ONLY.search(text, pos)
+        if not match:
+            break
+        handle = match.group(1)
+        end = match.end()
+        cursor = end
+        while cursor < len(text) and text[cursor] in " \t":
+            cursor += 1
+        refs: list[str] = []
+        if cursor < len(text) and text[cursor] == "(":
+            depth = 1
+            scan = cursor + 1
+            while scan < len(text) and depth > 0:
+                if text[scan] == "(":
+                    depth += 1
+                elif text[scan] == ")":
+                    depth -= 1
+                scan += 1
+            if depth == 0:
+                refs = _split_top_level_commas(text[cursor + 1:scan - 1])
+                end = scan
+        found.append((handle, refs))
+        pos = end
+    return found
 
 
 def _format_handle_list(bucket: dict[str, tuple[str, list[str]]]) -> str:
@@ -443,15 +572,28 @@ def _merge_thank_you(bodies: list[str]) -> str:
             para = para.strip()
             if not para:
                 continue
-            other_lines: list[str] = []
+            # Recombine wrapped continuation lines belonging to a labeled credit before parsing.
+            logical_lines: list[str] = []
             for raw_line in para.splitlines():
-                line = raw_line.strip()
+                stripped = raw_line.strip()
+                if not stripped:
+                    continue
+                if logical_lines and not THANK_LABEL.match(stripped) and THANK_LABEL.match(logical_lines[-1]):
+                    logical_lines[-1] = f"{logical_lines[-1]} {stripped}"
+                else:
+                    logical_lines.append(stripped)
+            other_lines: list[str] = []
+            for line in logical_lines:
                 match = THANK_LABEL.match(line)
                 if not match:
-                    other_lines.append(raw_line.rstrip())
+                    other_lines.append(line)
                     continue
                 raw_label = match.group(1).strip().rstrip(":")
                 rest = match.group(2).strip()
+                handle_refs = _extract_handle_refs(rest)
+                if not handle_refs:
+                    other_lines.append(line)
+                    continue
                 if raw_label.lower().startswith("contributors"):
                     bucket = contributors
                     contributors_label = f"{raw_label}:"
@@ -459,16 +601,15 @@ def _merge_thank_you(bodies: list[str]) -> str:
                     bucket = reported
                     if reported_label is None or len(raw_label) > len(reported_label.rstrip(":")):
                         reported_label = f"{raw_label}:"
-                for handle, refs_raw in HANDLE_REF.findall(rest):
+                for handle, refs in handle_refs:
                     key = handle.lower()
                     if key not in bucket:
                         bucket[key] = (handle, [])
                     seen_refs = {r.lower() for r in bucket[key][1]}
-                    if refs_raw:
-                        for ref in (part.strip() for part in refs_raw.split(",")):
-                            if ref and ref.lower() not in seen_refs:
-                                bucket[key][1].append(ref)
-                                seen_refs.add(ref.lower())
+                    for ref in refs:
+                        if ref and ref.lower() not in seen_refs:
+                            bucket[key][1].append(ref)
+                            seen_refs.add(ref.lower())
             if other_lines:
                 extra = "\n".join(other_lines).strip()
                 norm = _norm_text(extra)
@@ -489,9 +630,13 @@ def mirror_notes(version: str, app_bodies: dict[str, str], tag_message: str | No
     """Builds the unified player release notes from an annotated v<version> tag message or
     by deduplicating the per-app release bodies."""
     check_version(version)
+    bare_title = re.compile(
+        rf"\A(?:#+\s*)?(?:(?:octo(?:\s+player)?|release)\s+)?v?{re.escape(version)}\s*\Z",
+        re.I,
+    )
     if tag_message is not None:
         cleaned = _clean_tag_message(tag_message)
-        if cleaned and cleaned != f"v{version}":
+        if cleaned and not bare_title.fullmatch(cleaned):
             return cleaned + "\n"
 
     title_re = re.compile(rf"\A(?:#+\s*)?Octo for [^\n]+ {re.escape(version)}\s*(?:\n+|\Z)", re.I)
@@ -501,6 +646,8 @@ def mirror_notes(version: str, app_bodies: dict[str, str], tag_message: str | No
     license_heading = "License"
     license_bodies: list[str] = []
     thanks_bodies: list[str] = []
+    preambles: list[tuple[str, str]] = []
+    per_app_sections: list[tuple[str, list[tuple[str, str]]]] = []
 
     ordered_apps = [app for app in ("android", "desktop", "ios") if app in app_bodies]
     ordered_apps.extend(app for app in app_bodies if app not in ordered_apps)
@@ -526,12 +673,33 @@ def mirror_notes(version: str, app_bodies: dict[str, str], tag_message: str | No
         else:
             preamble = body[:heading_matches[0].start()].strip()
             if preamble:
-                parsed_sections.append((PLATFORM_HEADINGS.get(app, app.title()), preamble))
+                preambles.append((app, preamble))
             for idx, match in enumerate(heading_matches):
                 start = match.end()
                 end = heading_matches[idx + 1].start() if idx + 1 < len(heading_matches) else len(body)
                 parsed_sections.append((match.group(1).strip(), body[start:end].strip()))
+        per_app_sections.append((app, parsed_sections))
 
+    # Promote identical preambles shared across 2+ apps once at the top; keep single-app preambles under their platform.
+    preamble_counts: dict[str, int] = {}
+    for _, text in preambles:
+        norm = _norm_text(text) or text.strip()
+        preamble_counts[norm] = preamble_counts.get(norm, 0) + 1
+    shared_preambles: list[str] = []
+    seen_shared: set[str] = set()
+    unique_preambles: dict[str, list[str]] = {}
+    for app, text in preambles:
+        norm = _norm_text(text) or text.strip()
+        if preamble_counts[norm] >= 2:
+            if norm not in seen_shared:
+                seen_shared.add(norm)
+                shared_preambles.append(text)
+        else:
+            unique_preambles.setdefault(app, []).append(text)
+
+    for app, parsed_sections in per_app_sections:
+        for text in unique_preambles.get(app, ()):
+            parsed_sections = [(PLATFORM_HEADINGS.get(app, app.title()), text), *parsed_sections]
         for heading, content in parsed_sections:
             if not content:
                 continue
@@ -556,6 +724,7 @@ def mirror_notes(version: str, app_bodies: dict[str, str], tag_message: str | No
     if banner:
         parts.append(banner)
     parts.append(f"The Octo apps for your Octo server, version {version}. Pick your device's file below; installed apps update themselves.")
+    parts.extend(shared_preambles)
 
     for key in ("every", "android", "desktop", "ios", *other_order):
         if key in sections:
@@ -985,7 +1154,66 @@ def mirror_notes_self_test(root: Path) -> None:
     assert with_badge.count("octo-banner.webp") == 1
     assert f"## TestFlight\n\nJoin now.\n\n{badge_block}\n" in with_badge, with_badge
 
-    # CLI round trip with --in-dir, missing --tag-message, and --out.
+    # Bare title/version-only annotated tags fall through to Tier 2 instead of wiping per-app notes.
+    for bare in ("Octo Player 1.17.0\n\n", "Release 1.17.0", "Octo 1.17.0", "# Octo Player 1.17.0", "1.17.0"):
+        fell_through = mirror_notes("1.17.0", {"android": "## New on Android\n\n- Real changelog item."}, tag_message=bare)
+        assert "## New on Android\n\n- Real changelog item.\n" in fell_through, (bare, fell_through)
+
+    # Same-app category bullets, cross-app single-word/colon leads, hex colors, and short vs repo-qualified issue refs.
+    edge_merged = mirror_notes(
+        "1.19.0",
+        {
+            "ios": (
+                "## New on iPhone\n\n"
+                "- **CarPlay:** Fixed queue order.\n"
+                "- **CarPlay:** Added album artwork caching.\n\n"
+                "## New on every device\n\n"
+                "- **Search:** Faster album filtering.\n"
+                "- Use `#121214` for dark surface.\n"
+                "- **Streaming format chooser.** Pick Opus or AAC (winters27/octo-player#26).\n"
+            ),
+            "android": (
+                "## New on every device\n\n"
+                "- **Search:** Fixed empty query crash.\n"
+                "- Match `#121214` on splash screen.\n"
+                "- **Streaming format chooser.** Pick Opus or AAC (#26).\n"
+            ),
+        },
+    )
+    assert "- **CarPlay:** Fixed queue order." in edge_merged and "- **CarPlay:** Added album artwork caching." in edge_merged, edge_merged
+    assert "- **Search:** Faster album filtering." in edge_merged and "- **Search:** Fixed empty query crash." in edge_merged, edge_merged
+    assert "- Use `#121214` for dark surface." in edge_merged and "- Match `#121214` on splash screen." in edge_merged, edge_merged
+    assert edge_merged.count("Streaming format chooser") == 1 and "winters27/octo-player#26" in edge_merged, edge_merged
+
+    # Hard-wrapped Thank you lines, non-@handle credits, emails, markdown-linked refs, and shared preambles.
+    thanks_and_preamble = mirror_notes(
+        "1.20.0",
+        {
+            "android": (
+                "Works best with Octo server 2026.12.14 or newer.\n\n"
+                "## New on Android\n\n- Fix A.\n\n"
+                "## Thank you\n\n"
+                "**Contributors:** Alice and Bob.\n\n"
+                "**Contributors:** @v4d1s ([winters27/octo-player#41](https://github.com/winters27/octo-player/issues/41)).\n\n"
+                "**Reported the bugs and asked for the features above:** @Alice,\n@Bob, and foo@bar.com.\n"
+            ),
+            "desktop": (
+                "Works best with Octo server 2026.12.14 or newer.\n\n"
+                "## New on Windows, macOS, and Linux\n\n- Fix B.\n\n"
+                "## Thank you\n\n"
+                "**Contributors:** @v4d1s ([winters27/octo-player#42](https://github.com/winters27/octo-player/issues/42)).\n\n"
+                "**Reported the bugs and asked for the features above:** @Bob,\n@Charlie.\n"
+            ),
+        },
+    )
+    assert thanks_and_preamble.count("Works best with Octo server 2026.12.14 or newer.") == 1, thanks_and_preamble
+    assert thanks_and_preamble.index("Works best with Octo server") < thanks_and_preamble.index("## New on Android")
+    assert "**Contributors:** Alice and Bob." in thanks_and_preamble, thanks_and_preamble
+    assert "([winters27/octo-player#41](https://github.com/winters27/octo-player/issues/41), [winters27/octo-player#42](https://github.com/winters27/octo-player/issues/42))" in thanks_and_preamble, thanks_and_preamble
+    assert "**Reported the bugs and asked for the features above:** @Alice, @Bob, and @Charlie." in thanks_and_preamble, thanks_and_preamble
+    assert "@bar" not in thanks_and_preamble, thanks_and_preamble
+
+    # CLI round trip with --in-dir, missing --tag-message, --out, and missing --in-dir error.
     notes_dir = root / "app-notes"
     notes_dir.mkdir()
     (notes_dir / "android.md").write_text("- One fix.\n", encoding="utf-8", newline="\n")
@@ -998,6 +1226,11 @@ def mirror_notes_self_test(root: Path) -> None:
     )
     assert done.returncode == 0, (done.returncode, done.stdout, done.stderr)
     assert "## New on Android\n\n- One fix.\n" in out_file.read_text(encoding="utf-8")
+    missing_dir = subprocess.run(
+        [sys.executable, script, "mirror-notes", "--version", "1.18.0", "--in-dir", str(root / "no-such-dir")],
+        capture_output=True, text=True,
+    )
+    assert missing_dir.returncode != 0 and "is not a directory" in missing_dir.stderr, (missing_dir.returncode, missing_dir.stderr)
 
 
 def main() -> None:
@@ -1081,6 +1314,8 @@ def main() -> None:
         else:
             print(text)
     elif args.command == "mirror-notes":
+        if not args.in_dir.is_dir():
+            fail(f"{args.in_dir} is not a directory")
         app_bodies = {}
         for app in ("android", "desktop", "ios"):
             path = args.in_dir / f"{app}.md"

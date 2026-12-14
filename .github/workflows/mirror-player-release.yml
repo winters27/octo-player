@@ -40,7 +40,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out release scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: scripts/release
           fetch-depth: 1
@@ -63,7 +63,7 @@ jobs:
           rm -f tag-message.md
           IFS=$'\t' read -r tag_type tag_sha <<< "$tag_ref"
           if [ "$tag_type" = "tag" ]; then
-            gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq .message > tag-message.md
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.message // ""' > tag-message.md
           fi
           mkdir -p files app-notes
           apps=0
@@ -71,7 +71,7 @@ jobs:
             app_tag="$app-v$version"
             draft=$(gh release view "$app_tag" --repo "$SOURCE" --json isDraft --jq .isDraft 2>/dev/null || true)
             [ "$draft" = false ] || continue
-            gh release view "$app_tag" --repo "$SOURCE" --json body --jq .body > "app-notes/$app.md"
+            gh release view "$app_tag" --repo "$SOURCE" --json body --jq '.body // ""' > "app-notes/$app.md"
             gh release download "$app_tag" --repo "$SOURCE" --dir "download-$app"
             # Each app's manifest and checksums are for its updater on winters27/octo; this
             # release gets one checksum list for all of its files instead.

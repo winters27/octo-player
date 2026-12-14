@@ -123,7 +123,7 @@ private fun settingsLede(app: AppState, key: String): String? = when (key) {
     SettingsKey.System -> if (app.os == DesktopOs.Windows) "Octo's window, how it starts, and the mini player." else "Octo's window and the mini player."
     SettingsKey.Keys -> "Keys that work from any app, and Octo's own."
     SettingsKey.Discord -> "Show what you're playing to your friends."
-    SettingsKey.About -> "The version, updates and help."
+    SettingsKey.About -> "The version, updates, help and licenses."
     else -> null
 }
 
