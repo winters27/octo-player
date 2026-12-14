@@ -14,6 +14,10 @@ final class WashGPU: @unchecked Sendable {
     let finalPass: MTLRenderPipelineState
     let mesh: MTLRenderPipelineState
 
+    private let textureLock = NSLock()
+    private var cachedTextures: [String: MTLTexture] = [:]
+    private var cachedKeys: [String] = []
+
     /// The programs, or nil on a phone that cannot run them.
     static let shared: WashGPU? = WashGPU()
 
@@ -21,6 +25,13 @@ final class WashGPU: @unchecked Sendable {
     /// so its first opening does not stop for them.
     static func prepare() async {
         await Task.detached(priority: .utility) { _ = shared }.value
+    }
+
+    func clearCache() {
+        textureLock.withLock {
+            cachedTextures.removeAll()
+            cachedKeys.removeAll()
+        }
     }
 
     private init?() {
@@ -49,19 +60,27 @@ final class WashGPU: @unchecked Sendable {
         self.mesh = mesh
     }
 
-    /// A 512 square cover as a texture.
+    /// A 512 square cover as a texture. Uploaded directly from `0xFFRRGGBB` little-endian storage
+    /// (`[B, G, R, A]`) with no per-pixel copy loop, and cached briefly across player re-opens.
     func texture(_ cover: WashCover) -> MTLTexture? {
+        if let hit = textureLock.withLock({ cachedTextures[cover.key] }) { return hit }
         let side = WashSize
-        let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: side, height: side, mipmapped: false)
+        guard cover.pixels.count == side * side else { return nil }
+        let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
         description.usage = .shaderRead
         guard let texture = device.makeTexture(descriptor: description) else { return nil }
-        var bytes = [UInt8](repeating: 255, count: side * side * 4)
-        for (i, p) in cover.pixels.enumerated() {
-            bytes[i * 4] = UInt8((p >> 16) & 0xFF)
-            bytes[i * 4 + 1] = UInt8((p >> 8) & 0xFF)
-            bytes[i * 4 + 2] = UInt8(p & 0xFF)
+        cover.pixels.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: base, bytesPerRow: side * 4)
         }
-        texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: bytes, bytesPerRow: side * 4)
+        textureLock.withLock {
+            cachedTextures[cover.key] = texture
+            cachedKeys.removeAll { $0 == cover.key }
+            cachedKeys.append(cover.key)
+            while cachedKeys.count > 2 {
+                cachedTextures[cachedKeys.removeFirst()] = nil
+            }
+        }
         return texture
     }
 
@@ -304,6 +323,13 @@ final class WashView: UIView {
     private var fadeInFrom: CFTimeInterval?
     private var foreground = true
     private var watches: [NSObjectProtocol] = []
+    private var placement = [Float](repeating: 0, count: 6 * WashCopies.count)
+    private var uniforms = [Float](repeating: 0, count: 8 * 4 + 8 * 4 + 4)
+    private var screenUniforms = [Float](repeating: 0, count: 8)
+    private let compositePass = WashView.makePass()
+    private let acrossPass = WashView.makePass()
+    private let downPass = WashView.makePass()
+    private let finalPass = WashView.makePass()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -433,9 +459,7 @@ final class WashView: UIView {
         guard let square, let blurred else { return false }
         let motion = clock.motion
         let b = motion.breathing
-        var placement = [Float](repeating: 0, count: 6 * WashCopies.count)
         for (i, copy) in WashCopies.enumerated() { copyPlacement(copy, motion.time, motion.rotation, b, &placement, i * 6) }
-        var uniforms = [Float](repeating: 0, count: 8 * 4 + 8 * 4 + 4)
         for i in 0..<WashCopies.count {
             uniforms[i * 4] = placement[i * 6]
             uniforms[i * 4 + 1] = placement[i * 6 + 1]
@@ -447,19 +471,23 @@ final class WashView: UIView {
         uniforms[64] = motion.rotation
         uniforms[65] = motion.warpPhase
         uniforms[66] = clock.fade.mix
-        pass(buffer, gpu.composite, into: square) { encoder in
+        pass(buffer, compositePass, gpu.composite, into: square) { encoder in
             encoder.setFragmentTexture(oldTexture, index: 0)
             encoder.setFragmentTexture(newTexture, index: 1)
             encoder.setFragmentBytes(uniforms, length: uniforms.count * 4, index: 0)
         }
-        pass(buffer, gpu.blurAcross, into: blurred) { $0.setFragmentTexture(square, index: 0) }
-        pass(buffer, gpu.blurDown, into: square) { $0.setFragmentTexture(blurred, index: 0) }
+        pass(buffer, acrossPass, gpu.blurAcross, into: blurred) { $0.setFragmentTexture(square, index: 0) }
+        pass(buffer, downPass, gpu.blurDown, into: square) { $0.setFragmentTexture(blurred, index: 0) }
         let size = canvas.metal.drawableSize
-        let screen: [Float] = [Float(size.width), Float(size.height), motion.turn, 2 * b * dollyScale(dolly(now)), FinalGain * (inputs?.gain ?? 1),
-                               Float.random(in: 0..<64), 0, 0]
-        pass(buffer, gpu.finalPass, into: drawable.texture) { encoder in
+        screenUniforms[0] = Float(size.width)
+        screenUniforms[1] = Float(size.height)
+        screenUniforms[2] = motion.turn
+        screenUniforms[3] = 2 * b * dollyScale(dolly(now))
+        screenUniforms[4] = FinalGain * (inputs?.gain ?? 1)
+        screenUniforms[5] = Float.random(in: 0..<64)
+        pass(buffer, finalPass, gpu.finalPass, into: drawable.texture) { encoder in
             encoder.setFragmentTexture(square, index: 0)
-            encoder.setFragmentBytes(screen, length: screen.count * 4, index: 0)
+            encoder.setFragmentBytes(screenUniforms, length: screenUniforms.count * 4, index: 0)
         }
         buffer.present(drawable)
         buffer.commit()
@@ -470,12 +498,17 @@ final class WashView: UIView {
         return true
     }
 
-    private func pass(_ buffer: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, into target: MTLTexture,
-                      _ setUp: (MTLRenderCommandEncoder) -> Void) {
+    private static func makePass() -> MTLRenderPassDescriptor {
         let description = MTLRenderPassDescriptor()
-        description.colorAttachments[0].texture = target
         description.colorAttachments[0].loadAction = .dontCare
         description.colorAttachments[0].storeAction = .store
+        return description
+    }
+
+    private func pass(_ buffer: MTLCommandBuffer, _ description: MTLRenderPassDescriptor,
+                      _ pipeline: MTLRenderPipelineState, into target: MTLTexture,
+                      _ setUp: (MTLRenderCommandEncoder) -> Void) {
+        description.colorAttachments[0].texture = target
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: description) else { return }
         encoder.setRenderPipelineState(pipeline)
         setUp(encoder)

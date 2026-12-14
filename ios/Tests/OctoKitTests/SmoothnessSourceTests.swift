@@ -13,8 +13,8 @@ import Testing
     @Test func theBarIsBuiltOncePerChange() throws {
         let code = try MemorySourceTests.code("Octo/Shell/OctoBar.swift")
         #expect(code.contains("private struct BarFrame: View {"))
-        #expect(code.contains("private struct TabTray: View {"))
-        #expect(code.contains("private struct NowPlayingGlass: View {"))
+        #expect(code.contains("private struct TabTray: View, Equatable {"))
+        #expect(code.contains("private struct NowPlayingGlass: View, Equatable {"))
     }
 
     /// Red when a face of the bar is made as the bar opens, or the one out of sight keeps ticking.
@@ -63,6 +63,59 @@ import Testing
         #expect(motion.contains("motion.ms(220), OctoEasing.standard, delay: motion.ms(40))"))
     }
 
+    /// Red when a system list has to make every row of a library to count them again, which held the
+    /// Songs page for three seconds with 20,000 songs.
+    @Test func aListCountsItsSongsWithoutMakingThem() throws {
+        let rows = try MemorySourceTests.code("Octo/Screens/Components.swift")
+        let song = try Self.part(rows, from: "struct TrackRow: View", to: "private func turned(")
+        #expect(song.contains("var body: some View {\n        VStack(spacing: 0) {\n            if turns && track.isFound {"))
+        let lists = try MemorySourceTests.code("Octo/Screens/LibraryView.swift")
+        let runs = try Self.part(lists, from: "struct LetterRuns<", to: "func railTargets(")
+        #expect(runs.components(separatedBy: "row(entry.position, items[entry.position])\n").count == 3)
+        #expect(!runs.contains(".id(entry.id)"))
+    }
+
+    /// Red when a page makes a song to pick out of every row each time it draws, picked or not.
+    @Test func songsToPickAreMadeOncePickingStarts() throws {
+        let state = try MemorySourceTests.code("Octo/Library/LibraryState.swift")
+        #expect(state.contains("PickList(keys: tracks.map(key)) { tracks.map {"))
+        let bar = try MemorySourceTests.code("Octo/Shell/SelectionBar.swift")
+        #expect(bar.contains("let songs = source.songs()"))
+        #expect(bar.contains(".onChange(of: songs.keys) { _, keys in"))
+    }
+
+    /// Red when the system puts its arrows beside the links in our lists again: with album cards in
+    /// the rows the list measured itself without end and the genre page froze the app.
+    @Test func aListLeavesLinksAlone() throws {
+        let list = try MemorySourceTests.code("Octo/Library/LibraryList.swift")
+        #expect(list.contains(".buttonStyle(.borderless)\n                .navigationLinkIndicatorVisibility(.hidden)\n        }"))
+        let pages = try MemorySourceTests.code("Octo/Library/LibraryPages.swift")
+        let grid = try Self.part(pages, from: "private var albumGrid", to: "struct HistoryPage")
+        #expect(!grid.contains("VStack("))
+    }
+
+    /// Red when the list's borderless buttons reach the swipes' own again: the swipe never opens and
+    /// swiping a song plays it.
+    @Test func aSwipeKeepsTheSystemsButtons() throws {
+        let list = try MemorySourceTests.code("Octo/Library/LibraryList.swift")
+        let swipes = try Self.part(list, from: "private struct SongSwipes", to: "content.rowSwipe(swipe")
+        let inner = try #require(swipes.range(of: ".buttonStyle(.borderless)"))
+        let first = try #require(swipes.range(of: ".swipeActions(edge: .leading"))
+        let last = try #require(swipes.range(of: ".swipeActions(edge: .trailing"))
+        let outer = try #require(swipes.range(of: ".buttonStyle(.automatic)"))
+        #expect(inner.lowerBound < first.lowerBound && last.lowerBound < outer.lowerBound)
+    }
+
+    /// Red when the limiter reads every frame in view for each sample again while nothing needs
+    /// limiting, or keeps its tables in arrays: that was four fifths of what playing a song costs.
+    @Test func theLimiterRestsWhileNothingIsLoud() throws {
+        let code = try MemorySourceTests.code("OctoKit/Sound.swift")
+        let limiter = try Self.part(code, from: "public final class Limiter", to: "public enum ParametricEqFile")
+        #expect(limiter.contains("guard lastNeed >= outCount else { return 1 }"))
+        let tables = try Self.part(limiter, from: "private let betweenTaps", to: "public init(")
+        #expect(!tables.contains(": ["))
+    }
+
     /// Red when a background draws while the player is out of sight, which runs the screen out of
     /// pictures and stops the app until it gives one back.
     @Test func noBackgroundDrawsOutOfSight() throws {
@@ -102,5 +155,75 @@ import Testing
         let code = try MemorySourceTests.code("Octo/Player/PlayerParts.swift")
         let route = try Self.part(code, from: "final class AudioRoute", to: "struct RoutePicker")
         #expect(route.contains("NotificationCenter.default.removeObserver(watch)"))
+    }
+
+    /// Red when `ProgressRing` returns to a per-frame SwiftUI breath or keeps ticking while the full player covers the bar.
+    @Test func progressRingBreathesOnCoreAnimationAndRestsBehindPlayer() throws {
+        let bar = try MemorySourceTests.code("Octo/Shell/OctoBar.swift")
+        #expect(!bar.contains("TimelineView(.animation"))
+        #expect(bar.contains("private struct RingShape: UIViewRepresentable"))
+        let ring = try Self.part(bar, from: "struct ProgressRing: View", to: "private struct RingShape")
+        #expect(ring.contains("@Environment(\\.barCovered) private var covered"))
+        #expect(ring.contains("private var hidden: Bool { rests || covered }"))
+        let shell = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
+        #expect(shell.contains(".environment(\\.barCovered, playerOpen && hasTrack)"))
+    }
+
+    /// Red when bar morphing brings back per-frame `Animatable` rebuilds or stops isolating the tray and glass faces.
+    @Test func octoBarUsesLayerCrossfadesWithoutAnimatableRebuilds() throws {
+        let bar = try MemorySourceTests.code("Octo/Shell/OctoBar.swift")
+        #expect(!bar.contains(": View, Animatable"))
+        #expect(!bar.contains(": ViewModifier, Animatable"))
+        #expect(bar.contains("private struct TabTray: View, Equatable"))
+        #expect(bar.contains("private struct NowPlayingGlass: View, Equatable"))
+    }
+
+    /// Red when tab switches or player overlays re-evaluate `NavigationStack` and its root pages.
+    @Test func tabStacksIsolateNavigationFromTabSwitches() throws {
+        let shell = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
+        #expect(shell.contains("private struct TabStack: View, Equatable"))
+        #expect(shell.contains("@Observable\nfinal class TabWake"))
+        let stack = try Self.part(shell, from: "private struct TabStack", to: "struct AboveBarTrailing")
+        #expect(stack.contains("a.item == b.item && a.reselects == b.reselects && a.path == b.path"))
+        #expect(stack.contains("TabStackProbe(box: stackBox)"))
+    }
+
+    /// Red when typing in Search invalidates filter menus or results on every character.
+    @Test func searchTypingStaysIsolatedToTheTextField() throws {
+        let search = try MemorySourceTests.code("Octo/Screens/SearchView.swift")
+        #expect(search.contains("private struct SearchField: View"))
+        #expect(search.contains("private struct SearchFiltersLine: View"))
+        #expect(search.contains("private struct SearchResultsBody: View"))
+        let results = try Self.part(search, from: "private struct SearchResultsBody", to: "private extension DiscoverState")
+        #expect(!results.contains("model.text"))
+        let model = try MemorySourceTests.code("Octo/Discovery/SearchModel.swift")
+        #expect(model.contains("private(set) var hasText = false"))
+        #expect(model.contains("private(set) var showsLiveRadio = false"))
+    }
+
+    /// Red when opening the full player allocates a brand-new `UIWindow`, `AVRoutePickerView`, or copies wash pixels in a loop.
+    @Test func playerOpenPoolsWindowsAndUploadsWashDirectly() throws {
+        let screen = try MemorySourceTests.code("Octo/Player/PlayerScreen.swift")
+        let host = try Self.part(screen, from: "final class StatusBarHost", to: "private final class PassThroughWindow")
+        #expect(host.contains("private static var pool:"))
+        let menu = try MemorySourceTests.code("Octo/Player/PlayerSongMenu.swift")
+        #expect(menu.contains("@MainActor private static var pooledPicker: AVRoutePickerView?"))
+        let wash = try MemorySourceTests.code("Octo/Player/WashRenderer.swift")
+        let upload = try Self.part(wash, from: "func texture(_ cover: WashCover)", to: "func square() -> MTLTexture?")
+        #expect(upload.contains("pixelFormat: .bgra8Unorm"))
+        #expect(upload.contains("cover.pixels.withUnsafeBytes"))
+        #expect(!upload.contains("enumerated()"))
+        let player = try MemorySourceTests.code("Octo/Player/NowPlayingView.swift")
+        #expect(player.contains(".modifier(FlightHidesCard(flight: flight))"))
+    }
+
+    /// Red when `FullRate` leaks a 120Hz link or `SymbolReducer` compiles regexes per symbol at launch.
+    @Test func launchSymbolReducerAndFullRateStayBounded() throws {
+        let fullRate = try MemorySourceTests.code("Octo/Shell/FullRate.swift")
+        #expect(fullRate.contains("sender.invalidate()"))
+        let reducer = try MemorySourceTests.code("OctoKit/Diagnostics/SymbolReducer.swift")
+        #expect(reducer.contains("private static let resumePattern = pattern("))
+        let cuts = try MemorySourceTests.code("OctoKit/Diagnostics/Cuts.swift")
+        #expect(cuts.contains("!isWhite(first.value), !isWhite(last.value)"))
     }
 }

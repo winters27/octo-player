@@ -90,13 +90,18 @@ struct PlayerStatusBar: UIViewRepresentable {
 }
 
 final class StatusBarHost: UIView {
-    private var window2: UIWindow?
-    private let controller = StatusBarController()
+    private struct PooledWindow {
+        let window: PassThroughWindow
+        let controller: StatusBarController
+    }
+
+    private static var pool: [ObjectIdentifier: PooledWindow] = [:]
+    private var sceneKey: ObjectIdentifier?
 
     var dark = false {
         didSet {
-            guard dark != oldValue else { return }
-            controller.dark = dark
+            guard dark != oldValue, let sceneKey else { return }
+            Self.pool[sceneKey]?.controller.dark = dark
         }
     }
 
@@ -109,24 +114,32 @@ final class StatusBarHost: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window2 == nil, let below = window, let scene = below.windowScene else { return }
-        let overlay = PassThroughWindow(windowScene: scene)
-        // Sit below ToastWindow (+0.5) so toast notices always stay topmost.
-        overlay.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 0.25)
-        overlay.backgroundColor = .clear
-        overlay.isUserInteractionEnabled = false
-        overlay.accessibilityElementsHidden = true
-        controller.below = below
-        controller.dark = dark
-        overlay.rootViewController = controller
-        overlay.isHidden = false
-        window2 = overlay
+        guard let below = window, let scene = below.windowScene else { return }
+        let key = ObjectIdentifier(scene)
+        sceneKey = key
+        let entry: PooledWindow
+        if let cached = Self.pool[key] {
+            entry = cached
+        } else {
+            let overlay = PassThroughWindow(windowScene: scene)
+            // Sit below ToastWindow (+0.5) so toast notices always stay topmost.
+            overlay.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 0.25)
+            overlay.backgroundColor = .clear
+            overlay.isUserInteractionEnabled = false
+            overlay.accessibilityElementsHidden = true
+            let controller = StatusBarController()
+            overlay.rootViewController = controller
+            entry = PooledWindow(window: overlay, controller: controller)
+            Self.pool[key] = entry
+        }
+        entry.controller.below = below
+        entry.controller.dark = dark
+        entry.window.isHidden = false
     }
 
     func release() {
-        window2?.isHidden = true
-        window2?.rootViewController = nil
-        window2 = nil
+        guard let sceneKey, let entry = Self.pool[sceneKey] else { return }
+        entry.window.isHidden = true
     }
 }
 

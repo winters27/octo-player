@@ -29,32 +29,99 @@ struct PlayerMenuExtras: View {
 }
 
 /// Opens the system's list of AirPlay speakers, TVs and headphones from anywhere, through a
-/// route picker kept out of sight in the player.
+/// shared route picker attached after the player's opening frame settles (or on demand if tapped earlier).
 @MainActor
 final class AirPlayTrigger {
-    fileprivate weak var picker: AVRoutePickerView?
+    fileprivate weak var host: UIView?
 
     func open() {
-        picker?.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .touchUpInside)
+        let picker = HiddenRoutePicker.ensurePicker(in: host)
+        picker.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .touchUpInside)
     }
 }
 
-/// The route picker `AirPlayTrigger` opens, drawn invisibly.
+/// Hosts one reusable `AVRoutePickerView` invisibly, deferring its first-ever allocation past the
+/// player's opening animation frame.
 struct HiddenRoutePicker: UIViewRepresentable {
+    @MainActor private static var pooledPicker: AVRoutePickerView?
+
     let trigger: AirPlayTrigger
 
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.prioritizesVideoDevices = false
-        view.delegate = RouteChoice.shared
-        view.alpha = 0.011
+    func makeUIView(context: Context) -> PickerHost {
+        let view = PickerHost()
         view.isUserInteractionEnabled = false
-        trigger.picker = view
+        view.backgroundColor = .clear
+        trigger.host = view
         return view
     }
 
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {
-        trigger.picker = view
+    func updateUIView(_ view: PickerHost, context: Context) {
+        trigger.host = view
+        view.scheduleAttach()
+    }
+
+    static func dismantleUIView(_ view: PickerHost, coordinator: ()) {
+        view.detach()
+    }
+
+    @MainActor
+    fileprivate static func ensurePicker(in container: UIView?) -> AVRoutePickerView {
+        let picker: AVRoutePickerView
+        if let pooledPicker {
+            picker = pooledPicker
+        } else {
+            let created = AVRoutePickerView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            created.prioritizesVideoDevices = false
+            created.delegate = RouteChoice.shared
+            created.alpha = 0.011
+            created.isUserInteractionEnabled = false
+            pooledPicker = created
+            picker = created
+        }
+        let target: UIView? = container ?? (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first { $0.isKeyWindow })
+        if let target, picker.superview !== target {
+            picker.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+            target.addSubview(picker)
+        }
+        return picker
+    }
+
+    final class PickerHost: UIView {
+        private var attachTask: Task<Void, Never>?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                scheduleAttach()
+            } else {
+                detach()
+            }
+        }
+
+        func scheduleAttach() {
+            guard window != nil else { return }
+            if let pooled = HiddenRoutePicker.pooledPicker {
+                if pooled.superview !== self {
+                    _ = HiddenRoutePicker.ensurePicker(in: self)
+                }
+                return
+            }
+            guard attachTask == nil else { return }
+            attachTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, let self, self.window != nil else { return }
+                self.attachTask = nil
+                _ = HiddenRoutePicker.ensurePicker(in: self)
+            }
+        }
+
+        func detach() {
+            attachTask?.cancel()
+            attachTask = nil
+            if let pooled = HiddenRoutePicker.pooledPicker, pooled.superview === self {
+                pooled.removeFromSuperview()
+            }
+        }
     }
 }
 
