@@ -21,7 +21,7 @@ actor ArtworkCache {
     private let folder: URL
     /// Downloads the server answered with its stand-in this run, by their disk key; the newest
     /// 4,096.
-    private var standIns = CappedSet<String>(capacity: PictureBudget.standInsKept)
+    private nonisolated let standIns = Mutex(CappedSet<String>(capacity: PictureBudget.standInsKept))
     private var loading: [String: Task<(UIImage?, Bool), Never>] = [:]
     private var droppedGenerations = ForgetCounts<String>()
 
@@ -45,8 +45,8 @@ actor ArtworkCache {
         memory.removeAllObjects()
     }
 
-    func clearStandIns() {
-        standIns.removeAll()
+    nonisolated func clearStandIns() {
+        standIns.withLock { $0.removeAll() }
     }
 
     func drop(coverIds: Set<String>, sourceId: String) {
@@ -60,7 +60,7 @@ actor ArtworkCache {
                     droppedGenerations.forget(key)
                     loading.removeValue(forKey: key)?.cancel()
                     memory.removeObject(forKey: key as NSString)
-                    standIns.remove(key)
+                    standIns.withLock { _ = $0.remove(key) }
                     try? FileManager.default.removeItem(at: folder.appendingPathComponent(Hashes.sha1Hex(key)))
                 }
             }
@@ -72,7 +72,8 @@ actor ArtworkCache {
         guard let ref = ArtworkRef.decode(artwork) else { return nil }
         switch ref {
         case .server:
-            guard let tries = serverCoverTries(ref, signedInSource: signedInSource, wantedPx: px)?.filter({ !standIns.contains($0.diskKey) }),
+            guard let tries = serverCoverTries(ref, signedInSource: signedInSource, wantedPx: px)?
+                      .filter({ attempt in !standIns.withLock { $0.contains(attempt.diskKey) } }),
                   let client
             else { return nil }
             for attempt in tries {
@@ -132,7 +133,7 @@ actor ArtworkCache {
         guard droppedGenerations.stillCurrent(attempt.diskKey, since: generation) else { return nil }
         if let image { evictions.keep(image, forKey: attempt.diskKey as NSString, in: memory) }
         // The stand-in is not asked for again this run.
-        if standIn { standIns.insert(attempt.diskKey) }
+        if standIn { standIns.withLock { $0.insert(attempt.diskKey) } }
         return image
     }
 

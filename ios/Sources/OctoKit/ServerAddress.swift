@@ -38,7 +38,9 @@ public enum ServerAddress {
     /// True when the address is on a Tailscale tailnet: CGNAT IPv4 (100.64.0.0/10),
     /// MagicDNS (.ts.net), or Tailscale IPv6 ULA (fd7a:115c:a1e0::/48).
     public static func isTailscale(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")), !host.isEmpty else { return false }
+        guard var host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")), !host.isEmpty else { return false }
+        if host.hasSuffix(".") { host.removeLast() }
+        guard !host.isEmpty else { return false }
         if host.contains(":") {
             return host.hasPrefix("fd7a:115c:a1e0:")
         }

@@ -103,10 +103,14 @@ final class ListenBrainzSync {
 
     /// Finds where a typed address takes plays, before any key goes there.
     func find(_ server: OwnListenServer, session: Session) async -> ListenServerFound {
-        let looker = ListenLooker(version: Session.appVersion, waits: server.home && session.onLocalNetwork)
+        let isTailscale = server.tries.first.map(ServerAddress.isTailscale) == true
+        let looker = ListenLooker(version: Session.appVersion, waits: (server.home && session.onLocalNetwork) || isTailscale)
         let found = await server.find { await looker.look($0) }
         looker.finish()
-        if case .missed = found, server.home, looker.heldBack { return .missed(SignInWords.localNetworkOff) }
+        if case .missed = found, looker.heldBack {
+            if isTailscale { return .missed(SignInWords.tailscaleUnreachable) }
+            if server.home && session.onLocalNetwork { return .missed(SignInWords.localNetworkOff) }
+        }
         return found
     }
 

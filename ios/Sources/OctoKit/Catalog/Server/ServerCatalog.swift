@@ -37,8 +37,8 @@ public struct ServerCatalog: Sendable {
 public func buildServerCatalog(_ sourceId: String, _ library: ServerLibrary, progress: @Sendable (Double) -> Void = { _ in }) -> ServerCatalog {
     func id(_ native: String) -> String { "\(sourceId):\(native)" }
     func art(_ coverId: String?, _ fallbackId: String? = nil) -> String? {
-        let primary = coverId.flatMap { $0.isEmpty ? nil : $0 }
-        let secondary = fallbackId.flatMap { $0.isEmpty ? nil : $0 }
+        let primary = blankNil(coverId)
+        let secondary = blankNil(fallbackId)
         guard let cover = primary ?? secondary else { return nil }
         let fallback = primary != nil ? secondary : nil
         return ArtworkRef.server(sourceId: sourceId, coverId: cover, fallbackId: fallback).encode()
@@ -72,7 +72,7 @@ public func buildServerCatalog(_ sourceId: String, _ library: ServerLibrary, pro
     // that with its stand-in picture.
     var firstSongCovers: [String: String?] = [:]
     for (key, group) in groups {
-        firstSongCovers[key] = inAlbumOrder(group).compactMap(\.coverArt).first { !$0.isEmpty }
+        firstSongCovers[key] = inAlbumOrder(group).compactMap { blankNil($0.coverArt) }.first
     }
 
     var albumRows: [String: SourceAlbum] = [:]

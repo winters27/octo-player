@@ -63,7 +63,7 @@ final class Session {
     @ObservationIgnored private let trust = ServerTrust.shared
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private(set) var onLocalNetwork = false
-    @ObservationIgnored private var onVpn = false
+    @ObservationIgnored private(set) var onVpn = false
     /// The network last seen, nil before the first and after one was lost.
     @ObservationIgnored private var seenNetwork: SeenNetwork?
     @ObservationIgnored private var wasDisconnected = false
@@ -632,11 +632,9 @@ final class Session {
     }
 
     private func bumpGeneration() {
+        Covers.shared.clearStandIns()
+        ArtworkCache.shared.clearStandIns()
         generation += 1
-        Task {
-            await Covers.shared.clearStandIns()
-            await ArtworkCache.shared.clearStandIns()
-        }
     }
 
     // MARK: Home or away
@@ -660,7 +658,7 @@ final class Session {
         let reconnected = wasDisconnected
         wasDisconnected = false
         guard now != seenNetwork else { return }
-        let switched = seenNetwork != nil
+        let switched = seenNetwork != nil || reconnected
         seenNetwork = now
         if reconnected && client != nil { bumpGeneration() }
         recheck(networkSwitched: switched)
@@ -701,7 +699,7 @@ final class Session {
         let local = onLocalNetwork
         let vpn = onVpn
         let tailscaleHome = ServerAddress.isTailscale(home)
-        let canProbeHome = local || vpn || tailscaleHome
+        let canProbeHome = !wasDisconnected && (local || vpn || tailscaleHome)
         let overVpnOrTailscale = vpn || tailscaleHome
         let probeTimeout: TimeInterval = overVpnOrTailscale ? 5 : 2
         var answered = false
@@ -713,8 +711,8 @@ final class Session {
                 answered = await probeHome(currentClient, server: server, home: home, tailscaleHome: tailscaleHome, timeout: probeTimeout)
             }
         }
-        // The server in use may have changed while the home address was asked.
-        guard let now = self.client, activeId == server.id else { return }
+        // The server in use may have changed, or a newer network check may already be queued.
+        guard let now = self.client, activeId == server.id, !checkAgain else { return }
         let place = choosePlace(hasHome: true, onLocalNetwork: canProbeHome, homeAnswered: answered)
         let target = place == .home ? home : server.address
         if target != now.baseURL {

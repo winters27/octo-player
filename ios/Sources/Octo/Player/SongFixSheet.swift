@@ -881,7 +881,7 @@ struct SongFixSheet: View {
             serverId,
             "mf-\(serverId)",
             request.song.coverArt,
-            coverId(of: request.track?.artwork),
+            request.track?.artwork,
             albumId,
             albumId.map { $0.hasPrefix("al-") ? $0 : "al-\($0)" },
         ].compactMap { $0 }

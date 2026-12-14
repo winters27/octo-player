@@ -147,7 +147,7 @@ class RetryableCacheBitmapLoaderTest {
     }
 
     @Test
-    fun retryArtworkUriReplacesNonceAndStillResolvesRef() {
+    fun retryArtworkUriReplacesNonceStillResolvesRefAndLeavesOpaqueUrisUntouched() {
         val base = ArtworkProvider.uriFor("online:album-99")
         val first = retryArtworkUri(base, 1)
         val second = retryArtworkUri(first, 2)
@@ -157,6 +157,9 @@ class RetryableCacheBitmapLoaderTest {
         assertEquals(listOf("2"), second.getQueryParameters("r"))
         assertEquals("online:album-99", ArtworkProvider.refOf(first))
         assertEquals("online:album-99", ArtworkProvider.refOf(second))
+
+        val opaque = Uri.parse("octo-art:online:album-99")
+        assertSame(opaque, retryArtworkUri(opaque, 1))
     }
 
     @Test

@@ -67,7 +67,7 @@ struct AlbumView: View {
         }
         .barClearance()
         .inlineTitle(shown?.title ?? online?.name ?? album.name)
-        .pageArtwork(.album(album), shown.flatMap { coverId(of: $0.artwork) } ?? album.coverArt)
+        .pageArtwork(.album(album), shown.flatMap { coverRef(of: $0.artwork) } ?? album.coverArt)
         .backStopsPicking()
         .selectableSongs(state.pickables(listed), tracks: listed)
         .libraryRefreshable {}

@@ -71,10 +71,10 @@ final class ServerTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let tailscale = ServerAddress.isTailscale(main) || home.map(ServerAddress.isTailscale) == true
         configuration.waitsForConnectivity = tailscale
         configuration.timeoutIntervalForRequest = seconds ?? 30
-        if let seconds {
+        if tailscale {
+            configuration.timeoutIntervalForResource = min(seconds ?? 15, 15)
+        } else if let seconds {
             configuration.timeoutIntervalForResource = seconds
-        } else if tailscale {
-            configuration.timeoutIntervalForResource = 15
         }
         // Cookies are kept by each client's own store (`ServerCookies`), never by the system.
         configuration.httpCookieStorage = nil

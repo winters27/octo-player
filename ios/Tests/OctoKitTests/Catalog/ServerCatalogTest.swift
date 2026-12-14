@@ -164,17 +164,17 @@ import Testing
 
     @Test func anAlbumWithEmptyCoverPromotesFirstNonEmptySongCover() {
         var bare = album
-        bare.coverArt = ""
+        bare.coverArt = "   "
         var first = song("a", 1, 1)
-        first.coverArt = ""
+        first.coverArt = " \t "
         var second = song("b", 1, 2)
-        second.coverArt = "mf-b_2"
+        second.coverArt = " mf-b_2 "
         let catalog = build([second, first], [bare])
         #expect(catalog.albums.first?.artwork == "server:\(source)|mf-b_2")
         #expect(Set(catalog.tracks.map(\.artwork)) == ["server:\(source)|mf-b_2"])
 
         var noArt = song("c", 1, 1)
-        noArt.coverArt = nil
+        noArt.coverArt = "  "
         let empty = build([noArt], [bare])
         #expect(empty.albums.first?.artwork == nil)
         #expect(empty.tracks.first?.artwork == nil)

@@ -2010,15 +2010,15 @@ extension Player {
                 aliases.append(coverArt)
             }
             if let artwork = item.artwork, !artwork.isEmpty {
-                aliases.append(coverId(of: artwork) ?? artwork)
+                aliases.append(artwork)
             }
             addAlbum(item.song?.albumId)
             addAlbum(item.albumId)
         }
         if let store = data?.library.store,
            let copy = try? await store.serverCopy(sourceId, songId) {
-            if let cover = coverId(of: copy.artwork), !cover.isEmpty {
-                aliases.append(cover)
+            if let artwork = copy.artwork, !artwork.isEmpty {
+                aliases.append(artwork)
             }
             addAlbum(copy.albumId)
         }

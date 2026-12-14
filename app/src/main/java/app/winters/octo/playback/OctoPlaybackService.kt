@@ -805,6 +805,7 @@ class OctoPlaybackService : MediaLibraryService() {
                     .build(),
             )
             .build()
+        grantArtNow(listOf(refreshedUri), extraPackage = null)
         player.replaceMediaItem(idx, refreshed)
         grantPlayingArt()
     }

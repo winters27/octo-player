@@ -231,6 +231,7 @@ class RetryableCacheBitmapLoader(
 }
 
 internal fun retryArtworkUri(uri: Uri, nonce: Int): Uri {
+    if (!uri.isHierarchical) return uri
     val builder = uri.buildUpon().clearQuery()
     for (name in uri.queryParameterNames) {
         if (name == "r") continue

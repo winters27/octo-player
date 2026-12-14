@@ -606,6 +606,10 @@ final class SignInModel {
             return false
         case .notFound(let url):
             if isTailscale && looker.heldBack {
+                error = SignInWords.tailscaleUnreachable
+                scheme = url.scheme == "https" ? .https : .http
+                return false
+            } else if isTailscale && !search.usedHttps && !session.onVpn {
                 missed = SignInWords.tailscaleUnreachable
             } else if search.home && session.onLocalNetwork && !isTailscale && looker.heldBack {
                 missed = SignInWords.localNetworkOff

@@ -134,8 +134,8 @@ import Testing
     /// Red when one of the small sets or maps goes back to growing for the whole run.
     @Test func theSmallSetsAndMapsAreCapped() throws {
         let pins: [(path: String, text: String)] = [
-            ("Octo/App/Covers.swift", "private var standIns = CappedSet<String>(capacity: PictureBudget.standInsKept)"),
-            ("Octo/Data/Artwork.swift", "private var standIns = CappedSet<String>(capacity: PictureBudget.standInsKept)"),
+            ("Octo/App/Covers.swift", "private nonisolated let standIns = Mutex(CappedSet<String>(capacity: PictureBudget.standInsKept))"),
+            ("Octo/Data/Artwork.swift", "private nonisolated let standIns = Mutex(CappedSet<String>(capacity: PictureBudget.standInsKept))"),
             ("Octo/Playback/PlayableItems.swift", "static var unplayableCopies = CappedSet<String>(capacity: 1_024)"),
             ("Octo/Animated/AnimatedArtStore.swift", "private var lookedUp = CappedMap<String, String?>(capacity: 2_048)"),
             ("Octo/Animated/AnimatedArtStore.swift", "lookedUp.removeAll()"),

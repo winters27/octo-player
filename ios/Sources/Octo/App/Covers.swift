@@ -41,7 +41,7 @@ actor Covers {
     private var busyLanes = 0
     private var waiting: [CheckedContinuation<Void, Never>] = []
     /// Downloads the server answered with its stand-in this run, by their key; the newest 4,096.
-    private var standIns = CappedSet<String>(capacity: PictureBudget.standInsKept)
+    private nonisolated let standIns = Mutex(CappedSet<String>(capacity: PictureBudget.standInsKept))
 
     init() {
         folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("covers")
@@ -63,8 +63,8 @@ actor Covers {
         memory.removeAllObjects()
     }
 
-    func clearStandIns() {
-        standIns.removeAll()
+    nonisolated func clearStandIns() {
+        standIns.withLock { $0.removeAll() }
     }
 
     func drop(coverIds: [String], sourceId: String) {
@@ -76,7 +76,7 @@ actor Covers {
                 for step in Covers.steps {
                     let key = "\(base)|\(step)"
                     memory.removeObject(forKey: key as NSString)
-                    standIns.remove(key)
+                    standIns.withLock { _ = $0.remove(key) }
                     try? FileManager.default.removeItem(at: file(key))
                 }
             }
@@ -166,7 +166,7 @@ actor Covers {
 
     fileprivate func load(_ cover: ServerCover, _ wanted: Int, urgent: Bool, client: SubsonicClient) async -> UIImage? {
         let key = cover.key(wanted)
-        if standIns.contains(key) { return nil }
+        if standIns.withLock({ $0.contains(key) }) { return nil }
         let larger = Covers.steps.filter { $0 >= wanted }
         if let hit = await atHand(cover, larger) { return hit }
         let files = larger.map { file(cover.key($0)) }
@@ -176,7 +176,7 @@ actor Covers {
             return image
         }
         if saved.standIn {
-            standIns.insert(key)
+            standIns.withLock { $0.insert(key) }
             return nil
         }
         if !urgent {
@@ -194,7 +194,7 @@ actor Covers {
         loading[key] = nil
         if let image { evictions.keep(image, forKey: key as NSString, in: memory) }
         // The stand-in is not asked for again this run.
-        if standIn { standIns.insert(key) }
+        if standIn { standIns.withLock { $0.insert(key) } }
         return image
     }
 
