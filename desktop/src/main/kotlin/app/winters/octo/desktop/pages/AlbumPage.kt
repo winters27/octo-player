@@ -58,7 +58,13 @@ import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+
+// How many more times an album page asks while Octo is still looking up the
+// songs the library lacks, and how long it waits between asks.
+private const val FILL_IN_TRIES = 3
+private const val FILL_IN_GAP_MS = 1_500L
 
 // An album and the artist's other albums, as the page shows them.
 class AlbumView(val album: AlbumWithSongs, val others: List<Album>)
@@ -86,7 +92,22 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
     }
     val list = rememberListState(app.navigator, visit)
     loaded.show(Modifier.padding(horizontal = PageSide)) { view ->
-        val album = view.album
+        // While Octo is still looking up the songs the library lacks, it
+        // answers with the library's alone and says so: the page asks again
+        // a few times, a moment apart, as the web player does, until they
+        // come, and keeps what it has when an ask fails.
+        var album by remember(view) { mutableStateOf(view.album) }
+        LaunchedEffect(view) {
+            repeat(FILL_IN_TRIES) {
+                if (!album.octoFillInPending) return@LaunchedEffect
+                delay(FILL_IN_GAP_MS)
+                album = try {
+                    connection.client.album(id)
+                } catch (e: SubsonicException) {
+                    return@LaunchedEffect
+                }
+            }
+        }
         val whole = album.song
         // Octo lists every song of an album, those the library lacks too:
         // they play through Octo like the rest, and the table marks them.
