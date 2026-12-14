@@ -143,6 +143,16 @@ class SystemTrustTest {
         assertTrue(systemTrustManager().acceptedIssuers.size >= platformTrustManager().acceptedIssuers.size)
     }
 
+    @Test
+    fun authorityStoreDeduplicatesDuplicateAuthorities() {
+        val unique = listOf(systemRoot.certificate, selfMade.certificate)
+        val deduplicated = authorityStore(unique + unique)
+        assertEquals(2, deduplicated.size())
+        val loaded = systemTrustManager()
+        val platform = platformTrustManager()
+        assertTrue(loaded.acceptedIssuers.size >= platform.acceptedIssuers.size)
+    }
+
     private companion object {
         val systemRoot: HeldCertificate = HeldCertificate.Builder().commonName("Company root").certificateAuthority(0).build()
         val issuedBySystemRoot: HeldCertificate = HeldCertificate.Builder()

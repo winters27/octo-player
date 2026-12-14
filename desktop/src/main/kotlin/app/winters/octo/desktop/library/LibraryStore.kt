@@ -49,11 +49,11 @@ data class GenreCount(val name: String, val songs: Int, val albums: Int)
 // Artists, Genres, History) and for telling library songs from songs a
 // search found online.
 class LibraryIndex(val songs: List<Song>, val albums: List<Album>, val artists: List<Artist>) {
-    private val songIds = songs.mapTo(HashSet()) { it.id }
-    private val albumIds = albums.mapTo(HashSet()) { it.id }
-    private val artistIds = artists.mapTo(HashSet()) { it.id }
-    private val byTitle = TitleIndex(songs, { it.title }, { it.artist.orEmpty() })
-    private val byIsrc = IsrcIndex(songs) { it.isrc }
+    private val songIds = HashSet<String>(songs.size * 4 / 3 + 1).apply { songs.forEach { add(it.id) } }
+    private val albumIds = HashSet<String>(albums.size * 4 / 3 + 1).apply { albums.forEach { add(it.id) } }
+    private val artistIds = HashSet<String>(artists.size * 4 / 3 + 1).apply { artists.forEach { add(it.id) } }
+    private val byTitle by lazy(LazyThreadSafetyMode.PUBLICATION) { TitleIndex(songs, { it.title }, { it.artist.orEmpty() }) }
+    private val byIsrc by lazy(LazyThreadSafetyMode.PUBLICATION) { IsrcIndex(songs) { it.isrc } }
 
     // Whether the server marks any song as in a family member's own
     // library. One that marks none is one that never marks.
@@ -66,18 +66,44 @@ class LibraryIndex(val songs: List<Song>, val albums: List<Album>, val artists: 
         val songCounts = HashMap<String, Int>()
         val albumSets = HashMap<String, HashSet<String>>()
         val names = HashMap<String, String>()
-        songs.forEach { song ->
-            genresOf(song).forEach { genre ->
-                val key = genre.lowercase()
-                names.putIfAbsent(key, genre)
-                songCounts[key] = (songCounts[key] ?: 0) + 1
-                song.albumId?.let { albumSets.getOrPut(key) { HashSet() } += it }
+        val keyCache = HashMap<String, String>()
+        fun record(raw: String, albumId: String?) {
+            val key = keyCache.getOrPut(raw) { raw.lowercase() }
+            names.putIfAbsent(key, raw)
+            songCounts[key] = (songCounts[key] ?: 0) + 1
+            if (albumId != null) albumSets.getOrPut(key) { HashSet() }.add(albumId)
+        }
+        for (song in songs) {
+            val extra = song.genres
+            val albumId = song.albumId
+            if (extra.isEmpty()) {
+                val single = song.genre?.trim()
+                if (!single.isNullOrEmpty()) record(single, albumId)
+            } else {
+                for (genre in extra) record(genre, albumId)
             }
         }
         sortedByName(songCounts.keys.map { GenreCount(names.getValue(it), songCounts.getValue(it), albumSets[it]?.size ?: 0) }) { it.name }
     }
 
-    fun songsInGenre(name: String): List<Song> = songs.filter { song -> genresOf(song).any { it.equals(name, ignoreCase = true) } }
+    fun songsInGenre(name: String): List<Song> {
+        val out = ArrayList<Song>()
+        for (song in songs) {
+            val extra = song.genres
+            if (extra.isEmpty()) {
+                val single = song.genre?.trim()
+                if (!single.isNullOrEmpty() && single.equals(name, ignoreCase = true)) out.add(song)
+            } else {
+                for (genre in extra) {
+                    if (genre.equals(name, ignoreCase = true)) {
+                        out.add(song)
+                        break
+                    }
+                }
+            }
+        }
+        return out
+    }
 
     fun albumsInGenre(name: String): List<Album> {
         val ids = songsInGenre(name).mapNotNullTo(HashSet()) { it.albumId }

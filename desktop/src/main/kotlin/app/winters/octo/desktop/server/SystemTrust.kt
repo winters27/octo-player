@@ -1,6 +1,5 @@
 package app.winters.octo.desktop.server
 
-import app.winters.octo.connection.fingerprint
 import app.winters.octo.connection.platformTrustManager
 import app.winters.octo.connection.trustManagerFor
 import java.io.ByteArrayInputStream
@@ -9,6 +8,7 @@ import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
+import java.util.concurrent.CompletableFuture
 import javax.net.ssl.X509TrustManager
 
 // The authorities the server's connections trust on a computer: the Java
@@ -21,24 +21,31 @@ import javax.net.ssl.X509TrustManager
 val systemTrust: X509TrustManager by lazy { systemTrustManager() }
 
 fun systemTrustManager(os: String = System.getProperty("os.name").orEmpty()): X509TrustManager {
-    val runtime = platformTrustManager()
+    val runtimeFuture = CompletableFuture.supplyAsync(::platformTrustManager)
     val system = systemAuthorities(os)
+    val runtime = runtimeFuture.get()
     if (system.isEmpty()) return runtime
     return trustManagerFor(authorityStore(runtime.acceptedIssuers.asList() + system))
 }
 
-// A key store trusting each of these authorities once.
-internal fun authorityStore(authorities: List<X509Certificate>): KeyStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-    load(null, null)
-    authorities.distinctBy { it.fingerprint() }.forEachIndexed { index, authority -> setCertificateEntry("authority-$index", authority) }
+private class DerKey(val bytes: ByteArray) {
+    private val hash = bytes.contentHashCode()
+    override fun hashCode(): Int = hash
+    override fun equals(other: Any?): Boolean = other is DerKey && bytes.contentEquals(other.bytes)
 }
+
+internal fun authorityStore(authorities: List<X509Certificate>): KeyStore =
+    runCatching { KeyStore.getInstance("JKS") }.getOrElse { KeyStore.getInstance(KeyStore.getDefaultType()) }.apply {
+        load(null, null)
+        authorities.distinctBy { DerKey(it.encoded) }.forEachIndexed { index, authority -> setCertificateEntry("authority-$index", authority) }
+    }
 
 // The authorities the operating system trusts.
 internal fun systemAuthorities(os: String): List<X509Certificate> {
     val name = os.lowercase()
     return when {
         name.startsWith("windows") -> fromKeyStores("Windows-ROOT", "Windows-ROOT-LOCALMACHINE")
-        name.startsWith("mac") -> fromKeyStores("KeychainStore", "KeychainStore-ROOT")
+        name.startsWith("mac") -> listOf("KeychainStore", "KeychainStore-ROOT").flatMap(::fromKeyStore)
         else -> LINUX_BUNDLES.asSequence().map(::File).firstOrNull { it.canRead() }?.let { authoritiesInPem(it.readText()) }.orEmpty()
     }
 }
@@ -54,11 +61,15 @@ private val LINUX_BUNDLES = listOf(
 )
 
 // Every certificate in the system key stores of these names that exist here.
-private fun fromKeyStores(vararg names: String): List<X509Certificate> = names.flatMap { name ->
-    runCatching {
-        val store = KeyStore.getInstance(name).apply { load(null, null) }
-        store.aliases().toList().mapNotNull { store.getCertificate(it) as? X509Certificate }
-    }.getOrDefault(emptyList())
+private fun fromKeyStore(name: String): List<X509Certificate> = runCatching {
+    val store = KeyStore.getInstance(name).apply { load(null, null) }
+    store.aliases().toList().mapNotNull { store.getCertificate(it) as? X509Certificate }
+}.getOrDefault(emptyList())
+
+private fun fromKeyStores(vararg names: String): List<X509Certificate> {
+    if (names.size <= 1) return names.firstOrNull()?.let(::fromKeyStore).orEmpty()
+    val futures = names.map { name -> CompletableFuture.supplyAsync { fromKeyStore(name) } }
+    return futures.flatMap { it.get() }
 }
 
 private val PEM_BLOCK = Regex("-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\\s]+?)-----END CERTIFICATE-----")

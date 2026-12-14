@@ -89,9 +89,20 @@ fun sortAlbums(albums: List<Album>, order: SortOrder): List<Album> {
 fun <T> sortedByName(items: List<T>, name: (T) -> String): List<T> =
     items.map { naturalSortKey(name(it)) to it }.sortedBy { it.first }.map { it.second }
 
+private class PlayedAt(val song: Song, val time: Long)
+
 // Songs that have play data, most recently played first: the History page.
-fun recentlyPlayed(songs: List<Song>): List<Song> =
-    songs.mapNotNull { song -> serverTime(song.played)?.let { song to it } }.sortedByDescending { it.second }.map { it.first }
+fun recentlyPlayed(songs: List<Song>): List<Song> {
+    val kept = ArrayList<PlayedAt>()
+    for (song in songs) {
+        val time = app.winters.octo.query.quickTime(song.played) ?: continue
+        kept.add(PlayedAt(song, time))
+    }
+    kept.sortWith { a, b -> b.time.compareTo(a.time) }
+    val out = ArrayList<Song>(kept.size)
+    for (entry in kept) out.add(entry.song)
+    return out
+}
 
 // "3:07", or "1:02:03" for an hour or more.
 fun lengthText(seconds: Int): String {

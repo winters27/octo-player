@@ -655,7 +655,7 @@ class EnginePlayer(
                     engine.replaceQueue(engineOrder().map { itemOf(it, replaceIdentity = it.key in bumpedKeys) }, mirror.indexOf(current.key))
                 }
             }
-            askProfiles()
+            current?.let(::askProfilesNext)
         }
     }
 
@@ -718,14 +718,23 @@ class EnginePlayer(
             return
         }
         val ordered = engineOrder()
-        mirror = ordered.map { it.key }
+        val keys = ArrayList<Long>(ordered.size)
+        val items = ArrayList<app.winters.octo.audio.QueueItem>(ordered.size)
+        var startIndex = -1
+        for (i in ordered.indices) {
+            val entry = ordered[i]
+            keys.add(entry.key)
+            if (entry.key == current.key) startIndex = i
+            items.add(itemOf(entry, replaceIdentity = true))
+        }
+        mirror = keys
         forgetGone()
         // A live stream starts where its station is.
         val start = if (live) 0 else startMs
-        engine.load(ordered.map { itemOf(it, replaceIdentity = true) }, mirror.indexOf(current.key), start, play)
+        engine.load(items, startIndex, start, play)
         expect(current.key, from = publishedKey)
         setPending(current.key, start)
-        askProfiles()
+        askProfiles(ordered, startIndex)
     }
 
     // Moves the engine to the current entry: a skip within its queue when
@@ -744,7 +753,7 @@ class EnginePlayer(
         expect(current.key, from = publishedKey)
         setPending(current.key, 0)
         syncQueue()
-        askProfiles()
+        askProfilesNext(current)
     }
 
     // Gives the engine the whole queue in play order, when it differs from
@@ -758,11 +767,19 @@ class EnginePlayer(
         if (current.key !in mirror) return load(startMs = positionMsLocked(), play = playing)
         forgetGone()
         val ordered = engineOrder()
-        val keys = ordered.map { it.key }
+        val keys = ArrayList<Long>(ordered.size)
+        var startIndex = -1
+        for (i in ordered.indices) {
+            val entry = ordered[i]
+            keys.add(entry.key)
+            if (entry.key == current.key) startIndex = i
+        }
         if (keys == mirror) return
-        engine.replaceQueue(ordered.map { itemOf(it, replaceIdentity = false) }, keys.indexOf(current.key))
+        val items = ArrayList<app.winters.octo.audio.QueueItem>(ordered.size)
+        for (entry in ordered) items.add(itemOf(entry, replaceIdentity = false))
+        engine.replaceQueue(items, startIndex)
         mirror = keys
-        askProfiles()
+        askProfiles(ordered, startIndex)
     }
 
     // Restart counts and reopen marks go with their entries: kept for every
@@ -777,18 +794,26 @@ class EnginePlayer(
 
     // The playing entry and the one after it get their profiles, so a
     // song's profile is usually there from when it is next.
-    private fun askProfiles() {
+    private fun askProfiles(ordered: List<QueueEntry>, at: Int) {
         val profiles = profiles ?: return
-        val current = queue.currentEntry ?: return
-        val ordered = engineOrder()
-        val at = ordered.indexOfFirst { it.key == current.key }
-        profiles.follow(listOfNotNull(current, ordered.getOrNull(at + 1)))
+        val current = ordered.getOrNull(at) ?: return
+        val next = ordered.getOrNull(at + 1)
+        profiles.follow(if (next != null) listOf(current, next) else listOf(current))
+    }
+
+    private fun askProfilesNext(current: QueueEntry) {
+        val profiles = profiles ?: return
+        val next = if (isRadio(current.song.id)) null else queue.nextPosition(repeat)?.let { queue.songs.getOrNull(it) }
+        profiles.follow(if (next != null) listOf(current, next) else listOf(current))
     }
 
     // Every entry, in the order they play.
     private fun inPlayOrder(): List<QueueEntry> {
         val songs = queue.songs
-        return queue.playOrder.map { songs[it] }
+        val playOrder = queue.playOrder
+        val result = ArrayList<QueueEntry>(playOrder.size)
+        for (idx in playOrder) result.add(songs[idx])
+        return result
     }
 
     // What the engine holds: every entry in play order, or a station alone
@@ -804,19 +829,27 @@ class EnginePlayer(
 
     // An entry as the engine takes it, its address naming this play of it.
     private fun itemOf(entry: QueueEntry, replaceIdentity: Boolean): app.winters.octo.audio.QueueItem {
-        val address = sources.addressOf(entry, restarts[entry.key] ?: 0)
-        val id = address?.playId
-        val token = address?.playToken
+        val restartCount = restarts[entry.key] ?: 0
+        if (sources is FastQueueSources) {
+            return (sources as FastQueueSources).buildItem(entry, restartCount) { id, token ->
+                recordPlayIdentity(entry.key, id, token, replaceIdentity)
+            }
+        }
+        val address = sources.addressOf(entry, restartCount)
+        recordPlayIdentity(entry.key, address?.playId, address?.playToken, replaceIdentity)
+        return queueItem(entry, address)
+    }
+
+    private fun recordPlayIdentity(key: Long, id: String?, token: String?, replaceIdentity: Boolean) {
         if (replaceIdentity) {
             if (id != null && token != null) {
-                playIdentities[entry.key] = id to token
+                playIdentities[key] = id to token
             } else {
-                playIdentities.remove(entry.key)
+                playIdentities.remove(key)
             }
         } else if (id != null && token != null) {
-            playIdentities.putIfAbsent(entry.key, id to token)
+            playIdentities.putIfAbsent(key, id to token)
         }
-        return queueItem(entry, address)
     }
 
     private fun expect(key: Long, from: Long? = null) {
@@ -991,7 +1024,7 @@ class EnginePlayer(
         lastStarted = key
         if (pending?.key != key) pending = null
         problem = null
-        askProfiles()
+        queue.currentEntry?.let(::askProfilesNext)
     }
 
     // A song played to its end. With stop-after-current, the engine is now

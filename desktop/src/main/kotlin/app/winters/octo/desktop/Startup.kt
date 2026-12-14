@@ -60,10 +60,10 @@ class Startup(
     private val engine = CompletableFuture.supplyAsync({ runCatching(openEngine) }, thread("octo-start-engine"))
 
     private val rest = CompletableFuture.supplyAsync({
-        // One client for everything, set up for the signed-in server's
-        // headers and the certificates the listener trusted. Each check of a
-        // server starts from the same name and limits, with a security of
-        // its own.
+        CompletableFuture.runAsync({ app.winters.octo.desktop.server.systemTrust }, thread("octo-trust"))
+        val secretsFuture = CompletableFuture.supplyAsync({ secretsForRun(settings, openSecrets()) }, thread("octo-secrets"))
+        val updatesFuture = CompletableFuture.supplyAsync({ DesktopUpdates.forThisApp(settings, places.cache, os) }, thread("octo-updates"))
+        val motionFuture = CompletableFuture.supplyAsync({ systemReducesMotion(os) to systemTextScale(os) }, thread("octo-display"))
         val security = ServerSecurity(settings)
         val userAgent = desktopUserAgent(os = os)
         val base = {
@@ -72,21 +72,19 @@ class Startup(
                 .readTimeout(60, TimeUnit.SECONDS)
         }
         val http = security.install(base()).build()
-        // The computer's name can take a moment to read; read it here.
-        security.deviceHeaders()
-        // A read-only run (Open without my settings) keeps every change to
-        // the password store in memory, chosen once here; a run with a
-        // folder of its own files its certificate items apart.
+        val deviceFuture = CompletableFuture.runAsync({ security.deviceHeaders() }, thread("octo-device"))
         val accounts = Accounts(
             settings,
-            secretsForRun(settings, openSecrets()),
+            secretsFuture.getUnwrapped(),
             http,
             security,
             base,
             certificateAccount = certificateAccountFor(if (separateProfile()) places.config else null, os),
         )
         val restored = accounts.restore()
-        Rest(http, accounts, restored, DesktopUpdates.forThisApp(settings, places.cache, os), systemReducesMotion(os), systemTextScale(os))
+        deviceFuture.getUnwrapped()
+        val (calm, text) = motionFuture.getUnwrapped()
+        Rest(http, accounts, restored, updatesFuture.getUnwrapped(), calm, text)
     }, thread("octo-start"))
 
     private class Rest(val http: OkHttpClient, val accounts: Accounts, val restored: Connection?, val updates: DesktopUpdates, val calm: Boolean, val text: Float)
@@ -96,12 +94,14 @@ class Startup(
 
     // The same, waiting here.
     fun now(): StartupParts {
-        val made = try {
-            rest.get()
-        } catch (e: ExecutionException) {
-            throw e.cause ?: e
-        }
-        return StartupParts(made.http, made.accounts, made.restored, made.updates, made.calm, made.text, engine.get())
+        val made = rest.getUnwrapped()
+        return StartupParts(made.http, made.accounts, made.restored, made.updates, made.calm, made.text, engine.getUnwrapped())
+    }
+
+    private fun <T> CompletableFuture<T>.getUnwrapped(): T = try {
+        get()
+    } catch (e: ExecutionException) {
+        throw e.cause ?: e
     }
 
     private companion object {

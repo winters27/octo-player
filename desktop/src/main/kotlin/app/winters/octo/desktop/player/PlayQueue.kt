@@ -173,18 +173,21 @@ class PlayQueue(private val random: Random = Random.Default) {
     // Takes these entries out, as one edit that can be taken back. Answers
     // whether the current entry changed.
     fun remove(keys: Collection<Long>): Boolean {
-        val wanted = keys.toSet()
+        val wanted = keys.toHashSet()
         if (entries.none { it.key in wanted }) return false
         val playingKey = currentEntry?.key
-        edit(undoable = true) { wanted.forEach(::takeOut) }
+        edit(undoable = true) { takeOutMany(wanted) }
         return currentEntry?.key != playingKey
     }
 
     // Takes out every song still to come; the one playing plays on.
     fun clearUpcoming(): Boolean {
-        val coming = upcoming.map { it.key }
-        if (current < 0 || coming.isEmpty()) return false
-        edit(undoable = true) { coming.forEach(::takeOut) }
+        if (current < 0) return false
+        val coming = upcoming
+        if (coming.isEmpty()) return false
+        val wanted = HashSet<Long>(coming.size * 2)
+        coming.forEach { wanted.add(it.key) }
+        edit(undoable = true) { takeOutMany(wanted) }
         return true
     }
 
@@ -200,7 +203,11 @@ class PlayQueue(private val random: Random = Random.Default) {
         if (partition.replaceable.isEmpty() && replacement.isEmpty()) return false
         edit(undoable = false) {
             val anchorKey = partition.leadingPinned.lastOrNull()?.key ?: currentEntry?.key
-            partition.replaceable.forEach { takeOut(it.key) }
+            if (partition.replaceable.isNotEmpty()) {
+                val wanted = HashSet<Long>(partition.replaceable.size * 2)
+                partition.replaceable.forEach { wanted.add(it.key) }
+                takeOutMany(wanted)
+            }
             if (replacement.isNotEmpty()) {
                 val anchorPos = anchorKey?.let { k -> entries.indexOfFirst { it.key == k } } ?: current
                 val insertAt = if (anchorPos >= 0) anchorPos + 1 else entries.size
@@ -214,29 +221,50 @@ class PlayQueue(private val random: Random = Random.Default) {
 
     // Takes out the songs played before the current one.
     fun removePlayed(): Boolean {
-        val gone = played.map { it.key }
+        val gone = played
         if (gone.isEmpty()) return false
-        edit(undoable = true) { gone.forEach(::takeOut) }
+        val wanted = HashSet<Long>(gone.size * 2)
+        gone.forEach { wanted.add(it.key) }
+        edit(undoable = true) { takeOutMany(wanted) }
         return true
     }
 
-    private fun takeOut(key: Long) {
-        val position = entries.indexOfFirst { it.key == key }
-        if (position < 0) return
-        val wasCurrent = position == current
-        val followingKey = if (wasCurrent) {
-            val r = rank
-            (order.getOrNull(r + 1) ?: order.getOrNull(r - 1))?.let { entries[it].key }
-        } else {
-            null
+    private fun takeOutMany(wanted: Set<Long>) {
+        if (entries.isEmpty() || wanted.isEmpty()) return
+        val keptIndices = IntArray(entries.size) { -1 }
+        val keptEntries = ArrayList<QueueEntry>(entries.size)
+        for (i in entries.indices) {
+            val entry = entries[i]
+            if (entry.key !in wanted) {
+                keptIndices[i] = keptEntries.size
+                keptEntries.add(entry)
+            }
         }
-        entries.removeAt(position)
-        order = removeFromShuffle(order, position, position + 1)
-        current = when {
-            wasCurrent -> followingKey?.let { k -> entries.indexOfFirst { it.key == k } } ?: -1
-            position < current -> current - 1
-            else -> current
+        if (keptEntries.size == entries.size) return
+        val oldRank = if (current >= 0) rank else -1
+        var nextCurrent = if (current >= 0) keptIndices[current] else -1
+        if (current >= 0 && nextCurrent < 0 && oldRank >= 0) {
+            for (r in (oldRank + 1) until order.size) {
+                val mapped = keptIndices[order[r]]
+                if (mapped >= 0) { nextCurrent = mapped; break }
+            }
+            if (nextCurrent < 0) {
+                for (r in (oldRank - 1) downTo 0) {
+                    val mapped = keptIndices[order[r]]
+                    if (mapped >= 0) { nextCurrent = mapped; break }
+                }
+            }
         }
+        val nextOrder = IntArray(keptEntries.size)
+        var write = 0
+        for (pos in order) {
+            val mapped = keptIndices[pos]
+            if (mapped >= 0) nextOrder[write++] = mapped
+        }
+        entries.clear()
+        entries.addAll(keptEntries)
+        order = nextOrder
+        current = nextCurrent
         invalidateSnapshots()
     }
 

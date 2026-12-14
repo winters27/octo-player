@@ -63,6 +63,10 @@ fun interface SongSources {
 // restarts), so the server keeps every request of one play (reconnects and
 // seeks too) on one file, and a version picked for the song reaches the
 // restart that follows the pick.
+internal interface FastQueueSources {
+    fun buildItem(entry: QueueEntry, restarts: Int, recordIdentity: ((String?, String?) -> Unit)? = null): QueueItem
+}
+
 class ServerSongs(
     private val headers: () -> Map<String, String> = { emptyMap() },
     private val landed: (String) -> String? = { null },
@@ -77,37 +81,99 @@ class ServerSongs(
     private val session: String = newPlaySession(),
     // Whether the signed-in server lists octoPlaybackReport v1.
     private val reportsPlayback: () -> Boolean = { false },
-) : SongSources {
-    override fun addressOf(song: Song): SongAddress? = address(song, emptyMap(), null)
+) : SongSources, FastQueueSources {
+    private class HeaderBundle(
+        val baseUrl: HttpUrl,
+        val rawHeaders: Map<String, String>,
+        val allowed: Set<String>,
+        val headers: Map<String, String>,
+        val secureHeaders: Map<String, String>,
+        val engineHeaders: List<HttpHeader>,
+        val engineSecureHeaders: List<HttpHeader>,
+    )
+
+    @Volatile private var cachedBundle: HeaderBundle? = null
+
+    private fun bundleFor(baseUrl: HttpUrl): HeaderBundle {
+        val raw = headers()
+        val allowed = gatewayOrigins()
+        val cached = cachedBundle
+        if (cached != null && cached.baseUrl == baseUrl && cached.rawHeaders == raw && cached.allowed == allowed) {
+            return cached
+        }
+        val headersMap = streamHeaders(raw, baseUrl, allowed)
+        val secureMap = secureStreamHeaders(raw, baseUrl, allowed)
+        val created = HeaderBundle(
+            baseUrl = baseUrl,
+            rawHeaders = raw.toMap(),
+            allowed = allowed.toSet(),
+            headers = headersMap,
+            secureHeaders = secureMap,
+            engineHeaders = headersMap.map { (name, value) -> HttpHeader(name, value) },
+            engineSecureHeaders = secureMap.map { (name, value) -> HttpHeader(name, value) },
+        )
+        cachedBundle = created
+        return created
+    }
+
+    override fun addressOf(song: Song): SongAddress? {
+        val server = client() ?: return null
+        val landedId = landed(song.id)
+        val url = streamUrl(server, song, landedId ?: song.id, landedId != null, null, reportsPlayback())
+        val bundle = bundleFor(server.baseUrl)
+        return SongAddress(
+            source = url,
+            headers = bundle.headers,
+            secureHeaders = bundle.secureHeaders,
+            playId = null,
+            playToken = null,
+        )
+    }
 
     override fun serverIdOf(song: Song): String? = serverSongId(song, landed)
 
     override fun addressOf(entry: QueueEntry, restarts: Int): SongAddress? {
-        val token = playToken("$session-${entry.key}", restarts)
-        val play = buildMap {
-            put(PLAY_TOKEN_PARAM, token)
-            if (reportsPlayback()) put(OCTO_BEATS_PARAM, "1")
-        }
-        return address(entry.song, play, token)
-    }
-
-    private fun address(song: Song, play: Map<String, String>, token: String?): SongAddress? {
         val server = client() ?: return null
-        val landedId = landed(song.id)
-        val id = landedId ?: song.id
-        // A song since fetched into the library is that file, whose type and
-        // bitrate the listing here does not give: it asks as the quality says.
-        val asked = if (landedId != null) params() else songParams(params(), listedAudioType(song.contentType, song.suffix), song.bitRate)
-        val url = server.url("stream", mapOf("id" to id) + asked + play)
-        val all = headers()
-        val allowed = gatewayOrigins()
+        val token = playToken("$session-${entry.key}", restarts)
+        val landedId = landed(entry.song.id)
+        val id = landedId ?: entry.song.id
+        val url = streamUrl(server, entry.song, id, landedId != null, token, reportsPlayback())
+        val bundle = bundleFor(server.baseUrl)
         return SongAddress(
-            source = url.toString(),
-            headers = streamHeaders(all, url, allowed),
-            secureHeaders = secureStreamHeaders(all, url, allowed),
-            playId = if (token != null) id else null,
+            source = url,
+            headers = bundle.headers,
+            secureHeaders = bundle.secureHeaders,
+            playId = id,
             playToken = token,
         )
+    }
+
+    override fun buildItem(entry: QueueEntry, restarts: Int, recordIdentity: ((String?, String?) -> Unit)?): QueueItem {
+        val server = client()
+        if (server == null) {
+            recordIdentity?.invoke(null, null)
+            return buildQueueItem(entry, null, emptyList(), emptyList())
+        }
+        val token = playToken("$session-${entry.key}", restarts)
+        val landedId = landed(entry.song.id)
+        val id = landedId ?: entry.song.id
+        val url = streamUrl(server, entry.song, id, landedId != null, token, reportsPlayback())
+        val bundle = bundleFor(server.baseUrl)
+        recordIdentity?.invoke(id, token)
+        return buildQueueItem(entry, url, bundle.engineHeaders, bundle.engineSecureHeaders)
+    }
+
+    private fun streamUrl(
+        server: SubsonicClient,
+        song: Song,
+        id: String,
+        landed: Boolean,
+        token: String?,
+        report: Boolean,
+    ): String {
+        val baseParams = params()
+        val asked = if (landed) baseParams else songParams(baseParams, listedAudioType(song.contentType, song.suffix), song.bitRate)
+        return server.streamUrlString(id, asked, token, report)
     }
 }
 
@@ -147,25 +213,46 @@ class LocalOrServer(
     private val server: SongSources,
     // A copy kept on this computer, played in place of the server's.
     private val kept: (String) -> File? = { null },
-) : SongSources {
+) : SongSources, FastQueueSources {
     override fun addressOf(song: Song): SongAddress? = pick(song) { server.addressOf(song) }
 
     override fun addressOf(entry: QueueEntry, restarts: Int): SongAddress? = pick(entry.song) { server.addressOf(entry, restarts) }
 
+    override fun buildItem(entry: QueueEntry, restarts: Int, recordIdentity: ((String?, String?) -> Unit)?): QueueItem {
+        val song = entry.song
+        val localSource = localSourceOf(song)
+        if (isLocalOnly(song) || localSource != null) {
+            recordIdentity?.invoke(null, null)
+            return buildQueueItem(entry, localSource, emptyList(), emptyList())
+        }
+        if (server is FastQueueSources) {
+            return server.buildItem(entry, restarts, recordIdentity)
+        }
+        val address = server.addressOf(entry, restarts)
+        recordIdentity?.invoke(address?.playId, address?.playToken)
+        return queueItem(entry, address)
+    }
+
     override fun serverIdOf(song: Song): String? = server.serverIdOf(song)
 
-    // A song's own address, or the server's (`fromServer`) for any other.
-    private fun pick(song: Song, fromServer: () -> SongAddress?): SongAddress? =
-        when {
-            kept(song.id) != null -> SongAddress(kept(song.id)!!.absolutePath)
-            song.id.startsWith(LOCAL_PREFIX) -> SongAddress(song.id.removePrefix(LOCAL_PREFIX))
-            // The station's own server, so none of Octo's headers go along.
-            isRadio(song.id) -> radioOf(song.id)?.let { (stream, _) -> SongAddress(stream) }
-            // A file opened from the system (a double click, a drop): the
-            // file itself, or the address it was opened from.
-            isOpenedFile(song.id) -> openedFileOf(song.id)?.let { SongAddress(it.path?.absolutePath ?: it.uri) }
-            else -> fromServer()
+    private fun isLocalOnly(song: Song): Boolean =
+        song.id.startsWith(LOCAL_PREFIX) || isRadio(song.id) || isOpenedFile(song.id)
+
+    private fun localSourceOf(song: Song): String? {
+        kept(song.id)?.let { return it.absolutePath }
+        return when {
+            song.id.startsWith(LOCAL_PREFIX) -> song.id.removePrefix(LOCAL_PREFIX).takeIf(String::isNotBlank)
+            isRadio(song.id) -> radioOf(song.id)?.let { (stream, _) -> stream }
+            isOpenedFile(song.id) -> openedFileOf(song.id)?.let { it.path?.absolutePath ?: it.uri }
+            else -> null
         }
+    }
+
+    private fun pick(song: Song, fromServer: () -> SongAddress?): SongAddress? {
+        val localSource = localSourceOf(song)
+        if (localSource != null) return SongAddress(localSource)
+        return if (isLocalOnly(song)) null else fromServer()
+    }
 }
 
 // The engine's name for a queue entry, handed back in its events.
@@ -185,9 +272,20 @@ fun albumOrder(song: Song): Int? = song.track?.let { (song.discNumber ?: 1) * 10
 // radio is a live stream, with no length at all. The address is the one for
 // this play of the entry, its `restarts` counted.
 fun queueItem(entry: QueueEntry, sources: SongSources, restarts: Int = 0): QueueItem =
-    queueItem(entry, sources.addressOf(entry, restarts))
+    if (sources is FastQueueSources) sources.buildItem(entry, restarts) else queueItem(entry, sources.addressOf(entry, restarts))
 
 fun queueItem(entry: QueueEntry, address: SongAddress?): QueueItem {
+    val headers = if (address == null || address.headers.isEmpty()) emptyList() else address.headers.map { (name, value) -> HttpHeader(name, value) }
+    val secure = if (address == null || address.secureHeaders.isEmpty()) emptyList() else address.secureHeaders.map { (name, value) -> HttpHeader(name, value) }
+    return buildQueueItem(entry, address?.source, headers, secure)
+}
+
+private fun buildQueueItem(
+    entry: QueueEntry,
+    source: String?,
+    headers: List<HttpHeader>,
+    secureHeaders: List<HttpHeader>,
+): QueueItem {
     val song = entry.song
     val live = isRadio(song.id)
     val gain = song.replayGain?.let {
@@ -195,13 +293,13 @@ fun queueItem(entry: QueueEntry, address: SongAddress?): QueueItem {
     }
     return QueueItem(
         id = itemId(entry.key),
-        source = address?.source ?: UNREACHABLE,
+        source = source ?: UNREACHABLE,
         albumId = song.albumId,
         albumOrder = albumOrder(song),
         durationMs = listedLengthMs(song).takeIf { it > 0 && !live }?.toULong(),
         replayGain = gain,
-        headers = address?.headers.orEmpty().map { (name, value) -> HttpHeader(name, value) },
-        secureHeaders = address?.secureHeaders.orEmpty().map { (name, value) -> HttpHeader(name, value) },
+        headers = headers,
+        secureHeaders = secureHeaders,
         genre = genreOf(song),
         bpm = song.bpm?.takeIf { it > 0 }?.toDouble(),
         live = live,
@@ -212,7 +310,15 @@ fun queueItem(entry: QueueEntry, address: SongAddress?): QueueItem {
 
 // Every genre a song has, in one line: a song in any genre that is never
 // mixed (classical, a podcast) gets the plain crossfade.
-fun genreOf(song: Song): String? = (listOfNotNull(song.genre) + song.genres).distinct().joinToString("; ").ifEmpty { null }
+fun genreOf(song: Song): String? {
+    if (song.genres.isEmpty()) return song.genre?.ifEmpty { null }
+    val single = song.genre
+    if (single == null && song.genres.size == 1) return song.genres[0].ifEmpty { null }
+    val unique = LinkedHashSet<String>(song.genres.size + 1)
+    if (!single.isNullOrEmpty()) unique.add(single)
+    for (g in song.genres) if (g.isNotEmpty()) unique.add(g)
+    return if (unique.isEmpty()) null else unique.joinToString("; ")
+}
 
 // An address no file has, for a song with nowhere to play from.
 private const val UNREACHABLE = "octo-unreachable:"

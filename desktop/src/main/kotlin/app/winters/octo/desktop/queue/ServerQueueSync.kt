@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.PlayerState
+import app.winters.octo.desktop.player.QueueEntry
 import app.winters.octo.desktop.player.SavedQueue
 import app.winters.octo.desktop.server.Connection
 import app.winters.octo.desktop.settings.SettingsStore
@@ -99,10 +100,28 @@ class ServerQueueSync(
 
     private val on: Boolean get() = settings.current.listening.syncQueue
 
+    private class CursorShape(val played: List<QueueEntry>, val current: QueueEntry, val upcoming: List<QueueEntry>)
+
+    private fun sameCursorShape(a: CursorShape?, b: CursorShape?): Boolean {
+        if (a === b) return true
+        if (a == null || b == null) return false
+        return a.played === b.played && a.current.key == b.current.key && a.current.song.id == b.current.song.id && a.upcoming === b.upcoming
+    }
+
     fun start(): Job = scope.launch {
         launch {
             player.state
-                .map { state -> state.current?.let { Placing((state.played + it + state.upcoming).map { e -> e.song.id }, state.played.size) } }
+                .map { state -> state.current?.let { CursorShape(state.played, it, state.upcoming) } }
+                .distinctUntilChanged(::sameCursorShape)
+                .map { shape ->
+                    shape?.let {
+                        val ids = ArrayList<String>(it.played.size + 1 + it.upcoming.size)
+                        it.played.forEach { e -> ids.add(e.song.id) }
+                        ids.add(it.current.song.id)
+                        it.upcoming.forEach { e -> ids.add(e.song.id) }
+                        Placing(ids, it.played.size)
+                    }
+                }
                 .distinctUntilChanged()
                 .drop(1)
                 .collect { placing -> if (placing != null) changed(placing) }
