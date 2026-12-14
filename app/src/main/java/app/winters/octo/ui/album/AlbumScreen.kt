@@ -434,12 +434,21 @@ class AlbumViewModel @AssistedInject constructor(
     // itself names at most WHOLE_ALBUM_MAX songs; a longer listing is never
     // held, and the page shows the library's songs. A bigger album is never
     // held, and its listing is read a page at a time into the page's copy.
+    // While the server is still looking up the songs the library lacks, it
+    // answers with the library's alone and says so: asked again a few times,
+    // a moment apart, as the web player does, until they come.
     private suspend fun askServer(songs: List<TrackEntity>) {
         if (songs.isEmpty() || songs.size > WHOLE_ALBUM_MAX) return
-        try {
-            discovery.libraryAlbum(id, most = WHOLE_ALBUM_MAX)?.let { server.value = it }
-        } catch (e: SubsonicException) {
-            // Offline or refused: the library's songs are the album for now.
+        repeat(1 + FILL_IN_TRIES) { tried ->
+            if (tried > 0) delay(FILL_IN_GAP_MS)
+            val listing = try {
+                discovery.libraryAlbum(id, most = WHOLE_ALBUM_MAX)
+            } catch (e: SubsonicException) {
+                // Offline or refused: the library's songs are the album for now.
+                null
+            } ?: return
+            server.value = listing.songs
+            if (!listing.pending) return
         }
     }
 
@@ -577,6 +586,11 @@ private val RELEASE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 // The rows read at a time by a big album's walks.
 private const val WALK_PAGE = 500
+
+// How many more times the page asks while the server is still looking up the
+// album's songs the library lacks, and how long it waits between asks.
+private const val FILL_IN_TRIES = 3
+private const val FILL_IN_GAP_MS = 1_500L
 
 // How long a Play tapped before the album's songs are read waits for them.
 private const val PLAY_WAIT_MS = 10_000L
