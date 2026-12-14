@@ -615,9 +615,28 @@ object SettingsIndex {
 
     val all: List<SettingEntry> get() = registered
 
-    // What search may find: everything, but the crash switch only while the
-    // server in use is an Octo server that takes reports.
-    fun searchable(octoServer: Boolean): List<SettingEntry> = registered.filter { octoServer || it !== SendCrashReports }
+    // Settings that belong only to Octo's own glass/accent themes and are hidden
+    // on Appearance while Material You is active.
+    internal val octoOnlyAppearance: Set<SettingEntry> by lazy {
+        setOf(
+            MatchSystem,
+            AccentColor,
+            GlassTint,
+            Ambient,
+            AmbientHome,
+            AmbientLibrary,
+            AmbientSearch,
+            AmbientSettings,
+            AmbientBar,
+            AmbientPageArtwork,
+        )
+    }
+
+    // What search may find: everything, minus the crash switch when the server
+    // does not take reports, and minus Octo-only appearance rows while Material
+    // You is active.
+    fun searchable(octoServer: Boolean, material: Boolean = false): List<SettingEntry> =
+        registered.filter { (octoServer || it !== SendCrashReports) && (!material || it !in octoOnlyAppearance) }
 
     fun byId(id: String): SettingEntry? = registered.firstOrNull { it.id == id }
 }

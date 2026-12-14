@@ -151,7 +151,7 @@ fun SettingsScreen(onOpen: (NavKey) -> Unit, vm: SettingsViewModel = hiltViewMod
         AccountCard(onOpen, vm)
         SearchField(query, onChange = { query = it })
         if (query.isNotBlank()) {
-            Results(searchSettings(query, SettingsIndex.searchable(crashSwitchShown(kept))), onOpen)
+            Results(searchSettings(query, SettingsIndex.searchable(crashSwitchShown(kept), material = LocalLookKit.current != null)), onOpen)
         } else {
             Categories(onOpen, vm)
         }
@@ -248,7 +248,7 @@ private fun AccountRow(@DrawableRes icon: Int, title: String, lines: List<Pair<S
     ) {
         IconTile(icon)
         Column(Modifier.weight(1f)) {
-            Text(title, style = OctoType.body, color = OctoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = OctoType.body, color = OctoColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             lines.forEach { (text, color) ->
                 Text(text, style = OctoType.caption, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

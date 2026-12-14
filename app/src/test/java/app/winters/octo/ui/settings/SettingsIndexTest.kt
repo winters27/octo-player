@@ -5,6 +5,7 @@ import java.io.File
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -247,5 +248,28 @@ class SettingsIndexTest {
         listOf("material", "material you", "material 3", "dynamic color", "wallpaper").forEach { query ->
             assertTrue(query, SettingsIndex.Theme.title in titles(query))
         }
+    }
+
+    @Test
+    fun materialModeHidesOctoOnlyAppearanceRowsFromSearch() {
+        val hidden = listOf(
+            SettingsIndex.MatchSystem,
+            SettingsIndex.AccentColor,
+            SettingsIndex.GlassTint,
+            SettingsIndex.Ambient,
+            SettingsIndex.AmbientHome,
+            SettingsIndex.AmbientLibrary,
+            SettingsIndex.AmbientSearch,
+            SettingsIndex.AmbientSettings,
+            SettingsIndex.AmbientBar,
+            SettingsIndex.AmbientPageArtwork,
+        )
+        val inOcto = SettingsIndex.searchable(octoServer = false, material = false)
+        val inMaterial = SettingsIndex.searchable(octoServer = false, material = true)
+        hidden.forEach { entry ->
+            assertTrue("${entry.id} searchable in Octo", entry in inOcto)
+            assertFalse("${entry.id} hidden in Material", entry in inMaterial)
+        }
+        assertTrue("Theme stays searchable in Material", SettingsIndex.Theme in inMaterial)
     }
 }

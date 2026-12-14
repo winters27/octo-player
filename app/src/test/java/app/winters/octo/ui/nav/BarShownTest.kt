@@ -32,6 +32,13 @@ class BarShownTest {
         assertTrue(shell.contains("CompositionLocalProvider(LocalPageSheets provides pageSheets) {\n                        NavDisplay("))
     }
 
+    // Red when the bar stays visible behind the multi-select SelectionBar.
+    @Test
+    fun theBarHidesDuringMultiSelect() {
+        assertFalse(barShown(playerOpen = false, topRoute = SettingsRoute, pageSheetOpen = false, selecting = true))
+        assertTrue(shell.contains("val selecting = songMenu.selectionBar.selecting != null"))
+    }
+
     private val shell = File(System.getProperty("octo.mainSources"), "app/winters/octo/ui/nav/MainShell.kt").readText().replace("\r\n", "\n")
 
     // Red when a page that draws the sign-in screen is missing from the set
@@ -41,7 +48,7 @@ class BarShownTest {
     fun everySignInPageIsInTheSetAndBothSitesReadIt() {
         val drawn = Regex("""entry<(\w+)> \{[^\n]*SignInScreen\(""").findAll(shell).map { it.groupValues[1] }.toSet()
         assertEquals(signInRoutes.keys, drawn)
-        assertEquals(2, Regex(Regex.escape("visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),")).findAll(shell).count())
+        assertEquals(2, Regex(Regex.escape("visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting),")).findAll(shell).count())
         assertFalse(shell.contains("visible = !playerOpen,"))
         assertTrue(shell.contains("LaunchedEffect(top) { if (isSignInRoute(top)) playerOpen = false }"))
     }

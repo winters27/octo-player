@@ -377,9 +377,11 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 }
 
                 // The bar steps aside while the full player is open (the artwork
-                // flies between the two) and while a page's sheet is.
+                // flies between the two), while a page's sheet is, and while
+                // multi-select shows its own bar in the same spot.
+                val selecting = songMenu.selectionBar.selecting != null
                 AnimatedVisibility(
-                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
+                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting),
                     enter = fadeIn(tween(300)),
                     exit = fadeOut(tween(300)),
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -406,7 +408,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 // right, that opens the server downloads sheet when tapped.
                 var downloadsPillActive by remember { mutableStateOf(false) }
                 AnimatedVisibility(
-                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
+                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting),
                     enter = fadeIn(tween(300)),
                     exit = fadeOut(tween(300)),
                     modifier = Modifier.align(Alignment.BottomEnd),
@@ -449,7 +451,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     // Above the sheets, so an undo stays reachable while one is open.
                     FeedbackHost(
                         feedback,
-                        downloadsVisible = downloadsPillActive && barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
+                        downloadsVisible = downloadsPillActive && barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting),
                         playerOpen = playerOpen && hasTrack,
                     )
                 }
