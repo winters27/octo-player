@@ -291,17 +291,17 @@ class MaterialKit(val scheme: ColorScheme, val light: Boolean) : LookKit {
             PlateLevel.Raised -> scheme.secondaryContainer
             PlateLevel.Floating -> scheme.surfaceContainerHigh
         }
-        val plateModifier = if (level == PlateLevel.Floating) {
-            Modifier
-                .matchParentSize()
-                .shadow(6.dp, shape)
-                .clip(shape)
-                .background(fill)
-                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), shape)
-        } else {
-            Modifier.matchParentSize().clip(shape).background(fill)
-        }
         Box(modifier, contentAlignment = if (level == PlateLevel.Floating) Alignment.TopStart else Alignment.Center) {
+            val plateModifier = if (level == PlateLevel.Floating) {
+                Modifier
+                    .matchParentSize()
+                    .shadow(6.dp, shape)
+                    .clip(shape)
+                    .background(fill)
+                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), shape)
+            } else {
+                Modifier.matchParentSize().clip(shape).background(fill)
+            }
             Box(plateModifier)
             content()
         }
