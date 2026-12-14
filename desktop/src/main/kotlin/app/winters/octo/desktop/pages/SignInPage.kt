@@ -242,13 +242,8 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
     LaunchedEffect(form) { form.keptServer?.let { form.knowSavedGateway(it, app.accounts.savedGateway(it)) } }
 
     // Focus starts in the address, or in the secret when the server and who
-    // signs in are already filled in.
-    // The fields are drawn in the page's own pass, after this runs: the
-    // first holds its requester from the next frame.
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { first.requestFocus() }
-    }
+    // signs in are already filled in. Requested inside JoinedPanel after layout
+    // so BoxWithConstraints subcomposition has already attached the field.
 
     // The certificate question floats in the middle of the window. Closing
     // it any way but trusting counts as no.
@@ -341,6 +336,13 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                         form = {
                             Column(Modifier.fillMaxWidth().padding(top = if (tight) 12.dp else 30.dp).comingIn(come.fields, come)) {
                                 JoinedPanel(light) {
+                                    val startAtPassword = remember(form, joining) { form.startsAtPassword }
+                                    LaunchedEffect(form, joining) {
+                                        if (!(joining && startAtPassword)) {
+                                            withFrameNanos { }
+                                            runCatching { first.requestFocus() }
+                                        }
+                                    }
                                     JoinedFieldRow(
                                         SignInWords.SERVER_ADDRESS,
                                         OctoIcons.Globe,
@@ -349,11 +351,11 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                                         placeholder = SignInWords.REQUIRED,
                                         after = { JoinedScheme(form.address, form.scheme, form::toggleScheme, enabled = !form.addressLocked) },
                                         onSubmit = submit,
-                                        focus = if (form.startsAtPassword) null else first,
+                                        focus = if (startAtPassword) null else first,
                                         readOnly = form.addressLocked,
                                     )
                                     JoinedDivider()
-                                    if (joining) JoinRows(form, submit) else SignInRows(form, submit, places, if (form.startsAtPassword) first else null)
+                                    if (joining) JoinRows(form, submit) else SignInRows(form, submit, places, if (startAtPassword) first else null)
                                 }
                                 CompositionLocalProvider(LocalNoteRoom provides JoinedNoteRoom) {
                                     Notes {

@@ -213,7 +213,10 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
     SideEffect {
         app.popups.saveFocus = { parts.last?.let { runCatching { it.saveFocusedChild() } } }
         app.popups.returnFocus = {
-            parts.last?.let { part -> if (!runCatching { part.restoreFocusedChild() }.getOrDefault(false)) runCatching { part.requestFocus() } }
+            parts.last?.let { last ->
+                val target = last.takeIf(parts::isAttached) ?: parts.order(app).lastOrNull(parts::isAttached)
+                target?.let { part -> if (!runCatching { part.restoreFocusedChild() }.getOrDefault(false)) runCatching { part.requestFocus() } }
+            }
         }
     }
     FollowUpdatePrompt(app)
@@ -349,6 +352,17 @@ internal class FrameFocus {
 
     // The part that last had the keyboard.
     var last: FocusRequester? = null
+    private val attached = HashSet<FocusRequester>()
+
+    fun attach(requester: FocusRequester) {
+        attached.add(requester)
+    }
+
+    fun detach(requester: FocusRequester) {
+        attached.remove(requester)
+    }
+
+    fun isAttached(requester: FocusRequester): Boolean = requester in attached
 
     fun order(app: AppState): List<FocusRequester> = when {
         app.fullPlayer -> listOf(title, full)
@@ -363,6 +377,10 @@ internal class FrameFocus {
 // busts skipping on PlayerBar or other children.
 @Composable
 internal fun Modifier.part(parts: FrameFocus, me: FocusRequester, app: AppState): Modifier {
+    DisposableEffect(parts, me) {
+        parts.attach(me)
+        onDispose { parts.detach(me) }
+    }
     val mod = remember(parts, me, app) {
         Modifier
             .onFocusChanged { if (it.hasFocus) parts.last = me }
@@ -601,7 +619,8 @@ private fun SignedInFrame(
     LaunchedEffect(panel) {
         if (panel == null && app.panelHasKeyboard) {
             app.panelHasKeyboard = false
-            runCatching { parts.page.requestFocus(FocusDirection.Enter) }
+            withFrameNanos { }
+            parts.page.takeIf(parts::isAttached)?.let { runCatching { it.requestFocus(FocusDirection.Enter) } }
         }
     }
     // The window's width, which decides how the frame shares it (FrameFit.kt).
@@ -833,8 +852,6 @@ private fun OmniboxOver(app: AppState, backdrop: HazeState) {
         ) {
             OmniField(app, Modifier.fillMaxWidth().padding(Space.Xs))
         }
-        // The field is new each time it floats in, so the keyboard goes to it here.
-        LaunchedEffect(Unit) { runCatching { app.searchFocus.requestFocus() } }
     }
     val place = with(density) { omniPanelPlace(box.field, FrameSize.OmniWidth.roundToPx(), window, Space.S.roundToPx(), Space.M.roundToPx()) }
     OmniPanel(
@@ -1038,8 +1055,7 @@ private fun rememberKeyColour(app: AppState): Color {
 // cover's glow, as far as the words need.
 @Composable
 private fun BoxScope.AmbientGlow(app: AppState) {
-    val settings by app.settings.state.collectAsState()
-    val look = settings.appearance
+    val look by app.settings.collectSlice("appearance") { it.appearance }
     val state by app.player.state.collectAsState()
     val cover = state.current?.song?.coverArt
     val shown = windowGlow(look, app.connection != null, cover)

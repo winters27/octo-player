@@ -31,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -75,6 +76,7 @@ import app.winters.octo.desktop.library.Cover
 import app.winters.octo.desktop.library.lengthText
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.playlistSongs
+import app.winters.octo.desktop.search.COMMAND_MARK
 import app.winters.octo.desktop.search.OmniItem
 import app.winters.octo.desktop.search.OmniSection
 import app.winters.octo.desktop.search.SearchState
@@ -96,17 +98,35 @@ enum class OmniHow { Main, Queue, Next, GoTo }
 // takes its place in the window with it, unless another field has put its
 // own there since.
 @Composable
-fun OmniField(app: AppState, modifier: Modifier = Modifier) {
+fun OmniField(app: AppState, modifier: Modifier = Modifier, active: Boolean = true) {
     val model = app.search ?: return
     val box = app.omnibox
     val focus = LocalFocusManager.current
     val lines = rememberOmniLines(app)
     val mine = remember { arrayOf(IntRect.Zero) }
+    val pageShown = LocalPageShown.current && active
+    DisposableEffect(app, pageShown) {
+        if (!pageShown) return@DisposableEffect onDispose { }
+        app.searchFocusAttachments += 1
+        onDispose { app.searchFocusAttachments = (app.searchFocusAttachments - 1).coerceAtLeast(0) }
+    }
+    LaunchedEffect(app.pendingSearchFocus, pageShown, app.searchFocusAttached) {
+        if (!app.pendingSearchFocus || !pageShown || !app.searchFocusAttached) return@LaunchedEffect
+        withFrameNanos { }
+        val buffered = app.pendingSearchText
+        if (buffered.isNotEmpty()) {
+            app.pendingSearchText = ""
+            val next = if (model.text == COMMAND_MARK && buffered.startsWith(COMMAND_MARK)) model.text + buffered.drop(1) else model.text + buffered
+            model.type(next)
+        }
+        runCatching { app.searchFocus.requestFocus() }
+        app.pendingSearchFocus = false
+    }
     DisposableEffect(Unit) { onDispose { if (mine[0] != IntRect.Zero && box.field == mine[0]) box.field = IntRect.Zero } }
     // A field put away unseen (the sidebar's, while Settings holds its
     // place) lets go of the mark, as it did when it was made anew each time,
     // and takes it back where it last was as it shows again.
-    val shown by rememberUpdatedState(LocalPageShown.current)
+    val shown by rememberUpdatedState(pageShown)
     val seen = remember { arrayOf(IntRect.Zero) }
     LaunchedEffect(shown) {
         if (!shown) {
@@ -163,7 +183,7 @@ fun OmniField(app: AppState, modifier: Modifier = Modifier) {
             Modifier.fillMaxWidth().height(RowHeight.Nav),
             placeholder = "Search",
             icon = OctoIcons.Search,
-            focusRequester = app.searchFocus,
+            focusRequester = if (pageShown) app.searchFocus else null,
             onEscape = { model.type("") },
             trailing = if (model.text.isEmpty()) ({ Txt(if (app.mac) "⌘K" else "Ctrl+K", DesktopType.meta, OctoColors.TextMuted, Modifier.padding(end = Space.S)) }) else null,
         )

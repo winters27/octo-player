@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.winters.octo.desktop.AppState
@@ -618,7 +619,10 @@ internal fun Question(words: String, detail: String? = null) {
 @Composable
 internal fun NameField(value: String, onChange: (String) -> Unit, placeholder: String, action: String, save: () -> Unit, cancel: () -> Unit) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { focus.requestFocus() }
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.L, vertical = Space.S), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
         GlassField(value, onChange, Modifier.weight(1f), placeholder = placeholder, focusRequester = focus, onSubmit = save, onEscape = cancel)
         GlazeCapsule(null, action, save, lit = true, enabled = value.isNotBlank())

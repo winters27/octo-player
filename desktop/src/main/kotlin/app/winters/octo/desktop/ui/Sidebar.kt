@@ -161,7 +161,7 @@ fun Sidebar(
     val picks = remember { SidebarPicks() }
     fun go(page: Page) = app.navigator.go(page)
     Column(modifier.then(if (film) Modifier.chromeFilm(backdrop) else Modifier).padding(horizontal = Space.M, vertical = Space.M)) {
-        if (rail) RailSearch(app) else OmniField(app, Modifier.fillMaxWidth())
+        if (rail) RailSearch(app) else OmniField(app, Modifier.fillMaxWidth(), active = !app.inSettings)
         Spacer(Modifier.height(Space.S))
         LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list) {
             item(key = "home") { NavRow("Home", OctoIcons.Home, lit == SidebarItem.Top(Page.Home), rail) { go(Page.Home) } }

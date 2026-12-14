@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -309,7 +310,7 @@ private fun DownloadLine(
             .padding(start = Space.S, end = Space.S, top = Space.S, bottom = if (keep != null || remove != null) 0.dp else Space.S),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
-            Cover(row.coverArt, Modifier.size(LineCover), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs)
+            Cover(row.coverArt, Modifier.size(LineCover), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs, side = LineCover)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.S)) {
                     CutTxt(row.title, DesktopType.tableTitle, OctoColors.TextPrimary, Modifier.weight(1f, fill = false))
@@ -395,7 +396,10 @@ internal fun askToRemove(app: AppState, model: DownloadsModel, row: DownloadRow)
     val words = removeWords(row)
     app.popups.showCentred(width = 420.dp, scrim = true) { close ->
         val cancel = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { cancel.requestFocus() } }
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { cancel.requestFocus() }
+        }
         DialogTitle(words.title, "")
         Txt(words.body, DesktopType.body, OctoColors.TextPrimary, Modifier.fillMaxWidth().padding(horizontal = Space.L), maxLines = Int.MAX_VALUE)
         Row(
@@ -511,7 +515,7 @@ private fun DownloadLog(app: AppState, model: DownloadsModel, key: String, modif
 private fun LogHead(row: DownloadRow, events: List<AcquisitionEvent>, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(top = Space.S), verticalArrangement = Arrangement.spacedBy(Space.L)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
-            Cover(row.coverArt, Modifier.size(HeadCover), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs)
+            Cover(row.coverArt, Modifier.size(HeadCover), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, side = HeadCover)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
                 Txt(row.title, DesktopType.emphasis, maxLines = 2)
                 val by = listOfNotNull(row.artist.takeIf(String::isNotBlank), row.album?.takeIf(String::isNotBlank))
@@ -742,7 +746,7 @@ private fun FindSongs(app: AppState, model: DownloadsModel, view: DrawerView.Fin
 private fun FindHead(view: DrawerView.Find, found: FoundSongs?, asksFirst: Boolean) {
     val song = found?.song
     Row(Modifier.fillMaxWidth().padding(top = Space.S), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
-        Cover(song?.coverArt ?: view.id, Modifier.size(HeadCover), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs)
+        Cover(song?.coverArt ?: view.id, Modifier.size(HeadCover), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, side = HeadCover)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
             Txt(song?.title?.takeIf(String::isNotBlank) ?: view.title, DesktopType.emphasis, maxLines = Int.MAX_VALUE)
             song?.artist?.takeIf(String::isNotBlank)?.let { Txt(it, DesktopType.meta, OctoColors.TextSecondary) }
@@ -942,7 +946,10 @@ private fun askReplaceAnyway(app: AppState, model: DownloadsModel, asked: PickQu
         var answered by remember { mutableStateOf(false) }
         DisposableEffect(Unit) { onDispose { if (!answered) model.keepMine(asked) } }
         val keep = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { keep.requestFocus() } }
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { keep.requestFocus() }
+        }
         DialogTitle(REPLACE_TITLE, title)
         val scroll = rememberScrollState()
         Box(Modifier.weight(1f, fill = false)) {

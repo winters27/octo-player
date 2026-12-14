@@ -16,12 +16,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import kotlin.math.abs
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -114,22 +119,41 @@ fun Scrubber(
     )
     val shade by animateFloatAsState(if (held) 1f else 0f, octoTween(motion, OctoDuration.Card), label = "scrubber shade")
     val shadow = shadowColor(1f)
+    val clipPath = remember { Path() }
+    val cachedBarRect = remember { FloatArray(3) { Float.NaN } }
 
-    // The sweep at the end of a song: 0 is none, 1 is gone off the end.
     val sweep = remember { Animatable(0f) }
     var swept by remember { mutableFloatStateOf(0f) }
+    val prevFraction = remember { floatArrayOf(Float.NaN) }
+    var pendingSeek by remember { mutableFloatStateOf(Float.NaN) }
+    var pendingNonce by remember { mutableIntStateOf(0) }
     val motionNow by rememberUpdatedState(motion)
+    val wrapChannel = remember { Channel<Float>(Channel.CONFLATED) }
     LaunchedEffect(Unit) {
-        var previous = current().coerceIn(0f, 1f)
-        snapshotFlow { current().coerceIn(0f, 1f) }.collect { now ->
-            if (!dragging && isTrackWrap(previous, now) && !motionNow.still) {
+        for (previous in wrapChannel) {
+            if (!motionNow.still) {
                 swept = previous
                 sweep.snapTo(0f)
                 sweep.animateTo(1f, octoTween(motionNow, OctoDuration.Scrub, OctoEasing.Sweep))
                 sweep.snapTo(0f)
             }
-            previous = now
         }
+    }
+    LaunchedEffect(pendingNonce) {
+        val target = pendingSeek
+        if (target.isNaN()) return@LaunchedEffect
+        withTimeoutOrNull(SEEK_HOLD_MS) {
+            snapshotFlow { current().coerceIn(0f, 1f) }.first { abs(it - target) <= SEEK_SETTLE_EPSILON }
+        }
+        pendingSeek = Float.NaN
+    }
+
+    fun commitSeek(target: Float) {
+        prevFraction[0] = target
+        seek(target)
+        val landed = abs(current().coerceIn(0f, 1f) - target) <= SEEK_SETTLE_EPSILON
+        pendingSeek = if (landed) Float.NaN else target
+        if (!landed) pendingNonce++
     }
 
     Box(
@@ -139,25 +163,29 @@ fun Scrubber(
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .pointerInput(Unit) {
-                detectTapGestures { seek((it.x / size.width).coerceIn(0f, 1f)) }
+                detectTapGestures { commitSeek((it.x / size.width).coerceIn(0f, 1f)) }
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = {
+                        pendingSeek = Float.NaN
                         dragging = true
                         dragFraction = (it.x / size.width).coerceIn(0f, 1f)
+                        prevFraction[0] = dragFraction
                         drag = DragInteraction.Start().also(interaction::tryEmit)
                         scrub?.invoke(dragFraction)
                     },
                     onDragEnd = {
-                        seek(dragFraction)
+                        val target = dragFraction
                         dragging = false
                         drag?.let { interaction.tryEmit(DragInteraction.Stop(it)) }
+                        commitSeek(target)
                         scrub?.invoke(null)
                     },
                     onDragCancel = {
                         dragging = false
                         drag?.let { interaction.tryEmit(DragInteraction.Cancel(it)) }
+                        prevFraction[0] = current().coerceIn(0f, 1f)
                         scrub?.invoke(null)
                     },
                 ) { change, _ ->
@@ -171,7 +199,16 @@ fun Scrubber(
                 val top = (size.height - h) / 2f
                 val corner = CornerRadius(h / 2f)
                 // Read here, while drawing, so a moving value only redraws.
-                val f = if (dragging) dragFraction else current().coerceIn(0f, 1f)
+                val f = when {
+                    dragging -> dragFraction
+                    !pendingSeek.isNaN() -> pendingSeek
+                    else -> current().coerceIn(0f, 1f)
+                }
+                val prev = prevFraction[0]
+                if (!prev.isNaN() && !dragging && pendingSeek.isNaN() && isTrackWrap(prev, f) && !motionNow.still) {
+                    wrapChannel.trySend(prev)
+                }
+                prevFraction[0] = f
                 // A soft shadow under the bar while it is dragged.
                 if (shade > 0f) {
                     for (i in 1..3) {
@@ -187,8 +224,14 @@ fun Scrubber(
                 drawRoundRect(trackColor, Offset(0f, top), Size(size.width, h), corner)
                 // The played part: a full-width layer slid in from the left
                 // and clipped to the bar, so its leading end is square.
-                val path = Path().apply { addRoundRect(RoundRect(0f, top, size.width, top + h, corner)) }
-                clipPath(path) {
+                if (cachedBarRect[0] != size.width || cachedBarRect[1] != top || cachedBarRect[2] != h) {
+                    clipPath.rewind()
+                    clipPath.addRoundRect(RoundRect(0f, top, size.width, top + h, corner))
+                    cachedBarRect[0] = size.width
+                    cachedBarRect[1] = top
+                    cachedBarRect[2] = h
+                }
+                clipPath(clipPath) {
                     val s = sweep.value
                     if (s > 0f) {
                         // The last song's played part sliding off the end.
@@ -215,3 +258,6 @@ fun Scrubber(
             },
     )
 }
+
+private const val SEEK_HOLD_MS = 500L
+private const val SEEK_SETTLE_EPSILON = 0.015f

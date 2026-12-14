@@ -277,8 +277,8 @@ class PolishShotsTest {
         val app = rig.app
         fun narrow(page: Page): (ImageComposeScene) -> Unit = { _ ->
             SwingUtilities.invokeAndWait {
-                app.navigator.go(page)
                 app.showSidePanel(SidePanel.Queue)
+                app.navigator.go(page)
             }
         }
         return listOf(

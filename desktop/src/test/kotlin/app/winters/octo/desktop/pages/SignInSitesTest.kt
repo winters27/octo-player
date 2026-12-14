@@ -231,7 +231,7 @@ class SignInSitesTest {
     fun everyCloseButTheSheetsOwnGoesThroughDismiss() {
         assertTrue(menus.contains("Key.Escape -> host.dismiss()"))
         assertTrue(menus.contains("awaitFirstDown(requireUnconsumed = true)\n                    host.dismiss()"))
-        assertEquals(2, count(app, "if (!popups.dismissAll()) return"))
+        assertEquals(3, count(app, "if (!popups.dismissAll()) return"))
         assertTrue(app.contains("popups.open -> popups.dismiss()"))
         assertFalse(app.contains("popups.close()"))
     }

@@ -67,8 +67,10 @@ import app.winters.octo.desktop.SidePanel
 import app.winters.octo.desktop.liveSongCover
 import app.winters.octo.desktop.library.Cover
 import app.winters.octo.desktop.library.lengthText
+import app.winters.octo.desktop.lyrics.LyricsAnswer
 import app.winters.octo.desktop.lyrics.LyricsMenuButton
 import app.winters.octo.desktop.lyrics.LyricsView
+import app.winters.octo.desktop.lyrics.sourceLine
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.LiveNow
@@ -182,9 +184,8 @@ fun rememberFramePosition(player: DesktopPlayer, lengthPx: Float): State<Long> {
 @Composable
 fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compose.ui.unit.Dp = 0.dp) {
     val state by app.player.state.collectAsState()
-    val settings by app.settings.state.collectAsState()
+    val look by app.settings.collectSlice("appearance") { it.appearance }
     val song = state.current?.song ?: return
-    val look = settings.appearance
     val wash = look.wash
     val tuning = WashTuning(wash.contrast, wash.saturation / 100f, wash.brightnessCap / 100f)
     // The cover made ready, keeping the last one while the next is made.
@@ -283,7 +284,10 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
                 if (panel != null) {
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         when (panel) {
-                            SidePanel.Lyrics -> LyricsView(app, Modifier.fillMaxSize(), textColor = ink)
+                            SidePanel.Lyrics -> Column(Modifier.fillMaxSize()) {
+                                LyricsPaneHeader(app, ink, quiet)
+                                LyricsView(app, Modifier.weight(1f).fillMaxWidth(), textColor = ink)
+                            }
                             SidePanel.Queue -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(20.dp)).padding(top = 8.dp)) {
                                 QueueList(app)
                             }
@@ -304,7 +308,6 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
                 if (state.queue.size > 1) IconAction(OctoIcons.Queue, "Stations", { app.togglePlayerPanel(SidePanel.Queue) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Queue, filledWhenOn = true, tint = ink)
                 LiveMoreButton(app, live, state.current?.song?.id.orEmpty(), ink)
             } else {
-                if (app.playerPanel == SidePanel.Lyrics) LyricsMenuButton(app, tint = ink)
                 IconAction(OctoIcons.Lyrics, "Lyrics", { app.togglePlayerPanel(SidePanel.Lyrics) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Lyrics, filledWhenOn = true, tint = ink)
                 IconAction(OctoIcons.Queue, "Queue", { app.togglePlayerPanel(SidePanel.Queue) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Queue, filledWhenOn = true, tint = ink)
                 IconAction(OctoIcons.Info, "Song details", { app.togglePlayerPanel(SidePanel.Info) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Info, filledWhenOn = true, tint = ink)
@@ -354,7 +357,7 @@ private fun PlayerColumn(
     onTitleTop: (androidx.compose.ui.unit.Dp) -> Unit = {},
 ) {
     // The quieter words: most of the ink, so they keep 4.5:1 over the wash.
-    val muted = ink.copy(alpha = 0.9f)
+    val muted = ink.copy(alpha = maxOf(0.9f, quiet))
     // Over a tall loop the cover is the loop behind, and the words sit at
     // the foot of the window, over its color.
     val backdrop = loop is PlayerLoop.Backdrop
@@ -394,7 +397,7 @@ private fun PlayerColumn(
                         RoundedCornerShape(14.dp),
                         coverModifier,
                         measured = { app.animated.squarePx = it },
-                    ) { Cover(song.coverArt, it, shape = RoundedCornerShape(14.dp), placeholder = OctoIcons.Songs, retry = true) }
+                    ) { Cover(song.coverArt, it, shape = RoundedCornerShape(14.dp), placeholder = OctoIcons.Songs, retry = true, side = side) }
                     Spacer(Modifier.height(28.dp))
                 }
             }
@@ -555,6 +558,23 @@ private fun LivePlayerLines(app: AppState, song: Song, state: PlayerState, live:
 
 // The More button over the full player while a station plays: its menu of
 // station rows, and the sleep timer.
+@Composable
+private fun LyricsPaneHeader(app: AppState, ink: Color, quiet: Float) {
+    val shown by app.lyrics.state.collectAsState()
+    val summary = when (val answer = shown.answer) {
+        is LyricsAnswer.Found -> if (answer.lyrics.instrumental) "Lyrics · Instrumental" else "Lyrics · ${sourceLine(answer.lyrics)}"
+        LyricsAnswer.Hidden -> "Lyrics · Hidden"
+        else -> "Lyrics"
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 24.dp, top = 14.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Txt(summary, OctoType.caption, ink.copy(alpha = maxOf(0.9f, quiet)), Modifier.weight(1f), maxLines = 1)
+        LyricsMenuButton(app, tint = ink)
+    }
+}
+
 @Composable
 private fun LiveMoreButton(app: AppState, live: LiveNow, stationId: String, ink: Color) {
     var anchor by remember { mutableStateOf(androidx.compose.ui.unit.IntRect.Zero) }

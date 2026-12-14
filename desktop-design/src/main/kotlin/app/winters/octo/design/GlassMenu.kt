@@ -341,6 +341,7 @@ fun PopupLayer(host: PopupHost, backdrop: HazeState) {
     }
     if (request == null) return
     val keyboard = LocalFocusVisibility.current.keyboard
+    val typing = LocalTyping.current.active
     // The lowest first, so the open one draws over the one kept under it.
     val shown = remember(request) { request.andUnder().toList().asReversed() }
     // The page is shaded by the lowest that asks for it, so one kept over a
@@ -349,9 +350,7 @@ fun PopupLayer(host: PopupHost, backdrop: HazeState) {
     shown.forEachIndexed { index, layer ->
         key(layer) {
             PopupCard(host, layer, backdrop, above = shown.getOrNull(index + 1), shade = layer === shading) {
-                // Only for the keyboard: after a click the keyboard stays where
-                // the click put it, and an old field is never woken.
-                if (held == null && keyboard) {
+                if (held == null && (keyboard || !typing)) {
                     handBack = true
                     runCatching { host.saveFocus?.invoke() }
                 }
@@ -392,16 +391,15 @@ private fun PopupCard(host: PopupHost, request: PopupRequest, backdrop: HazeStat
     }
     LaunchedEffect(request) {
         opened()
+        withFrameNanos { }
         takeKeyboard(rows = false)
         // Opened from the keyboard, its first row takes it once laid out;
         // a card naming what goes first gives it the keyboard however it
         // was opened (its ring still shows only for the keyboard).
         val first = request.first
         if (first != null) {
-            withFrameNanos { }
             runCatching { first.requestFocus() }
         } else if (keyboard) {
-            withFrameNanos { }
             runCatching { card.requestFocus(FocusDirection.Enter) }
         }
         grow.animateTo(1f, octoTween(motion, POPUP_MS))

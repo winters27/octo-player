@@ -37,12 +37,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -125,9 +128,12 @@ import app.winters.octo.playback.SleepState
 import app.winters.octo.playback.sleepSummary
 import app.winters.octo.subsonic.Song
 import dev.chrisbanes.haze.HazeState
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 // Where the song is, for the time and a progress line `lengthPx` long (0
 // for a time alone): read on each whole second for the time and, for the
@@ -181,7 +187,7 @@ fun PlayerBar(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier
                 if (live != null) {
                     LiveCover(app, live, thumb, Corner.ArtMShape, small = true)
                 } else {
-                    Cover(song?.coverArt, thumb, shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, retry = true)
+                    Cover(song?.coverArt, thumb, shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, retry = true, side = FrameSize.PlayerThumb)
                 }
             }
             Column(Modifier.weight(1f)) {
@@ -308,43 +314,85 @@ private fun Transport(app: AppState, state: PlayerState) {
 @Composable
 private fun ProgressLine(app: AppState, state: PlayerState) {
     var lineLength by remember { mutableFloatStateOf(0f) }
-    val position by rememberPosition(app.player, lineLength)
-    val settings by app.settings.state.collectAsState()
-    val left = settings.frame.showTimeLeft
+    val position = rememberPosition(app.player, lineLength)
+    val left by app.settings.collectSlice("showTimeLeft") { it.frame.showTimeLeft }
+    val duration = state.durationMs
+    val scrubbing = remember { mutableStateOf<Float?>(null) }
+    val seeked = remember { mutableStateOf<Float?>(null) }
+    var seekVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(seekVersion) {
+        val target = seeked.value ?: return@LaunchedEffect
+        withTimeoutOrNull(SEEK_HOLD_MS) {
+            snapshotFlow { if (duration > 0) position.value.toFloat() / duration else 0f }.first { abs(it - target) <= 0.015f }
+        }
+        seeked.value = null
+    }
+    fun performSeek(fraction: Float) {
+        val target = fraction.coerceIn(0f, 1f)
+        app.player.seekTo((target * duration).toLong())
+        val landed = if (duration > 0) abs(app.player.positionMs().toFloat() / duration - target) <= 0.015f else true
+        seeked.value = if (landed) null else target
+        if (!landed) seekVersion++
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
-        val duration = state.durationMs
-        // Where a drag would land, shown in place of the time while dragging.
-        var scrubbing by remember { mutableStateOf<Float?>(null) }
-        val shownMs = scrubbing?.let { (it * duration).toLong() } ?: position
-        Txt(lengthText((shownMs / 1000).toInt()).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth))
+        ProgressElapsedText(position, duration, scrubbing, seeked)
         Scrubber(
-            fraction = { if (duration > 0) position.toFloat() / duration else 0f },
-            onSeek = { app.player.seekTo((it * duration).toLong()) },
+            fraction = { if (duration > 0) position.value.toFloat() / duration else 0f },
+            onSeek = ::performSeek,
             // The arrow keys move it five seconds; a screen reader hears where it is.
             modifier = Modifier.weight(1f).onSizeChanged { lineLength = it.width.toFloat() }.adjustable(
                 "Song position",
-                { if (duration > 0) position.toFloat() / duration else 0f },
-                { app.player.seekTo((it * duration).toLong()) },
+                { if (duration > 0) position.value.toFloat() / duration else 0f },
+                ::performSeek,
                 step = if (duration > 0) (SEEK_STEP_MS.toFloat() / duration).coerceAtMost(1f) else 0.05f,
                 reading = { "${lengthText((it * duration / 1000).toInt()).ifEmpty { "0:00" }} of ${lengthText((duration / 1000).toInt()).ifEmpty { "0:00" }}" },
                 shape = CircleShape,
             ),
-            onScrub = { scrubbing = it },
+            onScrub = { scrubbing.value = it },
         )
-        val end = if (left && duration > 0) "-" + lengthText(((duration - shownMs).coerceAtLeast(0) / 1000).toInt()).ifEmpty { "0:00" } else lengthText((duration / 1000).toInt()).ifEmpty { "0:00" }
-        val tip = rememberTooltipState()
-        Box(
-            Modifier
-                .width(TimeWidth)
-                .heightIn(min = Focus.MinTarget)
-                .tooltipTarget(tip)
-                .clickable(role = Role.Button) { app.updateFrame { it.copy(showTimeLeft = !left) } }
-                .semantics { contentDescription = if (left) "Time left, $end. Show the length instead" else "Length, $end. Show the time left instead" },
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            Txt(end, TimeStyle, OctoColors.TextMuted, align = TextAlign.End)
-            TooltipPopup(tip, if (left) "Show the length" else "Show the time left")
+        ProgressEndText(app, position, duration, left, scrubbing, seeked)
+    }
+}
+
+private const val SEEK_HOLD_MS = 500L
+
+@Composable
+private fun ProgressElapsedText(position: State<Long>, duration: Long, scrubbing: State<Float?>, seeked: State<Float?>) {
+    val second by remember(position, duration, scrubbing, seeked) {
+        derivedStateOf {
+            val active = scrubbing.value ?: seeked.value
+            val ms = active?.let { (it * duration).toLong() } ?: position.value
+            (ms / 1000).toInt()
         }
+    }
+    Txt(lengthText(second).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth))
+}
+
+@Composable
+private fun ProgressEndText(app: AppState, position: State<Long>, duration: Long, left: Boolean, scrubbing: State<Float?>, seeked: State<Float?>) {
+    val remainingSecond by remember(position, duration, left, scrubbing, seeked) {
+        derivedStateOf {
+            if (!left || duration <= 0) 0
+            else {
+                val active = scrubbing.value ?: seeked.value
+                val shownMs = active?.let { (it * duration).toLong() } ?: position.value
+                ((duration - shownMs).coerceAtLeast(0) / 1000).toInt()
+            }
+        }
+    }
+    val end = if (left && duration > 0) "-" + lengthText(remainingSecond).ifEmpty { "0:00" } else lengthText((duration / 1000).toInt()).ifEmpty { "0:00" }
+    val tip = rememberTooltipState()
+    Box(
+        Modifier
+            .width(TimeWidth)
+            .heightIn(min = Focus.MinTarget)
+            .tooltipTarget(tip)
+            .clickable(role = Role.Button) { app.updateFrame { it.copy(showTimeLeft = !it.showTimeLeft) } }
+            .semantics { contentDescription = if (left) "Time left, $end. Show the length instead" else "Length, $end. Show the time left instead" },
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Txt(end, TimeStyle, OctoColors.TextMuted, align = TextAlign.End)
+        TooltipPopup(tip, if (left) "Show the length" else "Show the time left")
     }
 }
 

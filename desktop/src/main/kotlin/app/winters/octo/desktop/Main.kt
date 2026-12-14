@@ -23,6 +23,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
@@ -47,6 +48,7 @@ import app.winters.octo.desktop.library.coverLoader
 import app.winters.octo.desktop.library.followCoversAhead
 import app.winters.octo.desktop.nav.KeyPress
 import app.winters.octo.desktop.nav.shortcutFor
+import app.winters.octo.desktop.ui.collectSlice
 import app.winters.octo.desktop.server.Accounts
 import app.winters.octo.desktop.settings.AppPlaces
 import app.winters.octo.desktop.settings.DesktopOs
@@ -368,9 +370,19 @@ fun main(args: Array<String>) {
                     awtWindow?.let(::toggleMacFullScreen)
                     return@Window true
                 }
-                val press = KeyPress(event.key, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed, event.isMetaPressed)
-                val shortcut = shortcutFor(press, app.mac, typing.active, lists.active, arrows = arrows.claimed || app.popups.open, menuSettings = system.macSettingsMenu) ?: return@Window false
-                app.perform(shortcut, typing.active)
+                dispatchWindowKey(
+                    app = app,
+                    typing = typing.active,
+                    list = lists.active,
+                    arrows = arrows.claimed,
+                    menuSettings = system.macSettingsMenu,
+                    key = event.key,
+                    ctrl = event.isCtrlPressed,
+                    alt = event.isAltPressed,
+                    shift = event.isShiftPressed,
+                    meta = event.isMetaPressed,
+                    utf16CodePoint = event.utf16CodePoint,
+                )
             },
         ) {
             if (CrashProbe.window) error("crash test: window composition")
@@ -535,11 +547,11 @@ fun main(args: Array<String>) {
             if (ready != null) {
                 val app = ready.app
                 val system = ready.system
-                val look by app.settings.state.collectAsState()
+                val look by app.settings.collectSlice("windowLook") { it.appearance.textSize to it.appearance.calmMotion }
                 // Every word grows with the text size; nothing else does.
                 val density = LocalDensity.current
-                val words = textScale(look.appearance.textSize, systemText)
-                ProvideWindowLook(reduceMotion = look.appearance.calmMotion || systemCalm, focus = keyboard, arrows = arrows) {
+                val words = textScale(look.first, systemText)
+                ProvideWindowLook(reduceMotion = look.second || systemCalm, focus = keyboard, arrows = arrows) {
                     CompositionLocalProvider(
                         LocalDensity provides Density(density.density, density.fontScale * words),
                         LocalTyping provides typing,
@@ -596,6 +608,57 @@ private fun KeepChrome(window: ComposeWindow, os: DesktopOs, ownFrame: Boolean, 
 
 // The keys that walk a list or a menu.
 private val WalkKeys = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd)
+
+internal fun dispatchWindowKey(
+    app: AppState,
+    typing: Boolean,
+    list: Boolean,
+    arrows: Boolean,
+    menuSettings: Boolean,
+    key: Key,
+    ctrl: Boolean,
+    alt: Boolean,
+    shift: Boolean,
+    meta: Boolean,
+    utf16CodePoint: Int,
+): Boolean {
+    val press = KeyPress(key, ctrl, alt, shift, meta)
+    val effectivelyTyping = typing || (app.omnibox.open && app.pendingSearchFocus)
+    val shortcut = shortcutFor(press, app.mac, effectivelyTyping, list, arrows = arrows || app.popups.open, menuSettings = menuSettings)
+    if (shortcut != null) return app.perform(shortcut, effectivelyTyping)
+    if (!typing && app.omnibox.open && app.pendingSearchFocus) {
+        return bufferPendingOmniboxKey(app, key, utf16CodePoint, ctrl, alt, meta)
+    }
+    return false
+}
+
+internal fun bufferPendingOmniboxKey(
+    app: AppState,
+    key: Key,
+    utf16CodePoint: Int,
+    ctrl: Boolean,
+    alt: Boolean,
+    meta: Boolean,
+): Boolean {
+    if (ctrl || alt || meta) return false
+    if (key == Key.Backspace) {
+        val current = app.pendingSearchText
+        if (current.isNotEmpty()) {
+            val end = current.offsetByCodePoints(current.length, -1)
+            app.pendingSearchText = current.substring(0, end)
+        }
+        return true
+    }
+    val valid = utf16CodePoint >= 0x20 &&
+        utf16CodePoint != 0x7F &&
+        utf16CodePoint != 0xFFFF &&
+        !Character.isISOControl(utf16CodePoint) &&
+        (utf16CodePoint < 0xF700 || utf16CodePoint > 0xF8FF) &&
+        Character.getType(utf16CodePoint) != Character.PRIVATE_USE.toInt()
+    if (!valid) return false
+    app.pendingSearchText += String(Character.toChars(utf16CodePoint))
+    return true
+}
 
 // What a crash test flips, read by the compositions above.
 object CrashProbe {

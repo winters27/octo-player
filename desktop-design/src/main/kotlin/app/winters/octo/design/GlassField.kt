@@ -38,9 +38,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 
@@ -119,9 +121,16 @@ fun GlassField(
             leading?.invoke()
             Box(Modifier.weight(1f), contentAlignment = if (single) Alignment.CenterStart else Alignment.TopStart) {
                 if (value.isEmpty()) Txt(placeholder, OctoType.bodySmall, OctoColors.TextMuted)
+                var fieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+                if (fieldValue.text != value) {
+                    fieldValue = fieldValue.copy(text = value, selection = TextRange(value.length))
+                }
                 BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
+                    value = fieldValue,
+                    onValueChange = { next ->
+                        fieldValue = next
+                        if (next.text != value) onValueChange(next.text)
+                    },
                     enabled = enabled,
                     singleLine = single,
                     textStyle = OctoType.bodySmall.copy(color = OctoColors.TextPrimary),
