@@ -78,10 +78,12 @@ struct HiddenRoutePicker: UIViewRepresentable {
             pooledPicker = created
             picker = created
         }
-        let target: UIView? = container ?? (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first { $0.isKeyWindow })
+        let target: UIView? = (container?.window != nil ? container : nil)
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first { $0.isKeyWindow }
         if let target, picker.superview !== target {
             picker.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
             target.addSubview(picker)
+            picker.layoutIfNeeded()
         }
         return picker
     }
@@ -109,8 +111,9 @@ struct HiddenRoutePicker: UIViewRepresentable {
             guard attachTask == nil else { return }
             attachTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled, let self, self.window != nil else { return }
+                guard let self else { return }
                 self.attachTask = nil
+                guard !Task.isCancelled, self.window != nil else { return }
                 _ = HiddenRoutePicker.ensurePicker(in: self)
             }
         }

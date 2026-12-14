@@ -17,6 +17,7 @@ final class WashGPU: @unchecked Sendable {
     private let textureLock = NSLock()
     private var cachedTextures: [String: MTLTexture] = [:]
     private var cachedKeys: [String] = []
+    private static let loadedFlag = LoadedFlag()
 
     /// The programs, or nil on a phone that cannot run them.
     static let shared: WashGPU? = WashGPU()
@@ -25,6 +26,10 @@ final class WashGPU: @unchecked Sendable {
     /// so its first opening does not stop for them.
     static func prepare() async {
         await Task.detached(priority: .utility) { _ = shared }.value
+    }
+
+    static func clearCacheIfLoaded() {
+        if loadedFlag.value { shared?.clearCache() }
     }
 
     func clearCache() {
@@ -58,6 +63,14 @@ final class WashGPU: @unchecked Sendable {
         blurDown = down
         finalPass = final
         self.mesh = mesh
+        Self.loadedFlag.mark()
+    }
+
+    private final class LoadedFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flag = false
+        var value: Bool { lock.withLock { flag } }
+        func mark() { lock.withLock { flag = true } }
     }
 
     /// A 512 square cover as a texture. Uploaded directly from `0xFFRRGGBB` little-endian storage
@@ -509,6 +522,7 @@ final class WashView: UIView {
                       _ pipeline: MTLRenderPipelineState, into target: MTLTexture,
                       _ setUp: (MTLRenderCommandEncoder) -> Void) {
         description.colorAttachments[0].texture = target
+        defer { description.colorAttachments[0].texture = nil }
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: description) else { return }
         encoder.setRenderPipelineState(pipeline)
         setUp(encoder)

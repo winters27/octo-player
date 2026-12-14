@@ -421,8 +421,12 @@ struct MainShell: View {
     /// lingers), and on closing taken down and the pages woken 0.7 s later, once the cover is home.
     private func playerShown(_ open: Bool) {
         takeDown?.cancel()
-        FullRate.hold(ms: 700)
         ThemeState.shared.setPlayerOpen(open)
+        guard open || playerMounted else {
+            pagesCovered = false
+            return
+        }
+        FullRate.hold(ms: 700)
         PlayerMotion.shared.moved(for: open ? PlayerMotionClock.openSeconds : PlayerMotionClock.closeSeconds)
         if open {
             if playerMounted { playerOpening += 1 }

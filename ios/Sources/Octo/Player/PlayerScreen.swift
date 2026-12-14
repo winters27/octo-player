@@ -90,18 +90,25 @@ struct PlayerStatusBar: UIViewRepresentable {
 }
 
 final class StatusBarHost: UIView {
-    private struct PooledWindow {
+    private final class PooledWindow {
         let window: PassThroughWindow
         let controller: StatusBarController
+        weak var owner: StatusBarHost?
+
+        init(window: PassThroughWindow, controller: StatusBarController) {
+            self.window = window
+            self.controller = controller
+        }
     }
 
     private static var pool: [ObjectIdentifier: PooledWindow] = [:]
+    private static var disconnectObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
     private var sceneKey: ObjectIdentifier?
 
     var dark = false {
         didSet {
-            guard dark != oldValue, let sceneKey else { return }
-            Self.pool[sceneKey]?.controller.dark = dark
+            guard dark != oldValue, let sceneKey, let entry = Self.pool[sceneKey], entry.owner === self else { return }
+            entry.controller.dark = dark
         }
     }
 
@@ -117,6 +124,20 @@ final class StatusBarHost: UIView {
         guard let below = window, let scene = below.windowScene else { return }
         let key = ObjectIdentifier(scene)
         sceneKey = key
+        if Self.disconnectObservers[key] == nil {
+            Self.disconnectObservers[key] = NotificationCenter.default.addObserver(
+                forName: UIScene.didDisconnectNotification, object: scene, queue: .main) { _ in
+                    MainActor.assumeIsolated {
+                        if let token = Self.disconnectObservers.removeValue(forKey: key) {
+                            NotificationCenter.default.removeObserver(token)
+                        }
+                        if let removed = Self.pool.removeValue(forKey: key) {
+                            removed.window.isHidden = true
+                            removed.window.rootViewController = nil
+                        }
+                    }
+                }
+        }
         let entry: PooledWindow
         if let cached = Self.pool[key] {
             entry = cached
@@ -132,13 +153,15 @@ final class StatusBarHost: UIView {
             entry = PooledWindow(window: overlay, controller: controller)
             Self.pool[key] = entry
         }
+        entry.owner = self
         entry.controller.below = below
         entry.controller.dark = dark
         entry.window.isHidden = false
     }
 
     func release() {
-        guard let sceneKey, let entry = Self.pool[sceneKey] else { return }
+        guard let sceneKey, let entry = Self.pool[sceneKey], entry.owner === self else { return }
+        entry.owner = nil
         entry.window.isHidden = true
     }
 }

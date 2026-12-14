@@ -165,6 +165,10 @@ import Testing
         let ring = try Self.part(bar, from: "struct ProgressRing: View", to: "private struct RingShape")
         #expect(ring.contains("@Environment(\\.barCovered) private var covered"))
         #expect(ring.contains("private var hidden: Bool { rests || covered }"))
+        let shapeView = try Self.part(bar, from: "private final class RingShapeView", to: "extension View")
+        #expect(shapeView.contains("arcLayer.isHidden = clamped <= 0"))
+        #expect(shapeView.contains("settleAnimation("))
+        #expect(shapeView.contains("arcLayer.animation(forKey: \"breathFade\") == nil"))
         let shell = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
         #expect(shell.contains(".environment(\\.barCovered, playerOpen && hasTrack)"))
     }
@@ -176,6 +180,7 @@ import Testing
         #expect(!bar.contains(": ViewModifier, Animatable"))
         #expect(bar.contains("private struct TabTray: View, Equatable"))
         #expect(bar.contains("private struct NowPlayingGlass: View, Equatable"))
+        #expect(bar.contains("@State private var unfolding = false"))
     }
 
     /// Red when tab switches or player overlays re-evaluate `NavigationStack` and its root pages.
@@ -199,6 +204,11 @@ import Testing
         let model = try MemorySourceTests.code("Octo/Discovery/SearchModel.swift")
         #expect(model.contains("private(set) var hasText = false"))
         #expect(model.contains("private(set) var showsLiveRadio = false"))
+        let ask = try Self.part(model, from: "private func askServer()", to: "private func askTopSongs()")
+        #expect(ask.contains("if discoverWhy != nil { discoverWhy = nil }"))
+        #expect(ask.contains("if case .loading = discover {} else { discover = .loading }"))
+        let lib = try Self.part(model, from: "private func searchLibrary(", to: "private func setResults(")
+        #expect(lib.contains("if results != nil { setResults(nil) }"))
     }
 
     /// Red when opening the full player allocates a brand-new `UIWindow`, `AVRoutePickerView`, or copies wash pixels in a loop.
@@ -206,13 +216,17 @@ import Testing
         let screen = try MemorySourceTests.code("Octo/Player/PlayerScreen.swift")
         let host = try Self.part(screen, from: "final class StatusBarHost", to: "private final class PassThroughWindow")
         #expect(host.contains("private static var pool:"))
+        #expect(host.contains("entry.owner === self"))
         let menu = try MemorySourceTests.code("Octo/Player/PlayerSongMenu.swift")
         #expect(menu.contains("@MainActor private static var pooledPicker: AVRoutePickerView?"))
+        #expect(menu.contains("container?.window != nil ? container : nil"))
         let wash = try MemorySourceTests.code("Octo/Player/WashRenderer.swift")
         let upload = try Self.part(wash, from: "func texture(_ cover: WashCover)", to: "func square() -> MTLTexture?")
         #expect(upload.contains("pixelFormat: .bgra8Unorm"))
         #expect(upload.contains("cover.pixels.withUnsafeBytes"))
         #expect(!upload.contains("enumerated()"))
+        let pass = try Self.part(wash, from: "private func pass(", to: "private final class WashTarget")
+        #expect(pass.contains("defer { description.colorAttachments[0].texture = nil }"))
         let player = try MemorySourceTests.code("Octo/Player/NowPlayingView.swift")
         #expect(player.contains(".modifier(FlightHidesCard(flight: flight))"))
     }

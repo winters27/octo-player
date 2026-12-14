@@ -496,6 +496,7 @@ struct NowPlayingView: View {
             }
             .preferredColorScheme(.dark)
             .octoOverArt()
+            .tint(.white)
         } label: {
             TitleGlyph(icon: .more, color: ink.opacity(titleIcons.alpha))
                 .contentShape(Rectangle())
@@ -587,6 +588,7 @@ struct NowPlayingView: View {
             }
             .preferredColorScheme(.dark)
             .octoOverArt()
+            .tint(.white)
         } label: {
             TitleGlyph(icon: .more, color: ink.opacity(titleIcons.alpha))
                 .contentShape(Rectangle())

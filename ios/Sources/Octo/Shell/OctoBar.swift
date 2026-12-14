@@ -127,12 +127,14 @@ private struct TabTray: View, Equatable {
     }
 
     @State private var updates = ServerUpdates.shared
+    @State private var unfolding = false
 
     private static let iconSize: CGFloat = 23
     private static let pillWidth: CGFloat = 62
 
     var body: some View {
         let height = ShellMeasures.barHeight
+        let gliding = folded || unfolding
         let column = (fullWidth - 12) / CGFloat(AppTab.allCases.count)
         let capsuleX = 6 + column * CGFloat(tab.index) + (column - Self.pillWidth) / 2
         let pillX = folded ? 0 : capsuleX
@@ -144,7 +146,7 @@ private struct TabTray: View, Equatable {
                 .offset(x: pillX)
             HStack(spacing: 0) {
                 ForEach(AppTab.allCases, id: \.self) { item in
-                    TabButton(item: item, selected: item == tab, folded: folded,
+                    TabButton(item: item, selected: item == tab, gliding: gliding,
                               marked: item == .settings && item != tab && updates.showsDot) {
                         select(item)
                     }
@@ -156,12 +158,27 @@ private struct TabTray: View, Equatable {
             .frame(width: fullWidth, height: height, alignment: .leading)
             .opacity(folded ? 0 : 1)
             .accessibilityHidden(folded)
-            GlidingIcon(icon: tab.selectedIcon, size: Self.iconSize, folded: folded)
+            GlidingIcon(icon: tab.selectedIcon, size: Self.iconSize, folded: folded, gliding: gliding)
                 .offset(x: pillX + (pillW - Self.iconSize) / 2)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .frame(width: fullWidth, height: height, alignment: .leading)
+        .onChange(of: folded, initial: true) { _, now in
+            if now { unfolding = true }
+        }
+        .onChange(of: tab) { _, _ in
+            if !folded, unfolding {
+                withAnimation(.linear(duration: 0.05)) { unfolding = false }
+            }
+        }
+        .task(id: folded) {
+            guard !folded, unfolding else { return }
+            try? await Task.sleep(for: .milliseconds(550))
+            if !Task.isCancelled, !folded {
+                withAnimation(.linear(duration: 0.05)) { unfolding = false }
+            }
+        }
     }
 }
 
@@ -171,18 +188,17 @@ private struct GlidingIcon: View {
     let icon: OctoIcon
     let size: CGFloat
     let folded: Bool
-    @Environment(\.octoReduceMotion) private var calm
+    let gliding: Bool
 
     var body: some View {
         ZStack {
+            IconView(icon, size: size, color: OctoColor.accent)
             IconView(icon, size: size, color: OctoColor.textPrimary)
                 .opacity(folded ? 1 : 0)
-            IconView(icon, size: size, color: OctoColor.accent)
-                .opacity(folded ? 0 : 1)
         }
         .animation(OctoBar.morph, value: folded)
-        .opacity(folded ? 1 : 0)
-        .animation(folded || calm ? .linear(duration: 0.01) : .linear(duration: 0.01).delay(0.35), value: folded)
+        .opacity(gliding ? 1 : 0)
+        .animation(.linear(duration: 0.04), value: gliding)
     }
 }
 
@@ -191,12 +207,11 @@ private struct GlidingIcon: View {
 private struct TabButton: View {
     let item: AppTab
     let selected: Bool
-    /// True while the tray is folded, when `GlidingIcon` draws the selected tab's icon.
-    let folded: Bool
+    /// True while the tray is folded or finishing its unfold glide (`GlidingIcon` draws the icon).
+    let gliding: Bool
     /// Something waits on the tab: a small dot on the icon's corner.
     var marked = false
     let action: () -> Void
-    @Environment(\.octoReduceMotion) private var calm
 
     var body: some View {
         Button(action: action) {
@@ -210,8 +225,8 @@ private struct TabButton: View {
                         Circle().fill(OctoColor.accent).frame(width: 7, height: 7).offset(x: 3, y: -2)
                     }
                 }
-                .opacity(selected && folded ? 0 : 1)
-                .animation(folded || calm ? .linear(duration: 0.01) : .linear(duration: 0.01).delay(0.35), value: folded)
+                .opacity(selected && gliding ? 0 : 1)
+                .animation(.linear(duration: 0.04), value: gliding)
                 .animation(.octo(OctoSprings.state), value: selected)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -573,7 +588,7 @@ struct ProgressRing: View {
 
     @ViewBuilder
     private func ring(sweep: Double, paused: Bool, track: Bool, breathes: Bool) -> some View {
-        let drawn = RingShape(sweep: sweep, color: UIColor(palette.color(.accent)), paused: paused, track: track, breathes: breathes)
+        let drawn = RingShape(sweep: sweep, color: UIColor(palette.color(.accent)), paused: paused, track: track, breathes: breathes, calm: calm)
         if let speaks {
             drawn
                 .accessibilityElement()
@@ -598,11 +613,12 @@ private struct RingShape: UIViewRepresentable {
     let paused: Bool
     let track: Bool
     let breathes: Bool
+    let calm: Bool
 
     func makeUIView(context: Context) -> RingShapeView { RingShapeView() }
 
     func updateUIView(_ view: RingShapeView, context: Context) {
-        view.configure(sweep: sweep, color: color, paused: paused, track: track, breathes: breathes)
+        view.configure(sweep: sweep, color: color, paused: paused, track: track, breathes: breathes, calm: calm)
     }
 }
 
@@ -623,6 +639,7 @@ private final class RingShapeView: UIView {
         trackLayer.fillColor = nil
         trackLayer.lineWidth = RingLook.thinWidth
         arcLayer.fillColor = nil
+        arcLayer.lineWidth = RingLook.thinWidth
         arcLayer.lineCap = .round
         layer.addSublayer(trackLayer)
         layer.addSublayer(arcLayer)
@@ -641,6 +658,9 @@ private final class RingShapeView: UIView {
         let scale = window?.screen.scale ?? 3
         trackLayer.contentsScale = scale
         arcLayer.contentsScale = scale
+        if window != nil, breathes, arcLayer.animation(forKey: "breathFade") == nil {
+            startBreath()
+        }
     }
 
     override func layoutSubviews() {
@@ -659,7 +679,7 @@ private final class RingShapeView: UIView {
         CATransaction.commit()
     }
 
-    func configure(sweep: Double, color: UIColor, paused: Bool, track: Bool, breathes: Bool) {
+    func configure(sweep: Double, color: UIColor, paused: Bool, track: Bool, breathes: Bool, calm: Bool) {
         self.color = color
         let breathChanged = self.breathes != breathes
         self.breathes = breathes
@@ -667,27 +687,40 @@ private final class RingShapeView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         trackLayer.isHidden = !track
-        arcLayer.strokeEnd = CGFloat(min(max(sweep, 0), 1))
+        let clamped = min(max(sweep, 0), 1)
+        arcLayer.isHidden = clamped <= 0
+        arcLayer.strokeEnd = CGFloat(clamped)
         applyColors()
-        if !paused {
-            arcLayer.opacity = 1
-            arcLayer.lineWidth = RingLook.thinWidth
-        } else if !breathes {
-            arcLayer.opacity = Float(RingLook.pausedStillAlpha)
-            arcLayer.lineWidth = RingLook.thinWidth
+        let targetOpacity: Float = !paused ? 1 : (breathes ? Float(RingLook.pausedLowAlpha) : Float(RingLook.pausedStillAlpha))
+        let targetWidth = RingLook.thinWidth
+        if breathChanged && !breathes {
+            let liveOpacity = arcLayer.presentation()?.opacity ?? arcLayer.opacity
+            let liveWidth = arcLayer.presentation()?.lineWidth ?? arcLayer.lineWidth
+            arcLayer.removeAnimation(forKey: "breathFade")
+            arcLayer.removeAnimation(forKey: "breathWiden")
+            arcLayer.opacity = targetOpacity
+            arcLayer.lineWidth = targetWidth
+            if !calm {
+                settleAnimation(keyPath: "opacity", key: "breathFade", from: liveOpacity, to: targetOpacity)
+                settleAnimation(keyPath: "lineWidth", key: "breathWiden", from: liveWidth, to: targetWidth)
+            }
         } else {
-            arcLayer.opacity = Float(RingLook.pausedLowAlpha)
-            arcLayer.lineWidth = RingLook.thinWidth
-        }
-        if breathChanged {
-            if breathes {
+            arcLayer.opacity = targetOpacity
+            arcLayer.lineWidth = targetWidth
+            if breathChanged && breathes {
                 startBreath()
-            } else {
-                arcLayer.removeAnimation(forKey: "breathFade")
-                arcLayer.removeAnimation(forKey: "breathWiden")
             }
         }
         CATransaction.commit()
+    }
+
+    private func settleAnimation(keyPath: String, key: String, from: Any, to: Any) {
+        let ease = CABasicAnimation(keyPath: keyPath)
+        ease.fromValue = from
+        ease.toValue = to
+        ease.duration = 0.25
+        ease.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        arcLayer.add(ease, forKey: key)
     }
 
     private func applyColors() {

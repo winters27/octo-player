@@ -214,8 +214,12 @@ private struct SearchResultsBody: View {
     @ViewBuilder
     private var content: some View {
         let online = online
-        if !model.hasText && (!model.recent.isEmpty || chart != nil) {
-            recentList
+        if !model.hasText {
+            if !model.recent.isEmpty || chart != nil {
+                recentList
+            } else {
+                SearchHint(text: model.signedIn ? "Search your music and discover more" : "Search the music on your phone")
+            }
         } else if let found = model.results {
             if found.isEmpty && online.showsNothing {
                 SearchHint(text: "No results for \"\(model.settledText)\"")

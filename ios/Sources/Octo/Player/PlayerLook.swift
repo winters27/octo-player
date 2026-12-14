@@ -162,12 +162,12 @@ final class WashArtwork {
         return cover
     }
 
-    /// Releases cached wash covers on a memory warning.
+    /// Releases cached wash covers on a memory warning without lazily compiling GPU shaders.
     func clearMemory() {
         cache.removeAll()
         order.removeAll()
         last = nil
-        WashGPU.shared?.clearCache()
+        WashGPU.clearCacheIfLoaded()
     }
 
     /// Cropped to its middle square and brought to 512, then contrast and saturation through a
