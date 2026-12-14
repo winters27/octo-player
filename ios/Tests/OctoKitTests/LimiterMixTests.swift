@@ -30,6 +30,39 @@ import Testing
         return [left, right]
     }
 
+    /// The ramped limiter written out plainly: each frame turned down to the lowest of the straight
+    /// lines from unity to every need in view, with nothing skipped.
+    @Test func theRampedLimiterSkipsOnlyFramesThatNeedNothing() {
+        let quiet = [Float](repeating: 0.01, count: 3_000)
+        let silent = [Float](repeating: 0, count: 2_000)
+        let input = [silent + loud[0] + quiet + loud[0] + silent, silent + loud[1] + quiet + loud[1] + silent]
+        let limiter = Limiter(channels: 2, sampleRate: rate, rampedAttack: true)
+        let frames = input[0].count
+        let release = Float(1 - exp(-1 / (rate * 100 / 1_000)))
+        let need = (0..<frames).map { i -> Float in
+            let peak = max(abs(input[0][i]), abs(input[1][i]))
+            return peak > ceiling ? ceiling / peak : 1
+        }
+        var gain: Float = 1
+        var expected = [[Float]](repeating: [], count: 2)
+        for i in 0..<(frames - limiter.latency) {
+            var target: Float = 1
+            for j in i...(i + limiter.latency) where need[j] < 1 {
+                target = min(target, need[j] + (1 - need[j]) * Float(j - i) / Float(limiter.latency))
+            }
+            if target < gain {
+                gain = target
+            } else {
+                let next = gain + (target - gain) * release
+                gain = next == gain ? target : next
+            }
+            for ch in 0..<2 { expected[ch].append(min(ceiling, max(-ceiling, input[ch][i] * gain))) }
+        }
+        let out = limitChannels(limiter, input)
+        #expect(Array(out[0].prefix(expected[0].count)) == expected[0])
+        #expect(Array(out[1].prefix(expected[1].count)) == expected[1])
+    }
+
     /// One frame at a time, keeping the level after each, then the drain.
     func runFrames(_ limiter: Limiter, _ input: [[Float]], offAt: Int = -1) -> (levels: [Float], out: [Float]) {
         var levels: [Float] = []

@@ -3,6 +3,7 @@ package app.winters.octo.sound
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
@@ -58,6 +59,39 @@ class LimiterMixTest {
         var drop = 0f
         for (i in 1 until levels.size) drop = max(drop, levels[i - 1] - levels[i])
         return drop
+    }
+
+    // The ramped limiter written out plainly: each frame turned down to the
+    // lowest of the straight lines from unity to every need in view, with
+    // nothing skipped.
+    @Test
+    fun theRampedLimiterSkipsOnlyFramesThatNeedNothing() {
+        val input = FloatArray(4_000) + loud + FloatArray(6_000) { 0.01f } + loud + FloatArray(4_000)
+        val limiter = Limiter(2, rate, rampedAttack = true)
+        val frames = input.size / 2
+        val release = 1f - exp(-1f / (rate * LIMITER_RELEASE_MS / 1_000f))
+        val need = FloatArray(frames) { i ->
+            val peak = max(abs(input[i * 2]), abs(input[i * 2 + 1]))
+            if (peak > ceiling) ceiling / peak else 1f
+        }
+        val expected = FloatArray((frames - limiter.latency) * 2)
+        var gain = 1f
+        for (i in 0 until frames - limiter.latency) {
+            var target = 1f
+            for (j in i..i + limiter.latency) {
+                if (need[j] < 1f) target = minOf(target, need[j] + (1f - need[j]) * (j - i).toFloat() / limiter.latency)
+            }
+            gain = if (target < gain) {
+                target
+            } else {
+                val next = gain + (target - gain) * release
+                if (next == gain) target else next
+            }
+            for (ch in 0 until 2) expected[i * 2 + ch] = (input[i * 2 + ch] * gain).coerceIn(-ceiling, ceiling)
+        }
+        val out = FloatArray(input.size)
+        assertEquals(frames - limiter.latency, limiter.process(input, frames, out))
+        assertArrayEquals(expected, out.copyOf(expected.size), 0f)
     }
 
     @Test

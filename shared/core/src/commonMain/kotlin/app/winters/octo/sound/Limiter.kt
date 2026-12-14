@@ -116,6 +116,11 @@ class Limiter(
     // samples read as each frame came in needs, by that frame's number.
     private val betweenOf = if (rampedAttack && readsBetween) FloatArray(latency + 1) { 1f } else FloatArray(0)
 
+    // The newest frame with a need below unity, -1 for none: with it out of
+    // view the level has nowhere to go but unity, and the frames in view
+    // need no reading.
+    private var lastNeed = -1L
+
     // Counts frames in and out, to know which needs are still in view.
     private var inCount = 0L
     private var outCount = 0L
@@ -151,6 +156,7 @@ class Limiter(
             // this one: over every sample it used.
             pushNeed(if (between < wanted) between else wanted)
             if (rampedAttack) {
+                if (wanted < 1f || between < 1f) lastNeed = inCount
                 val slot = (inCount % needOf.size).toInt()
                 needOf[slot] = wanted
                 if (readsBetween) betweenOf[slot] = between
@@ -196,6 +202,7 @@ class Limiter(
         heldFrames = 0
         needFront = 0
         needSize = 0
+        lastNeed = -1L
         inCount = 0
         outCount = 0
         needOf.fill(1f)
@@ -226,6 +233,7 @@ class Limiter(
         other.needAt.copyInto(needAt)
         needFront = other.needFront
         needSize = other.needSize
+        lastNeed = other.lastNeed
         other.needOf.copyInto(needOf)
         other.betweenOf.copyInto(betweenOf)
         other.recent.copyInto(recent)
@@ -265,6 +273,7 @@ class Limiter(
     // the reading, so its line reaches it as the first sample the reading
     // used comes out, and holds it from there.
     private fun rampTarget(): Float {
+        if (lastNeed < outCount) return 1f
         var target = 1f
         var frame = outCount
         val span = latency - (TRUE_PEAK_TAPS - 1)

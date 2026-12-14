@@ -569,36 +569,52 @@ public final class Limiter: @unchecked Sendable {
     /// For each point read between two samples (a quarter, a half and three quarters along), a
     /// windowed sinc (Blackman) over the `truePeakTaps` samples around it, oldest first, one after
     /// another; scaled so a steady level reads as itself.
-    private let betweenTaps: [Float]
+    private let betweenTaps: UnsafeMutableBufferPointer<Float>
     /// The last `truePeakTaps` frames in, each channel's kept twice over so its newest frames run
-    /// on from `recentAt` without wrapping.
-    private var recent: [Float]
+    /// on from `recentAt` without wrapping. This and the tables below are buffers of their own, not
+    /// arrays: every sample of every song passes through them, and an array's checks at each touch
+    /// cost as much as the limiting.
+    private let recent: UnsafeMutableBufferPointer<Float>
     private var recentAt = 0
     /// With the ramped attack and the true peak: what the sound between samples read as each frame
     /// came in needs, by that frame's number.
-    private var betweenOf: [Float]
+    private let betweenOf: UnsafeMutableBufferPointer<Float>
     private let ceiling: Float
     private let release: Float
     /// The delayed frames, oldest first from `head`, one frame after another.
-    private var held: [Float]
+    private let held: UnsafeMutableBufferPointer<Float>
     private var head = 0
     private var heldFrames = 0
     /// The level each frame needs, kept as a rising queue so the lowest one in the lookahead
     /// window is always at the front.
-    private var need: [Float]
-    private var needAt: [Int]
+    private let need: UnsafeMutableBufferPointer<Float>
+    private let needAt: UnsafeMutableBufferPointer<Int>
     private var needFront = 0
     private var needSize = 0
     /// With the ramped attack: every frame's need, by frame number, for the frames in view (a
     /// nearer need that is not the lowest can still set the slope).
-    private var needOf: [Float]
+    private let needOf: UnsafeMutableBufferPointer<Float>
+    /// The newest frame with a need below unity, -1 for none: with it out of view the level has
+    /// nowhere to go but unity, and the frames in view need no reading.
+    private var lastNeed = -1
     /// Frames in and out, to know which needs are still in view.
     private var inCount = 0
     private var outCount = 0
     /// The level applied now.
     private var gain: Float = 1
     /// One incoming frame, read before anything is written over it.
-    private var incoming: [Float]
+    private let incoming: UnsafeMutableBufferPointer<Float>
+
+    private static func table<T>(_ value: T, _ count: Int) -> UnsafeMutableBufferPointer<T> {
+        let made = UnsafeMutableBufferPointer<T>.allocate(capacity: count)
+        made.initialize(repeating: value)
+        return made
+    }
+
+    deinit {
+        for table in [betweenTaps, recent, betweenOf, held, need, needOf, incoming] { table.deallocate() }
+        needAt.deallocate()
+    }
 
     public init(channels: Int, sampleRate: Double, ceilingDb: Double = -1, lookaheadMs: Double = 1.5, releaseMs: Double = 100,
                 rampedAttack: Bool = false, truePeak: Bool = false) {
@@ -609,13 +625,13 @@ public final class Limiter: @unchecked Sendable {
         readsBetween = truePeak && latency >= Self.truePeakTaps
         ceiling = Float(pow(10, ceilingDb / 20))
         release = Float(1 - exp(-1 / (sampleRate * releaseMs / 1_000)))
-        held = Array(repeating: 0, count: latency * channels)
-        need = Array(repeating: 1, count: latency + 2)
-        needAt = Array(repeating: 0, count: latency + 2)
-        needOf = Array(repeating: 1, count: rampedAttack ? latency + 1 : 0)
-        incoming = Array(repeating: 0, count: channels)
-        recent = Array(repeating: 0, count: readsBetween ? channels * Self.truePeakTaps * 2 : 0)
-        betweenOf = Array(repeating: 1, count: rampedAttack && readsBetween ? latency + 1 : 0)
+        held = Self.table(0, latency * channels)
+        need = Self.table(1, latency + 2)
+        needAt = Self.table(0, latency + 2)
+        needOf = Self.table(1, rampedAttack ? latency + 1 : 0)
+        incoming = Self.table(0, channels)
+        recent = Self.table(0, readsBetween ? channels * Self.truePeakTaps * 2 : 0)
+        betweenOf = Self.table(1, rampedAttack && readsBetween ? latency + 1 : 0)
         var taps: [Float] = []
         if readsBetween {
             let half = Double(truePeakHalfTaps)
@@ -631,7 +647,8 @@ public final class Limiter: @unchecked Sendable {
                 taps += raw.map { Float($0 / sum) }
             }
         }
-        betweenTaps = taps
+        betweenTaps = Self.table(0, taps.count)
+        for i in taps.indices { betweenTaps[i] = taps[i] }
     }
 
     private static let truePeakTaps = truePeakHalfTaps * 2
@@ -668,6 +685,7 @@ public final class Limiter: @unchecked Sendable {
             // down from `latency` frames before this one: over every sample it used.
             pushNeed(between < wanted ? between : wanted)
             if rampedAttack {
+                if wanted < 1 || between < 1 { lastNeed = inCount }
                 let slot = inCount % needOf.count
                 needOf[slot] = wanted
                 if readsBetween { betweenOf[slot] = between }
@@ -717,6 +735,7 @@ public final class Limiter: @unchecked Sendable {
         heldFrames = 0
         needFront = 0
         needSize = 0
+        lastNeed = -1
         inCount = 0
         outCount = 0
         for i in needOf.indices { needOf[i] = 1 }
@@ -745,6 +764,7 @@ public final class Limiter: @unchecked Sendable {
         for i in needAt.indices { needAt[i] = other.needAt[i] }
         needFront = other.needFront
         needSize = other.needSize
+        lastNeed = other.lastNeed
         for i in needOf.indices { needOf[i] = other.needOf[i] }
         for i in betweenOf.indices { betweenOf[i] = other.betweenOf[i] }
         for i in recent.indices { recent[i] = other.recent[i] }
@@ -782,6 +802,7 @@ public final class Limiter: @unchecked Sendable {
     /// that completed the reading, so its line reaches it as the first sample the reading used
     /// comes out, and holds it from there.
     private func rampTarget() -> Float {
+        guard lastNeed >= outCount else { return 1 }
         var target: Float = 1
         var frame = outCount
         let span = Float(latency - (Self.truePeakTaps - 1))
