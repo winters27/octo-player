@@ -4,7 +4,7 @@ import Foundation
 /// as markdown. Both are rewritten with each update.
 public enum WhatsNew {
     /// The one line the card on Home shows. Kept short.
-    public static let summary = "Radio starts right away, Fix this song, a new sign-in"
+    public static let summary = "Streaming format chooser, Tailscale cellular fix, faster UI"
 
     /// Whether the card about what is new should show: once after each new version, not again
     /// for a later build of the same version (TestFlight raises the build on every upload), and
@@ -26,26 +26,22 @@ public enum WhatsNew {
     }
 
     public static let notes = """
-    **Radio that starts right away**, **a slider for how much new music it plays**, and **Fix this song**.
+    **Pick your streaming format**, **reliable Tailscale on cellular**, and **faster, smoother screens**.
 
-    ## Radio
+    ## Playback
 
-    - **Radio starts right away.** With the newest Octo server, a station's first songs are in the queue almost at once, and the rest follow.
-    - **Discovery slider.** On an Octo server, move it while a station plays to lean toward songs you know or songs you've never heard.
+    - **Streaming format chooser.** Pick Opus, AAC, or MP3 for smaller streams on mobile data, with smooth seeking anywhere in the song.
+    - **Smoother everywhere.** Faster launch, lazy scrolling on large lists and grids, and a resting player background while paused.
 
-    ## Your library
+    ## Library
 
-    - **Fix this song.** On an Octo server that offers it, open a song's menu and pick what's wrong with it. Octo finds a better copy and swaps it in while you listen, and Put back returns the old one.
-    - **Family members** can fix their own library from Library health, when your Octo server allows it.
+    - **Album covers fixed.** Artwork stays visible across grids, lists, and the player with faster fallback when covers update.
+    - **Complete artist pages.** With the newest Octo server, open artist pages fill in more albums without moving your place.
 
     ## Your server
 
-    - **Outside music follows your server.** Octo shows and saves songs found online the way your server is set: Off, Stream only, or Stream and save.
-    - **A new sign-in screen**, with Octo's octopus over a lit horizon.
-
-    ## iPhone
-
-    - The **+** button adds songs found online again.
-    - Octo no longer crashes when you open it with a link copied.
+    - **Tailscale on cellular.** Fixed Tailscale addresses failing on mobile data and improved Wi-Fi to cellular handoffs.
+    - **Smarter sign-in.** Octo finds HTTPS or HTTP automatically and asks before using plain HTTP over the internet.
+    - **Koito and Maloja.** Send your plays straight to your own ListenBrainz-compatible server.
     """
 }

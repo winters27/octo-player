@@ -1,21 +1,20 @@
-**Radio that starts right away**, **Fix this song**, and **Shuffle in Android Auto**.
+**Pick your streaming format**, **faster sign-in and scrolling**, and **Android Auto artwork fixed**.
 
-## Radio
+## Playback
 
-- **Radio starts right away.** With the newest Octo server, a station's first songs are in the queue almost at once, and the rest follow.
-- **Discovery slider.** On an Octo server, move it while a station plays to lean toward songs you know or songs you've never heard.
-
-## Your library
-
-- **Fix this song.** On an Octo server that offers it, open a song's menu and pick what's wrong with it. Octo finds a better copy and swaps it in while you listen, and Put back returns the old one.
-- **Family members** can fix their own library from Library health, when your Octo server allows it.
+- **Streaming format chooser.** Pick Opus, AAC, or MP3 for smaller streams on mobile data, with smooth seeking anywhere in the song.
+- **Faster everywhere.** Quicker startup, smoother scrolling and scrubbing, and a resting player background while paused.
 
 ## Android Auto
 
-- **Shuffle and Repeat** are on the screen, and your music picks up where you left off when the car starts.
-- Covers show for the song that's playing, the queue is in shuffled order, and it stays where you scrolled it.
+- **Album artwork fixed.** Covers load reliably in the car and recover automatically after brief signal drops without interrupting playback.
 
-## Your server
+## Library
 
-- **Outside music follows your server.** Octo shows and saves songs found online the way your server is set: Off, Stream only, or Stream and save.
-- **A new sign-in screen**, with Octo's octopus over a lit horizon.
+- **Complete artist pages.** With the newest Octo server, open artist pages fill in more albums as they are found without moving your place.
+- **Open albums and artists** straight from songs found online.
+
+## Server
+
+- **Smarter sign-in.** Octo finds HTTPS or HTTP on its own and asks before using plain HTTP over the internet.
+- **Koito and Maloja.** Send your plays straight to your own ListenBrainz-compatible server.

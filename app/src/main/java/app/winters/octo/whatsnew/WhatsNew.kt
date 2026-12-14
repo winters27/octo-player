@@ -14,7 +14,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 // The one line the card on Home shows. Kept short.
-const val WhatsNewSummary = "Radio starts right away, Fix this song, smoother Android Auto"
+const val WhatsNewSummary = "Streaming format chooser, faster apps, fixed Android Auto art"
 
 // What this update brings, part by part, as markdown in the app's assets.
 // Rewrite it with each update.
