@@ -115,6 +115,7 @@ data class LyricsOption(
 
 // How many songs' lyrics answers are kept in memory.
 private const val LYRICS_ANSWERS_KEPT = 300
+internal const val MAX_REVISIONS = 512
 
 // Finds a song's lyrics the way the phone does: the server first (on an
 // Octo server that keeps lyrics choices, its answer is final, and its
@@ -350,7 +351,23 @@ class LyricsSources(
     // Asks for the song's lyrics again.
     fun refresh(songId: String) {
         synchronized(answers) { answers.keys.removeAll { it.songId == songId } }
-        _revisions.update { it + (songId to (it[songId] ?: 0) + 1) }
+        _revisions.update { current ->
+            val next = LinkedHashMap<String, Int>(current.size + 1)
+            for ((k, v) in current) {
+                if (k != songId) next[k] = v
+            }
+            next[songId] = (current[songId] ?: 0) + 1
+            while (next.size > MAX_REVISIONS) {
+                val oldest = next.keys.firstOrNull() ?: break
+                next.remove(oldest)
+            }
+            next
+        }
+    }
+
+    fun clear() {
+        synchronized(answers) { answers.clear() }
+        _revisions.value = emptyMap()
     }
 
     private fun keepPick(songId: String, pick: String?) {

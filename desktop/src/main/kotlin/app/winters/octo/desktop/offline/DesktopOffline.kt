@@ -157,7 +157,10 @@ class DesktopOffline(
     }
 
     private val sniffed = LinkedHashSet<String>()
-    private val generations = ConcurrentHashMap<String, AtomicLong>()
+    private val generations = ConcurrentHashMap<String, Long>()
+    private val nextGen = AtomicLong(0L)
+    @Volatile private var evictedFloor = 0L
+    @Volatile private var inFlightKey: String? = null
     private val blocked = ConcurrentHashMap<String, Long>()
     private val freshSongs = ConcurrentHashMap<String, Pair<Long, Song>>()
 
@@ -219,26 +222,43 @@ class DesktopOffline(
         return File(folder, kept.path).takeIf(File::isFile)
     }
 
-    internal fun currentGeneration(server: String, songId: String): Long = generationOf(server, songId).get()
+    internal fun currentGeneration(server: String, songId: String): Long =
+        generations[genKey(server, songId)] ?: evictedFloor
 
     internal fun isLocalBlocked(server: String, songId: String): Boolean = blocked.containsKey(genKey(server, songId))
 
     private fun genKey(server: String, songId: String): String = "$server|$songId"
 
-    private fun generationOf(server: String, songId: String): AtomicLong =
-        generations.computeIfAbsent(genKey(server, songId)) { AtomicLong(0L) }
+    internal fun bumpGeneration(server: String, songId: String, markBlocked: Boolean = true): Long {
+        val key = genKey(server, songId)
+        return synchronized(generations) {
+            val gen = nextGen.incrementAndGet()
+            if (markBlocked) blocked[key] = gen
+            generations[key] = gen
+            if (generations.size > MAX_GENERATIONS) {
+                val active = inFlightKey
+                var victimKey: String? = null
+                var victimGen = Long.MAX_VALUE
+                for ((k, v) in generations) {
+                    if (k != key && k != active && !blocked.containsKey(k) && v < victimGen) {
+                        victimKey = k
+                        victimGen = v
+                    }
+                }
+                if (victimKey != null) {
+                    generations.remove(victimKey)
+                    if (victimGen > evictedFloor) evictedFloor = victimGen
+                }
+            }
+            gen
+        }
+    }
 
     fun invalidateAndRefetch(songId: String, onDetached: () -> Unit = {}): Job {
         val active = connection()
         val server = active?.server?.id
         val key = server?.let { genKey(it, songId) }
-        val bumped = if (server != null && key != null) {
-            generationOf(server, songId).incrementAndGet().also { gen ->
-                blocked[key] = gen
-            }
-        } else {
-            0L
-        }
+        val bumped = if (server != null) bumpGeneration(server, songId, markBlocked = true) else 0L
         synchronized(picked) { picked.remove(songId) }
         onDetached()
         return scope.launch(Dispatchers.IO) {
@@ -255,7 +275,7 @@ class DesktopOffline(
                     writeIndex(files)
                     status = statusOf(files)
                 }
-                if (generationOf(server, songId).get() == bumped) {
+                if (currentGeneration(server, songId) == bumped) {
                     if (fresh != null) {
                         if (freshSongs.size >= MAX_PICKED) freshSongs.clear()
                         freshSongs[key] = bumped to fresh
@@ -297,6 +317,10 @@ class DesktopOffline(
         synchronized(sniffed) { sniffed.clear() }
         freshSongs.clear()
         blocked.clear()
+        synchronized(generations) {
+            generations.clear()
+            evictedFloor = 0L
+        }
     }
 
     fun close() {
@@ -310,6 +334,8 @@ class DesktopOffline(
     internal fun sniffedCount(): Int = synchronized(sniffed) { sniffed.size }
 
     internal fun freshSongsCount(): Int = freshSongs.size
+
+    internal fun generationsCount(): Int = generations.size
 
     internal fun hasFreshSong(server: String, songId: String): Boolean = freshSongs.containsKey(genKey(server, songId))
 
@@ -459,7 +485,7 @@ class DesktopOffline(
         val fetchIds = plan.fetch.toSet()
         usedFresh.forEach { (key, entry) ->
             val keySongId = key.removePrefix(serverPrefix)
-            if (keySongId !in fetchIds && entry.second.id !in fetchIds && generationOf(server, keySongId).get() == entry.first) {
+            if (keySongId !in fetchIds && entry.second.id !in fetchIds && currentGeneration(server, keySongId) == entry.first) {
                 freshSongs.remove(key, entry)
             }
         }
@@ -475,12 +501,18 @@ class DesktopOffline(
         var failed = 0
         plan.fetch.forEachIndexed { at, id ->
             status = statusOf(files).copy(waiting = plan.fetch.size - at, failed = failed, busy = true)
-            val startGen = generationOf(server, id).get()
-            val song = songs[id] ?: runCatching { client.song(id) }.getOrNull()
-            val got = song?.let { fetch(server, client, it) }
+            val key = genKey(server, id)
+            inFlightKey = key
+            val startGen = currentGeneration(server, id)
+            val got = try {
+                val song = songs[id] ?: runCatching { client.song(id) }.getOrNull()
+                song?.let { fetch(server, client, it) }
+            } finally {
+                inFlightKey = null
+            }
             when {
                 got == null -> failed++
-                generationOf(server, id).get() != startGen -> {
+                currentGeneration(server, id) != startGen -> {
                     deleteFile(File(folder, got.path))
                 }
                 else -> {
@@ -650,5 +682,6 @@ class DesktopOffline(
         private const val DELETE_RETRY_MS = 100L
         internal const val MAX_PICKED = 4_096
         internal const val MAX_SNIFFED = 4_096
+        internal const val MAX_GENERATIONS = 1_024
     }
 }

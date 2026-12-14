@@ -382,4 +382,30 @@ class ChartsTest {
         assertTrue(server.calls.none { it.url.queryParameter("country") != null })
         scope.cancel()
     }
+
+    @Test
+    fun chartListsAndCountryChoicesStayBoundedByLruCap() = runBlocking {
+        serveV3()
+        val scope = CoroutineScope(Dispatchers.Default + Job())
+        val charts = charts(v3, scope)
+        charts.loadChoices()
+        until { charts.own != null }
+
+        val listCount = Charts.MAX_CHART_LISTS + 10
+        for (i in 0 until listCount) {
+            charts.load("c-$i", "c$i")
+            until { charts.lists.containsKey("c$i|c-$i") }
+        }
+        assertTrue("lists size ${charts.lists.size} exceeds cap ${Charts.MAX_CHART_LISTS}", charts.lists.size <= Charts.MAX_CHART_LISTS)
+
+        val choiceCount = Charts.MAX_CHART_CHOICES + 6
+        for (i in 0 until choiceCount) {
+            charts.loadChoices("k$i")
+            until { charts.hasChoices("k$i") }
+        }
+        assertTrue("choices size ${charts.choicesCount()} exceeds cap ${Charts.MAX_CHART_CHOICES}", charts.choicesCount() <= Charts.MAX_CHART_CHOICES)
+        assertFalse("oldest country choice should have been evicted", charts.hasChoices("k0"))
+        assertTrue("own country choices must remain pinned", charts.own != null)
+        scope.cancel()
+    }
 }

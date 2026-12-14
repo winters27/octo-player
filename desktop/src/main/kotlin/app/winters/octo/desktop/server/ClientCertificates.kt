@@ -316,7 +316,7 @@ class CertificateReads(private val read: (Path) -> ByteArray, private val boundM
     private val joined = AtomicInteger()
 
     // The paths being read now, for tests.
-    val reading: Set<Path> get() = inFlight.keys.toSet()
+    val reading: Set<Path> get() = buildSet { for (path in inFlight.keys) add(path) }
 
     // How many callers joined a read under way, for tests.
     val joins: Int get() = joined.get()

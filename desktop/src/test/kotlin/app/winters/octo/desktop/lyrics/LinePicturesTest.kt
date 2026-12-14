@@ -295,6 +295,58 @@ class LinePicturesTest {
         assertEquals("nothing is left waiting", 0, view.waiting())
     }
 
+    @Test
+    fun evictionSkipsActiveCopyInsteadOfBreakingEarly() {
+        // Fill the 3-entry cache with blurs 1.0, 2.0, 3.0 (radii 2f, 4f, 6f).
+        draw()
+        var t = 0L
+        for (b in listOf(1.0, 2.0, 3.0)) {
+            st.blur = b
+            frame(t)
+            t += 120 * ms
+            frame(t)
+            work()
+            t += 10 * ms
+            frame(t)
+        }
+        // Start generating blur 4.0 (radius 8f), but before work() completes,
+        // pin the active copy to the oldest cached entry (blur 1.0, radius 2f).
+        st.blur = 4.0
+        t += 10 * ms
+        frame(t)
+        t += 120 * ms
+        frame(t)
+        assertEquals(1, tasks.size)
+        st.blur = 1.0
+        t += 10 * ms
+        frame(t)
+        val activeOldest = shown!!
+        assertEquals(2f, activeOldest.radius)
+
+        // Complete the blur 4.0 worker while activeOldest is pinned: take() must
+        // skip activeOldest and evict blur 2.0 (radius 4f) instead of breaking early.
+        work()
+        t += 10 * ms
+        frame(t)
+        assertSame("oldest active copy must stay cached", activeOldest, shown)
+
+        st.blur = 2.0
+        t += 10 * ms
+        frame(t)
+        assertNull("second-oldest copy (radius 4f) must have been evicted", shown)
+
+        st.blur = 3.0
+        t += 10 * ms
+        frame(t)
+        assertNotNull("blur 3.0 (radius 6f) must remain cached", shown)
+
+        st.blur = 4.0
+        t += 10 * ms
+        frame(t)
+        assertNotNull("newly added blur 4.0 (radius 8f) must be cached", shown)
+        assertEquals(8f, shown!!.radius)
+    }
+
     private fun pixels(image: Image): ByteArray {
         val bitmap = Bitmap.makeFromImage(image)
         val bytes = bitmap.readPixels()!!

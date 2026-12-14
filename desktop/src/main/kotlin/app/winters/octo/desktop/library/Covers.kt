@@ -337,16 +337,36 @@ object CoverArrivals {
 }
 
 object CoverRevisions {
+    const val MAX_KEPT = 512
     private val versions = mutableStateMapOf<String, Int>()
+    private val order = ArrayDeque<String>()
 
     fun versionOf(coverId: String): Int = versions[coverId] ?: 0
 
     fun bump(coverIds: Iterable<String>) {
-        coverIds.forEach { raw ->
-            val id = raw.trim()
-            if (id.isNotEmpty()) versions[id] = (versions[id] ?: 0) + 1
+        synchronized(order) {
+            coverIds.forEach { raw ->
+                val id = raw.trim()
+                if (id.isNotEmpty()) {
+                    versions[id] = (versions[id] ?: 0) + 1
+                    order.remove(id)
+                    order.addLast(id)
+                    while (versions.size > MAX_KEPT && order.isNotEmpty()) {
+                        versions.remove(order.removeFirst())
+                    }
+                }
+            }
         }
     }
+
+    fun clear() {
+        synchronized(order) {
+            order.clear()
+            versions.clear()
+        }
+    }
+
+    internal fun count(): Int = versions.size
 }
 
 fun evictCoverCaches(loader: ImageLoader?, host: String?, coverIds: Iterable<String>) {

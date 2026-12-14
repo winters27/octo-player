@@ -171,6 +171,8 @@ fun EqCurve(
     var held by remember { mutableStateOf<Int?>(null) }
     var hovered by remember { mutableStateOf<Int?>(null) }
     val clicks = remember { LastClick() }
+    val curvePath = remember { Path() }
+    val fillPath = remember { Path() }
 
     val filters = remember(settings) { settings.copy(eqEnabled = true).activeFilters() }
     val curve = remember(filters) { ResponseCurve.curve(filters, CurvePoints) }
@@ -251,7 +253,7 @@ fun EqCurve(
                 },
         ) {
             grid(plot, ink)
-            curve(plot, curve, line, lit, ink)
+            curve(plot, curve, line, lit, ink, curvePath, fillPath)
             points.forEachIndexed { i, point -> node(point, line, lit, big = i == active, halo = ink, rim = rim) }
             labels(plot, measurer, if (parametric) EdgeLabelsHz else GraphicBands, off)
             (held ?: hovered)?.let { i ->
@@ -303,9 +305,9 @@ private val glowBlurs by lazy {
     )
 }
 
-private fun DrawScope.curve(plot: Plot, gains: List<Float>, color: Color, lit: Float, glow: Color) {
+private fun DrawScope.curve(plot: Plot, gains: List<Float>, color: Color, lit: Float, glow: Color, path: Path, fill: Path) {
     if (gains.isEmpty()) return
-    val path = Path()
+    path.reset()
     val step = (plot.right - plot.left) / (gains.size - 1)
     gains.forEachIndexed { i, db ->
         val x = plot.left + step * i
@@ -313,12 +315,11 @@ private fun DrawScope.curve(plot: Plot, gains: List<Float>, color: Color, lit: F
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     // The glass tint under the line.
-    val fill = Path().apply {
-        addPath(path)
-        lineTo(plot.right, plot.bottom)
-        lineTo(plot.left, plot.bottom)
-        close()
-    }
+    fill.reset()
+    fill.addPath(path)
+    fill.lineTo(plot.right, plot.bottom)
+    fill.lineTo(plot.left, plot.bottom)
+    fill.close()
     drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.05f + 0.09f * lit), color.copy(alpha = 0.01f)), startY = plot.top, endY = plot.bottom))
     val stroke = 2.dp.toPx()
     // The glow, only while the equalizer is on: three soft passes, as the

@@ -411,4 +411,32 @@ class DesktopOfflineTest {
         until("fetched again") { runCatching { next.localFile("tr-1")?.readBytes() }.getOrNull()?.contentEquals(audio) == true }
         assertEquals(2, server.calls.count { it.url.pathSegments.last() == "stream" })
     }
+
+    @Test
+    fun generationsMapIsBoundedMonotonicAndClearedOnServerReset() {
+        val offline = offline()
+        // Read-only queries must never populate the map.
+        for (i in 0 until DesktopOffline.MAX_GENERATIONS + 64) {
+            assertEquals(0L, offline.currentGeneration("s", "read-$i"))
+        }
+        assertEquals(0, offline.generationsCount())
+
+        // Bumping generations past MAX_GENERATIONS evicts oldest non-blocked
+        // entries and advances the monotonic floor so evicted keys never reset to 0.
+        val firstGen = offline.bumpGeneration("s", "song-0", markBlocked = false)
+        assertTrue(firstGen > 0L)
+        val total = DesktopOffline.MAX_GENERATIONS + 32
+        for (i in 1 until total) {
+            offline.bumpGeneration("s", "song-$i", markBlocked = false)
+        }
+        assertTrue("generations size ${offline.generationsCount()} exceeds cap", offline.generationsCount() <= DesktopOffline.MAX_GENERATIONS)
+        val afterEvict = offline.currentGeneration("s", "song-0")
+        assertTrue("evicted key must never regress below firstGen ($afterEvict < $firstGen)", afterEvict >= firstGen)
+        val rebumped = offline.bumpGeneration("s", "song-0", markBlocked = false)
+        assertTrue("rebump must strictly exceed previous gen ($rebumped <= $afterEvict)", rebumped > afterEvict)
+
+        offline.clearServerState()
+        assertEquals(0, offline.generationsCount())
+        assertEquals(0L, offline.currentGeneration("s", "song-0"))
+    }
 }

@@ -266,9 +266,8 @@ internal class LinePictures(
             copies.remove(made.radius)?.image?.close()
             copies[made.radius] = made
             while (copies.size > COPIES_KEPT) {
-                val oldest = copies.keys.first()
-                if (copies[oldest] === copy.value) break
-                copies.remove(oldest)?.image?.close()
+                val victim = copies.keys.firstOrNull { copies[it] !== copy.value } ?: break
+                copies.remove(victim)?.image?.close()
             }
             return true
         }

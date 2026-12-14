@@ -1056,6 +1056,8 @@ class AppState(
         versions.clearHandled()
         offline.clearServerState()
         washCovers.clear()
+        app.winters.octo.desktop.library.CoverRevisions.clear()
+        lyrics.sources.clear()
         clearOverrides()
         clearActiveRadioSession(cancelJob = true)
         together {
@@ -1364,6 +1366,8 @@ class AppState(
         clearOverrides()
         washCovers.clear()
         offline.clearServerState()
+        app.winters.octo.desktop.library.CoverRevisions.clear()
+        lyrics.sources.clear()
     }
 
     // Fills the sign-in page with a kept server, asking for its password;

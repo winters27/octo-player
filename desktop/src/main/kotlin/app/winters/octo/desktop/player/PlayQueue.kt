@@ -20,6 +20,10 @@ enum class RepeatMode { Off, All, One }
 // How many queue edits can be taken back, most recent first.
 const val UNDO_DEPTH = 20
 
+// How many already-played entries are kept behind the current song when
+// Autoplay or a live station refills the queue.
+const val MAX_PLAYED_HISTORY = 100
+
 // The queue as two lists, the way the phone app keeps it: the songs in
 // queue order, and `order`, the queue positions in the order they play.
 // Unshuffled the two agree. Songs put in land by the shared ShuffleQueue
@@ -138,7 +142,20 @@ class PlayQueue(private val random: Random = Random.Default) {
         if (songs.isEmpty()) return
         edit(undoable = source == QueueSource.You) {
             insert(entries.size, songs, source, order.size)
+            if (source != QueueSource.You) trimPlayedHistory()
         }
+    }
+
+    private fun trimPlayedHistory() {
+        if (current < 0) return
+        val currentRank = rank
+        val excess = currentRank - MAX_PLAYED_HISTORY
+        if (excess <= 0) return
+        val wanted = HashSet<Long>(excess * 2)
+        for (r in 0 until excess) {
+            wanted.add(entries[order[r]].key)
+        }
+        takeOutMany(wanted)
     }
 
     // Puts the listener's songs among those to come, just before the entry

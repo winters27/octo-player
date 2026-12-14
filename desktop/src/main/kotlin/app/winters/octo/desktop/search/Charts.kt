@@ -77,10 +77,62 @@ class Charts(private val connection: Connection, private val scope: CoroutineSco
         private set
 
     private val listsAt = mutableMapOf<String, Long>()
+    private val listOrder = ArrayDeque<String>()
     private val jobs = mutableMapOf<String, Job>()
     private val choicesAt = mutableMapOf<String, Long>()
+    private val choiceOrder = ArrayDeque<String>()
     private val choicesJobs = mutableMapOf<String, Job>()
     private var countriesKnown: Boolean? = null
+
+    private fun rememberChoices(at: String, got: ChartChoices) {
+        choicesBy[at] = got
+        choicesAt[at] = System.currentTimeMillis()
+        if (at.isNotEmpty()) {
+            choiceOrder.remove(at)
+            choiceOrder.addLast(at)
+            while (choicesBy.size > MAX_CHART_CHOICES && choiceOrder.isNotEmpty()) {
+                val oldest = choiceOrder.removeFirst()
+                if (oldest.isNotEmpty()) {
+                    choicesBy.remove(oldest)
+                    choicesAt.remove(oldest)
+                    choiceFailures.remove(oldest)
+                }
+            }
+        }
+    }
+
+    private fun rememberList(key: String, got: TopSongs) {
+        lists[key] = got
+        listsAt[key] = System.currentTimeMillis()
+        listOrder.remove(key)
+        listOrder.addLast(key)
+        while (lists.size > MAX_CHART_LISTS && listOrder.isNotEmpty()) {
+            val oldest = listOrder.removeFirst()
+            lists.remove(oldest)
+            listsAt.remove(oldest)
+            failures.remove(oldest)
+        }
+    }
+
+    private fun rememberFailure(key: String, message: String) {
+        failures[key] = message
+        while (failures.size > MAX_CHART_LISTS) {
+            val oldest = failures.keys.firstOrNull { it != key } ?: break
+            failures.remove(oldest)
+        }
+    }
+
+    private fun rememberChoiceFailure(at: String, message: String) {
+        choiceFailures[at] = message
+        while (choiceFailures.size > MAX_CHART_CHOICES) {
+            val oldest = choiceFailures.keys.firstOrNull { it != at } ?: break
+            choiceFailures.remove(oldest)
+        }
+    }
+
+    internal fun choicesCount(): Int = choicesBy.size
+
+    internal fun hasChoices(at: String): Boolean = choicesBy.containsKey(at)
 
     // The charts of the country in view.
     val choices: ChartChoices? get() = choicesBy[country.orEmpty()]
@@ -157,12 +209,11 @@ class Charts(private val connection: Connection, private val scope: CoroutineSco
             val got = try {
                 connection.client.charts(country)
             } catch (e: SubsonicException) {
-                if (country != null) choiceFailures[at] = chartRefusal(e) ?: CHART_NOT_READ
+                if (country != null) rememberChoiceFailure(at, chartRefusal(e) ?: CHART_NOT_READ)
                 return@launch
             }
             if (country == null) ownAnswered(got)
-            choicesBy[at] = got
-            choicesAt[at] = System.currentTimeMillis()
+            rememberChoices(at, got)
             // The chart in view stays when the country has it.
             if (country == this@Charts.country) keepSelected()
         }
@@ -197,11 +248,10 @@ class Charts(private val connection: Connection, private val scope: CoroutineSco
             val got = try {
                 connection.client.topChart(chartSongs(chart), chart, country)
             } catch (e: SubsonicException) {
-                failures[key] = chartRefusal(e) ?: CHART_NOT_READ
+                rememberFailure(key, chartRefusal(e) ?: CHART_NOT_READ)
                 return@launch
             }
-            lists[key] = got
-            listsAt[key] = System.currentTimeMillis()
+            rememberList(key, got)
         }
     }
 
@@ -277,11 +327,12 @@ class Charts(private val connection: Connection, private val scope: CoroutineSco
             jobs.values.forEach { it.cancel() }
             jobs.clear()
             listsAt.clear()
+            failures.clear()
             choicesJobs.values.forEach { it.cancel() }
             choicesJobs.clear()
             choicesAt.clear()
-            choicesBy[""] = got
-            choicesAt[""] = System.currentTimeMillis()
+            choiceFailures.clear()
+            rememberChoices("", got)
             then()
             loadChoices(country)
             keepSelected()
@@ -293,5 +344,10 @@ class Charts(private val connection: Connection, private val scope: CoroutineSco
     private fun keepSelected() {
         val chips = choices?.chart ?: return
         if (chips.isNotEmpty() && chips.none { it.id == selected }) selected = CHART_OVERALL
+    }
+
+    companion object {
+        const val MAX_CHART_LISTS = 32
+        const val MAX_CHART_CHOICES = 16
     }
 }
