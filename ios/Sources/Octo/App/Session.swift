@@ -63,12 +63,15 @@ final class Session {
     @ObservationIgnored private let trust = ServerTrust.shared
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private(set) var onLocalNetwork = false
+    @ObservationIgnored private var onVpn = false
     /// The network last seen, nil before the first and after one was lost.
     @ObservationIgnored private var seenNetwork: SeenNetwork?
+    @ObservationIgnored private var wasDisconnected = false
     @ObservationIgnored private var lastFailureCheck = Date.distantPast
     /// The looks at the home address running now, and whether another was asked for meanwhile.
     @ObservationIgnored private var checks: Task<Void, Never>?
     @ObservationIgnored private var checkAgain = false
+    @ObservationIgnored private var checkSwitched = false
     @ObservationIgnored private let prefs = UserDefaults.standard
     /// When the app started, for anything that waits on the saved sign-in only as it comes back.
     @ObservationIgnored let startedAt = Date()
@@ -540,7 +543,7 @@ final class Session {
         if let folder { prefs.set([folder.id, folder.name], forKey: Self.folderKey(id)) } else { prefs.removeObject(forKey: Self.folderKey(id)) }
         guard id == activeId, let client else { return }
         self.client = client.limited(to: folder?.id)
-        generation += 1
+        bumpGeneration()
     }
 
     // MARK: Connecting
@@ -578,7 +581,7 @@ final class Session {
         client = makeClient(server.address, home: home,
                             Credentials(username: server.username, password: secret, mode: server.mode),
                             headers).limited(to: folder(for: server.id)?.id)
-        generation += 1
+        bumpGeneration()
         returnReads.sent(at: Date())
         let id = server.id
         Task {
@@ -608,7 +611,7 @@ final class Session {
         if extensionsChanged { server.extensions = read.extensions }
         guard server != servers[index] else { return }
         servers[index] = server
-        if extensionsChanged { generation += 1 }
+        if extensionsChanged { bumpGeneration() }
         save()
     }
 
@@ -621,11 +624,19 @@ final class Session {
         client = makeClient(server.address, home: Self.homeAddress(of: server), credentials, headers).limited(to: folder(for: server.id)?.id)
         self.profile = profile
         atHome = false
-        generation += 1
+        bumpGeneration()
         save()
         recheck()
         CrashCollectorHost.shared.send.onSignIn()
         CrashCollectorHost.shared.requestRun()
+    }
+
+    private func bumpGeneration() {
+        generation += 1
+        Task {
+            await Covers.shared.clearStandIns()
+            await ArtworkCache.shared.clearStandIns()
+        }
     }
 
     // MARK: Home or away
@@ -639,20 +650,27 @@ final class Session {
     /// looked at again, and so is losing the network; the same network seen again is not.
     private func networkChanged(_ now: SeenNetwork?) {
         onLocalNetwork = now?.local ?? false
+        onVpn = now?.vpnActive ?? false
         guard let now else {
+            wasDisconnected = true
             seenNetwork = nil
             recheck()
             return
         }
+        let reconnected = wasDisconnected
+        wasDisconnected = false
         guard now != seenNetwork else { return }
+        let switched = seenNetwork != nil
         seenNetwork = now
-        recheck()
+        if reconnected && client != nil { bumpGeneration() }
+        recheck(networkSwitched: switched)
     }
 
     /// Asks for a look at the home address, when the server in use has one. One look runs at a
     /// time; asks that come in meanwhile fold into one more.
-    private func recheck() {
+    private func recheck(networkSwitched: Bool = false) {
         guard client != nil, let server = active, Self.homeAddress(of: server) != nil else { return }
+        if networkSwitched { checkSwitched = true }
         if checks != nil {
             checkAgain = true
             return
@@ -661,7 +679,9 @@ final class Session {
             guard let self else { return }
             repeat {
                 self.checkAgain = false
-                await self.lookAtHome()
+                let switched = self.checkSwitched
+                self.checkSwitched = false
+                await self.lookAtHome(networkSwitched: switched)
             } while self.checkAgain
             self.checks = nil
         }
@@ -673,19 +693,46 @@ final class Session {
         await checks?.value
     }
 
-    /// On Wi-Fi or Ethernet the home network address is used when it answers within two
-    /// seconds; anywhere else, or when it does not answer, the main address.
-    private func lookAtHome() async {
+    /// On Wi-Fi or Ethernet, or over VPN/Tailscale, the home address is used when it answers;
+    /// otherwise the main address. Tailscale and VPN probes allow a longer window and one retry
+    /// on network switches so WireGuard cellular handoff settles without flipping away.
+    private func lookAtHome(networkSwitched: Bool) async {
         guard let server = active, let client, let home = Self.homeAddress(of: server) else { return }
         let local = onLocalNetwork
+        let vpn = onVpn
+        let tailscaleHome = ServerAddress.isTailscale(home)
+        let canProbeHome = local || vpn || tailscaleHome
+        let overVpnOrTailscale = vpn || tailscaleHome
+        let probeTimeout: TimeInterval = overVpnOrTailscale ? 5 : 2
         var answered = false
-        if local { answered = await Self.answers(client.at(home, timeout: 2)) }
+        if canProbeHome {
+            answered = await probeHome(client, server: server, home: home, tailscaleHome: tailscaleHome, timeout: probeTimeout)
+            if !answered && overVpnOrTailscale && networkSwitched && !checkAgain {
+                try? await Task.sleep(for: .seconds(2))
+                guard let currentClient = self.client, activeId == server.id, !checkAgain else { return }
+                answered = await probeHome(currentClient, server: server, home: home, tailscaleHome: tailscaleHome, timeout: probeTimeout)
+            }
+        }
         // The server in use may have changed while the home address was asked.
         guard let now = self.client, activeId == server.id else { return }
-        let place = choosePlace(hasHome: true, onLocalNetwork: local, homeAnswered: answered)
+        let place = choosePlace(hasHome: true, onLocalNetwork: canProbeHome, homeAnswered: answered)
         let target = place == .home ? home : server.address
-        if target != now.baseURL { self.client = now.at(target) }
+        if target != now.baseURL {
+            self.client = now.at(target)
+            bumpGeneration()
+        }
         atHome = place == .home
+    }
+
+    private func probeHome(_ client: SubsonicClient, server: StoredServer, home: URL,
+                           tailscaleHome: Bool, timeout: TimeInterval) async -> Bool {
+        if tailscaleHome, let probeSession = try? ownSession(main: server.address, home: home, saved: server, seconds: timeout) {
+            defer { probeSession.finishTasksAndInvalidate() }
+            let headers = Self.headers(for: server.id)
+            let probeClient = makeClient(server.address, home: home, client.credentials, headers, session: probeSession)
+            return await Self.answers(probeClient.at(home, timeout: timeout))
+        }
+        return await Self.answers(client.at(home, timeout: timeout))
     }
 
     /// The answer to a changed certificate: trusted, its pin is kept for its host and the next
@@ -695,6 +742,7 @@ final class Session {
         guard let question = certificateChange else { return }
         trust.answerChange(question, trusted: trusted)
         certificateChange = nil
+        if trusted { bumpGeneration() }
     }
 
     /// After a call to the server could not connect: looks at the home address again, at most
@@ -965,12 +1013,14 @@ enum SignInFailure: LocalizedError {
 /// Signal changes leave it as it is.
 private struct SeenNetwork: Equatable, Sendable {
     let local: Bool
+    let vpnActive: Bool
     let interfaces: [String]
     let gateways: [String]
 
     init?(_ path: NWPath) {
         guard path.status == .satisfied else { return nil }
         local = path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
+        vpnActive = path.usesInterfaceType(.other)
         interfaces = path.availableInterfaces.map(\.name)
         gateways = path.gateways.map { "\($0)" }
     }

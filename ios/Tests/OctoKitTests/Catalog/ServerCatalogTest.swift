@@ -157,7 +157,27 @@ import Testing
     @Test func aSongWithNoAlbumCoverIsDrawnWithItsOwn() {
         var bare = album
         bare.coverArt = nil
-        #expect(build([song], [bare]).tracks.first?.artwork == "server:\(source)|mf-s1_6aafffab")
+        let catalog = build([song], [bare])
+        #expect(catalog.albums.first?.artwork == "server:\(source)|mf-s1_6aafffab")
+        #expect(catalog.tracks.first?.artwork == "server:\(source)|mf-s1_6aafffab")
+    }
+
+    @Test func anAlbumWithEmptyCoverPromotesFirstNonEmptySongCover() {
+        var bare = album
+        bare.coverArt = ""
+        var first = song("a", 1, 1)
+        first.coverArt = ""
+        var second = song("b", 1, 2)
+        second.coverArt = "mf-b_2"
+        let catalog = build([second, first], [bare])
+        #expect(catalog.albums.first?.artwork == "server:\(source)|mf-b_2")
+        #expect(Set(catalog.tracks.map(\.artwork)) == ["server:\(source)|mf-b_2"])
+
+        var noArt = song("c", 1, 1)
+        noArt.coverArt = nil
+        let empty = build([noArt], [bare])
+        #expect(empty.albums.first?.artwork == nil)
+        #expect(empty.tracks.first?.artwork == nil)
     }
 
     @Test func aGenreTextJoiningSeveralGivesEachOne() {

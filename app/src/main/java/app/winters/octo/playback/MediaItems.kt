@@ -147,6 +147,100 @@ class OctoArtLoader(
     }
 }
 
+// Caches the most recent successful or in-flight bitmap load, matching Media3's
+// CacheBitmapLoader without pinning failed or cancelled futures across retries.
+@OptIn(UnstableApi::class)
+class RetryableCacheBitmapLoader(
+    private val delegate: BitmapLoader,
+    private val onLoadOutcome: ((Uri, Boolean) -> Unit)? = null,
+) : BitmapLoader {
+    private val lock = Any()
+    private var lastData: ByteArray? = null
+    private var lastUri: Uri? = null
+    private var lastFuture: ListenableFuture<Bitmap>? = null
+
+    override fun supportsMimeType(mimeType: String): Boolean = delegate.supportsMimeType(mimeType)
+
+    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
+        val future = synchronized(lock) {
+            val cachedData = lastData
+            val cachedFuture = lastFuture
+            if (cachedData != null && cachedFuture != null && cachedData.contentEquals(data)) {
+                return cachedFuture
+            }
+            delegate.decodeBitmap(data).also {
+                lastData = data
+                lastUri = null
+                lastFuture = it
+            }
+        }
+        evictOnFailure(future, uri = null)
+        return future
+    }
+
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+        val future = synchronized(lock) {
+            val cachedFuture = lastFuture
+            if (lastUri == uri && cachedFuture != null) {
+                return cachedFuture
+            }
+            delegate.loadBitmap(uri).also {
+                lastData = null
+                lastUri = uri
+                lastFuture = it
+            }
+        }
+        evictOnFailure(future, uri = uri)
+        return future
+    }
+
+    fun invalidate(uri: Uri? = null) {
+        synchronized(lock) {
+            if (uri == null || lastUri == uri) {
+                lastData = null
+                lastUri = null
+                lastFuture = null
+            }
+        }
+    }
+
+    private fun evictOnFailure(future: ListenableFuture<Bitmap>, uri: Uri?) {
+        future.addListener(
+            {
+                val ok = try {
+                    !future.isCancelled && future.get() != null
+                } catch (_: Exception) {
+                    false
+                }
+                if (!ok) {
+                    synchronized(lock) {
+                        if (lastFuture === future) {
+                            lastData = null
+                            lastUri = null
+                            lastFuture = null
+                        }
+                    }
+                }
+                if (uri != null) {
+                    onLoadOutcome?.invoke(uri, ok)
+                }
+            },
+            MoreExecutors.directExecutor(),
+        )
+    }
+}
+
+internal fun retryArtworkUri(uri: Uri, nonce: Int): Uri {
+    val builder = uri.buildUpon().clearQuery()
+    for (name in uri.queryParameterNames) {
+        if (name == "r") continue
+        for (value in uri.getQueryParameters(name)) {
+            builder.appendQueryParameter(name, value)
+        }
+    }
+    return builder.appendQueryParameter("r", nonce.toString()).build()
+}
+
 // Reads the artwork reference a song was sent with.
 fun MediaMetadata.artworkRef(): String? = (extras ?: Bundle.EMPTY).getString(EXTRA_ARTWORK)
 

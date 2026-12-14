@@ -239,7 +239,7 @@ struct SongMenuItems<Extras: View>: View {
             RateMenu(track: track)
         case .goToAlbum:
             item("Go to album", .album) {
-                router.go(.album(Album(id: track.albumId, name: track.album, artist: track.artist, coverArt: coverId(of: track.artwork))))
+                router.go(.album(Album(id: track.albumId, name: track.album, artist: track.artist, coverArt: coverRef(of: track.artwork))))
             }
             .disabled(track.albumId.isEmpty)
         case .goToArtist:

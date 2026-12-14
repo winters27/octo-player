@@ -140,6 +140,10 @@ public enum SignInWords {
     public static let localNetworkOff =
         "Your iPhone didn't let Octo onto your home network. Turn Octo on in Settings, Privacy & Security, Local Network, then try again."
 
+    /// Tailscale did not become reachable in time. The iPhone's alone, so not among the shared words.
+    public static let tailscaleUnreachable =
+        "Couldn't reach that Tailscale address. Make sure Tailscale is connected on your iPhone, then try again."
+
     /// The question before plain http is used where the person has to agree: across the internet, and
     /// at home once they picked https.
     public static let plainTitle = "Connect without encryption?"

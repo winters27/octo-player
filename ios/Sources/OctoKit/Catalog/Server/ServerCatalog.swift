@@ -37,8 +37,11 @@ public struct ServerCatalog: Sendable {
 public func buildServerCatalog(_ sourceId: String, _ library: ServerLibrary, progress: @Sendable (Double) -> Void = { _ in }) -> ServerCatalog {
     func id(_ native: String) -> String { "\(sourceId):\(native)" }
     func art(_ coverId: String?, _ fallbackId: String? = nil) -> String? {
-        guard let coverId, !coverId.isEmpty else { return nil }
-        return ArtworkRef.server(sourceId: sourceId, coverId: coverId, fallbackId: fallbackId).encode()
+        let primary = coverId.flatMap { $0.isEmpty ? nil : $0 }
+        let secondary = fallbackId.flatMap { $0.isEmpty ? nil : $0 }
+        guard let cover = primary ?? secondary else { return nil }
+        let fallback = primary != nil ? secondary : nil
+        return ArtworkRef.server(sourceId: sourceId, coverId: cover, fallbackId: fallback).encode()
     }
 
     // A library that changes while it is read can repeat a song across pages. A song the server
@@ -68,7 +71,9 @@ public func buildServerCatalog(_ sourceId: String, _ library: ServerLibrary, pro
     // Each album's first song's own cover, drawn in place of the album's when the server answers
     // that with its stand-in picture.
     var firstSongCovers: [String: String?] = [:]
-    for (key, group) in groups { firstSongCovers[key] = inAlbumOrder(group).first?.coverArt }
+    for (key, group) in groups {
+        firstSongCovers[key] = inAlbumOrder(group).compactMap(\.coverArt).first { !$0.isEmpty }
+    }
 
     var albumRows: [String: SourceAlbum] = [:]
     for key in albumOrder {

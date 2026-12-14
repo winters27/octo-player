@@ -593,7 +593,8 @@ final class SignInModel {
         guard let search = AddressSearch(rest: rest, scheme: scheme, source: schemeSource, kept: kept, plainRefused: gatewayKind != .none)
         else { return true }
         let typed = sentAddress
-        let looker = AddressLooker(version: Session.appVersion, waits: search.home && session.onLocalNetwork)
+        let isTailscale = ServerAddress.isTailscale(search.otherwise)
+        let looker = AddressLooker(version: Session.appVersion, waits: (search.home && session.onLocalNetwork) || isTailscale)
         let result = await search.run { await looker.look($0) }
         looker.finish()
         guard sentAddress == typed else { return false }
@@ -604,7 +605,13 @@ final class SignInModel {
             plainAsk = PlainAsk(url, search: search, mode: mode)
             return false
         case .notFound(let url):
-            missed = search.home && looker.heldBack ? SignInWords.localNetworkOff : SignInWords.missed(search)
+            if isTailscale && looker.heldBack {
+                missed = SignInWords.tailscaleUnreachable
+            } else if search.home && session.onLocalNetwork && !isTailscale && looker.heldBack {
+                missed = SignInWords.localNetworkOff
+            } else {
+                missed = SignInWords.missed(search)
+            }
             scheme = url.scheme == "https" ? .https : .http
         }
         return true

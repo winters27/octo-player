@@ -35,9 +35,24 @@ public enum ServerAddress {
     /// Names that never leave a home network or a private one like Tailscale.
     private static let homeSuffixes = [".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".ts.net"]
 
+    /// True when the address is on a Tailscale tailnet: CGNAT IPv4 (100.64.0.0/10),
+    /// MagicDNS (.ts.net), or Tailscale IPv6 ULA (fd7a:115c:a1e0::/48).
+    public static func isTailscale(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")), !host.isEmpty else { return false }
+        if host.contains(":") {
+            return host.hasPrefix("fd7a:115c:a1e0:")
+        }
+        if host.hasSuffix(".ts.net") && host.count > 7 { return true }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        let parts = labels.compactMap { Int($0) }
+        guard labels.count == 4, parts.count == 4, parts.allSatisfy({ (0...255).contains($0) }) else { return false }
+        return parts[0] == 100 && (64...127).contains(parts[1])
+    }
+
     /// True when the address stays inside a home network or a private one, going only by the address
     /// itself. A name of one word ("nas") is one the home's own router knows.
     public static func isPrivate(_ url: URL) -> Bool {
+        if isTailscale(url) { return true }
         guard let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")), !host.isEmpty else { return false }
         if host.contains(":") {
             return host == "::1" || host.hasPrefix("fc") || host.hasPrefix("fd") || host.hasPrefix("fe80")

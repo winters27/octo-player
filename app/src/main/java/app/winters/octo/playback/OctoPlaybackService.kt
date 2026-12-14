@@ -17,7 +17,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaConstants
@@ -156,6 +155,27 @@ private val carApps = setOf(
 // gives it.
 private val carPackages = carApps + "com.android.bluetooth"
 
+private const val IMMEDIATE_ART_GRANTS = 3
+
+internal fun artworkGrantPackages(
+    basePackages: Set<String>,
+    connectedPackages: Iterable<String>,
+    extraPackage: String?,
+    selfPackage: String,
+): List<String> {
+    val targets = LinkedHashSet<String>(basePackages)
+    for (pkg in connectedPackages) {
+        if (pkg.isNotBlank() && pkg != selfPackage) targets.add(pkg)
+    }
+    if (!extraPackage.isNullOrBlank() && extraPackage != selfPackage) {
+        targets.add(extraPackage)
+    }
+    return targets.toList()
+}
+
+internal fun splitArtworkGrants(uris: List<Uri>, immediateCount: Int = IMMEDIATE_ART_GRANTS): Pair<List<Uri>, List<Uri>> =
+    uris.take(immediateCount) to uris.drop(immediateCount)
+
 // Plays music with the screen off, and answers the lock screen, the
 // notification, headphone buttons and the app.
 @OptIn(UnstableApi::class)
@@ -268,6 +288,9 @@ class OctoPlaybackService : MediaLibraryService() {
     private var reopened: String? = null
     private lateinit var headsets: HeadsetResume
     private var session: MediaLibrarySession? = null
+    private lateinit var artLoader: RetryableCacheBitmapLoader
+    private var failedArtworkUri: Uri? = null
+    private var artworkRetryNonce = 0
     private val currentId = MutableStateFlow<String?>(null)
 
     // Whether a station is on air, so the phone's media controls show Stop
@@ -407,8 +430,14 @@ class OctoPlaybackService : MediaLibraryService() {
         casting = Casting(this, player, local, deviceMedia, feedback, scope)
         outputs.attach(casting)
 
+        artLoader = RetryableCacheBitmapLoader(
+            OctoArtLoader(this, DataSourceBitmapLoader.Builder(this).build()),
+            onLoadOutcome = { uri, ok ->
+                scope.launch { onArtworkLoadOutcome(uri, ok) }
+            },
+        )
         session = MediaLibrarySession.Builder(this, SessionQueuePlayer(player), Callback())
-            .setBitmapLoader(CacheBitmapLoader(OctoArtLoader(this, DataSourceBitmapLoader.Builder(this).build())))
+            .setBitmapLoader(artLoader)
             // Periodic 10s position broadcasts push PlaybackStateCompat repeatedly,
             // which causes Android Auto's queue screen to snap scroll back to the top.
             // Clients already interpolate position from (position, speed, updateTime).
@@ -517,10 +546,13 @@ class OctoPlaybackService : MediaLibraryService() {
             }
         }
         // A streamed song paused while offline resumes from the same spot
-        // automatically once connectivity returns.
+        // automatically once connectivity returns, and any failed artwork on
+        // the current track is retried so Android Auto updates immediately.
         scope.launch {
             offlineMarks.online.collect { up ->
-                if (!up || !waitingForConnection) return@collect
+                if (!up) return@collect
+                refreshFailedArtwork()
+                if (!waitingForConnection) return@collect
                 waitingForConnection = false
                 player.prepare()
                 player.play()
@@ -703,25 +735,78 @@ class OctoPlaybackService : MediaLibraryService() {
         return seen.toList()
     }
 
-    private fun grantArtNow(uris: List<Uri>, extraPackage: String?) {
+    private fun grantArtNow(
+        uris: List<Uri>,
+        extraPackage: String?,
+        targets: List<String> = targetGrantPackages(extraPackage),
+    ) {
         if (uris.isEmpty()) return
-        for (pkg in carApps) grants.grant(pkg, uris)
-        if (extraPackage != null && extraPackage !in carApps) grants.grant(extraPackage, uris)
+        for (pkg in targets) grants.grant(pkg, uris)
     }
 
-    // Grants car apps read access to the playing queue's ArtworkProvider URIs
-    // off the main thread so Android Auto's split view, dock and queue rows
-    // can load covers even when playback started on the phone first.
+    private fun targetGrantPackages(extraPackage: String?): List<String> {
+        val connected = session?.connectedControllers?.map { it.packageName }.orEmpty()
+        return artworkGrantPackages(carPackages, connected, extraPackage, packageName)
+    }
+
+    // Grants immediate artwork URIs (current + next 2) synchronously before
+    // Media3 publishes metadata to controllers, then dispatches the remaining
+    // window on grantDispatcher to avoid blocking the main thread.
     private fun grantPlayingArt(extraPackage: String? = null) {
         val uris = playingArtUris()
         if (uris.isEmpty()) return
-        scope.launch(grantDispatcher) { grantArtNow(uris, extraPackage) }
+        val targets = targetGrantPackages(extraPackage)
+        val (immediate, rest) = splitArtworkGrants(uris)
+        grantArtNow(immediate, extraPackage, targets)
+        if (rest.isNotEmpty()) {
+            scope.launch(grantDispatcher) { grantArtNow(rest, extraPackage, targets) }
+        }
     }
 
     private suspend fun grantPlayingArtAndAwait(extraPackage: String? = null) {
         val uris = playingArtUris()
         if (uris.isEmpty()) return
-        withContext(grantDispatcher) { grantArtNow(uris, extraPackage) }
+        val targets = targetGrantPackages(extraPackage)
+        val (immediate, rest) = splitArtworkGrants(uris)
+        grantArtNow(immediate, extraPackage, targets)
+        if (rest.isNotEmpty()) {
+            withContext(grantDispatcher) { grantArtNow(rest, extraPackage, targets) }
+        }
+    }
+
+    private fun onArtworkLoadOutcome(uri: Uri, ok: Boolean) {
+        if (ok) {
+            if (failedArtworkUri == uri) failedArtworkUri = null
+            return
+        }
+        if (::player.isInitialized && player.currentMediaItem?.mediaMetadata?.artworkUri == uri) {
+            failedArtworkUri = uri
+        }
+    }
+
+    private fun refreshFailedArtwork() {
+        val failed = failedArtworkUri ?: return
+        if (!::player.isInitialized || player.isRemote || player.mediaItemCount == 0) return
+        val idx = player.currentMediaItemIndex
+        if (idx !in 0 until player.mediaItemCount) return
+        val item = player.getMediaItemAt(idx)
+        val currentUri = item.mediaMetadata.artworkUri ?: return
+        if (currentUri != failed) {
+            failedArtworkUri = null
+            return
+        }
+        val refreshedUri = retryArtworkUri(currentUri, ++artworkRetryNonce)
+        failedArtworkUri = null
+        artLoader.invalidate(currentUri)
+        val refreshed = item.buildUpon()
+            .setMediaMetadata(
+                item.mediaMetadata.buildUpon()
+                    .setArtworkUri(refreshedUri)
+                    .build(),
+            )
+            .build()
+        player.replaceMediaItem(idx, refreshed)
+        grantPlayingArt()
     }
 
     // The phone's media controls (the notification, the lock screen, a car
@@ -1107,6 +1192,9 @@ class OctoPlaybackService : MediaLibraryService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             reopened = null
             waitingForConnection = false
+            if (failedArtworkUri != mediaItem?.mediaMetadata?.artworkUri) {
+                failedArtworkUri = null
+            }
             tellPlaying()
             val endedStation = lastId?.takeIf(::isRadio)
             val endedAt = lastIndex
@@ -1214,6 +1302,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 failedInARow = 0
                 waitingForConnection = false
                 learnLength()
+                refreshFailedArtwork()
             } else if (playbackState == Player.STATE_ENDED) {
                 learnLength(ended = true)
             }
@@ -1504,20 +1593,28 @@ class OctoPlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<ConnectionResult> {
+            val remotePackage = controller.packageName.takeIf { it.isNotBlank() && it != packageName }
             // Apps we don't trust keep the read-only access Media3 gives them.
             // A car and the voice assistant need to press play too.
-            if (!controller.isTrusted && controller.packageName !in carApps) return super.onConnectAsync(session, controller)
+            if (!controller.isTrusted && controller.packageName !in carApps) {
+                if (remotePackage != null && ::player.isInitialized && player.mediaItemCount > 0) {
+                    grantPlayingArt(remotePackage)
+                }
+                return super.onConnectAsync(session, controller)
+            }
             // Controllers on the old interfaces are accepted at once: a car or
             // assistant on the old browser waits for this answer on the main thread.
             if (controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION) {
-                if (controller.packageName in carPackages) grantPlayingArt(controller.packageName)
+                if (remotePackage != null && ::player.isInitialized && player.mediaItemCount > 0) {
+                    grantPlayingArt(remotePackage)
+                }
                 return Futures.immediateFuture(accepted(session, controller))
             }
             // The app connects only once the saved queue is back, so it never
             // mistakes a player still restoring for an empty one.
             return scope.future {
                 restored.await()
-                if (controller.packageName in carPackages) grantPlayingArtAndAwait(controller.packageName)
+                if (remotePackage != null) grantPlayingArtAndAwait(remotePackage)
                 accepted(session, controller)
             }
         }

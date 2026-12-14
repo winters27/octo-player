@@ -24,6 +24,17 @@ func coverId(of artwork: String?) -> String? {
     }
 }
 
+/// The stored artwork reference preserved whole for views and playback, keeping any server
+/// fallback id alongside the primary cover id. Nil when there is no picture.
+func coverRef(of artwork: String?) -> String? {
+    guard let artwork, !artwork.isEmpty else { return nil }
+    return switch ArtworkRef.decode(artwork) {
+    case .server(_, let coverId, _, _): coverId.isEmpty ? nil : artwork
+    case .device: artwork
+    case nil: nil
+    }
+}
+
 /// A stored artwork reference from what a song or album carries as its cover: a reference as it
 /// is, or a bare cover id of `source`.
 func artworkOf(cover: String?, source: String, online: Bool = false) -> String? {
@@ -38,7 +49,7 @@ extension LibraryTrack {
         let find = isFind(id)
         var song = Song(id: find || isServerSource(sourceId) ? nativeId : id, title: title, artist: artist, album: album,
                         albumId: serverId(of: albumId, sourceId: sourceId), duration: Int(durationMs / 1_000),
-                        coverArt: coverId(of: artwork), isExternal: find)
+                        coverArt: coverRef(of: artwork), isExternal: find)
         song.artistId = serverId(of: artistId, sourceId: sourceId)
         song.year = year
         song.track = trackNo
@@ -52,7 +63,7 @@ extension LibraryTrack {
 extension LibraryAlbum {
     /// The album as its page opens it.
     var asAlbum: Album {
-        var album = Album(id: isServerSource(sourceId) ? nativeId : id, name: title, artist: artist, coverArt: coverId(of: artwork))
+        var album = Album(id: isServerSource(sourceId) ? nativeId : id, name: title, artist: artist, coverArt: coverRef(of: artwork))
         album.artistId = serverId(of: artistId, sourceId: sourceId)
         album.songCount = songCount
         album.duration = Int(durationMs / 1_000)

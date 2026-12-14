@@ -229,10 +229,10 @@ struct PlayableItems {
         return song
     }
 
-    /// The server's cover id inside a stored artwork reference; a picture from the phone keeps
-    /// its reference, which covers draw as it is.
+    /// Preserves a stored artwork reference whole (including any server fallback id); bare cover
+    /// ids pass through unchanged.
     static func coverId(_ artwork: String?) -> String? {
         guard ArtworkRef.decode(artwork) != nil else { return artwork }
-        return Octo.coverId(of: artwork)
+        return Octo.coverRef(of: artwork)
     }
 }

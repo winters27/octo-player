@@ -71,7 +71,7 @@ class ArtworkProviderTest {
     }
 
     @Test
-    fun aCoverThatFailedToLoadShowsItsKindsTileIsNotKeptAndTheNextAskLoadsIt() {
+    fun aCoverThatFailedToLoadFailsThePipeIsNotKeptAndTheNextAskLoadsIt() {
         var loads = 0
         var fails = true
         ArtworkProvider.loadCover = { _, _, _ ->
@@ -80,12 +80,19 @@ class ArtworkProviderTest {
         }
         val uri = ArtworkProvider.carUriFor(context, "online:cover-1")
         assertEquals(ArtworkProvider.uriFor("online:cover-1"), uri)
-        assertArrayEquals(glyphBytes(CarGlyph.Album), read(provider.openFile(uri, "r")))
+        assertThrows(IOException::class.java) { read(provider.openFile(uri, "r")) }
         assertTrue(kept().isEmpty())
         fails = false
         assertTrue(read(provider.openFile(uri, "r")).isNotEmpty())
         assertEquals(2, loads)
         assertEquals(1, kept().size)
+    }
+
+    @Test
+    fun explicitNoCoverMarkerStillServesTheGlyphTile() {
+        val uri = ArtworkProvider.uriFor(ArtworkProvider.NO_COVER)
+        assertArrayEquals(glyphBytes(CarGlyph.Album), read(provider.openFile(uri, "r")))
+        assertTrue(kept().isEmpty())
     }
 
     @Test

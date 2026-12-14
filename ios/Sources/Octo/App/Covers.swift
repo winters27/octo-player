@@ -63,8 +63,12 @@ actor Covers {
         memory.removeAllObjects()
     }
 
+    func clearStandIns() {
+        standIns.removeAll()
+    }
+
     func drop(coverIds: [String], sourceId: String) {
-        let ids = Set(coverIds.filter { !$0.isEmpty })
+        let ids = expandedServerCoverIds(coverIds)
         guard !ids.isEmpty else { return }
         for coverId in ids {
             for online in [false, true] {
@@ -128,15 +132,18 @@ actor Covers {
     /// A copy already in memory, without waiting: the one for `size` or a larger one, else the
     /// largest smaller one, so a view can show something at once while the sharp one loads.
     nonisolated func cached(_ reference: String, size: Int, online: Bool = false) -> (image: UIImage, sharp: Bool)? {
-        guard let cover = Covers.serverCover(reference, online: online) else { return nil }
+        guard var cover = Covers.serverCover(reference, online: online) else { return nil }
         let wanted = Covers.step(for: size)
-        for step in Covers.steps where step >= wanted {
-            if let hit = memory.object(forKey: cover.key(step) as NSString) { return (hit, true) }
+        while true {
+            for step in Covers.steps where step >= wanted {
+                if let hit = memory.object(forKey: cover.key(step) as NSString) { return (hit, true) }
+            }
+            for step in Covers.steps.reversed() where step < wanted {
+                if let hit = memory.object(forKey: cover.key(step) as NSString) { return (hit, false) }
+            }
+            guard let next = cover.fallingBack() else { return nil }
+            cover = next
         }
-        for step in Covers.steps.reversed() where step < wanted {
-            if let hit = memory.object(forKey: cover.key(step) as NSString) { return (hit, false) }
-        }
-        return nil
     }
 
     /// The picture for `reference` at `size` pixels: a stored artwork reference as it is, or a
@@ -152,8 +159,7 @@ actor Covers {
         let wanted = urgent ? Covers.steps[Covers.steps.count - 1] : Covers.step(for: size)
         while true {
             if let image = await load(cover, wanted, urgent: urgent, client: client) { return image }
-            // The server had only its stand-in for this cover: its fallback, when it has one.
-            guard standIns.contains(cover.key(wanted)), let next = cover.fallingBack() else { return nil }
+            guard !Task.isCancelled, let next = cover.fallingBack() else { return nil }
             cover = next
         }
     }
@@ -266,7 +272,13 @@ actor Covers {
         ahead = Task {
             await withTaskGroup(of: Void.self) { group in
                 for cover in covers {
-                    group.addTask { _ = await self.load(cover, size, urgent: true, client: client) }
+                    group.addTask {
+                        var current: ServerCover? = cover
+                        while let next = current, !Task.isCancelled {
+                            if await self.load(next, size, urgent: true, client: client) != nil { break }
+                            current = next.fallingBack()
+                        }
+                    }
                 }
             }
         }
@@ -307,7 +319,7 @@ struct Cover: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .task(id: "\(id ?? "")|\(session.inUse?.sourceId ?? "")") {
+        .task(id: "\(id ?? "")|\(session.inUse?.sourceId ?? "")|\(session.generation)") {
             guard let id else { image = nil; return }
             let pixels = Int(size * scale)
             let quick = Covers.shared.cached(id, size: pixels, online: online)
@@ -328,6 +340,23 @@ struct Cover: View {
 #if DEBUG
 private let coverLog = Logger(subsystem: "app.winters.octo", category: "covers")
 #endif
+
+/// Expands bare cover ids and encoded server `ArtworkRef` strings into every server cover id
+/// (primary and fallback) that needs to be evicted.
+func expandedServerCoverIds<S: Sequence>(_ coverIds: S) -> Set<String> where S.Element == String {
+    var ids = Set<String>()
+    for raw in coverIds where !raw.isEmpty {
+        if let ref = ArtworkRef.decode(raw) {
+            if case .server(_, let coverId, _, let fallbackId) = ref {
+                if !coverId.isEmpty { ids.insert(coverId) }
+                if let fallbackId, !fallbackId.isEmpty { ids.insert(fallbackId) }
+            }
+        } else {
+            ids.insert(raw)
+        }
+    }
+    return ids
+}
 
 /// Whether a cover id is a cover inside the phone's own music rather than one on the server.
 func isPhoneCover(_ id: String) -> Bool { id.hasPrefix("device:") }

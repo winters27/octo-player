@@ -45,8 +45,12 @@ actor ArtworkCache {
         memory.removeAllObjects()
     }
 
+    func clearStandIns() {
+        standIns.removeAll()
+    }
+
     func drop(coverIds: Set<String>, sourceId: String) {
-        let ids = coverIds.filter { !$0.isEmpty }
+        let ids = expandedServerCoverIds(coverIds)
         guard !ids.isEmpty, !sourceId.isEmpty else { return }
         for coverId in ids {
             for online in [false, true] {
@@ -184,7 +188,7 @@ struct ArtworkView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .task(id: "\(artwork ?? "")|\(session.inUse?.sourceId ?? "")") {
+        .task(id: "\(artwork ?? "")|\(session.inUse?.sourceId ?? "")|\(session.generation)") {
             let loaded = await ArtworkCache.shared.image(artwork, px: Int(size * scale), client: session.client,
                                                          signedInSource: session.inUse?.sourceId)
             withAnimation(.easeOut(duration: 0.2)) { image = loaded }

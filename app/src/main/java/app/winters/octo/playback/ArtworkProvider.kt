@@ -97,20 +97,16 @@ class ArtworkProvider : ContentProvider() {
 
     // The cover's picture. A drawn playlist cover is drawn again for each
     // ask and never kept, so a cover drawn without one of its pictures is
-    // never what the next ask gets. A cover that cannot be had is answered
-    // with its kind's glyph tile and nothing is kept for it, so the next ask
-    // tries it again.
-    private fun coverBytes(ctx: Context, asked: AskedCover): ByteArray {
+    // never what the next ask gets. Only an explicit NO_COVER marker returns
+    // a glyph tile; a transient fetch miss returns null so the pipe fails
+    // instead of serving a placeholder that a car screen would cache.
+    private fun coverBytes(ctx: Context, asked: AskedCover): ByteArray? {
         val drawn = playlistArtOf(asked.ref) != null
         val file = keptFile(ctx, asked)
         if (!drawn && isWhole(file)) return file.readBytes()
-        val noCover = asked.ref == NO_COVER
-        val loaded = if (noCover) null else loadCover(ctx, asked.ref, ART_SIZE)
-        val bitmap = when {
-            loaded != null -> shrink(loaded)
-            else -> return glyphFile(ctx, asked.glyph).readBytes()
-        }
-        val bytes = jpeg(bitmap)
+        if (asked.ref == NO_COVER) return glyphFile(ctx, asked.glyph).readBytes()
+        val loaded = loadCover(ctx, asked.ref, ART_SIZE) ?: return null
+        val bytes = jpeg(shrink(loaded))
         if (!drawn) {
             if (!isWhole(file)) file.delete()
             writeWhole(file, bytes)
