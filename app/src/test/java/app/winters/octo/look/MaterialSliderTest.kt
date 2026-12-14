@@ -1,5 +1,6 @@
 package app.winters.octo.look
 
+import android.app.Application
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,7 +19,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -27,6 +27,7 @@ import app.winters.octo.design.ProvideOctoTheme
 import app.winters.octo.design.SliderLook
 import app.winters.octo.design.material.MaterialAwareTheme
 import app.winters.octo.design.material.MaterialKit
+import app.winters.octo.testing.RobolectricComposeRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -38,10 +39,11 @@ import org.robolectric.annotation.Config
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = Application::class)
 class MaterialSliderTest {
     @get:Rule
-    val rule = createComposeRule()
+    val composeRule = RobolectricComposeRule()
+    private val rule get() = composeRule.compose
 
     private fun kit() = MaterialKit(darkColorScheme(), light = false)
 
