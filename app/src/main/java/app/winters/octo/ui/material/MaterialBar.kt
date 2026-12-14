@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.playback.NowPlaying
 import app.winters.octo.player.LiveStopIcon
@@ -157,7 +159,17 @@ fun MaterialBar(
                         }
                     },
                     label = if (compactHeight) null else {
-                        { Text(tab.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                        {
+                            val style = MaterialTheme.typography.labelMedium
+                            Text(
+                                tab.label,
+                                style = style,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+                            )
+                        }
                     },
                 )
             }

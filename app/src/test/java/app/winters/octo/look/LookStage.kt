@@ -285,10 +285,14 @@ class LookStage(private val rule: ComposeTestRule) {
             (nodes[0].root as ViewRootForTest).view.getLocationOnScreen(baseLoc)
             val canvas = Canvas(screen)
             for (i in 1 until nodes.size) {
-                val overlay = windows[i].captureToImage().asAndroidBitmap()
-                val loc = IntArray(2)
-                (nodes[i].root as ViewRootForTest).view.getLocationOnScreen(loc)
-                canvas.drawBitmap(overlay, (loc[0] - baseLoc[0]).toFloat(), (loc[1] - baseLoc[1]).toFloat(), null)
+                val view = (nodes[i].root as ViewRootForTest).view
+                val drew = runCatching { view.draw(canvas) }.isSuccess
+                if (!drew) {
+                    val overlay = windows[i].captureToImage().asAndroidBitmap()
+                    val loc = IntArray(2)
+                    view.getLocationOnScreen(loc)
+                    canvas.drawBitmap(overlay, (loc[0] - baseLoc[0]).toFloat(), (loc[1] - baseLoc[1]).toFloat(), null)
+                }
             }
         }
         return screen
