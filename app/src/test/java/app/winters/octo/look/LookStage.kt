@@ -69,7 +69,7 @@ private const val MostLooks = 25
 
 const val LOOK_PHONE = "w411dp-h914dp-420dpi"
 
-class LookStage(private val rule: ComposeTestRule) {
+class LookStage(private val rule: ComposeTestRule, private val softwareOverlays: Boolean = false) {
     private val app: OctoApp get() = ApplicationProvider.getApplicationContext<Application>() as OctoApp
     private var scenario: ActivityScenario<MainActivity>? = null
 
@@ -290,7 +290,7 @@ class LookStage(private val rule: ComposeTestRule) {
                 view.getLocationOnScreen(loc)
                 val dx = (loc[0] - baseLoc[0]).toFloat()
                 val dy = (loc[1] - baseLoc[1]).toFloat()
-                val drew = runCatching {
+                if (softwareOverlays) {
                     canvas.save()
                     try {
                         canvas.translate(dx, dy)
@@ -298,8 +298,7 @@ class LookStage(private val rule: ComposeTestRule) {
                     } finally {
                         canvas.restore()
                     }
-                }.isSuccess
-                if (!drew) {
+                } else {
                     val overlay = windows[i].captureToImage().asAndroidBitmap()
                     canvas.drawBitmap(overlay, dx, dy, null)
                 }

@@ -34,7 +34,7 @@ class MaterialLookShotsTest {
     @get:Rule
     val rule = createEmptyComposeRule()
 
-    private val stage = LookStage(rule)
+    private val stage = LookStage(rule, softwareOverlays = true)
 
     @Before
     fun asked() = assumeTrue(shotsAsked())
