@@ -24,15 +24,19 @@ object ThemeApplier {
         context.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(nightModeFor(settings, look))
     }
 
-    // The launch screen style: the theme's own, or with Match on the pair of
-    // its light and dark themes, whose page follows the night mode.
+    // The launch screen style: the wallpaper's surface for Material, the
+    // theme's own, or with Match on the pair of its light and dark themes,
+    // whose page follows the night mode.
     @StyleRes
-    fun splashStyleFor(settings: ThemeSettings): Int =
-        if (settings.match) splashPair(settings.light, settings.dark) else splashOf(settings.theme)
+    fun splashStyleFor(settings: ThemeSettings, look: AppLook = AppLook.Octo): Int = when {
+        look == AppLook.Material -> R.style.Theme_Octo_Splash_Material
+        settings.match -> splashPair(settings.light, settings.dark)
+        else -> splashOf(settings.theme)
+    }
 
-    fun applySplash(activity: Activity, settings: ThemeSettings) {
+    fun applySplash(activity: Activity, settings: ThemeSettings, look: AppLook = AppLook.Octo) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        activity.splashScreen.setSplashScreenTheme(splashStyleFor(settings))
+        activity.splashScreen.setSplashScreenTheme(splashStyleFor(settings, look))
     }
 
     @StyleRes

@@ -125,7 +125,8 @@ class Backups @Inject constructor(
         val (playerPrefs, streamPrefs) = player.snapshot()
         val (perOutput, profiles) = sound.saved()
         val playlistNames = userDao.playlists().first().associate { it.id to it.name }
-        val look = themes.settings.value
+        val theme = themes.settings.value
+        val appLook = themes.look.value
         val likedAlbums = favouritesDao.likedAlbumRows().sortedBy { it.likedAt }
         val likedArtists = favouritesDao.likedArtistRows().sortedBy { it.likedAt }
         val pinned = favouritesDao.pins()
@@ -135,7 +136,7 @@ class Backups @Inject constructor(
         val keyed = songKeysOf(offsets.keys.toList())
         Backup(
             createdAt = now,
-            player = PlayerBackup(playerPrefs, look.theme.name, look.light.name, look.dark.name, look.match),
+            player = PlayerBackup(playerPrefs, theme.theme.name, theme.light.name, theme.dark.name, theme.match, appLook.name),
             streaming = streamPrefs,
             sound = SoundBackup(perOutput, profiles),
             presets = presets.saved().map { PresetBackup(it.name, it.gains) },
@@ -226,7 +227,10 @@ class Backups @Inject constructor(
             val (currentPlayer, currentStream) = player.snapshot()
             player.restore(playerPrefs ?: currentPlayer, streamPrefs ?: currentStream)
         }
-        backup.player?.let { themes.write(it.themes()) }
+        backup.player?.let {
+            themes.write(it.themes())
+            themes.pickLook(it.appLook())
+        }
         backup.sound?.let { sound.restore(it.perOutput, it.profiles) }
         presets.restore(backup.presets.map { EqPreset(it.name, it.gains) })
         backup.library?.let { library ->

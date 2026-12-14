@@ -27,6 +27,7 @@ import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.legacyRadioDiscoveryMirror
 import app.winters.octo.radio.resolveRadioDiscoveryPercent
 import app.winters.octo.sound.SoundSettings
+import app.winters.octo.theme.AppLook
 import app.winters.octo.theme.ThemeSettings
 import app.winters.octo.theme.themeSettings
 import kotlinx.serialization.KSerializer
@@ -193,10 +194,14 @@ data class PlayerBackup(
     val themeLight: String? = null,
     val themeDark: String? = null,
     val themeMatch: Boolean? = null,
+    val look: String? = null,
 ) {
     // The theme settings this holds, a name this app does not know read as
     // that field's default.
     fun themes(): ThemeSettings = themeSettings(theme, themeLight, themeDark, themeMatch ?: false)
+
+    // The look this holds, missing or unknown names reading safely as Octo.
+    fun appLook(offered: Boolean = AppLook.materialOffered): AppLook = AppLook.named(look, offered)
 }
 
 object PlayerBackupSerializer : KSerializer<PlayerBackup> {
@@ -222,6 +227,7 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         value.themeLight?.let { fields["themeLight"] = JsonPrimitive(it) }
         value.themeDark?.let { fields["themeDark"] = JsonPrimitive(it) }
         value.themeMatch?.let { fields["themeMatch"] = JsonPrimitive(it) }
+        value.look?.let { fields["look"] = JsonPrimitive(it) }
         json.encodeJsonElement(JsonObject(fields))
     }
 
@@ -264,6 +270,7 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
             themeLight = text("themeLight"),
             themeDark = text("themeDark"),
             themeMatch = (fields["themeMatch"] as? JsonPrimitive)?.booleanOrNull,
+            look = text("look"),
         )
     }
 }

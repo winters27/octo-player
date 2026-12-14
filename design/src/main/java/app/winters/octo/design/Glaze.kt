@@ -47,6 +47,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
 
 // How brightly a glazed surface is lit. Every glazed surface is the same
 // material; they differ only in these numbers.
@@ -133,6 +134,12 @@ fun statusFrostStops(inset: Float, fade: Float): Pair<Float, Float> {
     val tall = inset + fade
     return if (tall <= 0f) 0f to 1f else inset / tall to 1f
 }
+
+// Attaches a live blur capture source only while glass surfaces are active.
+// Looks with opaque tonal surfaces (such as Material) bypass capture work.
+@Composable
+fun Modifier.glazeSource(backdrop: HazeState): Modifier =
+    if (LocalLookKit.current != null) this else hazeSource(backdrop)
 
 // The status bar's own glass at the top of every page: what scrolls up under
 // the clock is frosted through the bar's whole height, the frost fading out

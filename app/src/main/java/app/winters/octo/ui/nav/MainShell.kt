@@ -65,6 +65,7 @@ import app.winters.octo.design.LocalPageSheets
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OverArt
 import app.winters.octo.design.StatusGlaze
+import app.winters.octo.design.glazeSource
 import app.winters.octo.device.DeviceLibrary
 import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.player.PlayerArtCorner
@@ -134,7 +135,6 @@ import app.winters.octo.ui.settings.SERVER_UPDATE_MARK
 import app.winters.octo.ui.settings.rememberServerUpdateDot
 import app.winters.octo.ui.signin.SignInScreen
 import app.winters.octo.ui.sound.SoundScreen
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
@@ -346,7 +346,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     Modifier
                         .fillMaxSize()
                         .drawWithContent { if (!playerCovers) drawContent() }
-                        .hazeSource(haze),
+                        .glazeSource(haze),
                 ) {
                     AmbientBackdrop(stack.lastOrNull(), now, pageArtworks, awake = !playerOpen)
                     CompositionLocalProvider(LocalPageSheets provides pageSheets) {

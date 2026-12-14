@@ -27,17 +27,19 @@ data class AccentSeen(
 class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     private val state = MutableStateFlow(readSettings())
+    private val lookState = MutableStateFlow(AppLook.named(prefs.getString(LOOK, null)))
 
     // Held in a field: the preferences keep only a weak reference to it.
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> state.value = readSettings() }
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        state.value = readSettings()
+        lookState.value = AppLook.named(prefs.getString(LOOK, null))
+    }
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
 
     val settings: StateFlow<ThemeSettings> = state.asStateFlow()
-
-    private val lookState = MutableStateFlow(AppLook.named(prefs.getString(LOOK, null)))
     val look: StateFlow<AppLook> = lookState.asStateFlow()
 
     fun pickLook(look: AppLook) {

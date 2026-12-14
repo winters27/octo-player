@@ -59,4 +59,12 @@ class ThemeApplierTest {
         assertNotEquals(ThemeApplier.splashStyleFor(ThemeSettings(theme = ThemeChoice.Octo)), pair)
         assertNotEquals(ThemeApplier.splashStyleFor(ThemeSettings(theme = ThemeChoice.Daylight)), pair)
     }
+
+    @Test
+    fun materialLookUsesAutoNightModeAndWallpaperSplash() {
+        ThemeChoice.entries.forEach { theme ->
+            assertEquals(UiModeManager.MODE_NIGHT_AUTO, ThemeApplier.nightModeFor(ThemeSettings(theme = theme), AppLook.Material))
+            assertEquals(R.style.Theme_Octo_Splash_Material, ThemeApplier.splashStyleFor(ThemeSettings(theme = theme), AppLook.Material))
+        }
+    }
 }

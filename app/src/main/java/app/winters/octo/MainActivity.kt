@@ -5,6 +5,7 @@ import app.winters.octo.family.ClipReads
 import app.winters.octo.family.FamilyOpen
 import app.winters.octo.family.FamilyNotifier
 import app.winters.octo.family.FamilyHub
+import app.winters.octo.theme.AppLook
 import app.winters.octo.theme.LAUNCH_PAGE
 import app.winters.octo.theme.ThemeApplier
 import app.winters.octo.theme.ThemeRoot
@@ -12,6 +13,7 @@ import app.winters.octo.theme.ThemeStore
 import app.winters.octo.theme.activeTheme
 import app.winters.octo.theme.barStyleFor
 import app.winters.octo.theme.base
+import app.winters.octo.theme.wallpaperPageColor
 import app.winters.octo.ui.imports.ImportInbox
 import app.winters.octo.ui.imports.fromHistory
 import app.winters.octo.ui.imports.sharedImport
@@ -57,6 +59,7 @@ import app.winters.octo.ui.nav.MainShell
 import app.winters.octo.widget.EXTRA_OPEN_PLAYER
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -92,18 +95,25 @@ class MainActivity : ComponentActivity() {
         val firstScreen = !app.screenCreated
         app.screenCreated = true
         val settings = themes.settings.value
-        // The window behind the first frame is the page of the theme showing,
-        // so nothing flashes before the first frame is drawn.
+        val look = themes.look.value
+        // The window behind the first frame is the page of the theme or
+        // wallpaper look showing, so nothing flashes before the first frame.
         val deviceDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val theme = activeTheme(settings, deviceDark)
-        val page = theme.base.page
+        val material = look == AppLook.Material && AppLook.materialOffered
+        val page = if (material) wallpaperPageColor(this, deviceDark) ?: theme.base.page else theme.base.page
+        val light = if (material) !deviceDark else theme.light
         window.setBackgroundDrawable(ColorDrawable(page))
         // The bars match that page from the first frame too; the root keeps
         // them in step from then on.
-        val (status, navigation) = barStyleFor(theme.light, theme.light)
+        val (status, navigation) = barStyleFor(light, light)
         enableEdgeToEdge(status, navigation)
-        ThemeApplier.applySplash(this, settings)
-        lifecycleScope.launch { themes.settings.collect { ThemeApplier.applySplash(this@MainActivity, it) } }
+        ThemeApplier.applySplash(this, settings, look)
+        lifecycleScope.launch {
+            combine(themes.settings, themes.look, ::Pair).collect { (nextSettings, nextLook) ->
+                ThemeApplier.applySplash(this@MainActivity, nextSettings, nextLook)
+            }
+        }
         // Android 12 shows its own launch screen; when the theme's page is not
         // Octo's it fades out over the page instead of cutting to it.
         if (Build.VERSION.SDK_INT in Build.VERSION_CODES.S until Build.VERSION_CODES.TIRAMISU && page != LAUNCH_PAGE) {
