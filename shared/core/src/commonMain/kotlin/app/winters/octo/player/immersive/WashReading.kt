@@ -107,12 +107,65 @@ fun quietAlpha(under: Int, ink: Int, soft: Float, contrast: Double = PlayerContr
 // looked at), dimmed as the final pass leaves it. The wash only mixes,
 // blurs and stretches the cover's colours, so it is never brighter than
 // its brightest pixels; the last 2% are too few to survive the blur.
+fun washPercentilePixel(pixels: IntArray, step: Int, targetIndex: Int, firstMatch: Boolean): Int {
+    if (pixels.isEmpty()) return 0xFF000000.toInt()
+    val count = (pixels.size + step - 1) / step
+    val target = targetIndex.coerceIn(0, count - 1)
+    val hist = IntArray(4096)
+    val lums = DoubleArray(count)
+    val samplePixels = IntArray(count)
+    var idx = 0
+    var pos = 0
+    while (pos < pixels.size) {
+        val p = pixels[pos]
+        samplePixels[idx] = p
+        val lum = relativeLuminance(p)
+        lums[idx] = lum
+        val bin = (lum * 4095.0).toInt().coerceIn(0, 4095)
+        hist[bin]++
+        idx++
+        pos += step
+    }
+    var seen = 0
+    var targetBin = 0
+    for (b in hist.indices) {
+        val next = seen + hist[b]
+        if (target < next) {
+            targetBin = b
+            break
+        }
+        seen = next
+    }
+    val offsetInBin = target - seen
+    val binCount = hist[targetBin]
+    val binIdx = IntArray(binCount)
+    var write = 0
+    for (k in 0 until count) {
+        val b = (lums[k] * 4095.0).toInt().coerceIn(0, 4095)
+        if (b == targetBin) binIdx[write++] = k
+    }
+    for (a in 1 until write) {
+        val key = binIdx[a]
+        val keyLum = lums[key]
+        var j = a - 1
+        while (j >= 0 && lums[binIdx[j]] > keyLum) {
+            binIdx[j + 1] = binIdx[j]
+            j--
+        }
+        binIdx[j + 1] = key
+    }
+    if (!firstMatch) return samplePixels[binIdx[offsetInBin]]
+    val targetLum = lums[binIdx[offsetInBin]]
+    for (k in 0 until count) {
+        if (lums[k] == targetLum) return samplePixels[k]
+    }
+    return samplePixels[binIdx[offsetInBin]]
+}
+
 fun washPeak(pixels: IntArray, step: Int = 7): Int {
     if (pixels.isEmpty()) return 0xFF000000.toInt()
-    val picked = IntArray((pixels.size + step - 1) / step) { pixels[it * step] }
-    val light = DoubleArray(picked.size) { relativeLuminance(picked[it]) }
-    val line = light.sortedArray()[((picked.size - 1) * 0.98f).roundToInt()]
-    val bright = picked[light.indexOfFirst { it == line }]
+    val count = (pixels.size + step - 1) / step
+    val bright = washPercentilePixel(pixels, step, ((count - 1) * 0.98f).roundToInt(), firstMatch = true)
     val gain = FinalGain.coerceAtMost(1f)
     fun channel(shift: Int) = ((bright shr shift and 0xFF) * gain).roundToInt().coerceIn(0, 255)
     return (0xFF shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)

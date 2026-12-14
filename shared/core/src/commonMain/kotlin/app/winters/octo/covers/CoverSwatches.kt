@@ -5,36 +5,68 @@ data class Swatch(val argb: Int, val share: Float)
 
 // Pixels counted in coarse buckets (4 bits a channel), every `step`th one:
 // how many fell in each, and their channels added up.
-private class Bucket {
-    var count = 0
-    var r = 0L
-    var g = 0L
-    var b = 0L
-
+private class Bucket(
+    var count: Int = 0,
+    var r: Long = 0L,
+    var g: Long = 0L,
+    var b: Long = 0L,
+) {
     val mean: Int get() = (0xFF shl 24) or ((r / count).toInt() shl 16) or ((g / count).toInt() shl 8) or (b / count).toInt()
 }
 
-private fun buckets(pixels: IntArray, step: Int): Collection<Bucket> {
-    val counts = HashMap<Int, Bucket>()
+private fun buckets(pixels: IntArray, step: Int): List<Bucket> {
+    val counts = IntArray(4096)
+    val sumR = LongArray(4096)
+    val sumG = LongArray(4096)
+    val sumB = LongArray(4096)
+    val seen = IntArray(4096)
+    var seenCount = 0
     var i = 0
     while (i < pixels.size) {
         val p = pixels[i]
         val key = (p shr 20 and 0xF shl 8) or (p shr 12 and 0xF shl 4) or (p shr 4 and 0xF)
-        val bucket = counts.getOrPut(key) { Bucket() }
-        bucket.count++
-        bucket.r += p shr 16 and 0xFF
-        bucket.g += p shr 8 and 0xFF
-        bucket.b += p and 0xFF
+        if (counts[key] == 0) seen[seenCount++] = key
+        counts[key]++
+        sumR[key] += (p shr 16 and 0xFF).toLong()
+        sumG[key] += (p shr 8 and 0xFF).toLong()
+        sumB[key] += (p and 0xFF).toLong()
         i += step
     }
-    return counts.values
+    return List(seenCount) { idx ->
+        val key = seen[idx]
+        Bucket(counts[key], sumR[key], sumG[key], sumB[key])
+    }
 }
 
 // A picture's main colour: the most common of its colours, roughly, as a
 // palette's dominant swatch picks it, averaged within its bucket. The
 // full player tints the app's glass with it.
-fun dominantColour(pixels: IntArray, step: Int = 7): Int =
-    buckets(pixels, step).maxByOrNull { it.count }?.mean ?: 0xFF202020.toInt()
+fun dominantColour(pixels: IntArray, step: Int = 7): Int {
+    if (pixels.isEmpty()) return 0xFF202020.toInt()
+    val counts = IntArray(4096)
+    val sumR = LongArray(4096)
+    val sumG = LongArray(4096)
+    val sumB = LongArray(4096)
+    var bestKey = -1
+    var bestCount = 0
+    var i = 0
+    while (i < pixels.size) {
+        val p = pixels[i]
+        val key = (p shr 20 and 0xF shl 8) or (p shr 12 and 0xF shl 4) or (p shr 4 and 0xF)
+        val nextCount = counts[key] + 1
+        counts[key] = nextCount
+        sumR[key] += (p shr 16 and 0xFF).toLong()
+        sumG[key] += (p shr 8 and 0xFF).toLong()
+        sumB[key] += (p and 0xFF).toLong()
+        if (nextCount > bestCount) {
+            bestCount = nextCount
+            bestKey = key
+        }
+        i += step
+    }
+    if (bestKey < 0) return 0xFF202020.toInt()
+    return (0xFF shl 24) or ((sumR[bestKey] / bestCount).toInt() shl 16) or ((sumG[bestKey] / bestCount).toInt() shl 8) or (sumB[bestKey] / bestCount).toInt()
+}
 
 // Colours closer than this count as one.
 private const val SameColour = 0.09

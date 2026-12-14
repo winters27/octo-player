@@ -89,4 +89,39 @@ class WashColourTest {
         assertFalse(washIsLight(rgb(140, 140, 140)))
         assertTrue(washIsLight(rgb(200, 200, 200)))
     }
+
+    @Test
+    fun prepareWashPixelsMatchesPrepareColorAndForcesOpaqueAlpha() {
+        val sample = intArrayOf(
+            rgb(0, 0, 0),
+            rgb(255, 255, 255),
+            rgb(200, 100, 50),
+            rgb(100, 100, 100),
+            (0x40 shl 24) or (180 shl 16) or (210 shl 8) or 60,
+        )
+        for (tuning in listOf(WashTuning(), WashTuning(contrast = 1.2f, saturation = 1.5f, brightnessCap = 0.7f))) {
+            val actual = sample.copyOf()
+            prepareWashPixels(actual, tuning)
+            for (i in sample.indices) {
+                val expectedRgb = prepareColor(sample[i], tuning) and 0x00FFFFFF
+                assertEquals("pixel $i RGB under $tuning", expectedRgb, actual[i] and 0x00FFFFFF)
+                assertEquals("pixel $i alpha under $tuning", 0xFF, actual[i] ushr 24)
+            }
+        }
+    }
+
+    @Test
+    fun quietAlphaLiftsBorderlineAmberTextAboveContrastFloor() {
+        val page = 0xFF121214.toInt()
+        val range = WashRange(low = rgb(40, 25, 10), high = rgb(212, 146, 26))
+        val ink = inkOver(range, page)
+        assertFalse(ink.dark)
+        val under = overlay(range.high, ink.show, page)
+        val white = rgb(255, 255, 255)
+        assertTrue(contrastRatio(overlay(white, 0.9f, under), under) < PlayerContrast)
+        val quiet = quietAlpha(under, white, 0.7f, PlayerContrast)
+        val alpha = maxOf(0.9f, quiet)
+        val mixed = overlay(white, alpha, under)
+        assertTrue("contrast=${contrastRatio(mixed, under)}", contrastRatio(mixed, under) >= PlayerContrast)
+    }
 }

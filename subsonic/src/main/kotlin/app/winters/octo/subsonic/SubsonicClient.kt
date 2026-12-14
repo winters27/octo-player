@@ -101,6 +101,74 @@ class SubsonicClient(
             .apply { params.forEach { (key, value) -> addQueryParameter(key, value) } }
             .build()
 
+    private class StreamPrefix(
+        val baseUrl: HttpUrl,
+        val credentials: Credentials,
+        val beforeToken: String,
+        val afterAuth: String,
+    )
+
+    @Volatile private var streamPrefix: StreamPrefix? = null
+
+    private fun streamPrefixFor(base: HttpUrl, creds: Credentials): StreamPrefix {
+        val cached = streamPrefix
+        if (cached != null && cached.baseUrl == base && cached.credentials === creds) return cached
+        val fixed = base.newBuilder()
+            .addPathSegment("rest")
+            .addPathSegment("stream")
+            .apply {
+                when (creds.mode) {
+                    AuthMode.Token -> addQueryParameter("u", creds.username)
+                    AuthMode.LegacyPassword -> {
+                        addQueryParameter("u", creds.username)
+                        addQueryParameter("p", creds.legacyValue())
+                    }
+                    AuthMode.ApiKey -> addQueryParameter("apiKey", creds.apiKeyValue())
+                }
+            }
+            .build()
+            .toString()
+        val tail = base.newBuilder()
+            .query(null)
+            .addQueryParameter("v", API_VERSION)
+            .addQueryParameter("c", clientName)
+            .addQueryParameter("f", "json")
+            .build()
+            .encodedQuery
+            .orEmpty()
+        return StreamPrefix(base, creds, fixed, "&$tail").also { streamPrefix = it }
+    }
+
+    fun streamUrlString(id: String, params: Map<String, String>, token: String?, reportsPlayback: Boolean): String {
+        val base = baseUrl
+        val creds = credentials
+        if (!isSafeQueryText(id) || (token != null && !isSafeQueryText(token)) || !allSafeParams(params)) {
+            val all = buildMap(params.size + 3) {
+                put("id", id)
+                putAll(params)
+                if (token != null) {
+                    put(PLAY_TOKEN_PARAM, token)
+                    if (reportsPlayback) put(OCTO_BEATS_PARAM, "1")
+                }
+            }
+            return url("stream", all).toString()
+        }
+        val prefix = streamPrefixFor(base, creds)
+        return StringBuilder(prefix.beforeToken.length + prefix.afterAuth.length + id.length + 128).apply {
+            append(prefix.beforeToken)
+            if (creds.mode == AuthMode.Token) creds.appendTokenQuery(this)
+            append(prefix.afterAuth)
+            append("&id=").append(id)
+            params.forEach { (key, value) ->
+                append('&').append(key).append('=').append(value)
+            }
+            if (token != null) {
+                append('&').append(PLAY_TOKEN_PARAM).append('=').append(token)
+                if (reportsPlayback) append('&').append(OCTO_BEATS_PARAM).append("=1")
+            }
+        }.toString()
+    }
+
     // Signs an address outside /rest, such as Octo's admin pages, with the
     // same sign-in as every Subsonic call. A fresh salt each time.
     fun signed(url: HttpUrl): HttpUrl =
@@ -1373,3 +1441,19 @@ internal fun importFileType(name: String) = when (name.substringAfterLast('.', "
     "txt" -> "text/plain"
     else -> "application/octet-stream"
 }.toMediaType()
+
+private fun isSafeQueryText(text: String): Boolean {
+    for (i in 0 until text.length) {
+        val c = text[i]
+        val ok = (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c == '-' || c == '.' || c == '_'
+        if (!ok) return false
+    }
+    return true
+}
+
+private fun allSafeParams(params: Map<String, String>): Boolean {
+    params.forEach { (key, value) ->
+        if (!isSafeQueryText(key) || !isSafeQueryText(value)) return false
+    }
+    return true
+}

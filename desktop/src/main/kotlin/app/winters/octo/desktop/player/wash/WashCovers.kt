@@ -466,8 +466,7 @@ class WashCovers(
             val dominant = dominantColour(pixels)
             // Before the wash's own tuning: the glow shows the cover untouched.
             val raw = if (source == null) 0xFF000000.toInt() else brightest(pixels)
-            val matrix = washColorMatrix(tuning)
-            for (i in pixels.indices) pixels[i] = capBrightness(applyColorMatrix(pixels[i], matrix), tuning.brightnessCap)
+            app.winters.octo.player.immersive.prepareWashPixels(pixels, tuning)
             for (i in pixels.indices) {
                 val p = pixels[i]
                 val o = i * 4
@@ -492,8 +491,9 @@ class WashCovers(
         // The cover's brightest colour, leaving out the brightest fiftieth
         // (a few specks), as `washPeak` finds the wash's.
         fun brightest(pixels: IntArray, step: Int = 7): Int {
-            val picked = IntArray((pixels.size + step - 1) / step) { pixels[it * step] }
-            return picked.sortedBy { relativeLuminance(it) }[((picked.size - 1) * 0.98f).toInt()]
+            if (pixels.isEmpty()) return 0xFF000000.toInt()
+            val count = (pixels.size + step - 1) / step
+            return app.winters.octo.player.immersive.washPercentilePixel(pixels, step, ((count - 1) * 0.98f).toInt(), firstMatch = false)
         }
 
         // For music without a cover: three quiet colours, blended corner to

@@ -1,10 +1,8 @@
 package app.winters.octo.query
 
 import app.winters.octo.catalog.naturalSortKey
-import app.winters.octo.sort.Listening
 import app.winters.octo.sort.SongSort
 import app.winters.octo.sort.SortOrder
-import app.winters.octo.sort.byListening
 import app.winters.octo.sort.sortedByKey
 
 // Each name's sort key, worked out once per sort. Working it out on every
@@ -41,12 +39,48 @@ fun <T> sortSongsBy(songs: List<T>, order: SortOrder, fields: SongFields<T>): Li
         SongSort.Length -> sortedByKey(songs, down, { fields.seconds(it).takeIf { d -> d > 0 } }, byTitle)
         SongSort.RecentlyAdded -> sortedByKey(songs, down, { fields.addedAt(it) }, inAlbum)
         SongSort.MostPlayed, SongSort.RecentlyPlayed -> {
-            val base = sortedByKey(songs, false, { keys.of(fields.title(it)) }, byTitle)
-            val listening = songs.associate { fields.id(it) to Listening(fields.plays(it).toInt(), fields.lastPlayedAt(it) ?: 0) }
-            byListening(base, fields::id, listening, mostPlayed = by == SongSort.MostPlayed, descending = down)
+            val most = by == SongSort.MostPlayed
+            val played = ArrayList<HeardSong<T>>()
+            val never = ArrayList<T>()
+            for (song in songs) {
+                val p = fields.plays(song).toInt()
+                val at = fields.lastPlayedAt(song) ?: 0L
+                if (if (most) p > 0 else at > 0L) {
+                    played.add(HeardSong(song, p, at))
+                } else {
+                    never.add(song)
+                }
+            }
+            if (played.size > 1) {
+                played.sortWith { a, b ->
+                    val primary = if (most) {
+                        val c = a.plays.compareTo(b.plays)
+                        if (c != 0) c else a.lastPlayedAt.compareTo(b.lastPlayedAt)
+                    } else {
+                        val c = a.lastPlayedAt.compareTo(b.lastPlayedAt)
+                        if (c != 0) c else a.plays.compareTo(b.plays)
+                    }
+                    when {
+                        primary != 0 -> if (down) -primary else primary
+                        else -> byTitle.compare(a.song, b.song)
+                    }
+                }
+            }
+            val sortedNever = if (never.size > 1) sortedByKey(never, false, { keys.of(fields.title(it)) }, byTitle) else never
+            val out = ArrayList<T>(songs.size)
+            if (down) {
+                for (h in played) out.add(h.song)
+                out.addAll(sortedNever)
+            } else {
+                out.addAll(sortedNever)
+                for (h in played) out.add(h.song)
+            }
+            out
         }
         SongSort.Rating -> sortedByKey(songs, down, { fields.rating(it).takeIf { r -> r > 0 } }, byTitle)
         SongSort.Liked, SongSort.DateLiked -> sortedByKey(songs, down, { fields.likedAt(it) }, byTitle)
         SongSort.FolderOrder -> if (down) songs.reversed() else songs
     }
 }
+
+private class HeardSong<T>(val song: T, val plays: Int, val lastPlayedAt: Long)

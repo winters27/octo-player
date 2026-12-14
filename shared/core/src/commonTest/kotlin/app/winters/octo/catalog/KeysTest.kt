@@ -24,4 +24,12 @@ class KeysTest {
         val names = listOf("Album 10", "Album 2", "The Album 1", "Album 007", "album 2b")
         assertEquals(listOf("The Album 1", "Album 2", "album 2b", "Album 007", "Album 10"), names.sortedBy(::naturalSortKey))
     }
+
+    @Test
+    fun asciiFastPathMatchesAccentNormalizationAndHandlesLongDigits() {
+        assertEquals("cafe creme", searchKey("café crème"))
+        assertEquals("track_01-final!", searchKey("  Track_01-Final! "))
+        val wide = listOf("Disk 100000000000", "Disk 99999999999", "Disk 2", "Disk 000")
+        assertEquals(listOf("Disk 000", "Disk 2", "Disk 99999999999", "Disk 100000000000"), wide.sortedBy(::naturalSortKey))
+    }
 }

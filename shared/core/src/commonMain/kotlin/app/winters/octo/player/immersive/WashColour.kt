@@ -73,18 +73,58 @@ fun capBrightness(pixels: IntArray, cap: Float) {
     for (i in pixels.indices) pixels[i] = capBrightness(pixels[i], cap)
 }
 
+fun prepareWashPixels(pixels: IntArray, tuning: WashTuning) {
+    val matrix = washColorMatrix(tuning)
+    val m00 = matrix[0]
+    val m01 = matrix[1]
+    val m02 = matrix[2]
+    val shift = matrix[4]
+    val m10 = matrix[5]
+    val m11 = matrix[6]
+    val m12 = matrix[7]
+    val m20 = matrix[10]
+    val m21 = matrix[11]
+    val m22 = matrix[12]
+    val cap = tuning.brightnessCap
+    val inv255 = 1f / 255f
+    for (i in pixels.indices) {
+        val p = pixels[i]
+        val rIn = (p ushr 16 and 0xFF).toFloat()
+        val gIn = (p ushr 8 and 0xFF).toFloat()
+        val bIn = (p and 0xFF).toFloat()
+        var r = (m00 * rIn + m01 * gIn + m02 * bIn + shift).roundToInt().coerceIn(0, 255)
+        var g = (m10 * rIn + m11 * gIn + m12 * bIn + shift).roundToInt().coerceIn(0, 255)
+        var b = (m20 * rIn + m21 * gIn + m22 * bIn + shift).roundToInt().coerceIn(0, 255)
+        if (cap > 0f) {
+            val rf = r * inv255
+            val gf = g * inv255
+            val bf = b * inv255
+            val mean = (rf + gf + bf) / 3f
+            if (mean > cap) {
+                val keep = (1f - (mean - cap) / cap).coerceIn(0f, 1f)
+                r = (rf * keep * 255f).roundToInt()
+                g = (gf * keep * 255f).roundToInt()
+                b = (bf * keep * 255f).roundToInt()
+            }
+        }
+        pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+}
+
 // One colour through every step of the preparation.
 fun prepareColor(argb: Int, tuning: WashTuning): Int =
     capBrightness(applyColorMatrix(argb, washColorMatrix(tuning)), tuning.brightnessCap)
 
-// How bright a colour looks, 0 for black to 1 for white, by the sRGB curve.
-fun relativeLuminance(argb: Int): Double {
-    fun linear(channel: Int): Double {
-        val c = channel / 255.0
-        return if (c <= 0.03928) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
-    }
-    return 0.2126 * linear(argb shr 16 and 0xFF) + 0.7152 * linear(argb shr 8 and 0xFF) + 0.0722 * linear(argb and 0xFF)
+private val LinearLuminanceLut = DoubleArray(256) { channel ->
+    val c = channel / 255.0
+    if (c <= 0.03928) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
 }
+
+// How bright a colour looks, 0 for black to 1 for white, by the sRGB curve.
+fun relativeLuminance(argb: Int): Double =
+    0.2126 * LinearLuminanceLut[argb ushr 16 and 0xFF] +
+        0.7152 * LinearLuminanceLut[argb ushr 8 and 0xFF] +
+        0.0722 * LinearLuminanceLut[argb and 0xFF]
 
 // How far apart two colours are for reading, from 1 (the same) to 21.
 fun contrastRatio(a: Int, b: Int): Double {
