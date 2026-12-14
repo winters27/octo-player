@@ -12,6 +12,9 @@ public enum Cuts {
     private static func width(_ scalar: Unicode.Scalar) -> Int { scalar.value > 0xFFFF ? 2 : 1 }
 
     public static func trim(_ text: String) -> String {
+        if let first = text.unicodeScalars.first, let last = text.unicodeScalars.last, !isWhite(first.value), !isWhite(last.value) {
+            return text
+        }
         var scalars = Array(text.unicodeScalars)
         while let first = scalars.first, isWhite(first.value) { scalars.removeFirst() }
         while let last = scalars.last, isWhite(last.value) { scalars.removeLast() }

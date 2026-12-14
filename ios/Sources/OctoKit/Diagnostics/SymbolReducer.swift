@@ -23,6 +23,20 @@ public enum SymbolReducer {
                                          "key path setter for ", "variable initialization expression of "]
     private static let headerPrefixes = ["generic specialization ", "generic not re-abstracted specialization ",
                                          "function signature specialization "]
+    private static let resumePattern = pattern("^\\([0-9]+\\) (suspend|await) resume partial function for ")
+    private static let argumentPattern = pattern("^default argument [0-9]+ of ")
+    private static let closurePattern = pattern("^(implicit )?closure #[0-9]+ ")
+    private static let deferPattern = pattern("^\\$defer #[0-9]+ ")
+    private static let localPattern = pattern("^[A-Za-z_$][A-Za-z0-9_$]* #[0-9]+ ")
+    private static let extensionPattern = pattern("\\(extension in [^)]*\\):")
+    private static let privatePattern = pattern("\\(([^()]*?) in _[0-9A-Fa-f]+\\)")
+    private static let mangledPattern = pattern("\\$s[A-Za-z0-9_$]+")
+
+    /// Every pattern is a literal of this file, made once: a whole app's names run through them.
+    private static func pattern(_ text: String) -> NSRegularExpression {
+        // swiftlint:disable:next force_try
+        try! NSRegularExpression(pattern: text)
+    }
 
     /// The reduced name, or nil for a thunk with no base name or an empty result.
     public static func reduce(_ symbol: String, demangle: (String) -> String? = { _ in nil }) -> Reduced? {
@@ -79,7 +93,7 @@ public enum SymbolReducer {
                 k += 2
                 continue
             }
-            if depth == 0, k + target.count <= chars.count, Array(chars[k..<k + target.count]) == target {
+            if depth == 0, c == target[0], k + target.count <= chars.count, chars[k..<k + target.count].elementsEqual(target) {
                 if !last { return k }
                 found = k
             }
@@ -89,12 +103,11 @@ public enum SymbolReducer {
         return found
     }
 
-    private static func firstMatch(_ pattern: String, in text: String) -> NSTextCheckingResult? {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-        return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+    private static func firstMatch(_ pattern: NSRegularExpression, in text: String) -> NSTextCheckingResult? {
+        pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
     }
 
-    private static func removing(_ pattern: String, from text: String) -> String? {
+    private static func removing(_ pattern: NSRegularExpression, from text: String) -> String? {
         guard let match = firstMatch(pattern, in: text), let range = Range(match.range, in: text) else { return nil }
         return String(text[range.upperBound...])
     }
@@ -107,8 +120,8 @@ public enum SymbolReducer {
         while true {
             let before = s
             for prefix in simplePrefixes where s.hasPrefix(prefix) { s = String(s.dropFirst(prefix.count)) }
-            if let rest = removing("^\\([0-9]+\\) (suspend|await) resume partial function for ", from: s) { s = rest }
-            if let rest = removing("^default argument [0-9]+ of ", from: s) { s = rest }
+            if s.hasPrefix("("), let rest = removing(resumePattern, from: s) { s = rest }
+            if s.hasPrefix("default argument "), let rest = removing(argumentPattern, from: s) { s = rest }
             for head in headerPrefixes where s.hasPrefix(head) {
                 let chars = Array(s)
                 let open = head.count
@@ -145,9 +158,9 @@ public enum SymbolReducer {
     private static func reduceCore(_ text: String, _ demangle: (String) -> String?) -> (text: String, own: Bool) {
         if text.hasPrefix("protocol witness for ") { return witness(String(text.dropFirst("protocol witness for ".count)), demangle) }
         let chars = Array(text)
-        let isClosure = firstMatch("^(implicit )?closure #[0-9]+ ", in: text) != nil
-        let isDefer = firstMatch("^\\$defer #[0-9]+ ", in: text) != nil
-        let local = firstMatch("^[A-Za-z_$][A-Za-z0-9_$]* #[0-9]+ ", in: text)
+        let isClosure = firstMatch(closurePattern, in: text) != nil
+        let isDefer = firstMatch(deferPattern, in: text) != nil
+        let local = firstMatch(localPattern, in: text)
         if isClosure || isDefer || local != nil, let split = topLevel(" in ", in: chars, last: true) {
             let outer = reduceCore(stripUnmangledSuffix(Cuts.trim(String(chars[(split + 4)...]))), demangle)
             if isClosure || isDefer { return (outer.text + " (closure)", outer.own) }
@@ -178,8 +191,7 @@ public enum SymbolReducer {
     private static func basic(_ input: String, _ demangle: (String) -> String?) -> (text: String, own: Bool) {
         var own = startsOwn(input)
         var text = input
-        while let regex = try? NSRegularExpression(pattern: "\\(extension in [^)]*\\):"),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), let range = Range(match.range, in: text) {
+        while let match = firstMatch(extensionPattern, in: text), let range = Range(match.range, in: text) {
             text.removeSubrange(range)
         }
         text = replacePrivate(text, demangle)
@@ -193,9 +205,8 @@ public enum SymbolReducer {
 
     /// Rule 6: `(x in _<hex>)` is `x`.
     private static func replacePrivate(_ text: String, _ demangle: (String) -> String?) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "\\(([^()]*?) in _[0-9A-Fa-f]+\\)") else { return text }
         var out = text
-        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed()
+        let matches = privatePattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed()
         for match in matches {
             guard let whole = Range(match.range, in: out), let inner = Range(match.range(at: 1), in: out) else { continue }
             var name = String(out[inner])
@@ -207,9 +218,8 @@ public enum SymbolReducer {
 
     /// Rule 6: a bare `$s...` segment.
     private static func replaceBareMangled(_ text: String, _ demangle: (String) -> String?) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "\\$s[A-Za-z0-9_$]+") else { return text }
         var out = text
-        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+        for match in mangledPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
             guard let range = Range(match.range, in: out), let base = demangle(String(out[range])) else { continue }
             out.replaceSubrange(range, with: cutClauses(base))
         }
