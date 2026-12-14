@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.desktop.AppState
 import app.winters.octo.discovery.albumShareLine
@@ -93,7 +94,7 @@ fun <T> Shelf(title: String, items: List<T>, key: (T) -> Any, card: @Composable 
 
 // An album as a card, opening its page, with the album menu on a right click.
 @Composable
-fun AlbumCard(app: AppState, album: Album, modifier: Modifier = Modifier, outside: Boolean = false, badge: @Composable (() -> Unit)? = null) {
+fun AlbumCard(app: AppState, album: Album, modifier: Modifier = Modifier, outside: Boolean = false, badge: @Composable (() -> Unit)? = null, pictureSide: Dp? = null) {
     val pointer = LocalPointer.current
     MediaCard(
         album.name,
@@ -106,6 +107,7 @@ fun AlbumCard(app: AppState, album: Album, modifier: Modifier = Modifier, outsid
         // An album found online carries the add button where a badge goes.
         badge = badge ?: if (outside) ({ AlbumAddButton(app, album) }) else null,
         note = albumShareLine(album),
+        pictureSide = pictureSide,
     )
 }
 

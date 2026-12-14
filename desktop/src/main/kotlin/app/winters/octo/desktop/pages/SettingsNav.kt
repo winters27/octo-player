@@ -431,7 +431,7 @@ private fun CoverMosaic(covers: List<String?>) {
                 for (column in 0 until 2) {
                     val at = row * 2 + column
                     if (at < covers.size) {
-                        Cover(covers[at], Modifier.size(tile).testTag(accountTileTag(covers[at])), shape = RectangleShape)
+                        Cover(covers[at], Modifier.size(tile).testTag(accountTileTag(covers[at])), shape = RectangleShape, side = tile)
                     } else {
                         Box(Modifier.size(tile).background(empty).testTag(accountTileTag(null)))
                     }

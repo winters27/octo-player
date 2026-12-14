@@ -144,7 +144,7 @@ private fun ReadRing(run: CopyRunState?, size: Dp) {
         val inner = size - 18.dp
         Crossfade(run?.artwork, animationSpec = tween(OctoDuration.Neutral), label = "read cover") { cover ->
             if (cover != null) {
-                Cover(cover, Modifier.size(inner), shape = CircleShape)
+                Cover(cover, Modifier.size(inner), shape = CircleShape, side = inner)
             } else {
                 Box(Modifier.size(inner).clip(CircleShape).background(OctoColors.BackgroundTertiary), contentAlignment = Alignment.Center) {
                     Glyph(OctoIcons.Songs, size = inner * 0.36f, tint = OctoColors.TextMuted, exact = true)

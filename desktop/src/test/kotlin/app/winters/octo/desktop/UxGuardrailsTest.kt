@@ -125,4 +125,54 @@ class UxGuardrailsTest {
             for (cover in covers) assertTrue("$list: $cover", cover.contains("side = "))
         }
     }
+
+    @Test
+    fun gridAndShelfListsPassExplicitCoverSides() {
+        for (page in listOf("pages/LibraryPages.kt", "pages/ShelfPage.kt", "pages/HomePage.kt", "pages/SearchPage.kt")) {
+            val text = File(root, page).readText()
+            assertTrue("$page should pass explicit pictureSide", text.contains("pictureSide ="))
+        }
+    }
+
+    @Test
+    fun playQueueBatchRemovalsStayConsistent() {
+        val queue = PlayQueue()
+        val songs = (1..12).map { Song("s$it", "Song $it") }
+        queue.replace(songs, start = 4, shuffle = false)
+        val keys = queue.upcoming.take(3).map { it.key } + queue.played.take(2).map { it.key }
+        assertTrue(!queue.remove(keys))
+        assertEquals(listOf("s3", "s4"), queue.played.map { it.song.id })
+        assertEquals("s5", queue.currentEntry?.song?.id)
+        assertEquals(listOf("s9", "s10", "s11", "s12"), queue.upcoming.map { it.song.id })
+        assertTrue(queue.removePlayed())
+        assertTrue(queue.played.isEmpty())
+        assertTrue(queue.clearUpcoming())
+        assertTrue(queue.upcoming.isEmpty())
+    }
+
+    @Test
+    fun playQueueBatchRemovalsHandleRemovingCurrentAndShuffle() {
+        val linear = PlayQueue()
+        val songs = (1..10).map { Song("s$it", "Song $it") }
+        linear.replace(songs, start = 4, shuffle = false)
+        val linearRemove = listOf(linear.played[1].key, linear.currentEntry!!.key, linear.upcoming[0].key)
+        assertTrue(linear.remove(linearRemove))
+        assertEquals(7, linear.size)
+        assertEquals("s7", linear.currentEntry?.song?.id)
+        assertEquals(listOf("s1", "s3", "s4"), linear.played.map { it.song.id })
+        assertEquals(listOf("s8", "s9", "s10"), linear.upcoming.map { it.song.id })
+
+        val shuffled = PlayQueue(kotlin.random.Random(42))
+        shuffled.replace(songs, start = 2, shuffle = true)
+        val currentKey = shuffled.currentEntry!!.key
+        val batch = setOf(shuffled.songs[0].key, currentKey, shuffled.songs.last().key)
+        val expectedRemaining = shuffled.songs.map { it.key }.filter { it !in batch }.toSet()
+        assertTrue(shuffled.remove(batch))
+        assertEquals(expectedRemaining.size, shuffled.size)
+        assertEquals(expectedRemaining, shuffled.songs.map { it.key }.toSet())
+        assertTrue(shuffled.current in 0 until shuffled.size)
+        assertTrue(shuffled.shuffled)
+        assertEquals((0 until shuffled.size).toSet(), shuffled.playOrder.toSet())
+        assertEquals(expectedRemaining, (shuffled.played + listOfNotNull(shuffled.currentEntry) + shuffled.upcoming).map { it.key }.toSet())
+    }
 }

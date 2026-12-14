@@ -45,6 +45,7 @@ import app.winters.octo.desktop.ui.AlbumMenu
 import app.winters.octo.desktop.ui.LinkText
 import app.winters.octo.desktop.ui.PageSide
 import app.winters.octo.desktop.ui.SongTable
+import app.winters.octo.desktop.ui.collectSlice
 import app.winters.octo.desktop.ui.rememberOutside
 import app.winters.octo.desktop.ui.rememberListState
 import app.winters.octo.desktop.ui.rememberLoad
@@ -181,8 +182,7 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
 // the full player or the window is away.
 @Composable
 private fun AlbumArt(app: AppState, album: AlbumWithSongs, modifier: Modifier, online: Boolean) {
-    val settings by app.settings.state.collectAsState()
-    val setting = settings.appearance.animatedArtSetting
+    val setting by app.settings.collectSlice("animatedArt") { it.appearance.animatedArtSetting }
     LaunchedEffect(album.id, album.animatedArt) { app.animated.note(album.id, album.animatedArt) }
     val art = if (setting == AnimatedArtSetting.Off) null else album.animatedArt ?: app.animated.artOf(album.id).value
     AnimatedCover(

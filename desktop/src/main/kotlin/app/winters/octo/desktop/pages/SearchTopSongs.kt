@@ -144,7 +144,7 @@ internal fun RankedSong(app: AppState, ranked: List<Song>, index: Int, entry: To
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Txt("${entry.rank.takeIf { it > 0 } ?: (index + 1)}", OctoType.caption, OctoColors.TextMuted, Modifier.width(24.dp), align = TextAlign.End)
-        Cover(song.coverArt, Modifier.size(38.dp), shape = RoundedCornerShape(6.dp), online = outside, placeholder = OctoIcons.Songs)
+        Cover(song.coverArt, Modifier.size(38.dp), shape = RoundedCornerShape(6.dp), online = outside, placeholder = OctoIcons.Songs, side = 38.dp)
         Column(Modifier.weight(1f)) {
             MarkedTitle(song, OctoType.bodySmall) { Txt(song.title, OctoType.bodySmall, modifier = it) }
             val about = listOfNotNull(

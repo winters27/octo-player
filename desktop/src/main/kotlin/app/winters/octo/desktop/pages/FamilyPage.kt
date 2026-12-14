@@ -453,7 +453,7 @@ private fun InboxRow(model: FamilyModel, request: FamilyRequest) {
     var note by remember(request.id) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().padding(horizontal = RowInset, vertical = Space.L), verticalArrangement = Arrangement.spacedBy(Space.S)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
-            Cover(request.coverArt ?: request.target, Modifier.size(40.dp), shape = RoundedCornerShape(6.dp), online = (request.coverArt ?: request.target).startsWith("ext-"))
+            Cover(request.coverArt ?: request.target, Modifier.size(40.dp), shape = RoundedCornerShape(6.dp), online = (request.coverArt ?: request.target).startsWith("ext-"), side = 40.dp)
             Column(Modifier.weight(1f)) {
                 CutTxt(requestTitle(request), DesktopType.tableTitle)
                 Txt("${request.displayName.ifBlank { request.username }} · ${requestKindLine(request)}", DesktopType.meta, OctoColors.TextMuted)
@@ -476,7 +476,7 @@ private fun ItemRow(title: String, line: String, state: FamilyRequest? = null, c
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.L),
     ) {
-        if (cover != null) Cover(cover, Modifier.size(40.dp), shape = RoundedCornerShape(6.dp), online = cover.startsWith("ext-"))
+        if (cover != null) Cover(cover, Modifier.size(40.dp), shape = RoundedCornerShape(6.dp), online = cover.startsWith("ext-"), side = 40.dp)
         Column(Modifier.weight(1f)) {
             CutTxt(title, DesktopType.tableTitle)
             if (line.isNotBlank()) Txt(line, DesktopType.meta, OctoColors.TextMuted, maxLines = 2)

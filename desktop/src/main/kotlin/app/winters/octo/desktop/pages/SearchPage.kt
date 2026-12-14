@@ -30,6 +30,7 @@ import app.winters.octo.ui.search.outsideLook
 import app.winters.octo.ui.search.songsShown
 import app.winters.octo.design.Corner
 import app.winters.octo.design.FrameSize
+import app.winters.octo.design.PageSize
 import app.winters.octo.desktop.ui.PlaylistPicture
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
@@ -99,11 +100,15 @@ import app.winters.octo.subsonic.Song
 fun SearchPage(app: AppState, visit: Visit) {
     // How many cards go across is read from the page's own width.
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val albumCols = cardColumns(maxWidth)
+        val gridSide = gridCardSide(maxWidth, PageSize.Card)
         val fits = CardFits(
             line = cardLineFit(maxWidth),
-            albums = cardColumns(maxWidth),
+            albums = albumCols,
             // The Artists filter's circles are the library Artists page's size.
-            artists = cardColumns(maxWidth),
+            artists = albumCols,
+            lineSide = cardCoverSide(ShelfCardWidth),
+            gridSide = gridSide,
         )
         SearchBody(app, visit, fits)
     }
@@ -160,7 +165,7 @@ private fun SearchBody(app: AppState, visit: Visit, fits: CardFits) {
 
 // How many cards go across: on the "All" line, at the shelf's card width,
 // and in a filter's grid of albums or of artists.
-private class CardFits(val line: Int, val albums: Int, val artists: Int)
+private class CardFits(val line: Int, val albums: Int, val artists: Int, val lineSide: Dp, val gridSide: Dp)
 
 // The space a card keeps around its cover on each side (MediaCard's padding).
 private val CardInset = 8.dp
@@ -212,10 +217,10 @@ private fun LazyListScope.before(app: AppState, found: SearchFound, online: Onli
         item(key = "artists") { SectionTitle("Artists", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Artists) } }
         if (all) {
             val cards = library.artists.take(show.library).map { it to false } + outside.artists.take(show.outside).map { it to true }
-            cardLine("artist-cards", cards, show.holes) { (artist, out) -> ArtistCard(app, artist, outside = out) }
+            cardLine("artist-cards", cards, show.holes) { (artist, out) -> ArtistCard(app, artist, outside = out, pictureSide = fits.lineSide) }
         } else {
             val look = look(online, app.wantsOnline(), outside.artists.size)
-            splitGrid(app, "artist-cards", library.artists, outside.artists, fits.artists, look, "artists", online) { artist, out -> ArtistCard(app, artist, outside = out) }
+            splitGrid(app, "artist-cards", library.artists, outside.artists, fits.artists, look, "artists", online) { artist, out -> ArtistCard(app, artist, outside = out, pictureSide = fits.gridSide) }
         }
     }
     val songsLook = look(online, app.wantsOnline(), outside.songs.size)
@@ -257,9 +262,9 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
         item(key = "albums") { SectionTitle("Albums", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Albums) } }
         if (all) {
             val cards = library.albums.take(show.library).map { it to false } + outsideAlbums.take(show.outside).map { it to true }
-            cardLine("album-cards", cards, show.holes) { (album, out) -> AlbumCard(app, album, outside = out) }
+            cardLine("album-cards", cards, show.holes) { (album, out) -> AlbumCard(app, album, outside = out, pictureSide = fits.lineSide) }
         } else {
-            splitGrid(app, "album-cards", library.albums, outsideAlbums, fits.albums, albumsLook, "albums", online) { album, out -> AlbumCard(app, album, outside = out) }
+            splitGrid(app, "album-cards", library.albums, outsideAlbums, fits.albums, albumsLook, "albums", online) { album, out -> AlbumCard(app, album, outside = out, pictureSide = fits.gridSide) }
         }
     }
     if (library.playlists.isNotEmpty()) {
@@ -281,9 +286,9 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
         item(key = "out-artists") { SectionTitle("Artists", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Artists) } }
         val cards = outside.artists.take(show.outside)
         if (all) {
-            cardLine("out-artist-cards", cards, holes = 0) { ArtistCard(app, it, outside = true) }
+            cardLine("out-artist-cards", cards, holes = 0) { ArtistCard(app, it, outside = true, pictureSide = fits.lineSide) }
         } else {
-            splitGrid(app, "out-artist-cards", emptyList(), cards, fits.artists, OutsideLook.Found, "artists", online) { artist, _ -> ArtistCard(app, artist, outside = true) }
+            splitGrid(app, "out-artist-cards", emptyList(), cards, fits.artists, OutsideLook.Found, "artists", online) { artist, _ -> ArtistCard(app, artist, outside = true, pictureSide = fits.gridSide) }
         }
     }
 }

@@ -1,7 +1,9 @@
 package app.winters.octo.desktop.pages
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -38,17 +40,20 @@ fun ShelfPage(app: AppState, visit: Visit, shelf: AlbumShelf) {
             value = withContext(Dispatchers.Default) { albumsOn(shelf, index, System.currentTimeMillis()) }
         }
         val shown = albums ?: return@WithLibrary PageLoadingLine()
-        LazyVerticalGrid(GridCells.Adaptive(ShelfCardWidth), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
-            header { PageTitle(shelf.title, detail = if (shown.isEmpty()) null else "${if (shown.size == 1) "1 album" else "${shown.size} albums"}, ${shelf.detail}") }
-            if (shown.isEmpty()) {
-                header {
-                    Column(verticalArrangement = Arrangement.spacedBy(Space.M)) {
-                        NothingHere(shelf.emptyTitle, shelf.emptyDetail)
-                        GlazeCapsule(OctoIcons.Album, "Browse albums", { app.navigator.go(Page.Albums) })
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val side = gridCardSide(maxWidth, ShelfCardWidth)
+            LazyVerticalGrid(GridCells.Adaptive(ShelfCardWidth), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
+                header { PageTitle(shelf.title, detail = if (shown.isEmpty()) null else "${if (shown.size == 1) "1 album" else "${shown.size} albums"}, ${shelf.detail}") }
+                if (shown.isEmpty()) {
+                    header {
+                        Column(verticalArrangement = Arrangement.spacedBy(Space.M)) {
+                            NothingHere(shelf.emptyTitle, shelf.emptyDetail)
+                            GlazeCapsule(OctoIcons.Album, "Browse albums", { app.navigator.go(Page.Albums) })
+                        }
                     }
                 }
+                items(shown, key = { it.id }) { AlbumCard(app, it, pictureSide = side) }
             }
-            items(shown, key = { it.id }) { AlbumCard(app, it) }
         }
     }
 }

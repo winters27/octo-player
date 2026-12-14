@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.leaveFoundSongs
@@ -164,11 +165,11 @@ fun HomePage(app: AppState, visit: Visit) {
                     when (entry.section) {
                         HomeSection.RecentlyPlayed -> albums(app, entry.section.title, home.recentlyPlayed) { app.navigator.go(Page.History) }
                         HomeSection.MadeForYou -> if (forYou.isNotEmpty()) {
-                            moving(key = "shelf:foryou") { ShelfRow(entry.section.title, forYou, { it.id }, null) { PlaylistCard(app, it) } }
+                            moving(key = "shelf:foryou") { ShelfRow(entry.section.title, forYou, { it.id }, null) { list, _ -> PlaylistCard(app, list) } }
                         }
                         HomeSection.Stations -> if (shelves.stations.isNotEmpty()) {
                             moving(key = "shelf:stations") {
-                                ShelfRow(entry.section.title, shelves.stations, { it.id }, null) { station ->
+                                ShelfRow(entry.section.title, shelves.stations, { it.id }, null) { station, _ ->
                                     StationCard(app, station, starting == station.id) {
                                         if (starting != null) return@StationCard
                                         starting = station.id
@@ -190,7 +191,7 @@ fun HomePage(app: AppState, visit: Visit) {
                         }
                         HomeSection.YearMixes, HomeSection.GenreMixes, HomeSection.ArtistMixes, HomeSection.CountryMixes ->
                             mixes[entry.section.mixGroup]?.takeIf { it.isNotEmpty() }?.let { lists ->
-                                moving(key = "shelf:${entry.section.id}") { ShelfRow(entry.section.title, lists, { it.id }, null) { PlaylistCard(app, it) } }
+                                moving(key = "shelf:${entry.section.id}") { ShelfRow(entry.section.title, lists, { it.id }, null) { list, _ -> PlaylistCard(app, list) } }
                             }
                         HomeSection.Charts -> app.search?.charts?.let { chartsRow(app, it, store) }
                         HomeSection.RecentlyAdded -> albums(app, entry.section.title, home.recentlyAdded) { app.navigator.go(Page.RecentlyAdded) }
@@ -203,7 +204,7 @@ fun HomePage(app: AppState, visit: Visit) {
                             }
                             // The listener's playlists go with their favorite albums.
                             if (playlists.isNotEmpty()) {
-                                moving(key = "shelf:playlists") { ShelfRow("Your playlists", playlists, { it.id }, null) { PlaylistCard(app, it) } }
+                                moving(key = "shelf:playlists") { ShelfRow("Your playlists", playlists, { it.id }, null) { list, _ -> PlaylistCard(app, list) } }
                             }
                         }
                         HomeSection.NotPlayedLately -> found?.let {
@@ -217,7 +218,7 @@ fun HomePage(app: AppState, visit: Visit) {
                         }
                         // Always shown, since it opens with the way to find stations.
                         HomeSection.InternetRadio -> moving(key = "shelf:live") {
-                            ShelfRow(entry.section.title, listOf<ShelfStation?>(null) + live, { it?.streamUrl ?: "find" }, { app.navigator.go(Page.LiveRadio) }) { station ->
+                            ShelfRow(entry.section.title, listOf<ShelfStation?>(null) + live, { it?.streamUrl ?: "find" }, { app.navigator.go(Page.LiveRadio) }) { station, _ ->
                                 if (station == null) FindStationsCard(app) else LiveShelfCard(app, station, live)
                             }
                         }
@@ -235,7 +236,7 @@ fun HomePage(app: AppState, visit: Visit) {
 // out when they all fit.
 private fun LazyListScope.albums(app: AppState, title: String, albums: List<Album>, whole: Boolean = false, seeAll: (() -> Unit)?) {
     if (albums.isEmpty()) return
-    moving(key = "shelf:$title") { ShelfRow(title, albums, { it.id }, seeAll, whole) { AlbumCard(app, it) } }
+    moving(key = "shelf:$title") { ShelfRow(title, albums, { it.id }, seeAll, whole) { album, cardSide -> AlbumCard(app, album, pictureSide = cardSide) } }
 }
 
 // A part of Home that glides to its new place when the shelves are
@@ -248,14 +249,15 @@ internal fun LazyListScope.moving(key: String, content: @Composable () -> Unit) 
 // row of cards filling the width, as many as fit. No arrows and no
 // sideways scrolling: the rest is behind See all.
 @Composable
-private fun <T> ShelfRow(title: String, items: List<T>, id: (T) -> Any, seeAll: (() -> Unit)?, whole: Boolean = false, card: @Composable (T) -> Unit) {
+private fun <T> ShelfRow(title: String, items: List<T>, id: (T) -> Any, seeAll: (() -> Unit)?, whole: Boolean = false, card: @Composable (T, Dp) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val fit = (maxWidth / ShelfCardWidth).toInt().coerceAtLeast(1)
         val width = maxWidth / fit
+        val side = cardCoverSide(width)
         Column(Modifier.fillMaxWidth()) {
             ShelfTitle(title, seeAll.takeIf { !(whole && items.size <= fit) })
             Row {
-                items.take(fit).forEach { item -> key(id(item)) { Box(Modifier.width(width)) { card(item) } } }
+                items.take(fit).forEach { item -> key(id(item)) { Box(Modifier.width(width)) { card(item, side) } } }
             }
         }
     }
@@ -342,7 +344,7 @@ private fun ResumeCard(app: AppState, offer: ResumeOffer) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.L),
     ) {
-        Cover(offer.remote.current?.coverArt, Modifier.size(FrameSize.PlayerCover), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs)
+        Cover(offer.remote.current?.coverArt, Modifier.size(FrameSize.PlayerCover), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, side = FrameSize.PlayerCover)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
             Txt(offer.device?.let { "Pick up where you left off on $it" } ?: "Pick up where you left off", OctoType.caption, OctoColors.TextMuted)
             Txt(offer.title, OctoType.label)

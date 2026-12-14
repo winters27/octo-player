@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import app.winters.octo.desktop.searchFor
+import app.winters.octo.desktop.ui.collectSlice
 import app.winters.octo.desktop.ui.windowRect
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -436,8 +437,7 @@ private const val MINI_TIMES_WIDTH = 460f
 // listener turned the ambience off.
 @Composable
 private fun MiniBackdrop(app: AppState, state: PlayerState, modifier: Modifier) {
-    val settings by app.settings.state.collectAsState()
-    val look = settings.appearance
+    val look by app.settings.collectSlice("appearance") { it.appearance }
     if (!look.ambientGlow) return
     val wash = look.wash
     val tuning = WashTuning(wash.contrast, wash.saturation / 100f, wash.brightnessCap / 100f)
@@ -461,7 +461,7 @@ private fun MiniBar(app: AppState, state: PlayerState, pinned: Boolean, actions:
     Row(Modifier.fillMaxSize().padding(Space.L), horizontalArrangement = Arrangement.spacedBy(Space.L), verticalAlignment = Alignment.CenterVertically) {
         MiniArt(app, state, Modifier.fillMaxHeight().aspectRatio(1f), Corner.ArtMShape, small = true)
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.Top) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.S)) {
                 SongWords(state, Modifier.weight(1f))
                 WindowButtons(pinned, bar = true, actions)
             }
@@ -494,7 +494,7 @@ private fun MiniCover(app: AppState, state: PlayerState, panel: MiniPanel?, pinn
         }
         // The heart (and a station's More) on the middle of the title's
         // capitals, a step quieter than it.
-        Row(verticalAlignment = Alignment.Top) {
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.S)) {
             SongWords(state, Modifier.weight(1f))
             OnTitleCapitals(DesktopType.emphasis) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -523,7 +523,7 @@ private fun MiniWithPanel(app: AppState, state: PlayerState, panel: MiniPanel, p
     val song = state.current?.song
     Column(Modifier.fillMaxSize().padding(top = Space.L, start = Space.L, end = Space.L)) {
         Row(Modifier.fillMaxWidth().height(FrameSize.PlayerThumb), horizontalArrangement = Arrangement.spacedBy(Space.L), verticalAlignment = Alignment.CenterVertically) {
-            MiniArt(app, state, Modifier.size(FrameSize.PlayerThumb), Corner.ArtMShape, small = true)
+            MiniArt(app, state, Modifier.size(FrameSize.PlayerThumb), Corner.ArtMShape, small = true, side = FrameSize.PlayerThumb)
             SongWords(state, Modifier.weight(1f))
             WindowButtons(pinned, bar = false, actions)
         }
@@ -553,10 +553,10 @@ private val TopShade = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.
 
 // The playing song's cover, or a station's picture.
 @Composable
-private fun MiniArt(app: AppState, state: PlayerState, modifier: Modifier, shape: Shape, small: Boolean = false) {
+private fun MiniArt(app: AppState, state: PlayerState, modifier: Modifier, shape: Shape, small: Boolean = false, side: androidx.compose.ui.unit.Dp? = null) {
     val live = state.live
     if (live != null) LiveCover(app, live, modifier, shape, small = small)
-    else Cover(state.current?.song?.coverArt, modifier, shape = shape, placeholder = OctoIcons.Songs, retry = true)
+    else Cover(state.current?.song?.coverArt, modifier, shape = shape, placeholder = OctoIcons.Songs, retry = true, side = side)
 }
 
 // The song's title and artist, or that nothing plays. A station shows the
@@ -728,7 +728,7 @@ private fun UpNext(app: AppState, state: PlayerState) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.M),
             ) {
-                Cover(entry.song.coverArt, Modifier.size(FrameSize.PlaylistCover), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs)
+                Cover(entry.song.coverArt, Modifier.size(FrameSize.PlaylistCover), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs, side = FrameSize.PlaylistCover)
                 Column(Modifier.weight(1f)) {
                     MarkedTitle(entry.song, DesktopType.table) { Txt(entry.song.title, DesktopType.table, OctoColors.TextPrimary, it) }
                     Txt((entry.song.displayArtist ?: entry.song.artist).orEmpty(), DesktopType.meta, OctoColors.TextSecondary)

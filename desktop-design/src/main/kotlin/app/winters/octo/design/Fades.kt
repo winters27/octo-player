@@ -3,6 +3,7 @@ package app.winters.octo.design
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -45,25 +46,51 @@ private fun Modifier.edgeFades(height: Dp, top: (Float) -> Float, bottom: (Float
         val edge = height.toPx()
         compositingStrategy = if (top(edge) > 0f || bottom(edge) > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     }
-    .drawWithContent {
-        drawContent()
-        val edge = height.toPx()
-        val above = top(edge)
-        if (above > 0f) {
-            drawRect(
-                Brush.verticalGradient(*ramp(1f - above, 1f, eased), startY = 0f, endY = edge),
-                size = Size(size.width, edge),
-                blendMode = BlendMode.DstIn,
-            )
-        }
-        val below = bottom(edge)
-        if (below > 0f) {
-            drawRect(
-                Brush.verticalGradient(*ramp(1f, 1f - below, eased), startY = size.height - edge, endY = size.height),
-                topLeft = Offset(0f, size.height - edge),
-                size = Size(size.width, edge),
-                blendMode = BlendMode.DstIn,
-            )
+    .drawWithCache {
+        var cachedAboveEdge = -1f
+        var cachedBelowEdge = -1f
+        var cachedAbove = -1f
+        var cachedBelow = -1f
+        var aboveBrush: Brush? = null
+        var belowBrush: Brush? = null
+        var cachedHeight = -1f
+        onDrawWithContent {
+            drawContent()
+            val edge = height.toPx()
+            val above = top(edge)
+            if (above > 0f) {
+                if (aboveBrush == null || edge != cachedAboveEdge || above != cachedAbove) {
+                    cachedAboveEdge = edge
+                    cachedAbove = above
+                    val stops = if (above >= 1f) {
+                        if (eased) FullTopEased else FullTopLinear
+                    } else {
+                        ramp(1f - above, 1f, eased)
+                    }
+                    aboveBrush = Brush.verticalGradient(*stops, startY = 0f, endY = edge)
+                }
+                drawRect(aboveBrush!!, size = Size(size.width, edge), blendMode = BlendMode.DstIn)
+            }
+            val below = bottom(edge)
+            if (below > 0f) {
+                if (belowBrush == null || edge != cachedBelowEdge || below != cachedBelow || size.height != cachedHeight) {
+                    cachedBelowEdge = edge
+                    cachedBelow = below
+                    cachedHeight = size.height
+                    val stops = if (below >= 1f) {
+                        if (eased) FullBottomEased else FullBottomLinear
+                    } else {
+                        ramp(1f, 1f - below, eased)
+                    }
+                    belowBrush = Brush.verticalGradient(*stops, startY = size.height - edge, endY = size.height)
+                }
+                drawRect(
+                    belowBrush!!,
+                    topLeft = Offset(0f, size.height - edge),
+                    size = Size(size.width, edge),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
         }
     }
 
@@ -79,6 +106,12 @@ private fun ramp(from: Float, to: Float, eased: Boolean): Array<Pair<Float, Colo
 }
 
 private const val EASED_STOPS = 8
+private val FullTopLinear = ramp(0f, 1f, eased = false)
+private val FullTopEased = ramp(0f, 1f, eased = true)
+private val FullBottomLinear = ramp(1f, 0f, eased = false)
+private val FullBottomEased = ramp(1f, 0f, eased = true)
+private val SideFadeLeftColors = listOf(Color.Transparent, Color.Black)
+private val SideFadeRightColors = listOf(Color.Black, Color.Transparent)
 
 // Soft fades at the two ends of a row that scrolls sideways, each only
 // while there is more of the row that way, so a chip running under the
@@ -94,18 +127,22 @@ private fun Modifier.sideFades(width: Dp, before: () -> Boolean, after: () -> Bo
     .graphicsLayer {
         compositingStrategy = if (before() || after()) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     }
-    .drawWithContent {
-        drawContent()
+    .drawWithCache {
         val edge = width.toPx()
-        if (before()) {
-            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = edge), size = Size(edge, size.height), blendMode = BlendMode.DstIn)
-        }
-        if (after()) {
-            drawRect(
-                Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - edge, endX = size.width),
-                topLeft = Offset(size.width - edge, 0f),
-                size = Size(edge, size.height),
-                blendMode = BlendMode.DstIn,
-            )
+        val leftBrush = Brush.horizontalGradient(SideFadeLeftColors, startX = 0f, endX = edge)
+        val rightBrush = Brush.horizontalGradient(SideFadeRightColors, startX = size.width - edge, endX = size.width)
+        onDrawWithContent {
+            drawContent()
+            if (before()) {
+                drawRect(leftBrush, size = Size(edge, size.height), blendMode = BlendMode.DstIn)
+            }
+            if (after()) {
+                drawRect(
+                    rightBrush,
+                    topLeft = Offset(size.width - edge, 0f),
+                    size = Size(edge, size.height),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
         }
     }

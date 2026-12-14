@@ -1,10 +1,14 @@
 package app.winters.octo.desktop.pages
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -122,12 +126,15 @@ fun AlbumsPage(app: AppState, visit: Visit) {
     WithLibrary(app) { index ->
         val order = app.albumOrder
         val albums = remember(index, order) { sortAlbums(index.albums, order) }
-        LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
-            header {
-                PageHeader("Albums", detail = countText(albums.size, "album"), control = { SortButton(app, SortList.Albums, order, app::sortAlbums) })
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val side = gridCardSide(maxWidth, GridCard)
+            LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
+                header {
+                    PageHeader("Albums", detail = countText(albums.size, "album"), control = { SortButton(app, SortList.Albums, order, app::sortAlbums) })
+                }
+                if (albums.isEmpty()) header { NothingHere("No albums yet", "Once your server has music, every album shows here.") }
+                items(albums, key = { it.id }) { AlbumCard(app, it, pictureSide = side) }
             }
-            if (albums.isEmpty()) header { NothingHere("No albums yet", "Once your server has music, every album shows here.") }
-            items(albums, key = { it.id }) { AlbumCard(app, it) }
         }
     }
 }
@@ -138,10 +145,13 @@ fun RecentlyAddedPage(app: AppState, visit: Visit) {
     val grid = rememberGridState(app.navigator, visit)
     WithLibrary(app) { index ->
         val albums = remember(index) { sortAlbums(index.albums, SortOrder(AlbumSort.RecentlyAdded, descending = true)) }
-        LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
-            header { PageTitle("Recently added", detail = if (albums.isEmpty()) null else countText(albums.size, "album") + ", newest first") }
-            if (albums.isEmpty()) header { NothingHere("Nothing added yet", "Albums added to your server show here, newest first.") }
-            items(albums, key = { it.id }) { AlbumCard(app, it) }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val side = gridCardSide(maxWidth, GridCard)
+            LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
+                header { PageTitle("Recently added", detail = if (albums.isEmpty()) null else countText(albums.size, "album") + ", newest first") }
+                if (albums.isEmpty()) header { NothingHere("Nothing added yet", "Albums added to your server show here, newest first.") }
+                items(albums, key = { it.id }) { AlbumCard(app, it, pictureSide = side) }
+            }
         }
     }
 }
@@ -152,16 +162,19 @@ fun ArtistsPage(app: AppState, visit: Visit) {
     val grid = rememberGridState(app.navigator, visit)
     WithLibrary(app) { index ->
         val artists = remember(index) { sortedByName(index.artists) { it.name } }
-        LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
-            header { PageTitle("Artists", detail = countText(artists.size, "artist")) }
-            if (artists.isEmpty()) header { NothingHere("No artists yet", "Once your server has music, every artist shows here.") }
-            items(artists, key = { it.id }) { ArtistCard(app, it) }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val side = gridCardSide(maxWidth, GridCard)
+            LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
+                header { PageTitle("Artists", detail = countText(artists.size, "artist")) }
+                if (artists.isEmpty()) header { NothingHere("No artists yet", "Once your server has music, every artist shows here.") }
+                items(artists, key = { it.id }) { ArtistCard(app, it, pictureSide = side) }
+            }
         }
     }
 }
 
 @Composable
-fun ArtistCard(app: AppState, artist: Artist, outside: Boolean = false) {
+fun ArtistCard(app: AppState, artist: Artist, outside: Boolean = false, pictureSide: Dp? = null) {
     MediaCard(
         artist.name,
         if (artist.albumCount > 0) countText(artist.albumCount, "album") else null,
@@ -170,6 +183,7 @@ fun ArtistCard(app: AppState, artist: Artist, outside: Boolean = false) {
         onMenu = artistMenu(app, artist, outside),
         round = true,
         online = outside,
+        pictureSide = pictureSide,
     )
 }
 
@@ -230,23 +244,26 @@ fun FavouritesPage(app: AppState, visit: Visit) {
                     }
                 }
             }
-            FavouriteKind.Albums, FavouriteKind.Artists -> LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
-                header {
-                    val count = if (kind == FavouriteKind.Albums) {
-                        countText(starred.album.count { app.isAlbumStarred(it.id, it.starred) }, "album")
-                    } else {
-                        countText(starred.artist.count { app.isArtistStarred(it.id, it.starred) }, "artist")
+            FavouriteKind.Albums, FavouriteKind.Artists -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                val side = gridCardSide(maxWidth, GridCard)
+                LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
+                    header {
+                        val count = if (kind == FavouriteKind.Albums) {
+                            countText(starred.album.count { app.isAlbumStarred(it.id, it.starred) }, "album")
+                        } else {
+                            countText(starred.artist.count { app.isArtistStarred(it.id, it.starred) }, "artist")
+                        }
+                        title(count, null, null)
                     }
-                    title(count, null, null)
-                }
-                if (kind == FavouriteKind.Albums) {
-                    val albums = starred.album.filter { app.isAlbumStarred(it.id, it.starred) }
-                    if (albums.isEmpty()) header { NothingHere("No favorite albums yet") }
-                    items(albums, key = { it.id }) { AlbumCard(app, it) }
-                } else {
-                    val artists = starred.artist.filter { app.isArtistStarred(it.id, it.starred) }
-                    if (artists.isEmpty()) header { NothingHere("No favorite artists yet") }
-                    items(artists, key = { it.id }) { ArtistCard(app, it) }
+                    if (kind == FavouriteKind.Albums) {
+                        val albums = starred.album.filter { app.isAlbumStarred(it.id, it.starred) }
+                        if (albums.isEmpty()) header { NothingHere("No favorite albums yet") }
+                        items(albums, key = { it.id }) { AlbumCard(app, it, pictureSide = side) }
+                    } else {
+                        val artists = starred.artist.filter { app.isArtistStarred(it.id, it.starred) }
+                        if (artists.isEmpty()) header { NothingHere("No favorite artists yet") }
+                        items(artists, key = { it.id }) { ArtistCard(app, it, pictureSide = side) }
+                    }
                 }
             }
         }

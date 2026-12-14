@@ -252,7 +252,7 @@ private fun FolderLine(folder: DirectoryRef, onOpen: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(Space.L),
     ) {
         if (folder.coverArt != null) {
-            Cover(folder.coverArt, Modifier.size(PageSize.FolderCover), shape = Corner.ArtSShape, placeholder = OctoIcons.Folder)
+            Cover(folder.coverArt, Modifier.size(PageSize.FolderCover), shape = Corner.ArtSShape, placeholder = OctoIcons.Folder, side = PageSize.FolderCover)
         } else {
             Box(Modifier.size(PageSize.FolderCover), contentAlignment = Alignment.Center) { Glyph(OctoIcons.Folder, size = IconSize.Toolbar, tint = OctoColors.TextSecondary) }
         }

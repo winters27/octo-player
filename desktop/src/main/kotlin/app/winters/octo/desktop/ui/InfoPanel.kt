@@ -144,7 +144,7 @@ private val FactLabelWidth = Space.Wide * 2 + Space.Xl
 @Composable
 private fun Head(app: AppState, song: Song, outside: Boolean) {
     Row(Modifier.fillMaxWidth().padding(bottom = Space.M), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
-        Cover(song.coverArt, Modifier.size(FrameSize.PlayerCover + Space.Section), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, retry = true)
+        Cover(song.coverArt, Modifier.size(FrameSize.PlayerCover + Space.Section), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, retry = true, side = FrameSize.PlayerCover + Space.Section)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
             MarkedTitle(song, DesktopType.emphasis) { Txt(song.title, DesktopType.emphasis, modifier = it, maxLines = 2) }
             LinkText(song.displayArtist ?: song.artist.orEmpty(), song.artistId) { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }

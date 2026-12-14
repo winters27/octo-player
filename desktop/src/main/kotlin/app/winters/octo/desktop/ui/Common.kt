@@ -53,7 +53,13 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import app.winters.octo.desktop.settings.AppSettings
+import app.winters.octo.desktop.settings.SettingsStore
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -385,6 +391,7 @@ fun MediaCard(
     picture: (@Composable (Modifier, Shape) -> Unit)? = null,
     // A quiet third line, like how much of an album found online the library holds.
     note: String? = null,
+    pictureSide: Dp? = null,
 ) {
     val shape = if (round) CircleShape else RoundedCornerShape(8.dp)
     val pointer = LocalPointer.current
@@ -409,6 +416,7 @@ fun MediaCard(
                     shape = shape,
                     online = online,
                     placeholder = if (round) OctoIcons.Artist else OctoIcons.Album,
+                    side = pictureSide,
                 )
             }
             if (badge != null) Box(Modifier.align(Alignment.BottomEnd)) { badge() }
@@ -442,3 +450,9 @@ class ListFocus {
 }
 
 val LocalListFocus = staticCompositionLocalOf { ListFocus() }
+
+@Composable
+internal fun <T> SettingsStore.collectSlice(key: Any? = Unit, select: (AppSettings) -> T): State<T> {
+    val flow = remember(this, key) { state.map(select).distinctUntilChanged() }
+    return flow.collectAsState(remember(this, key) { select(current) })
+}
