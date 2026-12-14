@@ -138,15 +138,19 @@ struct TrackRow: View {
         return player.current.map { $0.id == song.id && $0.isExternal == song.isExternal } ?? false
     }
 
+    /// One stack whatever the row shows: a system list counts such rows without making them, where
+    /// a bare choice between two views has it make every song of a library before the page opens.
     var body: some View {
-        if turns && track.isFound {
-            // The check has its moment first where the row offers the add button; once turned,
-            // the row's menu, swipe and what plays are the library song's.
-            FindSwap(track: track, offersAdd: offersAdd || ownership) { shown in
-                turned(shown)
+        VStack(spacing: 0) {
+            if turns && track.isFound {
+                // The check has its moment first where the row offers the add button; once turned,
+                // the row's menu, swipe and what plays are the library song's.
+                FindSwap(track: track, offersAdd: offersAdd || ownership) { shown in
+                    turned(shown)
+                }
+            } else {
+                row
             }
-        } else {
-            row
         }
     }
 

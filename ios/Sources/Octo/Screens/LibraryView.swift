@@ -102,7 +102,8 @@ struct LibraryHairline: View {
     }
 }
 
-/// Runs of rows under their letters, for a list ordered by name.
+/// Runs of rows under their letters, for a list ordered by name. A row is scrolled to by its
+/// item's id; a system list counts its rows without making them only while each is one plain view.
 struct LetterRuns<Item, Row: View>: View {
     let items: [Item]
     let headings: [String]?
@@ -125,7 +126,7 @@ struct LetterRuns<Item, Row: View>: View {
             ForEach(Array(runs.enumerated()), id: \.offset) { index, run in
                 Section {
                     ForEach(entries(run.start..<(run.start + run.count))) { entry in
-                        row(entry.position, items[entry.position]).id(entry.id)
+                        row(entry.position, items[entry.position])
                     }
                 } header: {
                     LetterHeading(letter: run.letter).plainListRow().id("run-\(index)")
@@ -133,7 +134,7 @@ struct LetterRuns<Item, Row: View>: View {
             }
         } else {
             ForEach(entries(items.indices)) { entry in
-                row(entry.position, items[entry.position]).id(entry.id)
+                row(entry.position, items[entry.position])
             }
         }
     }

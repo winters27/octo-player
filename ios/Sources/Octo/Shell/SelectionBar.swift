@@ -20,13 +20,30 @@ final class SongSelection {
     func clear() { picks = Picks() }
 }
 
+/// A list's songs as picking takes them: their keys, which a page compares each time it draws, and
+/// the songs themselves, made once something is picked.
+@MainActor
+struct PickList {
+    var keys: [String] = []
+    var songs: () -> [Pickable] = { [] }
+}
+
 /// A list selecting songs, as the selection bar sees it: the picked songs, and a way to take
 /// them off the page's playlist when it is one.
 @MainActor
 final class SelectionTarget: Identifiable {
     let id = UUID()
     let selection: SongSelection
-    var list: [Pickable] = []
+    var source = PickList() {
+        didSet { made = nil }
+    }
+    private var made: [Pickable]?
+    var list: [Pickable] {
+        if let made { return made }
+        let songs = source.songs()
+        made = songs
+        return songs
+    }
     var tracks: [LibraryTrack] = [] {
         didSet { tracksBySongId = nil }
     }
@@ -104,13 +121,17 @@ extension View {
     /// Lets the songs inside be picked: rows read `songSelection`, and the selection bar appears
     /// while any are picked. `songs` is the list as shown; `onRemove` takes picked songs off the
     /// page's playlist. Leaving the page clears its picks.
-    func selectableSongs(_ songs: [Pickable], tracks: [LibraryTrack] = [], onRemove: (([Pickable]) -> Void)? = nil) -> some View {
+    func selectableSongs(_ songs: PickList, tracks: [LibraryTrack] = [], onRemove: (([Pickable]) -> Void)? = nil) -> some View {
         modifier(SelectableSongs(songs: songs, tracks: tracks, onRemove: onRemove))
+    }
+
+    func selectableSongs(_ songs: [Pickable], tracks: [LibraryTrack] = []) -> some View {
+        selectableSongs(PickList(keys: songs.map(\.key)) { songs }, tracks: tracks)
     }
 }
 
 private struct SelectableSongs: ViewModifier {
-    let songs: [Pickable]
+    let songs: PickList
     let tracks: [LibraryTrack]
     let onRemove: (([Pickable]) -> Void)?
     @Environment(SelectionBarState.self) private var bar
@@ -124,7 +145,7 @@ private struct SelectableSongs: ViewModifier {
             .backAction(selection.active ? { selection.clear() } : nil)
             .onAppear {
                 let made = target ?? SelectionTarget(selection: selection)
-                made.list = songs
+                made.source = songs
                 made.tracks = tracks
                 made.remove = onRemove
                 target = made
@@ -132,14 +153,14 @@ private struct SelectableSongs: ViewModifier {
             }
             .onDisappear {
                 if let target {
-                    target.list = []
+                    target.source = PickList()
                     target.tracks = []
                     bar.detach(target)
                 }
                 selection.clear()
             }
-            .onChange(of: songs.map(\.key)) { _, keys in
-                target?.list = songs
+            .onChange(of: songs.keys) { _, keys in
+                target?.source = songs
                 target?.tracks = tracks
                 target?.remove = onRemove
                 selection.keepOnly(Set(keys))

@@ -47,7 +47,8 @@ import Testing
         #expect(selectionBar.contains("var tracks: [LibraryTrack] = []"))
         #expect(selectionBar.contains("func track(for songId: String) -> LibraryTrack?"))
         let onDisappear = try SourceText.slice(selectionBar, from: ".onDisappear {", to: "\n            }")
-        #expect(onDisappear.contains("target.list = []"))
+        #expect(onDisappear.contains("target.source = PickList()"))
+        #expect(selectionBar.contains("didSet { made = nil }"))
         #expect(onDisappear.contains("target.tracks = []"))
 
         let relief = try Self.code("Octo/App/MemoryRelief.swift")

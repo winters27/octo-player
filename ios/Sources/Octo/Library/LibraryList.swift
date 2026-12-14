@@ -19,7 +19,8 @@ extension EnvironmentValues {
 
 /// A page's rows as a plain list. Each row draws itself edge to edge, as it would in a stack: no
 /// inset, separator or background from the list, and buttons that act on their own taps. Section
-/// headers stay pinned at the top while their rows scroll under them.
+/// headers stay pinned at the top while their rows scroll under them. The system's arrows for links
+/// stay off: beside album cards they push the row out of shape, and a genre's page never opened.
 struct LibraryList<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -28,6 +29,7 @@ struct LibraryList<Content: View>: View {
             Group { content }
                 .plainListRow()
                 .buttonStyle(.borderless)
+                .navigationLinkIndicatorVisibility(.hidden)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -60,7 +62,10 @@ private struct SongSwipes: ViewModifier {
 
     func body(content: Content) -> some View {
         if inList {
+            // The list's borderless buttons stay with the row: a swipe whose own buttons are
+            // borderless never opens (iOS 27.3), and the row takes it for a tap.
             content
+                .buttonStyle(.borderless)
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     if enabled, case .queue(let action, let run) = swipe {
                         Button(action: run) {
@@ -74,6 +79,7 @@ private struct SongSwipes: ViewModifier {
                         Button(role: .destructive, action: run) { Label("Remove", systemImage: OctoIcon.delete.symbol) }
                     }
                 }
+                .buttonStyle(.automatic)
                 #if DEBUG
                 .modifier(SwipeDriveMark(run: {
                     if enabled, case .queue(_, let run) = swipe { return run }

@@ -172,12 +172,12 @@ final class LibraryState {
 
     /// Songs of a list as the selection bar takes them, keyed by `key` (a playlist row, or the
     /// song's id).
-    func pickables(_ tracks: [LibraryTrack], key: (LibraryTrack) -> String = \.id) -> [Pickable] {
-        tracks.map { Pickable(key: key($0), song: $0.queueSong) }
+    func pickables(_ tracks: [LibraryTrack], key: @escaping (LibraryTrack) -> String = \.id) -> PickList {
+        PickList(keys: tracks.map(key)) { tracks.map { Pickable(key: key($0), song: $0.queueSong) } }
     }
 
-    func pickables(_ rows: [PlaylistTrack]) -> [Pickable] {
-        rows.map { Pickable(key: String($0.itemId), song: $0.track.queueSong) }
+    func pickables(_ rows: [PlaylistTrack]) -> PickList {
+        PickList(keys: rows.map { String($0.itemId) }) { rows.map { Pickable(key: String($0.itemId), song: $0.track.queueSong) } }
     }
 
     // MARK: Ratings

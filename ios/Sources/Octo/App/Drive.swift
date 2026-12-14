@@ -117,7 +117,7 @@ enum Drive {
                 let pool = player.queue.isEmpty ? (1...6).map { Song(id: "sample-\($0)", title: "Song \($0)") } : player.queue
                 let selection = SongSelection()
                 let target = SelectionTarget(selection: selection)
-                target.list = pool.map { Pickable($0) }
+                target.source = PickList(keys: pool.map(\.id)) { pool.map { Pickable($0) } }
                 selectionBar.attach(target)
                 for song in pool.prefix(max(1, Int(value) ?? 2)) {
                     if selection.active { selection.toggle(song.id) } else { selection.start(song.id) }

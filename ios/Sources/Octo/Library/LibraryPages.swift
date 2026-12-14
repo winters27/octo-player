@@ -395,6 +395,7 @@ struct GenrePage: View {
             .topOnNewOrder(songsOrder) { proxy.scrollTo("songs", anchor: .top) }
         }
         .barClearance()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         .inlineTitle(name)
         .backStopsPicking()
         .selectableSongs(state.pickables(songs), tracks: songs)
@@ -407,28 +408,26 @@ struct GenrePage: View {
     }
 
     /// As many 150-wide columns as fit in the width less 40, every card the same width, a short
-    /// last row padded with empty cells.
+    /// last row padded with empty cells. Each line of cards is a row of the list's own, so only the
+    /// lines on screen are made.
     @ViewBuilder
     private var albumGrid: some View {
         let columns = max(1, Int((gridWidth - 40 + 14) / (150 + 14)))
         let width = max(0, (gridWidth - 40 - CGFloat(columns - 1) * 14) / CGFloat(columns))
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(stride(from: 0, to: albums.count, by: columns)), id: \.self) { start in
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(start..<(start + columns), id: \.self) { index in
-                        if index < albums.count {
-                            AlbumCard(album: albums[index].asAlbum, width: width, library: albums[index])
-                        } else {
-                            Color.clear.frame(width: width, height: 1)
-                        }
+        ForEach(Array(stride(from: 0, to: albums.count, by: columns)), id: \.self) { start in
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(start..<(start + columns), id: \.self) { index in
+                    if index < albums.count {
+                        AlbumCard(album: albums[index].asAlbum, width: width, library: albums[index])
+                    } else {
+                        Color.clear.frame(width: width, height: 1)
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 18)
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
     }
 }
 
