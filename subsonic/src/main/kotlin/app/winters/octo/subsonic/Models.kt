@@ -193,6 +193,9 @@ data class AlbumWithSongs(
     // Octo: the album's animated art, when the server already knows it.
     // Missing says nothing either way; getAnimatedArt asks.
     val animatedArt: AnimatedArt? = null,
+    // Octo: the songs the library lacks are still being looked up, so this
+    // answer lists only the library's; asking again soon has them.
+    val octoFillInPending: Boolean = false,
 )
 
 @Serializable

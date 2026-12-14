@@ -353,7 +353,9 @@ class Discovery @Inject constructor(
     // and the page shows the library's songs. So only an album page holding
     // at most WHOLE_ALBUM_MAX of the library's songs asks for it, with that
     // limit; a bigger one reads the listing a page at a time (AlbumListing).
-    suspend fun libraryAlbum(albumId: String, most: Int): List<TrackEntity>? {
+    // `pending` says the server is still looking up the songs it lacks and
+    // answered with the library's alone: asked again soon, it has them.
+    suspend fun libraryAlbum(albumId: String, most: Int): LibraryAlbumListing? {
         val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return null
         if (!session.runsOcto) return null
         val (client, sourceId) = server() ?: return null
@@ -363,7 +365,7 @@ class Discovery @Inject constructor(
         sent ?: return null
         val resolved = resolve(client, sourceId, sent)
         ownedSongs(sourceId, ownedAlbumSongs(sent, resolved), starredKnown = true)
-        return outsideAlbumSongs(sent, resolved)
+        return LibraryAlbumListing(outsideAlbumSongs(sent, resolved), album.octoFillInPending)
     }
 
     suspend fun artist(id: String): OnlineArtistPage? {
@@ -558,6 +560,10 @@ internal suspend fun resolveEachRead(
 // a time (serverAlbumVote); null when none came from it.
 internal suspend fun serverAlbumOf(db: CatalogDatabase, albumId: String, sourceId: String): String? =
     serverAlbumVote(db, albumId, sourceId)?.let { db.sourceDao().albumNativeId(it) }
+
+// A library album as the server lists it (Discovery.libraryAlbum), and
+// whether the server is still looking up the songs the library lacks.
+class LibraryAlbumListing(val songs: List<TrackEntity>, val pending: Boolean)
 
 // An album's listing, drained to `file` and read a page at a time: the
 // album, and its songs when the listing names at most `most` of them, or
