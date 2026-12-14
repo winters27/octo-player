@@ -10,7 +10,8 @@
 
 **[Download the latest release](https://github.com/winters27/octo-player/releases/latest)** · [Install](#install) · [The Octo server](https://github.com/winters27/octo)
 
-<a href="https://winters27.github.io/octo/fdroid/"><img src="https://f-droid.org/badge/get-it-on.png" alt="Get the Octo Android app on F-Droid" height="80"></a>
+<a href="https://winters27.github.io/octo/fdroid/"><img src="https://f-droid.org/badge/get-it-on.png" alt="Get the Octo Android app on F-Droid" height="80"></a><br>
+<a href="https://octoplayer.app/testflight/"><img src="docs/images/testflight-badge.png" alt="Join the Octo for iPhone beta on TestFlight" height="54"></a>
 
 </div>
 
