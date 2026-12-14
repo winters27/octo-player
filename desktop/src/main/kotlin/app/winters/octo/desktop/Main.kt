@@ -468,6 +468,7 @@ fun main(args: Array<String>) {
                         override fun windowGainedFocus(e: WindowEvent?) {
                             app.queueSync.check()
                             app.library?.look()
+                            app.refreshOnReturn()
                             Thread {
                                 val calm = systemReducesMotion(os)
                                 val text = systemTextScale(os)
@@ -580,7 +581,7 @@ fun KeepDeviceMode(os: DesktopOs, deviceDark: MutableStateFlow<Boolean>, portal:
 // time the window shows.
 @Composable
 private fun KeepChrome(window: ComposeWindow, os: DesktopOs, ownFrame: Boolean, palette: ResolvedPalette, app: AppState?) {
-    val dark = chromeDark(palette, app?.fullPlayer == true, app != null && app.connection == null)
+    val dark = chromeDark(palette, app != null && app.fullPlayer && app.connection != null)
     val shown = LocalWindowShown.current
     LaunchedEffect(dark, shown) {
         when (os) {

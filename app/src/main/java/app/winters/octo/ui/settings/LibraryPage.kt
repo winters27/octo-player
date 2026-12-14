@@ -7,6 +7,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.winters.octo.catalog.CatalogDao
+import app.winters.octo.data.SessionRepository
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.librarySongsFoundOnlineGroup
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.device.Access
@@ -35,10 +38,14 @@ class LibrarySettingsViewModel @Inject constructor(
     val library: DeviceLibrary,
     dao: CatalogDao,
     private val player: PlayerSettings,
+    sessions: SessionRepository,
 ) : ViewModel() {
-    // Whether songs found online are left out everywhere.
+    // Whether the person leaves songs found online out everywhere.
     val libraryOnly: StateFlow<Boolean> =
-        player.prefs.map { it.libraryOnly }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        player.prefs.map { it.libraryOnlyChoice }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    // The server's Outside music, for the "Songs found online" group.
+    val outsideMusic: StateFlow<OutsideMusic> = sessions.outsideMusic
 
     fun setLibraryOnly(on: Boolean) {
         viewModelScope.launch { player.setLibraryOnly(on) }
@@ -66,6 +73,7 @@ fun LibraryPage(onBack: () -> Unit, highlight: String?, vm: LibrarySettingsViewM
     val count by vm.songCount.collectAsStateWithLifecycle()
     val folders by vm.library.folders.collectAsStateWithLifecycle()
     val libraryOnly by vm.libraryOnly.collectAsStateWithLifecycle()
+    val outsideMusic by vm.outsideMusic.collectAsStateWithLifecycle()
     val requestAccess = rememberAccessRequest(vm.library, access)
     val granted = access == Access.Granted
 
@@ -89,7 +97,9 @@ fun LibraryPage(onBack: () -> Unit, highlight: String?, vm: LibrarySettingsViewM
             if (!scanning) problem?.let { NoteRow(it, color = OctoColors.Error) }
         }
         SettingsGroup(title = "Songs found online", icon = OctoIcons.AddToLibrary) {
-            SwitchRow(SettingsIndex.LibraryOnly, libraryOnly, vm::setLibraryOnly, helper = LIBRARY_ONLY_HELP)
+            val group = librarySongsFoundOnlineGroup(outsideMusic)
+            if (group.showsSwitch) SwitchRow(SettingsIndex.LibraryOnly, libraryOnly, vm::setLibraryOnly, helper = LIBRARY_ONLY_HELP)
+            group.note?.let { NoteRow(it) }
         }
         if (folders.isNotEmpty()) {
             SettingsGroup(title = SettingsIndex.MusicFolders.title, icon = OctoIcons.Folder) {

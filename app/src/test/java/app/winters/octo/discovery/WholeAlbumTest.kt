@@ -44,6 +44,16 @@ class WholeAlbumTest {
         assertEquals(listOf("s9"), ownedAlbumSongs(sent, resolved).map { it.id })
     }
 
+    // Red when a library song with no number in its file shows none.
+    @Test
+    fun aLibrarySongWithNoNumberOfItsOwnTakesTheAlbums() {
+        val bare = track("t2", "Pyramid Song")
+        val sent = listOf(sent("s1", 1, outside = true), sent("t2", 2, outside = false), sent("t6", 9, outside = false))
+        val server = outsideAlbumSongs(sent, listOf(track("find:s1", "One"), bare, six))
+        val out = wholeAlbum(listOf(bare, six), server)
+        assertEquals(listOf("find:s1" to 1, "t2" to 2, "t6" to 6), out.map { it.id to it.trackNo })
+    }
+
     @Test
     fun theWholeAlbumKeepsTheServersOrder() {
         val server = listOf(track("find:s1", "One", 1), two, track("find:s3", "Three", 3), six)

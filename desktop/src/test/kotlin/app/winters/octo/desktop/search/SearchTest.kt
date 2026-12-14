@@ -1,7 +1,9 @@
 package app.winters.octo.desktop.search
 
 import app.winters.octo.desktop.FakeServer
+import app.winters.octo.desktop.downloadGrantForTests
 import app.winters.octo.desktop.library.LibraryIndex
+import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.desktop.songJson
 import app.winters.octo.desktop.ui.ringGlyph
 import app.winters.octo.discovery.albumShareLine
@@ -281,6 +283,22 @@ class SearchTest {
         scope.cancel()
     }
 
+    // A server with songs found online off: nothing is asked online, with
+    // the person's Library songs only off, the same way AppState builds it.
+    @Test
+    fun aServerWithSongsFoundOnlineOffIsAskedNothingOnline() {
+        val scope = CoroutineScope(Dispatchers.Default + Job())
+        val off = server.connection(listOf("$OCTO_ACQUISITIONS:1", "octoOutsideMusic:1"))
+        val settings = AppSettings()
+        assertFalse(settings.libraryOnlyChoice)
+        val model = SearchModel(off, { library }, { emptyList() }, scope, libraryOnly = { settings.libraryOnly(off.outsideMusic) })
+        model.type("karma")
+        assertEquals(OnlinePhase.Done, (model.state as SearchState.Done).online)
+        val streamOnly = server.connection(listOf("$OCTO_ACQUISITIONS:1", "octoOutsideMusic:2"))
+        assertFalse(settings.libraryOnly(streamOnly.outsideMusic))
+        scope.cancel()
+    }
+
     @Test
     fun theLibrarysOwnSearchMatchesEveryWordAnywhere() {
         val index = LibraryIndex(
@@ -341,7 +359,7 @@ class FetchesTest {
         var arrived = 0
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, onArrived = { arrived++ }, pollMs = 50)
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         assertEquals(FetchPhase.Waiting, fetches.phase("ext1"))
         withTimeout(5_000) { fetches.phases.first { it["ext1"] is FetchPhase.Downloading } }
         assertEquals(FetchPhase.Downloading(0.4f), fetches.phase("ext1"))
@@ -365,7 +383,7 @@ class FetchesTest {
         server.answer("getAcquisitions", """"acquisitions":{"acquisition":[]}""")
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, pollMs = 50, clock = ticking())
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         withTimeout(5_000) { fetches.phases.first { "ext1" !in it } }
         assertEquals(FetchPhase.None, fetches.phase("ext1"))
         scope.cancel()
@@ -377,7 +395,7 @@ class FetchesTest {
         server.answer("getAcquisitions", """"acquisitions":{"acquisition":[{"id":"ext1","state":"downloading","progress":0.4,"startedAt":"2026-09-27T10:00:00Z"}]}""")
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, pollMs = 50, clock = ticking())
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         withTimeout(5_000) { fetches.phases.first { it["ext1"] is FetchPhase.Downloading } }
         // The server restarted and its list is empty.
         server.answer("getAcquisitions", """"acquisitions":{"acquisition":[]}""")
@@ -392,7 +410,7 @@ class FetchesTest {
         server.answer("getAcquisitions", """"acquisitions":{"acquisition":[{"id":"ext1","state":"done","libraryId":"lib1","startedAt":"2026-09-27T10:00:00Z"}]}""")
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, pollMs = 50, clock = ticking())
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         withTimeout(5_000) { fetches.phases.first { it["ext1"] == FetchPhase.Done } }
         fetches.forgetGone { it == "lib1" }
         assertEquals(FetchPhase.Done, fetches.phase("ext1"))
@@ -407,7 +425,7 @@ class FetchesTest {
         server.answer("star")
         val scope = CoroutineScope(Dispatchers.Default + Job())
         val fetches = Fetches(server.client(), scope, pollMs = 50, clock = ticking())
-        fetches.request("ext1")
+        fetches.request("ext1", downloadGrantForTests())
         withTimeout(5_000) { while (server.calls.count { it.url.pathSegments.last() == "getAcquisitions" } < 3) kotlinx.coroutines.delay(20) }
         assertEquals(FetchPhase.Waiting, fetches.phase("ext1"))
         scope.cancel()

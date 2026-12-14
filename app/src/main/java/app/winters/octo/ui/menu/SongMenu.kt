@@ -17,9 +17,13 @@ import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.data.Upgrades
 import app.winters.octo.design.PopupPages
+import app.winters.octo.data.outsideMusic
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.discovery.Downloads
+import app.winters.octo.discovery.OutsideMode
 import app.winters.octo.discovery.asTrack
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.listening.TotalsFailed
 import app.winters.octo.offline.DownloadEntity
 import app.winters.octo.offline.DownloadStatus
@@ -171,7 +175,7 @@ val LocalSongMenu = staticCompositionLocalOf<SongMenuState> { error("No song men
 
 // The choices in a song's menu, in the order shown.
 enum class SongAction {
-    PlayNext, AddToQueue, StartRadio, DiscoveryRadio, Download, RequestCopy, AddToLastPlaylist, AddToPlaylist, RemoveFromPlaylist, Select, KeepOffline, FindFlac, ShareFile, Share, Like,
+    PlayNext, AddToQueue, StartRadio, DiscoveryRadio, Download, OutsideNote, RequestCopy, AddToLastPlaylist, AddToPlaylist, RemoveFromPlaylist, Select, KeepOffline, FindFlac, ShareFile, Share, Like,
     Rate, GoToAlbum, GoToArtist, SetAsSound, DeleteFromPhone, RemoveFromMyLibrary, DeleteFromDisk, Info, FixSong, FindSongs, TryAnotherVersion,
     Cast, Sound,
 }
@@ -215,7 +219,10 @@ fun menuPlace(context: SongMenuContext, albumId: String, artistId: String): Menu
 // add for a song found online (`requestCopy`), and a managed member can take
 // a library song out of their own library (`removeFromMine`). In the full
 // player the menu ends with where the music plays (Cast) and the Sound page,
-// for a found song as much as a library one.
+// for a found song as much as a library one. `outsideAdd` is what an add on
+// a song found online does for this account (None puts a note in its
+// place), and `savesOutside` is false on a server that does not save songs
+// found online, where looking for better copies and Find songs are left out.
 fun songActions(
     find: Boolean,
     radio: Boolean,
@@ -237,6 +244,8 @@ fun songActions(
     playlistAdds: Boolean = false,
     discoveryRadio: Boolean = false,
     fixSong: Boolean = false,
+    outsideAdd: OutsideAdd = OutsideAdd.Download,
+    savesOutside: Boolean = true,
 ): List<SongAction> = buildList {
     add(SongAction.PlayNext)
     add(SongAction.AddToQueue)
@@ -246,8 +255,8 @@ fun songActions(
     }
     if (find) {
         if (!owned) {
-            add(SongAction.Download)
-            if (requestCopy) add(SongAction.RequestCopy)
+            add(if (outsideAdd == OutsideAdd.None) SongAction.OutsideNote else SongAction.Download)
+            if (requestCopy && outsideAdd != OutsideAdd.None) add(SongAction.RequestCopy)
         }
         if (playlistAdds) {
             if (lastPlaylist) add(SongAction.AddToLastPlaylist)
@@ -262,7 +271,7 @@ fun songActions(
         if (place.inPlaylist) add(SongAction.RemoveFromPlaylist)
         if (place.selectable) add(SongAction.Select)
         if (offline) add(SongAction.KeepOffline)
-        if (upgrade) add(SongAction.FindFlac)
+        if (upgrade && savesOutside) add(SongAction.FindFlac)
         if (phone) add(SongAction.ShareFile)
         if (share) add(SongAction.Share)
         add(SongAction.Like)
@@ -278,7 +287,7 @@ fun songActions(
     }
     add(SongAction.Info)
     if (fixSong) add(SongAction.FixSong)
-    if (findSongs) add(SongAction.FindSongs)
+    if (findSongs && savesOutside) add(SongAction.FindSongs)
     if (!fixSong && find && !owned && place.inPlayer && streamVersions) add(SongAction.TryAnotherVersion)
     if (place.inPlayer) {
         add(SongAction.Cast)
@@ -292,7 +301,7 @@ fun songActions(
 // sounds. A hairline parts the groups.
 private val SongMenuOrder = listOf(
     listOf(SongAction.PlayNext, SongAction.AddToQueue, SongAction.StartRadio, SongAction.DiscoveryRadio),
-    listOf(SongAction.AddToLastPlaylist, SongAction.AddToPlaylist, SongAction.Like, SongAction.Rate, SongAction.Download, SongAction.RequestCopy, SongAction.KeepOffline, SongAction.FindFlac),
+    listOf(SongAction.AddToLastPlaylist, SongAction.AddToPlaylist, SongAction.Like, SongAction.Rate, SongAction.Download, SongAction.OutsideNote, SongAction.RequestCopy, SongAction.KeepOffline, SongAction.FindFlac),
     listOf(SongAction.GoToAlbum, SongAction.GoToArtist),
     listOf(SongAction.Share, SongAction.ShareFile, SongAction.SetAsSound, SongAction.Info, SongAction.FixSong, SongAction.FindSongs, SongAction.TryAnotherVersion, SongAction.Select),
     listOf(SongAction.RemoveFromPlaylist, SongAction.DeleteFromPhone, SongAction.RemoveFromMyLibrary, SongAction.DeleteFromDisk),
@@ -367,10 +376,15 @@ class SongMenuViewModel @Inject constructor(
     // Finds a start plays before their rows are written.
     private val finds: FindMap,
     sessions: SessionRepository,
+    // What an add on a song found online does.
+    private val outside: OutsideMode,
 ) : ViewModel() {
     val discoveryRadioAvailable: StateFlow<Boolean> = combine(playerSettings.prefs, sessions.state) { prefs, state ->
-        !prefs.libraryOnly && state is SessionState.SignedIn
+        !prefs.libraryOnly(state.outsideMusic) && state is SessionState.SignedIn
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    // The server's Outside music, for the menu's note and what it leaves out.
+    val outsideMusic: StateFlow<OutsideMusic> = sessions.outsideMusic
     val streamVersions: StateFlow<Boolean> = sessions.state
         .map { state -> (state as? SessionState.SignedIn)?.session?.let { offersStreamVersions(it.extensions) } == true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -488,7 +502,7 @@ class SongMenuViewModel @Inject constructor(
     }
 
     fun download(track: TrackEntity) {
-        viewModelScope.launch { downloads.request(track) }
+        viewModelScope.launch { outside.addOutside(track) }
     }
 
     // Plays the song at once and then songs like it, in place of the queue.

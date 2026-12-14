@@ -1,6 +1,7 @@
 package app.winters.octo.desktop
 
 import app.winters.octo.desktop.player.songsToSave
+import app.winters.octo.server.queueAfterMode
 import app.winters.octo.subsonic.Song
 
 // What the queue panel does to the queue, beyond playing: moving picked
@@ -100,6 +101,15 @@ fun AppState.setAutoplay(on: Boolean) = settings.update { it.copy(playback = it.
 
 // "Library songs only": songs found online are left out everywhere.
 fun AppState.setLibraryOnly(on: Boolean) {
-    settings.update { it.copy(libraryOnly = on) }
+    settings.update { it.copy(libraryOnlyChoice = on) }
     search?.again()
+}
+
+// Songs found online leave the queue while the server has them off, as one
+// edit, and the notice says how many left.
+fun AppState.leaveFoundSongs() {
+    val after = queueAfterMode(player.state.value.queue, outsideMusic) { it.song.isExternal }
+    if (after.dropped == 0) return
+    player.remove(after.left.map { it.key })
+    after.notice?.let { passingNotice(it) }
 }

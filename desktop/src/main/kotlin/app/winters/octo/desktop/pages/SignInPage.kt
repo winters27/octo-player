@@ -2,37 +2,31 @@ package app.winters.octo.desktop.pages
 
 import androidx.compose.animation.AnimatedVisibility
 import app.winters.octo.design.PopupHost
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.ScrollableDefaults
-import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,31 +39,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.innerShadow
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.connection.AdvancedGroup
 import app.winters.octo.connection.AdvancedRow
@@ -80,20 +60,30 @@ import app.winters.octo.connection.signInOpen
 import app.winters.octo.design.AccentButton
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.ControlHeight
-import app.winters.octo.design.FloatingGlaze
+import app.winters.octo.design.FrameSize
+import app.winters.octo.design.GlazeButton
 import app.winters.octo.design.GlazeCapsule
+import app.winters.octo.design.HorizonColumn
+import app.winters.octo.design.HorizonMeasures
+import app.winters.octo.design.HorizonPlan
+import app.winters.octo.design.HorizonScene
+import app.winters.octo.design.HorizonState
+import app.winters.octo.design.HorizonTitle
+import app.winters.octo.design.JoinedDivider
+import app.winters.octo.design.JoinedPanel
 import app.winters.octo.design.LocalFocusVisibility
-import app.winters.octo.design.LocalOctoSurfaces
 import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.OctoColors
+import app.winters.octo.design.OctoDuration
 import app.winters.octo.design.OctoIcons
-import app.winters.octo.design.OctoTooltip
 import app.winters.octo.design.OctoType
 import app.winters.octo.design.PopupPadding
 import app.winters.octo.design.Space
 import app.winters.octo.design.TextAction
 import app.winters.octo.design.Txt
-import app.winters.octo.design.hoverLift
+import app.winters.octo.design.WideButton
+import app.winters.octo.design.crispPainter
+import app.winters.octo.design.saidAfter
 import app.winters.octo.design.scrollFades
 import app.winters.octo.design.scrollbar
 import app.winters.octo.desktop.AppState
@@ -105,13 +95,15 @@ import app.winters.octo.desktop.server.SwitchOutcome
 import app.winters.octo.desktop.server.TestOutcome
 import app.winters.octo.desktop.server.familyPlatform
 import app.winters.octo.desktop.settings.name
-import app.winters.octo.desktop.ui.LocalKeyColour
-import app.winters.octo.desktop.ui.keyRim
+import app.winters.octo.desktop.system.OctopusBoxPainter
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.subsonic.gateway.GatewayKind
 import app.winters.octo.subsonic.shownAddress
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
@@ -125,8 +117,16 @@ import kotlin.math.roundToInt
 // before anything is sent. A failure that met a sign-in page in front of
 // the server opens its group, calls the failure out there and brings it into
 // view.
+//
+// It fills the window, title bar and all: Octo's octopus on a planet's lit
+// edge (HorizonScene), and on the planet the title and its line, the fields
+// joined in one panel, the notes, the wide button with what the last try
+// came to under it, the small ways, Advanced, and the other servers. The
+// scene lies behind the scroll and moves with it. `above` is what shows
+// under the title bar over the form (a banner); pop-ups frost the page
+// through `backdrop`.
 @Composable
-fun SignInPage(app: AppState, backdrop: HazeState) {
+fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit = {}) {
     val form = app.signInForm
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
@@ -270,167 +270,225 @@ fun SignInPage(app: AppState, backdrop: HazeState) {
     CalloutEffect(form.keyPending, host, { places.key }) { form.keyShown() }
     CalloutEffect(form.certificatePending, host, { places.special }) { form.certificatePending = false }
 
-    // While the certificate is asked about, the card steps back behind it.
+    // While the certificate is asked about, the form steps back behind it.
     val asking by animateFloatAsState(if (form.question != null) 0.35f else 1f, label = "asking")
-    // While Advanced is open, the place its opening glide lifts the card to
-    // is the scroll's floor: the room's middle when the open card fits, else
-    // its top with the words at their own top. A wheel or drag turned back
-    // stops there, so nothing but closing Advanced lowers the open card from
-    // where it sits balanced, and the card's bar counts from there. The pin
-    // while Advanced is open, else 0.
-    val openPin = remember(form) { mutableIntStateOf(0) }
-    val floor = remember(scroll, openPin) { { minOf(openPin.intValue, scroll.maxValue) } }
-    val hold = remember(scroll, floor) { HoldPast(scroll, floor) }
+    val density = LocalDensity.current
+    val light = rememberHazeState()
+    val scene = remember { HorizonState() }
+    val octopus = remember { OctopusBoxPainter() }
+    val come = rememberComingIn()
+    val titleBar = with(density) { FrameSize.TitleBar.roundToPx() }
+    // How far under the window's top the form's view starts: under the title
+    // bar, and under a banner when one shows.
+    var from by remember { mutableIntStateOf(titleBar) }
+    val joining = form.invite != null || form.handOver != null
+    val submit = { if (joining) go() else signIn() }
+    val held = app.switching != null
+    val (title, lines) = form.head
     CompositionLocalProvider(LocalCalloutHost provides host) {
-        // A wheel turned anywhere on the page scrolls the card, as it does
-        // over the card itself, and both are held at the floor.
-        val reverse = ScrollableDefaults.reverseDirection(LocalLayoutDirection.current, Orientation.Vertical, reverseScrolling = false)
-        BoxWithConstraints(Modifier.fillMaxSize().alpha(asking).nestedScroll(hold).scrollable(scroll, Orientation.Vertical, reverseDirection = reverse)) {
-            // On a short window the card packs tighter, so Sign in shows without scrolling.
-            val short = maxHeight < ShortWindow
-            val pad = if (short) 12.dp else 32.dp
-            val density = LocalDensity.current
-            // The card and what is under it, measured with Advanced closed:
-            // while Advanced's groups are drawn (open, or fading out) the
-            // card rests where it was centered, its pin, and the scroll
-            // lifts it from there.
-            var closedHeight by remember(form) { mutableIntStateOf(-1) }
-            var advancedShown by remember(form) { mutableStateOf(false) }
-            val pinned = (form.advancedOpen || advancedShown) && closedHeight >= 0
-            val pinTop = if (pinned) with(density) { ((maxHeight - pad * 2 - closedHeight.toDp()) / 2).coerceAtLeast(0.dp) } else 0.dp
-            val pinPx = with(density) { pinTop.roundToPx() }
-            SideEffect { openPin.intValue = if (form.advancedOpen) pinPx else 0 }
-            // Advanced opening glides the card up from its pin as the groups
-            // fade in, until the open card sits balanced: in the middle of
-            // the room when it fits there (the scroll's end, see SignInCard),
-            // else at the room's top with its words scrolling inside. Opened
-            // from its head, the same glide goes on, if it must, until the
-            // first group's title and the top of its card show over the soft
-            // foot. A callout, or a key or certificate row asked for, brings
-            // its own part up instead. Closing under a lifted card takes the
-            // card back down to its pin, and its words back to their top, as
-            // the groups fade out.
-            val fade = advancedFade()
-            val still = LocalReduceMotion.current
-            val peek = with(density) { (AdvancedPeek + PageFade).roundToPx() }
-            LaunchedEffect(form.advancedOpen) {
-                if (form.advancedOpen) {
-                    val head = places.openedFromHead
-                    places.openedFromHead = false
-                    if (form.calloutPending || form.keyPending || form.certificatePending) return@LaunchedEffect
-                    // The open card is laid out by the next frame.
-                    withFrameNanos { }
-                    val lift = if (pinTop > 0.dp) minOf(with(density) { pinTop.roundToPx() }, scroll.maxValue) else 0
-                    val reveal = if (head) revealTarget(scroll, content, places.advanced, peek) else 0
-                    val target = maxOf(lift, reveal).coerceAtMost(scroll.maxValue)
-                    if (target <= scroll.value) return@LaunchedEffect
-                    if (still) scroll.scrollTo(target) else scroll.glideTo(target, fade)
-                    return@LaunchedEffect
-                }
-                if (pinTop == 0.dp || scroll.value == 0) return@LaunchedEffect
-                if (still) scroll.scrollTo(0) else scroll.glideTo(0, fade)
-            }
-            // The card takes the room between the page's ends, over the
-            // other servers, resting `pinTop` under its top. A scroll toward
-            // the end first lifts the whole card, to the top or, when it fits,
-            // to the middle, then moves its words inside it (see SignInCard).
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(vertical = pad),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = if (pinned) Arrangement.Top else Arrangement.Center,
-            ) {
-                Column(
-                    Modifier.weight(1f, fill = false).onSizeChanged { if (!pinned && !form.advancedOpen && !advancedShown) closedHeight = it.height },
-                    horizontalAlignment = Alignment.CenterHorizontally,
+        // Pop-ups over the page frost all of it.
+        BoxWithConstraints(Modifier.fillMaxSize().hazeSource(backdrop)) {
+            val plan = HorizonPlan(maxWidth, maxHeight, window = true, over =with(density) { (from - titleBar).toDp() })
+            val measures = remember(form, title, plan, density.fontScale) { HorizonMeasures() }
+            val tight = plan.short
+            HorizonScene(scene, plan, octopus, "Octo", light, scrolled = { scroll.value }, mark = { come.mark.value }, busy = form.busy)
+            Column(Modifier.fillMaxSize().padding(top = FrameSize.TitleBar)) {
+                above()
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onGloballyPositioned { from = titleBar + it.positionInParent().y.roundToInt() }
+                        .alpha(asking)
+                        .scrollbar(scroll)
+                        .scrollFades(scroll, PageFade, eased = true)
+                        .verticalScroll(scroll),
                 ) {
-                    SignInCard(backdrop, short, scroll, pinTop, floor, onContent = { content = it }, modifier = Modifier.weight(1f, fill = false)) {
-                        Txt("Octo", OctoType.display)
-                        Txt(
-                            when {
-                                form.invite != null -> "Sign up for your family's Octo server."
-                                form.handOver != null -> "Signing in with the login from your other device."
-                                else -> SIGN_IN_INTRO
-                            },
-                            OctoType.bodySmall,
-                            OctoColors.TextSecondary,
-                            maxLines = 3,
-                        )
-
-                        val address: @Composable () -> Unit = {
-                            FormFieldRow(
-                                SignInWords.SERVER_ADDRESS,
-                                value = form.address,
-                                onChange = { if (!form.takeJoinLink(it, app.switching != null)) form.typeAddress(it) },
-                                placeholder = SignInWords.REQUIRED,
-                                leading = { SchemeToggle(form.scheme.prefix, form::toggleScheme, enabled = !form.addressLocked) },
-                                onSubmit = { if (form.invite != null || form.handOver != null) go() else signIn() },
-                                focus = if (form.startsAtPassword) null else first,
-                                readOnly = form.addressLocked,
+                    HorizonColumn(
+                        scene,
+                        plan,
+                        measures,
+                        from = from,
+                        end = with(density) { (if (tight) 4.dp else 28.dp).roundToPx() },
+                        modifier = Modifier.fillMaxWidth().onGloballyPositioned { content = it },
+                        spare = if (form.url == null) with(density) { ConnectionNoteRoom.roundToPx() } else 0,
+                        head = { HorizonTitle(title, lines, plan, Modifier.comingIn(come.words, come)) },
+                        form = {
+                            Column(Modifier.fillMaxWidth().padding(top = if (tight) 12.dp else 30.dp).comingIn(come.fields, come)) {
+                                JoinedPanel(light) {
+                                    JoinedFieldRow(
+                                        SignInWords.SERVER_ADDRESS,
+                                        OctoIcons.Globe,
+                                        value = form.address,
+                                        onChange = { if (!form.takeJoinLink(it, app.switching != null)) form.typeAddress(it) },
+                                        placeholder = SignInWords.REQUIRED,
+                                        leading = { JoinedScheme(form.scheme.prefix, form::toggleScheme, enabled = !form.addressLocked) },
+                                        onSubmit = submit,
+                                        focus = if (form.startsAtPassword) null else first,
+                                        readOnly = form.addressLocked,
+                                    )
+                                    JoinedDivider()
+                                    if (joining) JoinRows(form, submit) else SignInRows(form, submit, places, if (form.startsAtPassword) first else null)
+                                }
+                                CompositionLocalProvider(LocalNoteRoom provides JoinedNoteRoom) {
+                                    Notes {
+                                        ConnectionNotes(form)
+                                        JoinNote(form)
+                                    }
+                                    val top = Modifier.padding(top = if (tight) 10.dp else 16.dp)
+                                    val arrow = crispPainter(OctoIcons.ArrowBack)
+                                    when {
+                                        form.invite != null -> WideButton("Sign up", ::go, top, enabled = form.inviteReady && !held, loading = form.busy, arrow = arrow)
+                                        form.handOver != null -> if (!form.busy) WideButton("Try again", ::go, top, enabled = !held, arrow = arrow)
+                                        else -> WideButton("Sign in", ::signIn, top, enabled = form.ready && !held, loading = form.busy, arrow = arrow)
+                                    }
+                                    Notes(Modifier.saidAfter(measures)) {
+                                        ResultLine(form)
+                                        LinkNote(form)
+                                    }
+                                }
+                                SmallWays(form, held, ::test, Modifier.padding(top = if (tight) 8.dp else 12.dp))
+                                AdvancedHead(form, places, Modifier.padding(top = if (tight) 0.dp else 14.dp))
+                            }
+                        },
+                        groups = {
+                            AdvancedGroups(
+                                app,
+                                form,
+                                submit,
+                                places,
+                                replacingId = if (joining) null else form.signsInAgainTo,
+                                url = form.handOver?.base?.toHttpUrlOrNull() ?: form.url,
+                                home = form.homeUrl,
                             )
-                        }
-
-                        if (form.invite != null || form.handOver != null) {
-                            LinkCard(form, ::go, places, address = address, addressNotes = { ConnectionNotes(form) })
-                            LinkFooter(form, ::go, onLeave = form::leaveLink, held = app.switching != null)
-                            Advanced(app, form, ::go, places, replacingId = null, url = form.handOver?.base?.toHttpUrlOrNull() ?: form.url, home = form.homeUrl, revealsItself = false, headRoom = AdvancedHeadRoom, onShown = { advancedShown = it })
-                            return@SignInCard
-                        }
-
-                        FormGroup(null, notes = { ConnectionNotes(form) }) {
-                            address()
-                            FormFieldRow(
-                                SignInWords.USERNAME,
-                                optional = form.useApiKey,
-                                value = form.username,
-                                onChange = {
-                                    form.username = it
-                                    form.result = null
-                                },
-                                placeholder = if (form.useApiKey) "" else SignInWords.REQUIRED,
-                                onSubmit = ::signIn,
-                            )
-                            SecretRow(form, ::signIn, places, if (form.startsAtPassword) first else null)
-                            FormSwitchRow(
-                                if (form.useApiKey) "Remember API key" else "Remember password",
-                                rememberCaption(form.rememberPassword),
-                                form.rememberPassword,
-                            ) { form.rememberPassword = it }
-                        }
-
-                        ResultLine(form)
-                        LinkNote(form)
-                        val held = app.switching != null
-                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                            GlazeCapsule(null, "Test connection", ::test, enabled = form.ready && !held)
-                            AccentButton("Sign in", ::signIn, Modifier.widthIn(min = 150.dp), enabled = form.ready && !held, loading = form.busy, size = ButtonSize.Medium)
-                        }
-                        // An invite, or a sign-in link from another device, copied
-                        // anywhere. Under the buttons, on their right edge: its words,
-                        // not its hover pill, end there.
-                        TextAction("Paste a family link", {
-                            val text = clipboardText()
-                            if (text == null || !form.takeJoinLink(text, app.switching != null)) form.result = false to "The clipboard holds no family link. Copy the link from your invite or your other device first."
-                        }, Modifier.align(Alignment.End).offset(x = Space.L), enabled = !held, icon = OctoIcons.Family)
-
-                        Advanced(app, form, ::signIn, places, replacingId = form.signsInAgainTo, url = form.url, home = form.homeUrl, revealsItself = false, headRoom = AdvancedHeadRoom, onShown = { advancedShown = it })
-                    }
-                    OtherServers(app)
+                        },
+                        foot = { OtherServers(app) },
+                    )
                 }
             }
         }
     }
 }
 
-private val CardShape = RoundedCornerShape(22.dp)
+// The room the note on how the form connects takes once an address is typed.
+private val ConnectionNoteRoom = 30.dp
 
-// Extra room over Advanced's head on the card, so the head sits closer to
-// the groups it opens than to the buttons above it and reads as their head.
-private val AdvancedHeadRoom = 12.dp
+// How the page comes in: the light with the octopus, then the words, then
+// the fields, a beat apart, each rising a little; with motion reduced they
+// only fade.
+private class ComingIn(val still: Boolean) {
+    val mark = Animatable(0f)
+    val words = Animatable(0f)
+    val fields = Animatable(0f)
+}
 
-// The other servers kept here, under the card, to open one of them instead.
-// One whose password is kept opens at once; otherwise the card fills in
+@Composable
+private fun rememberComingIn(): ComingIn {
+    val still = LocalReduceMotion.current
+    val come = remember { ComingIn(still) }
+    LaunchedEffect(come) {
+        listOf(come.mark to 0L, come.words to WORDS_AFTER_MS, come.fields to FIELDS_AFTER_MS).forEach { (part, after) ->
+            launch {
+                if (!still) delay(after)
+                part.animateTo(1f, if (still) tween(OctoDuration.Neutral) else spring(dampingRatio = 1f, stiffness = 90f))
+            }
+        }
+    }
+    return come
+}
+
+private const val WORDS_AFTER_MS = 120L
+private const val FIELDS_AFTER_MS = 220L
+
+private fun Modifier.comingIn(part: Animatable<Float, *>, come: ComingIn): Modifier = graphicsLayer {
+    alpha = part.value.coerceIn(0f, 1f)
+    translationY = if (come.still) 0f else (1f - part.value) * 14.dp.toPx()
+}
+
+// A plain sign-in's joined rows: who signs in, unless the server already
+// says (`username` false), the password or with API key the key in its place,
+// and with `remember` whether Octo keeps it. The key row says where it is,
+// for the scroll that brings it into view once it is asked for. A kept
+// secret's empty field reads Unchanged.
+@Composable
+internal fun SignInRows(form: SignInForm, submit: () -> Unit, places: FormPlaces, focus: FocusRequester?, username: Boolean = true, remember: Boolean = true) {
+    if (username) {
+        JoinedFieldRow(
+            SignInWords.USERNAME,
+            OctoIcons.Artist,
+            optional = form.useApiKey,
+            value = form.username,
+            onChange = {
+                form.username = it
+                form.result = null
+            },
+            placeholder = if (form.useApiKey) "" else SignInWords.REQUIRED,
+            onSubmit = submit,
+        )
+        JoinedDivider()
+    }
+    if (form.useApiKey) {
+        JoinedFieldRow(
+            SignInWords.API_KEY,
+            OctoIcons.Key,
+            value = form.apiKey,
+            onChange = {
+                form.apiKey = it
+                form.result = null
+            },
+            placeholder = if (form.keepsKey) SignInWords.UNCHANGED else SignInWords.REQUIRED,
+            secret = true,
+            onSubmit = submit,
+            focus = focus,
+            modifier = Modifier.onGloballyPositioned { places.key = it },
+        )
+    } else {
+        JoinedFieldRow(
+            SignInWords.PASSWORD,
+            OctoIcons.Lock,
+            value = form.password,
+            onChange = {
+                form.password = it
+                form.result = null
+            },
+            placeholder = if (form.keepsPassword) SignInWords.UNCHANGED else SignInWords.REQUIRED,
+            secret = true,
+            onSubmit = submit,
+            focus = focus,
+        )
+    }
+    if (!remember) return
+    JoinedDivider()
+    JoinedSwitchRow(
+        if (form.useApiKey) "Remember API key" else "Remember password",
+        rememberCaption(form.rememberPassword),
+        form.rememberPassword,
+    ) { form.rememberPassword = it }
+}
+
+// The small ways under the wide button, on its right edge: testing the
+// connection and pasting a family link (an invite, or a sign-in link from
+// another device, copied anywhere); for a link, the way back out of it.
+// Nothing leaves a link while its request commits.
+@Composable
+private fun SmallWays(form: SignInForm, held: Boolean, test: () -> Unit, modifier: Modifier) {
+    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            form.invite != null -> GlazeButton("Sign in with a password instead", form::leaveLink, enabled = !form.committing, size = ButtonSize.Small)
+            form.handOver != null -> GlazeButton("Cancel", form::leaveLink, enabled = !form.committing, size = ButtonSize.Small)
+            else -> {
+                GlazeButton("Test connection", test, enabled = form.ready && !held, size = ButtonSize.Small)
+                GlazeButton("Paste a family link", {
+                    val text = clipboardText()
+                    if (text == null || !form.takeJoinLink(text, held)) form.result = false to "The clipboard holds no family link. Copy the link from your invite or your other device first."
+                }, enabled = !held, size = ButtonSize.Small, icon = crispPainter(OctoIcons.Family))
+            }
+        }
+    }
+}
+
+// The other servers kept here, under the form, to open one of them instead.
+// One whose password is kept opens at once; otherwise the form fills in
 // with it and asks for the password.
 @Composable
 private fun OtherServers(app: AppState) {
@@ -442,9 +500,9 @@ private fun OtherServers(app: AppState) {
     // or sealed sign-in held) is never replaced by another server's.
     val form = app.signInForm
     val open = signInOpen(form.busy, form.question != null, form.received != null, form.signedUp != null)
-    Column(Modifier.padding(top = 16.dp).width(480.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.padding(top = 16.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Txt(if (app.switching != null) "Opening ${app.switching?.name}" else "Or open another of your servers", OctoType.caption, OctoColors.TextMuted)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), modifier = Modifier.padding(top = 4.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), modifier = Modifier.padding(top = 4.dp)) {
             others.take(4).forEach { server ->
                 TextAction(server.name, {
                     if (server.signedOut) {
@@ -464,178 +522,16 @@ private fun OtherServers(app: AppState) {
     }
 }
 
-// Below this height the card packs tighter.
-private val ShortWindow = 720.dp
-
-// The one card of the sign-in: frosted glass over Octo's colors, with a
-// rim that takes a hint of the key color. Its words scroll on `scroll`
-// through the room `modifier` gives it, starting `pin` under the room's
-// top. That one scroll does both moves: its first `pin` lifts the glass
-// with its words up to the room's top, and past that the glass holds there
-// while the words move inside it, fading at its ends. Scrolled back, the
-// words reach their top before the glass comes down. With a pin, words that
-// fit the room have half the room they leave added after them, so the
-// scroll ends with the card in the room's middle. The glass reaches from
-// its words' top to their end, or to the room's foot, and never leaves the
-// room, so its frost is drawn wherever it is. Its bar counts from `rest`,
-// the least a scroll back reaches. `onContent` hears where the scroll's
-// child is, for the callout.
-@Composable
-private fun SignInCard(
-    backdrop: HazeState,
-    short: Boolean,
-    scroll: ScrollState,
-    pin: Dp,
-    rest: () -> Int,
-    onContent: (LayoutCoordinates) -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val key = LocalKeyColour.current
-    val inset = if (short) 20.dp else 32.dp
-    val pinPx = with(LocalDensity.current) { pin.roundToPx() }
-    val insetPx = with(LocalDensity.current) { inset.roundToPx() }
-    // How far under the room's top the glass starts: the pin, less what of
-    // it the scroll has used. The words' scroll fills the whole room and sits
-    // that far up inside the glass, so where the glass is never moves the
-    // words; only the scroll does.
-    val glassTop = remember(scroll, pinPx) { derivedStateOf { (pinPx - scroll.value).coerceAtLeast(0) } }
-    val measures = remember { CardMeasures() }
-    FloatingGlaze(
-        backdrop = backdrop,
-        modifier = modifier
-            .width(480.dp)
-            .layout { measurable, constraints ->
-                val glass = measurable.measure(constraints)
-                val top = glassTop.value
-                layout(glass.width, glass.height + top) { glass.place(0, top) }
-            }
-            // The bar runs between the corner arcs. Its resting thumb says
-            // there is more while words run past the card even once it is
-            // lifted to the top: not for the lift alone, nor for the card's
-            // own empty padding at its foot.
-            .scrollbar(scroll, bottom = CardBarEnds, resting = scroll.maxValue > pinPx + insetPx, top = CardBarEnds, start = rest),
-        shape = CardShape,
-        film = CardFilm,
-        frost = 20f,
-        saturation = 1.8f,
-    ) {
-        Box(Modifier.matchParentSize().innerShadow(CardShape, Shadow(radius = 0.dp, spread = 1.dp, color = keyRim(key))).testTag(SIGN_IN_CARD_TAG))
-        // Secondary words a touch toward the main words: on the groups' glaze
-        // over this film the theme's own read 6.6:1, under the 7:1 they need.
-        val surfaces = LocalOctoSurfaces.current
-        CompositionLocalProvider(LocalOctoSurfaces provides surfaces.copy(secondary = lerp(surfaces.secondary, surfaces.text, 0.12f))) {
-            Layout(
-                content = {
-                    Column(
-                        Modifier.fillMaxWidth().padding(inset),
-                        verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 12.dp),
-                        content = content,
-                    )
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .layout { measurable, constraints ->
-                        measures.room = if (constraints.hasBoundedHeight) constraints.maxHeight else 0
-                        val room = measurable.measure(constraints)
-                        val top = glassTop.value
-                        val bottom = minOf(room.height, measures.wordsEnd - scroll.value)
-                        layout(room.width, (bottom - top).coerceAtLeast(0)) { room.place(0, -top) }
-                    }
-                    .scrollFades(scroll, PageFade, eased = true)
-                    .verticalScroll(scroll)
-                    .onGloballyPositioned(onContent),
-            ) { measurables, constraints ->
-                // The scroll's content: the pin, the words, and with a pin,
-                // half of the room the words leave.
-                val words = measurables.single().measure(constraints)
-                val tail = if (pinPx > 0) ((measures.room - words.height) / 2).coerceAtLeast(0) else 0
-                measures.wordsEnd = pinPx + words.height
-                layout(words.width, pinPx + words.height + tail) { words.place(0, pinPx) }
-            }
-        }
-    }
-}
-
-// What the card's layout hands from step to step within one measure, all
-// on the scroll's one node: the room the card may take, read before its
-// words are measured, and where the words end in the scroll, read after.
-private class CardMeasures {
-    var room = 0
-    var wordsEnd = 0
-}
-
-// Keeps a wheel or drag toward the start from taking `scroll` back past
-// `floor`: what would go under it is given up, so nothing moves. A scroll
-// the page sets itself (a glide, a callout, the bar's drag) is not held.
-private class HoldPast(private val scroll: ScrollState, private val floor: () -> Int) : NestedScrollConnection {
-    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        val stop = floor()
-        // A positive y is toward the start: a scroll passes the gesture on
-        // as it comes, and turns it round only for its own state.
-        if (available.y <= 0f || stop <= 0) return Offset.Zero
-        val room = (scroll.value - stop).coerceAtLeast(0).toFloat()
-        return Offset(0f, (available.y - room).coerceAtLeast(0f))
-    }
-}
-
-// The card's glass, for finding it in tests.
-internal const val SIGN_IN_CARD_TAG = "sign-in-card"
-
-// How far the card's scrollbar keeps from its top and foot: past the
-// corner arcs, less the bar's own 3 inset.
-private val CardBarEnds = 19.dp
-
-// The line under Octo's name on the page. A no-break space keeps its last
-// two words together, so where it wraps (Linux's wider faces at 130%) a line
-// never ends on one word.
-internal const val SIGN_IN_INTRO = "Sign in to your music server. Any Subsonic, Navidrome or Octo server works."
+// The two lines under a fresh page's title. A no-break space keeps the
+// second's last two words together, so where it wraps (Linux's wider faces at
+// 130%) a line never ends on one word.
+internal const val SIGN_IN_INTRO = "Sign in to your music server."
+internal const val SIGN_IN_KINDS = "Any Subsonic, Navidrome or Octo server works."
 
 // The line under Remember password, saying what the switch does as it is
-// set, its last two words kept together as the intro's are.
+// set, its last two words kept together the same way.
 internal fun rememberCaption(on: Boolean): String =
     if (on) "On, Octo keeps it on this computer and signs in by itself." else "Off, Octo asks again each time it opens."
-
-// The card's film: a dark gray that lets the colors through, as dark as
-// every word on the card needs over the brightest of them (main and
-// secondary words 7:1, muted words 4.5:1).
-private val CardFilm = Color(0xFF1A1A1E).copy(alpha = 0.79f)
-
-// The password, or with API key the key in its place. The key row says
-// where it is, for the scroll that brings it into view once it is asked
-// for. A kept secret's empty field reads Unchanged.
-@Composable
-internal fun SecretRow(form: SignInForm, submit: () -> Unit, places: FormPlaces, focus: FocusRequester?) {
-    if (form.useApiKey) {
-        Box(Modifier.fillMaxWidth().onGloballyPositioned { places.key = it }) {
-            FormFieldRow(
-                SignInWords.API_KEY,
-                value = form.apiKey,
-                onChange = {
-                    form.apiKey = it
-                    form.result = null
-                },
-                placeholder = if (form.keepsKey) SignInWords.UNCHANGED else SignInWords.REQUIRED,
-                secret = true,
-                onSubmit = submit,
-                focus = focus,
-            )
-        }
-    } else {
-        FormFieldRow(
-            SignInWords.PASSWORD,
-            value = form.password,
-            onChange = {
-                form.password = it
-                form.result = null
-            },
-            placeholder = if (form.keepsPassword) SignInWords.UNCHANGED else SignInWords.REQUIRED,
-            secret = true,
-            onSubmit = submit,
-            focus = focus,
-        )
-    }
-}
 
 // How the connection travels, under the main card: across the internet
 // unencrypted it is an error first (for an API key, the words that say the
@@ -670,51 +566,48 @@ internal fun ResultLine(form: SignInForm) {
 // joining, where the link decides), and special setups (custom headers and
 // the client certificate, whose row resolves `replacingId`, `url` and `home`
 // as the request does). Groups come in the shared order and fade in and out;
-// `onShown` hears true once they are drawn and false once their fade out
-// ends. Opened from its head, Advanced glides its scroll on until its first
-// group's title and the top of its card show over the soft foot, unless its
-// host does that in a glide of its own (`revealsItself` false: the page,
-// which lifts its card in the same motion). `headRoom` is extra room over
-// the head, outside its hover pill.
+// Opened from its head, Advanced glides its scroll on until its first
+// group's title and the top of its card show over the soft foot; closed, it
+// glides back over the room the groups leave as they fade.
 @Composable
-internal fun ColumnScope.Advanced(
-    app: AppState,
-    form: SignInForm,
-    submit: () -> Unit,
-    places: FormPlaces,
-    replacingId: String?,
-    url: HttpUrl?,
-    home: HttpUrl?,
-    revealsItself: Boolean = true,
-    headRoom: Dp = 0.dp,
-    onShown: (Boolean) -> Unit = {},
-) {
-    AdvancedHead(form.advancedOpen, Modifier.padding(top = headRoom)) {
+internal fun Advanced(app: AppState, form: SignInForm, submit: () -> Unit, places: FormPlaces, replacingId: String?, url: HttpUrl?, home: HttpUrl?) {
+    AdvancedHead(form, places)
+    AdvancedGroups(app, form, submit, places, replacingId, url, home)
+}
+
+@Composable
+private fun AdvancedHead(form: SignInForm, places: FormPlaces, modifier: Modifier = Modifier) {
+    AdvancedHead(form.advancedOpen, modifier) {
         form.advancedOpen = !form.advancedOpen
         places.openedFromHead = form.advancedOpen
     }
-    if (revealsItself) {
-        val host by rememberUpdatedState(LocalCalloutHost.current)
-        val still = LocalReduceMotion.current
-        val fade = advancedFade()
-        val peek = with(LocalDensity.current) { (AdvancedPeek + (host?.fade ?: 0.dp)).roundToPx() }
-        LaunchedEffect(form.advancedOpen) {
-            if (!form.advancedOpen || !places.openedFromHead) return@LaunchedEffect
-            places.openedFromHead = false
-            // The open groups are laid out by the next frame.
-            withFrameNanos { }
-            val at = host ?: return@LaunchedEffect
-            val target = revealTarget(at.scroll, at.content, places.advanced, peek).coerceAtMost(at.scroll.maxValue)
-            if (target <= at.scroll.value) return@LaunchedEffect
-            if (still) at.scroll.scrollTo(target) else at.scroll.glideTo(target, fade)
+}
+
+@Composable
+private fun AdvancedGroups(app: AppState, form: SignInForm, submit: () -> Unit, places: FormPlaces, replacingId: String?, url: HttpUrl?, home: HttpUrl?) {
+    val host by rememberUpdatedState(LocalCalloutHost.current)
+    val still = LocalReduceMotion.current
+    val fade = advancedFade()
+    val peek = with(LocalDensity.current) { (AdvancedPeek + (host?.fade ?: 0.dp)).roundToPx() }
+    LaunchedEffect(form.advancedOpen) {
+        if (!form.advancedOpen) {
+            val scroll = host?.scroll ?: return@LaunchedEffect
+            val groups = places.advanced?.takeIf { it.isAttached }?.size?.height ?: return@LaunchedEffect
+            val target = (scroll.maxValue - groups).coerceAtLeast(0)
+            if (!still && target < scroll.value) scroll.glideTo(target, fade)
+            return@LaunchedEffect
         }
+        if (!places.openedFromHead) return@LaunchedEffect
+        places.openedFromHead = false
+        if (form.calloutPending || form.keyPending || form.certificatePending) return@LaunchedEffect
+        // The open groups are laid out by the next frame.
+        withFrameNanos { }
+        val at = host ?: return@LaunchedEffect
+        val target = revealTarget(at.scroll, at.content, places.advanced, peek).coerceAtMost(at.scroll.maxValue)
+        if (target <= at.scroll.value) return@LaunchedEffect
+        if (still) at.scroll.scrollTo(target) else at.scroll.glideTo(target, fade)
     }
-    val shown by rememberUpdatedState(onShown)
     AnimatedVisibility(form.advancedOpen, enter = fadeIn(advancedFade()), exit = fadeOut(advancedFade())) {
-        DisposableEffect(Unit) {
-            shown(true)
-            onDispose { shown(false) }
-        }
         val layout = form.layout
         Column(
             Modifier.fillMaxWidth().padding(top = Space.M).onGloballyPositioned { places.advanced = it },
@@ -895,30 +788,6 @@ private fun SpecialSetups(
 @Composable
 internal fun LinkNote(form: SignInForm) {
     form.linkNote?.let { FormNote(it) }
-}
-
-// The scheme at the start of the address: a small darker pill set into
-// the field that switches between https:// and http:// when clicked. On a
-// light theme a faint shade of the words' own ink. Not `enabled`, it only
-// shows the scheme.
-@Composable
-internal fun SchemeToggle(prefix: String, onClick: () -> Unit, enabled: Boolean = true) {
-    val shape = RoundedCornerShape(8.dp)
-    val other = if (prefix == "https://") "http://" else "https://"
-    val fill = if (LocalOctoSurfaces.current.light) OctoColors.TextPrimary.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.35f)
-    OctoTooltip("Switch to $other") {
-        Box(
-            Modifier
-                .focusProperties { canFocus = false }
-                .background(fill, shape)
-                .hoverLift(shape, clickable = enabled)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = "Switch to $other" }
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-        ) {
-            Txt(prefix, OctoType.bodySmall, OctoColors.TextSecondary)
-        }
-    }
 }
 
 // Asks before trusting a certificate the system does not, in the phone's

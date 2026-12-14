@@ -21,8 +21,8 @@ struct OctoBar: View {
 
     static let height = ShellMeasures.barHeight
     static let gap = ShellMeasures.barGap
-    /// How far above the bottom safe area the bar floats.
-    static let bottomGap = ShellMeasures.barBottomGap
+    /// How far the bar sits from the screen's bottom edge.
+    static let bottomGap = ShellMeasures.barEdgeGap
     /// Room pages leave under their content for the bar.
     static let clearance = ShellMeasures.clearance
     /// The bar's shape change: damping 0.75, stiffness 200. Reduce motion leaves it as it is.
@@ -424,7 +424,7 @@ struct MiniPlayerPill: View {
                     ProgressRing().padding(1)
                 }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: MiniPillInsets.coverFrame, height: MiniPillInsets.coverFrame)
             VStack(alignment: .leading, spacing: 0) {
                 SongTitleLine(player.current?.title ?? "", explicit: player.current?.isExplicit ?? false, font: .octoLabel,
                               color: nil)
@@ -451,8 +451,8 @@ struct MiniPlayerPill: View {
                 transport(.next, "Next", action: player.next)
             }
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 4)
+        .padding(.leading, MiniPillInsets.leading)
+        .padding(.trailing, MiniPillInsets.trailing)
         .contentShape(Capsule())
         .onTapGesture(perform: open)
         .task(id: flightKey(player.current)) {
@@ -594,6 +594,16 @@ struct ExplicitMark: View {
     }
 }
 
+/// The mini player's side insets. The cover's 44-point frame and the last button's 36-point frame
+/// both sit centered on their end of the capsule's round, so the two ends mirror each other.
+enum MiniPillInsets {
+    static let endRadius = ShellMeasures.barHeight / 2
+    static let coverFrame: CGFloat = 44
+    static let buttonFrame: CGFloat = 36
+    static let leading = endRadius - coverFrame / 2
+    static let trailing = endRadius - buttonFrame / 2
+}
+
 /// A mini player button's icon, dimmed while the button cannot be used.
 private struct TransportIcon: View {
     let icon: OctoIcon
@@ -601,7 +611,7 @@ private struct TransportIcon: View {
 
     var body: some View {
         IconView(icon, size: 28, color: OctoColor.textPrimary.opacity(enabled ? 1 : 0.35))
-            .frame(width: 36, height: 36)
+            .frame(width: MiniPillInsets.buttonFrame, height: MiniPillInsets.buttonFrame)
             .contentShape(Rectangle())
     }
 }

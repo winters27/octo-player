@@ -16,10 +16,21 @@ fun serverKind(type: String?, version: String?): String =
         .joinToString(" ")
         .ifEmpty { "Subsonic server" }
 
-// What it brings beyond the music, or null when nothing.
-fun serverOffers(lyrics: Boolean, adds: Boolean): String? {
-    val offers = listOfNotNull(if (lyrics) "synced lyrics" else null, if (adds) "adding songs you find online to your library" else null)
-    return if (offers.isEmpty()) null else "Offers ${offers.joinToString(" and ")}."
+// What it brings beyond the music, or null when nothing. Adding songs found
+// online is offered only while the server saves them; Stream only and Off
+// say what they do instead.
+fun serverOffers(lyrics: Boolean, adds: Boolean, mode: OutsideMusic): String? {
+    val offers = listOfNotNull(
+        if (lyrics) "synced lyrics" else null,
+        if (adds && mode.savesOutside) "adding songs you find online to your library" else null,
+    )
+    val first = if (offers.isEmpty()) null else "Offers ${offers.joinToString(" and ")}."
+    val outside = when (mode) {
+        OutsideMusic.StreamOnly -> STREAM_ONLY_OFFERS
+        OutsideMusic.Off -> OUTSIDE_OFF_NOTE
+        OutsideMusic.StreamAndSave, OutsideMusic.Unreported -> null
+    }
+    return listOfNotNull(first, outside).joinToString(" ").ifEmpty { null }
 }
 
 // How much it holds: "1,204 songs, 96 albums, 41 artists and 12

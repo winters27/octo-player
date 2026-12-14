@@ -38,7 +38,7 @@ struct ToastHost: View {
                         .offset(y: calm ? 0 : (1 - progress) * 10)
                         .frame(maxWidth: 520)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, box.safeAreaInsets.bottom + ShellMeasures.aboveBar)
+                        .padding(.bottom, ShellMeasures.aboveBar)
                 }
             }
             .ignoresSafeArea(.container, edges: .bottom)

@@ -144,7 +144,7 @@ import Testing
     @Test func theLinkWaysEndOnTheButtonsTrailingEdge() throws {
         let view = SourceText.squashed(try SourceText.read(Self.view))
         for anchor in [
-            "AccentButton(model.buttonTitle, enabled: model.ready, loading: model.busy, fillWidth: true)",
+            "SignInButton(model.buttonTitle, enabled: model.ready, loading: model.busy)",
             "GlazeButton(\"Scan a family QR code\", icon: .camera, size: .small, enabled: !model.busy) { model.scanFamilyCode() } .frame(maxWidth: .infinity, alignment: .trailing) .padding(.top, 12)",
             "TrailingColumn(gap: 12) { if model.handOver == nil { GlazeButton(\"Scan the QR code\", icon: .camera, size: .small, fillWidth: true) { model.scanning = true } } GlazeButton(\"Sign in with a password\", size: .small, enabled: !model.committing, fillWidth: true) { model.stopJoin() } } .padding(.top, 12)",
         ] {
@@ -273,8 +273,8 @@ import Testing
     /// fields are typed in. The page's own main buttons already wait for their forms.
     @Test func noMainButtonIsLitBeforeItsFormCanBeUsed() throws {
         let view = SourceText.squashed(try SourceText.read(Self.view))
-        #expect(view.contains("AccentButton(model.buttonTitle, enabled: model.ready, loading: model.busy, fillWidth: true)"))
-        #expect(view.contains("AccentButton(\"Sign up\", enabled: model.joinMissing == nil, loading: model.busy, fillWidth: true)"))
+        #expect(view.contains("SignInButton(model.buttonTitle, enabled: model.ready, loading: model.busy)"))
+        #expect(view.contains("SignInButton(\"Sign up\", enabled: model.joinMissing == nil, loading: model.busy)"))
         #expect(view.contains("Button(SignInWords.certPasswordUse) { takeCertificate() }.disabled(certificatePassword.isEmpty)"))
         let change = SourceText.squashed(try SourceText.read(Self.changePassword))
         #expect(change.contains("AccentButton(\"Change password\", size: .medium, enabled: draft.filled, loading: busy,"))
@@ -373,7 +373,7 @@ import Testing
     /// it grow or shrink with the text size.
     @Test func iconsGrowWithTheWordsBesideThem() throws {
         let view = SourceText.squashed(try SourceText.read(Self.view))
-        #expect(view.contains("@ScaledMetric(relativeTo: .subheadline) private var lockSize: CGFloat = 13"))
+        #expect(view.contains("@ScaledMetric(relativeTo: .body) private var lockSize: CGFloat = 13"))
         #expect(view.contains(".font(.system(size: lockSize, weight: .semibold))"))
         let buttons = SourceText.squashed(try SourceText.read(Self.buttons))
         #expect(buttons.contains("@ScaledMetric(relativeTo: .footnote) private var iconScale: CGFloat = 1"))

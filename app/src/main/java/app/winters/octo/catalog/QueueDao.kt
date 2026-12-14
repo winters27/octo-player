@@ -259,6 +259,10 @@ interface QueueDao {
     @Query("SELECT * FROM queue_entry WHERE trackId IN (:trackIds) AND queueId = :queueId")
     suspend fun entriesOfSongs(queueId: Long, trackIds: List<String>): List<QueueEntryEntity>
 
+    // The songs found online among a generation's rows.
+    @Query("SELECT DISTINCT trackId FROM queue_entry WHERE queueId = :queueId AND trackId LIKE 'find:%'")
+    suspend fun findIds(queueId: Long): List<String>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun putPending(row: QueuePendingEntity)
 

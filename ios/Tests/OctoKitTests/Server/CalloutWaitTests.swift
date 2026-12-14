@@ -3,16 +3,19 @@ import OctoKit
 import Testing
 
 /// Waits with a time limit, so a wrong build fails red instead of hanging the test run. Every wait
-/// handed in here ends when its task is cancelled.
+/// handed in here ends when its task is cancelled. The limit only catches a hang: a right build
+/// answers at once, and a full parallel run on a loaded build host can hold the main actor for
+/// several seconds.
 enum Bounded {
     struct TooLate: Error {}
+    static let hangLimit: Duration = .seconds(60)
 
-    /// `work`'s answer, or `TooLate` (a failed row) when it has none after five seconds.
+    /// `work`'s answer, or `TooLate` (a failed row) when it has none within `hangLimit`.
     static func answer<T: Sendable>(_ work: @escaping @Sendable () async -> T) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { await work() }
             group.addTask {
-                try await Task.sleep(for: .seconds(5))
+                try await Task.sleep(for: hangLimit)
                 throw TooLate()
             }
             defer { group.cancelAll() }
@@ -21,7 +24,7 @@ enum Bounded {
         }
     }
 
-    /// Waits for `task` to end; after five seconds it is cancelled and the row fails.
+    /// Waits for `task` to end; after `hangLimit` it is cancelled and the row fails.
     static func finished(_ task: Task<Void, Never>) async throws {
         try await answer {
             await withTaskCancellationHandler {

@@ -3,6 +3,8 @@ package app.winters.octo.desktop.ui
 import app.winters.octo.ui.family.REMOVE_FROM_MY_LIBRARY
 import app.winters.octo.ui.family.REQUEST_A_COPY
 import app.winters.octo.ui.family.SAVED
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.STREAM_ONLY_NOTE
 import app.winters.octo.ui.downloads.FIND_SONGS
 import app.winters.octo.health.DELETE_FROM_DISK
 import app.winters.octo.desktop.songfix.ADMIN_ACTION_EDIT_TAGS
@@ -32,7 +34,7 @@ sealed interface SongPlace {
 
 enum class SongAction {
     Play, PlayNext, AddToQueue, StartRadio, DiscoveryRadio,
-    AddToLibrary, RequestCopy, AddToLastPlaylist, AddToPlaylist, Favourite, Rate, KeepOffline, FindFlac,
+    AddToLibrary, OutsideNote, RequestCopy, AddToLastPlaylist, AddToPlaylist, Favourite, Rate, KeepOffline, FindFlac,
     GoToAlbum, GoToArtist, ShowInFolder,
     Details, FixSong, FindSongs,
     EditTags, FixCoverArt,
@@ -45,8 +47,8 @@ enum class SongAction {
 // one song; so are Go to album and Go to artist. In the queue, playing
 // and queueing give way to the queue's own rows (play now, move), since
 // they would play or queue the songs a second time. Songs found online
-// (`outside`) are not in the library, so they cannot be favourites, be
-// rated or open an album or artist; where the server can fetch them
+// (`outside`) are not in the library, so they cannot be favourites or be
+// rated. They can open albums and artists by ID. Where the server can fetch them
 // (`canAdd`) they can be added to it. A playlist's songs can come out of
 // it when the listener may change it (`ownsPlaylist`), and be moved only
 // when it keeps the order the listener sets (`movesInPlaylist`; a family
@@ -88,6 +90,12 @@ fun songMenuActions(
     canEditTags: Boolean = false,
     canFixCover: Boolean = false,
     canMoveToTrash: Boolean = false,
+    // What an add on a song found online does for this account; None puts
+    // the note saying why in the add's place.
+    outsideAdd: OutsideAdd = OutsideAdd.Download,
+    // Whether the server saves songs found online: Find higher quality and
+    // Find songs fetch copies, so they are left out while it does not.
+    savesOutside: Boolean = true,
     canOpenOutsideAlbum: Boolean = false,
     canOpenOutsideArtist: Boolean = false,
 ): List<List<SongAction>> {
@@ -111,14 +119,15 @@ fun songMenuActions(
             )
         },
         listOfNotNull(
-            SongAction.AddToLibrary.takeIf { outside && canAdd },
-            SongAction.RequestCopy.takeIf { one && outside && canRequest },
+            SongAction.AddToLibrary.takeIf { outside && canAdd && outsideAdd != OutsideAdd.None },
+            SongAction.OutsideNote.takeIf { outside && canAdd && outsideAdd == OutsideAdd.None },
+            SongAction.RequestCopy.takeIf { one && outside && canRequest && outsideAdd != OutsideAdd.None },
             SongAction.AddToLastPlaylist.takeIf { lastPlaylist && toPlaylists },
             SongAction.AddToPlaylist.takeIf { toPlaylists },
             SongAction.Favourite.takeIf { !outside },
             SongAction.Rate.takeIf { !outside },
             SongAction.KeepOffline.takeIf { canKeep && !outside },
-            SongAction.FindFlac.takeIf { canUpgrade && !outside },
+            SongAction.FindFlac.takeIf { canUpgrade && !outside && savesOutside },
         ),
         if (one) listOfNotNull(
             SongAction.GoToAlbum.takeIf { !outside || canOpenOutsideAlbum },
@@ -128,7 +137,7 @@ fun songMenuActions(
         listOfNotNull(
             SongAction.Details.takeIf { one },
             SongAction.FixSong.takeIf { one && canFix },
-            SongAction.FindSongs.takeIf { one && canFind },
+            SongAction.FindSongs.takeIf { one && canFind && savesOutside },
         ),
         listOfNotNull(
             SongAction.EditTags.takeIf { one && canEditTags && !outside },
@@ -168,6 +177,7 @@ fun songActionLabel(
         starred -> "Remove from $SAVED"
         else -> addLabel
     }
+    SongAction.OutsideNote -> STREAM_ONLY_NOTE
     SongAction.RequestCopy -> REQUEST_A_COPY
     SongAction.AddToLastPlaylist -> "Add to last playlist: ${last.orEmpty()}"
     SongAction.AddToPlaylist -> "Add to playlist"

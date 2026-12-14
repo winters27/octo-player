@@ -53,6 +53,9 @@ import app.winters.octo.admin.Health
 import app.winters.octo.admin.LibraryStatus
 import app.winters.octo.admin.RadioState
 import app.winters.octo.design.AccentButton
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.refusalNote
 import app.winters.octo.design.GlazeButton
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
@@ -104,7 +107,7 @@ fun OctoAdminScreen(onBack: () -> Unit, vm: OctoAdminViewModel = hiltViewModel()
                         health(vm.status, openPage)
                         stations(vm.radio, vm.refreshingStations, vm.stationsProblem, vm::refreshStations)
                         downloads(vm.downloads, showAll) { showAll = !showAll }
-                        library(vm.library)
+                        library(vm.library, vm.outsideMusic)
                         item(key = "open") {
                             OpenRow("Open full admin", Modifier.padding(top = 18.dp)) { openPage(null) }
                         }
@@ -190,7 +193,7 @@ private fun LazyListScope.downloads(state: LoadState<List<DownloadRecord>>, show
     }
 }
 
-private fun LazyListScope.library(state: LoadState<LibraryStatus>) {
+private fun LazyListScope.library(state: LoadState<LibraryStatus>, mode: OutsideMusic) {
     item(key = "title:library") { SectionTitle("Library", Modifier.padding(top = 18.dp)) }
     section(state, "library") { status ->
         item(key = "library:status") {
@@ -204,7 +207,11 @@ private fun LazyListScope.library(state: LoadState<LibraryStatus>) {
                 }
                 val problems = libraryProblems(status)
                 if (problems.isEmpty()) {
-                    Text("Downloads go straight into your library", style = OctoType.bodySmall, color = OctoColors.TextSecondary)
+                    Text(
+                        if (mode.savesOutside) "Downloads go straight into your library" else refusalNote(mode, OutsideAdd.None),
+                        style = OctoType.bodySmall,
+                        color = OctoColors.TextSecondary,
+                    )
                 }
                 problems.forEach { Text(it, style = OctoType.bodySmall, color = OctoColors.Error) }
             }

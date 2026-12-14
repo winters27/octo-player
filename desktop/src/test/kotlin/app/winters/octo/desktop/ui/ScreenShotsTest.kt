@@ -12,6 +12,7 @@ import app.winters.octo.design.LocalTyping
 import app.winters.octo.design.TypingState
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.FakeServer
+import app.winters.octo.desktop.downloadGrantForTests
 import app.winters.octo.desktop.SidePanel
 import app.winters.octo.desktop.audio.EnginePlayer
 import app.winters.octo.desktop.audio.LocalOrServer
@@ -761,8 +762,8 @@ class ScreenShotsTest {
             server.answer("star")
             server.answer("getAcquisitions", """"acquisitions":{"acquisition":[{"id":"am1","state":"downloading","progress":0.4,"startedAt":"2026-09-28T10:00:00Z"},{"id":"am3","state":"done","startedAt":"2026-09-28T10:00:00Z"}]}""", type = "octo")
             SwingUtilities.invokeAndWait {
-                app.fetches!!.request("am1")
-                app.fetches!!.request("am3")
+                app.fetches!!.request("am1", downloadGrantForTests())
+                app.fetches!!.request("am3", downloadGrantForTests())
             }
             shot("album-partial-adding", 3_000)
             shot("album-partial-adding-wide", 1_500, wide)

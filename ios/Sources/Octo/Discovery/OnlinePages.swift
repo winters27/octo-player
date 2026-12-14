@@ -78,8 +78,17 @@ struct OnlineAlbumView: View {
     private func header(_ album: OnlineAlbum, _ songs: [Song], lengthsMs: [Int64]) -> some View {
         // The length only adds up when every song's length is known.
         let length = !lengthsMs.isEmpty && lengthsMs.allSatisfy { $0 > 0 } ? Int(lengthsMs.reduce(0, +) / 1_000).spokenLength : nil
-        let details = [album.year.map(String.init), album.songCount == 1 ? "1 song" : "\(album.songCount) songs", length]
-            .compactMap { $0 }.joined(separator: " • ")
+        // The cover stays clean. The plus beside Shuffle adds the album to the library; for an
+        // album partly there, the facts say how much of it is, and why it cannot be added when
+        // the server or the account says no.
+        let outsideAdd = accounts.family.outside.add
+        let external = songs.contains(where: \.isExternal)
+        let addable = external && albumAddShown(outsideAdd)
+        let note = external ? albumLibraryNote(songs: songs.count,
+                                               outside: songs.filter { isOutsideLibrary($0, adopted: downloads.adopted) }.count) : nil
+        let refusal = external && !addable ? refusalNote(downloads.outsideMusic, outsideAdd) : nil
+        let details = [album.year.map(String.init), album.songCount == 1 ? "1 song" : "\(album.songCount) songs", length, note, refusal]
+            .compactMap { $0 }
         let artistId = album.artistId.flatMap { $0.isEmpty ? nil : $0 }
         return VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 0) {
@@ -100,60 +109,29 @@ struct OnlineAlbumView: View {
                 } else {
                     Text(album.artist).font(.octoBody).foregroundStyle(OctoColor.textSecondary).padding(.top, 4)
                 }
-                HStack {
-                    Text(details)
-                        .font(.octoCaption)
-                        .foregroundStyle(OctoColor.textMuted)
-                        .lineLimit(2)
-                    Spacer()
+                FactsLine(facts: details)
+                    .padding(.top, 6)
+                HStack(spacing: 8) {
+                    PlayButtons(songs: songs)
+                    if addable {
+                        let busy = downloading(songs)
+                        Button { add(album, songs) } label: {
+                            IconView(.addToLibrary, size: 24, color: OctoColor.textPrimary.opacity(quietIconOpacity))
+                                .frame(width: 48, height: 48)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .opacity(busy ? 0.4 : 1)
+                        .accessibilityLabel(busy ? "Adding" : "Add to your library")
+                    }
                 }
-                .frame(minHeight: 44)
+                .frame(maxWidth: 520)
                 .padding(.top, 14)
-                PlayButtons(songs: songs).padding(.top, 4)
+                .padding(.trailing, addable ? -16 : 0)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
-            // The cover stays clean. The plus adds the album to the library; for an album partly
-            // there, a note says how much of it is.
-            let outsideAdd = accounts.family.outside.add
-            if songs.contains(where: \.isExternal) && !albumAddShown(outsideAdd) {
-                Text(refusalNote(downloads.outsideMusic, outsideAdd))
-                    .font(.octoCaption)
-                    .foregroundStyle(OctoColor.textMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-            } else if songs.contains(where: \.isExternal) && albumAddShown(outsideAdd) {
-                let busy = downloading(songs)
-                HStack(spacing: 0) {
-                    Button { add(album, songs) } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus.circle")
-                                .font(.system(size: 17))
-                            Text(busy ? "Adding" : "Add to your library")
-                                .font(DiscoveryStyle.label)
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(OctoColor.textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 12)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(busy)
-                    .opacity(busy ? 0.6 : 1)
-                    if let note = albumLibraryNote(songs: songs.count,
-                                                   outside: songs.filter { isOutsideLibrary($0, adopted: downloads.adopted) }.count) {
-                        Spacer(minLength: 0)
-                        Text(note)
-                            .font(.octoCaption)
-                            .foregroundStyle(OctoColor.textMuted)
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                    }
-                }
-                .padding(.horizontal, 10)
-            }
         }
         .padding(.top, detailTopGap)
         .padding(.bottom, 12)

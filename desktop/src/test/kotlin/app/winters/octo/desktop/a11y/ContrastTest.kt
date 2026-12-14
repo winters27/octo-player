@@ -27,6 +27,8 @@ import app.winters.octo.design.POPUP_TAG
 import app.winters.octo.connection.GatewayWords
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.desktop.pages.addServer
+import app.winters.octo.desktop.pages.SIGN_IN_INTRO
+import app.winters.octo.desktop.pages.SIGN_IN_KINDS
 import app.winters.octo.desktop.pages.rememberCaption
 import app.winters.octo.subsonic.gateway.Gateway
 import org.junit.Assert.assertEquals
@@ -393,8 +395,8 @@ class ContrastTest {
                 val sheetBox = s.popup()
                 list + inMenu + s.spots(sheet, "${theme.label} sheet", listOf(
                     Triple("Add a server", "sheet title (main)", 7.0),
-                    Triple(SignInWords.SERVER_ADDRESS, "field name (main)", 7.0),
-                    Triple(SignInWords.SERVER_NAME, "field name (main)", 7.0),
+                    Triple(SignInWords.SERVER_ADDRESS, "field name (muted)", 4.5),
+                    Triple(SignInWords.SERVER_NAME, "field name (muted)", 4.5),
                     Triple(SignInWords.NAME_PLACEHOLDER, "field hint (muted)", 4.5),
                     Triple(SignInWords.OPTIONAL_TAG, "Optional tag on its fill", 4.5),
                 ), { sheetBox.contains(it.center) })
@@ -427,13 +429,15 @@ class ContrastTest {
         check(spots, minimum = ThemeChoice.entries.size * 5)
     }
 
-    // The sign-in page, which keeps Octo's dark look, in every theme: closed,
-    // with Advanced open, and calling a sign-in page failure out (the error
-    // note and the pointer in the error words); then the Optional tag on its
-    // fill in two accents. Tall enough that nothing measured is scrolled off.
+    // The sign-in page in every theme: its title and lines over the scene and
+    // its fields on their glass, with Advanced open, and calling a sign-in
+    // page failure out (the error note and the pointer in the error words);
+    // then the Optional tag on its fill in two accents. Tall enough that
+    // nothing measured is scrolled off. The page's own quieter words read at
+    // 4.5 or more; its main words at 7.
     @Test(timeout = 400_000)
     fun theSignInPageReadsInEveryTheme() {
-        val spots = A11yScene(folder.newFolder(), height = 1_600, reduceMotion = true).use { s ->
+        val spots = A11yScene(folder.newFolder(), height = 2_000, reduceMotion = true).use { s ->
             s.onUi { s.app.signOut() }
             s.settleDone(1_000).close()
             val form = { s.app.signInForm }
@@ -446,20 +450,24 @@ class ContrastTest {
                 val closed = s.settleDone(700)
                 keep(closed, "contrast-theme-sign-in-${theme.name.lowercase()}")
                 val plain = s.spots(closed, "${theme.label} sign-in", listOf(
-                    Triple("Octo", "name (main)", 7.0),
-                    Triple("Sign in to your music server...", "line (secondary)", 7.0),
-                    Triple(SignInWords.SERVER_ADDRESS, "field name (main)", 7.0),
+                    Triple("Welcome to Octo", "title (main)", 7.0),
+                    Triple(SIGN_IN_INTRO, "line (secondary)", 4.5),
+                    Triple(SIGN_IN_KINDS, "second line (secondary)", 4.5),
+                    Triple(SignInWords.SERVER_ADDRESS, "field name (muted)", 4.5),
+                    Triple("https://", "scheme (muted)", 4.5),
                     Triple(SignInWords.REQUIRED, "placeholder (muted)", 4.5),
-                    Triple(rememberCaption(true), "switch line (secondary)", 7.0),
+                    Triple("Remember password", "switch name (secondary)", 4.5),
+                    Triple(rememberCaption(true), "switch line (muted)", 4.5),
+                    Triple("Paste a family link", "small way (main)", 4.5),
                 ))
                 s.onUi { form().advancedOpen = true }
                 val open = s.settleDone(700)
                 keep(open, "contrast-theme-sign-in-advanced-${theme.name.lowercase()}")
                 val advanced = s.spots(open, "${theme.label} Advanced", listOf(
                     Triple(SignInWords.ADVANCED, "Advanced's head (main)", 7.0),
-                    Triple(SignInWords.ADVANCED_LINE, "section line (secondary)", 7.0),
+                    Triple(SignInWords.ADVANCED_LINE, "section line (secondary)", 4.5),
                     Triple(SignInWords.GROUP_GETTING_THERE, "group title (main)", 7.0),
-                    Triple(SignInWords.HOME_NOTE, "note (secondary)", 7.0),
+                    Triple(SignInWords.HOME_NOTE, "note (secondary)", 4.5),
                     Triple(SignInWords.OPTIONAL_TAG, "Optional tag on its fill", 4.5),
                 ))
                 s.onUi {
@@ -490,7 +498,7 @@ class ContrastTest {
             }
             themes + accents
         }
-        checkEvery(spots, ThemeChoice.entries.size * 12 + 2)
+        checkEvery(spots, ThemeChoice.entries.size * 16 + 2)
     }
 
     private fun A11yScene.until(what: () -> Boolean) {

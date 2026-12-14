@@ -30,6 +30,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.ui.common.AlbumCard
 import app.winters.octo.ui.common.SectionTitle
+import app.winters.octo.ui.common.SongLead
 import app.winters.octo.ui.common.addMissingLabel
 import app.winters.octo.ui.nav.AlbumRoute
 import java.util.Locale
@@ -38,6 +39,18 @@ import java.util.Locale
 // those in the library, in album order.
 fun albumSongsShown(tracks: List<TrackEntity>, libraryOnly: Boolean): List<TrackEntity> =
     librarySongsOnly(tracks, libraryOnly) { isFind(it.id) }
+
+// Whether an album's rows start with track numbers: when at least half its
+// songs carry one. Any other shows their covers, as the Songs page does,
+// rather than a mostly empty column.
+fun hasTrackNumbers(tracks: List<TrackEntity>): Boolean =
+    hasTrackNumbers(numbered = tracks.count { (it.trackNo ?: 0) > 0 }, songs = tracks.size)
+
+fun hasTrackNumbers(numbered: Int, songs: Int): Boolean = songs > 0 && numbered * 2 >= songs
+
+// What an album's row starts with.
+fun albumLead(track: TrackEntity, numbered: Boolean): SongLead =
+    if (numbered) SongLead.Number(track.trackNo) else SongLead.Artwork
 
 // The album's genre: the one most of its songs have, the first to appear
 // when two tie. Nothing when no song has one.
@@ -93,6 +106,35 @@ fun addMissingAction(askable: Int, follows: Boolean): Pair<String, Boolean> = wh
 // holds, each when known.
 fun albumFacts(year: Int?, songs: String, length: String?, genre: String?, average: Double?, libraryNote: String?): List<String> =
     listOfNotNull(year?.toString(), songs, length, genre, average?.let { "Rated ${starsText(it)}" }, libraryNote)
+
+// One line of an album's byline: which of its items it holds, by index, and
+// its width with a dot between each two.
+data class BylineLine(val items: List<Int>, val width: Int)
+
+// The byline's items (`widths`) laid into lines no wider than `max`, as many
+// to a line as fit with a `dot` between them; an item wider than `max` takes
+// a line alone.
+fun bylineLines(widths: List<Int>, dot: Int, max: Int): List<BylineLine> {
+    val lines = mutableListOf<BylineLine>()
+    var held = mutableListOf<Int>()
+    var width = 0
+    widths.forEachIndexed { index, item ->
+        val joined = width + dot + item
+        if (held.isEmpty()) {
+            held += index
+            width = item
+        } else if (joined > max) {
+            lines += BylineLine(held, width)
+            held = mutableListOf(index)
+            width = item
+        } else {
+            held += index
+            width = joined
+        }
+    }
+    if (held.isNotEmpty()) lines += BylineLine(held, width)
+    return lines
+}
 
 // The artist's other albums in a row, at the foot of the page.
 @Composable

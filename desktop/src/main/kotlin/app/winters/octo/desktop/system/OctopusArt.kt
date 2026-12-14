@@ -78,6 +78,14 @@ object OctopusArt {
         canvas.restore()
     }
 
+    // The octopus's own box, from (0, 0), drawn `width` across.
+    fun drawInBox(canvas: Canvas, width: Float) {
+        canvas.save()
+        canvas.scale(width / Width, width / Width)
+        synchronized(dom) { dom.render(canvas) }
+        canvas.restore()
+    }
+
     // The tile and the octopus over it, filling the square from (0, 0) to `side`.
     fun drawSquare(canvas: Canvas, side: Float) {
         Paint().use { sky ->
@@ -190,6 +198,14 @@ class OctopusPainter(private val share: Float = OctopusArt.OpeningReach) : Paint
             native.restore()
         }
     }
+}
+
+// The octopus filling a box of its own shape, for a place that sets the box
+// by how wide the octopus is.
+class OctopusBoxPainter : Painter() {
+    override val intrinsicSize: Size = Size.Unspecified
+
+    override fun DrawScope.onDraw() = drawIntoCanvas { OctopusArt.drawInBox(it.nativeCanvas, size.width) }
 }
 
 // The icon for Compose (the tray), drawn from the vector at the size it is

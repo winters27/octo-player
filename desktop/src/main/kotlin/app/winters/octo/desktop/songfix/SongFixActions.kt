@@ -89,6 +89,7 @@ fun AppState.offersSongFixFor(song: Song?, outsideHint: Boolean? = null): Boolea
         familyMe = family.me,
         hasSongFixExtension = listsSongFix,
         hasStreamVersionsExtension = listsStreamVersions,
+        savesOutside = outsideMusic.savesOutside,
     )
 }
 

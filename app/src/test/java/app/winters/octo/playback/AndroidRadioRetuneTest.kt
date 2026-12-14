@@ -734,6 +734,18 @@ class AndroidRadioRetuneTest {
         assertEquals(60, controller.session.value!!.overridePercent)
         assertEquals(3L, controller.session.value!!.retuneGen)
 
+        val gen4 = controller.markRetuning(s1.sessionId, overridePercent = 100)!!
+        assertNull("an older change never ends a newer one", controller.retuneFailed(s1.sessionId, gen3, 60, 75))
+        assertTrue(controller.session.value!!.isRetuning)
+        val words = controller.retuneFailed(s1.sessionId, gen4, previousOverride = 60, globalDefaultPercent = 75)
+        assertEquals("Couldn't update this radio, so it stays at 75%", words)
+        assertFalse(controller.session.value!!.isRetuning)
+        assertEquals(75, controller.session.value!!.appliedPercent)
+        assertEquals(75, controller.session.value!!.overridePercent)
+        assertEquals(words, controller.session.value!!.shownNotice)
+        controller.markRetuning(s1.sessionId, overridePercent = 100)
+        assertNull(controller.session.value!!.shownNotice)
+
         controller.clearIfQueueChanged(10L)
         assertNotNull(controller.session.value)
         controller.clearIfQueueChanged(11L)

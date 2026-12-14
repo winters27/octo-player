@@ -5,7 +5,8 @@ import app.winters.octo.desktop.removeFromMyLibrary
 import app.winters.octo.design.LocalPopups
 import app.winters.octo.desktop.pages.askForCopy
 import app.winters.octo.ui.family.offersRemoveFromMyLibrary
-import app.winters.octo.ui.family.outsideActions
+import app.winters.octo.desktop.addOutside
+import app.winters.octo.server.refusalNote
 import androidx.compose.foundation.layout.size
 import app.winters.octo.design.Corner
 import app.winters.octo.design.FrameSize
@@ -106,7 +107,7 @@ private enum class MenuPage { Main, Playlists, Rate, Move }
 // groups come from songMenuActions; `place` says where it was opened, for
 // taking the songs out of a playlist or the queue. Songs found online
 // (`outside`) are not in the library, so they have no favourite heart (on
-// Octo a star would fetch them), no rating and no album or artist to open.
+// Octo a star would fetch them) and no rating.
 // `extra` is a first group of the place's own rows (the queue's moves).
 @Composable
 fun ColumnScope.SongMenu(
@@ -138,15 +139,16 @@ fun ColumnScope.SongMenu(
             val upgrades = app.upgrades
             // The picked songs a FLAC could replace, less any already looked for.
             val upgradable = if (upgrades?.canUpgrade == true && !outside) upgradableOf(songs, upgrades) else emptyList()
-            // In a family, what adding a song found online does follows the
-            // account: it may save rather than add, and ask for a copy.
             val me = app.family.me
-            val family = outsideActions(me)
+            val family = app.outside
+            val saves = app.outsideMusic.savesOutside
             val popups = LocalPopups.current
             val index = app.library?.index
             val outsideSongs = songs.filter { isOutsideSong(it, index, canFetch = true) }
             val saved = outsideSongs.isNotEmpty() && outsideSongs.all(app::isStarred)
-            val canDiscoveryRadio = !app.settings.current.libraryOnly && app.connection != null
+            val canDiscoveryRadio = !app.libraryOnlyNow && app.connection != null
+            val canOpenAlbum = !one?.albumId.isNullOrEmpty()
+            val canOpenArtist = !one?.artistId.isNullOrEmpty()
             val canFix = one != null && app.offersSongFixFor(one, outsideHint = outside)
             val adminManage = app.offersOctoAdminLibraryActions(songs)
             val fixLabel = if (app.listsSongFix) SongFixWords.MENU_ROW else StreamVersionWords.MENU_ROW
@@ -173,8 +175,10 @@ fun ColumnScope.SongMenu(
                 canEditTags = adminManage,
                 canFixCover = adminManage,
                 canMoveToTrash = adminManage,
-                canOpenOutsideAlbum = !one?.album.isNullOrBlank() && !one?.albumId.isNullOrEmpty(),
-                canOpenOutsideArtist = !(one?.displayArtist ?: one?.artist).isNullOrBlank() && !one?.artistId.isNullOrEmpty(),
+                outsideAdd = family.add,
+                savesOutside = saves,
+                canOpenOutsideAlbum = canOpenAlbum,
+                canOpenOutsideArtist = canOpenArtist,
             ).forEachIndexed { index, group ->
                 if (index > 0) MenuSeparator()
                 group.forEach { action ->
@@ -209,9 +213,10 @@ fun ColumnScope.SongMenu(
                         // or for an account that saves, saves them (or takes
                         // them off Saved once every one is).
                         SongAction.AddToLibrary -> MenuRow(label, {
-                            if (family.addLabel != null) app.setStarred(outsideSongs, !saved) else outsideSongs.forEach { fetches?.request(it.id) }
+                            app.addOutside(outsideSongs)
                             close()
                         }, if (family.addLabel == null) OctoIcons.AddToLibrary else if (saved) OctoIcons.Liked else OctoIcons.Like)
+                        SongAction.OutsideNote -> MenuRow(refusalNote(app.outsideMusic, family.add), {}, OctoIcons.Info, enabled = false)
                         // Keeps the songs on this computer, or lets them go.
                         SongAction.KeepOffline -> MenuRow(label, {
                             app.offline.keep(songs, !kept)
@@ -241,8 +246,8 @@ fun ColumnScope.SongMenu(
                             OctoIcons.Lossless,
                             detail = if (songs.size > 1) "${upgradable.size}" else null,
                         )
-                        SongAction.GoToAlbum -> MenuRow(label, { one?.albumId?.let { app.navigator.go(Page.Album(it)) }; close() }, OctoIcons.Album, enabled = !one?.albumId.isNullOrEmpty())
-                        SongAction.GoToArtist -> MenuRow(label, { one?.artistId?.let { app.navigator.go(Page.Artist(it, one.artist.orEmpty())) }; close() }, OctoIcons.Artist, enabled = !one?.artistId.isNullOrEmpty())
+                        SongAction.GoToAlbum -> MenuRow(label, { one?.albumId?.let { app.navigator.go(Page.Album(it)) }; close() }, OctoIcons.Album, enabled = canOpenAlbum)
+                        SongAction.GoToArtist -> MenuRow(label, { one?.artistId?.let { app.navigator.go(Page.Artist(it, one.artist.orEmpty())) }; close() }, OctoIcons.Artist, enabled = canOpenArtist)
                         SongAction.ShowInFolder -> MenuRow(label, { one?.parent?.let { app.navigator.go(Page.Folder(it, "", focus = one.id)) }; close() }, OctoIcons.Folder)
                         SongAction.Details -> MenuRow(label, { app.showInfo(one); close() }, OctoIcons.Info)
                         SongAction.FixSong -> MenuRow(label, {
@@ -397,7 +402,7 @@ fun ColumnScope.AlbumMenu(app: AppState, album: Album, close: () -> Unit, outsid
     val lossy = remember(album.id, library, upgrades?.canUpgrade, outside) {
         if (upgrades?.canUpgrade == true && !outside && library != null) upgradableOf(albumSongs, upgrades) else emptyList()
     }
-    val canDiscoveryRadio = !app.settings.current.libraryOnly && app.connection != null
+    val canDiscoveryRadio = !app.libraryOnlyNow && app.connection != null
     albumMenuActions(
         outside,
         jumpList = jumpList != null,
@@ -478,7 +483,7 @@ private fun askToFindFlac(app: AppState, upgrades: UpgradeModel, name: String, s
 @Composable
 fun ColumnScope.ArtistMenu(app: AppState, id: String, name: String, starred: String?, close: () -> Unit, outside: Boolean = false) {
     MenuTitle(name)
-    val canDiscoveryRadio = !app.settings.current.libraryOnly && app.connection != null
+    val canDiscoveryRadio = !app.libraryOnlyNow && app.connection != null
     artistMenuActions(outside, discoveryRadio = canDiscoveryRadio).forEachIndexed { index, group ->
         if (index > 0) MenuSeparator()
         group.forEach { action ->

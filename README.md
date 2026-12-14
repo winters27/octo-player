@@ -2,7 +2,7 @@
 
 # Octo Player
 
-**The Android, iPhone, Windows and Linux apps for your Octo music server.**
+**The Android, iPhone, Windows, macOS and Linux apps for your Octo music server.**
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPL_v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Latest release](https://img.shields.io/github/v/release/winters27/octo-player?label=latest)](https://github.com/winters27/octo-player/releases/latest)
@@ -14,7 +14,7 @@
 
 </div>
 
-[Octo](https://github.com/winters27/octo) is a proxy that adds discovery to your Navidrome server and works with any Subsonic app. These are players made to go with it: the music Octo finds sits beside your library, and keeping a song is just **Add to library**.
+[Octo](https://github.com/winters27/octo) is a music server that also finds new music. It runs by itself or in front of your Navidrome server, and works with any Subsonic app. These are players made to go with it: the music Octo finds sits beside your library, and keeping a song is just **Add to library**.
 
 ![Home](docs/images/desktop-home.webp)
 
@@ -24,10 +24,12 @@
 - **One search for everything.** Your music comes first, then what Octo found, and all of it plays straight away.
 - **Whole albums.** Every track shows, the ones you have are marked, and one press adds the rest.
 - **Stations on Home,** each with its own painted cover, and radio that reaches past your library.
+- **Steer your radio.** A slider leans a playing station toward songs you know or songs you've never heard.
+- **Fix this song.** When a song came in wrong, pick what's wrong with it and Octo swaps in a better copy.
 - **Honest labels.** A song you don't own is marked as such until you add it.
 - **Import your lists.** Bring playlists and liked songs from Spotify, Apple Music and more as a TuneMyMusic file, or add a public Spotify playlist or album link, to see what your library has of each list, keep one as a playlist, and let Octo fetch the rest a few songs an hour. On the desktop it is in the sidebar; on the phone, under Settings, Server. Needs an Octo with imports.
 
-These need an Octo server; the newest (playlist folders, songs found online in your playlists, Try another version) need Octo 2026.11.15 or newer.
+These need an Octo server; the newest (radio that starts right away, the radio slider, Fix this song) need Octo 2026.12.13 or newer.
 
 ## With any Subsonic server
 
@@ -39,7 +41,7 @@ With Navidrome or any Subsonic server, every app is a full player for the music 
 
 ## The desktop app
 
-For Windows and Linux (a Mac build for Apple silicon is coming). Several servers with one-click switching, a song table you can sort and resize, **Ctrl+K** to search or run a command from anywhere, live lists built from rules, Library health, a mini player, and media keys.
+For Windows, Macs with Apple silicon, and Linux. Several servers with one-click switching, a song table you can sort and resize, **Ctrl+K** to search or run a command from anywhere, live lists built from rules, Library health, a mini player, and media keys.
 
 To add the playing song to a playlist, open **…** in the bottom player, choose **Add to playlist**, then pick a playlist or create a new one.
 
@@ -64,23 +66,24 @@ For Android 10 and newer. Your phone's music and your server's make one library.
 
 ## The iPhone app
 
-For iOS 26 and newer, made with Apple's Liquid Glass. Your server's music and the songs already on your iPhone play in one player, with Automix, lyrics that follow the song, AirPlay, downloads for offline, widgets, Siri and Shortcuts.
+For iOS 26 and newer, made with Apple's Liquid Glass. It's in public beta: **[join on TestFlight](https://octoplayer.app/testflight/)**. Your server's music and the songs already on your iPhone play in one player, with Automix, lyrics that follow the song, AirPlay, downloads for offline, widgets, Siri and Shortcuts.
 
 ## Install
 
-Each version is one release on the [Releases page](https://github.com/winters27/octo-player/releases/latest), with every device's file and what changed. The apps you have installed update themselves.
+Each version is one release on the [Releases page](https://github.com/winters27/octo-player/releases/latest), with every device's file and what changed. The Android and desktop apps you have installed update themselves, and TestFlight updates the iPhone app.
 
 | Device | File | How |
 | --- | --- | --- |
 | Android 10 and newer | `Octo-<version>-android.apk` | Open it and allow your browser or file manager to install apps when Android asks. Or add [Octo's F-Droid repository](https://winters27.github.io/octo/fdroid/) in F-Droid, Droid-ify or Neo Store, and the app updates there like any other. |
-| iPhone, iOS 26 and newer | `Octo-<version>-iPhone.ipa` | Install it with a sideloading app such as AltStore or SideStore. TestFlight is coming. |
+| iPhone, iOS 26 and newer | [TestFlight](https://octoplayer.app/testflight/) | Join the beta and install it from TestFlight. Or sideload `Octo-<version>-iPhone.ipa` with AltStore or SideStore. |
 | Windows | `.msi` or portable zip | The installer needs no administrator rights. It isn't code signed yet, so Windows asks the first time you open Octo. |
+| macOS, Apple silicon | `Octo-<version>-macos-arm64.dmg` | Open it and drag Octo to Applications. It's signed and notarized by Apple. |
 | Linux, Flatpak | `Octo-<version>-linux-x64.flatpak` | `flatpak install --user Octo-<version>-linux-x64.flatpak`; it brings its runtime from Flathub. |
 | Linux, AppImage | `Octo-<version>-linux-x64.AppImage` | `chmod +x` it, then open it. Keep it in a folder of your own, such as `~/Applications`, and it updates itself. |
 | Arch Linux | `Octo-<version>-linux-x64.pkg.tar.zst` | `sudo pacman -U Octo-<version>-linux-x64.pkg.tar.zst` |
 | Debian, Ubuntu, Fedora | `.deb` or `.rpm` | Install it with your package manager, or use the portable zip. |
 
-The desktop app carries its own Java 25 runtime, so nothing else needs installing. A Mac build for Apple silicon is coming.
+The desktop app carries its own Java 25 runtime, so nothing else needs installing.
 
 A sideloaded iPhone copy stops opening when its signing ends (every 7 days with a free Apple ID). Refresh it in AltStore or SideStore before then; Settings > About shows the date.
 
@@ -122,9 +125,10 @@ cd octo-player
 | --- | --- |
 | `app/` | the Android app |
 | `desktop/` | the desktop app |
-| `shared/core/` | what both apps share: lyrics, sound, queue rules, song matching, covers, updates |
+| `ios/` | the iPhone app (Swift) |
+| `shared/core/` | what the Android and desktop apps share: lyrics, sound, queue rules, song matching, covers, updates |
 | `subsonic/` | the Subsonic and OpenSubsonic client, with Octo's extensions |
-| `design/`, `desktop-design/` | colours, type, icons and fonts |
+| `design/`, `desktop-design/` | colors, type, icons and fonts |
 | `audio-engine/` | the desktop audio engine (Rust) |
 
 ## License
@@ -138,5 +142,5 @@ changes back is welcome and needs no renaming. See [TRADEMARK.md](TRADEMARK.md) 
 
 ## Credits
 
-- [Inter](https://rsms.me/inter/) by Rasmus Andersson, under the SIL Open Font License 1.1 ([licence](design/licenses/Inter-OFL.txt)).
-- [Phosphor Icons](https://phosphoricons.com/), under the MIT License ([licence](design/licenses/Phosphor-MIT.txt)).
+- [Inter](https://rsms.me/inter/) by Rasmus Andersson, under the SIL Open Font License 1.1 ([license](design/licenses/Inter-OFL.txt)).
+- [Phosphor Icons](https://phosphoricons.com/), under the MIT License ([license](design/licenses/Phosphor-MIT.txt)).

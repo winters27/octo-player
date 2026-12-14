@@ -113,7 +113,7 @@ import app.winters.octo.subsonic.FIND_SEARCHING
 import app.winters.octo.subsonic.FindSourceState
 import app.winters.octo.subsonic.FoundCandidate
 import app.winters.octo.subsonic.FoundSongs
-import app.winters.octo.ui.downloads.DOWNLOADS_EMPTY
+import app.winters.octo.server.downloadsEmptyLine
 import app.winters.octo.ui.downloads.DownloadStep
 import app.winters.octo.ui.downloads.LOG_COPIES_SHOWN
 import app.winters.octo.ui.downloads.badgeFacts
@@ -213,7 +213,7 @@ fun DownloadsHeading(app: AppState, modifier: Modifier = Modifier) {
                 val log by model.log.collectAsState()
                 val row = rows.firstOrNull { it.logKey == view.key } ?: log?.let { rowOf(it) }
                 if (row?.finished == true) TextAction("Clear", { model.clear(row.key); model.showList() })
-                row?.let(::logFindId)?.let { id ->
+                row?.let(::logFindId)?.takeIf { app.outsideMusic.savesOutside }?.let { id ->
                     IconAction(OctoIcons.Search, FIND_SONGS, { model.find(id, row.title, view.key) }, size = ControlHeight.M, iconSize = IconSize.Toolbar, tint = OctoColors.TextSecondary)
                 }
             }
@@ -245,9 +245,10 @@ private fun DownloadList(app: AppState, model: DownloadsModel, modifier: Modifie
     Column(modifier) {
         Txt(drawerSummary(rows), DesktopType.meta, OctoColors.TextMuted, Modifier.fillMaxWidth().padding(start = Space.L, end = Space.S, top = Space.S))
         if (rows.isEmpty()) {
-            Txt(if (loaded) DOWNLOADS_EMPTY else "Asking the server", DesktopType.body, OctoColors.TextMuted, Modifier.padding(Space.L), maxLines = 4)
+            Txt(if (loaded) downloadsEmptyLine(app.outsideMusic) else "Asking the server", DesktopType.body, OctoColors.TextMuted, Modifier.padding(Space.L), maxLines = 4)
             return
         }
+        val saves = app.outsideMusic.savesOutside
         val list = rememberLazyListState()
         LazyColumn(Modifier.weight(1f).scrollbar(list), list, contentPadding = PaddingValues(start = Space.S, end = Space.S, top = Space.Xs, bottom = Space.Xl)) {
             items(rows, key = { it.key }) { row ->
@@ -255,10 +256,11 @@ private fun DownloadList(app: AppState, model: DownloadsModel, modifier: Modifie
                     row,
                     // A higher quality copy still waiting its turn has no log yet.
                     onOpen = row.logKey?.let { key -> { model.showLog(key) } },
-                    onFind = row.findId?.let { id -> { model.find(id, row.title, row.logKey) } },
+                    onFind = row.findId?.takeIf { saves }?.let { id -> { model.find(id, row.title, row.logKey) } },
                     onClear = { model.clear(row.key) },
                     keeping = row.logKey?.let { keeping[it] },
                     onKeep = { row.logKey?.let(model::keepAnyway) },
+                    saves = saves,
                     removeError = removeErrors[row.key],
                     onRemove = { askToRemove(app, model, row) },
                 )
@@ -285,10 +287,13 @@ private fun DownloadLine(
     onKeep: () -> Unit = {},
     removeError: String? = null,
     onRemove: () -> Unit = {},
+    // Whether the server saves songs found online; Keep anyway keeps one,
+    // so it is left out while it does not.
+    saves: Boolean = true,
 ) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val keep = keepAnywayLabel(row)
+    val keep = keepAnywayLabel(row)?.takeIf { saves }
     val remove = removeLabel(row)
     Column(
         Modifier
@@ -451,7 +456,7 @@ private fun DownloadLog(app: AppState, model: DownloadsModel, key: String, modif
     // The list's row knows how an upgrade ended; the log's own row is the download.
     val row = rows.firstOrNull { it.logKey == key } ?: log?.let { rowOf(it) }
     // Offered while the log's own reading of the download says so.
-    val keep = log?.let { keepAnywayLabel(rowOf(it)) }
+    val keep = log?.let { keepAnywayLabel(rowOf(it)) }?.takeIf { app.outsideMusic.savesOutside }
     val keepState = keeping[key]
     val removable = log?.let { rowOf(it) }?.takeIf { removeLabel(it) != null }
     val events = log?.event.orEmpty()

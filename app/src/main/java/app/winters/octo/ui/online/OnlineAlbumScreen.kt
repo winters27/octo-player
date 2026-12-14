@@ -1,6 +1,5 @@
 package app.winters.octo.ui.online
 
-import app.winters.octo.ui.common.factsLine
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,6 +7,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -19,6 +19,11 @@ import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.discovery.AlbumAdds
 import app.winters.octo.discovery.DownloadState
+import app.winters.octo.discovery.OutsideMode
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.albumAddShown
+import app.winters.octo.server.refusalNote
+import app.winters.octo.ui.family.OutsideActions
 import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.ServerListKind
 import app.winters.octo.discovery.ServerReads
@@ -36,7 +41,7 @@ import app.winters.octo.ui.common.CHECK_SETTLE_MS
 import app.winters.octo.ui.common.DetailTopGap
 import app.winters.octo.ui.common.LoadState
 import app.winters.octo.ui.common.LoadStateContent
-import app.winters.octo.ui.common.MoreItem
+import app.winters.octo.ui.common.QuietIconAction
 import app.winters.octo.ui.common.SongLead
 import app.winters.octo.ui.common.SongRow
 import app.winters.octo.ui.common.albumLibraryNote
@@ -82,10 +87,15 @@ class OnlineAlbumViewModel @AssistedInject constructor(
     owners: WorkOwners,
     reads: LibraryReads,
     animatedArts: AnimatedArts,
+    private val outside: OutsideMode,
 ) : ViewModel() {
     // The album's square loop, in place of its cover.
     val loop: StateFlow<AnimatedClip?> = animatedArts.pageLoop(flowOf(id))
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    // What an add does for this account, and the server's Outside music.
+    val outsideActions: StateFlow<OutsideActions> = outside.actions
+    val outsideMusic: StateFlow<OutsideMusic> = outside.mode
 
     // The album as the server lists it, in the page's own rows.
     val page = ServerPage(viewModelScope, lists, owners, reads, ServerListKind.Album, id)
@@ -154,7 +164,7 @@ class OnlineAlbumViewModel @AssistedInject constructor(
         val head = (page.state.value as? LoadState.Ready)?.data?.head ?: return
         asked.value = true
         viewModelScope.launch {
-            if (!adds.add(id, head.title) { emit -> page.findPages(emit) }) asked.value = false
+            if (!outside.addOutsideAlbum(id, head.title) { emit -> page.findPages(emit) }) asked.value = false
         }
     }
 
@@ -177,6 +187,8 @@ fun OnlineAlbumScreen(
 ) {
     val state by vm.page.state.collectAsStateWithLifecycle()
     val downloading by vm.downloading.collectAsStateWithLifecycle()
+    val outsideActions by vm.outsideActions.collectAsStateWithLifecycle()
+    val outsideMusic by vm.outsideMusic.collectAsStateWithLifecycle()
     val highlight by vm.highlight.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val items = rememberListRows(vm.page.rows, listState, above = 1)
@@ -191,24 +203,27 @@ fun OnlineAlbumScreen(
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = screenPadding(extraTop = DetailTopGap)) {
                 item(key = "header") {
                     val loop by vm.loop.collectAsStateWithLifecycle()
-                    // The cover stays clean. More adds the album to the
-                    // library; for an album partly there, the facts say how
-                    // much of it is.
+                    // The cover stays clean. The plus beside Shuffle adds
+                    // the album to the library; for an album partly there,
+                    // the facts say how much of it is, and why it cannot be
+                    // added when the server or the account says no.
                     val outside = facts.finds > 0
                     val note = if (outside) albumLibraryNote(facts.count, facts.finds) else null
+                    val addable = outside && albumAddShown(outsideActions.add)
+                    val refusal = if (outside && !addable) refusalNote(outsideMusic, outsideActions.add) else null
                     AlbumHeader(
                         artwork = album?.cover,
                         loop = loop,
                         title = album?.title.orEmpty(),
                         artist = album?.artist.orEmpty(),
-                        details = factsLine(listOfNotNull(album?.year?.toString(), songs(album?.songCount ?: facts.count), length, note)),
+                        facts = listOfNotNull(album?.year?.toString(), songs(album?.songCount ?: facts.count), length, note, refusal),
                         onArtist = album?.artistId?.takeIf { it.isNotEmpty() }?.let { artistId -> { onOpen(OnlineArtistRoute(artistId)) } },
                         onPlay = { vm.play(null) },
                         onShuffle = vm::shuffle,
-                        more = if (outside) {
-                            listOf(MoreItem(if (downloading) "Adding" else "Add to your library", OctoIcons.AddToLibrary, enabled = !downloading, onClick = vm::download))
+                        keep = if (addable) {
+                            { QuietIconAction(OctoIcons.AddToLibrary, if (downloading) "Adding" else "Add to your library", vm::download, enabled = !downloading, iconSize = AddIconSize) }
                         } else {
-                            emptyList()
+                            null
                         },
                     )
                 }
@@ -238,3 +253,5 @@ fun OnlineAlbumScreen(
         BackButton(onBack)
     }
 }
+
+private val AddIconSize = 24.dp

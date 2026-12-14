@@ -19,6 +19,9 @@ class SignInWordsTest {
         Json.parseToJsonElement(gatewayFixture("signin-words.json").readText()).jsonObject.mapValues { it.value.jsonPrimitive.content }
 
     private fun kotlinWords(): Map<String, String> = buildMap {
+        SignInVisit.entries.forEach { put("title.${it.name}", SignInWords.title(it)) }
+        put("line.musicAt", SignInWords.musicAt("{name}"))
+        put("line.signInTo", SignInWords.signInTo("{name}"))
         put("advanced", SignInWords.ADVANCED)
         put("advanced.line", SignInWords.ADVANCED_LINE)
         put("group.gettingThere", SignInWords.GROUP_GETTING_THERE)

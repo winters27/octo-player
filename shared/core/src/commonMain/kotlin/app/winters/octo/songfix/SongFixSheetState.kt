@@ -1,5 +1,6 @@
 package app.winters.octo.songfix
 
+import app.winters.octo.server.outsideMusicOf
 import app.winters.octo.subsonic.AddToLibrary
 import app.winters.octo.subsonic.FamilyMe
 import app.winters.octo.subsonic.FamilyRole
@@ -90,8 +91,13 @@ fun offersSongFix(
     familyMe = familyMe,
     hasSongFixExtension = SONG_FIX_EXTENSION_V1 in extensions,
     hasStreamVersionsExtension = STREAM_VERSIONS_EXTENSION_V1 in extensions,
+    savesOutside = outsideMusicOf(extensions).savesOutside,
 )
 
+// Whether Fix this song is offered. While the server does not save songs
+// found online (`savesOutside` false) a library song keeps its details fix
+// and a song found online only its stream versions, since every other fix
+// fetches a copy.
 fun offersSongFix(
     hasServerCopy: Boolean,
     isFind: Boolean,
@@ -99,6 +105,7 @@ fun offersSongFix(
     familyMe: FamilyMe? = null,
     hasSongFixExtension: Boolean,
     hasStreamVersionsExtension: Boolean = false,
+    savesOutside: Boolean,
 ): Boolean {
     if (isLiveRadio) return false
     if (!hasServerCopy && !isFind) return false
@@ -107,7 +114,7 @@ fun offersSongFix(
     if (role == FamilyRole.Listener && familyMe.abilities.addToLibrary == AddToLibrary.SaveOnly) return false
     return when {
         hasServerCopy -> hasSongFixExtension
-        isFind -> if (role == FamilyRole.Listener) false else (hasSongFixExtension || hasStreamVersionsExtension)
+        isFind -> if (role == FamilyRole.Listener) false else (hasStreamVersionsExtension || (hasSongFixExtension && savesOutside))
         else -> false
     }
 }

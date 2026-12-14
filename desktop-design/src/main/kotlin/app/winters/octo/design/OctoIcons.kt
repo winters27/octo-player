@@ -132,6 +132,10 @@ object OctoIcons {
     val Expand by lazy { loadIcon("sym_chevron_right").toImageVector(rotation = -90f) }
     val Collapse by lazy { loadIcon("sym_chevron_right").toImageVector(rotation = 90f) }
 
+    // The arrow the phone goes back with: the sign-in's main button draws it
+    // turned round.
+    val ArrowBack by sym("sym_arrow_back")
+
     // Home, settings, a password shown or hidden, and the window's own
     // buttons for the title bar drawn by the app.
     val Home by sym("sym_home")
@@ -177,5 +181,5 @@ val allIcons: List<Pair<String, () -> ImageVector>> = listOf(
     "LeftRight" to { OctoIcons.LeftRight }, "PictureInPicture" to { OctoIcons.PictureInPicture }, "Enlarge" to { OctoIcons.Enlarge },
     "Plan" to { OctoIcons.Plan }, "Hourglass" to { OctoIcons.Hourglass }, "Wave" to { OctoIcons.Wave }, "Power" to { OctoIcons.Power },
     "Backdrop" to { OctoIcons.Backdrop }, "Database" to { OctoIcons.Database }, "Upgrade" to { OctoIcons.Upgrade },
-    "Switches" to { OctoIcons.Switches },
+    "Switches" to { OctoIcons.Switches }, "ArrowBack" to { OctoIcons.ArrowBack },
 )

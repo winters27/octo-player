@@ -10,6 +10,7 @@ import androidx.navigation3.runtime.NavKey
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.data.outsideMusic
 import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.playback.RadioSessionController
 import app.winters.octo.player.PlayerPrefs
@@ -74,10 +75,11 @@ fun RadioPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?, 
         SettingsGroup(title = SONG_RADIO, footer = SONG_RADIO_ABOUT) {
             DiscoverySliderControl(
                 percent = prefs.radioDiscoveryPercent,
-                libraryOnly = prefs.libraryOnly,
+                libraryOnly = prefs.libraryOnly(session.outsideMusic),
+                mode = session.outsideMusic,
                 onCommit = vm::setDiscoveryPercent,
                 entry = SettingsIndex.RadioDiscovery,
-                conflict = settingsDiscoveryConflict(prefs.radioDiscoveryPercent, activeRadio, prefs.libraryOnly),
+                conflict = settingsDiscoveryConflict(prefs.radioDiscoveryPercent, activeRadio, prefs.libraryOnly(session.outsideMusic)),
                 onApplyNow = vm::applyGlobalRadioNow,
             )
             val adventures = RadioAdventure.entries

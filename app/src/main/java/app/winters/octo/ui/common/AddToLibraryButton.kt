@@ -29,6 +29,9 @@ import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.discovery.DownloadPhase
 import app.winters.octo.discovery.Downloads
+import app.winters.octo.discovery.OutsideMode
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.refusalNote
 import app.winters.octo.player.PlayerSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,6 +50,7 @@ class DownloadsViewModel @Inject constructor(
     player: PlayerSettings,
     private val serverDownloads: app.winters.octo.data.ServerDownloads,
     val family: FamilyHub,
+    private val outside: OutsideMode,
 ) : ViewModel() {
     val phases: StateFlow<Map<String, DownloadPhase>> = downloads.phases
 
@@ -63,8 +67,12 @@ class DownloadsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun request(track: TrackEntity) {
-        viewModelScope.launch { downloads.request(track) }
+        viewModelScope.launch { outside.addOutside(track) }
     }
+
+    // Why a song found online has no add for this account, in the server's
+    // words.
+    fun explainNoAdd() = feedback.show(refusalNote(outside.mode.value, family.outside.value.add))
 
     fun showing(trackId: String): () -> Unit = downloads.showing(trackId)
 
@@ -112,6 +120,26 @@ private fun SaveHeart(track: TrackEntity, family: FamilyHub, modifier: Modifier,
     }
 }
 
+// Where the add would be for an account whose add does nothing on this
+// server: the song's quiet "found online" globe, which says why on a tap.
+@Composable
+private fun FoundOnlineMark(modifier: Modifier, size: Dp, iconSize: Dp, onClick: () -> Unit) {
+    Box(
+        modifier
+            .size(size)
+            .combinedClickable(interactionSource = null, indication = null, role = Role.Button) { onClick() }
+            .semantics { contentDescription = NotInLibraryText },
+        contentAlignment = Alignment.Center,
+    ) {
+        GlowIcon(
+            painterResource(OctoIcons.Globe),
+            tint = OctoColors.TextPrimary.copy(alpha = 0.6f),
+            lit = false,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
 // Where a heart would be for a song not in the library: a plus that has the
 // server download the song into the library. The download arrow means
 // something else (saving a library song to the phone), so it is not used
@@ -126,10 +154,17 @@ fun AddToLibraryButton(
     iconSize: Dp = 24.dp,
     vm: DownloadsViewModel = hiltViewModel(),
 ) {
-    // A family member whose songs are saved rather than added gets a heart.
-    if (vm.family.outside.addLabel != null) {
-        SaveHeart(track, vm.family, modifier, size, iconSize)
-        return
+    val outside by vm.family.outside.collectAsStateWithLifecycle()
+    when (outside.add) {
+        OutsideAdd.Save -> {
+            SaveHeart(track, vm.family, modifier, size, iconSize)
+            return
+        }
+        OutsideAdd.None -> {
+            FoundOnlineMark(modifier, size, iconSize, vm::explainNoAdd)
+            return
+        }
+        OutsideAdd.Download -> Unit
     }
     val phases by vm.phases.collectAsStateWithLifecycle()
     val phase = phases[track.id] ?: DownloadPhase.None

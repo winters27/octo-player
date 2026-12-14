@@ -74,6 +74,7 @@ import app.winters.octo.catalog.splitLines
 import app.winters.octo.catalog.isFind
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.data.outsideMusic
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
@@ -195,7 +196,7 @@ class ArtistViewModel @AssistedInject constructor(
         // releases outside the library already kept; the releases follow
         // once the server has them.
         .let { artists -> extrasAsTheyCome(artists, ::quickExtras, ::outsideReleases, extrasSource::keptOutside) }
-        .combine(player.prefs.map { it.libraryOnly }.distinctUntilChanged()) { extras, libraryOnly ->
+        .combine(combine(player.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) }.distinctUntilChanged()) { extras, libraryOnly ->
             if (libraryOnly) extras?.inLibraryOnly(owned.ids.value) else extras
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -241,7 +242,7 @@ class ArtistViewModel @AssistedInject constructor(
     val radio: StateFlow<Boolean> = MutableStateFlow(true)
 
     val discoveryRadioAvailable: StateFlow<Boolean> = combine(player.prefs, sessions.state) { prefs, state ->
-        !prefs.libraryOnly && state is SessionState.SignedIn
+        !prefs.libraryOnly(state.outsideMusic) && state is SessionState.SignedIn
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     // Plays all their songs in the order shown, or shuffled.

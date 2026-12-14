@@ -93,10 +93,12 @@ import app.winters.octo.ui.family.REQUESTS
 import app.winters.octo.ui.family.REQUESTS_WAITING
 import app.winters.octo.ui.family.REQUEST_A_COPY
 import app.winters.octo.ui.family.SAVED
-import app.winters.octo.ui.family.abilityLines
+import app.winters.octo.ui.family.familyPlanLines
 import app.winters.octo.ui.family.deviceLine
 import app.winters.octo.ui.family.memberLine
-import app.winters.octo.ui.family.outsideActions
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.familySavedEmptyLine
+import app.winters.octo.server.refusalNote
 import app.winters.octo.ui.family.planTitle
 import app.winters.octo.ui.family.plural
 import app.winters.octo.ui.family.requestKindLine
@@ -141,9 +143,9 @@ fun FamilyPage(app: AppState, visit: Visit) {
     val sections = model.sections().map { section ->
         when (section) {
             FamilySection.Login -> PageSection("login", YOUR_LOGIN, OctoIcons.Key, detail = model.login?.username) { LoginSection(app, model) }
-            FamilySection.Plan -> PageSection("plan", MY_PLAN, OctoIcons.Plan, detail = planTitle(me)) { PlanSection(model, me) }
+            FamilySection.Plan -> PageSection("plan", MY_PLAN, OctoIcons.Plan, detail = planTitle(me)) { PlanSection(app, model, me) }
             FamilySection.Saved -> PageSection("saved", SAVED, OctoIcons.Like, detail = savedDetail(model)) { SavedSection(app, model, me) }
-            FamilySection.Requests -> PageSection("requests", REQUESTS, OctoIcons.Downloading, detail = requestsDetail(model.requests)) { RequestsSection(model) }
+            FamilySection.Requests -> PageSection("requests", REQUESTS, OctoIcons.Downloading, detail = requestsDetail(model.requests)) { RequestsSection(app, model) }
             FamilySection.Devices -> PageSection("devices", DEVICES, OctoIcons.Device, detail = plural(model.devices.size, "device")) { DevicesSection(app, model) }
             FamilySection.Members -> PageSection("members", MEMBERS, OctoIcons.Family, detail = membersDetail(info.manager?.members.orEmpty(), info.manager?.liveStreams ?: 0)) {
                 MembersSection(model, info.manager?.members.orEmpty())
@@ -184,7 +186,7 @@ private fun Said(model: FamilyModel) {
 }
 
 @Composable
-private fun PlanSection(model: FamilyModel, me: FamilyMe) {
+private fun PlanSection(app: AppState, model: FamilyModel, me: FamilyMe) {
     val can = me.abilities
     Rows {
         Column(Modifier.fillMaxWidth().padding(horizontal = RowInset, vertical = Space.L), verticalArrangement = Arrangement.spacedBy(Space.S)) {
@@ -195,14 +197,14 @@ private fun PlanSection(model: FamilyModel, me: FamilyMe) {
             }
             library.share?.let { MeterLine(it) }
         }
-        if (can.weeklyRequestLimit > 0 || me.requestsThisWeek > 0) {
+        if (app.outsideMusic.savesOutside && (can.weeklyRequestLimit > 0 || me.requestsThisWeek > 0)) {
             SettingRow("Requests this week", weeklyLine(me.requestsThisWeek, can.weeklyRequestLimit))
         }
     }
     Said(model)
     Group("What your plan includes") {
         Rows {
-            abilityLines(can).forEach { line ->
+            familyPlanLines(can, app.outsideMusic).forEach { line ->
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = RowHeight.Regular).padding(horizontal = RowInset, vertical = Space.M),
                     verticalAlignment = Alignment.CenterVertically,
@@ -221,10 +223,10 @@ private fun SavedSection(app: AppState, model: FamilyModel, me: FamilyMe) {
     Said(model)
     val saved = model.saved
     if (saved.isEmpty) {
-        Rows { SettingRow("Nothing saved yet", "Songs and albums found online that you add show here.") }
+        Rows { SettingRow("Nothing saved yet", familySavedEmptyLine(app.outsideMusic)) }
         return
     }
-    val offersRequest = outsideActions(me).offersRequest
+    val offersRequest = app.outside.offersRequest
     val popups = LocalPopups.current
     if (saved.songs.isNotEmpty()) {
         Group("Songs") {
@@ -253,10 +255,12 @@ private fun SavedSection(app: AppState, model: FamilyModel, me: FamilyMe) {
 }
 
 @Composable
-private fun RequestsSection(model: FamilyModel) {
+private fun RequestsSection(app: AppState, model: FamilyModel) {
     Said(model)
     if (model.requests.isEmpty()) {
-        Rows { SettingRow("No requests yet", "Ask for a copy of a song found online from its menu: $REQUEST_A_COPY.") }
+        val mode = app.outsideMusic
+        val why = if (mode.savesOutside) "Ask for a copy of a song found online from its menu: $REQUEST_A_COPY." else refusalNote(mode, OutsideAdd.None)
+        Rows { SettingRow("No requests yet", why) }
         return
     }
     Rows {

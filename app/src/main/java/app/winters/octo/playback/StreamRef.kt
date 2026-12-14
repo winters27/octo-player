@@ -186,6 +186,11 @@ fun chooseRequest(
     return others.firstOrNull { partlySaved(key(it)) } ?: wanted
 }
 
+// Whether a stream address is a song found online: marked by its queue
+// entry, or by its Octo server id before that entry exists.
+fun isFoundOnlineStream(uri: String): Boolean =
+    parseStreamUri(uri)?.let { it.find || it.serverId.startsWith("ext-") } == true
+
 private const val RAW = "raw"
 
 private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")

@@ -11,14 +11,13 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,15 +25,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.withoutEventHandling
+import androidx.compose.foundation.withoutVisualEffect
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -64,7 +65,10 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -74,6 +78,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -84,24 +89,33 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import app.winters.octo.R
 import app.winters.octo.connection.AdvancedGroup
 import app.winters.octo.connection.AdvancedRow
 import app.winters.octo.connection.GatewayWords
+import app.winters.octo.connection.SignInVisit
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.connection.advancedLayout
 import app.winters.octo.connection.formatFingerprint
-import app.winters.octo.data.SignInError
-import app.winters.octo.design.AccentButton
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.GlassPopup
 import app.winters.octo.design.GlazeButton
+import app.winters.octo.design.HorizonColumn
+import app.winters.octo.design.HorizonMeasures
+import app.winters.octo.design.HorizonPlan
+import app.winters.octo.design.HorizonScene
+import app.winters.octo.design.HorizonState
+import app.winters.octo.design.HorizonTitle
+import app.winters.octo.design.HorizonType
+import app.winters.octo.design.JoinedDivider
+import app.winters.octo.design.JoinedPanel
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.design.WideButton
+import app.winters.octo.design.saidAfter
 import app.winters.octo.subsonic.AuthMode
 import app.winters.octo.subsonic.FamilyLink
 import app.winters.octo.subsonic.Scheme
@@ -123,8 +137,11 @@ import app.winters.octo.ui.common.FormGroupTitle
 import app.winters.octo.ui.common.FormNote
 import app.winters.octo.ui.common.FormRowTitle
 import app.winters.octo.ui.common.FormSectionHead
-import app.winters.octo.ui.common.FormStatusRow
 import app.winters.octo.ui.common.HeaderRow
+import app.winters.octo.ui.common.JoinedField
+import app.winters.octo.ui.common.JoinedNote
+import app.winters.octo.ui.common.JoinedNoteGap
+import app.winters.octo.ui.common.JoinedStatus
 import app.winters.octo.ui.common.LocalCalloutHost
 import app.winters.octo.ui.common.LocalChoiceSheet
 import app.winters.octo.ui.common.LocalFeedback
@@ -138,8 +155,11 @@ import app.winters.octo.ui.family.LocalQrScanner
 import app.winters.octo.ui.family.passwordStrength
 import app.winters.octo.ui.family.shownServer
 import app.winters.octo.ui.nav.ServerForm
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -286,12 +306,17 @@ fun SignInScreen(
     TrustSheet(vm.question?.let { TrustAsk(it.host, it.fingerprint) }, onTrust = vm::trust, onCancel = vm::distrust)
 }
 
-// The sign-in page: Octo's octopus in a soft glow over its name, then the
-// main card (the address and the sign-in, or a family link's own rows), its
-// notes, the button with what the last attempt came to under it, and
-// Advanced. The octopus comes in as the desktop's opening brings it, rising
-// and growing a little as it fades in; the words and the card follow a beat
-// apart. With the phone's animations off everything only fades in.
+// The sign-in page: Octo's octopus on a planet's lit edge (HorizonScene),
+// and on the planet the title and its line, the fields joined in one panel
+// (the address and the sign-in, or a family link's own rows), its notes, the
+// button with what the last attempt came to under it, and Advanced. The
+// scene lies behind the scroll, under the status bar too, and moves with it.
+// The light comes in with the octopus, which rises a little; the words and
+// the fields follow a beat apart. With the phone's animations off everything
+// only fades in.
+//
+// With the on-screen keyboard up, the field that holds focus and the button
+// under the fields are brought into view together, where both fit.
 //
 // A failure that met a sign-in page, and picking API key with no key kept,
 // each bring their part into view (CalloutEffect, here at the page's level
@@ -363,96 +388,129 @@ private fun SignInForm(vm: SignInViewModel, scanAgain: FocusRequester, addressFo
         if (still) scroll.scrollTo(target) else scroll.glideTo(target)
     }
 
+    var button by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { calloutFocus.row?.takeIf { ime.getBottom(density) > 0 } to scroll.viewportSize }.collectLatest { (row, view) ->
+            if (row == null || vm.calloutPending || vm.keyPending) return@collectLatest
+            delay(KEYBOARD_RESTS_MS)
+            val page = content?.takeIf { it.isAttached } ?: return@collectLatest
+            val sends = button?.takeIf { it.isAttached } ?: return@collectLatest
+            if (!row.isAttached) return@collectLatest
+            val foot = page.localPositionOf(sends, Offset.Zero).y.roundToInt() + sends.size.height + with(density) { BottomFade.roundToPx() }
+            val top = page.localPositionOf(row, Offset.Zero).y.roundToInt() - with(density) { DetailTopGap.roundToPx() }
+            val target = minOf(foot - view, top)
+            if (target <= scroll.value) return@collectLatest
+            if (still) scroll.scrollTo(target) else scroll.glideTo(target)
+        }
+    }
+
+    val (title, lines) = headOf(vm)
+    val scene = remember { HorizonState() }
+    val light = rememberHazeState()
+    val pull = rememberOverscrollEffect()
+    val bars = WindowInsets.systemBars
+    val direction = LocalLayoutDirection.current
+    val top = bars.getTop(density)
     CompositionLocalProvider(LocalCalloutHost provides host) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .systemBarsPadding()
-                .imePadding()
-                .pageFades(scroll)
-                .verticalScroll(scroll),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Column(
+        BoxWithConstraints(Modifier.fillMaxSize().overscroll(pull?.withoutEventHandling())) {
+            val plan = HorizonPlan(maxWidth, maxHeight)
+            val left = with(density) { bars.getLeft(density, direction).toDp() }
+            val right = with(density) { bars.getRight(density, direction).toDp() }
+            val measures = remember(title, plan, density.fontScale) { HorizonMeasures() }
+            HorizonScene(
+                scene,
+                plan,
+                rememberOctopus(),
+                octopusName = "Octo",
+                haze = light,
+                scrolled = { scroll.value },
+                mark = { mark.value },
+                busy = vm.busy,
+                middle = (maxWidth + left - right) / 2,
+            )
+            Box(
                 Modifier
-                    .widthIn(max = 420.dp)
-                    .fillMaxWidth()
-                    .onGloballyPositioned { content = it }
-                    // Clear of the back button above.
-                    .padding(start = 24.dp, end = 24.dp, top = DetailTopGap, bottom = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .fillMaxSize()
+                    .systemBarsPadding()
+                    .imePadding()
+                    .pageFades(scroll)
+                    .verticalScroll(scroll, overscrollEffect = pull?.withoutVisualEffect()),
             ) {
-                OctoMark(mark, still)
-                Column(
-                    Modifier.entrance(words, rise, still),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    // From the list of servers it says what the form is for.
-                    val heading = vm.heading
-                    if (heading == null) {
-                        Text("Octo", style = OctoType.display, color = OctoColors.TextPrimary)
-                        Text(
-                            when {
-                                vm.invite != null -> "Sign up for your family's server"
-                                vm.handOver != null -> "Signing in with your other device's login"
-                                vm.joining -> "Scan the QR code from your invite or your other device"
-                                vm.editing -> "Change how Octo connects"
-                                else -> "Sign in to your music server"
-                            },
-                            style = OctoType.bodySmall,
-                            color = OctoColors.TextSecondary,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    } else {
-                        Text(heading, style = OctoType.title, color = OctoColors.TextPrimary, textAlign = TextAlign.Center)
-                        vm.subheading?.let {
-                            Text(
-                                it,
-                                style = OctoType.bodySmall,
-                                color = OctoColors.TextSecondary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(top = 4.dp),
+                HorizonColumn(
+                    scene,
+                    plan,
+                    measures,
+                    from = top,
+                    end = with(density) { 32.dp.roundToPx() },
+                    modifier = Modifier.fillMaxWidth().onGloballyPositioned { content = it },
+                    head = { HorizonTitle(title, lines, plan, Modifier.entrance(words, rise, still)) },
+                    form = {
+                        Column(Modifier.fillMaxWidth().padding(top = PanelGap).entrance(card, rise, still), horizontalAlignment = Alignment.CenterHorizontally) {
+                            MainCard(vm, light, addressFocus) { keyRow = it }
+                            MainNotes(vm)
+                            if (vm.joining) JoinButtons(vm, scanAgain, measures) { button = it } else SignInButtons(vm, measures) { button = it }
+                            // Advanced shows for a family link too: a server
+                            // behind a sign-in page needs its fields before
+                            // the link can go.
+                            FormSectionHead(
+                                SignInWords.ADVANCED,
+                                SignInWords.ADVANCED_LINE,
+                                vm.advancedOpen,
+                                {
+                                    vm.advancedOpen = !vm.advancedOpen
+                                    opening.fromHead = vm.advancedOpen
+                                },
+                                Modifier.padding(top = 20.dp),
                             )
                         }
-                    }
-                }
-                Spacer(Modifier.height(28.dp))
-
-                Column(Modifier.fillMaxWidth().entrance(card, rise, still), horizontalAlignment = Alignment.CenterHorizontally) {
-                    MainCard(vm, addressFocus) { keyRow = it }
-                    MainNotes(vm)
-                    if (vm.joining) JoinButtons(vm, scanAgain) else SignInButtons(vm)
-                    // Advanced shows for a family link too: a server behind a
-                    // sign-in page needs its fields before the link can go.
-                    FormSectionHead(
-                        SignInWords.ADVANCED,
-                        SignInWords.ADVANCED_LINE,
-                        vm.advancedOpen,
-                        {
-                            vm.advancedOpen = !vm.advancedOpen
-                            opening.fromHead = vm.advancedOpen
-                        },
-                        Modifier.padding(top = 20.dp),
-                    )
-                    AnimatedVisibility(advanced, enter = fadeIn(), exit = fadeOut()) {
-                        Advanced(vm, onGatewayTitle = { gatewayTitle = it }) { gatewayGroup = it }
-                    }
-                }
+                    },
+                    groups = {
+                        AnimatedVisibility(advanced, enter = fadeIn(), exit = fadeOut()) {
+                            Advanced(vm, onGatewayTitle = { gatewayTitle = it }) { gatewayGroup = it }
+                        }
+                    },
+                )
             }
         }
     }
 }
 
-// The main card: the address (with its scheme at the start), the server's
+// The room between the title's line and the panel.
+private val PanelGap = 28.dp
+
+// How long the on-screen keyboard has to have stood still before the button
+// is brought up over it.
+private const val KEYBOARD_RESTS_MS = 120L
+
+// The page's title and the lines under it. A page opened from the list of
+// servers says what its form is for; otherwise a family link says what it
+// does, and a sign-in greets the person, naming the server when one was
+// filled in for them.
+internal fun headOf(vm: SignInViewModel): Pair<String, List<String>> {
+    val heading = vm.heading
+    return when {
+        heading != null && vm.form == ServerForm.SignIn -> SignInWords.title(SignInVisit.Known) to listOfNotNull(heading, vm.subheading)
+        heading != null -> heading to listOfNotNull(vm.subheading)
+        vm.invite != null -> SignInWords.title(SignInVisit.Invite) to listOf("Sign up for your family's server")
+        vm.handOver != null -> SignInWords.title(SignInVisit.HandOver) to listOf("Signing in with your other device's login")
+        vm.joining -> SignInWords.title(SignInVisit.Scan) to listOf("Scan the QR code from your invite or your other device")
+        vm.editing -> SignInWords.title(SignInVisit.Connection) to listOf("Change how Octo connects")
+        else -> vm.filledHost?.let { SignInWords.title(SignInVisit.Known) to listOf(SignInWords.musicAt(it)) }
+            ?: (SignInWords.title(SignInVisit.New) to listOf("Sign in to your music server"))
+    }
+}
+
+// The joined panel: the address (with its scheme at the start), the server's
 // name when adding or editing one, then the sign-in: a username with the
 // password or the API key, or, for a family link, an invite's name and
 // password or a hand-over's status. The keyboard's Next only ever goes to a
 // field drawn after it; a field with none after it says Done.
 @Composable
-private fun MainCard(vm: SignInViewModel, addressFocus: FocusRequester, onKeyRow: (LayoutCoordinates) -> Unit) {
+private fun MainCard(vm: SignInViewModel, light: HazeState, addressFocus: FocusRequester, onKeyRow: (LayoutCoordinates) -> Unit) {
     val showsName = vm.form == ServerForm.Add || vm.form == ServerForm.Edit
-    FormGroupCard {
-        FormFieldRow(
+    JoinedPanel(light) {
+        JoinedField(
+            icon = OctoIcons.Globe,
             title = SignInWords.SERVER_ADDRESS,
             value = vm.address,
             onChange = { if (!vm.takeJoinLink(it)) vm.typeAddressFromField(it) },
@@ -465,8 +523,9 @@ private fun MainCard(vm: SignInViewModel, addressFocus: FocusRequester, onKeyRow
         )
         LinkNote(vm)
         if (showsName) {
-            FormDivider()
-            FormFieldRow(
+            JoinedDivider()
+            JoinedField(
+                icon = OctoIcons.Rename,
                 title = SignInWords.SERVER_NAME,
                 optional = true,
                 value = vm.label,
@@ -480,13 +539,14 @@ private fun MainCard(vm: SignInViewModel, addressFocus: FocusRequester, onKeyRow
         val handOver = vm.handOver
         when {
             handOver != null -> {
-                FormDivider()
+                JoinedDivider()
                 val host = shownServer(handOver.server)
-                FormStatusRow(vm.handOverStep ?: if (vm.error != null) "Not signed in to $host yet" else "Ready to sign in to $host", vm.busy)
+                JoinedStatus(vm.handOverStep ?: if (vm.error != null) "Not signed in to $host yet" else "Ready to sign in to $host", OctoIcons.Phone, vm.busy)
             }
             vm.invite != null -> {
-                FormDivider()
-                FormFieldRow(
+                JoinedDivider()
+                JoinedField(
+                    icon = OctoIcons.Account,
                     title = SignInWords.YOUR_NAME,
                     value = vm.inviteName,
                     onChange = { vm.inviteName = it },
@@ -496,10 +556,11 @@ private fun MainCard(vm: SignInViewModel, addressFocus: FocusRequester, onKeyRow
                     autocorrect = true,
                     imeAction = ImeAction.Next,
                 )
-                FormDivider()
-                FormFieldRow(
+                JoinedDivider()
+                JoinedField(
+                    icon = OctoIcons.Lock,
                     title = SignInWords.PASSWORD,
-                    description = passwordStrength(vm.invitePassword),
+                    detail = passwordStrength(vm.invitePassword),
                     value = vm.invitePassword,
                     onChange = { vm.invitePassword = it },
                     placeholder = SignInWords.REQUIRED,
@@ -508,8 +569,9 @@ private fun MainCard(vm: SignInViewModel, addressFocus: FocusRequester, onKeyRow
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Next,
                 )
-                FormDivider()
-                FormFieldRow(
+                JoinedDivider()
+                JoinedField(
+                    icon = OctoIcons.Lock,
                     title = SignInWords.PASSWORD_AGAIN,
                     value = vm.inviteAgain,
                     onChange = { vm.inviteAgain = it },
@@ -523,8 +585,9 @@ private fun MainCard(vm: SignInViewModel, addressFocus: FocusRequester, onKeyRow
             }
             vm.joining -> Unit
             else -> {
-                FormDivider()
-                FormFieldRow(
+                JoinedDivider()
+                JoinedField(
+                    icon = OctoIcons.Account,
                     title = SignInWords.USERNAME,
                     optional = vm.useApiKey,
                     value = vm.username,
@@ -533,9 +596,10 @@ private fun MainCard(vm: SignInViewModel, addressFocus: FocusRequester, onKeyRow
                     contentType = ContentType.Username,
                     imeAction = ImeAction.Next,
                 )
-                FormDivider()
+                JoinedDivider()
                 if (vm.useApiKey) {
-                    FormFieldRow(
+                    JoinedField(
+                        icon = OctoIcons.Key,
                         title = SignInWords.API_KEY,
                         value = vm.apiKey,
                         onChange = { vm.apiKey = it },
@@ -547,7 +611,8 @@ private fun MainCard(vm: SignInViewModel, addressFocus: FocusRequester, onKeyRow
                         modifier = Modifier.onGloballyPositioned(onKeyRow),
                     )
                 } else {
-                    FormFieldRow(
+                    JoinedField(
+                        icon = OctoIcons.Lock,
                         title = SignInWords.PASSWORD,
                         value = vm.password,
                         onChange = { vm.password = it },
@@ -572,7 +637,7 @@ private fun LinkNote(vm: SignInViewModel) {
     val words = vm.linkNote ?: return
     val seen = remember { BringIntoViewRequester() }
     LaunchedEffect(words) { seen.bringIntoView() }
-    FormNote(words, Modifier.bringIntoViewRequester(seen).padding(bottom = 12.dp))
+    FormNote(words, Modifier.bringIntoViewRequester(seen).then(JoinedNote).padding(bottom = 12.dp), gap = JoinedNoteGap)
 }
 
 // The notes under the main card: how the connection travels, then what a
@@ -582,21 +647,25 @@ private fun MainNotes(vm: SignInViewModel) {
     ConnectionNote(vm)
     val invite = vm.invite
     when {
-        vm.handOver != null -> FormNote("On your other device, tap Allow when it asks about this phone.")
+        vm.handOver != null -> FormNote("On your other device, tap Allow when it asks about this phone.", JoinedNote, gap = JoinedNoteGap)
         invite != null -> FormNote(
             "You're invited to ${shownServer(invite.server)}. Choose your name and a password. Your login then works in Octo and any other music app.",
+            JoinedNote,
+            gap = JoinedNoteGap,
         )
         vm.joining -> FormNote(
             "Your invite shows a QR code. So does Sign in on another device, in Octo on your other phone or computer. Scan it, or open its link on this phone.",
+            JoinedNote,
+            gap = JoinedNoteGap,
         )
     }
 }
 
 // Sign in (or Add, or Save), what the last attempt came to, and the
-// scanner for a family QR code.
+// scanner for a family QR code. `onButton` hears where the main button is.
 @Composable
-private fun SignInButtons(vm: SignInViewModel) {
-    AccentButton(
+private fun SignInButtons(vm: SignInViewModel, measures: HorizonMeasures, onButton: (LayoutCoordinates) -> Unit) {
+    WideButton(
         text = when (vm.form) {
             ServerForm.Add -> "Add"
             ServerForm.Edit -> "Save"
@@ -606,11 +675,10 @@ private fun SignInButtons(vm: SignInViewModel) {
         onClick = vm::submit,
         loading = vm.busy,
         enabled = vm.ready,
-        modifier = Modifier
-            .padding(top = 20.dp)
-            .fillMaxWidth(),
+        arrow = octoIcon(OctoIcons.Back),
+        modifier = Modifier.padding(top = ButtonGap).onGloballyPositioned(onButton),
     )
-    ResultLine(vm)
+    ResultLine(vm, measures)
     if (vm.form == null && !vm.editing) {
         // An invite, or a sign-in shown on another device of one's own, under
         // the button on its right edge; off while a sign-in runs.
@@ -630,22 +698,24 @@ private fun SignInButtons(vm: SignInViewModel) {
 // attempt came to, the scanner, and the way back to signing in with a
 // password.
 @Composable
-private fun JoinButtons(vm: SignInViewModel, scanAgain: FocusRequester) {
+private fun JoinButtons(vm: SignInViewModel, scanAgain: FocusRequester, measures: HorizonMeasures, onButton: (LayoutCoordinates) -> Unit) {
     when {
-        vm.invite != null -> AccentButton(
+        vm.invite != null -> WideButton(
             text = "Sign up",
             onClick = vm::join,
             loading = vm.busy,
             enabled = vm.joinProblem == null,
-            modifier = Modifier.padding(top = 20.dp).fillMaxWidth(),
+            arrow = octoIcon(OctoIcons.Back),
+            modifier = Modifier.padding(top = ButtonGap).onGloballyPositioned(onButton),
         )
-        vm.handOver != null && !vm.busy -> AccentButton(
+        vm.handOver != null && !vm.busy -> WideButton(
             text = "Try again",
             onClick = vm::receive,
-            modifier = Modifier.padding(top = 20.dp).fillMaxWidth(),
+            arrow = octoIcon(OctoIcons.Back),
+            modifier = Modifier.padding(top = ButtonGap).onGloballyPositioned(onButton),
         )
     }
-    ResultLine(vm)
+    ResultLine(vm, measures)
     // The scanner and the way back to a password sign-in, under the button
     // on its right edge, where Scan a family QR code sits on the plain page.
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -666,13 +736,22 @@ private fun JoinButtons(vm: SignInViewModel, scanAgain: FocusRequester) {
 // group calls the failure out, a pointer that brings the group into view;
 // otherwise the failure itself.
 @Composable
-private fun ResultLine(vm: SignInViewModel) {
-    val error = vm.error ?: return
-    if (vm.callout && vm.advancedOpen) FormError(GatewayWords.POINTER, onClick = vm::pointTo) else FormError(error)
+private fun ResultLine(vm: SignInViewModel, measures: HorizonMeasures) {
+    Box(Modifier.saidAfter(measures)) {
+        val error = vm.error ?: return@Box
+        if (vm.callout && vm.advancedOpen) {
+            FormError(GatewayWords.POINTER, JoinedNote, onClick = vm::pointTo, gap = JoinedNoteGap)
+        } else {
+            FormError(error, JoinedNote, gap = JoinedNoteGap)
+        }
+    }
 }
 
+// The room between the panel (or its last note) and the main button.
+private val ButtonGap = 16.dp
+
 // How the octopus and the words come in: a soft spring, or with calm
-// motion a quick fade. The words and the card start this long after it.
+// motion a quick fade. The words and the fields start this long after it.
 private val Rise = spring<Float>(dampingRatio = 0.8f, stiffness = 160f)
 private val CalmFade = tween<Float>(durationMillis = 180, easing = LinearOutSlowInEasing)
 private const val WORDS_AFTER_MS = 110L
@@ -686,76 +765,55 @@ private fun Modifier.entrance(shown: Animatable<Float, *>, rise: Float, still: B
     translationY = if (still) 0f else (1f - p) * rise
 }
 
-// Octo's octopus in a soft glow of the accent. The picture keeps a wide
-// margin round the octopus, so it is drawn larger than the room it takes
-// and the glow sits in that margin.
+// Octo's octopus in a box of its own shape, from the opening's picture,
+// which keeps a wide margin round it.
 @Composable
-private fun OctoMark(shown: Animatable<Float, *>, still: Boolean) {
-    val rise = with(LocalDensity.current) { 12.dp.toPx() }
-    val glow = OctoColors.Accent
-    Box(Modifier.size(MarkRoom), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .requiredSize(MarkDrawn)
-                .graphicsLayer { alpha = shown.value.coerceIn(0f, 1f) }
-                .drawBehind {
-                    val radius = size.minDimension * 0.42f
-                    drawCircle(
-                        Brush.radialGradient(
-                            0f to glow.copy(alpha = 0.30f),
-                            0.55f to glow.copy(alpha = 0.10f),
-                            1f to Color.Transparent,
-                            center = center,
-                            radius = radius,
-                        ),
-                        radius = radius,
-                    )
-                },
-        )
-        Image(
-            octoIcon(R.drawable.splash_octopus),
-            contentDescription = "Octo",
-            modifier = Modifier.requiredSize(MarkDrawn).graphicsLayer {
-                val p = shown.value
-                alpha = (p / 0.6f).coerceIn(0f, 1f)
-                val grow = if (still) 1f else GROW_FROM + (1f - GROW_FROM) * p
-                scaleX = grow
-                scaleY = grow
-                translationY = if (still) 0f else (1f - p) * rise
-            },
-        )
+private fun rememberOctopus(): Painter {
+    val picture = octoIcon(R.drawable.splash_octopus)
+    return remember(picture) { OctopusPainter(picture) }
+}
+
+private class OctopusPainter(private val picture: Painter) : Painter() {
+    override val intrinsicSize: Size = Size.Unspecified
+
+    override fun DrawScope.onDraw() {
+        val unit = size.width / OCTOPUS_WIDE
+        translate(-OCTOPUS_LEFT * unit, -OCTOPUS_TOP * unit) {
+            with(picture) { draw(Size(PICTURE_SIDE * unit, PICTURE_SIDE * unit)) }
+        }
     }
 }
 
-// The octopus fills about half its picture: drawn at this size it is about
-// 110dp across, in a space of this height on the page.
-private val MarkDrawn = 220.dp
-private val MarkRoom = 150.dp
-private const val GROW_FROM = 0.88f
+// The opening's picture, in its own units: its side, and where in it the
+// octopus starts and how wide it is.
+private const val PICTURE_SIDE = 288f
+private const val OCTOPUS_LEFT = 72.6376f
+private const val OCTOPUS_TOP = 78.3519f
+private const val OCTOPUS_WIDE = 537f * 0.265782f
 
 // The start of the address: a lock and "https://", or an open lock and
-// "http://", in the field's quieter words, so the address reads whole. A
-// tap switches between them; it is picked by itself as the address is
-// typed (http at home, https anywhere else). While the address is held (a
-// finished sign-up signs in there) it takes no tap.
+// "http://", in quieter words, so the address reads whole. A tap switches
+// between them; it is picked by itself as the address is typed (http at
+// home, https anywhere else). While the address is held (a finished sign-up
+// signs in there) it takes no tap.
 @Composable
 private fun SchemeButton(scheme: Scheme, enabled: Boolean, onClick: () -> Unit) {
     val secure = scheme == Scheme.Https
     Row(
         Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = if (secure) "Use http" else "Use https", onClick = onClick)
             .semantics { contentDescription = if (secure) "Encrypted, https" else "Not encrypted, http" }
-            .padding(start = 2.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(end = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             octoIcon(if (secure) OctoIcons.Lock else OctoIcons.LockOpen),
             contentDescription = null,
             tint = if (secure) OctoColors.Accent else OctoColors.TextMuted,
-            modifier = Modifier.padding(end = 8.dp).size(18.dp),
+            modifier = Modifier.padding(end = 5.dp).size(16.dp),
         )
-        Text(scheme.prefix, style = OctoType.formEntry, color = OctoColors.TextMuted, maxLines = 1)
+        Text(scheme.prefix, style = HorizonType.value, color = OctoColors.TextMuted, maxLines = 1)
     }
 }
 
@@ -768,16 +826,20 @@ private fun ConnectionNote(vm: SignInViewModel) {
     val url = vm.url ?: return
     val mode = if (vm.joining) AuthMode.Token else vm.mode
     when {
-        url.isHttps -> FormNote("Encrypted connection", icon = OctoIcons.Lock)
-        !vm.insecure -> FormNote("Not encrypted. Fine on your home network.", icon = OctoIcons.LockOpen, iconTint = OctoColors.TextMuted)
+        url.isHttps -> FormNote("Encrypted connection", JoinedNote, icon = OctoIcons.Lock, gap = JoinedNoteGap)
+        !vm.insecure -> FormNote("Not encrypted. Fine on your home network.", JoinedNote, icon = OctoIcons.LockOpen, iconTint = OctoColors.TextMuted, gap = JoinedNoteGap)
         mode == AuthMode.LegacyPassword -> FormError(
             "Not encrypted, and a legacy password travels as it is. Anyone on the way can read it.",
+            JoinedNote,
+            gap = JoinedNoteGap,
         )
-        mode == AuthMode.ApiKey -> FormError(SignInWords.API_KEY_IN_THE_OPEN)
+        mode == AuthMode.ApiKey -> FormError(SignInWords.API_KEY_IN_THE_OPEN, JoinedNote, gap = JoinedNoteGap)
         else -> FormNote(
             "Not encrypted. Your password goes as a one-time token, but the rest can be read on the way.",
+            JoinedNote,
             icon = OctoIcons.LockOpen,
             iconTint = OctoColors.TextSecondary,
+            gap = JoinedNoteGap,
         )
     }
 }

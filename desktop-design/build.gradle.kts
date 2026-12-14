@@ -39,6 +39,8 @@ val sharedDesignFiles = listOf(
     "GlazeTabs.kt",
     "GlowIcon.kt",
     "Glyphs.kt",
+    "HorizonForm.kt",
+    "HorizonScene.kt",
     "IconAccents.kt",
     "Materials.kt",
     "NowPlayingBars.kt",

@@ -55,7 +55,7 @@ class SignInWordsFitTest {
     @Test
     fun thePagesWrappingLinesKeepTheirLastTwoWordsTogether() {
         val glue = Char(0xA0)
-        for (line in listOf(SIGN_IN_INTRO, rememberCaption(true), rememberCaption(false))) {
+        for (line in listOf(SIGN_IN_KINDS,rememberCaption(true), rememberCaption(false))) {
             assertEquals(line, 1, line.count { it == glue })
             assertTrue(line, line.lastIndexOf(' ') < line.indexOf(glue))
         }
@@ -68,7 +68,7 @@ class SignInWordsFitTest {
         for (scale in listOf(1f, 1.3f)) {
             A11yScene(folder.newFolder(), reduceMotion = true, signedOut = true, textScale = scale).use { s ->
                 s.settle(600).close()
-                for (words in listOf(SIGN_IN_INTRO, rememberCaption(true))) {
+                for (words in listOf(SIGN_IN_INTRO, SIGN_IN_KINDS,rememberCaption(true))) {
                     val laid = s.laidOut(words)
                     assertTrue("$scale: ${laid.lineCount} lines, the last ${laid.lastLineWords()}", laid.lineCount == 1 || laid.lastLineWords().size >= 2)
                 }

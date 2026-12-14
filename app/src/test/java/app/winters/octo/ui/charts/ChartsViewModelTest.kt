@@ -1,5 +1,10 @@
 package app.winters.octo.ui.charts
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import app.winters.octo.data.Session
 import app.winters.octo.discovery.ChartLists
 import app.winters.octo.discovery.CountryAction
@@ -7,8 +12,11 @@ import app.winters.octo.subsonic.Credentials
 import app.winters.octo.subsonic.SubsonicClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -42,6 +50,8 @@ class ChartsViewModelTest {
     private val server = MockWebServer()
     private val asked = CopyOnWriteArrayList<RecordedRequest>()
     private lateinit var main: ExecutorCoroutineDispatcher
+    private val store = ViewModelStore()
+    private val pages = mutableListOf<Job>()
 
     // What the pretend server keeps for the listener.
     @Volatile private var setting = "auto"
@@ -126,11 +136,18 @@ class ChartsViewModelTest {
         server.start()
     }
 
+    // Every page made is cleared and its work waited for while Main is still
+    // the executor, so no read on its way resumes on Main after the reset.
     @After
     fun stop() {
-        server.close()
-        Dispatchers.resetMain()
-        main.close()
+        try {
+            store.clear()
+            runBlocking { pages.joinAll() }
+        } finally {
+            server.close()
+            Dispatchers.resetMain()
+            main.close()
+        }
     }
 
     private fun session(extensions: Set<String> = setOf("octoTopSongs:1", "octoTopSongs:2", "octoTopSongs:3")) = Session(
@@ -145,7 +162,10 @@ class ChartsViewModelTest {
 
     private fun lists(session: Session = session()) = ChartLists({ session }, { songs -> songs.map { null } })
 
-    private fun page(lists: ChartLists) = ChartsViewModel(lists, Provider { error("Nothing plays here") })
+    private fun page(lists: ChartLists): ChartsViewModel =
+        ViewModelProvider(store, viewModelFactory { initializer { ChartsViewModel(lists, Provider { error("Nothing plays here") }) } })
+            .get("page-${pages.size}", ChartsViewModel::class.java)
+            .also { pages += it.viewModelScope.coroutineContext.job }
 
     private suspend fun until(check: () -> Boolean) = withTimeout(5_000) { while (!check()) delay(10) }
 

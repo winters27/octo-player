@@ -2,6 +2,7 @@ package app.winters.octo.desktop.search
 
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.SidePanel
+import app.winters.octo.server.serverDownloadsShown
 import app.winters.octo.desktop.liveradio.LIVE_RADIO_NEAR
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.SettingsKey
@@ -93,7 +94,9 @@ fun commandsFor(app: AppState): List<Command> = buildList {
     add(Command("Show the queue", view, "up next panel") { app.showSidePanel(SidePanel.Queue) })
     add(Command("Show lyrics", view, "words panel") { app.showSidePanel(SidePanel.Lyrics) })
     add(Command("Show song details", view, "info panel") { app.showInfo(null) })
-    if (app.downloads?.supported == true) add(Command("Show downloads", view, "downloads log progress drawer") { app.showSidePanel(SidePanel.Downloads) })
+    if (serverDownloadsShown(app.downloads?.supported == true, app.outsideMusic, app.downloads?.rows?.value.orEmpty().isNotEmpty())) {
+        add(Command("Show downloads", view, "downloads log progress drawer") { app.showSidePanel(SidePanel.Downloads) })
+    }
     if (app.shownPanel != null) add(Command("Close the side panel", view, "hide panel") { app.showSidePanel(null) })
     // Settings holds the sidebar's place, so there it has nothing to fold.
     if (!app.inSettings) {

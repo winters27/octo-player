@@ -2,6 +2,8 @@ package app.winters.octo.ui.family
 
 import app.winters.octo.connection.DISTRUSTED_MESSAGE
 import app.winters.octo.connection.DistrustedCertificateException
+import app.winters.octo.server.OutsideAdd
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.subsonic.DeviceQualityMode
 import app.winters.octo.subsonic.StreamQuality
 import app.winters.octo.subsonic.FamilyQuality
@@ -52,17 +54,30 @@ class FamilyRulesTest {
 
     @Test
     fun outsideSongActionsFollowThePlan() {
-        assertEquals(OutsideActions(SAVE, offersRequest = true), outsideActions(member(add = AddToLibrary.Request)))
-        assertEquals(OutsideActions(SAVE, offersRequest = false), outsideActions(member(add = AddToLibrary.SaveOnly)))
-        // Direct, or no family at all: the app's usual add.
-        assertEquals(USUAL_OUTSIDE_ACTIONS, outsideActions(member(add = AddToLibrary.Direct)))
-        assertEquals(USUAL_OUTSIDE_ACTIONS, outsideActions(null))
-        // Direct with a full personal library switches to Save + Request a copy.
-        val fullPersonal = member(add = AddToLibrary.Direct, storageUsed = 10_200_000_000, storageLimit = 10)
-        assertEquals(OutsideActions(SAVE, offersRequest = true), outsideActions(fullPersonal))
-        // Direct adding to the shared library ignores the personal storage cap.
-        val fullShared = fullPersonal.copy(abilities = fullPersonal.abilities.copy(musicGoesToName = "Shared"))
-        assertEquals(USUAL_OUTSIDE_ACTIONS, outsideActions(fullShared))
+        val usual = OutsideActions(addLabel = null, offersRequest = false, add = OutsideAdd.Download)
+        val asks = OutsideActions(SAVE, offersRequest = true, add = OutsideAdd.Save)
+        for (mode in listOf(OutsideMusic.StreamAndSave, OutsideMusic.Unreported)) {
+            assertEquals(asks, outsideActions(member(add = AddToLibrary.Request), mode))
+            assertEquals(OutsideActions(SAVE, offersRequest = false, add = OutsideAdd.Save), outsideActions(member(add = AddToLibrary.SaveOnly), mode))
+            assertEquals(usual, outsideActions(member(add = AddToLibrary.Direct), mode))
+            assertEquals(usual, outsideActions(null, mode))
+            val fullPersonal = member(add = AddToLibrary.Direct, storageUsed = 10_200_000_000, storageLimit = 10)
+            assertEquals(asks, outsideActions(fullPersonal, mode))
+            val fullShared = fullPersonal.copy(abilities = fullPersonal.abilities.copy(musicGoesToName = "Shared"))
+            assertEquals(usual, outsideActions(fullShared, mode))
+        }
+    }
+
+    @Test
+    fun outsideSongActionsFollowTheServersOutsideMusic() {
+        val none = OutsideActions(addLabel = null, offersRequest = false, add = OutsideAdd.None)
+        val save = OutsideActions(SAVE, offersRequest = false, add = OutsideAdd.Save)
+        for (add in AddToLibrary.entries) {
+            assertEquals(save, outsideActions(member(add = add), OutsideMusic.StreamOnly))
+            assertEquals(none, outsideActions(member(add = add), OutsideMusic.Off))
+        }
+        assertEquals(none, outsideActions(null, OutsideMusic.StreamOnly))
+        assertEquals(none, outsideActions(null, OutsideMusic.Off))
     }
 
     @Test
@@ -71,6 +86,15 @@ class FamilyRulesTest {
         assertTrue(upgradeAllowed(member(add = AddToLibrary.Request)))
         assertTrue(upgradeAllowed(member(add = AddToLibrary.Direct)))
         assertTrue(upgradeAllowed(null))
+    }
+
+    @Test
+    fun noAccountUpgradesWhileTheServerSavesNothing() {
+        assertTrue(upgradeAllowed(null, OutsideMusic.Unreported))
+        assertTrue(upgradeAllowed(member(add = AddToLibrary.Direct), OutsideMusic.StreamAndSave))
+        assertFalse(upgradeAllowed(member(add = AddToLibrary.SaveOnly), OutsideMusic.StreamAndSave))
+        assertFalse(upgradeAllowed(null, OutsideMusic.StreamOnly))
+        assertFalse(upgradeAllowed(member(add = AddToLibrary.Direct), OutsideMusic.Off))
     }
 
     @Test

@@ -81,6 +81,9 @@ internal class CarPages(
     // listing: an Octo server signed in, and Library songs only off.
     private val albumWithFinds: suspend () -> Boolean,
     private val libraryOnly: suspend () -> Boolean,
+    // Whether the server has songs found online off, which holds lists and
+    // stations to library songs too.
+    private val outsideOff: suspend () -> Boolean = { false },
     // Where a live list's watch runs while the car keeps it.
     private val scope: CoroutineScope,
     // What a kept live list's parts depend on beyond its songs: the
@@ -109,8 +112,8 @@ internal class CarPages(
             Paged(CarPagedListing(loader) { rows -> songRows(rows.map { it.track }, node, covers = false) }) { loader.retire() }
         }
         is CarNode.LiveList -> livePaged(node)
-        is CarNode.OctoList -> serverPaged(node, ServerListKind.List, node.id, fresh, libraryOnly = false)
-        is CarNode.Station -> serverPaged(node, ServerListKind.Station, node.id, fresh, libraryOnly = false)
+        is CarNode.OctoList -> serverPaged(node, ServerListKind.List, node.id, fresh, libraryOnly = outsideOff())
+        is CarNode.Station -> serverPaged(node, ServerListKind.Station, node.id, fresh, libraryOnly = outsideOff())
         is CarNode.OnlineAlbum -> serverPaged(node, ServerListKind.Album, node.id, fresh, libraryOnly())
         else -> null
     }

@@ -59,6 +59,7 @@ import app.winters.octo.design.FrameSize
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.IconAction
 import app.winters.octo.design.IconSize
+import app.winters.octo.design.JoinedDivider
 import app.winters.octo.design.MenuRow
 import app.winters.octo.design.MenuSeparator
 import app.winters.octo.design.MenuTitle
@@ -531,19 +532,22 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
                 SheetKind.Edit -> Txt("Octo signs in with the new details before it saves them.", DesktopType.meta, OctoColors.TextSecondary, maxLines = 2)
                 SheetKind.SignIn, SheetKind.Secure -> Txt(server?.let(::accountLine).orEmpty(), DesktopType.meta, OctoColors.TextSecondary)
             }
-            FormGroup(null, notes = { if (kind != SheetKind.SignIn) ConnectionNotes(form) }) {
+            JoinedGroup(notes = { if (kind != SheetKind.SignIn) ConnectionNotes(form) }) {
                 if (kind != SheetKind.SignIn) {
-                    FormFieldRow(
+                    JoinedFieldRow(
                         SignInWords.SERVER_ADDRESS,
+                        OctoIcons.Globe,
                         value = form.address,
                         onChange = form::typeAddress,
                         placeholder = SignInWords.REQUIRED,
-                        leading = { SchemeToggle(form.scheme.prefix, form::toggleScheme) },
+                        leading = { JoinedScheme(form.scheme.prefix, form::toggleScheme) },
                         onSubmit = ::save,
                         focus = if (kind == SheetKind.Add || kind == SheetKind.Secure) first else null,
                     )
-                    FormFieldRow(
+                    JoinedDivider()
+                    JoinedFieldRow(
                         SignInWords.SERVER_NAME,
+                        OctoIcons.Rename,
                         optional = true,
                         value = form.label,
                         onChange = { form.label = it },
@@ -551,24 +555,9 @@ private fun ColumnScope.ServerSheet(app: AppState, kind: SheetKind, server: Save
                         onSubmit = ::save,
                         focus = if (kind == SheetKind.Edit) first else null,
                     )
-                    FormFieldRow(
-                        SignInWords.USERNAME,
-                        optional = form.useApiKey,
-                        value = form.username,
-                        onChange = {
-                            form.username = it
-                            form.result = null
-                        },
-                        placeholder = if (form.useApiKey) "" else SignInWords.REQUIRED,
-                        onSubmit = ::save,
-                    )
+                    JoinedDivider()
                 }
-                SecretRow(form, ::save, places, if (kind == SheetKind.SignIn) first else null)
-                FormSwitchRow(
-                    if (form.useApiKey) "Remember API key" else "Remember password",
-                    rememberCaption(form.rememberPassword),
-                    form.rememberPassword,
-                ) { form.rememberPassword = it }
+                SignInRows(form, ::save, places, if (kind == SheetKind.SignIn) first else null, username = kind != SheetKind.SignIn)
             }
             Advanced(app, form, ::save, places, replacingId = server?.id?.takeIf { kind != SheetKind.Add }, url = form.url, home = form.homeUrl)
         }

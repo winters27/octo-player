@@ -227,7 +227,7 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(if (connection == null) OverArtPage else OctoColors.Background)
+                .background(OctoColors.Background)
                 // Where the pointer is, for menus, and the mouse's back and
                 // forward buttons, before anything else hears them.
                 .onPointerEvent(PointerEventType.Move, PointerEventPass.Initial) { pointer.position = it.changes.first().position }
@@ -252,10 +252,9 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
             player.targetState = connection != null && app.fullPlayer
             val covered = player.isIdle && player.currentState
             // The title bar and the pop-ups sit over the full player (all the
-            // while it fades in or out) or the sign-in page's backdrop, which
-            // keep Octo's dark look in every theme.
+            // while it fades in or out), which keeps Octo's dark look in
+            // every theme.
             val playerShows = player.currentState || player.targetState
-            val overArt = playerShows || connection == null
             // While the full player shows, the pop-ups frost it, not the
             // window's colours under it.
             val playerBackdrop = rememberHazeState()
@@ -269,24 +268,18 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                 // capture layers or frame observers stay alive under FullPlayer.
                 Box(Modifier.fillMaxSize().drawnUnless(covered).then(if (covered) Modifier else Modifier.hazeSource(chromeBackdrop))) {
                     Box(Modifier.fillMaxSize().then(if (covered) Modifier else Modifier.hazeSource(backdrop))) {
-                        OverArt(enabled = connection == null) { AmbientGlow(app) }
+                        // The sign-in page has a scene of its own.
+                        if (connection != null) AmbientGlow(app)
                     }
                 }
             }
             // Everything but the pop-ups, as one group the keyboard can come back to.
             Box(Modifier.fillMaxSize().focusRequester(parts.window).focusGroup()) {
                 if (connection == null) {
-                    // The sign-in card frosts the colours behind it. A
-                    // session on the defaults (its settings file held) opens
-                    // here, under its banner.
-                    Box(Modifier.fillMaxSize().padding(top = FrameSize.TitleBar)) {
-                        OverArt {
-                            Column(Modifier.fillMaxSize()) {
-                                SettingsBanners(app.settings, side = PageSide)
-                                Box(Modifier.weight(1f).fillMaxWidth()) { SignInPage(app, backdrop) }
-                            }
-                        }
-                    }
+                    // The whole window is the sign-in page, its title bar
+                    // over the page's light. A session on the defaults (its
+                    // settings file held) opens here, under its banner.
+                    SignInPage(app, backdrop, above = { SettingsBanners(app.settings, side = PageSide) })
                 } else {
                     CompositionLocalProvider(LocalWindowShown provides shown) {
                         Box(Modifier.fillMaxSize().drawnUnless(covered)) {
@@ -304,11 +297,11 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                     }
                 }
                 if (connection != null && app.omnibox.open && !app.fullPlayer) OmniboxOver(app, backdrop)
-                OverArt(enabled = overArt) { Box(Modifier.part(parts, parts.title, app)) { TitleBar(app, frame, onClose) } }
+                OverArt(enabled = playerShows) { Box(Modifier.part(parts, parts.title, app)) { TitleBar(app, frame, onClose) } }
             }
             // A pop-up keeps the look it opened with until it closes.
             val activeBackdrop = if (playerShows && connection != null) playerBackdrop else backdrop
-            OverArt(enabled = overArt) { HoldLook(app.popups.open) { PopupLayer(app.popups, activeBackdrop) } }
+            OverArt(enabled = playerShows) { HoldLook(app.popups.open) { PopupLayer(app.popups, activeBackdrop) } }
             val downloadsDrawer = app.downloads?.takeIf { it.supported == true }
             val downloadRows by (downloadsDrawer?.rows?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
             val downloadsVisible = downloadsDrawer != null && pillShows(app, onTheWayCount(downloadRows))
@@ -322,7 +315,7 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
             // the full player, sign-in page, and pop-ups, and clear the
             // downloads pill whenever narrow windows stack it above the bar.
             app.notice?.let {
-                OverArt(enabled = overArt) {
+                OverArt(enabled = playerShows) {
                     Notice(
                         it, app.noticeDetail, app.actionFor(it), activeBackdrop,
                         onHover = { over -> app.noticeHovered = over },
@@ -333,7 +326,7 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                     )
                 }
             }
-            OverArt(enabled = overArt) { DragLabel(drag) }
+            OverArt(enabled = playerShows) { DragLabel(drag) }
             if (frame != null) ResizeEdges(frame)
         }
     }
@@ -878,16 +871,18 @@ private fun TitleBar(app: AppState, frame: Frame?, onClose: () -> Unit) {
             IconAction(OctoIcons.Back, "Back", { back() }, size = ControlHeight.S, iconSize = IconSize.Toolbar, enabled = app.inSettings || app.navigator.canGoBack, tint = ink ?: OctoColors.TextPrimary)
             IconAction(OctoIcons.Forward, "Forward", { app.navigator.forward() }, size = ControlHeight.S, iconSize = IconSize.Toolbar, enabled = app.navigator.canGoForward, tint = ink ?: OctoColors.TextPrimary)
             val settings by app.settings.state.collectAsState()
-            IconAction(
-                OctoIcons.Library,
-                LIBRARY_ONLY_SETTING,
-                { app.setLibraryOnly(!settings.libraryOnly) },
-                size = ControlHeight.S,
-                iconSize = IconSize.Toolbar,
-                tint = ink ?: OctoColors.TextPrimary,
-                toggled = settings.libraryOnly,
-                filledWhenOn = true,
-            )
+            if (app.outsideMusic.showsOutside) {
+                IconAction(
+                    OctoIcons.Library,
+                    LIBRARY_ONLY_SETTING,
+                    { app.setLibraryOnly(!settings.libraryOnlyChoice) },
+                    size = ControlHeight.S,
+                    iconSize = IconSize.Toolbar,
+                    tint = ink ?: OctoColors.TextPrimary,
+                    toggled = settings.libraryOnlyChoice,
+                    filledWhenOn = true,
+                )
+            }
         }
         Box(Modifier.weight(1f).fillMaxHeight().then(if (frame != null) Modifier.dragsWindow(frame) else Modifier))
         if (frame != null) WindowButtons(frame, onClose, ink)

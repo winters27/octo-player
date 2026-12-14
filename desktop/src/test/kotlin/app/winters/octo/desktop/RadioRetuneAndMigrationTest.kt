@@ -42,6 +42,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 class RadioRetuneAndMigrationTest {
@@ -253,7 +254,7 @@ class RadioRetuneAndMigrationTest {
         assertEquals(setOf("new1", "new2", "e1"), upcomingAtAllNew.map { it.song.id }.toSet())
 
         app.settings.update { it.copy(playback = it.playback.copy(radioDiscoveryPercent = 30)) }
-        val conflict = settingsDiscoveryConflict(30, app.activeRadioSession, app.settings.current.libraryOnly)
+        val conflict = settingsDiscoveryConflict(30, app.activeRadioSession, app.libraryOnlyNow)
         assertNotNull(conflict)
         assertEquals("Active radio stays at 100% for this session", conflict?.message)
         assertEquals(100, app.activeRadioSession?.appliedPercent)
@@ -296,6 +297,40 @@ class RadioRetuneAndMigrationTest {
         waitFor { app.activeRadioSession?.isRetuning == false && player.state.value.upcoming.isNotEmpty() }
         assertEquals(listOf("l1"), player.state.value.upcoming.map { it.song.id })
         assertTrue(callsTo("getSimilarSongs2").any { it.url.queryParameter("octoDiscovery") == "0" })
+    }
+
+    @Test
+    fun aFailedChangeKeepsUpNextAndTheShareItHadThenWorksOnceTheServerAnswers() {
+        val down = AtomicBoolean(false)
+        server.answerBy("getSimilarSongs2") { req ->
+            when {
+                down.get() -> server.failed(0, "busy")
+                req.url.queryParameter("octoDiscovery") == "100" -> server.ok(""""similarSongs2":{"song":[${extSongJson("new1", "New 1")}]}""")
+                else -> server.ok(""""similarSongs2":{"song":[${libSongJson("l1", "Lib 1")},${extSongJson("e1", "Ext 1")}]}""")
+            }
+        }
+        val app = app()
+        app.startRadio(Song("seed", "Seed", artist = "Band", genre = "Rock", duration = 200))
+        waitFor { app.activeRadioSession != null && player.state.value.upcoming.size == 2 }
+        val before = player.state.value.upcoming.map { it.key }
+
+        down.set(true)
+        for (share in listOf(100, 75)) {
+            app.notice = null
+            app.retuneActiveRadio(share, isSessionOverride = true)
+            waitFor { app.activeRadioSession?.isRetuning == false && app.notice != null }
+            assertEquals(before, player.state.value.upcoming.map { it.key })
+            assertEquals(50, app.activeRadioSession?.appliedPercent)
+            assertNull(app.activeRadioSession?.overridePercent)
+            assertEquals("Couldn't update this radio, so it stays at 50%", app.notice)
+            assertEquals(app.notice, app.activeRadioSession?.shownNotice)
+        }
+
+        down.set(false)
+        app.retuneActiveRadio(100, isSessionOverride = true)
+        waitFor { app.activeRadioSession?.isRetuning == false && app.activeRadioSession?.appliedPercent == 100 }
+        assertEquals(setOf("new1", "e1"), player.state.value.upcoming.map { it.song.id }.toSet())
+        assertNull(app.activeRadioSession?.retuneNotice)
     }
 
     @Test

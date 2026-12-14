@@ -64,6 +64,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+private const val SHARED_POOL_THREAD = "DefaultDispatcher-worker"
+
+private fun threadsOutsideTheSharedPool(): List<String> =
+    Thread.getAllStackTraces().keys.map { it.name }.filterNot { it.startsWith(SHARED_POOL_THREAD) }.sorted()
+
 private fun desktopSettledHeapBytes(): Long {
     val runtime = Runtime.getRuntime()
     var lowest = Long.MAX_VALUE
@@ -262,10 +267,10 @@ class DesktopMemoryPlateauDstTest {
 
             for (i in 0 until 2_000) runOp(i)
             val warmupHeap = desktopSettledHeapBytes()
-            val threadsWarmup = Thread.activeCount()
+            val threadsWarmup = threadsOutsideTheSharedPool().size
             for (i in 2_000 until 10_000) runOp(i)
             val endHeap = desktopSettledHeapBytes()
-            val threadsAfter = Thread.activeCount()
+            val threadsAfter = threadsOutsideTheSharedPool().size
 
             assertTrue(player.state.value.queue.size <= 32)
             assertEquals(MAX_PLAYLIST_VIEWS, app.playlistViews.size)
@@ -273,7 +278,7 @@ class DesktopMemoryPlateauDstTest {
             val threadDelta = threadsAfter - threadsWarmup
             println("DESKTOP_QUEUE_DST_PLATEAU ops=10000 heap_warmup=$warmupHeap heap_end=$endHeap heap_delta=$delta threads_warmup=$threadsWarmup threads_after=$threadsAfter threads_delta=$threadDelta")
             assertTrue("Desktop queue DST heap grew by $delta bytes", delta <= heapLimit)
-            assertTrue("Desktop queue DST leaked threads: $threadDelta", threadDelta <= 16)
+            assertTrue("Desktop queue DST leaked threads: $threadDelta of ${threadsOutsideTheSharedPool()}", threadDelta <= 16)
         } finally {
             app.beforeQuit()
             scope.cancel()
@@ -310,7 +315,7 @@ class DesktopMemoryPlateauDstTest {
             var threadsWarmup = 0
             for (cycle in 1..55) {
                 if (cycle == 6) {
-                    threadsWarmup = Thread.activeCount()
+                    threadsWarmup = threadsOutsideTheSharedPool().size
                 }
                 val prevLibrary = app.library!!
                 val prevHome = app.home!!
@@ -361,11 +366,11 @@ class DesktopMemoryPlateauDstTest {
             assertEquals(0, app.washCovers.cachedCount())
 
             Thread.sleep(50)
-            val threadsAfter = Thread.activeCount()
+            val threadsAfter = threadsOutsideTheSharedPool().size
             val threadDelta = threadsAfter - threadsWarmup
             println("DESKTOP_SWITCH_DST cycles=55 canceled_calls=${canceledCalls.get()} threads_warmup=$threadsWarmup threads_after=$threadsAfter threads_delta=$threadDelta")
             assertTrue("Expected cancelled mid-flight calls on switch/sign-out", canceledCalls.get() > 0)
-            assertTrue("Server switch cycles leaked threads: $threadDelta", threadDelta <= 16)
+            assertTrue("Server switch cycles leaked threads: $threadDelta of ${threadsOutsideTheSharedPool()}", threadDelta <= 16)
         } finally {
             blockLibrary.set(false)
             scope.cancel()

@@ -1424,6 +1424,9 @@ def cmd_whats_new(api, build: int, text: str) -> None:
     say("What to Test set for build", build)
 
 
+DEMO_CHECK_AGENT = "Octo-release-check/1.0"
+
+
 def subsonic_post(host: str, endpoint: str, user: str, password: str, opener=None) -> dict:
     """One Subsonic call with token sign-in, sent as a form body so nothing lands in a URL."""
     salt = os.urandom(8).hex()
@@ -1433,6 +1436,7 @@ def subsonic_post(host: str, endpoint: str, user: str, password: str, opener=Non
     body = urllib.parse.urlencode({"u": user, "t": token, "s": salt, "v": "1.16.1", "c": "Octo", "f": "json"}).encode()
     req = urllib.request.Request(f"https://{host}/rest/{endpoint}.view", data=body, method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    req.add_header("User-Agent", DEMO_CHECK_AGENT)
     try:
         with (opener or urllib.request.urlopen)(req, timeout=seconds("PING", 30)) as r:
             answer = json.loads(r.read())
@@ -1644,7 +1648,9 @@ def certificate_days(pem: Path, now: datetime.datetime):
     if not pem.is_file():
         return None
     from cryptography import x509
-    return (x509.load_pem_x509_certificate(pem.read_bytes()).not_valid_after_utc - now).days
+    cert = x509.load_pem_x509_certificate(pem.read_bytes())
+    ends = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+    return (ends - now).days
 
 
 def cmd_status(api, brief: bool) -> int:

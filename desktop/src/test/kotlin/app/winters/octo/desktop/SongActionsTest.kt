@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.RecordedRequest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -179,10 +180,108 @@ class SongActionsTest {
         server.answer("getTopSongs", """"topSongs":{"song":[${songJson("t1", "Top one")},${songJson("t2", "Top two")}]}""")
         val app = app()
         app.startArtistRadio("ar1", "Radiohead")
-        waitFor { queueIds().isNotEmpty() }
+        waitFor { queueIds().size >= 2 }
         assertEquals(listOf("t1", "t2"), queueIds())
         assertEquals("ar1", callsTo("getSimilarSongs2").single().url.queryParameter("id"))
         assertEquals("Radiohead", callsTo("getTopSongs").single().url.queryParameter("artist"))
+    }
+
+    private fun twoPartRadio(followUp: (RecordedRequest) -> String) {
+        server.answerBy("getSimilarSongs2") { request ->
+            when {
+                request.url.queryParameter("octoFollowUp") != null -> followUp(request)
+                request.url.queryParameter("id") == "s2" -> server.ok(""""similarSongs2":{"song":[${songJson("t1", "Two's radio")}]}""")
+                request.url.queryParameter("octoProgressive") == "true" ->
+                    server.ok(""""similarSongs2":{"octoFollowUp":"tok-1","song":[${songJson("s7", "Seven")},${songJson("s8", "Eight")},${songJson("s9", "Nine")}]}""")
+                else -> server.ok(""""similarSongs2":{"song":[${songJson("s7", "Seven")},${songJson("r1", "Rest one")}]}""")
+            }
+        }
+    }
+
+    @Test
+    fun aTwoPartRadioQueuesItsFirstSongsWhileTheRestIsStillOnItsWay() {
+        val rest = CountDownLatch(1)
+        twoPartRadio {
+            rest.await(10, TimeUnit.SECONDS)
+            server.ok(""""similarSongs2":{"song":[${songJson("r1", "Rest one")},${songJson("s8", "Eight")},${songJson("r2", "Rest two")}]}""")
+        }
+        val app = app(listOf("octoRadioFollowUp:1"))
+        app.startRadio(one)
+        waitFor { queueIds().size == 4 }
+        val firstPart = queueIds()
+        assertEquals("s1", firstPart.first())
+        assertEquals(setOf("s7", "s8", "s9"), firstPart.drop(1).toSet())
+        assertEquals(1L, rest.count)
+        val start = callsTo("getSimilarSongs2").first().url
+        assertEquals("true", start.queryParameter("octoProgressive"))
+        assertEquals("client", start.queryParameter("octoMix"))
+        rest.countDown()
+        waitFor { queueIds().size == 6 }
+        assertEquals(firstPart, queueIds().take(4))
+        assertEquals(setOf("r1", "r2"), queueIds().drop(4).toSet())
+        assertNull(app.notice)
+    }
+
+    @Test
+    fun anotherRadioStopsTheFirstRadiosFollowUp() {
+        val rest = CountDownLatch(1)
+        twoPartRadio {
+            rest.await(10, TimeUnit.SECONDS)
+            server.ok(""""similarSongs2":{"song":[${songJson("r1", "Rest one")}]}""")
+        }
+        val app = app(listOf("octoRadioFollowUp:1"))
+        app.startRadio(one)
+        val firstRadio = app.radioJob
+        waitFor { queueIds().size == 4 && callsTo("getSimilarSongs2").any { it.url.queryParameter("octoFollowUp") != null } }
+        app.startRadio(two)
+        waitFor { firstRadio?.isCompleted == true }
+        assertEquals(1L, rest.count)
+        waitFor { queueIds() == listOf("s2", "t1") }
+        rest.countDown()
+        app.radioJob?.let { job -> runBlocking { job.join() } }
+        assertEquals(listOf("s2", "t1"), queueIds())
+    }
+
+    @Test
+    fun aServerWithoutFollowUpsIsAskedForOneList() {
+        server.answer("getSimilarSongs2", """"similarSongs2":{"octoFollowUp":"ignored","song":[${songJson("s7", "Seven")}]}""")
+        val app = app()
+        app.startRadio(one)
+        waitFor { queueIds().size == 2 }
+        assertEquals(listOf("s1", "s7"), queueIds())
+        assertNull(callsTo("getSimilarSongs2").single().url.queryParameter("octoProgressive"))
+    }
+
+    @Test
+    fun anExpiredFollowUpFallsBackToOneListWithoutRepeatingTheFirstPart() {
+        twoPartRadio { server.failed(70, "No such radio") }
+        val app = app(listOf("octoRadioFollowUp:1"))
+        app.startRadio(one)
+        waitFor { queueIds().size == 5 }
+        assertEquals(setOf("s7", "s8", "s9"), queueIds().subList(1, 4).toSet())
+        assertEquals("r1", queueIds().last())
+        val fallback = callsTo("getSimilarSongs2").last().url
+        assertEquals("s1", fallback.queryParameter("id"))
+        assertNull(fallback.queryParameter("octoProgressive"))
+        assertNull(fallback.queryParameter("octoFollowUp"))
+    }
+
+    @Test
+    fun anArtistRadioPlaysTheirTopSongBeforeTheRadioAnswers() {
+        val answered = CountDownLatch(1)
+        server.answer("getTopSongs", """"topSongs":{"song":[${songJson("t1", "Top one")},${songJson("t2", "Top two")}]}""")
+        server.answerBy("getSimilarSongs2") {
+            answered.await(10, TimeUnit.SECONDS)
+            server.ok(""""similarSongs2":{"song":[${songJson("s7", "Seven")}]}""")
+        }
+        val app = app()
+        app.startArtistRadio("ar1", "Radiohead")
+        waitFor { player.state.value.current?.song?.id == "t1" }
+        assertEquals(1L, answered.count)
+        answered.countDown()
+        waitFor { queueIds().size == 3 }
+        assertEquals("t1", queueIds().first())
+        assertEquals(setOf("t2", "s7"), queueIds().drop(1).toSet())
     }
 
     @Test
@@ -386,7 +485,7 @@ class SongActionsTest {
     fun libraryOnlyGivesAnOnlineArtistNoSongs() {
         artistWith("found-a" to true)
         val app = app()
-        app.settings.update { it.copy(libraryOnly = true) }
+        app.settings.update { it.copy(libraryOnlyChoice = true) }
         val songs = runBlocking { app.artistSongs("ar1") }
         assertEquals(emptyList<Song>(), songs)
     }

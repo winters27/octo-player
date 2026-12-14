@@ -36,6 +36,8 @@ import app.winters.octo.player.immersive.drawnMode
 import app.winters.octo.player.immersive.drawnRange
 import app.winters.octo.player.immersive.over
 import app.winters.octo.player.immersive.washSource
+import app.winters.octo.data.SessionRepository
+import app.winters.octo.server.OutsideMusic
 import app.winters.octo.subsonic.AnimatedArt
 import app.winters.octo.ui.common.Feedback
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -88,8 +90,12 @@ class PlayerViewModel @Inject constructor(
     private val loopPosters: LoopPosters,
     private val discovery: app.winters.octo.discovery.Discovery,
     radioSessions: RadioSessionController,
+    sessions: SessionRepository,
 ) : ViewModel() {
     fun suggestedBy(trackId: String): String? = discovery.suggestedBy(trackId)
+
+    // The server's Outside music, for the Discovery slider's line.
+    val outsideMusic: StateFlow<OutsideMusic> = sessions.outsideMusic
     val now: StateFlow<NowPlaying> = playback.now
     val upNext: StateFlow<List<QueueEntry>> = playback.upNext
     val played: StateFlow<List<QueueEntry>> = playback.played
@@ -98,8 +104,7 @@ class PlayerViewModel @Inject constructor(
         .map { it.radioDiscoveryPercent }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DEFAULT_RADIO_DISCOVERY_PERCENT)
-    val libraryOnly: StateFlow<Boolean> = settings.prefs
-        .map { it.libraryOnly }
+    val libraryOnly: StateFlow<Boolean> = combine(settings.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 

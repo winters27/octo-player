@@ -13,6 +13,7 @@ struct LibraryRadio {
         var ids: [String]
         var cache: DualBucketCache
         var effectivePercent: Int
+        var keepsQueue = false
     }
 
     /// Fetches candidates and mixes up to `count` songs like `seeds`, returning both the picked
@@ -27,6 +28,52 @@ struct LibraryRadio {
         guard let seed = seeds.first else {
             return MixOutcome(ids: [], cache: DualBucketCache(), effectivePercent: 0)
         }
+        let (effective, tuning) = tuned(overridePercent)
+        var candidates: [ResolvedRadioCandidate] = []
+        var fetched = false
+        do {
+            candidates = try await data.discovery
+                .radioCandidates(seed, count: tuning.suggestions, discoveryPercent: effective)
+            fetched = true
+        } catch {
+            playbackLog.info("radio: server suggestions failed: \(String(describing: type(of: error)), privacy: .public)")
+        }
+        return await mixCandidates(seeds, candidates, fetched: fetched, count: count, exclude: exclude, before: before,
+                                   effective: effective, tuning: tuning)
+    }
+
+    func buildAndMixInParts(
+        _ seeds: [LibraryTrack],
+        count: Int,
+        exclude: Set<String> = [],
+        before: [String] = [],
+        overridePercent: Int? = nil,
+        first: (MixOutcome) async -> Void
+    ) async -> MixOutcome {
+        guard let seed = seeds.first else {
+            return MixOutcome(ids: [], cache: DualBucketCache(), effectivePercent: 0)
+        }
+        let (effective, tuning) = tuned(overridePercent)
+        var firstPart: [ResolvedRadioCandidate]?
+        var sent: [String] = []
+        var rest: [ResolvedRadioCandidate] = []
+        do {
+            rest = try await data.discovery.radioCandidatesInParts(seed, count: tuning.suggestions, discoveryPercent: effective) { part, partial in
+                firstPart = part
+                guard partial else { return }
+                let head = await mixCandidates(seeds, part, fetched: true, count: firstRadioPicks(count), exclude: exclude,
+                                               before: before, effective: effective, tuning: tuning)
+                sent = head.ids
+                await first(head)
+            }
+        } catch {
+            playbackLog.info("radio: server suggestions failed: \(String(describing: type(of: error)), privacy: .public)")
+        }
+        return await mixCandidates(seeds, (firstPart ?? []) + rest, fetched: firstPart != nil, count: count - sent.count,
+                                   exclude: exclude.union(sent), before: before + sent, effective: effective, tuning: tuning)
+    }
+
+    private func tuned(_ overridePercent: Int?) -> (effective: Int, tuning: RadioTuning) {
         let prefs = AppSettings.shared.player
         let effective = effectiveDiscoveryPercent(
             globalDefaultPercent: prefs.radioDiscoveryPercent,
@@ -37,26 +84,27 @@ struct LibraryRadio {
             adventure: prefs.radioAdventure,
             variety: prefs.radioVariety,
             favorites: prefs.radioFavorites)
+        return (effective, tuning)
+    }
 
-        var candidates: [ResolvedRadioCandidate] = []
-        var fetchedLibrarySuggestions = false
-        var fetchedOutsideAtPercent: Int?
-        do {
-            candidates = try await data.discovery
-                .radioCandidates(seed, count: tuning.suggestions, discoveryPercent: effective)
-            if effective < 100 { fetchedLibrarySuggestions = true }
-            if !prefs.libraryOnly(data.session.outsideMusic) && effective > 0 { fetchedOutsideAtPercent = effective }
-        } catch {
-            playbackLog.info("radio: server suggestions failed: \(String(describing: type(of: error)), privacy: .public)")
-        }
-
+    private func mixCandidates(
+        _ seeds: [LibraryTrack],
+        _ candidates: [ResolvedRadioCandidate],
+        fetched: Bool,
+        count: Int,
+        exclude: Set<String>,
+        before: [String],
+        effective: Int,
+        tuning: RadioTuning
+    ) async -> MixOutcome {
+        let libraryOnly = AppSettings.shared.player.libraryOnly(data.session.outsideMusic)
         let library = await data.library.tracks()
         let liked = await data.library.likedIds()
         var played: [String: PlayedTrack] = [:]
         for track in await data.library.playedTracks() { played[track.track.id] = track }
 
         let libraryIds = Set(library.map(\.id))
-        let partitioned = partitionRadioCandidates(candidates, libraryIds: libraryIds, libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
+        let partitioned = partitionRadioCandidates(candidates, libraryIds: libraryIds, libraryOnly: libraryOnly)
         let toRadio: (LibraryTrack) -> RadioSong = { radioSong($0, liked: liked, played: played[$0.id]) }
         let libraryPool = library.map(toRadio)
         let suggestedLibraryPool = effective < 100 ? partitioned.suggestedLibrary.map(toRadio) : []
@@ -67,8 +115,8 @@ struct LibraryRadio {
             libraryPool: libraryPool,
             suggestedLibraryPool: suggestedLibraryPool,
             outsidePool: outsidePool,
-            librarySuggestionsFetched: fetchedLibrarySuggestions,
-            fetchedOutsideAtPercent: fetchedOutsideAtPercent)
+            librarySuggestionsFetched: fetched && effective < 100,
+            fetchedOutsideAtPercent: fetched && !libraryOnly && effective > 0 ? effective : nil)
 
         let ids = await Self.mixFromBuckets(
             seeds: seedRadio,
@@ -112,6 +160,7 @@ struct LibraryRadio {
         }
         let needOutsideFetch = nextCache.needsOutsideFetch(for: effective, libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
         let needLibraryFetch = nextCache.needsLibrarySuggestionsFetch(for: effective)
+        var fetchFailed = false
 
         if (needOutsideFetch || needLibraryFetch), let firstSeedId = seedIds.first,
            let seedTrack = await data.library.songs(ids: [firstSeedId]).first {
@@ -150,6 +199,7 @@ struct LibraryRadio {
                     nextCache.fetchedOutsideAtPercent = max(nextCache.fetchedOutsideAtPercent ?? 0, fetchPercent)
                 }
             } catch {
+                fetchFailed = true
                 playbackLog.info("radio retune: server suggestions failed: \(String(describing: type(of: error)), privacy: .public)")
             }
         }
@@ -161,7 +211,7 @@ struct LibraryRadio {
             seeds = [radioSong(track, liked: [], played: nil)]
         }
         guard !seeds.isEmpty else {
-            return MixOutcome(ids: [], cache: nextCache, effectivePercent: effective)
+            return MixOutcome(ids: [], cache: nextCache, effectivePercent: effective, keepsQueue: true)
         }
 
         let ids = await Self.mixFromBuckets(
@@ -171,7 +221,12 @@ struct LibraryRadio {
             exclude: exclude,
             before: before,
             tuning: tuning)
-        return MixOutcome(ids: ids, cache: nextCache, effectivePercent: effective)
+        let keepsQueue = retuneKeepsQueue(
+            outsideFailed: fetchFailed && needOutsideFetch,
+            libraryFailed: fetchFailed && needLibraryFetch,
+            picked: ids.count,
+            libraryOnly: prefs.libraryOnly(data.session.outsideMusic))
+        return MixOutcome(ids: ids, cache: nextCache, effectivePercent: effective, keepsQueue: keepsQueue)
     }
 
     /// Convenience wrapper kept for callers that only need track ids.

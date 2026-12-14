@@ -35,6 +35,7 @@ import app.winters.octo.data.KeptServers
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.offline.StreamCache
+import app.winters.octo.server.cachesFoundSongs
 import app.winters.octo.player.PlayerSettings
 import app.winters.octo.player.StreamPrefs
 import app.winters.octo.subsonic.SubsonicClient
@@ -197,10 +198,16 @@ class Streams internal constructor(
         pin = { pin(it, scout) },
         sign = { sign(it, played = true, scout = scout) },
         cached = ::cachedFactory,
-        keeping = { saved.enabled.value },
+        keeping = ::keepsCopy,
         shapes = saved.shapes,
         onDuration = ::rememberServerDuration,
     )
+
+    // Whether a song plays through its saved copy, which fills as it plays:
+    // every server song while songs are kept, and a song found online only
+    // while the server saves songs found online.
+    private fun keepsCopy(uri: Uri): Boolean =
+        saved.enabled.value && (!isFoundOnlineStream(uri.toString()) || cachesFoundSongs(sessions.outsideMusic.value))
 
     // Fills the saved copy of a song ahead of time, for the next songs in
     // the queue. Null while nothing is kept.
@@ -587,7 +594,7 @@ internal fun streamSources(
     pin: (Uri) -> Uri,
     sign: (Uri) -> Uri,
     cached: (DataSource.Factory) -> DataSource.Factory,
-    keeping: () -> Boolean,
+    keeping: (Uri) -> Boolean,
     shapes: StreamShapes? = null,
     onDuration: ((Uri, Long) -> Unit)? = null,
 ): DataSource.Factory {
@@ -600,7 +607,7 @@ internal fun streamSources(
         SplitDataSource { spec ->
             when {
                 !isStream(spec.uri) -> phone
-                keeping() -> kept
+                keeping(spec.uri) -> kept
                 else -> direct
             }
         }

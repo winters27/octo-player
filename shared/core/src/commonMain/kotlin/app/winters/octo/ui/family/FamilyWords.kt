@@ -1,5 +1,8 @@
 package app.winters.octo.ui.family
 
+import app.winters.octo.server.OUTSIDE_OFF_NOTE
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.STREAM_ONLY_PLAN_LINE
 import app.winters.octo.songfix.SongFixWords
 import app.winters.octo.subsonic.AddToLibrary
 import app.winters.octo.subsonic.FamilyAbilities
@@ -72,6 +75,22 @@ fun qualityDetail(quality: RequestQuality): String = when (quality) {
 // what is held back, so a screen can draw it quieter.
 data class AbilityLine(val text: String, val on: Boolean = true)
 
+// The My plan card: abilityLines, with its first line saying what the
+// server does with songs found online while it does not save them, and the
+// request and approval lines left out then.
+fun familyPlanLines(can: FamilyAbilities, mode: OutsideMusic): List<AbilityLine> {
+    val lines = abilityLines(can)
+    val first = when (mode) {
+        OutsideMusic.StreamOnly -> STREAM_ONLY_PLAN_LINE
+        OutsideMusic.Off -> OUTSIDE_OFF_NOTE
+        OutsideMusic.StreamAndSave, OutsideMusic.Unreported -> return lines
+    }
+    val requestLines = if (can.addToLibrary == AddToLibrary.Request) 3 else 0
+    return listOf(AbilityLine(first)) + lines.drop(1 + requestLines).filter { it != APPROVES_REQUESTS_LINE }
+}
+
+private val APPROVES_REQUESTS_LINE = AbilityLine("Approves the family's requests")
+
 // Everything this account may do, in the order a person cares
 // about: adding music, listening, devices, then the rest.
 fun abilityLines(can: FamilyAbilities): List<AbilityLine> = buildList {
@@ -119,7 +138,7 @@ fun abilityLines(can: FamilyAbilities): List<AbilityLine> = buildList {
     add(AbilityLine(if (can.importPlaylists) "Can import playlists" else "Cannot import playlists", can.importPlaylists))
     add(AbilityLine(if (can.familyPlaylistsEdit) "Can add to family playlists" else "Can listen to family playlists", can.familyPlaylistsEdit))
     if (can.cleanOnly) add(AbilityLine("Clean songs only"))
-    if (can.approveRequests) add(AbilityLine("Approves the family's requests"))
+    if (can.approveRequests) add(APPROVES_REQUESTS_LINE)
     if (can.manageFamily) add(AbilityLine("Manages the family"))
 }
 

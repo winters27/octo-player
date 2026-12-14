@@ -153,7 +153,7 @@ internal fun LiveSongButtons(live: LiveNow, vm: LivePlayerViewModel, calm: Boole
             Modifier
                 .size(TitleButtonSize)
                 .clickable(interactionSource = null, indication = null, role = Role.Button) {
-                    if (button == LiveSongButton.Heart(starred = false)) pulse.play()
+                    if (button == LiveSongButton.Heart(starred = false) || button == LiveSongButton.Save(saved = false)) pulse.play()
                     vm.tapSong()
                 }
                 .semantics { contentDescription = label },
@@ -168,7 +168,8 @@ internal fun LiveSongButtons(live: LiveNow, vm: LivePlayerViewModel, calm: Boole
                 } else {
                     TitlePlus()
                 }
-                LiveSongButton.Search -> TitlePlus()
+                is LiveSongButton.Save -> TitleHeart(shown.saved, pulse)
+                LiveSongButton.Search -> TitleSearch()
                 LiveSongButton.None -> Unit
             }
         }

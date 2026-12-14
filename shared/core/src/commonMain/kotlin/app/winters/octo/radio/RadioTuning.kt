@@ -1,6 +1,10 @@
 package app.winters.octo.radio
 
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
+import app.winters.octo.server.DiscoveryLock
+import app.winters.octo.server.OUTSIDE_OFF_NOTE
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.discoveryHelperCause
 import kotlin.math.roundToInt
 
 const val DEFAULT_RADIO_DISCOVERY_PERCENT = 50
@@ -134,18 +138,28 @@ enum class RadioVariety(val scale: Double, val label: String, val detail: String
 
 data class DiscoveryRowLook(val choosable: Boolean, val value: String, val helper: String)
 
-fun discoveryRowLook(discoveryPercent: Int, libraryOnly: Boolean, where: String): DiscoveryRowLook =
-    if (libraryOnly) {
-        DiscoveryRowLook(
+// The Discovery row. With songs found online off on the server, or Library
+// songs only (`libraryOnly`, the person's choice) on, radio keeps to the
+// library, so Discovery is held at 0%; the line names the server, or that
+// setting and `where` it is.
+fun discoveryRowLook(discoveryPercent: Int, libraryOnly: Boolean, mode: OutsideMusic, where: String): DiscoveryRowLook =
+    when (discoveryHelperCause(mode, libraryOnly)) {
+        DiscoveryLock.Server -> DiscoveryRowLook(
+            choosable = false,
+            value = "0% (${RadioDiscoveryMode.Library.label})",
+            helper = OUTSIDE_OFF_NOTE,
+        )
+        DiscoveryLock.Setting -> DiscoveryRowLook(
             choosable = false,
             value = "0% (${RadioDiscoveryMode.Library.label})",
             helper = "$LIBRARY_ONLY_SETTING is on in $where, so radio keeps to your library. Turn it off there to choose.",
         )
-    } else {
-        val p = clampDiscoveryPercent(discoveryPercent)
-        val label = radioDiscoveryLabel(p)
-        val value = if (label.endsWith("%")) label else "$p% ($label)"
-        DiscoveryRowLook(choosable = true, value = value, helper = discoveryRatioCopy(p))
+        null -> {
+            val p = clampDiscoveryPercent(discoveryPercent)
+            val label = radioDiscoveryLabel(p)
+            val value = if (label.endsWith("%")) label else "$p% ($label)"
+            DiscoveryRowLook(choosable = true, value = value, helper = discoveryRatioCopy(p))
+        }
     }
 
 const val SONG_RADIO = "Song radio"

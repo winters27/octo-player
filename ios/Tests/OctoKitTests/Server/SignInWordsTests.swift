@@ -89,6 +89,9 @@ import Testing
             "trust.detail": SignInWords.trustDetail("{device}"),
             "trust.changed.detail": SignInWords.trustChangedDetail,
         ]
+        for visit in SignInVisit.allCases { words["title.\(visit.rawValue)"] = SignInWords.title(visit) }
+        words["line.musicAt"] = SignInWords.musicAt("{name}")
+        words["line.signInTo"] = SignInWords.signInTo("{name}")
         for (mode, name) in modes {
             words["method.\(name)"] = SignInWords.methodLabel(mode)
             words["method.helper.\(name)"] = SignInWords.methodHelper(mode, takesApiKeys: nil)

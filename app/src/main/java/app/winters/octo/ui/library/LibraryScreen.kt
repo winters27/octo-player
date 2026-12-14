@@ -1,5 +1,6 @@
 package app.winters.octo.ui.library
 
+import app.winters.octo.server.serverDownloadsShown
 import app.winters.octo.ui.common.sortItem
 import app.winters.octo.ui.common.playShuffleItems
 import app.winters.octo.ui.common.LineItem
@@ -151,6 +152,7 @@ fun LibraryScreen(
     val recent by vm.recent.collectAsStateWithLifecycle()
     val serverDownloads by server.downloads.supported.collectAsStateWithLifecycle()
     val serverRows by server.downloads.rows.collectAsStateWithLifecycle()
+    val outsideMusic by server.downloads.outsideMusic.collectAsStateWithLifecycle()
     Refreshable {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding()) {
             item { ScreenTitle("Library") }
@@ -162,8 +164,7 @@ fun LibraryScreen(
                     }
                 }
             }
-            // What the server is downloading, on a server that keeps a log of it.
-            if (serverDownloads) {
+            if (serverDownloadsShown(serverDownloads, outsideMusic, serverRows.isNotEmpty())) {
                 item(key = "server-downloads") {
                     Column {
                         Separator()

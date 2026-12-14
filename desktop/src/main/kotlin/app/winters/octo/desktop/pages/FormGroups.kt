@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -56,7 +55,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -82,7 +80,6 @@ import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoDuration
 import app.winters.octo.design.OctoIcons
-import app.winters.octo.design.OctoSwitch
 import app.winters.octo.design.RowHeight
 import app.winters.octo.design.Space
 import app.winters.octo.design.Txt
@@ -208,8 +205,14 @@ internal fun FormGroup(
     }
 }
 
+// How far a note sits in from each side, and the room between its glyph and
+// its words: the rows' measures, or the joined panel's under that.
+internal class NoteRoom(val inset: Dp, val gap: Dp)
+
+internal val LocalNoteRoom = compositionLocalOf { NoteRoom(RowInset, Space.M) }
+
 // Room above something only when it draws anything.
-private fun Modifier.roomAboveWhenShown(gap: Dp): Modifier = layout { measurable, constraints ->
+internal fun Modifier.roomAboveWhenShown(gap: Dp): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
     if (placeable.height == 0) return@layout layout(placeable.width, 0) {}
     val top = gap.roundToPx()
@@ -250,34 +253,10 @@ internal fun FormRow(title: String, description: String? = null, modifier: Modif
     }
 }
 
-// A switch row: its name and the line saying what it does as it is set. The
-// whole row flips it, and is the one stop a screen reader hears. The switch
-// sits on the name's line, its middle on the middle of the name's capitals
-// at every text size, where a choice row's chevron sits on its name.
-@Composable
-internal fun FormSwitchRow(title: String, description: String, on: Boolean, change: (Boolean) -> Unit) {
-    val caps = capsMiddle(FormType.name)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .hoverLift(Corner.RowShape)
-            .toggleable(value = on, interactionSource = null, indication = FocusRing(Corner.RowShape), role = Role.Switch, onValueChange = change)
-            .padding(horizontal = RowInset, vertical = Space.L),
-        horizontalArrangement = Arrangement.spacedBy(Space.Xl),
-    ) {
-        Column(Modifier.weight(1f).alignBy(FirstBaseline)) {
-            Txt(title, FormType.name, OctoColors.TextPrimary, maxLines = 2)
-            Txt(description, FormType.description, OctoColors.TextSecondary, maxLines = twoLines())
-        }
-        OctoSwitch(on, change, Modifier.alignBy { it.measuredHeight / 2 + caps }.focusProperties { canFocus = false }.semantics { hideFromAccessibility() })
-    }
-}
-
 // A titled field: its name with the Optional tag when it may stay empty, a
-// line under the name, then the entry on the line below. `leading` holds the
-// scheme toggle on the address row; `secret` gives the entry dots and Show.
-// Enter runs `onSubmit`. `focus` lets the form put the keyboard in it.
-// `readOnly` shows the value in the entry's usual look with no caret.
+// line under the name, then the entry on the line below. `secret` gives the
+// entry dots and Show. Enter runs `onSubmit`. `focus` lets the form put the
+// keyboard in it.
 @Composable
 internal fun FormFieldRow(
     title: String,
@@ -287,10 +266,8 @@ internal fun FormFieldRow(
     onChange: (String) -> Unit,
     placeholder: String = "",
     secret: Boolean = false,
-    leading: (@Composable () -> Unit)? = null,
     onSubmit: () -> Unit,
     focus: FocusRequester? = null,
-    readOnly: Boolean = false,
 ) {
     val name = if (optional) SignInWords.optionalName(title) else title
     Column(
@@ -303,9 +280,9 @@ internal fun FormFieldRow(
         }
         description?.let { Txt(it, FormType.description, OctoColors.TextSecondary, maxLines = twoLines()) }
         if (secret) {
-            SecretEntry(value, onChange, placeholder, name, onSubmit, focus, readOnly)
+            SecretEntry(value, onChange, placeholder, name, onSubmit, focus)
         } else {
-            FieldEntry(value, onChange, placeholder, name, onSubmit, focus, leading = leading, readOnly = readOnly)
+            FieldEntry(value, onChange, placeholder, name, onSubmit, focus)
         }
     }
 }
@@ -337,10 +314,8 @@ internal fun FieldEntry(
     onSubmit: () -> Unit,
     focus: FocusRequester? = null,
     modifier: Modifier = Modifier,
-    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     password: Boolean = false,
-    readOnly: Boolean = false,
 ) {
     val host = LocalCalloutHost.current
     var held by remember { mutableStateOf(false) }
@@ -355,8 +330,6 @@ internal fun FieldEntry(
         password = password,
         focusRequester = focus,
         onSubmit = onSubmit,
-        enabled = !readOnly,
-        leading = leading,
         trailing = trailing,
         fill = if (LocalInSheet.current && LocalOctoSurfaces.current.light) LocalOctoSurfaces.current.card else OctoColors.Background,
         edge = OctoColors.Edge,
@@ -374,7 +347,6 @@ internal fun SecretEntry(
     name: String,
     onSubmit: () -> Unit,
     focus: FocusRequester? = null,
-    readOnly: Boolean = false,
 ) {
     var reveal by remember { mutableStateOf(false) }
     FieldEntry(
@@ -385,7 +357,6 @@ internal fun SecretEntry(
         onSubmit,
         focus,
         password = !reveal,
-        readOnly = readOnly,
         trailing = {
             IconAction(
                 if (reveal) OctoIcons.Conceal else OctoIcons.Reveal,
@@ -433,9 +404,11 @@ internal enum class NoteKind { Info, Lock, OpenLock, Error }
 // on the middle of the first line's capitals at every text size. With
 // `onClick` it is a button (the pointer to the sign-in page group). `inset`
 // is how far it sits in from each side: the rows' inset under a group, none
-// in a pop-up whose own padding is the edge.
+// in a pop-up whose own padding is the edge, and the panel's icons on the
+// sign-in page (LocalNoteRoom).
 @Composable
-internal fun FormNote(text: String, kind: NoteKind = NoteKind.Info, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, inset: Dp = RowInset) {
+internal fun FormNote(text: String, kind: NoteKind = NoteKind.Info, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, inset: Dp = LocalNoteRoom.current.inset) {
+    val gap = LocalNoteRoom.current.gap
     val ink = if (kind == NoteKind.Error) OctoColors.ErrorWords else OctoColors.TextSecondary
     val glyph = when (kind) {
         NoteKind.Info -> OctoIcons.Info
@@ -458,7 +431,7 @@ internal fun FormNote(text: String, kind: NoteKind = NoteKind.Info, modifier: Mo
     val caps = capsMiddle(FormType.note)
     Row(
         modifier.fillMaxWidth().then(press).padding(horizontal = inset),
-        horizontalArrangement = Arrangement.spacedBy(Space.M),
+        horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         Glyph(glyph, Modifier.alignBy { it.measuredHeight / 2 + caps }, size = IconSize.Table, tint = tint)
         Txt(text, FormType.note, ink, Modifier.weight(1f).alignBy(FirstBaseline), maxLines = Int.MAX_VALUE)

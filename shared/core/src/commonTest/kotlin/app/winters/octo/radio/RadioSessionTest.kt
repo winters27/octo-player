@@ -69,4 +69,39 @@ class RadioSessionTest {
         assertEquals(listOf("o1", "o2"), cache.suggestionsFor(100) { it })
         assertEquals(listOf("l1", "l2"), cache.suggestionsFor(0) { it })
     }
+
+    @Test
+    fun aChangeThatCannotFetchItsSongsKeepsTheQueue() {
+        assertTrue(retuneKeepsQueue(outsideFailed = true, libraryFailed = false, picked = 0, libraryOnly = false))
+        assertTrue(retuneKeepsQueue(outsideFailed = true, libraryFailed = true, picked = 40, libraryOnly = false))
+        assertTrue(retuneKeepsQueue(outsideFailed = false, libraryFailed = true, picked = 0, libraryOnly = false))
+        assertFalse(retuneKeepsQueue(outsideFailed = false, libraryFailed = true, picked = 40, libraryOnly = false))
+        assertFalse(retuneKeepsQueue(outsideFailed = false, libraryFailed = false, picked = 0, libraryOnly = false))
+        assertFalse(retuneKeepsQueue(outsideFailed = false, libraryFailed = true, picked = 0, libraryOnly = true))
+    }
+
+    @Test
+    fun aFailedChangeGoesBackToTheShareTheSongsWerePickedWith() {
+        assertNull(overrideAfterFailedRetune(previousOverride = null, globalDefaultPercent = 50, appliedPercent = 50))
+        assertEquals(80, overrideAfterFailedRetune(previousOverride = 80, globalDefaultPercent = 50, appliedPercent = 80))
+        assertEquals(50, overrideAfterFailedRetune(previousOverride = null, globalDefaultPercent = 75, appliedPercent = 50))
+        assertEquals(50, overrideAfterFailedRetune(previousOverride = 75, globalDefaultPercent = 50, appliedPercent = 50))
+
+        val changing = ActiveRadioSession<String>(
+            sessionId = 1L,
+            kind = RadioSessionKind.SongRadio,
+            seedId = "s1",
+            sourceName = "One radio",
+            overridePercent = 100,
+            appliedPercent = 50,
+            isRetuning = true,
+            shortfallNotice = ALL_NEW_SHORTFALL_NOTICE,
+        )
+        val kept = changing.afterFailedRetune(previousOverride = null, globalDefaultPercent = 50)
+        assertFalse(kept.isRetuning)
+        assertNull(kept.overridePercent)
+        assertEquals("Couldn't update this radio, so it stays at 50%", kept.shownNotice)
+        assertEquals(ALL_NEW_SHORTFALL_NOTICE, kept.shortfallNotice)
+        assertTrue("the same share can be asked for again", kept.needsRetune(100))
+    }
 }

@@ -330,6 +330,30 @@ private final class DeferredRetuneState {
         #expect(!libraryOnlyApplied.needsRetune(to: 0, isRetuning: false))
     }
 
+    @Test func aChangeThatCannotFetchItsSongsKeepsTheQueueAndTheShareItHad() {
+        #expect(retuneKeepsQueue(outsideFailed: true, libraryFailed: false, picked: 0, libraryOnly: false))
+        #expect(retuneKeepsQueue(outsideFailed: true, libraryFailed: true, picked: 40, libraryOnly: false))
+        #expect(retuneKeepsQueue(outsideFailed: false, libraryFailed: true, picked: 0, libraryOnly: false))
+        #expect(!retuneKeepsQueue(outsideFailed: false, libraryFailed: true, picked: 40, libraryOnly: false))
+        #expect(!retuneKeepsQueue(outsideFailed: false, libraryFailed: false, picked: 0, libraryOnly: false))
+        #expect(!retuneKeepsQueue(outsideFailed: false, libraryFailed: true, picked: 0, libraryOnly: true))
+
+        #expect(overrideAfterFailedRetune(previousOverride: nil, globalDefaultPercent: 50, appliedPercent: 50) == nil)
+        #expect(overrideAfterFailedRetune(previousOverride: 80, globalDefaultPercent: 50, appliedPercent: 80) == 80)
+        #expect(overrideAfterFailedRetune(previousOverride: nil, globalDefaultPercent: 75, appliedPercent: 50) == 50)
+
+        var session = ActiveRadioSession(
+            id: 1, kind: .explicitRadio, sourceName: "Seed radio", seedTrackIds: ["s1"],
+            overridePercent: 100, appliedPercent: 50, notice: allNewShortfallNotice)
+        session.keepAfterFailedRetune(
+            previousOverride: nil, globalDefaultPercent: 50, cache: DualBucketCache(librarySuggestionsFetched: true))
+        #expect(session.overridePercent == nil)
+        #expect(session.shownNotice == "Couldn't update this radio, so it stays at 50%")
+        #expect(session.notice == allNewShortfallNotice)
+        #expect(session.cache.librarySuggestionsFetched)
+        #expect(session.needsRetune(to: 100, isRetuning: false))
+    }
+
     @Test func serverOwnedUnsyncedTracksNeverLeakIntoOutsidePoolOrAllNew() {
         let raw = [
             Song(id: "seed", title: "Seed", isExternal: false),

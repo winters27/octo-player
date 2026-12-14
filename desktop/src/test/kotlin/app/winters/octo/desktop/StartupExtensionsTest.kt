@@ -13,12 +13,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import app.winters.octo.server.OutsideMusic
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -60,6 +64,43 @@ class StartupExtensionsTest {
         assertNotNull("the restored server is asked", asked)
         runBlocking { asked!!.join() }
         return app to first
+    }
+
+    private fun <T> onWindow(block: () -> T): T {
+        val out = AtomicReference<T>()
+        SwingUtilities.invokeAndWait { out.set(block()) }
+        return out.get()
+    }
+
+    // Coming back to the window reads the server again at most once a
+    // minute, counted from the last read sent (the start's included); a
+    // change to its Outside music reads the pages afresh, another change to
+    // the list is kept without that.
+    @Test
+    fun comingBackReadsTheServersOutsideMusicAtMostOnceAMinute() {
+        FakeServer().use { server ->
+            lists(server, "octoAcquisitions:1")
+            val settings = SettingsStore(File(folder.root, "settings.json"))
+            val http = OkHttpClient()
+            val accounts = Accounts(settings, SessionOnlySecrets(), http)
+            runBlocking { accounts.signIn(SignInRequest(server.address, "winters", "pw")) } as SignInOutcome.Done
+            val (app, _) = open(server, settings, http, accounts)
+            val start = System.currentTimeMillis()
+            lists(server, "octoAcquisitions:1", "octoOutsideMusic:2")
+            assertNull("the start's own read counts", onWindow { app.refreshOnReturn(start) })
+            val sent = onWindow { app.refreshOnReturn(start + 61_000) }
+            assertNotNull(sent)
+            runBlocking { sent!!.join() }
+            assertEquals(OutsideMusic.StreamOnly, onWindow { app.outsideMusic })
+            val fetches = onWindow { app.fetches }
+            assertNull("at most once a minute", onWindow { app.refreshOnReturn(start + 61_000 + 59_000) })
+            lists(server, "octoAcquisitions:1", "octoOutsideMusic:2", "octoPreview:2")
+            val again = onWindow { app.refreshOnReturn(start + 61_000 + 60_000) }
+            assertNotNull(again)
+            runBlocking { again!!.join() }
+            assertTrue(onWindow { app.connection!!.supports("octoPreview", 2) })
+            assertSame("the same mode reads no page again", fetches, onWindow { app.fetches })
+        }
     }
 
     @Test

@@ -101,7 +101,7 @@ struct TrackRow: View {
     /// the same space empty when `addSpace` so lengths line up.
     var offersAdd = false
     var addSpace = false
-    /// A list mixing library songs with finds: a check or the add button after the number.
+    /// A list mixing library songs with finds: the cloud or the add button after the number.
     var ownership = false
     /// An album's main song, starred.
     var highlighted = false
@@ -223,7 +223,7 @@ struct TrackRow: View {
     private var face: some View {
         HStack(alignment: stacksTail ? .top : .center, spacing: 12) {
             leadView
-            if ownership { ownershipMark }
+            if ownership { OwnershipMark(song: song, track: track) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 0) {
                     if highlighted {
@@ -247,8 +247,7 @@ struct TrackRow: View {
                 }
                 if stacksTail {
                     HStack(spacing: 6) {
-                        sourceMark
-                        lengthSlot
+                        sourceAndLength
                         Spacer(minLength: 0)
                         end
                     }
@@ -257,13 +256,15 @@ struct TrackRow: View {
             .frame(maxWidth: stacksTail ? .infinity : nil, alignment: .leading)
             if !stacksTail {
                 Spacer(minLength: 0)
-                HStack(spacing: 6) {
-                    sourceMark
-                    lengthSlot
-                }
+                sourceAndLength
                 end
             }
         }
+    }
+
+    private var sourceAndLength: some View {
+        SourceAndLength(track: track, lengthMs: shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init)),
+                        marked: !ownership)
     }
 
     /// At the accessibility text sizes the length and the button sit on a second line under the
@@ -320,43 +321,6 @@ struct TrackRow: View {
     }
 
     @ViewBuilder
-    private var ownershipMark: some View {
-        ZStack {
-            if track.isFound && !adopted {
-                AddToLibraryButton(song: song, size: 32, iconSize: 20)
-            } else {
-                IconView(.check, size: 20, color: OctoColor.accent)
-                    .accessibilityLabel("In your library")
-            }
-        }
-        .frame(width: 32)
-    }
-
-    @ViewBuilder
-    private var sourceMark: some View {
-        if !track.isFound {
-            if !track.onPhone && actions.state.kept(track.id)?.status == .done {
-                IconView(.downloaded, size: 14, color: OctoColor.textMuted)
-                    .accessibilityLabel("Downloaded")
-            } else if !track.onPhone {
-                IconView(.cloud, size: 14, color: OctoColor.textMuted)
-                    .accessibilityLabel("Streams from your server")
-            }
-        }
-    }
-
-    /// The length in a column at least as wide as "00:00", so lengths line up.
-    private var lengthSlot: some View {
-        ZStack(alignment: .trailing) {
-            Text(lengthSlotSample).hidden()
-            Text(rowLength(shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init))) ?? "")
-        }
-        .font(.octoCaption.monospacedDigit())
-        .foregroundStyle(OctoColor.textMuted)
-        .lineLimit(1)
-    }
-
-    @ViewBuilder
     private var end: some View {
         if rowAddSign(isFind: track.isFound, adopted: adopted, offersAdd: offersAdd, add: outsideAdd) == .button && !ownership {
             AddToLibraryButton(song: song, size: 40, iconSize: 22)
@@ -364,6 +328,42 @@ struct TrackRow: View {
             trailing
         } else if offersAdd && addSpace && outsideAdd != .none {
             Color.clear.frame(width: 40, height: 40)
+        }
+    }
+}
+
+/// How every song row ends: a cloud for a song that streams from the server, or the mark of a
+/// downloaded one, then the length in a column at least as wide as "00:00", so lengths line up.
+private struct SourceAndLength: View {
+    let track: LibraryTrack
+    let lengthMs: Int64
+    /// False where the row already says where its song is, after the number.
+    var marked = true
+    @Environment(LibraryActions.self) private var actions
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if marked { sourceMark }
+            ZStack(alignment: .trailing) {
+                Text(lengthSlotSample).hidden()
+                Text(rowLength(lengthMs) ?? "")
+            }
+            .font(.octoCaption.monospacedDigit())
+            .foregroundStyle(OctoColor.textMuted)
+            .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var sourceMark: some View {
+        if !track.isFound && !track.onPhone {
+            if actions.state.kept(track.id)?.status == .done {
+                IconView(.downloaded, size: 14, color: OctoColor.textMuted)
+                    .accessibilityLabel("Downloaded")
+            } else {
+                IconView(.cloud, size: 14, color: OctoColor.textMuted)
+                    .accessibilityLabel("Streams from your server")
+            }
         }
     }
 }
@@ -389,7 +389,7 @@ struct SongRow: View {
     var describe: ((Song) -> String)?
     /// Stars the album's main song.
     var highlight = false
-    /// Every row has a mark after its number: a check for a library song, the add button for a
+    /// Every row has a mark after its number: the cloud for a library song, the add button for a
     /// find.
     var ownership = false
     /// What a tap does in place of playing `list` from this song.
@@ -405,6 +405,7 @@ struct SongRow: View {
     @Environment(LibraryActions.self) private var actions
     @Environment(\.songSelection) private var selection
     @Environment(\.octoPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// The row is picked by the song it was given, whichever song it shows.
     private var key: String { song.id }
@@ -413,7 +414,7 @@ struct SongRow: View {
 
     var body: some View {
         if song.isExternal {
-            FindSwap(find: song, offersAdd: offersAdd) { shown in line(shown) }
+            FindSwap(find: song, offersAdd: offersAdd || ownership) { shown in line(shown) }
         } else {
             line(song)
         }
@@ -429,9 +430,9 @@ struct SongRow: View {
                 player.play(list, from: position, source: .played(listName))
             }
         } label: {
-            HStack(spacing: 12) {
+            HStack(alignment: stacksTail ? .top : .center, spacing: 12) {
                 lead(shown)
-                if ownership { OwnershipMark(song: shown) }
+                if ownership { OwnershipMark(song: shown, track: actions.state.provisional(shown)) }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         if highlight {
@@ -441,29 +442,29 @@ struct SongRow: View {
                         Text(shown.title)
                             .font(.octoBodySmall)
                             .foregroundStyle(OctoColor.textPrimary)
-                            .lineLimit(1)
-                        if shown.explicitStatus == "explicit" { ExplicitMark() }
+                            .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
+                        if shown.explicitStatus == "explicit" { ExplicitMark().layoutPriority(1) }
                     }
                     let words = describe?(shown) ?? subtitle ?? songSubtitle(shown)
                     if !words.isEmpty {
-                        Text(words)
+                        Text(stacksTail ? stackedSubtitle(words) : words)
                             .font(.octoCaption)
                             .foregroundStyle(OctoColor.textMuted)
-                            .lineLimit(1)
+                            .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
+                    }
+                    if stacksTail {
+                        HStack(spacing: 6) {
+                            sourceAndLength(shown)
+                            Spacer(minLength: 0)
+                            end(shown)
+                        }
                     }
                 }
-                Spacer(minLength: 8)
-                // The length learned by playing, when the listing was off, else the listed one.
-                let listedMs = shown.isExternal ? knownLengthMs(shown) : Int64(max(shown.duration, 0)) * 1_000
-                let learned = (player.learnedLengths[actions.state.libraryId(shown) ?? shown.id] ?? player.learnedLengths[shown.id])
-                    .map(Int64.init)
-                Text(rowLength(shownLengthMs(listedMs, learnedMs: learned)) ?? "")
-                    .font(.octoCaption.monospacedDigit())
-                    .foregroundStyle(OctoColor.textMuted)
-                switch rowEnd(sign(shown), librarySpace: addSpace && outsideAdd != .none, hasTrailing: false) {
-                case .addButton: AddToLibraryButton(song: shown, size: 40, iconSize: 22)
-                case .addSpace: Color.clear.frame(width: 40, height: 40)
-                case .trailing: EmptyView()
+                .frame(maxWidth: stacksTail ? .infinity : nil, alignment: .leading)
+                if !stacksTail {
+                    Spacer(minLength: 0)
+                    sourceAndLength(shown)
+                    end(shown)
                 }
             }
             .octoOnSelectedFill(picked)
@@ -495,6 +496,27 @@ struct SongRow: View {
         .accessibilityAddTraits(selecting && picked ? .isSelected : [])
         .accessibilityAction(named: "Play next") { actions.playNextUndoable(shown) }
         .accessibilityAction(named: "Add to queue") { actions.addToQueueUndoable(shown) }
+    }
+
+    /// At the accessibility text sizes the length and the button sit on a second line under the
+    /// title, as in `TrackRow`.
+    private var stacksTail: Bool { songRowStacksTail(accessibilitySize: textSize.isAccessibilitySize) }
+
+    /// The length learned by playing, when the listing was off, else the listed one.
+    private func sourceAndLength(_ shown: Song) -> some View {
+        let listedMs = shown.isExternal ? knownLengthMs(shown) : Int64(max(shown.duration, 0)) * 1_000
+        let learned = (player.learnedLengths[actions.state.libraryId(shown) ?? shown.id] ?? player.learnedLengths[shown.id])
+            .map(Int64.init)
+        return SourceAndLength(track: actions.state.provisional(shown), lengthMs: shownLengthMs(listedMs, learnedMs: learned), marked: !ownership)
+    }
+
+    @ViewBuilder
+    private func end(_ shown: Song) -> some View {
+        switch rowEnd(sign(shown), librarySpace: addSpace && outsideAdd != .none, hasTrailing: false) {
+        case .addButton: AddToLibraryButton(song: shown, size: 40, iconSize: 22)
+        case .addSpace: Color.clear.frame(width: 40, height: 40)
+        case .trailing: EmptyView()
+        }
     }
 
     /// The song's menu, which offers Select on a list that can pick.

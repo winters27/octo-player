@@ -84,8 +84,15 @@ class StreamVersionFeed(
         read.await()
     }
 
+    // For a change made just now: a read already on its way may have had its
+    // answer before the change, so one that starts after it is made too.
+    suspend fun refreshAfterChange() {
+        synchronized(this) { running?.takeIf { it.isActive } }?.join()
+        refresh()
+    }
+
     fun refreshSoon() {
-        scope.launch { refresh() }
+        scope.launch { refreshAfterChange() }
     }
 
     internal suspend fun awaitIdle() {
