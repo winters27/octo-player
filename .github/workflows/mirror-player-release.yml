@@ -1,6 +1,6 @@
 # Gathers the player releases of one version from the public Octo repository (winters27/octo)
 # into a single release on this repository: "Octo Player <version>", tag v<version>, with every
-# app's files and one changelog, a section per app. winters27/octo keeps a release per app,
+# app's files and one deduplicated changelog. winters27/octo keeps a release per app,
 # because that is what the installed apps update from; this one is for people who come here.
 #
 # Called by the Android, desktop and iPhone release workflows once their release is out (each
@@ -39,6 +39,12 @@ jobs:
       SOURCE: winters27/octo
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Check out release scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+          fetch-depth: 1
+
       - name: Gather the version's release here
         run: |
           case "$TAG" in
@@ -50,27 +56,22 @@ jobs:
           title="Octo Player $version"
           # The version tag is pushed with the app tags: this job's token may not make a tag on
           # a commit that changes workflow files.
-          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$release" > /dev/null 2>&1; then
+          if ! tag_ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$release" --jq '[.object.type, .object.sha] | @tsv' 2>/dev/null); then
             echo "::error::Tag $release is not on $GITHUB_REPOSITORY; push it with the app tags (same commit)."
             exit 1
           fi
-          mkdir -p files
-          {
-            echo "The Octo apps for your Octo server, version $version. Pick your device's file below; the apps you have installed update themselves."
-            echo
-          } > notes.md
+          rm -f tag-message.md
+          IFS=$'\t' read -r tag_type tag_sha <<< "$tag_ref"
+          if [ "$tag_type" = "tag" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq .message > tag-message.md
+          fi
+          mkdir -p files app-notes
           apps=0
           for app in android desktop ios; do
             app_tag="$app-v$version"
             draft=$(gh release view "$app_tag" --repo "$SOURCE" --json isDraft --jq .isDraft 2>/dev/null || true)
             [ "$draft" = false ] || continue
-            name=$(gh release view "$app_tag" --repo "$SOURCE" --json name --jq .name)
-            echo "## $name" >> notes.md
-            echo >> notes.md
-            # The notes open with their own title; the heading above already says it.
-            gh release view "$app_tag" --repo "$SOURCE" --json body --jq .body |
-              awk -v title="$name" 'NR == 1 && $0 == title { skip = 1; next } skip && NR == 2 && $0 == "" { next } { print }' >> notes.md
-            echo >> notes.md
+            gh release view "$app_tag" --repo "$SOURCE" --json body --jq .body > "app-notes/$app.md"
             gh release download "$app_tag" --repo "$SOURCE" --dir "download-$app"
             # Each app's manifest and checksums are for its updater on winters27/octo; this
             # release gets one checksum list for all of its files instead.
@@ -82,6 +83,11 @@ jobs:
             echo "::error::No app of version $version is published on $SOURCE."
             exit 1
           fi
+          python3 scripts/release/release_assets.py mirror-notes \
+            --version "$version" \
+            --in-dir app-notes \
+            --tag-message tag-message.md \
+            --out notes.md
           (cd files && sha256sum -- * > ../SHA256SUMS) && mv SHA256SUMS files/
           early=()
           case "$version" in *-*) early=(--prerelease) ;; esac
