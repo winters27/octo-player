@@ -6,6 +6,7 @@ import app.winters.octo.covers.lchToArgb
 import app.winters.octo.covers.toLch
 import app.winters.octo.player.immersive.relativeLuminance
 import app.winters.octo.theme.AppLook
+import app.winters.octo.theme.ThemeChoice
 import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -43,25 +44,71 @@ class MaterialLookShotsTest {
 
     @Test
     fun everyWallpaper() {
-        stage.open { it.themes.pickLook(AppLook.Material) }
+        stage.open { it.themes.pick(ThemeChoice.Octo) }
         stage.steadyHome(false)
+
+        // Live wallpaper preview swatch on Appearance before Material You is picked.
+        stage.turn(night = true) {
+            Wallpaper.hue = COAST
+            it.themes.pick(ThemeChoice.Octo)
+        }
+        stage.tab("Settings")
+        stage.tab("Settings")
+        stage.tap("Appearance")
+        stage.shoot("look/material-swatch", "appearance-before-dark")
+
+        stage.turn(night = false) {
+            Wallpaper.hue = COAST
+            it.themes.pick(ThemeChoice.Daylight)
+        }
+        stage.tab("Settings")
+        stage.tab("Settings")
+        stage.tap("Appearance")
+        stage.shoot("look/material-swatch", "appearance-before-light")
+        stage.back()
+
+        // Switch into Material You and walk every screen in blue (coast) & red (rosewood), dark & light.
         for ((name, hue) in listOf("coast" to COAST, "rosewood" to ROSEWOOD)) {
             for (night in listOf(true, false)) {
-                stage.turn(night) { Wallpaper.hue = hue }
+                stage.turn(night) {
+                    Wallpaper.hue = hue
+                    it.themes.pickLook(AppLook.Material)
+                }
+                stage.setPlayingDefault()
                 val folder = "look/material-$name-${if (night) "dark" else "light"}"
                 stage.walk(folder)
-                stage.tap("Harbor Lights")
-                stage.tab("More")
-                stage.shoot(folder, "menu")
-                stage.back()
-                stage.tab("Home")
-                stage.openPlayer()
-                stage.shoot(folder, "player")
-                stage.back()
+                stage.shootExtras(folder)
+                if (name == "coast") {
+                    stage.tab("Home")
+                    stage.setPlayingLiveRadio()
+                    stage.shoot(folder, "bar-live-radio")
+                    stage.setPlayingEmpty()
+                    stage.shoot(folder, "bar-empty")
+                    stage.setPlayingDefault()
+                }
             }
         }
-        stage.turn(night = false) { RuntimeEnvironment.setFontScale(1.6f) }
-        stage.walk("look/material-large-text")
+
+        // 200% font scale accessibility pass (dark & light).
+        for (night in listOf(true, false)) {
+            stage.turn(night) {
+                Wallpaper.hue = COAST
+                it.themes.pickLook(AppLook.Material)
+                RuntimeEnvironment.setFontScale(2.0f)
+            }
+            stage.setPlayingDefault()
+            val folder = "look/material-200-${if (night) "dark" else "light"}"
+            stage.tab("Home")
+            stage.shoot(folder, "home")
+            stage.tap("Harbor Lights")
+            stage.shoot(folder, "album")
+            stage.tab("Settings")
+            stage.tab("Settings")
+            stage.shoot(folder, "settings")
+            stage.scrollBy(500f)
+            stage.tap("Appearance")
+            stage.shoot(folder, "appearance")
+        }
     }
 }
 

@@ -20,10 +20,10 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -41,9 +41,13 @@ import app.winters.octo.home.DefaultHomeSections
 import app.winters.octo.home.HomeSection
 import app.winters.octo.player.PlayerSettings
 import app.winters.octo.ui.home.HomePrefs
+import app.winters.octo.liveradio.LiveLineup
+import app.winters.octo.liveradio.liveShown
+import app.winters.octo.playback.LiveNow
 import app.winters.octo.playback.NowPlaying
 import app.winters.octo.playback.OctoPlaybackService
 import app.winters.octo.playback.PlaybackConnection
+import app.winters.octo.playback.radioId
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.asImage
@@ -121,16 +125,94 @@ class LookStage(private val rule: ComposeTestRule) {
 
     fun walk(folder: String) {
         tab("Home")
+        tab("Home")
         shoot(folder, "home")
         tap("Harbor Lights")
         shoot(folder, "album")
+        tab("Search")
+        shoot(folder, "search")
+        tab("Library")
+        shoot(folder, "library")
+        tab("Settings")
         tab("Settings")
         shoot(folder, "settings")
+        scrollBy(1400f)
+        tap("About")
+        scrollBy(1400f)
+        shoot(folder, "about")
+        back()
+        scrollBy(-1400f)
         tap("Appearance")
         shoot(folder, "appearance")
         tab("Settings")
         tab("Home")
         tab("Home")
+    }
+
+    fun shootExtras(folder: String) {
+        tab("Home")
+        tab("Home")
+        tap("Harbor Lights")
+        tab("More")
+        shoot(folder, "menu")
+        back()
+        tab("Settings")
+        tab("Settings")
+        scrollBy(1400f)
+        tap("About")
+        scrollBy(1400f)
+        tap("Octo license")
+        shoot(folder, "sheet")
+        back()
+        back()
+        scrollBy(-1400f)
+        tab("Home")
+        tab("Home")
+        openPlayer()
+        shoot(folder, "player")
+        back()
+        val showTabs = SemanticsMatcher("shows tabs") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Show tabs") == true }
+        if (rule.onAllNodes(showTabs).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()) {
+            rule.onAllNodes(showTabs).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+        }
+    }
+
+    fun setPlayingDefault() {
+        scenario!!.onActivity { activity -> play(activity.playback) }
+        settle()
+    }
+
+    fun setPlayingLiveRadio() {
+        val prev = radioId("https://prev.example/stream", "WRTI 90.1")
+        val current = radioId("https://kexp.example/stream", "KEXP 90.3 FM")
+        val next = radioId("https://next.example/stream", "FIP Radio")
+        val shown = checkNotNull(liveShown(current, "Mina Solberg - Harbor Lights"))
+        setNowPlaying(
+            NowPlaying(
+                trackId = current,
+                entryId = "live-1",
+                title = shown.title,
+                artist = shown.subtitle,
+                artwork = "device:cover0|file:///cover0",
+                isPlaying = true,
+                playWhenReady = true,
+                live = LiveNow(shown, LiveLineup(listOf(prev, current, next), index = 1), since = 1_000L),
+            ),
+        )
+    }
+
+    fun setPlayingEmpty() {
+        setNowPlaying(NowPlaying())
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun setNowPlaying(now: NowPlaying) {
+        scenario!!.onActivity { activity ->
+            val field = PlaybackConnection::class.java.getDeclaredField("_now").apply { isAccessible = true }
+            (field.get(activity.playback) as MutableStateFlow<NowPlaying>).value = now
+        }
+        settle()
     }
 
     fun tab(name: String) {
@@ -157,6 +239,11 @@ class LookStage(private val rule: ComposeTestRule) {
 
     fun openPlayer() {
         val opens = SemanticsMatcher("opens the player") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open player" }
+        if (rule.onAllNodes(opens).fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()) {
+            val showControls = SemanticsMatcher("shows controls") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Show the player controls" }
+            rule.onAllNodes(showControls).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+            settle(12)
+        }
         rule.onAllNodes(opens).onFirst().performSemanticsAction(SemanticsActions.OnClick)
         settle(20)
     }
@@ -166,9 +253,13 @@ class LookStage(private val rule: ComposeTestRule) {
         settle()
     }
 
-    fun scrollTo(words: String) {
-        rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(words))
-        settle()
+    fun scrollBy(dy: Float) {
+        val scroller = SemanticsMatcher("scrollable") { SemanticsActions.ScrollBy in it.config }
+        val nodes = rule.onAllNodes(scroller).fetchSemanticsNodes(atLeastOneRootRequired = false)
+        if (nodes.isNotEmpty()) {
+            rule.onAllNodes(scroller).onFirst().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
+            settle()
+        }
     }
 
     fun shoot(folder: String, name: String) {
@@ -187,8 +278,19 @@ class LookStage(private val rule: ComposeTestRule) {
 
     private fun picture(): Bitmap {
         val windows = rule.onAllNodes(isRoot())
+        val nodes = windows.fetchSemanticsNodes()
         val screen = windows[0].captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, true)
-        windows.fetchSemanticsNodes().drop(1).forEach { (it.root as ViewRootForTest).view.draw(Canvas(screen)) }
+        if (nodes.size > 1) {
+            val baseLoc = IntArray(2)
+            (nodes[0].root as ViewRootForTest).view.getLocationOnScreen(baseLoc)
+            val canvas = Canvas(screen)
+            for (i in 1 until nodes.size) {
+                val overlay = windows[i].captureToImage().asAndroidBitmap()
+                val loc = IntArray(2)
+                (nodes[i].root as ViewRootForTest).view.getLocationOnScreen(loc)
+                canvas.drawBitmap(overlay, (loc[0] - baseLoc[0]).toFloat(), (loc[1] - baseLoc[1]).toFloat(), null)
+            }
+        }
         return screen
     }
 

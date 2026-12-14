@@ -38,7 +38,11 @@ class OctoLookShotsTest {
         stage.open { it.themes.pick(ThemeChoice.Octo) }
         for (theme in ThemeChoice.entries) {
             stage.change { it.themes.pick(theme) }
-            stage.walk("look/octo-${theme.name.lowercase()}")
+            val folder = "look/octo-${theme.name.lowercase()}"
+            stage.walk(folder)
+            if (theme == ThemeChoice.Octo || theme == ThemeChoice.Daylight) {
+                stage.shootExtras(folder)
+            }
         }
         stage.steadyHome(false)
         for (theme in listOf(ThemeChoice.Octo, ThemeChoice.Daylight)) {
