@@ -99,6 +99,18 @@ enum OctoLayer: Double {
     case trustSheet = 2.0
 }
 
+/// Whether pages under a tab are in front and uncovered, observed only by the tiny views that pause
+/// background work instead of invalidating the full `NavigationStack` tree.
+@MainActor
+@Observable
+final class TabWake {
+    var awake: Bool
+
+    init(_ awake: Bool = true) {
+        self.awake = awake
+    }
+}
+
 extension EnvironmentValues {
     /// Shared by the bar's small player and the full player's artwork card, so the cover flies
     /// between them. The id is the same whatever song is on.
@@ -107,6 +119,10 @@ extension EnvironmentValues {
     @Entry var tabReselects = 0
     /// Whether the pages here are in front and uncovered, so their glow may drift.
     @Entry var shellAwake = true
+    /// Whether the bottom bar is faded behind the full player so its rings rest immediately.
+    @Entry var barCovered = false
+    @Entry var tabStackBox: TabStackBox? = nil
+    @Entry var tabWake: TabWake? = nil
 }
 
 /// The id the bar's cover and the player's card share in `nowPlayingArt`.
@@ -175,6 +191,7 @@ struct MainShell: View {
                 .opacity(playerOpen && hasTrack ? 0 : 1)
                 .allowsHitTesting(!(playerOpen && hasTrack))
                 .animation(.octoTween(fixed: 300), value: playerOpen && hasTrack)
+                .environment(\.barCovered, playerOpen && hasTrack)
                 .ignoresSafeArea(.keyboard)
 
             AboveBarTrailing {
@@ -404,6 +421,7 @@ struct MainShell: View {
     /// lingers), and on closing taken down and the pages woken 0.7 s later, once the cover is home.
     private func playerShown(_ open: Bool) {
         takeDown?.cancel()
+        FullRate.hold(ms: 700)
         ThemeState.shared.setPlayerOpen(open)
         PlayerMotion.shared.moved(for: open ? PlayerMotionClock.openSeconds : PlayerMotionClock.closeSeconds)
         if open {
@@ -496,9 +514,44 @@ private struct ShellTab: View, Equatable {
     let setPath: (NavigationPath) -> Void
     let goHome: () -> Void
 
+    @State private var stackBox = TabStackBox()
+    @State private var wake = TabWake()
+
     nonisolated static func == (a: ShellTab, b: ShellTab) -> Bool {
         a.item == b.item && a.front == b.front && a.leaves == b.leaves && a.reselects == b.reselects && a.path == b.path
             && (a.front && !a.covered) == (b.front && !b.covered)
+    }
+
+    var body: some View {
+        TabStack(item: item, reselects: reselects, path: path, setPath: setPath, goHome: goHome,
+                 stackBox: stackBox, wake: wake)
+            .equatable()
+            .background {
+                TabChange(front: front, leaves: leaves)
+                    .environment(\.tabStackBox, stackBox)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .opacity(front || leaves ? 1 : 0)
+            .allowsHitTesting(front)
+            .accessibilityHidden(!front)
+            .onChange(of: front && !covered, initial: true) { _, now in wake.awake = now }
+    }
+}
+
+/// The inner stack for one tab: its equality ignores `front`, `leaves`, and `covered` so switching
+/// tabs or opening the player never re-evaluates `NavigationStack` or page bars.
+private struct TabStack: View, Equatable {
+    let item: AppTab
+    let reselects: Int
+    let path: NavigationPath
+    let setPath: (NavigationPath) -> Void
+    let goHome: () -> Void
+    let stackBox: TabStackBox
+    let wake: TabWake
+
+    nonisolated static func == (a: TabStack, b: TabStack) -> Bool {
+        a.item == b.item && a.reselects == b.reselects && a.path == b.path
     }
 
     var body: some View {
@@ -509,12 +562,9 @@ private struct ShellTab: View, Equatable {
                 .routes()
                 .environment(\.tabReselects, reselects)
                 .background(ScrollTopProbe(signal: reselects))
-                .background(TabChange(front: front, leaves: leaves).allowsHitTesting(false).accessibilityHidden(true))
+                .background(TabStackProbe(box: stackBox).allowsHitTesting(false).accessibilityHidden(true))
         }
-        .environment(\.shellAwake, front && !covered)
-        .opacity(front || leaves ? 1 : 0)
-        .allowsHitTesting(front)
-        .accessibilityHidden(!front)
+        .environment(\.tabWake, wake)
     }
 }
 
@@ -617,12 +667,13 @@ extension View {
 struct PageBackdrop: View {
     let page: AmbientPage?
     let route: Route?
-    @Environment(\.shellAwake) private var awake
+    @Environment(\.tabWake) private var tabWake
+    @Environment(\.shellAwake) private var fallbackAwake
 
     var body: some View {
         ZStack {
             Rectangle().fill(OctoColor.background)
-            AmbientBackdrop(page: page, route: route, awake: awake)
+            AmbientBackdrop(page: page, route: route, awake: tabWake?.awake ?? fallbackAwake)
         }
         .ignoresSafeArea()
     }
@@ -645,8 +696,11 @@ private struct PlayerHost: View, Equatable {
 struct WakeWatch: View {
     var alsoOnActive = false
     let action: () -> Void
-    @Environment(\.shellAwake) private var awake
+    @Environment(\.tabWake) private var tabWake
+    @Environment(\.shellAwake) private var fallbackAwake
     @Environment(\.scenePhase) private var scenePhase
+
+    private var awake: Bool { tabWake?.awake ?? fallbackAwake }
 
     var body: some View {
         Color.clear

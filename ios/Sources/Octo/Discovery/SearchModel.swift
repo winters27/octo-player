@@ -30,6 +30,15 @@ final class SearchModel {
     private(set) var recent: [String] = []
     private(set) var hint = AddHintState()
 
+    /// Whether non-whitespace text is typed; flips only when the field empties or fills.
+    private(set) var hasText = false
+    /// Whether the typed query asks for live radio; flips only when that state changes.
+    private(set) var showsLiveRadio = false
+    /// What is typed, trimmed, as it stood when typing paused.
+    private(set) var settledText = ""
+    /// Query corresponding to the finished or failed online answer.
+    private(set) var discoverQuery = ""
+
     @ObservationIgnored private var discovery: Discovery?
     @ObservationIgnored private var player: Player?
     @ObservationIgnored private var downloads: Downloads?
@@ -41,8 +50,6 @@ final class SearchModel {
     @ObservationIgnored private var askedText: String?
     @ObservationIgnored private var namedFor: (NamedArtist, String)?
     @ObservationIgnored private var libraryKey: String?
-    /// What is typed, trimmed, as it stood when typing last paused.
-    @ObservationIgnored private var settledText = ""
     /// Whether this visit has counted the line saying what the plus does.
     @ObservationIgnored private(set) var hintCounted = false
 
@@ -74,6 +81,11 @@ final class SearchModel {
     // MARK: Changes
 
     private func textChanged() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmpty = !trimmed.isEmpty
+        if hasText != nonEmpty { hasText = nonEmpty }
+        let radio = looksLikeRadioSearch(trimmed)
+        if showsLiveRadio != radio { showsLiveRadio = radio }
         searchLibrary(wait: true)
         askServer()
     }
@@ -148,6 +160,7 @@ final class SearchModel {
         discoverWhy = nil
         guard let query, let discovery else {
             discover = .idle
+            discoverQuery = ""
             return
         }
         discover = .loading
@@ -167,6 +180,7 @@ final class SearchModel {
                 #if DEBUG
                 if Self.driveOnline == "empty" { found = found.map { _ in Discovered(songs: [], albums: [], artists: []) } }
                 #endif
+                self.discoverQuery = query
                 self.discover = found.map { .done($0) } ?? .idle
                 if let found, await discovery.takeIn(found) {
                     guard !Task.isCancelled else { return }
@@ -174,6 +188,7 @@ final class SearchModel {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                self.discoverQuery = query
                 self.discoverWhy = userMessage(error)
                 self.discover = .failed
             }

@@ -11,7 +11,8 @@ struct AlbumsFollow<Answer>: View {
     let moreComing: (Answer) -> Bool
     let ask: () async -> Answer?
     let show: (Answer) -> Void
-    @Environment(\.shellAwake) private var awake
+    @Environment(\.tabWake) private var tabWake
+    @Environment(\.shellAwake) private var fallbackAwake
     @Environment(\.scenePhase) private var scenePhase
 
     private struct Turn: Hashable {
@@ -20,6 +21,7 @@ struct AlbumsFollow<Answer>: View {
     }
 
     var body: some View {
+        let awake = tabWake?.awake ?? fallbackAwake
         Color.clear
             .accessibilityHidden(true)
             .task(id: Turn(round: round, open: awake && scenePhase != .background && answer.map(moreComing) == true)) {

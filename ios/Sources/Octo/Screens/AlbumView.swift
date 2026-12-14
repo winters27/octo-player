@@ -30,7 +30,10 @@ struct AlbumView: View {
     @State private var coverShown = false
     /// The album on the server in use that most of the page's songs come from.
     @State private var serverAlbum: String?
-    @Environment(\.shellAwake) private var awake
+    @Environment(\.tabWake) private var tabWake
+    @Environment(\.shellAwake) private var fallbackAwake
+
+    private var awake: Bool { tabWake?.awake ?? fallbackAwake }
 
     /// The songs the page lists: the whole album with its finds, unless only the library's are
     /// wanted.
@@ -329,9 +332,12 @@ private enum TopSongsKept {
 private struct OnlineAlbum: View {
     let album: Album
     @Environment(Player.self) private var player
-    @Environment(\.shellAwake) private var awake
+    @Environment(\.tabWake) private var tabWake
+    @Environment(\.shellAwake) private var fallbackAwake
     @State private var animated = AnimatedArtStore.shared
     @State private var coverShown = false
+
+    private var awake: Bool { tabWake?.awake ?? fallbackAwake }
 
     var body: some View {
         VStack(spacing: 0) {

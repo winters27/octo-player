@@ -7,7 +7,6 @@ import SwiftUI
 /// them.
 struct SearchView: View {
     @Environment(Session.self) private var session
-    @Environment(Accounts.self) private var accounts
     @Environment(Player.self) private var player
     @Environment(Downloads.self) private var downloads
     @Environment(Discovery.self) private var discovery
@@ -15,36 +14,16 @@ struct SearchView: View {
     @Environment(Router.self) private var router
     @State private var model = SearchModel()
     @State private var listWidth: CGFloat = 390
-    private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
-    @AppStorage(SearchModel.hintAddedKey) private var hintAdded = false
-    @AppStorage(SearchModel.hintShownKey) private var hintShown = 0
     @FocusState private var focused: Bool
 
     var body: some View {
-        @Bindable var model = model
         VStack(alignment: .leading, spacing: 0) {
             // The field in the title's place, then one line: the kinds as a menu, then Library
-            // songs only.
-            field
+            // songs only. Keystrokes only invalidate `SearchField`.
+            SearchField(model: model, focused: $focused)
                 .padding(.top, 8)
-            // Library songs only moves into More on a phone with no room for it.
-            ControlLine(fills: false, overflow: libraryOnlyOverflow) {
-                // The five kinds do not fit on one line on the smallest phone, so they are a menu.
-                Menu {
-                    Picker("Show", selection: $model.filter) {
-                        ForEach(SearchFilter.allCases, id: \.self) { kind in Text(kind.label).tag(kind) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    ChoiceChip(text: model.filter.label)
-                }
-                .accessibilityLabel("Show \(model.filter.label)")
-            } actions: {
-                EmptyView()
-            }
-            .padding(.top, 12)
-            if looksLikeRadioSearch(trimmed) { liveRadioRow }
-            content
+            SearchFiltersLine(model: model)
+            SearchResultsBody(model: model, focused: $focused, listWidth: listWidth)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .padding(.top, 8)
@@ -68,26 +47,18 @@ struct SearchView: View {
         }
         #endif
     }
+}
 
-    /// "Library songs only" as a chip after the kinds, or as a switch in More; none while the
-    /// server has songs found online off, since then it is always on.
-    private var libraryOnlyOverflow: [LineOverflow] {
-        guard model.signedIn, session.outsideMusic.showsOutside else { return [] }
-        let on = libraryOnly
-        return [LineOverflow("libraryOnly", priority: 1, trailing: true) {
-            OnOffChip(text: LibraryOnlyWords.setting, on: on) { AppSettings.shared.setLibraryOnly(!on) }
-        } row: {
-            Toggle(LibraryOnlyWords.setting, isOn: Binding(get: { on }, set: { AppSettings.shared.setLibraryOnly($0) }))
-        }]
-    }
+/// Only the text field and its clear button observe `model.text` while typing.
+private struct SearchField: View {
+    @Bindable var model: SearchModel
+    var focused: FocusState<Bool>.Binding
 
-    // MARK: The field
-
-    private var field: some View {
-        @Bindable var model = model
-        return HStack(spacing: 0) {
+    var body: some View {
+        let empty = model.text.isEmpty
+        HStack(spacing: 0) {
             ZStack(alignment: .leading) {
-                if model.text.isEmpty {
+                if empty {
                     Text("Songs, albums, artists")
                         .font(.octoBody)
                         .foregroundStyle(OctoColor.textMuted)
@@ -101,11 +72,11 @@ struct SearchView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
-                    .focused($focused)
-                    .onSubmit { focused = false }
+                    .focused(focused)
+                    .onSubmit { focused.wrappedValue = false }
                     .accessibilityLabel("Songs, albums, artists")
             }
-            if !model.text.isEmpty {
+            if !empty {
                 Button { model.text = "" } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 15, weight: .medium))
@@ -118,19 +89,81 @@ struct SearchView: View {
             }
         }
         .padding(.leading, 14)
-        .padding(.trailing, model.text.isEmpty ? 14 : 4)
+        .padding(.trailing, empty ? 14 : 4)
         .frame(height: 48)
-        .background(OctoColor.accent.opacity(focused ? 0.15 : 0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(OctoColor.accent.opacity(focused.wrappedValue ? 0.15 : 0.10),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(OctoColor.accent.opacity(0.10), lineWidth: 1)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(OctoColor.accent.opacity(focused ? 0.60 : 0), lineWidth: 1.5)
+                .strokeBorder(OctoColor.accent.opacity(focused.wrappedValue ? 0.60 : 0), lineWidth: 1.5)
         }
-        .animation(.easeOut(duration: 0.2), value: focused)
+        .animation(.easeOut(duration: 0.2), value: focused.wrappedValue)
         .padding(.horizontal, 20)
+    }
+}
+
+/// Filter menu and "Library songs only" chip: isolated from keystrokes so `Menu`/`Picker` stay idle while typing.
+private struct SearchFiltersLine: View {
+    @Bindable var model: SearchModel
+    @Environment(Session.self) private var session
+
+    private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
+
+    var body: some View {
+        // Library songs only moves into More on a phone with no room for it.
+        ControlLine(fills: false, overflow: libraryOnlyOverflow) {
+            // The five kinds do not fit on one line on the smallest phone, so they are a menu.
+            Menu {
+                Picker("Show", selection: $model.filter) {
+                    ForEach(SearchFilter.allCases, id: \.self) { kind in Text(kind.label).tag(kind) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                ChoiceChip(text: model.filter.label)
+            }
+            .accessibilityLabel("Show \(model.filter.label)")
+        } actions: {
+            EmptyView()
+        }
+        .padding(.top, 12)
+    }
+
+    /// "Library songs only" as a chip after the kinds, or as a switch in More; none while the
+    /// server has songs found online off, since then it is always on.
+    private var libraryOnlyOverflow: [LineOverflow] {
+        guard model.signedIn, session.outsideMusic.showsOutside else { return [] }
+        let on = libraryOnly
+        return [LineOverflow("libraryOnly", priority: 1, trailing: true) {
+            OnOffChip(text: LibraryOnlyWords.setting, on: on) { AppSettings.shared.setLibraryOnly(!on) }
+        } row: {
+            Toggle(LibraryOnlyWords.setting, isOn: Binding(get: { on }, set: { AppSettings.shared.setLibraryOnly($0) }))
+        }]
+    }
+}
+
+/// Results, recent searches and chart: observes settled search state rather than raw per-keystroke text.
+private struct SearchResultsBody: View {
+    let model: SearchModel
+    var focused: FocusState<Bool>.Binding
+    let listWidth: CGFloat
+    @Environment(Session.self) private var session
+    @Environment(Accounts.self) private var accounts
+    @Environment(Discovery.self) private var discovery
+    @AppStorage(SearchModel.hintAddedKey) private var hintAdded = false
+    @AppStorage(SearchModel.hintShownKey) private var hintShown = 0
+
+    private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if model.showsLiveRadio { liveRadioRow }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
     }
 
     /// Words about radio offer the live stations near the listener above the results.
@@ -178,16 +211,14 @@ struct SearchView: View {
         libraryOnly ? .idle : model.discover.only(model.filter).without(model.results?.listedFinds ?? [])
     }
 
-    private var trimmed: String { model.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-
     @ViewBuilder
     private var content: some View {
         let online = online
-        if trimmed.isEmpty && (!model.recent.isEmpty || chart != nil) {
+        if !model.hasText && (!model.recent.isEmpty || chart != nil) {
             recentList
         } else if let found = model.results {
             if found.isEmpty && online.showsNothing {
-                SearchHint(text: "No results for \"\(trimmed)\"")
+                SearchHint(text: "No results for \"\(model.settledText)\"")
             } else {
                 resultsList(found, online)
             }
@@ -207,7 +238,7 @@ struct SearchView: View {
                 ForEach(model.recent, id: \.self) { query in
                     HStack(spacing: 0) {
                         Button {
-                            focused = false
+                            focused.wrappedValue = false
                             model.searchAgain(query)
                         } label: {
                             Text(query)
@@ -456,17 +487,17 @@ struct SearchView: View {
         case .off:
             EmptyView()
         case .looking:
-            OutsideLine(look: look, text: outsideLine(look, query: trimmed, kind: kind) ?? "")
+            OutsideLine(look: look, text: outsideLine(look, query: model.settledText, kind: kind) ?? "")
             ForEach(0..<waitingRows, id: \.self) { n in WaitingRow(round: kind == "artists", n: n) }
         case .noneFound:
-            OutsideLine(look: look, text: outsideLine(look, query: trimmed, kind: kind) ?? "")
+            OutsideLine(look: look, text: outsideLine(look, query: model.discoverQuery, kind: kind) ?? "")
         case .failed:
-            OutsideLine(look: look, text: (outsideLine(look, query: trimmed, kind: kind) ?? "") + (model.discoverWhy.map { ". \($0)" } ?? ""),
+            OutsideLine(look: look, text: (outsideLine(look, query: model.discoverQuery, kind: kind) ?? "") + (model.discoverWhy.map { ". \($0)" } ?? ""),
                         retry: model.retryOnline)
         case .found:
             // The line stays where it said it was looking, quieter, over the finds that took the
             // waiting rows' places.
-            if !songs.isEmpty { OutsideLine(look: look, text: outsideLine(look, query: trimmed, kind: kind) ?? "") }
+            if !songs.isEmpty { OutsideLine(look: look, text: outsideLine(look, query: model.discoverQuery, kind: kind) ?? "") }
             if showsHint && !songs.isEmpty, let hint = searchAddHint(accounts.family.outside.add) {
                 Text(hint)
                     .font(.octoCaption)

@@ -1,5 +1,6 @@
 import OctoKit
 import SwiftUI
+import UIKit
 
 /// Octo's bar: two pieces of floating Liquid Glass, 10 points apart. The tab tray sits on the
 /// left and the round now-playing button on the right. Tapping that button grows it into the
@@ -40,13 +41,14 @@ struct OctoBar: View {
         .padding(.horizontal, ShellMeasures.sideMargin)
         .animation(Self.morph, value: showsPlayer)
         .animation(.octoSpring(0.8, 350), value: tab)
+        .onChange(of: showsPlayer) { FullRate.hold(ms: 700) }
+        .onChange(of: tab) { FullRate.hold(ms: 600) }
     }
 }
 
 /// The bar at either end of its change, the tabs open or the small player shown. It is built once
-/// for each change and the springs carry the widths, places and fades between the two, so nothing
-/// here is built again frame by frame; what has to follow the spring itself is a leaf of its own
-/// (`HiddenWhileFolded`, `GlidingIcon`).
+/// for each change and the springs carry the widths, places and fades in Core Animation layers, so
+/// nothing here is built again frame by frame.
 private struct BarFrame: View {
     let width: CGFloat
     let tab: AppTab
@@ -65,6 +67,7 @@ private struct BarFrame: View {
         GlassEffectContainer(spacing: ShellMeasures.barGap) {
             ZStack(alignment: .topLeading) {
                 TabTray(fullWidth: full, folded: folded, tab: tab, select: select)
+                    .equatable()
                     .frame(width: max(0, tray), height: height, alignment: .leading)
                     .clipShape(Capsule())
                     .octoGlass(Capsule(), film: film, interactive: true)
@@ -82,6 +85,7 @@ private struct BarFrame: View {
                     }
                 NowPlayingGlass(fullWidth: full, shown: folded, hasSong: hasSong,
                                 roundButton: roundButton, openPlayer: openPlayer)
+                    .equatable()
                     .frame(width: max(0, width - tray - ShellMeasures.barGap), height: height, alignment: .trailing)
                     .clipShape(Capsule())
                     .octoGlass(Capsule(), film: film, interactive: true)
@@ -112,11 +116,15 @@ private struct BarShadow: View {
 /// Folding, the tabs slide under the shrinking edge and fade, while the pill slides left and
 /// swells into the whole circle carrying the selected tab's icon, which turns from the accent to
 /// the theme's words.
-private struct TabTray: View {
+private struct TabTray: View, Equatable {
     let fullWidth: CGFloat
     let folded: Bool
     let tab: AppTab
     let select: (AppTab) -> Void
+
+    nonisolated static func == (a: TabTray, b: TabTray) -> Bool {
+        a.fullWidth == b.fullWidth && a.folded == b.folded && a.tab == b.tab
+    }
 
     @State private var updates = ServerUpdates.shared
 
@@ -125,7 +133,6 @@ private struct TabTray: View {
 
     var body: some View {
         let height = ShellMeasures.barHeight
-        let fold: Double = folded ? 1 : 0
         let column = (fullWidth - 12) / CGFloat(AppTab.allCases.count)
         let capsuleX = 6 + column * CGFloat(tab.index) + (column - Self.pillWidth) / 2
         let pillX = folded ? 0 : capsuleX
@@ -133,11 +140,11 @@ private struct TabTray: View {
         ZStack(alignment: .leading) {
             GlazeSelected(shape: Capsule())
                 .frame(width: pillW, height: folded ? height : 44)
-                .opacity(1 - fold)
+                .opacity(folded ? 0 : 1)
                 .offset(x: pillX)
             HStack(spacing: 0) {
                 ForEach(AppTab.allCases, id: \.self) { item in
-                    TabButton(item: item, selected: item == tab, fold: fold,
+                    TabButton(item: item, selected: item == tab, folded: folded,
                               marked: item == .settings && item != tab && updates.showsDot) {
                         select(item)
                     }
@@ -147,9 +154,9 @@ private struct TabTray: View {
             }
             .padding(.horizontal, 6)
             .frame(width: fullWidth, height: height, alignment: .leading)
-            .opacity(1 - fold)
+            .opacity(folded ? 0 : 1)
             .accessibilityHidden(folded)
-            GlidingIcon(icon: tab.selectedIcon, size: Self.iconSize, fold: fold)
+            GlidingIcon(icon: tab.selectedIcon, size: Self.iconSize, folded: folded)
                 .offset(x: pillX + (pillW - Self.iconSize) / 2)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -159,36 +166,24 @@ private struct TabTray: View {
 }
 
 /// The selected tab's icon on its way between its column and the middle of the folded circle,
-/// turning from the accent to the theme's words; the tab's own icon shows in its place at rest.
-private struct GlidingIcon: View, Animatable {
+/// turning from the accent to the theme's words via GPU-composited layer crossfades.
+private struct GlidingIcon: View {
     let icon: OctoIcon
     let size: CGFloat
-    var fold: Double
-    @Environment(\.octoPalette) private var palette
-
-    nonisolated var animatableData: Double {
-        get { fold }
-        set { fold = newValue }
-    }
+    let folded: Bool
+    @Environment(\.octoReduceMotion) private var calm
 
     var body: some View {
-        IconView(icon, size: size, color: palette.color(.accent).mix(with: palette.color(.textPrimary), by: min(1, max(0, fold))))
-            .opacity(fold > 0 ? 1 : 0)
+        ZStack {
+            IconView(icon, size: size, color: OctoColor.textPrimary)
+                .opacity(folded ? 1 : 0)
+            IconView(icon, size: size, color: OctoColor.accent)
+                .opacity(folded ? 0 : 1)
+        }
+        .animation(OctoBar.morph, value: folded)
+        .opacity(folded ? 1 : 0)
+        .animation(folded || calm ? .linear(duration: 0.01) : .linear(duration: 0.01).delay(0.35), value: folded)
     }
-}
-
-/// Hides what it is on from the moment the tray starts to fold until it is open again. Only this
-/// follows the spring; what it is on is left as it is.
-private struct HiddenWhileFolded: ViewModifier, Animatable {
-    let applies: Bool
-    var fold: Double
-
-    nonisolated var animatableData: Double {
-        get { fold }
-        set { fold = newValue }
-    }
-
-    func body(content: Content) -> some View { content.opacity(applies && fold > 0 ? 0 : 1) }
 }
 
 /// One tab: its icon only, in the theme's words, or filled in the accent while selected. The whole column
@@ -196,11 +191,12 @@ private struct HiddenWhileFolded: ViewModifier, Animatable {
 private struct TabButton: View {
     let item: AppTab
     let selected: Bool
-    /// 1 while the tray is folded, when `GlidingIcon` draws the selected tab's icon.
-    let fold: Double
+    /// True while the tray is folded, when `GlidingIcon` draws the selected tab's icon.
+    let folded: Bool
     /// Something waits on the tab: a small dot on the icon's corner.
     var marked = false
     let action: () -> Void
+    @Environment(\.octoReduceMotion) private var calm
 
     var body: some View {
         Button(action: action) {
@@ -214,7 +210,8 @@ private struct TabButton: View {
                         Circle().fill(OctoColor.accent).frame(width: 7, height: 7).offset(x: 3, y: -2)
                     }
                 }
-                .modifier(HiddenWhileFolded(applies: selected, fold: fold))
+                .opacity(selected && folded ? 0 : 1)
+                .animation(folded || calm ? .linear(duration: 0.01) : .linear(duration: 0.01).delay(0.35), value: folded)
                 .animation(.octo(OctoSprings.state), value: selected)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -234,12 +231,16 @@ struct NoHighlight: ButtonStyle {
 /// contents lean with a swipe; sideways skips, up opens the player. With no song, no swipes.
 /// Both faces stay built, the one out of sight at rest, so a tap never waits for one to be made.
 /// The player takes only the glass's own width, so the round button keeps its place in the glass.
-private struct NowPlayingGlass: View {
+private struct NowPlayingGlass: View, Equatable {
     let fullWidth: CGFloat
     let shown: Bool
     let hasSong: Bool
     let roundButton: () -> Void
     let openPlayer: () -> Void
+
+    nonisolated static func == (a: NowPlayingGlass, b: NowPlayingGlass) -> Bool {
+        a.fullWidth == b.fullWidth && a.shown == b.shown && a.hasSong == b.hasSong
+    }
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -525,11 +526,12 @@ struct ProgressRing: View {
     @Environment(\.octoReduceMotion) private var calm
     @Environment(\.scenePhase) private var phase
     @Environment(\.octoPalette) private var palette
-    @State private var pausedAt = Date()
+    @Environment(\.barCovered) private var covered
     @State private var settled = false
-    @State private var motion = PlayerMotion.shared
     /// The whole second the playing ring steps from.
     @State private var wholeSeconds = wholeSecondAtOrBefore(.now)
+
+    private var hidden: Bool { rests || covered }
 
     var body: some View {
         let live = player.live != nil
@@ -539,31 +541,27 @@ struct ProgressRing: View {
         let _ = player.timeEvents
         ZStack {
             if let scrub {
-                ring(sweep: scrub, arc: .of(paused: false, breath: nil), track: false)
+                ring(sweep: scrub, paused: false, track: false, breathes: false)
             } else if paused {
                 let still = calm || settled || away
-                TimelineView(.animation(minimumInterval: pacedInterval(RingLook.breathFrameSeconds, moving: motion.moving), paused: still)) { time in
-                    let breath = still ? nil : pauseBreath(max(0, time.date.timeIntervalSince(pausedAt)))
-                    ring(sweep: sweep(live: live), arc: .of(paused: true, breath: breath), track: true)
-                }
+                ring(sweep: sweep(live: live), paused: true, track: true, breathes: !still)
             } else if live || away {
-                ring(sweep: sweep(live: live), arc: .of(paused: false, breath: nil), track: false)
+                ring(sweep: sweep(live: live), paused: false, track: false, breathes: false)
             } else {
                 TimelineView(.periodic(from: wholeSeconds, by: RingLook.stepSeconds)) { _ in
-                    ring(sweep: sweep(live: false), arc: .of(paused: false, breath: nil), track: false)
+                    ring(sweep: sweep(live: false), paused: false, track: false, breathes: false)
                 }
             }
         }
-        .task(id: rests) {
-            if rests { try? await Task.sleep(for: .seconds(1)) }
-            if !Task.isCancelled { resting = rests }
+        .task(id: hidden) {
+            if hidden { try? await Task.sleep(for: .seconds(1)) }
+            if !Task.isCancelled { resting = hidden }
         }
-        .task(id: BreathKey(paused: paused, active: !away)) {
+        .task(id: BreathKey(paused: paused, active: !away && !calm)) {
             // Each pause breathes from its start, for a minute; coming back to the app starts it
-            // over.
+            // over. Core Animation drives the breath on GPU; this only settles it after a minute.
             settled = false
-            guard paused, !away else { return }
-            pausedAt = Date()
+            guard paused, !away, !calm else { return }
             try? await Task.sleep(for: .seconds(breathSettleSeconds()))
             if !Task.isCancelled { settled = true }
         }
@@ -574,17 +572,8 @@ struct ProgressRing: View {
     }
 
     @ViewBuilder
-    private func ring(sweep: Double, arc: RingArc, track: Bool) -> some View {
-        let accent = palette.color(.accent)
-        let drawn = ZStack {
-            if track {
-                Circle().stroke(accent.opacity(RingLook.pausedTrackAlpha), lineWidth: RingLook.thinWidth)
-            }
-            Circle()
-                .trim(from: 0, to: sweep)
-                .stroke(accent.opacity(arc.alpha), style: StrokeStyle(lineWidth: arc.width, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
+    private func ring(sweep: Double, paused: Bool, track: Bool, breathes: Bool) -> some View {
+        let drawn = RingShape(sweep: sweep, color: UIColor(palette.color(.accent)), paused: paused, track: track, breathes: breathes)
         if let speaks {
             drawn
                 .accessibilityElement()
@@ -599,6 +588,136 @@ struct ProgressRing: View {
     private struct BreathKey: Equatable {
         let paused: Bool
         let active: Bool
+    }
+}
+
+/// Core Animation ring layers: GPU handles the paused breath so SwiftUI never rebuilds every frame.
+private struct RingShape: UIViewRepresentable {
+    let sweep: Double
+    let color: UIColor
+    let paused: Bool
+    let track: Bool
+    let breathes: Bool
+
+    func makeUIView(context: Context) -> RingShapeView { RingShapeView() }
+
+    func updateUIView(_ view: RingShapeView, context: Context) {
+        view.configure(sweep: sweep, color: color, paused: paused, track: track, breathes: breathes)
+    }
+}
+
+private final class RingShapeView: UIView {
+    private let trackLayer = CAShapeLayer()
+    private let arcLayer = CAShapeLayer()
+    private var color: UIColor = .label
+    private var lastBounds: CGRect = .zero
+    private var breathes = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+
+        trackLayer.fillColor = nil
+        trackLayer.lineWidth = RingLook.thinWidth
+        arcLayer.fillColor = nil
+        arcLayer.lineCap = .round
+        layer.addSublayer(trackLayer)
+        layer.addSublayer(arcLayer)
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: RingShapeView, _) in
+            MainActor.assumeIsolated {
+                self.applyColors()
+            }
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        let scale = window?.screen.scale ?? 3
+        trackLayer.contentsScale = scale
+        arcLayer.contentsScale = scale
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds != lastBounds else { return }
+        lastBounds = bounds
+        let radius = min(bounds.width, bounds.height) / 2
+        let path = UIBezierPath(arcCenter: CGPoint(x: bounds.midX, y: bounds.midY), radius: radius,
+                                startAngle: -.pi / 2, endAngle: 1.5 * .pi, clockwise: true).cgPath
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.frame = bounds
+        arcLayer.frame = bounds
+        trackLayer.path = path
+        arcLayer.path = path
+        CATransaction.commit()
+    }
+
+    func configure(sweep: Double, color: UIColor, paused: Bool, track: Bool, breathes: Bool) {
+        self.color = color
+        let breathChanged = self.breathes != breathes
+        self.breathes = breathes
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.isHidden = !track
+        arcLayer.strokeEnd = CGFloat(min(max(sweep, 0), 1))
+        applyColors()
+        if !paused {
+            arcLayer.opacity = 1
+            arcLayer.lineWidth = RingLook.thinWidth
+        } else if !breathes {
+            arcLayer.opacity = Float(RingLook.pausedStillAlpha)
+            arcLayer.lineWidth = RingLook.thinWidth
+        } else {
+            arcLayer.opacity = Float(RingLook.pausedLowAlpha)
+            arcLayer.lineWidth = RingLook.thinWidth
+        }
+        if breathChanged {
+            if breathes {
+                startBreath()
+            } else {
+                arcLayer.removeAnimation(forKey: "breathFade")
+                arcLayer.removeAnimation(forKey: "breathWiden")
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func applyColors() {
+        let resolved = color.resolvedColor(with: traitCollection)
+        trackLayer.strokeColor = resolved.withAlphaComponent(RingLook.pausedTrackAlpha).cgColor
+        arcLayer.strokeColor = resolved.cgColor
+    }
+
+    private func startBreath() {
+        let half = RingLook.breathSeconds / 2
+        let timing = CAMediaTimingFunction(controlPoints: 0.37, 0, 0.63, 1)
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = Float(RingLook.pausedLowAlpha)
+        fade.duration = half
+        fade.autoreverses = true
+        fade.repeatCount = .greatestFiniteMagnitude
+        fade.timingFunction = timing
+
+        let widen = CABasicAnimation(keyPath: "lineWidth")
+        widen.fromValue = RingLook.wideWidth
+        widen.toValue = RingLook.thinWidth
+        widen.duration = half
+        widen.autoreverses = true
+        widen.repeatCount = .greatestFiniteMagnitude
+        widen.timingFunction = timing
+
+        arcLayer.add(fade, forKey: "breathFade")
+        arcLayer.add(widen, forKey: "breathWiden")
     }
 }
 
