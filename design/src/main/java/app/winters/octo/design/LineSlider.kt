@@ -73,7 +73,7 @@ fun LineSlider(
     enabled: Boolean = true,
 ) {
     LocalLookKit.current?.let { kit ->
-        kit.Slider(fraction, onSeek, modifier, live, steps, interactionSource, onRelease)
+        kit.Slider(fraction, onSeek, modifier, live, steps, valueLabel, interactionSource, onRelease, onCancel, resetKey, enabled)
         return
     }
     val interaction = interactionSource ?: remember { MutableInteractionSource() }

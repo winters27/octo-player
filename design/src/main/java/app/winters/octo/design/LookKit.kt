@@ -37,8 +37,12 @@ interface LookKit {
         modifier: Modifier,
         live: Boolean,
         steps: Int,
+        valueLabel: ((Float) -> String)?,
         interactionSource: MutableInteractionSource?,
         onRelease: () -> Unit,
+        onCancel: () -> Unit,
+        resetKey: Any?,
+        enabled: Boolean,
     )
 
     @Composable

@@ -3,7 +3,9 @@
 package app.winters.octo.design.material
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -12,9 +14,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
@@ -28,9 +33,12 @@ import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,10 +49,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import app.winters.octo.design.ButtonRole
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.Headings
@@ -73,25 +85,79 @@ class MaterialKit(val scheme: ColorScheme, val light: Boolean) : LookKit {
         modifier: Modifier,
         live: Boolean,
         steps: Int,
+        valueLabel: ((Float) -> String)?,
         interactionSource: MutableInteractionSource?,
         onRelease: () -> Unit,
+        onCancel: () -> Unit,
+        resetKey: Any?,
+        enabled: Boolean,
     ) {
-        var held by remember { mutableStateOf<Float?>(null) }
-        androidx.compose.material3.Slider(
-            value = held ?: fraction(),
-            onValueChange = {
-                held = it
-                if (live) onSeek(it)
-            },
-            onValueChangeFinished = {
-                held?.let { if (!live) onSeek(it) }
-                held = null
-                onRelease()
-            },
-            modifier = modifier.fillMaxWidth(),
-            steps = (steps - 1).coerceAtLeast(0),
-            interactionSource = interactionSource ?: remember { MutableInteractionSource() },
-        )
+        val interaction = interactionSource ?: remember { MutableInteractionSource() }
+        var held by remember(resetKey) { mutableStateOf<Float?>(null) }
+        var finishedNormally by remember(resetKey) { mutableStateOf(false) }
+        val currentCancel by rememberUpdatedState(onCancel)
+        LaunchedEffect(interaction, resetKey) {
+            interaction.interactions.collect { event ->
+                when (event) {
+                    is DragInteraction.Start -> finishedNormally = false
+                    is DragInteraction.Cancel -> {
+                        if (held != null && !finishedNormally) {
+                            held = null
+                            currentCancel()
+                        }
+                    }
+                }
+            }
+        }
+        val dragged by interaction.collectIsDraggedAsState()
+        val shown = (held ?: fraction()).coerceIn(0f, 1f)
+        var trackWidthPx by remember { mutableIntStateOf(0) }
+        var bubbleWidthPx by remember { mutableIntStateOf(0) }
+        val density = LocalDensity.current
+        Box(modifier.fillMaxWidth().onSizeChanged { trackWidthPx = it.width }) {
+            androidx.compose.material3.Slider(
+                value = shown,
+                onValueChange = {
+                    if (!enabled) return@Slider
+                    finishedNormally = false
+                    held = it
+                    if (live) onSeek(it)
+                },
+                onValueChangeFinished = {
+                    finishedNormally = true
+                    held?.let { if (!live) onSeek(it) }
+                    held = null
+                    onRelease()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
+                steps = (steps - 1).coerceAtLeast(0),
+                interactionSource = interaction,
+            )
+            val labelText = if (enabled && (held != null || dragged)) valueLabel?.invoke(shown) else null
+            if (labelText != null) {
+                val insetPx = with(density) { 10.dp.roundToPx() }
+                val usable = (trackWidthPx - insetPx * 2).coerceAtLeast(0)
+                val centerX = insetPx + (usable * shown).roundToInt()
+                val leftX = (centerX - bubbleWidthPx / 2).coerceIn(0, (trackWidthPx - bubbleWidthPx).coerceAtLeast(0))
+                val liftPx = with(density) { (-30).dp.roundToPx() }
+                Box(
+                    Modifier
+                        .offset { IntOffset(leftX, liftPx) }
+                        .onSizeChanged { bubbleWidthPx = it.width }
+                        .clip(CircleShape)
+                        .background(scheme.inverseSurface)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        labelText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.inverseOnSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 
     @Composable

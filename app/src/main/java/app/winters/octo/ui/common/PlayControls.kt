@@ -46,6 +46,7 @@ import app.winters.octo.design.Glaze
 import app.winters.octo.design.GlazeLight
 import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
+import app.winters.octo.ui.material.MaterialIconAction
 import app.winters.octo.ui.material.MaterialPlayShuffle
 import app.winters.octo.design.OctoDuration
 import app.winters.octo.design.OctoIcons
@@ -248,7 +249,12 @@ fun QuietIconAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     iconSize: Dp = 22.dp,
+    tint: Color = OctoColors.TextPrimary.copy(alpha = QuietIconAlpha),
 ) {
+    if (LocalLookKit.current != null) {
+        MaterialIconAction(icon, description, onClick, modifier, enabled, iconSize, tint)
+        return
+    }
     Box(
         modifier
             .size(TouchSize)
@@ -257,7 +263,7 @@ fun QuietIconAction(
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary.copy(alpha = QuietIconAlpha), modifier = Modifier.size(iconSize))
+        Icon(octoIcon(icon), contentDescription = null, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 

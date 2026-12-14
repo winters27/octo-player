@@ -29,15 +29,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.ui.common.octoIcon
 
 private val GroupShape = RoundedCornerShape(24.dp)
 private val RowShape = RoundedCornerShape(4.dp)
@@ -81,7 +83,22 @@ fun MaterialGroup(modifier: Modifier, title: String?, footer: String?, content: 
 fun MaterialIconTile(@DrawableRes icon: Int) {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.size(40.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), contentDescription = null, tint = colors.onSecondaryContainer, modifier = Modifier.size(22.dp))
+        Icon(octoIcon(icon), contentDescription = null, tint = colors.onSecondaryContainer, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+fun MaterialIconAction(
+    @DrawableRes icon: Int,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    iconSize: Dp,
+    tint: Color,
+) {
+    IconButton(onClick, modifier.size(48.dp).semantics { contentDescription = description }, enabled = enabled) {
+        Icon(octoIcon(icon), contentDescription = null, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 
@@ -113,7 +130,7 @@ private fun Face(@DrawableRes icon: Int, words: String, loading: Boolean) {
         if (loading) {
             CircularProgressIndicator(Modifier.size(20.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
         } else {
-            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(octoIcon(icon), contentDescription = null, modifier = Modifier.size(20.dp))
         }
         val style = MaterialTheme.typography.titleSmall
         Text(words, style = style, maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp))

@@ -14,6 +14,7 @@ import app.winters.octo.ui.common.AnswerButtons
 import app.winters.octo.ui.common.answersStack
 import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.ui.common.MoreBelow
+import app.winters.octo.ui.common.QuietIconAction
 import app.winters.octo.ui.common.rememberStillDrawn
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.StateFlow
@@ -65,7 +66,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -604,9 +604,7 @@ internal fun Header(name: String, title: String, subtitle: String, subtitleColor
                 Text(subtitle, style = OctoType.caption, color = subtitleColor)
             }
         }
-        IconButton(onClick = close) {
-            Icon(octoIcon(OctoIcons.Close), contentDescription = "Close", tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
-        }
+        QuietIconAction(OctoIcons.Close, "Close", close, iconSize = 20.dp, tint = OctoColors.TextMuted)
     }
 }
 
@@ -799,17 +797,16 @@ internal fun CopyButton(value: String, name: String, copy: (String) -> Unit) {
             Text(COPIED, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.SignalGreen)
             Announce(COPIED)
         }
-        IconButton(onClick = {
-            copy(value)
-            copied = true
-        }) {
-            Icon(
-                painterResource(if (copied) OctoIcons.Check else OctoIcons.Copy),
-                contentDescription = name,
-                tint = if (copied) OctoColors.SignalGreen else OctoColors.TextPrimary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        QuietIconAction(
+            icon = if (copied) OctoIcons.Check else OctoIcons.Copy,
+            description = name,
+            onClick = {
+                copy(value)
+                copied = true
+            },
+            iconSize = 20.dp,
+            tint = if (copied) OctoColors.SignalGreen else OctoColors.TextPrimary,
+        )
     }
 }
 

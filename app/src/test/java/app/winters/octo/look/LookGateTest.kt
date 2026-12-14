@@ -55,8 +55,4 @@ private val AlreadyReaching = setOf(
     "ui/common/UpgradeSpaceScreen.kt" to "Button",
     "ui/common/UpgradeSpaceScreen.kt" to "MaterialTheme",
     "ui/common/UpgradeSpaceScreen.kt" to "Surface",
-    "ui/family/FamilySheets.kt" to "IconButton",
-    "ui/liveradio/LiveRadioParts.kt" to "IconButton",
-    "ui/server/RadioStationsScreen.kt" to "IconButton",
-    "ui/server/SharesScreen.kt" to "IconButton",
 )

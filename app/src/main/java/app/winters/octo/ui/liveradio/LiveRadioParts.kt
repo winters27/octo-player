@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +50,7 @@ import app.winters.octo.design.glassPanel
 import app.winters.octo.liveradio.LiveStation
 import app.winters.octo.liveradio.detailLine
 import app.winters.octo.liveradio.streamLine
+import app.winters.octo.ui.common.QuietIconAction
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -110,9 +110,7 @@ fun LiveStationRow(station: LiveStation, miles: Boolean, onPlay: () -> Unit, onM
                 Text(it, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1)
             }
         }
-        IconButton(onClick = onMenu) {
-            Icon(painterResource(OctoIcons.More), contentDescription = "More for ${station.name}", tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
-        }
+        QuietIconAction(OctoIcons.More, "More for ${station.name}", onMenu, iconSize = 20.dp, tint = OctoColors.TextMuted)
     }
 }
 
