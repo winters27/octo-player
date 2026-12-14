@@ -74,6 +74,8 @@ final class LibraryActions {
     var menuPreview: MenuPreview?
     /// What album menus know of their songs, by album id.
     private(set) var albumFacts: [String: AlbumFacts] = [:]
+    @ObservationIgnored private var albumFactOrder: [String] = []
+    private static let maxAlbumFacts = 256
 
     /// The one in use, for steps run from outside the pages.
     static weak var current: LibraryActions?
@@ -645,11 +647,20 @@ final class LibraryActions {
             let tracks = await library.albumTracks(albumId)
             albumFacts[albumId] = AlbumFacts(serverOnly: tracks.filter { !$0.onPhone }.map(\.id),
                                              lossy: tracks.filter(canUpgrade).count)
+            albumFactOrder.removeAll { $0 == albumId }
+            albumFactOrder.append(albumId)
+            while albumFacts.count > Self.maxAlbumFacts, !albumFactOrder.isEmpty {
+                let oldest = albumFactOrder.removeFirst()
+                albumFacts.removeValue(forKey: oldest)
+            }
         }
     }
 
     /// Forgets what album menus knew, when the library changes.
-    func forgetAlbumFacts() { if !albumFacts.isEmpty { albumFacts = [:] } }
+    func forgetAlbumFacts() {
+        albumFactOrder.removeAll()
+        if !albumFacts.isEmpty { albumFacts = [:] }
+    }
 
     // MARK: Playing
 
@@ -1221,6 +1232,7 @@ final class LibraryActions {
                                 detail: keepsOriginalWords, confirm: findHigherQualityWords, destructive: false) {
                 self.findHigherQuality(asks)
                 self.albumFacts[albumId] = nil
+                self.albumFactOrder.removeAll { $0 == albumId }
             }
         }
     }

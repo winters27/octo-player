@@ -321,11 +321,15 @@ struct AlbumView: View {
     }
 }
 
-/// The artists' top songs read for marking albums' main songs, by server, user and artist, for as
-/// long as the app runs.
+/// The artists' top songs read for marking albums' main songs, by server, user and artist,
+/// bounded so long sessions never accumulate entries indefinitely.
 @MainActor
-private enum TopSongsKept {
-    static var byKey: [String: [TopSongRef]] = [:]
+enum TopSongsKept {
+    static var byKey = CappedMap<String, [TopSongRef]>(capacity: 200)
+
+    static func clear() {
+        byKey.removeAll()
+    }
 }
 
 /// An album the library does not hold, as the server lists it.

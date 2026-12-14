@@ -247,7 +247,7 @@ final class OfflineLoops {
     private var kept: [String: AnimatedArt] = [:]
     private var settle: Task<Void, Never>?
     /// Albums asked about this run that had nothing to keep.
-    private var askedNothing = Set<String>()
+    private var askedNothing = CappedSet<String>(capacity: 256)
 
     private init() {
         if let data = try? Data(contentsOf: Self.index), let read = try? JSONDecoder().decode([String: AnimatedArt].self, from: data) {

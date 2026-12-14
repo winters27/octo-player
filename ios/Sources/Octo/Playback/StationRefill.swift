@@ -90,9 +90,8 @@ final class StationRefill {
                 self.settled()
                 return
             }
-            let first = engine.queue.count
             let ended = engine.ended
-            self.player.addStationSongs(adding)
+            let first = self.player.addStationSongs(adding)
             // The queue played out while the server answered: carry on.
             if ended {
                 engine.seek(to: first)

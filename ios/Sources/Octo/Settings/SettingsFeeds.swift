@@ -59,6 +59,7 @@ final class PhoneMusic {
     var folders: [MusicFolder] = []
 
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var watchingLibrary = false
     @ObservationIgnored private var settle: Task<Void, Never>?
 
     /// What does the work once the app's own music library runs: asking for access and looking
@@ -139,6 +140,8 @@ final class PhoneMusic {
     }
 
     private func watchLibrary() {
+        guard !watchingLibrary else { return }
+        watchingLibrary = true
         MPMediaLibrary.default().beginGeneratingLibraryChangeNotifications()
         NotificationCenter.default.addObserver(forName: .MPMediaLibraryDidChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {

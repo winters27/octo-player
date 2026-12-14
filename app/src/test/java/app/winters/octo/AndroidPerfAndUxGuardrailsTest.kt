@@ -81,6 +81,7 @@ import app.winters.octo.player.immersive.DarkInkArgb
 import app.winters.octo.player.immersive.quietAlpha
 import app.winters.octo.player.rememberPositionMs
 import app.winters.octo.player.syncSamplePosition
+import app.winters.octo.server.ServerArtworkFetcher
 import app.winters.octo.ui.common.asClock
 import app.winters.octo.testing.DrawnIcons
 import app.winters.octo.testing.PageLocals
@@ -803,5 +804,27 @@ class AndroidPerfAndUxGuardrailsTest {
             }
         }
         assertTrue("Unsung/translation glyphs on #8A8A8A must render dark enough for >=4.5:1 (found $veryDark)", veryDark > 60)
+    }
+
+    @Test
+    fun serverArtworkStandInsAreCappedAndClearable() {
+        ServerArtworkFetcher.clearStandIns()
+        val total = ServerArtworkFetcher.MAX_STAND_INS + 64
+        for (i in 0 until total) {
+            ServerArtworkFetcher.noteStandIn("key-$i")
+        }
+        assertEquals(ServerArtworkFetcher.MAX_STAND_INS, ServerArtworkFetcher.standInCount())
+        assertFalse(ServerArtworkFetcher.isKnownStandIn("key-0"))
+        assertTrue(ServerArtworkFetcher.isKnownStandIn("key-${total - 1}"))
+        ServerArtworkFetcher.clearStandIns()
+        assertEquals(0, ServerArtworkFetcher.standInCount())
+    }
+
+    @Test
+    fun androidSettingsGroupAndLoopBackdropGuardrails() {
+        val settingsRows = File("src/main/java/app/winters/octo/ui/settings/rows/SettingsRows.kt").readText()
+        assertFalse("Android SettingsGroup must use Layout + drawBehind, not SubcomposeLayout", settingsRows.contains("SubcomposeLayout"))
+        val loopBackdrop = File("src/main/java/app/winters/octo/animated/LoopBackdrop.kt").readText()
+        assertTrue("LoopBackdrop lightTop must recycle intermediate bitmaps in finally", loopBackdrop.contains("crop.recycle()") && loopBackdrop.contains("band.recycle()"))
     }
 }

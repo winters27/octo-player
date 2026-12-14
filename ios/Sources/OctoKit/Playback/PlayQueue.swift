@@ -195,6 +195,29 @@ public struct PlayQueue: Sendable, Equatable {
         return (false, false)
     }
 
+    /// Maximum number of already-played songs kept behind `current` when automated refills
+    /// (Autoplay or live station top-ups) append to the queue.
+    public static let maxPlayedHistory = 100
+
+    /// Trims the oldest already-played songs behind `current` so long Autoplay or radio
+    /// sessions never grow the queue indefinitely. Returns how many items were removed.
+    @discardableResult
+    public mutating func trimPlayedHistory(keeping: Int = maxPlayedHistory) -> Int {
+        guard keeping >= 0, !items.isEmpty, items.indices.contains(current) else { return 0 }
+        if !shuffle {
+            let excess = current - keeping
+            guard excess > 0 else { return 0 }
+            remove(from: 0, to: excess)
+            return excess
+        }
+        guard let rank = order.firstIndex(of: current) else { return 0 }
+        let excess = rank - keeping
+        guard excess > 0 else { return 0 }
+        let indicesToRemove = order.prefix(excess).sorted(by: >)
+        removeRuns(indicesToRemove.map { $0...$0 })
+        return indicesToRemove.count
+    }
+
     /// Takes out runs of songs, last run first. The rest keep their play order.
     @discardableResult
     public mutating func removeRuns(_ runs: [ClosedRange<Int>]) -> (currentRemoved: Bool, ended: Bool) {

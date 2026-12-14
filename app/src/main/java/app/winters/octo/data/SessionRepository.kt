@@ -632,6 +632,7 @@ class SessionRepository @Inject constructor(
         credentials = null
         chooser.clear()
         security.clear()
+        app.winters.octo.server.ServerArtworkFetcher.clearStandIns()
         _state.value = SessionState.SignedOut
     }
 

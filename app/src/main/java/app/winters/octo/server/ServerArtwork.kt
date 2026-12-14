@@ -24,7 +24,6 @@ import coil3.size.pxOrElse
 import coil3.toUri
 import kotlinx.coroutines.flow.first
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 
 // The order cover downloads go to the server in, and the downloads under
 // way, for the whole app. The player marks the covers it shows now and
@@ -95,7 +94,7 @@ class ServerArtworkFetcher(
         val keptOnly = !options.networkCachePolicy.readEnabled
         suspend fun download(cover: ArtworkRef.Server, size: Int): FetchResult? {
             val key = serverCoverDiskKey(cover, size)
-            if (key in standIns) return null
+            if (isKnownStandIn(key)) return null
             // A sign-in page kept under this key before such answers were
             // refused is let go, and the cover fetched once more.
             repeat(2) {
@@ -141,7 +140,7 @@ class ServerArtworkFetcher(
         if (!isStandIn(result)) return result
         (result as? SourceFetchResult)?.source?.close()
         imageLoader.diskCache?.remove(key)
-        standIns += key
+        noteStandIn(key)
         return null
     }
 
@@ -159,12 +158,28 @@ class ServerArtworkFetcher(
             ServerArtworkFetcher(sessions, data, options, imageLoader)
     }
 
-    private companion object {
+    internal companion object {
+        internal const val MAX_STAND_INS = 512
+
         // Covers at a size the server answered with its stand-in while the
         // app has been running, so they are not asked for again and again.
-        // Forgotten when the app closes, by when the server may have the
-        // picture.
-        val standIns: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        // Bounded LRU so long sessions never grow unbounded; forgotten when
+        // the app closes or clears server caches.
+        private val standIns = object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>): Boolean = size > MAX_STAND_INS
+        }
+
+        internal fun isKnownStandIn(key: String): Boolean = synchronized(standIns) { standIns[key] != null }
+
+        internal fun noteStandIn(key: String) {
+            synchronized(standIns) { standIns[key] = true }
+        }
+
+        internal fun clearStandIns() {
+            synchronized(standIns) { standIns.clear() }
+        }
+
+        internal fun standInCount(): Int = synchronized(standIns) { standIns.size }
     }
 }
 

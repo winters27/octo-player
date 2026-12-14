@@ -1072,13 +1072,15 @@ final class Player {
         }
     }
 
-    func addAutoplay(_ items: [QueueItem]) {
-        engine.add(items, at: engine.queue.count)
+    @discardableResult
+    func addAutoplay(_ items: [QueueItem]) -> Int {
+        engine.add(items, at: nil, trimPlayed: true)
     }
 
     /// More of a station's songs, at the end of the queue.
-    func addStationSongs(_ items: [QueueItem]) {
-        engine.add(items, at: engine.queue.count)
+    @discardableResult
+    func addStationSongs(_ items: [QueueItem]) -> Int {
+        engine.add(items, at: nil, trimPlayed: true)
     }
 
     /// Whether a station in the queue is being kept going, so Autoplay leaves it alone.

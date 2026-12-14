@@ -62,6 +62,31 @@ func item(_ id: String, source: QueueSource = .none) -> QueueItem {
     @Test func keysAreEntryIdsWhenSongsHaveThem() {
         #expect(queueKeys(["a", "a"], ["q:7", nil]) == ["q:7", "a#1"])
     }
+
+    @Test func trimPlayedHistoryCapsSequentialAndShuffledQueuesWithoutMovingCurrent() {
+        var sequential = PlayQueue()
+        let total = PlayQueue.maxPlayedHistory + 35
+        let items = (0..<total).map { item("s-\($0)") }
+        sequential.setItems(items, startIndex: total - 1)
+        let currentId = sequential.currentItem?.entryId
+        let removedSeq = sequential.trimPlayedHistory()
+        #expect(removedSeq == 34)
+        #expect(sequential.current == PlayQueue.maxPlayedHistory)
+        #expect(sequential.currentItem?.entryId == currentId)
+        #expect(sequential.count == PlayQueue.maxPlayedHistory + 1)
+
+        var shuffled = PlayQueue()
+        shuffled.shuffle = true
+        var rng = SeededRandom(state: 42)
+        shuffled.setItems(items, startIndex: 0, using: &rng)
+        while let next = shuffled.nextOnEnd { shuffled.setCurrent(next) }
+        let shuffledCurrentId = shuffled.currentItem?.entryId
+        let removedShuf = shuffled.trimPlayedHistory()
+        #expect(removedShuf == 34)
+        #expect(shuffled.currentItem?.entryId == shuffledCurrentId)
+        #expect(shuffled.count == PlayQueue.maxPlayedHistory + 1)
+        #expect(Set(shuffled.order).count == shuffled.count)
+    }
 }
 
 /// A seeded generator, so a shuffled queue is the same every run.

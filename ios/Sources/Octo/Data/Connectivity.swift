@@ -45,4 +45,9 @@ final class Connectivity {
         listeners[id] = listener
         return id
     }
+
+    /// Stops calling the listener registered under `id`.
+    func remove(_ id: UUID) {
+        listeners.removeValue(forKey: id)
+    }
 }

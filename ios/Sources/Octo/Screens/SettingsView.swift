@@ -7,6 +7,9 @@ struct SettingsView: View {
     @Environment(Session.self) private var session
     @Environment(Router.self) private var router
     @Environment(SoundStore.self) private var sound
+    @Environment(\.tabWake) private var tabWake
+    @Environment(\.shellAwake) private var fallbackAwake
+    @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("settings.query") private var query = ""
     @State private var navigator = SettingsNavigator.shared
     @State private var settings = AppSettings.shared
@@ -48,6 +51,21 @@ struct SettingsView: View {
             listenBrainz.start()
             updates.start()
             serverUpdates.start(session)
+        }
+        // Only tick the relative-time clock while the Settings tab is visible and awake.
+        .task(id: tabWake?.awake ?? fallbackAwake) {
+            guard tabWake?.awake ?? fallbackAwake else { return }
+            SettingsClock.shared.refresh()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled else { break }
+                SettingsClock.shared.refresh()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && (tabWake?.awake ?? fallbackAwake) {
+                SettingsClock.shared.refresh()
+            }
         }
         // The account's quality is read at start and whenever the account in use changes.
         .task(id: "\(session.activeId ?? "")|\(session.client != nil)|\(session.profile?.extensions.count ?? -1)") {
@@ -196,20 +214,17 @@ struct SettingsView: View {
     }
 }
 
-/// The time, moving on every half minute, for lines like "Synced 5 min ago".
+/// The time, moving on every half minute while Settings is visible, for lines like "Synced 5 min ago".
 @MainActor
 @Observable
 final class SettingsClock {
     static let shared = SettingsClock()
     private(set) var now = Date()
 
-    private init() {
-        Task { @MainActor in
-            while true {
-                try? await Task.sleep(for: .seconds(30))
-                SettingsClock.shared.now = Date()
-            }
-        }
+    private init() {}
+
+    func refresh() {
+        now = Date()
     }
 }
 

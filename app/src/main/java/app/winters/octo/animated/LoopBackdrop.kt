@@ -131,18 +131,26 @@ object LoopTops {
     }
 
     private fun lightTop(poster: Bitmap): Boolean {
-        val band = Bitmap.createScaledBitmap(Bitmap.createBitmap(poster, 0, 0, poster.width, (poster.height * 0.08f).roundToInt().coerceAtLeast(1)), 16, 2, true)
-        val pixels = IntArray(32)
-        band.getPixels(pixels, 0, 16, 0, 0, 16, 2)
-        var r = 0L
-        var g = 0L
-        var b = 0L
-        for (p in pixels) {
-            r += p shr 16 and 0xFF
-            g += p shr 8 and 0xFF
-            b += p and 0xFF
+        val cropHeight = (poster.height * 0.08f).roundToInt().coerceAtLeast(1)
+        val crop = Bitmap.createBitmap(poster, 0, 0, poster.width, cropHeight)
+        var band: Bitmap? = null
+        try {
+            band = Bitmap.createScaledBitmap(crop, 16, 2, true)
+            val pixels = IntArray(32)
+            band.getPixels(pixels, 0, 16, 0, 0, 16, 2)
+            var r = 0L
+            var g = 0L
+            var b = 0L
+            for (p in pixels) {
+                r += p shr 16 and 0xFF
+                g += p shr 8 and 0xFF
+                b += p and 0xFF
+            }
+            val mean = 0xFF000000.toInt() or ((r / 32).toInt() shl 16) or ((g / 32).toInt() shl 8) or (b / 32).toInt()
+            return contrastRatio(DarkInkArgb, mean) > contrastRatio(0xFFFFFFFF.toInt(), mean)
+        } finally {
+            if (band != null && band !== crop && band !== poster) band.recycle()
+            if (crop !== poster) crop.recycle()
         }
-        val mean = 0xFF000000.toInt() or ((r / 32).toInt() shl 16) or ((g / 32).toInt() shl 8) or (b / 32).toInt()
-        return contrastRatio(DarkInkArgb, mean) > contrastRatio(0xFFFFFFFF.toInt(), mean)
     }
 }

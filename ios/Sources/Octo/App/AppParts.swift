@@ -66,6 +66,8 @@ final class AppParts {
         MemoryRelief.shared.onMemoryWarning { [weak liveLibrary, weak downloads] in
             liveLibrary?.clearMemory()
             downloads?.clearMemory()
+            TopSongsKept.clear()
+            LibraryActions.current?.forgetAlbumFacts()
             await LoopSource.shared.clearMemory()
         }
         Diagnostics.shared.phase(.player)

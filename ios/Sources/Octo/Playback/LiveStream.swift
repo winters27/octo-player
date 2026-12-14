@@ -19,6 +19,8 @@ final class LiveTitleBoard {
     static let shared = LiveTitleBoard()
 
     private(set) var titles: [String: IcyMeta] = [:]
+    @ObservationIgnored private var order: [String] = []
+    private static let maxTitles = 64
     /// Told after a title changes, for the lock screen.
     @ObservationIgnored var onChange: (() -> Void)?
 
@@ -26,7 +28,18 @@ final class LiveTitleBoard {
 
     func set(_ trackId: String, _ meta: IcyMeta?) {
         guard titles[trackId] != meta else { return }
-        titles[trackId] = meta
+        if let meta {
+            titles[trackId] = meta
+            order.removeAll { $0 == trackId }
+            order.append(trackId)
+            while titles.count > Self.maxTitles, !order.isEmpty {
+                let oldest = order.removeFirst()
+                titles.removeValue(forKey: oldest)
+            }
+        } else {
+            titles.removeValue(forKey: trackId)
+            order.removeAll { $0 == trackId }
+        }
         onChange?()
     }
 

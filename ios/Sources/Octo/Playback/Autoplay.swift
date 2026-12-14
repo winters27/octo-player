@@ -108,9 +108,8 @@ final class Autoplay {
             let engine = self.player.engine
             guard self.enabled, engine.currentItem?.entryId == key, engine.queue.nextOnEnd == nil,
                   !self.player.stationKeepsGoing, !self.player.radioBusy else { return }
-            let first = engine.queue.count
             let ended = engine.ended
-            self.player.addAutoplay(items)
+            let first = self.player.addAutoplay(items)
             self.player.recordAutoplaySession(
                 seedIds: result.seedIds,
                 exclude: result.exclude,

@@ -488,16 +488,23 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     }
 
     /// Adds songs at `index` (at the end when nil), by the queue's rules for added songs.
-    func add(_ items: [QueueItem], at index: Int? = nil) {
-        guard !items.isEmpty else { return }
+    /// When `trimPlayed` is true, trims old played history before appending and returns the
+    /// index at which the new items were targeted.
+    @discardableResult
+    func add(_ items: [QueueItem], at index: Int? = nil, trimPlayed: Bool = false) -> Int {
+        guard !items.isEmpty else { return queue.count }
         if queue.isEmpty {
             setQueue(items, startIndex: 0, play: false)
-            return
+            return 0
         }
         let before = queue.currentItem?.entryId
-        queue.add(items, at: index ?? queue.count)
+        if trimPlayed { queue.trimPlayedHistory() }
+        let target = index == nil ? queue.count : min(index!, queue.count)
+        let countBefore = queue.count
+        queue.add(items, at: target)
         crossfader.edited(currentBefore: before)
         changedUnder()
+        return min(target, countBefore)
     }
 
     /// "Play next": right after the song on now, in the queue and in the play order.
