@@ -2,12 +2,7 @@ package app.winters.octo.ui.downloads
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -43,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import app.winters.octo.ui.common.rememberSteppedPulse
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
@@ -462,7 +458,11 @@ private fun LogHead(row: DownloadRow, events: List<AcquisitionEvent>, art: Strin
 private fun Steps(row: DownloadRow, at: Int) {
     val failed = row.phase == RowPhase.Failed
     val motion = motionScale()
-    val pulse = if (row.finished || row.fraction != null || waitsForYou(row) || motion.distance == 0f) 1f else rememberPulse()
+    val pulse = rememberSteppedPulse(
+        low = 0.45f,
+        halfMs = 900,
+        running = !row.finished && row.fraction == null && !waitsForYou(row) && motion.distance > 0f,
+    )
     Row(
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
             contentDescription = if (at >= DownloadStep.entries.size) "Every step done" else "Step ${at + 1} of ${DownloadStep.entries.size}, ${DownloadStep.entries[at].label}"
@@ -484,10 +484,11 @@ private fun Steps(row: DownloadRow, at: Int) {
                 else -> OctoColors.TextPrimary
             }
             val shown by animateFloatAsState(target, octoTween(motion, OctoDuration.Neutral), label = "step")
-            val alpha = if (index == at && !row.finished) pulse else 1f
+            val breathing = index == at && !row.finished
             val track = Track
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                    val alpha = if (breathing) pulse.value else 1f
                     val round = CornerRadius(size.height / 2)
                     drawRoundRect(track, cornerRadius = round)
                     if (shown > 0f) drawRoundRect(fill.copy(alpha = alpha), size = Size(size.width * shown, size.height), cornerRadius = round)
@@ -506,14 +507,6 @@ private fun Steps(row: DownloadRow, at: Int) {
             }
         }
     }
-}
-
-// A slow breath, for the step whose end nobody can tell yet.
-@Composable
-private fun rememberPulse(): Float {
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val alpha by pulse.animateFloat(0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")
-    return alpha
 }
 
 // A small fact in a soft capsule: "FLAC 16-bit 44.1 kHz", "Soulseek".

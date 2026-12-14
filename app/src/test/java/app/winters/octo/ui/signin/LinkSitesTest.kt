@@ -44,7 +44,7 @@ class LinkSitesTest {
         assertTrue(all.contains("routeSignInAsk(ask, sessions.servers.value, sessions.state.value, running, "))
         assertTrue(all.contains("sessions.signInAsked(ask)"))
         val select = code(between(shell, "onSelect = { index ->", "onRoundButton"))
-        assertTrue(select.contains("stack.reselect(running.open.value.isNotEmpty())"))
+        assertTrue(select.contains("stacks[selected].reselect(running.open.value.isNotEmpty())"))
         assertFalse(select.contains("while (stack.size > 1)"))
         assertEquals(4, Regex(Regex.escape("onDone = { stack.removeOwn(route) }")).findAll(shell).count())
         assertTrue(all.contains("stack.openJoin(FamilyJoinRoute(familyAppLink(what.link), opened = nextOpening()))"))

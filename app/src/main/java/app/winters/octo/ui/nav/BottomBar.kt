@@ -1,17 +1,15 @@
 package app.winters.octo.ui.nav
 
 import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,44 +21,49 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import app.winters.octo.ui.common.SongTitle
 import app.winters.octo.ui.common.fadingMarquee
 import app.winters.octo.ui.common.LocalReduceMotion
-import app.winters.octo.R
+import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.design.FloatingGlaze
 import app.winters.octo.design.GlazeSelected
 import app.winters.octo.design.GlazeTint
@@ -81,15 +84,22 @@ import app.winters.octo.ui.common.swipeUp
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // A tab: its icon, the filled icon it shows while selected, and its name.
-private class Tab(@DrawableRes val icon: Int, @DrawableRes val selectedIcon: Int, @StringRes val label: Int)
+private class Tab(
+    @DrawableRes val icon: Int,
+    @DrawableRes val selectedIcon: Int,
+    val label: String,
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+)
 
 private val tabs = listOf(
-    Tab(OctoIcons.Home, OctoIcons.HomeSelected, R.string.tab_home),
-    Tab(OctoIcons.Search, OctoIcons.SearchSelected, R.string.tab_search),
-    Tab(OctoIcons.Library, OctoIcons.LibrarySelected, R.string.tab_library),
-    Tab(OctoIcons.Settings, OctoIcons.SettingsSelected, R.string.tab_settings),
+    Tab(OctoIcons.Home, OctoIcons.HomeSelected, "Home"),
+    Tab(OctoIcons.Search, OctoIcons.SearchSelected, "Search"),
+    Tab(OctoIcons.Library, OctoIcons.LibrarySelected, "Library", scaleX = 1.02f, scaleY = 1.10f),
+    Tab(OctoIcons.Settings, OctoIcons.SettingsSelected, "Settings"),
 )
 
 val BarHeight = 56.dp
@@ -103,6 +113,7 @@ private val Gap = 10.dp
 const val RingStepMs = 1_000L
 
 // What the bar's buttons do.
+@Immutable
 class BarActions(
     val onSelect: (Int) -> Unit,
     val onRoundButton: () -> Unit,
@@ -112,6 +123,10 @@ class BarActions(
     val onPlayPause: () -> Unit,
     val onNext: () -> Unit,
 )
+
+private class BarWidth {
+    var fullTabsPx = 0
+}
 
 // The floating bar. It has two shapes: tabs on the left with a round
 // now-playing button, or, once that button is tapped, the tabs folded into
@@ -132,68 +147,101 @@ fun BottomBar(
     // The tabs carrying a small dot, by index, each with what it means.
     marks: Map<Int, String> = emptyMap(),
 ) {
-    val grown by animateFloatAsState(if (playerShown) 1f else 0f, spring(0.75f, 200f), label = "bar shape")
+    val calm = LocalReduceMotion.current
+    val target = if (playerShown) 1f else 0f
+    val currentTarget = rememberUpdatedState(target)
+    val grownAnim = remember { Animatable(target) }
+    var settling by remember { mutableStateOf(false) }
+    LaunchedEffect(playerShown, calm) {
+        val goal = if (playerShown) 1f else 0f
+        if (grownAnim.value == goal && !grownAnim.isRunning) return@LaunchedEffect
+        settling = true
+        try {
+            if (calm) grownAnim.snapTo(goal) else grownAnim.animateTo(goal, spring(0.75f, 200f))
+        } finally {
+            settling = false
+        }
+    }
+    val grown = grownAnim.asState()
+    val morphing by remember { derivedStateOf { settling || grownAnim.value != currentTarget.value } }
     // The ring round the button is the only thing here that moves with the
     // song, a pixel or two a second, so it steps once a second, with the
     // glow behind the page.
     val position = rememberPositionMs(now, positionMs, everyMs = RingStepMs)
     val progress = { now.fractionAt(position.longValue) }
     val swipe = rememberBarSwipe(hasSong = now.trackId != null, actions)
+    val barWidth = remember { BarWidth() }
 
-    BoxWithConstraints(
-        modifier
+    Layout(
+        content = {
+            TabBar(haze, selected, { grown.value }, playerShown, morphing, { barWidth.fullTabsPx }, Modifier, actions, film, marks)
+            FloatingGlaze(
+                haze,
+                swipe.gestures,
+                film = film,
+            ) {
+                if (!playerShown || morphing) {
+                    Box(
+                        Modifier
+                            .size(BarHeight)
+                            .then(swipe.follow)
+                            .graphicsLayer { alpha = (1f - grown.value).coerceIn(0f, 1f) }
+                            .then(
+                                if (!playerShown) {
+                                    Modifier
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClickLabel = if (now.trackId != null) "Show the player controls" else null,
+                                            onClick = actions.onRoundButton,
+                                        )
+                                        .semantics {
+                                            contentDescription = nowPlayingWords(now)
+                                            nowPlayingState(now).takeIf(String::isNotEmpty)?.let { stateDescription = it }
+                                        }
+                                } else {
+                                    Modifier.clearAndSetSemantics { }
+                                },
+                            ),
+                    ) {
+                        NowPlayingFace(now, progress)
+                    }
+                }
+                if (playerShown || morphing) {
+                    PlayerCapsule(
+                        now,
+                        progress,
+                        fullWidthPx = { barWidth.fullTabsPx },
+                        artModifier = artModifier,
+                        artShape = artShape,
+                        actions = actions,
+                        enabled = playerShown,
+                        modifier = Modifier.matchParentSize().clip(CircleShape).graphicsLayer { alpha = grown.value.coerceIn(0f, 1f) },
+                        follow = swipe.follow,
+                    )
+                }
+            }
+        },
+        modifier = modifier
             .navigationBarsPadding()
             .padding(start = 20.dp, end = 20.dp, bottom = BarBottomGap)
             .widthIn(max = 520.dp)
             .fillMaxWidth()
             .height(BarHeight),
-    ) {
-        val fullTabs = maxWidth - BarHeight - Gap
-        val tabsWidth = lerp(fullTabs, BarHeight, grown)
-        TabBar(haze, selected, grown, playerShown, fullTabs, Modifier.width(tabsWidth), actions, film, marks)
-        FloatingGlaze(
-            haze,
-            Modifier
-                .offset(x = tabsWidth + Gap)
-                .width(maxWidth - tabsWidth - Gap)
-                .fillMaxHeight()
-                .then(swipe.gestures),
-            film = film,
-        ) {
-            if (grown < 1f) {
-                Box(
-                    Modifier
-                        .size(BarHeight)
-                        .then(swipe.follow)
-                        .alpha(1f - grown.coerceIn(0f, 1f))
-                        .clickable(
-                            enabled = !playerShown,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Button,
-                            onClickLabel = if (now.trackId != null) "Show the player controls" else null,
-                            onClick = actions.onRoundButton,
-                        )
-                        .semantics {
-                            contentDescription = nowPlayingWords(now)
-                            nowPlayingState(now).takeIf(String::isNotEmpty)?.let { stateDescription = it }
-                        },
-                ) {
-                    NowPlayingFace(now, progress)
-                }
-            }
-            if (grown > 0f) {
-                PlayerCapsule(
-                    now,
-                    progress,
-                    width = fullTabs,
-                    artModifier = artModifier,
-                    artShape = artShape,
-                    actions = actions,
-                    modifier = Modifier.matchParentSize().clip(CircleShape).alpha(grown.coerceIn(0f, 1f)),
-                    follow = swipe.follow,
-                )
-            }
+    ) { measurables, constraints ->
+        val totalPx = constraints.maxWidth
+        val barPx = BarHeight.roundToPx()
+        val gapPx = Gap.roundToPx()
+        val fullTabsPx = (totalPx - barPx - gapPx).coerceAtLeast(barPx)
+        barWidth.fullTabsPx = fullTabsPx
+        val tabsWidthPx = lerp(fullTabsPx.toFloat(), barPx.toFloat(), grown.value).roundToInt().coerceIn(barPx, fullTabsPx)
+        val rightWidthPx = (totalPx - tabsWidthPx - gapPx).coerceIn(barPx, fullTabsPx)
+        val tabPlaceable = measurables[0].measure(Constraints.fixed(tabsWidthPx, barPx))
+        val rightPlaceable = measurables[1].measure(Constraints.fixed(rightWidthPx, barPx))
+        layout(totalPx, barPx) {
+            tabPlaceable.placeRelative(0, 0)
+            rightPlaceable.placeRelative(tabsWidthPx + gapPx, 0)
         }
     }
 }
@@ -205,9 +253,10 @@ fun BottomBar(
 private fun TabBar(
     haze: HazeState,
     selected: Int,
-    folded: Float,
+    folded: () -> Float,
     isFolded: Boolean,
-    fullWidth: Dp,
+    morphing: Boolean,
+    fullWidthPx: () -> Int,
     modifier: Modifier,
     actions: BarActions,
     film: Color,
@@ -217,48 +266,69 @@ private fun TabBar(
         haze,
         modifier
             .fillMaxHeight()
-            .clickable(
-                enabled = isFolded,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Button,
-                onClick = actions.onShowTabs,
+            .then(
+                if (isFolded) {
+                    Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Button,
+                            onClick = actions.onShowTabs,
+                        )
+                        .semantics { contentDescription = "Show tabs" }
+                } else {
+                    Modifier
+                },
             ),
         film = film,
     ) {
-        val column = (fullWidth - 12.dp) / tabs.size
-        val capsuleWidth = 62.dp
-        val capsuleX by animateDpAsState(
-            targetValue = 6.dp + column * selected + (column - capsuleWidth) / 2,
-            animationSpec = spring(dampingRatio = 0.8f, stiffness = 350f),
-            label = "tab capsule",
-        )
-        // Folding, the selected pill slides left and swells into the whole
-        // circle while it fades, carrying the tab's icon, so the folded tab is
-        // the same glazed button as the one at the other end of the bar.
-        val glazeX = lerp(capsuleX, 0.dp, folded)
-        // Narrows to the circle as it folds, so the icon it carries stays centred.
-        val pillWidth = lerp(capsuleWidth, BarHeight, folded)
+        val calm = LocalReduceMotion.current
+        val selectedPos = remember { Animatable(selected.toFloat()) }
+        LaunchedEffect(selected, calm) {
+            if (calm) selectedPos.snapTo(selected.toFloat()) else selectedPos.animateTo(selected.toFloat(), spring(dampingRatio = 0.8f, stiffness = 350f))
+        }
+        val selectedPosState = selectedPos.asState()
+        val accentColor = OctoColors.Accent
+        val primaryColor = OctoColors.TextPrimary
+        val foldedTab = tabs[selected]
+        val foldedPainter = octoIcon(foldedTab.selectedIcon)
         Box(Modifier.matchParentSize().clip(CircleShape)) {
-            if (folded < 1f) {
+            if (!isFolded || morphing) {
                 GlazeSelected(
                     Modifier
-                        .align(Alignment.CenterStart)
-                        .offset { IntOffset(glazeX.roundToPx(), 0) }
-                        .size(width = pillWidth, height = lerp(44.dp, BarHeight, folded))
-                        .alpha(1f - folded.coerceIn(0f, 1f)),
+                        .layout { measurable, _ ->
+                            val f = folded().coerceIn(0f, 1f)
+                            val full = fullWidthPx().coerceAtLeast(1).toFloat()
+                            val pad = 6.dp.toPx()
+                            val capW = 62.dp.toPx()
+                            val barH = BarHeight.toPx()
+                            val column = (full - pad * 2f) / tabs.size
+                            val capsuleX = pad + column * selectedPosState.value + (column - capW) / 2f
+                            val glazeX = lerp(capsuleX, 0f, f)
+                            val pillW = lerp(capW, barH, f).roundToInt().coerceAtLeast(1)
+                            val pillH = lerp(44.dp.toPx(), barH, f).roundToInt().coerceAtLeast(1)
+                            val placeable = measurable.measure(Constraints.fixed(pillW, pillH))
+                            layout(placeable.width, placeable.height) {
+                                placeable.placeRelative(glazeX.roundToInt(), (barH.roundToInt() - pillH) / 2)
+                            }
+                        }
+                        .graphicsLayer { alpha = 1f - folded().coerceIn(0f, 1f) },
                 )
             }
-            if (folded < 1f) {
+            if (!isFolded || morphing) {
                 // Laid out at full width and clipped, so the tabs slide under
                 // the folding edge instead of squeezing together.
                 Row(
                     Modifier
-                        .wrapContentWidth(Alignment.Start, unbounded = true)
-                        .width(fullWidth)
+                        .layout { measurable, constraints ->
+                            val full = fullWidthPx().coerceAtLeast(1)
+                            val placeable = measurable.measure(constraints.copy(minWidth = full, maxWidth = full))
+                            layout(constraints.maxWidth, placeable.height) { placeable.placeRelative(0, 0) }
+                        }
                         .fillMaxHeight()
                         .padding(horizontal = 6.dp)
-                        .alpha(1f - folded.coerceIn(0f, 1f)),
+                        .graphicsLayer { alpha = 1f - folded().coerceIn(0f, 1f) }
+                        .then(if (isFolded) Modifier.clearAndSetSemantics { } else Modifier),
                 ) {
                     tabs.forEachIndexed { index, tab ->
                         TabButton(
@@ -268,7 +338,7 @@ private fun TabBar(
                             // The spring overshoots a little past open (below 0), so
                             // "open" is anything at or under 0; testing for exactly 0
                             // hid both copies of the icon for that moment.
-                            showIcon = folded <= 0f || index != selected,
+                            folded = folded,
                             enabled = !isFolded,
                             // On the tab in front, its page shows what waits instead.
                             mark = marks[index]?.takeIf { index != selected },
@@ -277,17 +347,34 @@ private fun TabBar(
                     }
                 }
             }
-            if (folded > 0f) {
-                Icon(
-                    painterResource(tabs[selected].selectedIcon),
-                    contentDescription = "Show tabs",
-                    // The selected tab's accent, turning white as it folds into
-                    // a plain glaze circle like the round button.
-                    tint = lerp(OctoColors.Accent, OctoColors.TextPrimary, folded.coerceIn(0f, 1f)),
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset { IntOffset((glazeX + (pillWidth - TabIconSize) / 2).roundToPx(), 0) }
-                        .size(TabIconSize),
+            if (isFolded || morphing) {
+                Box(
+                    Modifier
+                        .layout { measurable, _ ->
+                            val f = folded().coerceIn(0f, 1f)
+                            val full = fullWidthPx().coerceAtLeast(1).toFloat()
+                            val pad = 6.dp.toPx()
+                            val capW = 62.dp.toPx()
+                            val barH = BarHeight.toPx()
+                            val iconPx = TabIconSize.roundToPx()
+                            val column = (full - pad * 2f) / tabs.size
+                            val capsuleX = pad + column * selectedPosState.value + (column - capW) / 2f
+                            val glazeX = lerp(capsuleX, 0f, f)
+                            val pillW = lerp(capW, barH, f)
+                            val x = (glazeX + (pillW - iconPx) / 2f).roundToInt()
+                            val y = (barH.roundToInt() - iconPx) / 2
+                            val placeable = measurable.measure(Constraints.fixed(iconPx, iconPx))
+                            layout(placeable.width, placeable.height) { placeable.placeRelative(x, y) }
+                        }
+                        .drawBehind {
+                            val f = folded().coerceIn(0f, 1f)
+                            if (f > 0f) {
+                                val tint = lerp(accentColor, primaryColor, f)
+                                scale(scaleX = foldedTab.scaleX, scaleY = foldedTab.scaleY) {
+                                    with(foldedPainter) { draw(size, colorFilter = ColorFilter.tint(tint)) }
+                                }
+                            }
+                        },
                 )
             }
         }
@@ -298,7 +385,7 @@ private fun TabBar(
 private fun TabButton(
     tab: Tab,
     selected: Boolean,
-    showIcon: Boolean,
+    folded: () -> Float,
     enabled: Boolean,
     mark: String?,
     modifier: Modifier,
@@ -313,19 +400,36 @@ private fun TabButton(
     Box(
         modifier
             .fillMaxHeight()
-            .clickable(
-                enabled = enabled,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
+            .then(
+                if (enabled) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier.clearAndSetSemantics { }
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
-        val label = stringResource(tab.label)
-        Box(Modifier.size(TabIconSize).alpha(if (showIcon) 1f else 0f)) {
+        val label = tab.label
+        Box(
+            Modifier
+                .size(TabIconSize)
+                .graphicsLayer {
+                    alpha = if (selected && folded() > 0f) 0f else 1f
+                    scaleX = tab.scaleX
+                    scaleY = tab.scaleY
+                },
+        ) {
             Icon(
-                painterResource(if (selected) tab.selectedIcon else tab.icon),
-                contentDescription = if (mark != null) "$label, $mark" else label,
+                octoIcon(if (selected) tab.selectedIcon else tab.icon),
+                contentDescription = when {
+                    !enabled -> null
+                    mark != null -> "$label, $mark"
+                    else -> label
+                },
                 tint = tint,
                 modifier = Modifier.matchParentSize(),
             )
@@ -350,26 +454,36 @@ private fun TabButton(
 private fun PlayerCapsule(
     now: NowPlaying,
     progress: () -> Float,
-    width: Dp,
+    fullWidthPx: () -> Int,
     artModifier: Modifier,
     artShape: Shape,
     actions: BarActions,
     modifier: Modifier,
     follow: Modifier,
+    enabled: Boolean = true,
 ) {
     Box(
-        modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            role = Role.Button,
-            onClickLabel = "Open player",
-            onClick = actions.onOpenPlayer,
+        modifier.then(
+            if (enabled) {
+                Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = "Open player",
+                    onClick = actions.onOpenPlayer,
+                )
+            } else {
+                Modifier.clearAndSetSemantics { }
+            },
         ),
     ) {
         Row(
             Modifier
-                .wrapContentWidth(Alignment.Start, unbounded = true)
-                .width(width)
+                .layout { measurable, constraints ->
+                    val full = fullWidthPx().coerceAtLeast(1)
+                    val placeable = measurable.measure(constraints.copy(minWidth = full, maxWidth = full))
+                    layout(constraints.maxWidth, placeable.height) { placeable.placeRelative(0, 0) }
+                }
                 .fillMaxHeight()
                 .then(follow)
                 .padding(start = 6.dp, end = 4.dp),
@@ -381,7 +495,10 @@ private fun PlayerCapsule(
             }
             // A title too long for the bar scrolls through and fades softly
             // at its edges, as the full player's does, rather than being cut.
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Column(
+                Modifier.weight(1f).padding(start = 10.dp, end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 SongTitle(
                     now.title.orEmpty(),
                     explicit = now.explicit,
@@ -403,38 +520,52 @@ private fun PlayerCapsule(
             }
             val live = now.live
             if (live == null) {
-                CapsuleButton(OctoIcons.Previous, "Previous", actions.onPrevious)
-                CapsuleButton(if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play, if (now.isPlaying) "Pause" else "Play", actions.onPlayPause)
-                CapsuleButton(OctoIcons.Next, "Next", actions.onNext)
+                CapsuleButton(OctoIcons.Previous, "Previous", actions.onPrevious, clickable = enabled)
+                CapsuleButton(if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play, if (now.isPlaying) "Pause" else "Play", actions.onPlayPause, clickable = enabled)
+                CapsuleButton(OctoIcons.Next, "Next", actions.onNext, clickable = enabled)
             } else {
                 // A station stops rather than pauses; Back and Next change
                 // station, while there is more than one to change to.
                 val lineup = live.lineup
-                if (lineup.shows) CapsuleButton(OctoIcons.Previous, "Previous station", actions.onPrevious, enabled = lineup.hasPrevious)
-                CapsuleButton(if (now.playWhenReady) LiveStopIcon else OctoIcons.Play, if (now.playWhenReady) "Stop" else "Play", actions.onPlayPause)
-                if (lineup.shows) CapsuleButton(OctoIcons.Next, "Next station", actions.onNext, enabled = lineup.hasNext)
+                if (lineup.shows) CapsuleButton(OctoIcons.Previous, "Previous station", actions.onPrevious, enabled = lineup.hasPrevious, clickable = enabled)
+                CapsuleButton(if (now.playWhenReady) LiveStopIcon else OctoIcons.Play, if (now.playWhenReady) "Stop" else "Play", actions.onPlayPause, clickable = enabled)
+                if (lineup.shows) CapsuleButton(OctoIcons.Next, "Next station", actions.onNext, enabled = lineup.hasNext, clickable = enabled)
             }
         }
     }
 }
 
 @Composable
-private fun CapsuleButton(@DrawableRes icon: Int, description: String, onClick: () -> Unit, enabled: Boolean = true) {
+private fun CapsuleButton(
+    @DrawableRes icon: Int,
+    description: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    clickable: Boolean = true,
+) {
     Box(
         Modifier
-            .size(36.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .semantics { contentDescription = description },
+            .width(36.dp)
+            .fillMaxHeight()
+            .then(
+                if (clickable) {
+                    Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            enabled = enabled,
+                            role = Role.Button,
+                            onClick = onClick,
+                        )
+                        .semantics { contentDescription = description }
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painterResource(icon),
+            octoIcon(icon),
             contentDescription = null,
             tint = if (enabled) OctoColors.TextPrimary else OctoColors.TextPrimary.copy(alpha = 0.3f),
             modifier = Modifier.size(28.dp),

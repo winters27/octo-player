@@ -2,15 +2,12 @@ package app.winters.octo.ui.search
 
 import app.winters.octo.ui.common.LocalReduceMotion
 import app.winters.octo.ui.common.LocalOwnedFinds
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.RepeatMode
+import app.winters.octo.ui.common.rememberSteppedPulse
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -590,19 +587,19 @@ private fun OutsideLine(look: OutsideLook, query: String, kind: String, onRetry:
 // its lines a little longer or shorter from row to row.
 @Composable
 private fun WaitingRow(round: Boolean, n: Int) {
+    // Breathing slowly, unless motion is reduced.
+    val breath = rememberSteppedPulse(low = 0.45f, halfMs = 900, running = !LocalReduceMotion.current)
+    val fill = OctoColors.TextPrimary.copy(alpha = 0.10f)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (round) 64.dp else 56.dp).padding(horizontal = ListRowSide, vertical = 4.dp).clearAndSetSemantics {},
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (round) 64.dp else 56.dp)
+            .padding(horizontal = ListRowSide, vertical = 4.dp)
+            .graphicsLayer { alpha = breath.value }
+            .clearAndSetSemantics {},
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Breathing slowly, unless motion is reduced.
-        val breath = if (LocalReduceMotion.current) 1f else rememberInfiniteTransition(label = "waiting").animateFloat(
-            initialValue = 1f,
-            targetValue = 0.45f,
-            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-            label = "breath",
-        ).value
-        val fill = OctoColors.TextPrimary.copy(alpha = 0.10f * breath)
         Box(Modifier.size(if (round) 48.dp else 44.dp).background(fill, if (round) CircleShape else RoundedCornerShape(6.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Box(Modifier.fillMaxWidth(listOf(0.55f, 0.42f, 0.62f, 0.48f)[n % 4]).height(11.dp).background(fill, RoundedCornerShape(4.dp)))

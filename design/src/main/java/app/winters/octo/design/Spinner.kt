@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -23,11 +24,11 @@ import androidx.compose.ui.unit.dp
 fun Spinner(modifier: Modifier = Modifier, size: Dp = 18.dp, color: Color = OctoColors.TextPrimary) {
     val turn = rememberInfiniteTransition(label = "spinner")
     val angle by turn.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "angle")
-    Canvas(modifier.size(size)) {
+    Canvas(modifier.size(size).graphicsLayer { rotationZ = angle }) {
         val stroke = this.size.minDimension * 0.12f
         drawArc(
             color,
-            startAngle = angle,
+            startAngle = 0f,
             sweepAngle = 270f,
             useCenter = false,
             topLeft = Offset(stroke / 2, stroke / 2),

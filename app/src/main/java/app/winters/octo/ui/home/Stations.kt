@@ -18,9 +18,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.design.OctoShapes
 import app.winters.octo.design.OctoType
 import app.winters.octo.discovery.Station
-import app.winters.octo.ui.common.ArtworkFill
+import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.GlassIconButton
 
 // Stations change once a day, so a list older than this is asked for again
@@ -62,7 +63,7 @@ fun StationCard(station: Station, starting: Boolean, onOpen: () -> Unit, onPlay:
             .clickable(onClick = if (opens) onOpen else onPlay),
     ) {
         Box {
-            ArtworkFill(station.artwork)
+            Artwork(station.artwork, 150.dp, shape = OctoShapes.ArtM)
             if (opens) {
                 GlassIconButton(
                     OctoIcons.Play,

@@ -40,6 +40,8 @@ object DrawnIcons {
             when (part.tagName) {
                 "group" -> {
                     addGroup(
+                        pivotX = part.number("pivotX"),
+                        pivotY = part.number("pivotY"),
                         scaleX = part.number("scaleX", 1f),
                         scaleY = part.number("scaleY", 1f),
                         translationX = part.number("translateX"),

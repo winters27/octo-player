@@ -55,7 +55,7 @@ private val RimFrom = 96.dp
 // on top the song's own cover as Octo has it. Each fades in over what is
 // under it, and a new song's cover loads over what shows until it comes.
 @Composable
-fun StationCover(art: StationArt, size: Dp, modifier: Modifier = Modifier, shape: Shape) {
+fun StationCover(art: StationArt, size: Dp, modifier: Modifier = Modifier, shape: Shape, rim: Boolean = true) {
     val context = LocalPlatformContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }
     Box(modifier.size(size).clip(shape)) {
@@ -84,7 +84,7 @@ fun StationCover(art: StationArt, size: Dp, modifier: Modifier = Modifier, shape
         // The station's artwork for the song, then Octo's cover for it on top.
         if (art.artwork.isNotBlank()) SongPicture(art.artwork, px, Modifier.matchParentSize())
         if (art.cover.isNotBlank()) SongPicture(art.cover, px, Modifier.matchParentSize())
-        if (size >= RimFrom) Box(Modifier.matchParentSize().artworkRim(shape))
+        if (rim && size >= RimFrom) Box(Modifier.matchParentSize().artworkRim(shape))
     }
 }
 

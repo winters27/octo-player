@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -184,8 +183,8 @@ fun KeptStationCard(station: LiveStation, onPlay: () -> Unit, onLongPress: () ->
                 },
             ),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f).clip(OctoShapes.ArtM).background(OctoColors.BackgroundTertiary), contentAlignment = Alignment.Center) {
-            StationLogo(station.favicon, maxWidth * 0.6f, shape = RoundedCornerShape(12.dp))
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(OctoShapes.ArtM).background(OctoColors.BackgroundTertiary), contentAlignment = Alignment.Center) {
+            StationLogo(station.favicon, CardWidth * 0.6f, shape = RoundedCornerShape(12.dp))
         }
         Spacer(Modifier.height(8.dp))
         Text(

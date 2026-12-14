@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -28,6 +27,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.playback.NowPlaying
 import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.LocalReduceMotion
+import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.ui.output.CastingMark
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -42,10 +42,10 @@ import kotlin.math.cos
 fun NowPlayingFace(now: NowPlaying, progress: () -> Float, size: Dp = BarHeight) {
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         if (now.trackId == null) {
-            Icon(painterResource(OctoIcons.Play), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(22.dp))
+            Icon(octoIcon(OctoIcons.Play), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(22.dp))
         } else {
-            Artwork(now.artwork, size - 12.dp, shape = CircleShape)
-            ProgressRing(progress, paused = isPaused(now), modifier = Modifier.matchParentSize().padding(3.dp), whole = now.live != null)
+            Artwork(now.artwork, size - 18.dp, shape = CircleShape)
+            ProgressRing(progress, paused = isPaused(now), modifier = Modifier.matchParentSize().padding(5.dp), whole = now.live != null)
         }
         // Playing on a TV or speaker.
         if (now.casting) CastingMark(Modifier.align(Alignment.BottomEnd).padding(2.dp))

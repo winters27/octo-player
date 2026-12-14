@@ -152,13 +152,17 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     // What the full player frosts, for the menus that open over it.
     val playerHaze = rememberHazeState()
     // Called once each, always in this order.
-    val stacks = listOf(
-        rememberNavBackStack(HomeRoute),
-        rememberNavBackStack(SearchRoute),
-        rememberNavBackStack(LibraryRoute),
-        rememberNavBackStack(SettingsRoute),
-    )
+    val homeStack = rememberNavBackStack(HomeRoute)
+    val searchStack = rememberNavBackStack(SearchRoute)
+    val libraryStack = rememberNavBackStack(LibraryRoute)
+    val settingsStack = rememberNavBackStack(SettingsRoute)
+    val stacks = remember(homeStack, searchStack, libraryStack, settingsStack) {
+        listOf(homeStack, searchStack, libraryStack, settingsStack)
+    }
     var selected by rememberSaveable { mutableIntStateOf(0) }
+    // The bar's small player, and the full one over everything.
+    var barPlayer by rememberSaveable { mutableStateOf(false) }
+    var playerOpen by rememberSaveable { mutableStateOf(false) }
     val stack = stacks[selected]
     // Whether this change of page is a change of tab, which moves
     // differently from going deeper or back.
@@ -181,7 +185,9 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
             )
         }
     }
-    val open: (NavKey) -> Unit = { stack.add(it) }
+    val emptyMarks = remember { emptyMap<Int, String>() }
+    val updateMarks = remember(stacks.lastIndex) { mapOf(stacks.lastIndex to SERVER_UPDATE_MARK) }
+    val open: (NavKey) -> Unit = remember(stacks) { { stacks[selected].add(it) } }
     // A notice tapped or a family link opened: the Family screen, or the
     // join form filled in, on the Settings tab.
     val familyHub = hiltViewModel<FamilyShellViewModel>().hub
@@ -202,7 +208,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
             running,
             feedback,
             reopen = { familyHub.open(it) },
-            select = { selected = stacks.lastIndex },
+            select = { barPlayer = false; selected = stacks.lastIndex },
             nextOpening = { ++joinOpens },
             stack = stacks.last(),
             askAgain = { sessions.ask(it) },
@@ -214,6 +220,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     val shared by importInbox.pending.collectAsStateWithLifecycle()
     LaunchedEffect(shared) {
         if (shared == null) return@LaunchedEffect
+        barPlayer = false
         selected = stacks.lastIndex
         if (stacks.last().lastOrNull() != ImportRoute) stacks.last().add(ImportRoute)
     }
@@ -225,13 +232,10 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     LaunchedEffect(signInAsk) {
         val ask = signInAsk ?: return@LaunchedEffect
         sessions.signInAsked(ask)
-        routeSignInAsk(ask, sessions.servers.value, sessions.state.value, running, stacks.last(), feedback, askAgain = { sessions.ask(it) }, select = { selected = stacks.lastIndex }, push = { stacks.last().add(it) })
+        routeSignInAsk(ask, sessions.servers.value, sessions.state.value, running, stacks.last(), feedback, askAgain = { sessions.ask(it) }, select = { barPlayer = false; selected = stacks.lastIndex }, push = { stacks.last().add(it) })
     }
     val back: () -> Unit = { stack.backOne() }
     val hasTrack = now.trackId != null
-    // The bar's small player, and the full one over everything.
-    var barPlayer by rememberSaveable { mutableStateOf(false) }
-    var playerOpen by rememberSaveable { mutableStateOf(false) }
     // A sign-in page opened while the full player is up (a family link, a
     // server's sign-in asked for) closes the player, so the page is not left
     // under it.
@@ -265,25 +269,27 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     LaunchedEffect(openPlayer) {
         if (openPlayer > 0) playerOpen = true
     }
-    val barActions = BarActions(
-        onSelect = { index ->
-            barPlayer = false
-            if (index == selected) {
-                // Tapping the current tab goes back to its top, or, while a
-                // sign-in is open, to the sign-in page nearest the top.
-                stack.reselect(running.open.value.isNotEmpty())
-            } else {
-                selected = index
-            }
-        },
-        // With nothing loaded, the round button shuffles the library.
-        onRoundButton = { if (hasTrack) barPlayer = true else playback.togglePlayPause() },
-        onShowTabs = { barPlayer = false },
-        onOpenPlayer = { playerOpen = true },
-        onPrevious = playback::previous,
-        onPlayPause = playback::togglePlayPause,
-        onNext = playback::next,
-    )
+    val barActions = remember(stacks, playback) {
+        BarActions(
+            onSelect = { index ->
+                barPlayer = false
+                if (index == selected) {
+                    // Tapping the current tab goes back to its top, or, while a
+                    // sign-in is open, to the sign-in page nearest the top.
+                    stacks[selected].reselect(running.open.value.isNotEmpty())
+                } else {
+                    selected = index
+                }
+            },
+            // With nothing loaded, the round button shuffles the library.
+            onRoundButton = { if (playback.now.value.trackId != null) barPlayer = true else playback.togglePlayPause() },
+            onShowTabs = { barPlayer = false },
+            onOpenPlayer = { playerOpen = true },
+            onPrevious = playback::previous,
+            onPlayPause = playback::togglePlayPause,
+            onNext = playback::next,
+        )
+    }
 
     // Access can be changed in system settings while the app is away.
     LifecycleResumeEffect(Unit) {
@@ -306,12 +312,15 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     val pageArtworks = remember { PageArtworks() }
     val barFilm = rememberBarFilm(now)
     // Going to a page from the song menu also closes the player.
-    val openFromMenu: (NavKey) -> Unit = { key ->
-        playerOpen = false
-        stack.add(key)
+    val openFromMenu: (NavKey) -> Unit = remember(stacks) {
+        { key ->
+            playerOpen = false
+            stacks[selected].add(key)
+        }
     }
     // A live list's options can open its editor.
-    playlistSheets.editLiveList = { id -> openFromMenu(LiveListEditRoute(id)) }
+    playlistSheets.editLiveList = remember(openFromMenu) { { id -> openFromMenu(LiveListEditRoute(id)) } }
+    val nowMark = remember(now.trackId, now.isPlaying) { NowMark(now.trackId, now.isPlaying) }
 
     CompositionLocalProvider(
         LocalHaze provides haze,
@@ -324,7 +333,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
         LocalFeedback provides feedback,
         LocalPageArtworks provides pageArtworks,
         LocalOpenPage provides open,
-        LocalNowPlayingId provides NowMark(now.trackId, now.isPlaying),
+        LocalNowPlayingId provides nowMark,
         LocalPlayerCovers provides (playerOpen && hasTrack),
     ) {
         SharedTransitionLayout {
@@ -355,11 +364,17 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 }
                 // The status bar's glass: what scrolls up under the clock is frosted. The full
                 // player, once it covers the pages, has its own top.
-                if (!playerCovers) {
-                    StatusGlaze(haze, Modifier.align(Alignment.TopCenter))
-                }
+                StatusGlaze(
+                    haze,
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .drawWithContent { if (!playerCovers) drawContent() },
+                )
                 // Back from the top of another tab goes Home rather than out.
-                BackHandler(enabled = selected != 0 && stack.size == 1) { selected = 0 }
+                BackHandler(enabled = selected != 0 && stack.size == 1) {
+                    barPlayer = false
+                    selected = 0
+                }
 
                 // The bar steps aside while the full player is open (the artwork
                 // flies between the two) and while a page's sheet is.
@@ -384,7 +399,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                         artModifier = Modifier.sharedElement(rememberSharedContentState(ArtKey), this),
                         artShape = RoundedCornerShape(percent = corner),
                         film = barFilm.value,
-                        marks = if (serverUpdateWaits) mapOf(stacks.lastIndex to SERVER_UPDATE_MARK) else emptyMap(),
+                        marks = if (serverUpdateWaits) updateMarks else emptyMarks,
                     )
                 }
                 // Songs on their way: a small pill above the bar, on the

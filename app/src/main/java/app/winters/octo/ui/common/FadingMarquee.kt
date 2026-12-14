@@ -3,13 +3,13 @@ package app.winters.octo.ui.common
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -38,11 +38,13 @@ import kotlin.math.roundToInt
 // song). The fades are masks on the line's own layer, so they work over
 // any background, and a scroll only moves an inner layer: nothing is drawn
 // again while it moves. A line that fits is drawn as it is.
-fun Modifier.fadingMarquee(key: Any?, scroll: Boolean, fade: Dp = MarqueeFade): Modifier = composed {
+@Composable
+fun Modifier.fadingMarquee(key: Any?, scroll: Boolean, fade: Dp = MarqueeFade): Modifier {
     var room by remember { mutableIntStateOf(0) }
     var content by remember { mutableIntStateOf(0) }
     val offset = remember { Animatable(0f) }
     val leftFade = remember { Animatable(0f) }
+    val fadeCache = remember { MarqueeFadeCache() }
     val velocity = with(LocalDensity.current) { MarqueeVelocity.toPx() }
     val overflow = content > room && room > 0
     val gap = room * MarqueeSpacing
@@ -63,7 +65,7 @@ fun Modifier.fadingMarquee(key: Any?, scroll: Boolean, fade: Dp = MarqueeFade): 
         }
     }
 
-    this
+    return this
         // The line's room: its own layer, cut to the room, with the fades.
         .graphicsLayer {
             compositingStrategy = CompositingStrategy.Offscreen
@@ -71,7 +73,7 @@ fun Modifier.fadingMarquee(key: Any?, scroll: Boolean, fade: Dp = MarqueeFade): 
         }
         .drawWithContent {
             drawContent()
-            if (overflow) fadeEdges(fade.toPx(), leftFade.value)
+            if (overflow) fadeEdges(fade.toPx(), leftFade.value, fadeCache)
         }
         // The line at its full length inside it, moved by its own layer.
         .layout { measurable, constraints ->
@@ -88,24 +90,52 @@ fun Modifier.fadingMarquee(key: Any?, scroll: Boolean, fade: Dp = MarqueeFade): 
         }
 }
 
+private class MarqueeFadeCache {
+    private var lastWidth = -1f
+    private var lastFade = -1f
+    private var rightBrush: Brush? = null
+    private var leftFade = -1f
+    private var leftBucket = -1
+    private var leftBrush: Brush? = null
+    private val leftStops = Array(EasedOut.size) { EasedOut[0] }
+
+    fun right(width: Float, fade: Float): Brush {
+        val kept = rightBrush
+        if (kept != null && lastWidth == width && lastFade == fade) return kept
+        lastWidth = width
+        lastFade = fade
+        return Brush.horizontalGradient(*EasedOut, startX = width - fade, endX = width).also { rightBrush = it }
+    }
+
+    fun left(fade: Float, strength: Float): Brush {
+        val bucket = (strength * 32f).roundToInt().coerceIn(0, 32)
+        val kept = leftBrush
+        if (kept != null && leftFade == fade && leftBucket == bucket) return kept
+        leftFade = fade
+        leftBucket = bucket
+        val level = bucket / 32f
+        for (i in EasedOut.indices) {
+            val (at, color) = EasedOut[EasedOut.lastIndex - i]
+            leftStops[i] = (1f - at) to Color.Black.copy(alpha = 1f - level * (1f - color.alpha))
+        }
+        return Brush.horizontalGradient(*leftStops, startX = 0f, endX = fade).also { leftBrush = it }
+    }
+}
+
 // Masks the right edge out over `length`, eased, and the left edge as much
 // as `left` (0 to 1) of the same.
-private fun DrawScope.fadeEdges(length: Float, left: Float) {
+private fun DrawScope.fadeEdges(length: Float, left: Float, cache: MarqueeFadeCache) {
     val fade = min(length, size.width / 2)
     if (fade <= 0f) return
     drawRect(
-        Brush.horizontalGradient(*EasedOut, startX = size.width - fade, endX = size.width),
+        cache.right(size.width, fade),
         topLeft = Offset(size.width - fade, 0f),
         size = Size(fade, size.height),
         blendMode = BlendMode.DstIn,
     )
     if (left > 0f) {
-        val stops = Array(EasedOut.size) { i ->
-            val (at, color) = EasedOut[EasedOut.lastIndex - i]
-            1f - at to Color.Black.copy(alpha = 1f - left * (1f - color.alpha))
-        }
         drawRect(
-            Brush.horizontalGradient(*stops, startX = 0f, endX = fade),
+            cache.left(fade, left),
             topLeft = Offset.Zero,
             size = Size(fade, size.height),
             blendMode = BlendMode.DstIn,

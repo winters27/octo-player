@@ -1,11 +1,7 @@
 package app.winters.octo.ui.settings
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +39,7 @@ import app.winters.octo.server.CopyRunState
 import app.winters.octo.server.CopyStep
 import app.winters.octo.server.READ_SHARE
 import app.winters.octo.server.copyCount
+import app.winters.octo.ui.common.rememberSteppedCycle
 import app.winters.octo.server.copyDescription
 import app.winters.octo.server.copyDoing
 import app.winters.octo.ui.common.InCaption
@@ -119,9 +116,11 @@ private fun CopyBar(fraction: Float?, step: CopyStep, modifier: Modifier = Modif
 // The piece going along the bar while how far the copy is cannot be told.
 @Composable
 private fun SlidingPiece(color: Color) {
-    val slide = rememberInfiniteTransition(label = "copy slide")
-    val at by slide.animateFloat(-SLIDE_PART, 1f, infiniteRepeatable(tween(SLIDE_MS, easing = FastOutSlowInEasing)), label = "copy slide at")
-    Canvas(Modifier.fillMaxSize()) { barSpan(color, at, at + SLIDE_PART) }
+    val phase = rememberSteppedCycle(SLIDE_MS, running = true)
+    Canvas(Modifier.fillMaxSize()) {
+        val at = -SLIDE_PART + (1f + SLIDE_PART) * FastOutSlowInEasing.transform(phase.value)
+        barSpan(color, at, at + SLIDE_PART)
+    }
 }
 
 // The bar's steps, as shares of the whole: reading, building, adding, then

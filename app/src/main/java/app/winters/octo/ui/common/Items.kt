@@ -30,12 +30,10 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -60,6 +58,7 @@ import app.winters.octo.catalog.isFind
 import app.winters.octo.design.NowPlayingBars
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.design.OctoShapes
 import app.winters.octo.design.OctoType
 import app.winters.octo.health.stackedSubtitle
 import app.winters.octo.design.OverArt
@@ -96,16 +95,18 @@ val SongRowGap = 12.dp
 
 // Opens the menu on a long press, with a little buzz, floating beside
 // what was held. Held down, it gives a little and springs back.
-private fun Modifier.pressOrHold(haptics: HapticFeedback, spot: PressSpot, onClick: () -> Unit, onLongClick: (() -> Unit)?): Modifier = composed {
+@Composable
+private fun Modifier.pressOrHold(haptics: HapticFeedback, spot: PressSpot, onClick: () -> Unit, onLongClick: (() -> Unit)?): Modifier {
     val interaction = remember { MutableInteractionSource() }
-    val squeeze by rememberPressSqueeze(interaction)
+    val squeeze = rememberPressSqueeze(interaction)
     val indication = LocalIndication.current
-    val squeezed = Modifier.graphicsLayer {
-        scaleX = squeeze
-        scaleY = squeeze
+    val squeezed = graphicsLayer {
+        val scale = squeeze.value
+        scaleX = scale
+        scaleY = scale
     }
-    if (onLongClick == null) return@composed squeezed.clickable(interactionSource = interaction, indication = indication, onClick = onClick)
-    squeezed.pressSpot(spot).combinedClickable(
+    if (onLongClick == null) return squeezed.clickable(interactionSource = interaction, indication = indication, onClick = onClick)
+    return squeezed.pressSpot(spot).combinedClickable(
         interactionSource = interaction,
         indication = indication,
         onClick = onClick,
@@ -152,7 +153,11 @@ private fun AlbumCard(
             .pressOrHold(LocalHapticFeedback.current, LocalPressSpot.current, onClick, onLongClick),
     ) {
         Box {
-            ArtworkFill(artwork, outside = outside)
+            if (width != null) {
+                Artwork(artwork, width, shape = OctoShapes.ArtM, outside = outside)
+            } else {
+                ArtworkFill(artwork, outside = outside)
+            }
             add?.invoke(this)
         }
         Spacer(Modifier.height(8.dp))
@@ -196,7 +201,7 @@ fun SongCard(track: TrackEntity, onClick: () -> Unit) {
             .alpha(if (faint) OutOfReachAlpha else 1f)
             .pressOrHold(LocalHapticFeedback.current, LocalPressSpot.current, onClick) { menu.open(track.id) },
     ) {
-        ArtworkFill(track.artwork, outside = isOutsideLibrary(track.id))
+        Artwork(track.artwork, 150.dp, shape = OctoShapes.ArtM, outside = isOutsideLibrary(track.id))
         Spacer(Modifier.height(8.dp))
         SongTitle(
             track.title,
@@ -356,13 +361,14 @@ private fun SongLine(
     val selecting = selection?.active == true
     val picked = selection?.isPicked(selectKey) == true
     val interaction = remember { MutableInteractionSource() }
-    val squeeze by rememberPressSqueeze(interaction)
+    val squeeze = rememberPressSqueeze(interaction)
     val faint = isOutOfReach(song)
     Box(
         Modifier.graphicsLayer {
             // Held down, the row gives a little and springs back.
-            scaleX = squeeze
-            scaleY = squeeze
+            val scale = squeeze.value
+            scaleX = scale
+            scaleY = scale
         },
     ) {
         // A picked song sits in the selected row's pill: the darker pill,

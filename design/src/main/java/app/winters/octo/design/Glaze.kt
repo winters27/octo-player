@@ -22,7 +22,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.composed
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +88,7 @@ val GlazeClearFilm = Color.Transparent
 
 // The darker pill that marks the chosen item inside a glaze, like the
 // selected tab: a plain shade, with none of the glaze's lighting.
-private val GlazeSelectedFill: Color @Composable @ReadOnlyComposable get() = glassFilm(0.72f)
+private val GlazeSelectedFill: Color @Composable @ReadOnlyComposable get() = OctoColors.TextPrimary.copy(alpha = 0.085f)
 
 // The specular fades out toward both ends. A rim bright all the way round
 // reads as a drawn border; one bright only where light would catch reads as
@@ -269,10 +268,11 @@ fun Glaze(
 }
 
 // Draws `picture` under the glass, from where the glass is laid out.
-private fun Modifier.drawsBehind(picture: GlassBackdrop, saturation: Float): Modifier = composed {
+@Composable
+private fun Modifier.drawsBehind(picture: GlassBackdrop, saturation: Float): Modifier {
     var glass by remember { mutableStateOf<LayoutCoordinates?>(null) }
     // In a layer of its own, so a new picture redraws only the glass.
-    graphicsLayer().onGloballyPositioned { glass = it }.drawBehind {
+    return graphicsLayer().onGloballyPositioned { glass = it }.drawBehind {
         val at = glass ?: return@drawBehind
         if (at.isAttached) with(picture) { drawBehind(at, saturation) }
     }
@@ -283,11 +283,12 @@ private fun Modifier.drawsBehind(picture: GlassBackdrop, saturation: Float): Mod
 private fun Modifier.litRim(shape: Shape, light: GlazeLight): Modifier = this
     // Light along the top edge only.
     .innerShadow(shape, Shadow(radius = 0.dp, color = accent(light.ring), offset = DpOffset(0.dp, 1.dp)))
+    .innerShadow(shape, Shadow(radius = 0.dp, color = glassRim(0.10f), offset = DpOffset(0.dp, 1.dp)))
     // A soft inner glow that gives the edge thickness.
     .innerShadow(shape, Shadow(radius = shadowBlur(6f), spread = 1.dp, color = accent(light.inner)))
     // Light thrown back up along the bottom inside edge. It is most of what
     // stops a translucent shape reading as a hole.
-    .innerShadow(shape, Shadow(radius = 0.dp, color = glassRim(0.10f), offset = DpOffset(0.dp, (-0.5).dp)))
+    .innerShadow(shape, Shadow(radius = 0.dp, color = glassRim(0.04f), offset = DpOffset(0.dp, (-0.5).dp)))
 
 // A brighter rim, bright only across the middle of the shape: a curved
 // surface catching the light, not a drawn border.
@@ -304,8 +305,8 @@ internal fun BoxScope.Specular(shape: Shape, sharp: Color, soft: Color, strength
                 drawContent()
                 drawRect(SpecularMask, blendMode = BlendMode.DstIn)
             }
-            .innerShadow(shape, Shadow(radius = shadowBlur(1.5f), spread = 1.dp, color = sharp))
-            .innerShadow(shape, Shadow(radius = shadowBlur(3f), spread = 1.dp, color = soft)),
+            .innerShadow(shape, Shadow(radius = shadowBlur(1.5f), spread = 0.5.dp, color = sharp, offset = DpOffset(0.dp, 1.dp)))
+            .innerShadow(shape, Shadow(radius = shadowBlur(3f), spread = 0.5.dp, color = soft, offset = DpOffset(0.dp, 1.5.dp))),
     )
 }
 
