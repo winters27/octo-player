@@ -2,10 +2,13 @@
 // primitives in this module and in the app's ui/material do.
 package app.winters.octo.design.material
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
@@ -62,10 +66,13 @@ import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.Headings
 import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.LookKit
+import app.winters.octo.design.MotionScale
 import app.winters.octo.design.PlateLevel
+import app.winters.octo.design.motionScale
 import app.winters.octo.design.octoScheme
 
 private val Type = Typography()
+private val ExpressivePressSpring = spring<Dp>(dampingRatio = 0.6f, stiffness = 800f)
 
 @Immutable
 class MaterialKit(val scheme: ColorScheme, val light: Boolean) : LookKit {
@@ -172,6 +179,14 @@ class MaterialKit(val scheme: ColorScheme, val light: Boolean) : LookKit {
         icon: Painter?,
         interactionSource: MutableInteractionSource?,
     ) {
+        val interaction = interactionSource ?: remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val calm = motionScale() == MotionScale.Reduced
+        val corner by animateDpAsState(
+            targetValue = if (pressed && enabled && !loading && !calm) 12.dp else 24.dp,
+            animationSpec = ExpressivePressSpring,
+            label = "material button corner",
+        )
         val colors = when (role) {
             ButtonRole.Filled -> ButtonDefaults.buttonColors()
             ButtonRole.Tonal -> ButtonDefaults.filledTonalButtonColors()
@@ -181,9 +196,10 @@ class MaterialKit(val scheme: ColorScheme, val light: Boolean) : LookKit {
             onClick = { if (!loading) onClick() },
             modifier = modifier.heightIn(min = if (size.height < 36.dp) 32.dp else 40.dp),
             enabled = enabled,
+            shape = RoundedCornerShape(corner),
             colors = colors,
             contentPadding = if (size.height < 36.dp) PaddingValues(horizontal = 16.dp) else ButtonDefaults.ContentPadding,
-            interactionSource = interactionSource,
+            interactionSource = interaction,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Row(Modifier.alpha(if (loading) 0f else 1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {

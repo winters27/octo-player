@@ -43,6 +43,7 @@ import app.winters.octo.theme.AppLook
 import app.winters.octo.theme.MATERIAL_LOOK
 import app.winters.octo.theme.ResolvedPalette
 import app.winters.octo.theme.ThemeChoice
+import app.winters.octo.theme.isSystemDark
 import app.winters.octo.theme.rememberWallpaperKit
 import app.winters.octo.ui.settings.rows.NoteRow
 import app.winters.octo.theme.ThemeStore
@@ -98,7 +99,10 @@ fun ThemePicker(
                                 )
                             }
                             val offered = AppLook.materialOffered && row.last() == ThemeChoice.entries.last()
-                            if (offered) MaterialCard(material, onPick = { store.pickLook(AppLook.Material) }, deviceDark, Modifier.weight(1f))
+                            if (offered) {
+                                val previewDark = if (material || settings.match) deviceDark else isSystemDark(fallback = deviceDark)
+                                MaterialCard(material, onPick = { store.pickLook(AppLook.Material) }, previewDark, Modifier.weight(1f))
+                            }
                             repeat(CARDS_PER_ROW - row.size - (if (offered) 1 else 0)) { Spacer(Modifier.weight(1f)) }
                         }
                     }

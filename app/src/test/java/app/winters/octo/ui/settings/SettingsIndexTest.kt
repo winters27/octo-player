@@ -241,4 +241,11 @@ class SettingsIndexTest {
         assertTrue(bundled.contains("PolyForm Noncommercial License 1.0.0"))
         assertEquals(canonical, bundled)
     }
+
+    @Test
+    fun materialYouWordsFindAppearanceTheme() {
+        listOf("material", "material you", "material 3", "dynamic color", "wallpaper").forEach { query ->
+            assertTrue(query, SettingsIndex.Theme.title in titles(query))
+        }
+    }
 }

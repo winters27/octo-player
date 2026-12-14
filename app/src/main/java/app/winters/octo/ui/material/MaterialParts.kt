@@ -3,7 +3,11 @@
 package app.winters.octo.ui.material
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +30,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,12 +44,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.winters.octo.design.MotionScale
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.design.motionScale
 import app.winters.octo.ui.common.octoIcon
 
 private val GroupShape = RoundedCornerShape(24.dp)
 private val RowShape = RoundedCornerShape(4.dp)
 private val RowGap = 2.dp
+private val ExpressivePressSpring = spring<Dp>(dampingRatio = 0.6f, stiffness = 800f)
 
 @Composable
 fun MaterialGroup(modifier: Modifier, title: String?, footer: String?, content: @Composable () -> Unit) {
@@ -116,12 +125,43 @@ fun MaterialTextButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 
 @Composable
 fun MaterialPlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier, enabled: Boolean, loading: Boolean) {
+    val active = enabled && !loading
+    val playInteraction = remember { MutableInteractionSource() }
+    val shuffleInteraction = remember { MutableInteractionSource() }
+    val playCorner = rememberExpressiveCorner(playInteraction, active)
+    val shuffleCorner = rememberExpressiveCorner(shuffleInteraction, active)
     Row(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         val tall = Modifier.weight(1f).height(48.dp)
         val sides = PaddingValues(horizontal = 12.dp)
-        Button(onPlay, tall, enabled = enabled && !loading, contentPadding = sides) { Face(OctoIcons.Play, "Play", loading) }
-        FilledTonalButton(onShuffle, tall, enabled = enabled && !loading, contentPadding = sides) { Face(OctoIcons.Shuffle, "Shuffle", loading = false) }
+        Button(
+            onClick = onPlay,
+            modifier = tall,
+            enabled = active,
+            shape = RoundedCornerShape(playCorner),
+            contentPadding = sides,
+            interactionSource = playInteraction,
+        ) { Face(OctoIcons.Play, "Play", loading) }
+        FilledTonalButton(
+            onClick = onShuffle,
+            modifier = tall,
+            enabled = active,
+            shape = RoundedCornerShape(shuffleCorner),
+            contentPadding = sides,
+            interactionSource = shuffleInteraction,
+        ) { Face(OctoIcons.Shuffle, "Shuffle", loading = false) }
     }
+}
+
+@Composable
+private fun rememberExpressiveCorner(interaction: MutableInteractionSource, enabled: Boolean): Dp {
+    val pressed by interaction.collectIsPressedAsState()
+    val calm = motionScale() == MotionScale.Reduced
+    val corner by animateDpAsState(
+        targetValue = if (pressed && enabled && !calm) 12.dp else 24.dp,
+        animationSpec = ExpressivePressSpring,
+        label = "material play shuffle corner",
+    )
+    return corner
 }
 
 @Composable
