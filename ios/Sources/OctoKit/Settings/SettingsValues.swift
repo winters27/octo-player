@@ -771,6 +771,8 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     public var themeDark: ThemeChoice = .octo
     /// Whether the theme follows the phone's light or dark mode.
     public var themeMatch = false
+    /// The app language code ("system", "en", "ru").
+    public var language: String = AppLanguage.system.code
 
     public init() {}
 
@@ -823,6 +825,7 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         held.radioDiscoveryPercent = clampDiscoveryPercent(radioDiscoveryPercent)
         held.radioDiscovery = legacyRadioDiscoveryMirror(held.radioDiscoveryPercent)
         held.themes = themeSettings(theme.storedName, themeLight.storedName, themeDark.storedName, themeMatch)
+        held.language = AppLanguage.fromCode(language).code
         return held
     }
 
@@ -832,7 +835,7 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         case liveBackground, background, crossfadeSeconds, crossfadeCurve, filterSweeps, matchTempo, lyricsOnline,
              speed, keepPitch, pitchSemitones, skipSilence, autoplay, radioDiscoveryPercent, radioDiscovery, radioAdventure, radioVariety, radioFavorites,
              resumeWired, resumeBluetooth, resumeAlways, ambient, reduceMotion, castRenderers, castKeepPlaying, swipeAction, accent, glassTint,
-             animatedArt, theme, themeLight, themeDark, themeMatch
+             animatedArt, theme, themeLight, themeDark, themeMatch, language
         case libraryOnlyChoice = "libraryOnly"
     }
 
@@ -873,6 +876,7 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         animatedArt = c.choice(.animatedArt, or: d.animatedArt)
         func name(_ key: CodingKeys) -> String? { (try? c.decodeIfPresent(String.self, forKey: key)) ?? nil }
         themes = themeSettings(name(.theme), name(.themeLight), name(.themeDark), c.value(.themeMatch, or: d.themeMatch))
+        language = AppLanguage.fromCode(name(.language)).code
     }
 }
 
@@ -922,15 +926,15 @@ public enum PlaylistCoverStyle: String, StoredChoice, Codable {
 
     public var label: String {
         switch self {
-        case .designed: "Designed"
-        case .mosaic: "Album mosaic"
+        case .designed: OctoStrings.t("covers.designed")
+        case .mosaic: OctoStrings.t("covers.mosaic")
         }
     }
 
     public var help: String {
         switch self {
-        case .designed: "Each playlist's name on painted artwork picked by its music. Easy to tell apart at a glance, even in a long list."
-        case .mosaic: "The covers of the first albums on it. Handy when you know a playlist by its music."
+        case .designed: OctoStrings.t("covers.designed_help")
+        case .mosaic: OctoStrings.t("covers.mosaic_help")
         }
     }
 }

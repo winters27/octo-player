@@ -1,16 +1,19 @@
 package app.winters.octo.theme
 
+import app.winters.octo.i18n.OctoStrings
 import kotlinx.serialization.Serializable
 
 // The look the whole app is drawn in. Stored by name, so a name never
 // changes once shipped; `light` says which Match slot a theme fills.
 @Serializable
-enum class ThemeChoice(val label: String, val light: Boolean) {
-    Octo("Octo", false),
-    Moss("Moss", false),
-    Dusk("Dusk", false),
-    Daylight("Daylight", true),
-    Paper("Paper", true);
+enum class ThemeChoice(private val labelKey: String, val light: Boolean) {
+    Octo("theme.octo", false),
+    Moss("theme.moss", false),
+    Dusk("theme.dusk", false),
+    Daylight("theme.daylight", true),
+    Paper("theme.paper", true);
+
+    val label: String get() = OctoStrings.t(labelKey)
 
     companion object {
         // The theme stored under `name`, or null for an unknown or newer one.
@@ -54,4 +57,4 @@ fun setMatch(settings: ThemeSettings, on: Boolean, deviceDark: Boolean): ThemeSe
 
 // The line under the Match switch.
 fun matchHelp(settings: ThemeSettings): String =
-    "By day: ${settings.light.label}. By night: ${settings.dark.label}."
+    OctoStrings.t("theme.match_help", "light" to settings.light.label, "dark" to settings.dark.label)

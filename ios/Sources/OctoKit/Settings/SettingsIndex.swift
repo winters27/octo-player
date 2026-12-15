@@ -17,18 +17,18 @@ public enum SettingsPage: String, CaseIterable, Sendable, Hashable, Codable {
 
     public var title: String {
         switch self {
-        case .playback: "Playback"
-        case .sound: "Sound"
-        case .radio: "Radio"
-        case .appearance: "Appearance"
-        case .library: "Library"
-        case .server: "Server and sync"
-        case .streaming: "Streaming and downloads"
-        case .audioQuality: "Audio quality"
-        case .lyrics: "Lyrics"
-        case .scrobbling: "Scrobbling"
-        case .backup: "Backup and restore"
-        case .about: "About"
+        case .playback: OctoStrings.t("settings.page.playback")
+        case .sound: OctoStrings.t("settings.page.sound")
+        case .radio: OctoStrings.t("settings.page.radio")
+        case .appearance: OctoStrings.t("settings.page.appearance")
+        case .library: OctoStrings.t("settings.page.library")
+        case .server: OctoStrings.t("settings.page.server")
+        case .streaming: OctoStrings.t("settings.page.streaming")
+        case .audioQuality: OctoStrings.t("settings.page.audio_quality")
+        case .lyrics: OctoStrings.t("settings.page.lyrics")
+        case .scrobbling: OctoStrings.t("settings.page.scrobbling")
+        case .backup: OctoStrings.t("settings.page.backup")
+        case .about: OctoStrings.t("settings.page.about")
         }
     }
 }
@@ -39,19 +39,29 @@ public enum SettingsPage: String, CaseIterable, Sendable, Hashable, Codable {
 public struct SettingEntry: Sendable, Hashable, Identifiable {
     public let id: String
     public let page: SettingsPage
-    public let title: String
-    public let summary: String
+    private let rawTitle: String
+    private let rawSummary: String
     public let keywords: [String]
-    public let section: String?
+    private let rawSection: String?
+    private let titleKey: String?
+    private let summaryKey: String?
+    private let sectionKey: String?
+
+    public var title: String { titleKey.map { OctoStrings.t($0) } ?? rawTitle }
+    public var summary: String { summaryKey.map { OctoStrings.t($0) } ?? rawSummary }
+    public var section: String? { sectionKey.map { OctoStrings.t($0) } ?? rawSection }
 
     public init(_ id: String, _ page: SettingsPage, _ title: String, _ summary: String = "", _ keywords: [String] = [],
-                section: String? = nil) {
+                section: String? = nil, titleKey: String? = nil, summaryKey: String? = nil, sectionKey: String? = nil) {
         self.id = id
         self.page = page
-        self.title = title
-        self.summary = summary
+        self.rawTitle = title
+        self.rawSummary = summary
         self.keywords = keywords
-        self.section = section
+        self.rawSection = section
+        self.titleKey = titleKey
+        self.summaryKey = summaryKey
+        self.sectionKey = sectionKey
     }
 
     /// Where it lives, for a search result: "Appearance · Where it shows".
@@ -65,32 +75,40 @@ public enum SettingsIndex {
     // theirs.
     public static let betweenSongs = SettingEntry("crossfade", .playback, "Between songs", "Gapless, Crossfade or Automix",
                                                   ["crossfade", "gapless", "automix", "blend", "mix", "transition", "dj", "smart transitions",
-                                                   "between songs", "fade"])
+                                                   "between songs", "fade", "кроссфейд", "автомикс", "без пауз", "между треками"],
+                                                  titleKey: "between_songs.title", summaryKey: "between_songs.summary")
     public static let crossfadeLength = SettingEntry("crossfade_length", .playback, "Length", "How many seconds a crossfade lasts",
-                                                     ["fade", "seconds", "duration", "crossfade length", "longest blend"])
+                                                     ["fade", "seconds", "duration", "crossfade length", "longest blend", "длительность"],
+                                                     titleKey: "settings.crossfade_length")
     public static let crossfadeCurve = SettingEntry("crossfade_curve", .playback, "Crossfade curve", "How the two volumes cross in a blend",
-                                                    ["curve", "fade", "linear", "s-curve", "equal power", "logarithmic", "loudness", "dj", "overlap"])
+                                                    ["curve", "fade", "linear", "s-curve", "equal power", "logarithmic", "loudness", "dj", "overlap", "кривая"],
+                                                    titleKey: "settings.crossfade_curve")
     public static let filterSweeps = SettingEntry("filter_sweeps", .playback, "Filter sweeps", "Songs thin out as they cross",
-                                                  ["filter", "sweep", "bass", "eq", "dj"])
+                                                  ["filter", "sweep", "bass", "eq", "dj", "фильтры"], titleKey: "settings.filter_sweeps")
     public static let matchTempo = SettingEntry("match_tempo", .playback, "Match tempo", "The next song nudges its speed to the beat",
-                                                ["tempo", "bpm", "beat", "beatmatch", "speed"])
+                                                ["tempo", "bpm", "beat", "beatmatch", "speed", "темп"], titleKey: "settings.match_tempo")
     public static let speed = SettingEntry("speed", .playback, "Speed", "How fast music plays, and its pitch",
-                                           ["tempo", "pitch", "faster", "slower", "rate", "semitones"])
+                                           ["tempo", "pitch", "faster", "slower", "rate", "semitones", "скорость"], titleKey: "settings.speed")
     public static let skipSilence = SettingEntry("skip_silence", .playback, "Skip silence", "Quiet stretches inside songs are skipped",
-                                                 ["quiet", "gaps", "silent"])
+                                                 ["quiet", "gaps", "silent", "тишина"], titleKey: "settings.skip_silence")
     public static let songSwipe = SettingEntry("swipe_action", .playback, "Swipe right", "Play it next or add it to the end of the queue",
-                                               ["swipe", "gesture", "play next", "add to queue", "queue", "row", "song"], section: "Queue")
+                                               ["swipe", "gesture", "play next", "add to queue", "queue", "row", "song", "свайп"],
+                                               section: "Queue", titleKey: "settings.swipe_right", sectionKey: "settings.queue")
     public static let autoplay = SettingEntry("autoplay", .playback, "Autoplay", "Similar songs keep playing when the queue ends",
-                                              ["similar", "continue", "endless", "radio", "queue"], section: "Queue")
+                                              ["similar", "continue", "endless", "radio", "queue", "автовоспроизведение"],
+                                              section: "Queue", titleKey: "settings.autoplay", summaryKey: "settings.autoplay_summary", sectionKey: "settings.queue")
     public static let resumeWired = SettingEntry("resume_wired", .playback, "Resume when headphones connect", "Plays again when a cable goes back in",
-                                                 ["headphones", "cable", "wired", "usb", "plug"], section: "Headphones")
+                                                 ["headphones", "cable", "wired", "usb", "plug", "наушники"],
+                                                 section: "Headphones", titleKey: "settings.resume_wired", sectionKey: "settings.headphones")
     public static let resumeBluetooth = SettingEntry("resume_bluetooth", .playback, "Resume when Bluetooth connects", "Plays again when Bluetooth reconnects",
-                                                     ["bluetooth", "speaker", "car", "headphones"], section: "Headphones")
+                                                     ["bluetooth", "speaker", "car", "headphones", "блютуз"],
+                                                     section: "Headphones", titleKey: "settings.resume_bluetooth", sectionKey: "settings.headphones")
     public static let resumeAlways = SettingEntry("resume_always", .playback, "Always play on connect", "Plays on connect however the music stopped",
-                                                  ["headphones", "bluetooth", "connect"], section: "Headphones")
+                                                  ["headphones", "bluetooth", "connect"],
+                                                  section: "Headphones", titleKey: "settings.resume_always", sectionKey: "settings.headphones")
     public static let castKeepPlaying = SettingEntry("cast_keep_playing", .playback, "Keep playing on the phone when casting ends", "Otherwise the music pauses",
-                                                     ["cast", "casting", "airplay", "chromecast", "tv", "speaker", "disconnect", "resume", "phone"],
-                                                     section: "Casting")
+                                                     ["cast", "casting", "airplay", "chromecast", "tv", "speaker", "disconnect", "resume", "phone", "трансляция"],
+                                                     section: "Casting", titleKey: "settings.cast_keep_playing", sectionKey: "settings.casting")
 
     // Radio: Octo's song radio, made from your music, and live radio, the stations on the air
     public static let radioDiscovery = SettingEntry("radio_discovery", .radio, "Discovery", "How much of a song radio comes from outside your library",
@@ -114,62 +132,94 @@ public enum SettingsIndex {
                                                    section: RadioWords.liveRadio)
 
     // Sound, which has a page of its own
-    public static let sound: [SettingEntry] = SoundSearchEntry.all.map { SettingEntry($0.id, .sound, $0.title, $0.summary, $0.keywords) }
+    public static let sound: [SettingEntry] = SoundSearchEntry.all.map {
+        let key: String? = switch $0.id {
+        case "sound_per_output": "sound.per_output"
+        case "sound_equalizer": "sound.equalizer"
+        case "sound_loudness": "sound.loudness"
+        case "sound_balance": "sound.balance"
+        case "sound_correction": "sound.correction"
+        case "sound_crossfeed": "sound.crossfeed"
+        default: nil
+        }
+        return SettingEntry($0.id, .sound, $0.title, $0.summary, $0.keywords, titleKey: key)
+    }
 
     // Appearance
     public static let theme = SettingEntry("theme", .appearance, "Theme", "The colors of every page, card, menu and control",
-                                           ["theme", "light mode", "dark mode", "night", "day", "colors", "palette", "appearance"],
-                                           section: "Theme")
+                                           ["theme", "light mode", "dark mode", "night", "day", "colors", "palette", "appearance",
+                                            "тема", "оформление", "светлая", "темная", "цвета"],
+                                           section: "Theme", titleKey: "settings.theme", summaryKey: "settings.theme_summary", sectionKey: "settings.theme")
     public static let themeMatch = SettingEntry("theme_match", .appearance, "Match the system",
                                                 "A light theme while the phone is light, a dark one while it is dark",
-                                                ["match", "system", "automatic", "day", "night"], section: "Theme")
+                                                ["match", "system", "automatic", "day", "night", "как в системе", "авто"],
+                                                section: "Theme", titleKey: "settings.match_system", summaryKey: "settings.match_system_summary", sectionKey: "settings.theme")
+    public static let language = SettingEntry("language", .appearance, "Language", "The language of every screen, menu and setting",
+                                              ["language", "russian", "locale", "translation", "язык", "русский", "перевод"],
+                                              section: "Language", titleKey: "lang.title", summaryKey: "lang.summary", sectionKey: "lang.title")
     public static let ambient = SettingEntry("ambient", .appearance, "Ambient color from the artwork", "The artwork's colors glowing behind the pages",
-                                             ["glow", "background", "colours", "colors", "theme", "strength"])
-    public static let ambientHome = SettingEntry("ambient_home", .appearance, "Home", "The glow on the home page", ["glow"], section: "Where it shows")
-    public static let ambientLibrary = SettingEntry("ambient_library", .appearance, "Library", "The glow on library lists and pages", ["glow"],
-                                                    section: "Where it shows")
-    public static let ambientSearch = SettingEntry("ambient_search", .appearance, "Search", "The glow on the search page", ["glow"], section: "Where it shows")
-    public static let ambientSettings = SettingEntry("ambient_settings", .appearance, "Settings", "The glow on these pages", ["glow"], section: "Where it shows")
+                                             ["glow", "background", "colours", "colors", "theme", "strength", "подсветка", "фон"],
+                                             titleKey: "settings.ambient", summaryKey: "settings.ambient_summary")
+    public static let ambientHome = SettingEntry("ambient_home", .appearance, "Home", "The glow on the home page", ["glow", "главная"],
+                                                 section: "Where it shows", titleKey: "settings.ambient_home", sectionKey: "settings.ambient_where")
+    public static let ambientLibrary = SettingEntry("ambient_library", .appearance, "Library", "The glow on library lists and pages", ["glow", "медиатека"],
+                                                    section: "Where it shows", titleKey: "settings.ambient_library", sectionKey: "settings.ambient_where")
+    public static let ambientSearch = SettingEntry("ambient_search", .appearance, "Search", "The glow on the search page", ["glow", "поиск"],
+                                                   section: "Where it shows", titleKey: "settings.ambient_search", sectionKey: "settings.ambient_where")
+    public static let ambientSettings = SettingEntry("ambient_settings", .appearance, "Settings", "The glow on these pages", ["glow", "настройки"],
+                                                     section: "Where it shows", titleKey: "settings.ambient_settings", sectionKey: "settings.ambient_where")
     public static let ambientBar = SettingEntry("ambient_bar", .appearance, "Mini player and bar", "A trace of the song's color in the bar",
-                                                ["glow", "bar", "tint"], section: "Where it shows")
+                                                ["glow", "bar", "tint", "мини-плеер", "панель"],
+                                                section: "Where it shows", titleKey: "settings.ambient_bar", sectionKey: "settings.ambient_where")
     public static let ambientPageArtwork = SettingEntry("ambient_page_artwork", .appearance, "Album and artist pages use their own artwork",
-                                                        "The glow follows the album or artist on the page", ["glow", "album", "artist", "cover"],
-                                                        section: "Where it shows")
+                                                        "The glow follows the album or artist on the page", ["glow", "album", "artist", "cover", "обложка"],
+                                                        section: "Where it shows", titleKey: "settings.ambient_page_artwork", sectionKey: "settings.ambient_where")
     public static let homeSections = SettingEntry("home_sections", .appearance, "Home sections", "The order of Home's shelves, and which ones show",
                                                   ["home", "shelves", "sections", "order", "rearrange", "reorder", "move", "hide", "show", "layout",
-                                                   "customize", "edit home"],
-                                                  section: "Home")
+                                                   "customize", "edit home", "главная", "разделы"],
+                                                  section: "Home", titleKey: "home.sections_title", sectionKey: "nav.home")
     public static let playerBackground = SettingEntry("immersive_background", .appearance, "Player background", "What fills the player behind the lyrics",
-                                                      ["immersive", "wash", "artwork", "cover", "colour", "color", "blur", "classic", "mesh"], section: "Player")
+                                                      ["immersive", "wash", "artwork", "cover", "colour", "color", "blur", "classic", "mesh", "фон плеера"],
+                                                      section: "Player", titleKey: "settings.player_background", sectionKey: "settings.full_player")
     public static let animatedArt = SettingEntry(AnimatedArtSetting.prefKey, .appearance, AnimatedArtSetting.title,
                                                  "Apple Music's animated album covers, on the player and album pages",
-                                                 ["animated", "album art", "cover", "video", "loop", "apple music", "full screen", "canvas"],
-                                                 section: "Player")
+                                                 ["animated", "album art", "cover", "video", "loop", "apple music", "full screen", "canvas", "анимация обложек"],
+                                                 section: "Player", titleKey: "animated_art.title", sectionKey: "settings.full_player")
     public static let liveBackground = SettingEntry("live_background", .appearance, "Live background", "The player's background drifting slowly",
-                                                    ["player", "animated", "moving", "motion", "colours", "blur"], section: "Player")
+                                                    ["player", "animated", "moving", "motion", "colours", "blur", "живой фон"],
+                                                    section: "Player", titleKey: "settings.background_live", sectionKey: "settings.full_player")
     public static let backgroundBrightnessCap = SettingEntry("immersive_bg_brightness_cap", .appearance, "Brightness cap",
                                                              "How bright the background may get, so words stay readable",
-                                                             ["background", "dim", "white", "readable"], section: "Player")
+                                                             ["background", "dim", "white", "readable", "яркость"],
+                                                             section: "Player", titleKey: "settings.background_brightness", sectionKey: "settings.full_player")
     public static let backgroundSaturation = SettingEntry("immersive_bg_saturation", .appearance, "Saturation", "How vivid the background's colors are",
-                                                          ["background", "vivid", "colours", "color"], section: "Player")
+                                                          ["background", "vivid", "colours", "color", "насыщенность"],
+                                                          section: "Player", titleKey: "settings.background_saturation", sectionKey: "settings.full_player")
     public static let backgroundContrast = SettingEntry("immersive_bg_contrast", .appearance, "Contrast",
-                                                        "How far the background's light and dark parts are pushed apart", ["background"], section: "Player")
+                                                        "How far the background's light and dark parts are pushed apart", ["background", "контраст"],
+                                                        section: "Player", titleKey: "settings.background_contrast", sectionKey: "settings.full_player")
     public static let backgroundUseBpm = SettingEntry("immersive_bg_use_bpm", .appearance, "Move with the beat", "The background drifts at the song's pace",
-                                                      ["bpm", "beats", "background", "motion"], section: "Player")
+                                                      ["bpm", "beats", "background", "motion", "ритм"],
+                                                      section: "Player", titleKey: "settings.background_use_bpm", sectionKey: "settings.full_player")
     public static let backgroundSpeed = SettingEntry("immersive_bg_speed", .appearance, "Drift speed", "How fast the background moves",
-                                                     ["background", "slow", "fast", "motion", "speed", "ambience"], section: "Player")
+                                                     ["background", "slow", "fast", "motion", "speed", "ambience", "скорость"],
+                                                     section: "Player", titleKey: "settings.background_speed", sectionKey: "settings.full_player")
     public static let backgroundFps = SettingEntry("immersive_bg_fps", .appearance, "Frame rate", "How smoothly the background moves",
-                                                   ["fps", "battery", "smooth", "background"], section: "Player")
+                                                   ["fps", "battery", "smooth", "background", "частота кадров"],
+                                                   section: "Player", titleKey: "settings.background_fps", sectionKey: "settings.full_player")
     public static let playlistCovers = SettingEntry("playlist_covers", .appearance, PlaylistCoverStyle.settingName,
                                                     "Designed covers, or the covers of their albums",
-                                                    ["playlist", "cover", "artwork", "mosaic", "picture", "designed"], section: "Playlists")
+                                                    ["playlist", "cover", "artwork", "mosaic", "picture", "designed", "обложки плейлистов"],
+                                                    section: "Playlists", titleKey: "covers.setting", sectionKey: "nav.playlists")
     public static let accentColor = SettingEntry("accent_color", .appearance, "Accent color", "The color of selections, sliders, switches and buttons",
-                                                 ["accent", "color", "colour", "tint", "highlight", "album art", "cover", "personalize"],
-                                                 section: "Accent color")
+                                                 ["accent", "color", "colour", "tint", "highlight", "album art", "cover", "personalize", "акцент", "цвет"],
+                                                 section: "Accent color", titleKey: "settings.accent_color", summaryKey: "settings.accent_color_summary", sectionKey: "settings.accent_color")
     public static let glassTint = SettingEntry("accent_glass", .appearance, "Color the glass", "The bar, glass buttons and toasts take the accent too",
-                                               ["glass", "glaze", "frosted", "bar", "tint", "accent", "color", "colour", "theme"], section: "Accent color")
+                                               ["glass", "glaze", "frosted", "bar", "tint", "accent", "color", "colour", "theme", "стекло"],
+                                               section: "Accent color", titleKey: "settings.glass_tint", summaryKey: "settings.glass_tint_summary", sectionKey: "settings.accent_color")
     public static let reduceMotion = SettingEntry("reduce_motion", .appearance, "Reduce motion", "What moves only for show holds still",
-                                                  ["animation", "animations", "accessibility", "still", "calm", "motion sickness"], section: "Motion")
+                                                  ["animation", "animations", "accessibility", "still", "calm", "motion sickness", "анимация"],
+                                                  section: "Motion", titleKey: "settings.reduce_motion", sectionKey: "settings.motion")
 
     // Library
     public static let phoneAccess = SettingEntry("phone_access", .library, "Music access", "Whether Octo may read the music on this phone",
@@ -333,25 +383,29 @@ public enum SettingsIndex {
                                                    ["import", "file", "new phone"])
 
     // About
-    public static let version = SettingEntry("version", .about, "Version", "Which Octo this is", ["about", "build", "update"])
+    public static let version = SettingEntry("version", .about, "Version", "Which Octo this is", ["about", "build", "update", "версия"], titleKey: "about.version")
     public static let whatsNew = SettingEntry("whats_new", .about, "What's new", "The latest additions, in plain words",
-                                              ["changes", "changelog", "release notes", "updates"])
+                                              ["changes", "changelog", "release notes", "updates", "что нового"], titleKey: "about.whats_new")
     public static let checkUpdates = SettingEntry("check_updates", .about, "Check for updates automatically", "Looks for a new version of Octo every few hours",
-                                                  ["update", "new version", "upgrade", "auto update"], section: "Updates")
+                                                  ["update", "new version", "upgrade", "auto update", "обновления"],
+                                                  section: "Updates", titleKey: "about.check_updates", sectionKey: "about.updates")
     public static let earlyVersions = SettingEntry("early_versions", .about, "Try early versions", "New versions before they're finished",
-                                                   ["beta", "pre-release", "prerelease", "preview", "update"], section: "Updates")
-    public static let checkNow = SettingEntry("check_now", .about, "Check now", "Look for a new version of Octo", ["update", "new version", "upgrade"],
-                                              section: "Updates")
+                                                   ["beta", "pre-release", "prerelease", "preview", "update", "бета"],
+                                                   section: "Updates", titleKey: "about.early_versions", sectionKey: "about.updates")
+    public static let checkNow = SettingEntry("check_now", .about, "Check now", "Look for a new version of Octo", ["update", "new version", "upgrade", "проверить"],
+                                              section: "Updates", titleKey: "about.check_now", sectionKey: "about.updates")
     public static let bugDetails = SettingEntry(BugDetailsWords.searchId, .about, BugDetailsWords.rowTitle, BugDetailsWords.searchHelper,
-                                                BugDetailsWords.keywords, section: BugDetailsWords.group)
+                                                BugDetailsWords.keywords, section: BugDetailsWords.group,
+                                                titleKey: "about.bug_report", sectionKey: "about.help")
     public static let crashSend = SettingEntry(CrashWords.switchSearchId, .about, CrashWords.switchTitle, "Sends crashes and freezes to your Octo server",
-                                               CrashWords.keywords, section: BugDetailsWords.group)
+                                               CrashWords.keywords, section: BugDetailsWords.group,
+                                               titleKey: "about.send_crashes", sectionKey: "about.help")
     public static let crashReports = SettingEntry(CrashWords.rowSearchId, .about, CrashWords.rowTitle, CrashWords.rowHelper, CrashWords.keywords,
-                                                  section: BugDetailsWords.group)
+                                                  section: BugDetailsWords.group, titleKey: "about.crash_reports", sectionKey: "about.help")
     public static let octoLicense = SettingEntry("octo_license", .about, "Octo license",
                                                  "PolyForm Noncommercial 1.0.0 and trademark notice",
-                                                 ["license", "polyform", "noncommercial", "trademark", "legal", "terms"],
-                                                 section: "Licenses")
+                                                 ["license", "polyform", "noncommercial", "trademark", "legal", "terms", "лицензия"],
+                                                 section: "Licenses", titleKey: "about.octo_license", sectionKey: "about.licenses")
 
     /// Every setting, in the order written.
     public static let all: [SettingEntry] = [
@@ -359,7 +413,7 @@ public enum SettingsIndex {
         resumeWired, resumeBluetooth, resumeAlways, castKeepPlaying,
         radioDiscovery, radioAdventure, radioVariety, radioFavorites, liveRadioNear, radioStations,
     ] + sound + [
-        theme, themeMatch, ambient, ambientHome, ambientLibrary, ambientSearch, ambientSettings, ambientBar, ambientPageArtwork, homeSections,
+        theme, themeMatch, language, ambient, ambientHome, ambientLibrary, ambientSearch, ambientSettings, ambientBar, ambientPageArtwork, homeSections,
         playerBackground, animatedArt, liveBackground, backgroundBrightnessCap, backgroundSaturation, backgroundContrast, backgroundUseBpm,
         backgroundSpeed, backgroundFps, playlistCovers, accentColor, glassTint, reduceMotion,
         phoneAccess, phoneSongs, rescan, libraryOnly, musicFolders,

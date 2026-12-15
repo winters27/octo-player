@@ -7,7 +7,24 @@ public func grouped(_ count: Int) -> String { SettingsSummaries.grouped(count) }
 
 /// "1 song" or "1,234 songs".
 public func countText(_ count: Int, _ one: String, _ many: String) -> String {
-    SettingsSummaries.count(count, one: one, many: many)
+    if OctoStrings.shared.currentLocale == .ru {
+        let key: String? = switch one {
+        case "song": "count.songs"
+        case "track": "count.tracks"
+        case "album": "count.albums"
+        case "artist": "count.artists"
+        case "playlist": "count.playlists"
+        case "genre": "count.genres"
+        case "folder": "count.folders"
+        case "station": "count.stations"
+        case "disc": "count.discs"
+        case "day": "count.days"
+        case "filter": "count.filters"
+        default: nil
+        }
+        if let key { return OctoStrings.p(key, count: count) }
+    }
+    return SettingsSummaries.count(count, one: one, many: many)
 }
 
 /// A song's length as a row shows it, like 3:45. Nothing when it is not known, rather than 0:00.
@@ -191,6 +208,14 @@ public func addMissingLabel(missing: Int) -> String {
 /// The parts of the Favorites page, in the order they show.
 public enum FavoriteSegment: String, CaseIterable, Sendable, Codable {
     case songs = "Songs", albums = "Albums", artists = "Artists"
+
+    public var label: String {
+        switch self {
+        case .songs: OctoStrings.t("library.songs")
+        case .albums: OctoStrings.t("library.albums")
+        case .artists: OctoStrings.t("library.artists")
+        }
+    }
 }
 
 /// Which part the page opens on, once all three are read: liked songs when there are any,
@@ -237,11 +262,8 @@ public func keptSummary(serverOnly: Int, done: Int) -> String {
 
 /// The words on the Songs page's filters button: "Filters" with none on, else how many are.
 public func filtersLabel(_ on: Int) -> String {
-    switch on {
-    case ..<1: "Filters"
-    case 1: "1 filter"
-    default: "\(on) filters"
-    }
+    if on < 1 { return OctoStrings.t("library.filter") == "Filter" ? "Filters" : OctoStrings.t("library.filter") }
+    return OctoStrings.p("count.filters", count: on)
 }
 
 // MARK: Playlists

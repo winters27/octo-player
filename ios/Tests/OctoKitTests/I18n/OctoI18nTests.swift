@@ -1,0 +1,158 @@
+import Foundation
+import Testing
+@testable import OctoKit
+
+@Suite(.serialized)
+struct OctoI18nTests {
+    private func fixturesDir(from file: String = #filePath) throws -> URL {
+        var dir = URL(fileURLWithPath: file).deletingLastPathComponent()
+        for _ in 0..<10 {
+            let candidate = dir.appendingPathComponent("fixtures/i18n")
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+            dir = dir.deletingLastPathComponent()
+        }
+        throw NSError(domain: "OctoI18nTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "fixtures/i18n not found"])
+    }
+
+    private func placeholders(in text: String) -> [String] {
+        let pattern = #"\{[a-zA-Z0-9_]+\}|%[0-9$]*[dsf]"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, range: range).compactMap { match in
+            Range(match.range, in: text).map { String(text[$0]) }
+        }.sorted()
+    }
+
+    @Test func bundledCatalogsMatchCanonicalFixturesByteForByte() throws {
+        let fixtures = try fixturesDir()
+        for locale in OctoLocale.allCases {
+            let canonical = try Data(contentsOf: fixtures.appendingPathComponent("\(locale.code).json"))
+            let bundled = try #require(OctoStrings.rawCatalogData(for: locale), "Missing bundled \(locale.code).json")
+            #expect(!canonical.contains(0x0D), "\(locale.code).json must use pure LF")
+            #expect(canonical == bundled, "\(locale.code).json drifted from fixtures/i18n")
+        }
+    }
+
+    @Test func englishAndRussianCatalogsHaveCompleteKeyPlaceholderAndDashParity() throws {
+        let en = OctoStrings.shared.forLocale(.en)
+        let ru = OctoStrings.shared.forLocale(.ru)
+        let forbidden: [Character] = ["\u{2014}", "\u{2013}"]
+
+        #expect(!en.stringKeys.isEmpty)
+        #expect(!en.pluralKeys.isEmpty)
+        #expect(en.stringKeys == ru.stringKeys)
+        #expect(en.pluralKeys == ru.pluralKeys)
+
+        for key in en.stringKeys {
+            let enVal = try #require(en.rawString(key))
+            let ruVal = try #require(ru.rawString(key))
+            #expect(!enVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "en \(key) blank")
+            #expect(!ruVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "ru \(key) blank")
+            #expect(placeholders(in: enVal) == placeholders(in: ruVal), "placeholder mismatch for \(key)")
+            for dash in forbidden {
+                #expect(!enVal.contains(dash), "en \(key) contains forbidden dash")
+                #expect(!ruVal.contains(dash), "ru \(key) contains forbidden dash")
+            }
+        }
+
+        for key in en.pluralKeys {
+            let enForms = try #require(en.rawPlurals(key))
+            let ruForms = try #require(ru.rawPlurals(key))
+            let expectedPlaceholders = placeholders(in: try #require(enForms["other"]))
+            for form in ["one", "other"] {
+                let val = try #require(enForms[form], "en missing \(key).\(form)")
+                #expect(!val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                #expect(placeholders(in: val) == expectedPlaceholders)
+                for dash in forbidden { #expect(!val.contains(dash)) }
+            }
+            for form in ["one", "few", "many", "other"] {
+                let val = try #require(ruForms[form], "ru missing \(key).\(form)")
+                #expect(!val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                #expect(placeholders(in: val) == expectedPlaceholders)
+                for dash in forbidden { #expect(!val.contains(dash)) }
+            }
+        }
+    }
+
+    @Test func russianFourFormPluralizationMatchesCLDR() {
+        let ru = OctoStrings.shared.forLocale(.ru)
+        let cases: [(Int, String)] = [
+            (0, "0 песен"),
+            (1, "1 песня"),
+            (2, "2 песни"),
+            (3, "3 песни"),
+            (4, "4 песни"),
+            (5, "5 песен"),
+            (10, "10 песен"),
+            (11, "11 песен"),
+            (12, "12 песен"),
+            (14, "14 песен"),
+            (21, "21 песня"),
+            (22, "22 песни"),
+            (24, "24 песни"),
+            (25, "25 песен"),
+            (101, "101 песня"),
+            (111, "111 песен"),
+            (112, "112 песен"),
+            (1000, "1000 песен"),
+        ]
+        for (count, expected) in cases {
+            #expect(ru.plural("count.songs", count: count) == expected, "count=\(count)")
+        }
+        #expect(OctoStrings.shared.forLocale(.en).plural("count.songs", count: 1) == "1 song")
+        #expect(OctoStrings.shared.forLocale(.en).plural("count.songs", count: 2) == "2 songs")
+    }
+
+    @Test func languageParsingAndLocaleResolutionFallbackSafely() {
+        #expect(AppLanguage.fromCode(nil) == .system)
+        #expect(AppLanguage.fromCode("") == .system)
+        #expect(AppLanguage.fromCode("xx") == .system)
+        #expect(AppLanguage.fromCode("system") == .system)
+        #expect(AppLanguage.fromCode("EN") == .en)
+        #expect(AppLanguage.fromCode(" ru ") == .ru)
+
+        for tag in ["ru", "ru-RU", "ru_RU", "ru-KZ", "RU-by"] {
+            #expect(OctoLocale.resolve(tag) == .ru, "\(tag)")
+        }
+        for tag in [nil, "", "en", "en-US", "de-DE", "fr_FR"] {
+            #expect(OctoLocale.resolve(tag) == .en, "\(String(describing: tag))")
+        }
+    }
+
+    @Test func settingsIndexSearchesRussianAndEnglishInRussianLocale() {
+        defer { OctoStrings.shared.setLocale(.en) }
+        OctoStrings.shared.setLocale(.ru)
+
+        #expect(SettingsPage.appearance.title == "Оформление")
+        #expect(SettingsIndex.language.title == "Язык")
+        #expect(searchSettings("язык").first?.id == "language")
+        #expect(searchSettings("русский").contains { $0.id == "language" })
+        #expect(searchSettings("language").contains { $0.id == "language" })
+        #expect(searchSettings("eq").contains { $0.id == "sound_equalizer" })
+        #expect(searchSettings("opus").contains { $0.id == "download_format" })
+    }
+
+    @Test func backupRoundTripsLanguageAndFallsBackOnUnknownCode() throws {
+        var backup = Backup()
+        var prefs = PlayerPrefs()
+        prefs.language = "ru"
+        backup.player = PlayerBackup(prefs)
+
+        let encoded = BackupFile.encode(backup)
+        #expect(encoded.contains("\"language\": \"ru\""))
+        guard case .read(let decoded) = BackupFile.decode(encoded) else {
+            Issue.record("Failed to decode backup")
+            return
+        }
+        #expect(decoded.player?.prefs.language == "ru")
+
+        let unknownJSON = #"{"kind": "octo-settings", "version": 1, "player": {"language": "xx-unknown"}}"#
+        guard case .read(let unknownDecoded) = BackupFile.decode(unknownJSON) else {
+            Issue.record("Failed to decode unknown language backup")
+            return
+        }
+        #expect(unknownDecoded.player?.prefs.language == "system")
+    }
+}

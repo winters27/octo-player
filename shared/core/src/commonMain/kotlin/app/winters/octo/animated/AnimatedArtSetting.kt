@@ -1,19 +1,19 @@
 package app.winters.octo.animated
 
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.AnimatedArt
 import app.winters.octo.subsonic.AnimatedClip
 
 // How an album's animated art (Apple Music's animated covers, through an
 // Octo server) shows in the app.
-enum class AnimatedArtSetting(val key: String, val label: String, val about: String) {
-    Square("square", "Square", "Plays in place of the cover on the player and on album pages."),
-    FullScreen(
-        "full_screen",
-        "Full screen",
-        "Fills the player when the album has a tall version, otherwise plays in place of the cover.",
-    ),
-    Off("off", "Off", "Always shows the still cover."),
+enum class AnimatedArtSetting(val key: String, private val labelKey: String, private val aboutKey: String) {
+    Square("square", "animated_art.square", "animated_art.square_about"),
+    FullScreen("full_screen", "animated_art.full_screen", "animated_art.full_screen_about"),
+    Off("off", "animated_art.off", "animated_art.off_about"),
     ;
+
+    val label: String get() = OctoStrings.t(labelKey)
+    val about: String get() = OctoStrings.t(aboutKey)
 
     companion object {
         // Where the choice is kept, and what it is called.

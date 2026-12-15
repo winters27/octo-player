@@ -390,6 +390,7 @@ public enum BackupFile {
             ("animatedArt", .string(p.animatedArt.storedName)),
             ("theme", .string(p.theme.storedName)), ("themeLight", .string(p.themeLight.storedName)),
             ("themeDark", .string(p.themeDark.storedName)), ("themeMatch", .bool(p.themeMatch)),
+            ("language", .string(AppLanguage.fromCode(p.language).code)),
         ])
     }
 

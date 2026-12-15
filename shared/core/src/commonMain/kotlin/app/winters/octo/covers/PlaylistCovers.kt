@@ -1,5 +1,7 @@
 package app.winters.octo.covers
 
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import kotlinx.serialization.Serializable
 
 // What a playlist's picture is: artwork designed for it (its name on
@@ -11,14 +13,14 @@ enum class PlaylistCoverStyle { Designed, Mosaic }
 const val PLAYLIST_COVERS_SETTING = "Playlist covers"
 
 fun playlistCoverStyleName(style: PlaylistCoverStyle): String = when (style) {
-    PlaylistCoverStyle.Designed -> "Designed"
-    PlaylistCoverStyle.Mosaic -> "Album mosaic"
+    PlaylistCoverStyle.Designed -> OctoStrings.t("covers.designed")
+    PlaylistCoverStyle.Mosaic -> OctoStrings.t("covers.mosaic")
 }
 
 // When each is the one to pick.
 fun playlistCoverStyleHelp(style: PlaylistCoverStyle): String = when (style) {
-    PlaylistCoverStyle.Designed -> "Each playlist's name on painted artwork picked by its music. Easy to tell apart at a glance, even in a long list."
-    PlaylistCoverStyle.Mosaic -> "The covers of the first albums on it. Handy when you know a playlist by its music."
+    PlaylistCoverStyle.Designed -> OctoStrings.t("covers.designed_help")
+    PlaylistCoverStyle.Mosaic -> OctoStrings.t("covers.mosaic_help")
 }
 
 // The light line under a cover's name: what the list is.
@@ -31,10 +33,11 @@ const val MIX_COVER_LINE = "Mix"
 // The small line at a cover's foot: whose it is when it is someone else's,
 // else how many songs it has (nothing while it has none).
 fun playlistCoverFooter(songCount: Int, owner: String?, you: String?): String? = when {
-    !owner.isNullOrBlank() && !you.isNullOrBlank() && !owner.equals(you, ignoreCase = true) -> "By $owner"
-    songCount == 1 -> "1 song"
-    songCount > 1 -> "%,d songs".format(songCount)
-    else -> null
+    !owner.isNullOrBlank() && !you.isNullOrBlank() && !owner.equals(you, ignoreCase = true) ->
+        OctoStrings.t("common.by_owner", "owner" to owner)
+    songCount <= 0 -> null
+    OctoStrings.currentLocale == OctoLocale.En -> if (songCount == 1) "1 song" else "%,d songs".format(songCount)
+    else -> OctoStrings.p("count.songs", songCount)
 }
 
 // Bumped whenever the drawing changes, so covers kept on disk are made again.
