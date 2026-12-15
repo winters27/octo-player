@@ -44,6 +44,7 @@ enum SettingsIcon {
     static let close = "xmark"
     static let check = "checkmark"
     static let liked = "heart.fill"
+    static let globe = "globe"
 }
 
 // MARK: Highlight of a searched-for row

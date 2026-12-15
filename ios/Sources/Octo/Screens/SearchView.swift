@@ -53,13 +53,15 @@ struct SearchView: View {
 private struct SearchField: View {
     @Bindable var model: SearchModel
     var focused: FocusState<Bool>.Binding
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let placeholder = language.locale == .ru ? language.t("search.empty_prompt") : "Songs, albums, artists"
         let empty = model.text.isEmpty
         HStack(spacing: 0) {
             ZStack(alignment: .leading) {
                 if empty {
-                    Text("Songs, albums, artists")
+                    Text(placeholder)
                         .font(.octoBody)
                         .foregroundStyle(OctoColor.textMuted)
                         .lineLimit(1)
@@ -74,7 +76,7 @@ private struct SearchField: View {
                     .submitLabel(.search)
                     .focused(focused)
                     .onSubmit { focused.wrappedValue = false }
-                    .accessibilityLabel("Songs, albums, artists")
+                    .accessibilityLabel(placeholder)
             }
             if !empty {
                 Button { model.text = "" } label: {

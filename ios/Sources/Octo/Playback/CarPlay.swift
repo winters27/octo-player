@@ -81,10 +81,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     private unowned let player: Player
     private weak var interface: CPInterfaceController?
-    private let recent = CPListTemplate(title: "Recent", sections: [])
-    private let playlists = CPListTemplate(title: "Playlists", sections: [])
-    private let albums = CPListTemplate(title: "Albums", sections: [])
-    private let artists = CPListTemplate(title: "Artists", sections: [])
+    private let recent = CPListTemplate(title: OctoStrings.t("carplay.recently_played"), sections: [])
+    private let playlists = CPListTemplate(title: OctoStrings.t("carplay.playlists"), sections: [])
+    private let albums = CPListTemplate(title: OctoStrings.t("carplay.albums"), sections: [])
+    private let artists = CPListTemplate(title: OctoStrings.t("carplay.artists"), sections: [])
 
     /// The pixels a row's cover is asked at: the list's largest row picture, in the car screen's
     /// own pixels.

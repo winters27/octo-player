@@ -4,21 +4,21 @@ import SwiftUI
 /// One way into the library, like Albums or Songs.
 private struct LibrarySection {
     let icon: OctoIcon
-    let label: String
+    let labelKey: String
     let route: Route
 }
 
 private let librarySections = [
-    LibrarySection(icon: .playlists, label: "Playlists", route: .playlists),
-    LibrarySection(icon: .like, label: "Favorites", route: .favorites),
-    LibrarySection(icon: .artist, label: "Artists", route: .artists),
-    LibrarySection(icon: .album, label: "Albums", route: .albums),
-    LibrarySection(icon: .songs, label: "Songs", route: .library(.songs)),
-    LibrarySection(icon: .genres, label: "Genres", route: .library(.genres)),
-    LibrarySection(icon: .folder, label: "Folders", route: .library(.folders)),
-    LibrarySection(icon: .downloaded, label: "Downloads", route: .library(.downloads)),
-    LibrarySection(icon: .history, label: "History", route: .library(.history(mostPlayed: false))),
-    LibrarySection(icon: .check, label: "Library health", route: .library(.health)),
+    LibrarySection(icon: .playlists, labelKey: "library.playlists", route: .playlists),
+    LibrarySection(icon: .like, labelKey: "library.favorites", route: .favorites),
+    LibrarySection(icon: .artist, labelKey: "library.artists", route: .artists),
+    LibrarySection(icon: .album, labelKey: "library.albums", route: .albums),
+    LibrarySection(icon: .songs, labelKey: "library.songs", route: .library(.songs)),
+    LibrarySection(icon: .genres, labelKey: "library.genres", route: .library(.genres)),
+    LibrarySection(icon: .folder, labelKey: "library.folders", route: .library(.folders)),
+    LibrarySection(icon: .downloaded, labelKey: "library.downloads", route: .library(.downloads)),
+    LibrarySection(icon: .history, labelKey: "library.history", route: .library(.history(mostPlayed: false))),
+    LibrarySection(icon: .check, labelKey: "library.health", route: .library(.health)),
 ]
 
 /// The library's front page: a menu of ways in, then the newest albums, two covers to a row.
@@ -27,16 +27,18 @@ struct LibraryView: View {
     @Environment(ServerDownloads.self) private var serverDownloads
     @Environment(Session.self) private var session
     @Environment(Router.self) private var router
+    @State private var language = LanguageState.shared
     @State private var recent: [LibraryAlbum] = []
 
     var body: some View {
+        let _ = language.locale
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ScreenTitle("Library")
+                ScreenTitle(language.t("nav.library"))
                 ForEach(Array(librarySections.enumerated()), id: \.offset) { index, section in
                     if index > 0 { LibraryHairline() }
                     NavigationLink(value: section.route) {
-                        SectionRow(icon: section.icon, label: section.label)
+                        SectionRow(icon: section.icon, label: language.t(section.labelKey))
                     }
                     .buttonStyle(SqueezeStyle())
                 }
@@ -45,12 +47,12 @@ struct LibraryView: View {
                     LibraryHairline()
                     Button { router.showServerDownloads() } label: {
                         // "2 on the way, 1 waits for you".
-                        SectionRow(icon: .cloud, label: "Server downloads", detail: drawerState(serverDownloads.watch.rows))
+                        SectionRow(icon: .cloud, label: language.t("library.downloads"), detail: drawerState(serverDownloads.watch.rows))
                     }
                     .buttonStyle(SqueezeStyle())
                 }
                 if !recent.isEmpty {
-                    SectionTitle("Recently added").padding(.top, 24)
+                    SectionTitle(language.t("library.recently_added")).padding(.top, 24)
                     ForEach(Array(stride(from: 0, to: recent.count, by: 2)), id: \.self) { start in
                         HStack(alignment: .top, spacing: 14) {
                             GridAlbumCard(album: recent[start])
@@ -66,7 +68,7 @@ struct LibraryView: View {
                 }
             }
         }
-        .inlineTitle("Library")
+        .inlineTitle(language.t("nav.library"))
         .barClearance()
         .libraryRefreshable {}
         .task(id: library.stamp(.library)) { recent = await library.recentAlbums(limit: 20) }

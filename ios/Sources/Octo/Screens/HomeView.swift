@@ -16,6 +16,7 @@ struct HomeView: View {
     @Environment(\.refreshLibrary) private var refreshLibrary
     @State private var model = HomeModel()
     @State private var settings = AppSettings.shared
+    @State private var language = LanguageState.shared
     @State private var liveRadio = LiveRadioStore.shared
     @State private var reading = false
     /// Whether to offer a notice for how a copy ends.
@@ -24,11 +25,12 @@ struct HomeView: View {
     @State private var shownDone: Int?
 
     var body: some View {
+        let _ = language.locale
         let layout = model.layout
         let copy = copyCard
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ScreenTitle("Home")
+                ScreenTitle(language.t("nav.home"))
                 if layout.askAccess { accessCard }
                 ResumeCard()
                 if model.whatsNewDue { whatsNewCard }
@@ -38,7 +40,7 @@ struct HomeView: View {
                     // nor this note shows.
                     if copy == nil, serverSync.awaiting != nil { emptyCard(offerAccess: !layout.askAccess) }
                     // An empty library is where the charts help most: songs to start from.
-                    songShelf("Charts", model.charts, destination: .charts)
+                    songShelf(language.t("nav.charts"), model.charts, destination: .charts)
                 } else if layout.shelves {
                     // Each shelf in its own stack, so a shelf moved in Settings moves as one.
                     ForEach(settings.homeSections.filter(\.shown)) { entry in

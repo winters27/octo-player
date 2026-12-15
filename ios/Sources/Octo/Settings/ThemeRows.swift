@@ -8,8 +8,10 @@ import SwiftUI
 struct ThemePickerRow: View {
     @State private var settings = AppSettings.shared
     @State private var theme = ThemeState.shared
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let _ = language.locale
         let themes = settings.player.themes
         let showing = theme.active
         RowFrame(entry: SettingsIndex.theme) {
@@ -33,7 +35,7 @@ struct ThemePickerRow: View {
     }
 
     private func card(_ choice: ThemeChoice, _ themes: ThemeSettings, _ showing: ThemeChoice) -> some View {
-        let tag: String? = themes.match ? (choice == themes.light ? "Day" : choice == themes.dark ? "Night" : nil) : nil
+        let tag: String? = themes.match ? (choice == themes.light ? language.t("theme.day") : choice == themes.dark ? language.t("theme.night") : nil) : nil
         return ThemeCard(choice: choice, selected: choice == showing, tag: tag) { settings.pickTheme(choice) }
     }
 }
@@ -41,8 +43,10 @@ struct ThemePickerRow: View {
 /// Match the system, under the picker, with the line naming the day and night themes.
 struct ThemeMatchRow: View {
     @State private var settings = AppSettings.shared
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let _ = language.locale
         let themes = settings.player.themes
         ToggleRow(SettingsIndex.themeMatch, isOn: themes.match, helper: matchHelp(themes), onChange: settings.setThemeMatch)
     }

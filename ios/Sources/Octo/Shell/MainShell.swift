@@ -7,10 +7,10 @@ enum AppTab: String, CaseIterable, Hashable {
 
     var title: String {
         switch self {
-        case .home: "Home"
-        case .search: "Search"
-        case .library: "Library"
-        case .settings: "Settings"
+        case .home: OctoStrings.t("nav.home")
+        case .search: OctoStrings.t("nav.search")
+        case .library: OctoStrings.t("nav.library")
+        case .settings: OctoStrings.t("nav.settings")
         }
     }
 

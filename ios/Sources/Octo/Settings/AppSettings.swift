@@ -569,6 +569,7 @@ final class AppSettings {
         static let themeLight = "theme_light"
         static let themeDark = "theme_dark"
         static let themeMatch = "theme_match"
+        static let language = "language"
 
         static let cacheSize = "cache_size"
         static let prefetchWifi = "prefetch_wifi"
@@ -661,6 +662,7 @@ final class AppSettings {
         p.animatedArt = AnimatedArtSetting.from(key: s.string(forKey: AnimatedArtSetting.prefKey))
         p.themes = themeSettings(s.string(forKey: Keys.theme), s.string(forKey: Keys.themeLight), s.string(forKey: Keys.themeDark),
                                  bool(Keys.themeMatch, d.themeMatch))
+        p.language = AppLanguage.fromCode(s.string(forKey: Keys.language)).code
         return p.withStoredBetweenSongs(s.object(forKey:)).sane()
     }
 
@@ -730,6 +732,7 @@ final class AppSettings {
         put(\.themeLight, Keys.themeLight) { $0.storedName }
         put(\.themeDark, Keys.themeDark) { $0.storedName }
         put(\.themeMatch, Keys.themeMatch)
+        put(\.language, Keys.language)
     }
 
     private func writeBackground(_ b: BackgroundPrefs) {

@@ -8,14 +8,26 @@ import UIKit
 struct AppearanceSettingsPage: View {
     var highlight: String?
     @State private var settings = AppSettings.shared
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let _ = language.locale
         let prefs = settings.player
         let ambient = prefs.ambient
+        let currentLanguage = AppLanguage.fromCode(prefs.language)
         SettingsPageFrame(title: SettingsPage.appearance.title, highlight: highlight) {
             SettingsGroup {
                 ThemePickerRow()
                 ThemeMatchRow()
+            }
+            SettingsGroup(title: language.t("lang.title"), icon: SettingsIcon.globe) {
+                ChoiceRow(SettingsIndex.language, value: language.choiceLabel(currentLanguage), helper: language.t("lang.helper"), question: SettingsQuestion(
+                    SettingsIndex.language.title, AppLanguage.allCases, current: currentLanguage,
+                    answer: { SettingsAnswer(language.choiceLabel($0)) },
+                    pick: { picked in
+                        settings.update { $0.language = picked.code }
+                        language.apply(picked)
+                    }))
             }
             SettingsGroup {
                 AccentPickerRow()
@@ -28,29 +40,29 @@ struct AppearanceSettingsPage: View {
                     answer: { SettingsAnswer($0.label, $0.detail) }, pick: settings.setAmbientStrength))
             }
             if ambient.strength != .off {
-                SettingsGroup(title: "Where it shows", icon: SettingsIcon.layout) {
+                SettingsGroup(title: language.t("settings.ambient_where"), icon: SettingsIcon.layout) {
                     ToggleRow(SettingsIndex.ambientHome, isOn: ambient.home) { settings.setAmbientArea(.home, $0) }
                     ToggleRow(SettingsIndex.ambientLibrary, isOn: ambient.library) { settings.setAmbientArea(.library, $0) }
                     ToggleRow(SettingsIndex.ambientSearch, isOn: ambient.search) { settings.setAmbientArea(.search, $0) }
                     ToggleRow(SettingsIndex.ambientSettings, isOn: ambient.settings) { settings.setAmbientArea(.settings, $0) }
-                    ToggleRow(SettingsIndex.ambientBar, isOn: ambient.bar, helper: "A trace of the song's color in its glass.",
+                    ToggleRow(SettingsIndex.ambientBar, isOn: ambient.bar, helper: language.t("settings.ambient_bar_helper"),
                               onChange: settings.setAmbientBar)
                     ToggleRow(SettingsIndex.ambientPageArtwork, isOn: ambient.pageArtwork,
-                              helper: "The glow follows the page's album or artist, not the song.", onChange: settings.setAmbientPageArtwork)
+                              helper: language.t("settings.ambient_page_artwork_helper"), onChange: settings.setAmbientPageArtwork)
                 }
             }
-            SettingsGroup(title: "Home", icon: SettingsIcon.home) {
+            SettingsGroup(title: language.t("nav.home"), icon: SettingsIcon.home) {
                 LinkRow(SettingsIndex.homeSections, helper: homeSectionsSummary(settings.homeSections), to: Route.homeSections)
             }
             playerBackground(prefs)
-            SettingsGroup(title: "Playlists", icon: SettingsIcon.playlists) {
+            SettingsGroup(title: language.t("nav.playlists"), icon: SettingsIcon.playlists) {
                 ChoiceRow(SettingsIndex.playlistCovers, value: settings.playlistCovers.label, question: SettingsQuestion(
                     SettingsIndex.playlistCovers.title, PlaylistCoverStyle.allCases, current: settings.playlistCovers,
                     answer: { SettingsAnswer($0.label, $0.help) }, pick: settings.setPlaylistCovers))
             }
-            SettingsGroup(title: "Motion", icon: SettingsIcon.sparkle) {
+            SettingsGroup(title: language.t("settings.motion"), icon: SettingsIcon.sparkle) {
                 ToggleRow(SettingsIndex.reduceMotion, isOn: prefs.reduceMotion,
-                          helper: "Backgrounds and lyrics hold still. On by itself when the phone's animations are off.",
+                          helper: language.t("settings.reduce_motion_helper"),
                           onChange: settings.setReduceMotion)
             }
         }
@@ -61,7 +73,7 @@ struct AppearanceSettingsPage: View {
     private func playerBackground(_ prefs: PlayerPrefs) -> some View {
         let background = prefs.background
         let moves = background.mode.canMove
-        return SettingsGroup(title: "Player", icon: SettingsIcon.playback) {
+        return SettingsGroup(title: language.t("settings.full_player"), icon: SettingsIcon.playback) {
             ChoiceRow(SettingsIndex.playerBackground, value: background.mode.label, question: SettingsQuestion(
                 SettingsIndex.playerBackground.title, BackgroundMode.allCases, current: background.mode,
                 answer: { SettingsAnswer($0.label, $0.detail) }, pick: { mode in settings.setBackground { $0.mode = mode } }))
