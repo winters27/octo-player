@@ -34,6 +34,7 @@ import app.winters.octo.desktop.home.SHELF_SIZE
 import app.winters.octo.desktop.home.pinnedFirst
 import app.winters.octo.home.EDIT_HOME
 import app.winters.octo.home.HomeSection
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.home.homeSectionOrder
 import app.winters.octo.home.shows
 import app.winters.octo.desktop.home.yourPlaylists
@@ -131,8 +132,8 @@ fun HomePage(app: AppState, visit: Visit) {
     LazyColumn(Modifier.scrollbar(list, LocalBottomRoom.current), state = list, contentPadding = pagePadding(LocalBottomRoom.current)) {
         // Changing the shelves is a quiet word at the end of the title's line.
         item(key = "title") {
-            PageTitle("Home", trailing = {
-                TextAction(EDIT_HOME, { app.openSettings(SettingsKey.Home) })
+            PageTitle(OctoStrings.t("nav.home"), trailing = {
+                TextAction(OctoStrings.t("home.edit"), { app.openSettings(SettingsKey.Home) })
             })
         }
         app.queueSync.offer?.let { offer -> item(key = "resume") { ResumeCard(app, offer) } }

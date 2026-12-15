@@ -42,6 +42,9 @@ import app.winters.octo.desktop.songJson
 import app.winters.octo.desktop.ui.AmbienceProbe
 import app.winters.octo.desktop.ui.Shell
 import app.winters.octo.desktop.update.DesktopUpdates
+import app.winters.octo.i18n.AppLanguage
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.lyrics.OnlineLyrics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -167,6 +170,7 @@ class A11yScene(
             ProvideOctoTheme(palette) {
                 ProvideWindowLook(reduceMotion = reduceMotion, focus = keyboard, arrows = arrows) {
                     CompositionLocalProvider(
+                        LocalOctoStrings provides OctoStrings.current,
                         LocalTyping provides TypingState(),
                         LocalDensity provides Density(1f, textScale),
                         LocalSystem provides system,

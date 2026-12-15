@@ -102,6 +102,8 @@ import app.winters.octo.desktop.system.LocalSystem
 import app.winters.octo.desktop.system.hasDiscord
 import app.winters.octo.desktop.ui.windowRect
 import app.winters.octo.desktop.ui.LocalPageShown
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlin.math.ceil
@@ -119,18 +121,25 @@ private val YourMusicPages = setOf(SettingsKey.Servers, SettingsKey.Quality, Set
 
 // The pages in their groups, in the order listed; About Octo is the foot's.
 internal fun settingsNavGroups(pages: List<SettingsPageInfo>): List<SettingsNavGroup> = listOf(
-    SettingsNavGroup(LISTENING, pages.filter { it.key in ListeningPages }),
-    SettingsNavGroup(YOUR_MUSIC, pages.filter { it.key in YourMusicPages }),
-    SettingsNavGroup(THIS_COMPUTER, pages.filter { it.key !in ListeningPages && it.key !in YourMusicPages && it.key != SettingsKey.About }),
+    SettingsNavGroup(settingsGroupTitle(LISTENING), pages.filter { it.key in ListeningPages }),
+    SettingsNavGroup(settingsGroupTitle(YOUR_MUSIC), pages.filter { it.key in YourMusicPages }),
+    SettingsNavGroup(settingsGroupTitle(THIS_COMPUTER), pages.filter { it.key !in ListeningPages && it.key !in YourMusicPages && it.key != SettingsKey.About }),
 ).filter { it.pages.isNotEmpty() }
 
 // The name of the group a page is listed under; About Octo, at the foot,
 // is Settings' own.
 internal fun settingsGroupOf(page: String): String = when (page) {
-    in ListeningPages -> LISTENING
-    in YourMusicPages -> YOUR_MUSIC
-    SettingsKey.About -> "Settings"
-    else -> THIS_COMPUTER
+    in ListeningPages -> settingsGroupTitle(LISTENING)
+    in YourMusicPages -> settingsGroupTitle(YOUR_MUSIC)
+    SettingsKey.About -> OctoStrings.t("settings.title")
+    else -> settingsGroupTitle(THIS_COMPUTER)
+}
+
+private fun settingsGroupTitle(raw: String): String = when (raw) {
+    LISTENING -> OctoStrings.t("settings.page.listening")
+    YOUR_MUSIC -> OctoStrings.t("library.your_music")
+    THIS_COMPUTER -> if (OctoStrings.currentLocale == OctoLocale.Ru) "Этот компьютер" else THIS_COMPUTER
+    else -> raw
 }
 
 private const val LISTENING = "Listening"
@@ -321,7 +330,7 @@ private fun SettingsHeader(app: AppState, live: Boolean) {
     DisposableEffect(Unit) { onDispose { letGo() } }
     Row(Modifier.fillMaxWidth().height(ControlHeight.L).padding(start = ItemInset), verticalAlignment = Alignment.CenterVertically) {
         Txt(
-            "Settings",
+            OctoStrings.t("settings.title"),
             OctoType.section,
             OctoColors.TextPrimary,
             Modifier.onGloballyPositioned {
@@ -487,7 +496,7 @@ private fun SettingsSearch(app: AppState, live: Boolean, onMove: (Int) -> Unit, 
                 }
                 true
             },
-        placeholder = "Search settings",
+        placeholder = OctoStrings.t("search.settings_placeholder"),
         icon = OctoIcons.Search,
         focusRequester = focus,
         onSubmit = { if (ui.query.isNotBlank()) onOpen() },
@@ -501,10 +510,10 @@ private fun SettingsSearch(app: AppState, live: Boolean, onMove: (Int) -> Unit, 
 // shown is lit in the list.
 @Composable
 private fun SettingsResults(hits: List<SettingsHit>, marked: Int, onOpen: (Int) -> Unit) {
-    val count = when (hits.size) {
-        0 -> "No settings match"
-        1 -> "1 result"
-        else -> "${hits.size} results"
+    val count = if (hits.isEmpty()) {
+        if (OctoStrings.currentLocale == OctoLocale.Ru) "Ничего не найдено" else "No settings match"
+    } else {
+        OctoStrings.p("count.results", hits.size)
     }
     Txt(
         count,

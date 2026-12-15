@@ -61,6 +61,10 @@ import app.winters.octo.desktop.system.hasDiscord
 import app.winters.octo.desktop.ui.LocalSoftwareDrawing
 import app.winters.octo.discovery.LIBRARY_ONLY_HELP
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
+import app.winters.octo.i18n.AppLanguage
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.server.serverOffers
 import app.winters.octo.server.librarySongsFoundOnlineGroup
 import kotlin.math.roundToInt
@@ -110,20 +114,20 @@ fun SettingsPage(app: AppState, visit: Visit) {
 // The line under each page's title: what the page is for.
 @Composable
 private fun settingsLede(app: AppState, key: String): String? = when (key) {
-    SettingsKey.Playback -> "What plays next, and how songs meet."
+    SettingsKey.Playback -> OctoStrings.t("settings.lede.playback")
     SettingsKey.Sound -> soundLede(app)
-    SettingsKey.Radio -> "Song radio from your music, and live radio on the air."
-    SettingsKey.Lyrics -> "Where lyrics come from, and when they show."
-    SettingsKey.Servers -> "Your servers, and what the one in use holds."
-    SettingsKey.Quality -> "At home, away, and on this computer."
-    SettingsKey.Offline -> "How songs start, and the ones kept here to play offline."
-    SettingsKey.Listening -> "What your server hears, and your queue on every device."
-    SettingsKey.Look -> "How Octo looks: colors, backgrounds and text."
-    SettingsKey.Home -> "Home's shelves, in their order."
-    SettingsKey.System -> if (app.os == DesktopOs.Windows) "Octo's window, how it starts, and the mini player." else "Octo's window and the mini player."
-    SettingsKey.Keys -> "Keys that work from any app, and Octo's own."
-    SettingsKey.Discord -> "Show what you're playing to your friends."
-    SettingsKey.About -> "The version, updates, help and licenses."
+    SettingsKey.Radio -> OctoStrings.t("settings.lede.radio")
+    SettingsKey.Lyrics -> OctoStrings.t("settings.lede.lyrics")
+    SettingsKey.Servers -> OctoStrings.t("settings.lede.servers")
+    SettingsKey.Quality -> OctoStrings.t("settings.lede.quality")
+    SettingsKey.Offline -> OctoStrings.t("settings.lede.offline")
+    SettingsKey.Listening -> OctoStrings.t("settings.lede.listening")
+    SettingsKey.Look -> OctoStrings.t("settings.appearance_lede")
+    SettingsKey.Home -> OctoStrings.t("settings.home_lede")
+    SettingsKey.System -> OctoStrings.t(if (app.os == DesktopOs.Windows) "settings.lede.system_windows" else "settings.lede.system")
+    SettingsKey.Keys -> OctoStrings.t("settings.keys_lede")
+    SettingsKey.Discord -> OctoStrings.t("settings.discord_lede")
+    SettingsKey.About -> OctoStrings.t("settings.lede.about")
     else -> null
 }
 
@@ -162,19 +166,36 @@ private fun AppearanceCards(app: AppState, settings: AppSettings) {
     fun wash(edit: (WashPrefs) -> WashPrefs) = appearance { it.copy(wash = edit(it.wash)) }
     val chosen = ambienceOf(look)
     val showing by app.palette.collectAsState()
-    SettingsCard("Theme", OctoIcons.Switches) { ThemeRows(app, settings) }
-    SettingsCard("Accent and text", OctoIcons.Appearance) {
-        AccentRow(look.accent, showing.theme) { accent -> appearance { it.copy(accent = accent) } }
-        val system = if (app.os == DesktopOs.Windows) "Windows" else "your system"
+    val strings = LocalOctoStrings.current
+    val selectedLanguage = AppLanguage.fromCode(look.language)
+    val systemLocale = OctoLocale.resolve(AppLanguage.defaultSystemLanguageTag())
+    SettingsCard(strings["settings.theme"], OctoIcons.Switches, id = "theme") { ThemeRows(app, settings) }
+    SettingsCard(strings["lang.title"], OctoIcons.Globe, id = "language") {
         ChoiceRow(
-            "Text size",
-            "Like $system follows its own text size, up to ${(MaxTextScale * 100).roundToInt()}%.",
+            strings["lang.title"],
+            strings["lang.helper"],
+            AppLanguage.entries,
+            selectedLanguage,
+            { strings.choiceLabel(it, systemLocale) },
+            stable = "Language",
+        ) { lang ->
+            OctoStrings.setLanguage(lang)
+            appearance { it.copy(language = lang.code) }
+        }
+    }
+    SettingsCard(strings["settings.accent_and_text"], OctoIcons.Appearance, id = "accent-and-text") {
+        AccentRow(look.accent, showing.theme) { accent -> appearance { it.copy(accent = accent) } }
+        val system = if (app.os == DesktopOs.Windows) "Windows" else strings["settings.text_size_system"]
+        ChoiceRow(
+            strings["settings.text_size"],
+            if (strings.locale == OctoLocale.Ru) "Как в $system: следует за системным масштабом до ${(MaxTextScale * 100).roundToInt()}%." else "Like $system follows its own text size, up to ${(MaxTextScale * 100).roundToInt()}%.",
             TextSizes,
             look.textSize.takeIf { it in TextSizes } ?: 0,
-            { size -> if (size == 0) "Like $system" else "$size%" },
+            { size -> if (size == 0) strings["settings.text_size_like", "system" to system] else "$size%" },
+            stable = "Text size",
         ) { size -> appearance { it.copy(textSize = size) } }
     }
-    SettingsCard("Window background", OctoIcons.Backdrop) {
+    SettingsCard(strings["settings.window_background"], OctoIcons.Backdrop, id = "window-background") {
         PictureChoiceRow("Ambience", ambienceHelp(chosen), listOf(null, AmbienceStyle.Glow, AmbienceStyle.Immersive), chosen, ::ambienceName, { style ->
             appearance { withAmbience(it, style) }
         }) { AmbiencePicture(it) }

@@ -12,6 +12,7 @@ import app.winters.octo.desktop.discord.DiscordPrefs
 import app.winters.octo.desktop.hotkeys.HotkeyPrefs
 import app.winters.octo.covers.PlaylistCoverStyle
 import app.winters.octo.home.HOME_SECTIONS_KEY
+import app.winters.octo.i18n.AppLanguage
 import app.winters.octo.livelists.accountKey
 import app.winters.octo.liveradio.LIVE_RADIUS_DEFAULT_INDEX
 import app.winters.octo.liveradio.LivePlace
@@ -375,6 +376,8 @@ data class Appearance(
     // place of the cover, "full_screen" behind the player, or "off"
     // (AnimatedArtSetting's keys; anything else reads as the default).
     @SerialName(AnimatedArtSetting.PREF_KEY) val animatedArt: String = AnimatedArtSetting.Default.key,
+    // The app language code ("system", "en", "ru").
+    val language: String = AppLanguage.System.code,
 )
 
 // The Animated art choice.

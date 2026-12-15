@@ -122,6 +122,7 @@ class SettingsGoldenRowsTest {
             "[the server's kind]" to "This server's first row names the server's kind and what it offers",
             THEME_CHOICE to "Appearance's Theme card offers the five themes",
             MATCH_THE_SYSTEM to "the Theme card's switch for day and night themes that follow the computer",
+            "Language" to "Appearance's Language card switches the app language (System, English, Russian)",
             DOWNLOAD_FORMAT_TITLE to "the Kept on this computer card's choice of what smaller downloads are saved as",
             STREAM_FORMAT_TITLE to "the From your server card's choice of what smaller streams are sent as",
             "Check for updates on startup" to "About's Updates card: check a couple seconds after Octo opens and show the update glaze popup",

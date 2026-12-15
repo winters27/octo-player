@@ -10,6 +10,7 @@ import app.winters.octo.desktop.nav.settingsPages
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.home.HOME_SECTIONS_TITLE
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.START_AFTER_SETTING
 import app.winters.octo.playback.DOWNLOAD_FORMAT_HELP
 import app.winters.octo.playback.DOWNLOAD_FORMAT_TITLE
@@ -80,12 +81,19 @@ enum class SettingsNeed {
 data class SettingsIndexEntry(
     val page: String,
     val row: String?,
-    val title: String,
+    private val rawTitle: String,
     val keywords: List<String> = emptyList(),
-    val summary: String = "",
-    val card: String? = null,
+    private val rawSummary: String = "",
+    private val rawCard: String? = null,
     val needs: Set<SettingsNeed> = emptySet(),
+    private val titleKey: String? = null,
+    private val summaryKey: String? = null,
+    private val cardKey: String? = null,
 ) {
+    val title: String get() = titleKey?.let { OctoStrings.t(it) } ?: rawTitle
+    val summary: String get() = summaryKey?.let { OctoStrings.t(it) } ?: rawSummary
+    val card: String? get() = cardKey?.let { OctoStrings.t(it) } ?: rawCard
+
     fun shows(here: SettingsHere): Boolean = needs.all { it.metBy(here) }
 }
 
@@ -128,8 +136,10 @@ private class CardWords(val page: String, val card: String, val cardTitle: Strin
         summary: String = "",
         needs: Set<SettingsNeed> = emptySet(),
         id: String = settingsSlug(title),
+        titleKey: String? = null,
+        summaryKey: String? = null,
     ) {
-        out += SettingsIndexEntry(page, settingsRowId(card, id), title, keywords, summary, cardTitle, this.needs + needs)
+        out += SettingsIndexEntry(page, settingsRowId(card, id), title, keywords, summary, cardTitle, this.needs + needs, titleKey = titleKey, summaryKey = summaryKey)
     }
 }
 
@@ -286,13 +296,23 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         }
     }
     page(SettingsKey.Look) {
-        card("Theme", listed = false) {
-            row(THEME_CHOICE, listOf("theme", "light mode", "dark mode", "night", "day", "colors", "colours", "palette", "appearance", "octo", "moss", "dusk", "daylight", "paper"), "Octo, Moss, Dusk, Daylight or Paper")
-            row(MATCH_THE_SYSTEM, listOf("match", "system", "automatic", "day", "night", "light mode", "dark mode"), "Day and night themes follow your computer")
+        card("Theme", id = "theme", listed = false) {
+            row(THEME_CHOICE, listOf("theme", "light mode", "dark mode", "night", "day", "colors", "colours", "palette", "appearance", "octo", "moss", "dusk", "daylight", "paper", "тема", "оформление"), "Octo, Moss, Dusk, Daylight or Paper", titleKey = "settings.theme")
+            row(MATCH_THE_SYSTEM, listOf("match", "system", "automatic", "day", "night", "light mode", "dark mode", "как в системе"), "Day and night themes follow your computer", titleKey = "settings.match_system")
         }
-        card("Accent and text", listed = false) {
-            row(ACCENT_COLOR, listOf("accent", "color", "colour", "tint", "highlight", "dark", "personalize"), "The color of selections, sliders, switches and buttons")
-            row("Text size", listOf("font", "bigger", "smaller", "zoom", "scale", "accessibility", "large text"), "Like your system, or larger")
+        card("Language", id = "language", listed = false) {
+            row(
+                "Language",
+                listOf("language", "russian", "locale", "translation", "язык", "русский", "перевод"),
+                "The language of every screen, menu and setting",
+                id = "language",
+                titleKey = "lang.title",
+                summaryKey = "lang.summary",
+            )
+        }
+        card("Accent and text", id = "accent-and-text", listed = false) {
+            row(ACCENT_COLOR, listOf("accent", "color", "colour", "tint", "highlight", "dark", "personalize", "акцент", "цвет"), "The color of selections, sliders, switches and buttons", titleKey = "settings.accent_color")
+            row("Text size", listOf("font", "bigger", "smaller", "zoom", "scale", "accessibility", "large text", "размер текста"), "Like your system, or larger", titleKey = "settings.text_size")
         }
         card("Window background", listed = false) {
             row("Ambience", listOf("glow", "immersive", "background", "colours", "colors", "artwork", "cover", "dark", "plain"), "The song's colors behind the window")

@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntRect
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.family.AUDIO_QUALITY
 
 // The keys of Settings' pages, which links and the command search open.
@@ -32,22 +34,25 @@ data class SettingsPageInfo(val key: String, val name: String, val words: String
 // Settings' pages in the order they are listed. The window page has no
 // startup card off Windows, so it is named for the window alone there; the
 // Discord page is only in builds with Discord.
-fun settingsPages(windows: Boolean, discord: Boolean): List<SettingsPageInfo> = listOfNotNull(
-    SettingsPageInfo(SettingsKey.Playback, "Playback", "autoplay queue ends library only songs found online between songs crossfade speed pitch tempo blend transitions automix"),
-    SettingsPageInfo(SettingsKey.Sound, "Sound", "equalizer eq loudness volume balance crossfeed headphone correction output"),
-    SettingsPageInfo(SettingsKey.Radio, "Radio", "song radio live radio stations on your server discovery adventure variety tuning"),
-    SettingsPageInfo(SettingsKey.Lyrics, "Lyrics", "lyrics online lrclib timing bloom"),
-    SettingsPageInfo(SettingsKey.Servers, "Servers", "server account update scan read again sign out"),
-    SettingsPageInfo(SettingsKey.Quality, AUDIO_QUALITY, "stream quality bitrate at home away"),
-    SettingsPageInfo(SettingsKey.Offline, "Streaming and downloads", "offline kept on this computer downloads start playing after buffer"),
-    SettingsPageInfo(SettingsKey.Listening, "Plays and sync", "listening report plays history scrobble carry the queue devices"),
-    SettingsPageInfo(SettingsKey.Look, "Appearance", "look theme accent text size window background ambience full player covers motion"),
-    SettingsPageInfo(SettingsKey.Home, "Home", "home shelves sections edit home"),
-    SettingsPageInfo(SettingsKey.System, if (windows) "Window and startup" else "Window", "system window title bar tray startup mini player"),
-    SettingsPageInfo(SettingsKey.Keys, "Keyboard", "keys keyboard shortcuts hotkeys global"),
-    if (discord) SettingsPageInfo(SettingsKey.Discord, "Discord", "discord rich presence status friends") else null,
-    SettingsPageInfo(SettingsKey.About, "About Octo", "about version updates help license polyform noncommercial trademark"),
-)
+fun settingsPages(windows: Boolean, discord: Boolean): List<SettingsPageInfo> {
+    val ru = OctoStrings.currentLocale == OctoLocale.Ru
+    return listOfNotNull(
+        SettingsPageInfo(SettingsKey.Playback, OctoStrings.t("settings.page.playback"), "autoplay queue ends library only songs found online between songs crossfade speed pitch tempo blend transitions automix воспроизведение кроссфейд автомикс"),
+        SettingsPageInfo(SettingsKey.Sound, OctoStrings.t("settings.page.sound"), "equalizer eq loudness volume balance crossfeed headphone correction output звук эквалайзер громкость"),
+        SettingsPageInfo(SettingsKey.Radio, OctoStrings.t("settings.page.radio"), "song radio live radio stations on your server discovery adventure variety tuning радио станции"),
+        SettingsPageInfo(SettingsKey.Lyrics, OctoStrings.t("settings.page.lyrics"), "lyrics online lrclib timing bloom тексты песен"),
+        SettingsPageInfo(SettingsKey.Servers, OctoStrings.t("settings.page.servers"), "server account update scan read again sign out серверы аккаунт"),
+        SettingsPageInfo(SettingsKey.Quality, if (ru) OctoStrings.t("settings.page.audio_quality") else AUDIO_QUALITY, "stream quality bitrate at home away качество звука битрейт"),
+        SettingsPageInfo(SettingsKey.Offline, OctoStrings.t("settings.page.streaming"), "offline kept on this computer downloads start playing after buffer офлайн загрузки стриминг"),
+        SettingsPageInfo(SettingsKey.Listening, if (ru) OctoStrings.t("settings.page.listening") else "Plays and sync", "listening report plays history scrobble carry the queue devices прослушивание скробблинг"),
+        SettingsPageInfo(SettingsKey.Look, OctoStrings.t("settings.page.appearance"), "look theme language russian accent text size window background ambience full player covers motion оформление тема язык русский"),
+        SettingsPageInfo(SettingsKey.Home, OctoStrings.t("settings.page.home"), "home shelves sections edit home главная разделы"),
+        SettingsPageInfo(SettingsKey.System, OctoStrings.t(if (windows) "settings.page.system_windows" else "settings.page.system"), "system window title bar tray startup mini player окно автозапуск мини-плеер"),
+        SettingsPageInfo(SettingsKey.Keys, OctoStrings.t("settings.page.keys"), "keys keyboard shortcuts hotkeys global клавиатура клавиши"),
+        if (discord) SettingsPageInfo(SettingsKey.Discord, OctoStrings.t("settings.page.discord"), "discord rich presence status friends") else null,
+        SettingsPageInfo(SettingsKey.About, if (ru) OctoStrings.t("settings.page.about") else "About Octo", "about version updates help license polyform noncommercial trademark о приложении версия лицензия"),
+    )
+}
 
 // The page Settings opens on before any other was shown.
 const val FIRST_SETTINGS_PAGE = SettingsKey.Playback

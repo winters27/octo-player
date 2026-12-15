@@ -135,6 +135,9 @@ import app.winters.octo.desktop.window.useTextPixels
 import app.winters.octo.design.TextLook
 import app.winters.octo.desktop.window.screenAreas
 import app.winters.octo.desktop.window.seeThroughMacTitleBar
+import app.winters.octo.i18n.AppLanguage
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoStrings
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -537,6 +540,7 @@ fun main(args: Array<String>) {
             // The theme this window is drawn in: the app's once it is made,
             // the one the settings name until then.
             val startPalette = remember { paletteFor(settings.current, deviceDark.value) }
+            remember { OctoStrings.setLanguage(AppLanguage.fromCode(settings.current.appearance.language)) }
             val palette = ready?.app?.palette?.collectAsState()?.value ?: startPalette
             KeepDeviceMode(os, deviceDark, portal)
             CompositionLocalProvider(LocalWindowShown provides ((ready?.system?.windowVisible ?: !inTray) && !windowState.isMinimized)) {
@@ -547,12 +551,14 @@ fun main(args: Array<String>) {
             if (ready != null) {
                 val app = ready.app
                 val system = ready.system
-                val look by app.settings.collectSlice("windowLook") { it.appearance.textSize to it.appearance.calmMotion }
+                val look by app.settings.collectSlice("windowLook") { Triple(it.appearance.textSize, it.appearance.calmMotion, it.appearance.language) }
+                LaunchedEffect(look.third) { OctoStrings.setLanguage(AppLanguage.fromCode(look.third)) }
                 // Every word grows with the text size; nothing else does.
                 val density = LocalDensity.current
                 val words = textScale(look.first, systemText)
                 ProvideWindowLook(reduceMotion = look.second || systemCalm, focus = keyboard, arrows = arrows) {
                     CompositionLocalProvider(
+                        LocalOctoStrings provides OctoStrings.current,
                         LocalDensity provides Density(density.density, density.fontScale * words),
                         LocalTyping provides typing,
                         LocalSystem provides system,
