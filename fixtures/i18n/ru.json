@@ -598,6 +598,7 @@
     "settings.page.system_windows": "Окно и запуск",
     "settings.pitch": "Тональность",
     "settings.player_background": "Фон плеера",
+    "settings.playlist_covers": "Обложки плейлистов",
     "settings.queue": "Очередь",
     "settings.reduce_motion": "Уменьшить анимацию",
     "settings.reduce_motion_helper": "Фон и тексты песен не движутся. Включается само, если в системе отключены анимации.",
@@ -623,6 +624,12 @@
     "shortcut.liked": "Любимые",
     "shortcut.mix": "Микс альбомов",
     "shortcut.recent": "Недавние",
+    "swipe.add_to_queue": "Добавить в очередь",
+    "swipe.add_to_queue_detail": "В конец очереди",
+    "swipe.off": "Выкл",
+    "swipe.off_detail": "Свайп ничего не делает",
+    "swipe.play_next": "Играть следующим",
+    "swipe.play_next_detail": "После текущего трека",
     "shortcut.resume": "Продолжить",
     "shortcut.shuffle_all": "Перемешать все",
     "song_info.added": "Добавлен",
@@ -832,6 +839,12 @@
       "few": "{count} трека",
       "many": "{count} треков",
       "other": "{count} треков"
+    },
+    "playback.resume_window": {
+      "one": "за последнюю {count} минуту",
+      "few": "за последние {count} минуты",
+      "many": "за последние {count} минут",
+      "other": "за последние {count} минут"
     }
   }
 }

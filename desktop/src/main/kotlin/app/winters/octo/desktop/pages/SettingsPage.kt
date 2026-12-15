@@ -266,13 +266,13 @@ private fun AppearanceCards(app: AppState, settings: AppSettings) {
     }
     SettingsCard(strings["settings.covers"], OctoIcons.Playlists, id = "covers") {
         PictureChoiceRow(
-            PLAYLIST_COVERS_SETTING,
+            strings["settings.playlist_covers"],
             playlistCoverStyleHelp(look.playlistCovers),
             PlaylistCoverStyle.entries,
             look.playlistCovers,
             ::playlistCoverStyleName,
             { style -> appearance { it.copy(playlistCovers = style) } },
-            stable = "Playlist covers",
+            stable = PLAYLIST_COVERS_SETTING,
         ) { PlaylistCoverPicture(it) }
     }
     SettingsCard(strings["settings.motion"], OctoIcons.Wave, id = "motion") {

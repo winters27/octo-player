@@ -14,6 +14,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSessionService
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.player.PlayerPrefs
 
 // How long after headphones went away the music still comes back when they
@@ -23,7 +24,7 @@ import app.winters.octo.player.PlayerPrefs
 const val RESUME_WINDOW_MS = MediaSessionService.DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS
 
 // The settings' words for that window, so they say what the phone does.
-fun resumeWindowWords(): String = "in the last ${RESUME_WINDOW_MS / 60_000} minutes"
+fun resumeWindowWords(): String = OctoStrings.p("playback.resume_window", RESUME_WINDOW_MS / 60_000)
 
 // Headphones that can bring the music back: over a cable (a USB-C headset
 // counts), or over Bluetooth.

@@ -265,11 +265,11 @@ class LookStage(private val rule: ComposeTestRule, private val softwareOverlays:
         }
     }
 
-    fun shoot(folder: String, name: String) {
-        var screen = picture()
+    fun shoot(folder: String, name: String, softwareOverlay: Boolean = softwareOverlays) {
+        var screen = picture(softwareOverlay)
         for (look in 1..MostLooks) {
             settle(4)
-            val next = picture()
+            val next = picture(softwareOverlay)
             val still = next.sameAs(screen)
             screen = next
             if (still) break
@@ -279,7 +279,7 @@ class LookStage(private val rule: ComposeTestRule, private val softwareOverlays:
         file.outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun picture(): Bitmap {
+    private fun picture(softwareOverlay: Boolean = softwareOverlays): Bitmap {
         val windows = rule.onAllNodes(isRoot())
         val nodes = windows.fetchSemanticsNodes()
         val screen = windows[0].captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, true)
@@ -293,7 +293,7 @@ class LookStage(private val rule: ComposeTestRule, private val softwareOverlays:
                 view.getLocationOnScreen(loc)
                 val dx = (loc[0] - baseLoc[0]).toFloat()
                 val dy = (loc[1] - baseLoc[1]).toFloat()
-                if (softwareOverlays) {
+                if (softwareOverlay) {
                     canvas.save()
                     try {
                         canvas.translate(dx, dy)

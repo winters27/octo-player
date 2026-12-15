@@ -4,6 +4,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performSemanticsAction
@@ -90,7 +92,11 @@ class RussianLookShotsTest {
         stage.shoot("ru", "ru_android_appearance")
 
         stage.tap(OctoStrings.t("lang.row_title"))
-        stage.shoot("ru", "ru_android_language_picker")
+        val octoRoots = rule.onAllNodes(isRoot()).fetchSemanticsNodes()
+        val octoEnglish = rule.onAllNodes(hasText("English")).fetchSemanticsNodes(atLeastOneRootRequired = false)
+        check(octoEnglish.isNotEmpty() && octoRoots.size > 1) {
+            "Octo language picker did not open: roots=${octoRoots.size}, english=${octoEnglish.size}"
+        }
         stage.back()
 
         stage.tab(homeTab)
@@ -117,6 +123,11 @@ class RussianLookShotsTest {
         stage.shoot("ru", "ru_android_material_appearance")
 
         stage.tap(OctoStrings.t("lang.row_title"))
-        stage.shoot("ru", "ru_android_material_language_picker")
+        val materialRoots = rule.onAllNodes(isRoot()).fetchSemanticsNodes()
+        val materialEnglish = rule.onAllNodes(hasText("English")).fetchSemanticsNodes(atLeastOneRootRequired = false)
+        check(materialEnglish.isNotEmpty() && materialRoots.size > 1) {
+            "Material language picker did not open: roots=${materialRoots.size}, english=${materialEnglish.size}"
+        }
+        stage.shoot("ru", "ru_android_material_language_picker", softwareOverlay = true)
     }
 }
