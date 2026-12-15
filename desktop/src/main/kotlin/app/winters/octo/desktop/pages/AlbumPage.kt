@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.winters.octo.design.Corner
@@ -50,7 +51,9 @@ import app.winters.octo.desktop.ui.rememberOutside
 import app.winters.octo.desktop.ui.rememberListState
 import app.winters.octo.desktop.ui.rememberLoad
 import app.winters.octo.desktop.ui.show
+import app.winters.octo.discovery.ALBUM_FILL_IN_GAP_MS
 import app.winters.octo.discovery.ONLY_MY_SONGS
+import app.winters.octo.discovery.followAlbumFillIn
 import app.winters.octo.sort.SortList
 import app.winters.octo.subsonic.Album
 import app.winters.octo.subsonic.AlbumWithSongs
@@ -58,13 +61,11 @@ import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
-// How many more times an album page asks while Octo is still looking up the
-// songs the library lacks, and how long it waits between asks.
-private const val FILL_IN_TRIES = 3
-private const val FILL_IN_GAP_MS = 1_500L
+// How long an album page waits between fill-in asks; tests override it so they
+// finish at once.
+internal val LocalAlbumFillInGapMs = staticCompositionLocalOf { ALBUM_FILL_IN_GAP_MS }
 
 // An album and the artist's other albums, as the page shows them.
 class AlbumView(val album: AlbumWithSongs, val others: List<Album>)
@@ -97,16 +98,21 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
         // a few times, a moment apart, as the web player does, until they
         // come, and keeps what it has when an ask fails.
         var album by remember(view) { mutableStateOf(view.album) }
+        val fillInGapMs = LocalAlbumFillInGapMs.current
         LaunchedEffect(view) {
-            repeat(FILL_IN_TRIES) {
-                if (!album.octoFillInPending) return@LaunchedEffect
-                delay(FILL_IN_GAP_MS)
-                album = try {
-                    connection.client.album(id)
-                } catch (e: SubsonicException) {
-                    return@LaunchedEffect
-                }
-            }
+            followAlbumFillIn(
+                first = view.album,
+                gapMs = fillInGapMs,
+                pending = { it.octoFillInPending },
+                ask = {
+                    try {
+                        connection.client.album(id)
+                    } catch (e: SubsonicException) {
+                        null
+                    }
+                },
+                show = { album = it },
+            )
         }
         val whole = album.song
         // Octo lists every song of an album, those the library lacks too:

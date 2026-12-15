@@ -53,6 +53,7 @@ import app.winters.octo.catalog.isFind
 import app.winters.octo.catalog.rawQuery
 import app.winters.octo.discovery.ONLY_MY_SONGS
 import app.winters.octo.discovery.highlightWalk
+import app.winters.octo.discovery.pollAlbumFillIn
 import app.winters.octo.playback.ListSpec
 import app.winters.octo.playback.ListStart
 import app.winters.octo.playback.QUEUE_WINDOW
@@ -439,17 +440,18 @@ class AlbumViewModel @AssistedInject constructor(
     // a moment apart, as the web player does, until they come.
     private suspend fun askServer(songs: List<TrackEntity>) {
         if (songs.isEmpty() || songs.size > WHOLE_ALBUM_MAX) return
-        repeat(1 + FILL_IN_TRIES) { tried ->
-            if (tried > 0) delay(FILL_IN_GAP_MS)
-            val listing = try {
-                discovery.libraryAlbum(id, most = WHOLE_ALBUM_MAX)
-            } catch (e: SubsonicException) {
-                // Offline or refused: the library's songs are the album for now.
-                null
-            } ?: return
-            server.value = listing.songs
-            if (!listing.pending) return
-        }
+        pollAlbumFillIn(
+            pending = { it.pending },
+            ask = {
+                try {
+                    discovery.libraryAlbum(id, most = WHOLE_ALBUM_MAX)
+                } catch (e: SubsonicException) {
+                    // Offline or refused: the library's songs are the album for now.
+                    null
+                }
+            },
+            show = { server.value = it.songs },
+        )
     }
 
     // Has the server add every song here it lacks and not yet asked for:
@@ -586,11 +588,6 @@ private val RELEASE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 // The rows read at a time by a big album's walks.
 private const val WALK_PAGE = 500
-
-// How many more times the page asks while the server is still looking up the
-// album's songs the library lacks, and how long it waits between asks.
-private const val FILL_IN_TRIES = 3
-private const val FILL_IN_GAP_MS = 1_500L
 
 // How long a Play tapped before the album's songs are read waits for them.
 private const val PLAY_WAIT_MS = 10_000L
