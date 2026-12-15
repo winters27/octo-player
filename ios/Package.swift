@@ -33,7 +33,7 @@ let package = Package(
         // every build, debug ones too: the phone's mix runs here on the audio thread, and
         // unoptimized it overran the output's cycle through every Automix blend.
         .target(name: "OctoKit", dependencies: ["COpus", .target(name: "CSQLite", condition: .when(platforms: [.linux]))],
-                resources: [.copy("I18n")],
+                resources: [.copy("Locales")],
                 swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
         // libopus 1.5.2, the Xiph.Org reference Opus codec (BSD; its notice is COPYING here and in
         // About): it plays the Ogg Opus files a phone's own system cannot. Built from its C sources

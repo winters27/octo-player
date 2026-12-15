@@ -146,9 +146,9 @@ public final class OctoStrings: @unchecked Sendable {
     public static func rawCatalogData(for locale: OctoLocale) -> Data? {
         let name = locale.code
         let candidates: [URL?] = [
-            Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "I18n"),
+            Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Locales"),
             Bundle.module.url(forResource: name, withExtension: "json"),
-            Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "I18n"),
+            Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "Locales"),
             Bundle.main.url(forResource: name, withExtension: "json"),
         ]
         for url in candidates.compactMap({ $0 }) {
