@@ -26,8 +26,8 @@ struct LyricsPane: View {
 
     var body: some View {
         let state = store.state
-        let songId = store.song?.id
-        let displayed: LyricsState = (state == .hidden && songId == heldSongId) ? heldState : state
+        let songId = player.current?.id
+        let displayed = displayedState(state, songId: songId)
         ZStack {
             content(displayed)
                 .id(StateKey(displayed))
@@ -53,6 +53,10 @@ struct LyricsPane: View {
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .background(RefreshRateReader(hz: $refreshHz))
         .octoOverArt()
+    }
+
+    private func displayedState(_ state: LyricsState, songId: String?) -> LyricsState {
+        (state == .hidden && songId == heldSongId) ? heldState : state
     }
 
     private func noteVisibleState(_ state: LyricsState, songId: String?) {

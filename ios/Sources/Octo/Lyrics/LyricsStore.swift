@@ -220,14 +220,14 @@ final class LyricsStore {
     /// pick is tried again next time.
     func cachedAnswer(_ songId: String, resumed: Bool) -> LyricsAnswer? {
         let choice = choices.current(songId)
-        if choice.hidden { return .none }
+        if choice.hidden { return LyricsAnswer.none }
         return answers.cached(songId, picked: choice.pick?.encoded, onlineAllowed: online, resumed: resumed)
     }
 
     func answerFor(_ song: LyricsSong, resumed: Bool) async throws -> LyricsAnswer {
         let choice = choices.current(song.id)
         let onlineAllowed = online
-        if choice.hidden { return .none }
+        if choice.hidden { return LyricsAnswer.none }
         let picked = choice.pick?.encoded
         return try await answers.answer(song.id, picked: picked, onlineAllowed: onlineAllowed, resumed: resumed, away: { [weak self] in
             self?.away ?? true
