@@ -275,5 +275,250 @@ import Testing
             .deletingLastPathComponent().deletingLastPathComponent()
         let entitlements = try String(contentsOf: ios.appendingPathComponent("Octo.entitlements"), encoding: .utf8)
         #expect(!entitlements.contains("com.apple.developer.carplay-audio"))
+
+        #expect(carPlay.contains("CarPlayAlphabetBuckets.partition("))
+        #expect(carPlay.contains("CarPlayResumeRow.evaluate("))
+        #expect(carPlay.contains("player.onExternalPlayStarted"))
+        #expect(carPlay.contains("OctoStrings.p(\"count.albums\""))
+        #expect(carPlay.contains("OctoStrings.p(\"count.artists\""))
+        #expect(carPlay.contains("OctoStrings.t(\"carplay.resume_queue\")"))
+
+        let playerSrc = try LaunchSourceTests.code(at: "Octo/Player/Player.swift", in: sources)
+        let playFromSearch = try #require(LaunchSourceTests.block("func playFromSearch(", in: playerSrc))
+        #expect(!playFromSearch.contains("engine.clear()"), "playFromSearch must never destroy an active queue on miss")
+        #expect(playFromSearch.contains("await saveQueueAndWait()"))
+
+        let actionsSrc = try LaunchSourceTests.code(at: "Octo/System/SystemActions.swift", in: sources)
+        #expect(!actionsSrc.contains("player.play(ids:"), "SystemActions must await player.playNow(ids:), not fire-and-forget player.play(ids:)")
+    }
+
+    // MARK: CarPlayAlphabetBuckets
+
+    @Test func alphabetBucketsFlatWhenWithinLimit() {
+        let empty = CarPlayAlphabetBuckets.partition([String](), sortKey: { $0 }, maxItems: 12, maxSubLevels: 1)
+        #expect(empty == .flat([]))
+
+        let one = CarPlayAlphabetBuckets.partition(["Adele"], sortKey: { $0 }, maxItems: 12, maxSubLevels: 1)
+        #expect(one == .flat(["Adele"]))
+
+        let twelve = (1...12).map { "Album \($0)" }
+        let layout12 = CarPlayAlphabetBuckets.partition(twelve, sortKey: { $0 }, maxItems: 12, maxSubLevels: 1)
+        #expect(layout12 == .flat(twelve))
+
+        let twentyFour = (1...24).map { "Artist \($0)" }
+        let layout24 = CarPlayAlphabetBuckets.partition(twentyFour, sortKey: { $0 }, maxItems: 50, maxSubLevels: 0)
+        #expect(layout24 == .flat(twentyFour))
+    }
+
+    @Test func alphabetBucketsNormalizeArticlesDiacriticsCyrillicAndHashOrder() {
+        #expect(CarPlayAlphabetBuckets.letter(for: "The Beatles") == "B")
+        #expect(CarPlayAlphabetBuckets.letter(for: "A Tribe Called Quest") == "T")
+        #expect(CarPlayAlphabetBuckets.letter(for: "An Honest Mistake") == "H")
+        #expect(CarPlayAlphabetBuckets.letter(for: "Édith Piaf") == "E")
+        #expect(CarPlayAlphabetBuckets.letter(for: "Ёлка") == "Е")
+        #expect(CarPlayAlphabetBuckets.letter(for: "21 Savage") == "#")
+        #expect(CarPlayAlphabetBuckets.letter(for: "!!! (Chk Chk Chk)") == "#")
+
+        let mixed = [
+            "21 Savage",
+            "Ёлка",
+            "Аквариум",
+            "Édith Piaf",
+            "The Beatles",
+            "Adele",
+            "Zedd",
+            "Янка",
+            "100 gecs",
+            "Björk",
+            "Coldplay",
+            "Drake",
+            "Eminem",
+        ]
+        let layout = CarPlayAlphabetBuckets.partition(mixed, sortKey: { $0 }, maxItems: 12, maxSubLevels: 1)
+        guard case .buckets(let buckets) = layout else {
+            Issue.record("Expected buckets for 13 items with maxItems 12")
+            return
+        }
+        #expect(buckets.count <= 12)
+        #expect(buckets.last?.title == "#")
+        #expect(buckets.last?.items.count == 2)
+
+        // Latin comes before Cyrillic, which comes before "#".
+        let flattened = buckets.flatMap(\.items)
+        #expect(Set(flattened) == Set(mixed))
+        let zeddIdx = flattened.firstIndex(of: "Zedd")!
+        let akvariumIdx = flattened.firstIndex(of: "Аквариум")!
+        let yolkaIdx = flattened.firstIndex(of: "Ёлка")!
+        let savageIdx = flattened.firstIndex(of: "21 Savage")!
+        #expect(zeddIdx < akvariumIdx)
+        #expect(akvariumIdx < yolkaIdx)
+        #expect(yolkaIdx < savageIdx)
+    }
+
+    @Test func alphabetBucketsCover25To2500AlbumsUnderDrivingAndParkedLimits() {
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        func makeItems(count: Int) -> [String] {
+            (0..<count).map { idx in
+                let ch = letters[idx % letters.count]
+                let sub = letters[(idx / letters.count) % letters.count]
+                let third = letters[(idx / (letters.count * letters.count)) % letters.count]
+                return idx % 50 == 49 ? "\(idx) Numeric Album" : "\(ch)\(sub)\(third) Album \(idx)"
+            }
+        }
+
+        for size in [24, 25, 200, 2_500] {
+            let items = makeItems(count: size)
+            for maxItems in [12, 50] {
+                let layout = CarPlayAlphabetBuckets.partition(items, sortKey: { $0 }, maxItems: maxItems, maxSubLevels: 1)
+                if size <= maxItems {
+                    guard case .flat(let flat) = layout else {
+                        Issue.record("Expected flat for size \(size) <= \(maxItems)")
+                        return
+                    }
+                    #expect(flat.count == size)
+                    continue
+                }
+                guard case .buckets(let buckets) = layout else {
+                    Issue.record("Expected buckets for size \(size) > \(maxItems)")
+                    return
+                }
+                #expect(buckets.count <= maxItems)
+                // Every input item is partitioned into exactly one bucket.
+                let allBucketed = buckets.flatMap(\.items)
+                #expect(allBucketed.count == size)
+                #expect(Set(allBucketed) == Set(items))
+                // Distinct deterministic ids.
+                #expect(Set(buckets.map(\.id)).count == buckets.count)
+
+                var reachable = 0
+                for bucket in buckets {
+                    if bucket.subBuckets.isEmpty {
+                        reachable += min(bucket.items.count, maxItems)
+                    } else {
+                        #expect(bucket.subBuckets.count <= maxItems)
+                        #expect(bucket.subBuckets.flatMap(\.items).count == bucket.items.count)
+                        for sub in bucket.subBuckets {
+                            // Albums depth <= 5: sub-buckets never nest another sub-bucket level.
+                            #expect(sub.subBuckets.isEmpty)
+                            reachable += min(sub.items.count, maxItems)
+                        }
+                    }
+                }
+                if maxItems == 50 || size <= 200 {
+                    #expect(reachable == size, "Expected 100% reachability for size=\(size) maxItems=\(maxItems), got \(reachable)")
+                } else {
+                    #expect(reachable > maxItems * maxItems, "Driving mode should reach far beyond flat limit")
+                }
+            }
+        }
+    }
+
+    @Test func alphabetBucketsArtistsNeverExceedDepthFiveAndSplitHotLettersAtLevelOne() {
+        // 18 letters used, maxItems = 24, "S" has 30 artists: spare slots must split "S" directly at Level 1.
+        var artists: [String] = []
+        let usedLetters = Array("ABCDEFGHIJKLMNOPQR")
+        for ch in usedLetters {
+            artists.append("\(ch) Artist")
+        }
+        let sPrefixes = Array("abcdefghijklmnopqrstuvwxyz")
+        for i in 0..<30 {
+            let second = sPrefixes[i % sPrefixes.count]
+            let third = sPrefixes[(i * 7) % sPrefixes.count]
+            artists.append("S\(second)\(third) Artist \(i)")
+        }
+
+        let layout = CarPlayAlphabetBuckets.partition(artists, sortKey: { $0 }, maxItems: 24, maxSubLevels: 0)
+        guard case .buckets(let buckets) = layout else {
+            Issue.record("Expected buckets")
+            return
+        }
+        #expect(buckets.count <= 24)
+        for bucket in buckets {
+            #expect(bucket.subBuckets.isEmpty, "Artists (maxSubLevels = 0) must never create Level-3 sub-buckets")
+            #expect(bucket.items.count <= 24, "Hot letter S should split so every bucket fits <= 24 (got \(bucket.title): \(bucket.items.count))")
+        }
+        let sBuckets = buckets.filter { $0.title.hasPrefix("S") }
+        #expect(sBuckets.count >= 2, "Expected hot letter S to split into prefix ranges at Level 1")
+        #expect(Set(buckets.flatMap(\.items)) == Set(artists))
+
+        // Stress test: 2,500 artists parked (maxItems = 50) and 200 "S" artists driving (maxItems = 12).
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        let parkedArtists = (0..<2_500).map { i in
+            "\(letters[i % 26])\(letters[(i / 26) % 26])\(letters[(i / 676) % 26]) Band \(i)"
+        }
+        let parkedLayout = CarPlayAlphabetBuckets.partition(parkedArtists, sortKey: { $0 }, maxItems: 50, maxSubLevels: 0)
+        guard case .buckets(let parkedBuckets) = parkedLayout else {
+            Issue.record("Expected buckets for 2,500 parked artists")
+            return
+        }
+        #expect(parkedBuckets.count <= 50)
+        #expect(parkedBuckets.allSatisfy { $0.subBuckets.isEmpty })
+        #expect(Set(parkedBuckets.flatMap(\.items)).count == 2_500)
+
+        let drivingHotS = (0..<200).map { i in "SameName \(i)" }
+        let drivingLayout = CarPlayAlphabetBuckets.partition(drivingHotS, sortKey: { $0 }, maxItems: 12, maxSubLevels: 0)
+        guard case .buckets(let drivingBuckets) = drivingLayout else {
+            Issue.record("Expected buckets for 200 S artists driving")
+            return
+        }
+        #expect(drivingBuckets.count <= 12)
+        #expect(drivingBuckets.allSatisfy { $0.subBuckets.isEmpty })
+        #expect(drivingBuckets.flatMap(\.items).count == 200)
+    }
+
+    // MARK: CarPlayResumeRow & CarPlayResumeKey
+
+    @Test func resumeRowEvaluatesPausedPlayingRestoringOfflineAndRadioStates() {
+        // Hidden while playing, restoring, or empty queue.
+        #expect(CarPlayResumeRow.evaluate(
+            titleLabel: "Resume queue", trackId: "t-1", trackTitle: "Track", artist: "Artist",
+            index: 0, count: 5, isPlaying: true, restoring: false, online: true, isPlayableOffline: true
+        ) == nil)
+        #expect(CarPlayResumeRow.evaluate(
+            titleLabel: "Resume queue", trackId: "t-1", trackTitle: "Track", artist: "Artist",
+            index: 0, count: 5, isPlaying: false, restoring: true, online: true, isPlayableOffline: true
+        ) == nil)
+        #expect(CarPlayResumeRow.evaluate(
+            titleLabel: "Resume queue", trackId: "t-1", trackTitle: "Track", artist: "Artist",
+            index: 0, count: 0, isPlaying: false, restoring: false, online: true, isPlayableOffline: true
+        ) == nil)
+
+        // Hidden offline when current track is not locally playable.
+        #expect(CarPlayResumeRow.evaluate(
+            titleLabel: "Resume queue", trackId: "t-1", trackTitle: "Track", artist: "Artist",
+            index: 2, count: 10, isPlaying: false, restoring: false, online: false, isPlayableOffline: false
+        ) == nil)
+
+        // Shown offline when current track is downloaded / on phone.
+        let offlineOk = CarPlayResumeRow.evaluate(
+            titleLabel: "Resume queue", trackId: "t-1", trackTitle: "Midnight", artist: "Coldplay",
+            index: 2, count: 10, isPlaying: false, restoring: false, online: false, isPlayableOffline: true
+        )
+        #expect(offlineOk?.title == "Resume queue")
+        #expect(offlineOk?.detail == "Midnight \u{00B7} Coldplay (3/10)")
+
+        // Omits empty artist cleanly.
+        let noArtist = CarPlayResumeRow.evaluate(
+            titleLabel: "Resume queue", trackId: "t-2", trackTitle: "Intro", artist: "  ",
+            index: 0, count: 1, isPlaying: false, restoring: false, online: true, isPlayableOffline: false
+        )
+        #expect(noArtist?.detail == "Intro (1/1)")
+
+        // Live radio shows station name and hides offline.
+        let rId = radioId("https://stream.example.com/live", "Jazz FM")
+        let onlineRadio = CarPlayResumeRow.evaluate(
+            titleLabel: "Resume queue", trackId: rId, trackTitle: "Song", artist: "Artist",
+            stationName: "Jazz FM", index: 0, count: 1, isPlaying: false, restoring: false, online: true, isPlayableOffline: false
+        )
+        #expect(onlineRadio?.detail == "Jazz FM")
+        #expect(CarPlayResumeRow.evaluate(
+            titleLabel: "Resume queue", trackId: rId, trackTitle: "Song", artist: "Artist",
+            stationName: "Jazz FM", index: 0, count: 1, isPlaying: false, restoring: false, online: false, isPlayableOffline: false
+        ) == nil)
+
+        // CarPlayResumeKey equality detects play/pause & index changes.
+        let k1 = CarPlayResumeKey(hasQueue: true, isPlaying: false, trackId: "t-1", index: 2, count: 10)
+        let k2 = CarPlayResumeKey(hasQueue: true, isPlaying: true, trackId: "t-1", index: 2, count: 10)
+        #expect(k1 != k2)
     }
 }

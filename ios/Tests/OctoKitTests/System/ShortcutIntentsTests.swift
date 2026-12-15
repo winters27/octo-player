@@ -384,6 +384,84 @@ struct ShortcutIntentsTests {
         #expect(createdSkipped.dialog.contains("1 song was skipped"))
     }
 
+    @Test func albumArtistRefsAndNewShortcutModelsRoundTrip() throws {
+        let album = AlbumRef(
+            id: "al-1",
+            title: "Random Access Memories",
+            artist: "Daft Punk",
+            year: 2013,
+            songCount: 13,
+            inLibrary: true
+        )
+        #expect(album.subtitle == "Daft Punk \u{00B7} 13 songs")
+        let singleSongAlbum = AlbumRef(id: "al-2", title: "Single", artist: "", songCount: 1)
+        #expect(singleSongAlbum.subtitle == "1 song")
+        let bareAlbum = AlbumRef(id: "al-3", title: "Unknown", artist: "  ", songCount: 0)
+        #expect(bareAlbum.subtitle == "Album")
+        let decodedAlbum = try JSONDecoder().decode(AlbumRef.self, from: JSONEncoder().encode(album))
+        #expect(decodedAlbum == album)
+
+        let artist = OctoSystem.ArtistRef(id: "ar-1", name: "Daft Punk", albumCount: 4, songCount: 42)
+        #expect(artist.subtitle == "42 songs")
+        let albumOnlyArtist = OctoSystem.ArtistRef(id: "ar-2", name: "New Artist", albumCount: 1, songCount: 0)
+        #expect(albumOnlyArtist.subtitle == "1 album")
+        let bareArtist = OctoSystem.ArtistRef(id: "ar-3", name: "Empty", albumCount: 0, songCount: 0)
+        #expect(bareArtist.subtitle == "Artist")
+        let decodedArtist = try JSONDecoder().decode(OctoSystem.ArtistRef.self, from: JSONEncoder().encode(artist))
+        #expect(decodedArtist == artist)
+
+        #expect(ShortcutQueueMode.allCases == [.playNow, .playNext, .addToQueue])
+        #expect(ShortcutClearQueueScope.allCases == [.upcoming, .all])
+        #expect(ShortcutSleepTimerMode.allCases == [.minutes, .endOfSong, .afterSongs, .off])
+
+        let song = ShortcutSongRef(id: "lib:1", title: "Instant Crush", artist: "Daft Punk", inLibrary: true)
+        let playRes = ShortcutPlayCollectionResult(firstSong: song, dialog: "Playing \"Random Access Memories\".")
+        #expect(try JSONDecoder().decode(ShortcutPlayCollectionResult.self, from: JSONEncoder().encode(playRes)) == playRes)
+
+        let dlRes = ShortcutDownloadAlbumResult(album: album, dialog: "Downloading \"Random Access Memories\".")
+        #expect(try JSONDecoder().decode(ShortcutDownloadAlbumResult.self, from: JSONEncoder().encode(dlRes)) == dlRes)
+    }
+
+    @Test func shortcutEntityMatcherRanksAlbumsArtistsAndPlaylistsWithConfidenceFloors() {
+        let albums: [ShortcutAlbumCandidate] = [
+            ShortcutAlbumCandidate(id: "online-album:dup", title: "Views", artist: "Drake", songCount: 20, inLibrary: false, isOnline: true, serverId: "dup"),
+            ShortcutAlbumCandidate(id: "lib:wrong-artist", title: "Views", artist: "Other Band", songCount: 10, inLibrary: true),
+            ShortcutAlbumCandidate(id: "lib:drake-views", title: "Views", artist: "Drake", songCount: 20, inLibrary: true),
+            ShortcutAlbumCandidate(id: "lib:unrelated", title: "Discovery", artist: "Daft Punk", songCount: 14, inLibrary: true),
+        ]
+
+        let rankedAlbums = ShortcutEntityMatcher.rankAlbums(albums, title: "Views", artist: "Drake")
+        #expect(rankedAlbums.first?.id == "lib:drake-views")
+        #expect(!rankedAlbums.contains(where: { $0.id == "online-album:dup" }), "online duplicate of library album must be deduplicated")
+        #expect(!rankedAlbums.contains(where: { $0.id == "lib:unrelated" }))
+
+        // Wrong artist only must fail the confidence floor when artist is supplied.
+        let wrongOnly = [ShortcutAlbumCandidate(id: "lib:wrong", title: "Views", artist: "Other Band", inLibrary: true)]
+        #expect(ShortcutEntityMatcher.bestAlbum(wrongOnly, title: "Views", artist: "Drake") == nil)
+        #expect(ShortcutEntityMatcher.bestAlbum(albums, title: "Views", artist: "Drake")?.id == "lib:drake-views")
+        #expect(ShortcutEntityMatcher.bestAlbum(albums, title: "Discovery", artist: nil)?.id == "lib:unrelated")
+
+        let artists: [ShortcutArtistCandidate] = [
+            ShortcutArtistCandidate(id: "ar:1", name: "The Weeknd", albumCount: 6, songCount: 90),
+            ShortcutArtistCandidate(id: "ar:2", name: "Weekend Players", albumCount: 2, songCount: 20),
+            ShortcutArtistCandidate(id: "ar:3", name: "Drake", albumCount: 8, songCount: 120),
+        ]
+        #expect(ShortcutEntityMatcher.bestArtist(artists, name: "Weeknd")?.id == "ar:1")
+        #expect(ShortcutEntityMatcher.bestArtist(artists, name: "drake")?.id == "ar:3")
+        #expect(ShortcutEntityMatcher.bestArtist(artists, name: "Nonexistent") == nil)
+
+        let playlists: [ShortcutPlaylistCandidate] = [
+            ShortcutPlaylistCandidate(id: "pl:1", name: "Road Trip Mix", songCount: 30),
+            ShortcutPlaylistCandidate(id: "pl:2", name: "Road-Trip!", songCount: 15),
+            ShortcutPlaylistCandidate(id: "pl:3", name: "Late Night Vibes", songCount: 12),
+        ]
+        #expect(ShortcutEntityMatcher.bestPlaylist(playlists, name: "road trip")?.id == "pl:2")
+        #expect(ShortcutEntityMatcher.bestPlaylist(playlists, name: "Road Trip Mix")?.id == "pl:1")
+        #expect(ShortcutEntityMatcher.bestPlaylist(playlists, name: "Late Night")?.id == "pl:3")
+        #expect(ShortcutEntityMatcher.bestPlaylist(playlists, name: "Vibes")?.id == "pl:3")
+        #expect(ShortcutEntityMatcher.bestPlaylist(playlists, name: "Missing") == nil)
+    }
+
     // MARK: - Source-Level Static Guardrails
 
     private static func iosSourcesRoot() throws -> URL {
@@ -424,6 +502,7 @@ struct ShortcutIntentsTests {
             "SearchSongsIntent",
             "AddSongToLibraryIntent",
             "AddSongToPlaylistIntent",
+            "RemoveSongFromPlaylistIntent",
             "CreatePlaylistIntent",
             "GetPlaylistsIntent",
             "TogglePlayPauseIntent",
@@ -433,11 +512,29 @@ struct ShortcutIntentsTests {
             "SetShuffleIntent",
             "SetRepeatIntent",
             "LikeCurrentSongIntent",
+            "UnlikeCurrentSongIntent",
             "GetCurrentSongIntent",
+            "GetQueueIntent",
+            "ClearQueueIntent",
+            "DownloadAlbumIntent",
+            "SetSleepTimerIntent",
+            "PlayPlaylistIntent",
+            "PlayAlbumIntent",
+            "PlayArtistIntent",
         ]
         for intentName in expectedIntents {
             #expect(shortcuts.contains("struct \(intentName):"), "Missing \(intentName)")
         }
+        #expect(shortcuts.contains("struct AlbumEntity: AppEntity"))
+        #expect(shortcuts.contains("struct AlbumEntityQuery: EntityStringQuery"))
+        #expect(shortcuts.contains("struct ArtistEntity: AppEntity"))
+        #expect(shortcuts.contains("struct ArtistEntityQuery: EntityStringQuery"))
+        #expect(shortcuts.contains("enum ShortcutQueueModeEnum: String, AppEnum"))
+        #expect(shortcuts.contains("enum ShortcutClearQueueScopeEnum: String, AppEnum"))
+        #expect(shortcuts.contains("enum ShortcutSleepTimerModeEnum: String, AppEnum"))
+
+        let intentHost = try String(contentsOf: root.appendingPathComponent("OctoIntents/IntentHost.swift"), encoding: .utf8)
+        #expect(!intentHost.contains("import AppIntents"), "OctoIntents/IntentHost.swift must remain free of import AppIntents")
 
         let playback = try String(contentsOf: root.appendingPathComponent("OctoIntents/PlaybackIntents.swift"), encoding: .utf8)
         #expect(playback.contains("struct PlayIntent: AudioPlaybackIntent"))
@@ -451,6 +548,7 @@ struct ShortcutIntentsTests {
 
         let stores = try String(contentsOf: root.appendingPathComponent("Octo/Data/Stores.swift"), encoding: .utf8)
         #expect(stores.contains("func addAndWait("))
+        #expect(stores.contains("func removeAndWait("))
         #expect(stores.contains("await sync.flush("))
         #expect(stores.contains("store.playlistItems(id)"))
 
@@ -458,6 +556,13 @@ struct ShortcutIntentsTests {
         #expect(downloads.contains("func adoptedId(for songId: String) -> String?"))
         #expect(downloads.contains("func watchingForShortcut(_ songId: String)"))
         #expect(downloads.contains("func addOutsideForShortcut(_ song: Song)"))
+        #expect(downloads.contains("func addOutsideAlbumForShortcut("))
+
+        let offlineDownloads = try String(contentsOf: root.appendingPathComponent("Octo/Data/OfflineDownloads.swift"), encoding: .utf8)
+        #expect(offlineDownloads.contains("func downloadAlbumAndWait("))
+
+        let playerFile = try String(contentsOf: root.appendingPathComponent("Octo/Player/Player.swift"), encoding: .utf8)
+        #expect(playerFile.contains("func clearQueueNow() async"))
 
         let actions = try String(contentsOf: root.appendingPathComponent("Octo/System/SystemActions.swift"), encoding: .utf8)
         #expect(actions.contains("data.downloads.adoptedId(for:"))
@@ -477,12 +582,20 @@ struct ShortcutIntentsTests {
         let paths = [
             "OctoSystem/ShortcutModels.swift",
             "OctoKit/System/ShortcutSongMatcher.swift",
+            "OctoKit/System/ShortcutEntityMatcher.swift",
+            "OctoKit/Playback/CarPlayRules.swift",
+            "OctoKit/Playback/CarPlayAlphabetBuckets.swift",
+            "OctoKit/Playback/VoiceAsk.swift",
             "OctoIntents/IntentHost.swift",
             "OctoIntents/PlaybackIntents.swift",
+            "Octo/Playback/CarPlay.swift",
             "Octo/System/ShortcutIntents.swift",
             "Octo/System/SystemActions.swift",
+            "Octo/System/SystemEntries.swift",
+            "Octo/System/SiriMedia.swift",
             "Octo/System/OctoShortcuts.swift",
             "Octo/Data/Stores.swift",
+            "Octo/Data/OfflineDownloads.swift",
             "Octo/Data/PlaylistSync.swift",
             "Octo/Data/ListeningSync.swift",
             "Octo/Discovery/Downloads.swift",

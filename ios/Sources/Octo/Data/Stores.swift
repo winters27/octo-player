@@ -330,6 +330,15 @@ final class PlaylistStore {
         }
     }
 
+    /// Removes playlist item rows and awaits both local persistence and immediate server sync so
+    /// background Shortcuts edits persist reliably before iOS suspends the process.
+    @discardableResult
+    func removeAndWait(_ id: String, itemIds: [Int64]) async throws -> PlaylistSyncOutcome {
+        guard !itemIds.isEmpty else { return .localOnlyPlaylist }
+        try await library.store.removeItemsFromPlaylist(id, itemIds: itemIds, now: epochNowMs())
+        return await sync.flush(id)
+    }
+
     /// Puts a song taken out back in the place it had.
     func restore(_ id: String, row: PlaylistItem) {
         Task {

@@ -101,6 +101,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     private var playbackWatch: Watch<PlaybackStamp?>?
     private var languageWatch: Watch<OctoLocale>?
     private var refreshTask: Task<Void, Never>?
+    private var resumeRefreshTask: Task<Void, Never>?
     private var stationsTask: Task<Void, Never>?
     private var cachedStations: [Station] = []
     private var lastStationContext: StationContext?
@@ -116,6 +117,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     private var activeDetailId: String?
     private weak var activeDetailTemplate: CPListTemplate?
     private var lastNowPlayingKey: NowPlayingButtonKey?
+    private var lastResumeKey: CarPlayResumeKey?
 
     private final class TrackedList {
         weak var template: CPListTemplate?
@@ -225,6 +227,13 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         CPNowPlayingTemplate.shared.add(self)
         player.onLibraryChanged = { [weak self] in self?.scheduleReload() }
         player.onHeartChange = { [weak self] _ in self?.updateNowPlaying() }
+        player.onExternalPlayStarted = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.stopped else { return }
+                await self.presentNowPlaying()
+            }
+        }
+        lastResumeKey = currentResumeKey()
         updateNowPlaying()
         reload()
         refreshStationsIfNeeded(force: true)
@@ -273,6 +282,8 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         CPNowPlayingTemplate.shared.remove(self)
         refreshTask?.cancel()
         refreshTask = nil
+        resumeRefreshTask?.cancel()
+        resumeRefreshTask = nil
         stationsTask?.cancel()
         stationsTask = nil
         copyWatch?.stop()
@@ -286,6 +297,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         tabBar = nil
         player.onLibraryChanged = nil
         player.onHeartChange = nil
+        player.onExternalPlayStarted = nil
         askingDownloadTrackIds.removeAll()
         lastStationContext = nil
         upNextTemplate = nil
@@ -293,6 +305,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         activeDetailId = nil
         activeDetailTemplate = nil
         lastNowPlayingKey = nil
+        lastResumeKey = nil
     }
 
     private var data: DataServices? { player.data }
@@ -405,6 +418,29 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         }
     }
 
+    private func currentResumeKey() -> CarPlayResumeKey {
+        let item = player.currentItem
+        let offlinePlayable = item.map { isQueueItemLocallyPlayable($0, localTrackIds: nil) } ?? false
+        return CarPlayResumeKey(
+            hasQueue: !player.items.isEmpty,
+            isPlaying: player.isPlaying,
+            restoring: player.restoring,
+            trackId: item?.trackId,
+            index: player.index,
+            count: player.items.count,
+            isPlayableOffline: offlinePlayable
+        )
+    }
+
+    private func isQueueItemLocallyPlayable(_ item: QueueItem, localTrackIds: Set<String>?) -> Bool {
+        if item.isRadioStation { return false }
+        if isOpenedFile(item.trackId) { return true }
+        if data?.offline.done.contains(item.trackId) == true { return true }
+        if item.uri.hasPrefix("file://") { return true }
+        if let localTrackIds, localTrackIds.contains(item.trackId) { return true }
+        return false
+    }
+
     private func playbackChanged() {
         guard !stopped else { return }
         updateNowPlaying()
@@ -412,6 +448,15 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             fillUpNext(upNext)
         }
         refreshPlayingIndicators()
+        let resumeKey = currentResumeKey()
+        if resumeKey != lastResumeKey {
+            lastResumeKey = resumeKey
+            resumeRefreshTask?.cancel()
+            resumeRefreshTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled, !self.stopped else { return }
+                await self.fillRecent()
+            }
+        }
     }
 
     private func registerTrackedRows(_ rows: [(id: String, row: CPListItem)], for template: CPListTemplate, persistent: Bool = false) {
@@ -495,11 +540,24 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         guard !stopped, let data else { return }
         let library = data.library
         let online = data.connectivity.online
-        let played = await library.recentlyPlayedAlbums(limit: 20)
-        let added = await library.recentAlbums(limit: 20)
-        let songs = await library.mostPlayedTracks(limit: 20)
+        let playedRaw = await library.recentlyPlayedAlbums(limit: 20)
+        let addedRaw = await library.recentAlbums(limit: 20)
+        let historyRaw = await library.history(limit: 20)
+        let mostPlayedRaw = await library.mostPlayedTracks(limit: 20)
         let downloadedCount = data.offline.done.count
         let localTracks = online ? [] : await localPlayableTracks(data)
+        let localTrackIds = Set(localTracks.map(\.id))
+        let playableAlbumIds = Set(localTracks.map(\.albumId).filter { !$0.isEmpty })
+        let played = online ? playedRaw : playedRaw.filter { playableAlbumIds.contains($0.id) }
+        let added = online ? addedRaw : addedRaw.filter { playableAlbumIds.contains($0.id) }
+        var seenRecentIds = Set<String>()
+        let recentSongs = historyRaw.map(\.track).filter { track in
+            guard seenRecentIds.insert(track.id).inserted else { return false }
+            return online || localTrackIds.contains(track.id)
+        }
+        let mostPlayedSongs = online ? mostPlayedRaw : mostPlayedRaw.filter { localTrackIds.contains($0.id) }
+        let likedCount = online ? await library.likedCount() : 0
+        let offlineLiked = online ? [] : localTracks.filter { data.likes.liked.contains($0.id) }
         let hasPlayable = online ? (await library.trackCount() > 0) : !localTracks.isEmpty
         guard !stopped else { return }
 
@@ -513,11 +571,55 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             sectionsUsed += 1
         }
 
-        // Quick Play actions: omit play rows when 0 playable songs exist so there are no dead taps.
+        // Quick Play actions: Queue Resume first when paused with a queue, then Liked Songs,
+        // Shuffle all, Recently added, Album mix, and Downloaded.
         var quickItems: [CPListTemplateItem] = []
+        if let currentItem = player.currentItem {
+            let stationName = currentItem.isRadioStation ? (player.live?.station ?? currentItem.title) : nil
+            let resumeModel = CarPlayResumeRow.evaluate(
+                titleLabel: OctoStrings.t("carplay.resume_queue"),
+                trackId: currentItem.trackId,
+                trackTitle: currentItem.title,
+                artist: currentItem.artist,
+                stationName: stationName,
+                artwork: currentItem.artwork,
+                index: player.index,
+                count: player.items.count,
+                isPlaying: player.isPlaying,
+                restoring: player.restoring,
+                online: online,
+                isPlayableOffline: isQueueItemLocallyPlayable(currentItem, localTrackIds: localTrackIds)
+            )
+            if let resumeModel {
+                quickItems.append(item(resumeModel.title, resumeModel.detail, resumeModel.artwork, symbol: "play.circle.fill") { [weak self] in
+                    guard let self else { return }
+                    if self.player.engine.state == .ended {
+                        self.player.engine.seek(to: self.player.engine.queue.current)
+                    }
+                    self.player.resume()
+                    await self.presentNowPlaying()
+                })
+            }
+        }
+        if online && likedCount > 0 {
+            let likedTitle = OctoStrings.t("library.liked_songs")
+            let likedDetail = OctoStrings.t("carplay.liked_shuffle_detail", ["songs": songCount(likedCount)])
+            quickItems.append(item(likedTitle, likedDetail, nil, symbol: "heart.fill") { [weak self] in
+                guard let self, let lib = self.data?.library else { return }
+                let ids = await lib.likedTracks().map(\.id)
+                await self.play(ids, from: 0, name: likedTitle, shuffled: true)
+            })
+        } else if !online && !offlineLiked.isEmpty {
+            let likedTitle = OctoStrings.t("library.liked_songs")
+            let likedDetail = OctoStrings.t("carplay.liked_offline_detail", ["songs": songCount(offlineLiked.count)])
+            let offlineLikedIds = offlineLiked.map(\.id)
+            quickItems.append(item(likedTitle, likedDetail, nil, symbol: "heart.fill") { [weak self] in
+                await self?.play(offlineLikedIds, from: 0, name: likedTitle, shuffled: true)
+            })
+        }
         if hasPlayable {
             if online {
-                quickItems.append(item("Shuffle all", nil, nil, symbol: "shuffle") { [weak self] in
+                quickItems.append(item(OctoStrings.t("carplay.shuffle_all"), nil, nil, symbol: "shuffle") { [weak self] in
                     guard let self else { return }
                     let loaded = await self.player.shuffleLibraryNow()
                     guard !Task.isCancelled, !self.stopped else { return }
@@ -527,10 +629,10 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
                         self.showAlert("No songs to play")
                     }
                 })
-                quickItems.append(item("Recently added", "Play newest albums", nil, symbol: "clock.arrow.circlepath") { [weak self] in
+                quickItems.append(item(OctoStrings.t("carplay.recently_added"), "Play newest albums", nil, symbol: "clock.arrow.circlepath") { [weak self] in
                     guard let self, let lib = self.data?.library else { return }
                     let (ids, shuffled) = await QuickPicks(library: lib).songs(.recentlyAdded)
-                    await self.play(ids, from: 0, name: "Recently added", shuffled: shuffled)
+                    await self.play(ids, from: 0, name: OctoStrings.t("carplay.recently_added"), shuffled: shuffled)
                 })
                 quickItems.append(item("Album mix", nil, nil, symbol: "square.stack.fill") { [weak self] in
                     guard let self, let lib = self.data?.library else { return }
@@ -539,13 +641,13 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
                 })
             } else {
                 let offlineIds = localTracks.map(\.id)
-                quickItems.append(item("Shuffle all", "Offline songs", nil, symbol: "shuffle") { [weak self] in
+                quickItems.append(item(OctoStrings.t("carplay.shuffle_all"), "Offline songs", nil, symbol: "shuffle") { [weak self] in
                     await self?.play(offlineIds, from: 0, name: "Offline songs", shuffled: true)
                 })
-                quickItems.append(item("Recently added", "Offline newest albums", nil, symbol: "clock.arrow.circlepath") { [weak self] in
+                quickItems.append(item(OctoStrings.t("carplay.recently_added"), "Offline newest albums", nil, symbol: "clock.arrow.circlepath") { [weak self] in
                     guard let self else { return }
                     let ids = self.offlineRecentlyAddedIds(localTracks)
-                    await self.play(ids, from: 0, name: "Recently added", shuffled: false)
+                    await self.play(ids, from: 0, name: OctoStrings.t("carplay.recently_added"), shuffled: false)
                 })
                 quickItems.append(item("Album mix", "Offline album mix", nil, symbol: "square.stack.fill") { [weak self] in
                     guard let self else { return }
@@ -555,28 +657,28 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             }
         }
         if downloadedCount > 0 || !online || hasPlayable {
-            quickItems.append(item("Downloaded", downloadedCount > 0 ? songCount(downloadedCount) : "Offline music", nil, symbol: "arrow.down.circle.fill") { [weak self] in
+            quickItems.append(item(OctoStrings.t("carplay.downloads"), downloadedCount > 0 ? songCount(downloadedCount) : "Offline music", nil, symbol: "arrow.down.circle.fill") { [weak self] in
                 await self?.openDownloaded()
             })
         }
         let clampedQuick = CarPlayLimits.clamp(quickItems, limit: remaining)
         if !clampedQuick.isEmpty, sectionsUsed < maxSections {
-            specs.append(("Quick play", clampedQuick))
+            specs.append((OctoStrings.t("carplay.quick_play"), clampedQuick))
             remaining -= clampedQuick.count
             sectionsUsed += 1
         }
 
-        // Visual artwork shelves for Recently played and Recently added albums.
+        // Visual artwork shelves for Recently played and Recently added albums (offline-filtered).
         if remaining > 0, sectionsUsed < maxSections {
             var shelfRows: [CPListTemplateItem] = []
             if !played.isEmpty, shelfRows.count < remaining {
-                shelfRows.append(albumShelfRow(title: "Recently played", albums: played))
+                shelfRows.append(albumShelfRow(title: OctoStrings.t("carplay.recently_played"), albums: played))
             }
             if !added.isEmpty, shelfRows.count < remaining {
-                shelfRows.append(albumShelfRow(title: "Recently added", albums: added))
+                shelfRows.append(albumShelfRow(title: OctoStrings.t("carplay.recently_added"), albums: added))
             }
             if !shelfRows.isEmpty {
-                specs.append(("Albums", shelfRows))
+                specs.append((OctoStrings.t("carplay.albums"), shelfRows))
                 remaining -= shelfRows.count
                 sectionsUsed += 1
             }
@@ -599,36 +701,68 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             }
         }
 
-        // Most played songs (pre-clamped before constructing items/loading covers).
-        var mostPlayedTracked: [(id: String, row: CPListItem)] = []
-        if !songs.isEmpty, remaining > 0, sectionsUsed < maxSections {
-            let visibleSongs = CarPlayLimits.clamp(songs, limit: remaining)
-            let ids = songs.map(\.id)
-            let songRows: [CPListTemplateItem] = visibleSongs.enumerated().map { index, track in
+        // Recently played songs ahead of Most played when history exists (offline-aware, tracked live).
+        var trackedSongs: [(id: String, row: CPListItem)] = []
+        if !recentSongs.isEmpty, remaining > 0, sectionsUsed < maxSections {
+            let recentHeader = OctoStrings.t("carplay.recently_played")
+            let visibleRecent = CarPlayLimits.clamp(recentSongs, limit: remaining)
+            let ids = recentSongs.map(\.id)
+            let songRows: [CPListTemplateItem] = visibleRecent.enumerated().map { index, track in
                 let row = trackItem(track) { [weak self] in
-                    await self?.play(ids, from: index, name: "Most played")
+                    await self?.play(ids, from: index, name: recentHeader)
                 }
-                mostPlayedTracked.append((track.id, row))
+                trackedSongs.append((track.id, row))
                 return row
             }
             if !songRows.isEmpty {
-                specs.append(("Most played", songRows))
+                specs.append((recentHeader, songRows))
+                remaining -= songRows.count
+                sectionsUsed += 1
+            }
+        } else if !mostPlayedSongs.isEmpty, remaining > 0, sectionsUsed < maxSections {
+            let mostHeader = OctoStrings.t("carplay.most_played")
+            let visibleSongs = CarPlayLimits.clamp(mostPlayedSongs, limit: remaining)
+            let ids = mostPlayedSongs.map(\.id)
+            let songRows: [CPListTemplateItem] = visibleSongs.enumerated().map { index, track in
+                let row = trackItem(track) { [weak self] in
+                    await self?.play(ids, from: index, name: mostHeader)
+                }
+                trackedSongs.append((track.id, row))
+                return row
+            }
+            if !songRows.isEmpty {
+                specs.append((mostHeader, songRows))
             }
         }
 
-        registerTrackedRows(mostPlayedTracked, for: recent, persistent: true)
+        lastResumeKey = currentResumeKey()
+        registerTrackedRows(trackedSongs, for: recent, persistent: true)
         recent.updateSections(boundedSections(specs))
     }
 
-    /// "Liked songs" when there are likes, then each playlist (pre-clamped before building items).
+    /// "Liked songs" when there are likes (offline-aware when disconnected), then each playlist
+    /// (pre-clamped before building items).
     private func fillPlaylists() async {
-        guard !stopped, let library = data?.library else { return }
+        guard !stopped, let data else { return }
+        let library = data.library
+        let online = data.connectivity.online
         var rows: [CPListTemplateItem] = []
-        let liked = await library.likedCount()
-        if liked > 0 {
-            rows.append(item("Liked songs", songCount(liked), nil, symbol: "heart.fill") { [weak self] in
-                await self?.openList("Liked songs", detailId: "liked") { await $0.likedTracks() }
-            })
+        let likedTitle = OctoStrings.t("library.liked_songs")
+        if online {
+            let liked = await library.likedCount()
+            if liked > 0 {
+                rows.append(item(likedTitle, songCount(liked), nil, symbol: "heart.fill") { [weak self] in
+                    await self?.openList(likedTitle, detailId: "liked") { await $0.likedTracks() }
+                })
+            }
+        } else {
+            let localTracks = await localPlayableTracks(data)
+            let offlineLiked = localTracks.filter { data.likes.liked.contains($0.id) }
+            if !offlineLiked.isEmpty {
+                rows.append(item(likedTitle, songCount(offlineLiked.count), nil, symbol: "heart.fill") { [weak self] in
+                    await self?.pushTrackList(title: likedTitle, detailId: "liked", tracks: offlineLiked)
+                })
+            }
         }
         let lists = await library.playlists()
         guard !stopped else { return }
@@ -642,31 +776,127 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     }
 
     private func fillAlbums() async {
-        guard !stopped, let library = data?.library else { return }
-        let all = await library.albums()
+        guard !stopped, let data else { return }
+        let allRaw = await data.library.albums()
+        let online = data.connectivity.online
+        let all: [LibraryAlbum]
+        if online {
+            all = allRaw
+        } else {
+            let localTracks = await localPlayableTracks(data)
+            let playableIds = Set(localTracks.map(\.albumId).filter { !$0.isEmpty })
+            all = allRaw.filter { playableIds.contains($0.id) }
+        }
         guard !stopped else { return }
-        if all.isEmpty, let coming = copyStatus() {
+        if all.isEmpty, online, let coming = copyStatus() {
             albums.updateSections([CPListSection(items: [coming])])
             return
         }
-        let rows: [CPListTemplateItem] = CarPlayLimits.clamp(all, limit: maxItems).map(albumItem)
+        let layout = CarPlayAlphabetBuckets.partition(
+            all,
+            sortKey: { $0.sortKey.isEmpty ? OctoKit.sortKey($0.title) : $0.sortKey },
+            normalized: true,
+            maxItems: maxItems,
+            maxSubLevels: 1
+        )
+        let rows: [CPListTemplateItem]
+        switch layout {
+        case .flat(let list):
+            rows = list.map(albumItem)
+        case .buckets(let buckets):
+            rows = buckets.map { bucket in
+                item(bucket.title, albumCount(bucket.count), bucket.items.first?.artwork, symbol: "square.stack") { [weak self] in
+                    await self?.openAlbumBucket(bucket)
+                }
+            }
+        }
         albums.updateSections(boundedSections([(nil, rows)]))
     }
 
     private func fillArtists() async {
-        guard !stopped, let library = data?.library else { return }
-        let all = await library.artists()
+        guard !stopped, let data else { return }
+        let allRaw = await data.library.artists()
+        let online = data.connectivity.online
+        let all: [LibraryArtist]
+        if online {
+            all = allRaw
+        } else {
+            let localTracks = await localPlayableTracks(data)
+            let playableIds = Set(localTracks.map(\.artistId).filter { !$0.isEmpty })
+            all = allRaw.filter { playableIds.contains($0.id) }
+        }
         guard !stopped else { return }
-        if all.isEmpty, let coming = copyStatus() {
+        if all.isEmpty, online, let coming = copyStatus() {
             artists.updateSections([CPListSection(items: [coming])])
             return
         }
-        let rows: [CPListTemplateItem] = CarPlayLimits.clamp(all, limit: maxItems).map { artist in
-            item(artist.name, songCount(artist.songCount), artist.artwork, symbol: "music.mic") { [weak self] in
-                await self?.openArtist(artist)
+        let layout = CarPlayAlphabetBuckets.partition(
+            all,
+            sortKey: { $0.sortKey.isEmpty ? OctoKit.sortKey($0.name) : $0.sortKey },
+            normalized: true,
+            maxItems: maxItems,
+            maxSubLevels: 0
+        )
+        let rows: [CPListTemplateItem]
+        switch layout {
+        case .flat(let list):
+            rows = list.map(artistItem)
+        case .buckets(let buckets):
+            rows = buckets.map { bucket in
+                item(bucket.title, artistCount(bucket.count), bucket.items.first?.artwork, symbol: "music.mic") { [weak self] in
+                    await self?.openArtistBucket(bucket)
+                }
             }
         }
         artists.updateSections(boundedSections([(nil, rows)]))
+    }
+
+    private func openAlbumBucket(_ bucket: CarPlayBucket<LibraryAlbum>) async {
+        guard !stopped else { return }
+        let detailId = "albums-bucket:\(bucket.id)"
+        if isDetailAlreadyTop(detailId) { return }
+        let rows: [CPListTemplateItem]
+        if !bucket.subBuckets.isEmpty {
+            rows = CarPlayLimits.clamp(bucket.subBuckets, limit: maxItems).map { sub in
+                item(sub.title, albumCount(sub.count), sub.items.first?.artwork, symbol: "square.stack") { [weak self] in
+                    await self?.openAlbumSubBucket(sub)
+                }
+            }
+        } else {
+            rows = CarPlayLimits.clamp(bucket.items, limit: maxItems).map(albumItem)
+        }
+        let page = CPListTemplate(title: bucket.title, sections: boundedSections([(nil, rows)]))
+        activeDetailId = detailId
+        activeDetailTemplate = page
+        await push(page, animated: true)
+    }
+
+    private func openAlbumSubBucket(_ bucket: CarPlayBucket<LibraryAlbum>) async {
+        guard !stopped else { return }
+        let detailId = "albums-subbucket:\(bucket.id)"
+        if isDetailAlreadyTop(detailId) { return }
+        let rows: [CPListTemplateItem] = CarPlayLimits.clamp(bucket.items, limit: maxItems).map(albumItem)
+        let page = CPListTemplate(title: bucket.title, sections: boundedSections([(nil, rows)]))
+        activeDetailId = detailId
+        activeDetailTemplate = page
+        await push(page, animated: true)
+    }
+
+    private func openArtistBucket(_ bucket: CarPlayBucket<LibraryArtist>) async {
+        guard !stopped else { return }
+        let detailId = "artists-bucket:\(bucket.id)"
+        if isDetailAlreadyTop(detailId) { return }
+        let rows: [CPListTemplateItem] = CarPlayLimits.clamp(bucket.items, limit: maxItems).map(artistItem)
+        let page = CPListTemplate(title: bucket.title, sections: boundedSections([(nil, rows)]))
+        activeDetailId = detailId
+        activeDetailTemplate = page
+        await push(page, animated: true)
+    }
+
+    private func artistItem(_ artist: LibraryArtist) -> CPListItem {
+        item(artist.name, songCount(artist.songCount), artist.artwork, symbol: "music.mic") { [weak self] in
+            await self?.openArtist(artist)
+        }
     }
 
     // MARK: Detail Pages
@@ -674,9 +904,10 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     /// An album, a playlist, or Liked songs: Play + Shuffle, followed by its tracks.
     private func openList(_ title: String, detailId: String,
                           _ songs: @escaping @MainActor (Library) async -> [LibraryTrack]) async {
-        guard !stopped, let library = data?.library else { return }
+        guard !stopped, let data else { return }
         if isDetailAlreadyTop(detailId) { return }
-        let tracks = await songs(library)
+        let raw = await songs(data.library)
+        let tracks = data.connectivity.online ? raw : raw.filter { $0.onPhone || data.offline.done.contains($0.id) }
         guard !Task.isCancelled, !stopped else { return }
         await pushTrackList(title: title, detailId: detailId, tracks: tracks)
     }
@@ -721,19 +952,27 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
 
     /// An artist page: Play all + Shuffle, followed by the artist's albums (pre-clamped).
     private func openArtist(_ artist: LibraryArtist) async {
-        guard !stopped, let library = data?.library else { return }
+        guard !stopped, let data else { return }
+        let library = data.library
+        let online = data.connectivity.online
         let detailId = "artist:\(artist.id)"
         if isDetailAlreadyTop(detailId) { return }
-        let albumsOf = await library.artistAlbums(artist.id)
-        let tracks = await library.artistTracks(artist.id)
+        let albumsRaw = await library.artistAlbums(artist.id)
+        let tracksRaw = await library.artistTracks(artist.id)
         guard !Task.isCancelled, !stopped else { return }
+
+        let tracks = online ? tracksRaw : tracksRaw.filter { $0.onPhone || data.offline.done.contains($0.id) }
+        let playableAlbumIds = Set(tracks.map(\.albumId).filter { !$0.isEmpty })
+        let albumsOf = online ? albumsRaw : albumsRaw.filter { playableAlbumIds.contains($0.id) }
 
         var allIds: [String] = []
         if !tracks.isEmpty {
             allIds = tracks.map(\.id)
         } else {
             for album in albumsOf {
-                allIds += await library.albumTracks(album.id).map(\.id)
+                let albumSongs = await library.albumTracks(album.id)
+                let usable = online ? albumSongs : albumSongs.filter { $0.onPhone || data.offline.done.contains($0.id) }
+                allIds += usable.map(\.id)
             }
         }
         guard !Task.isCancelled, !stopped else { return }
@@ -1389,5 +1628,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         return out
     }
 
-    private func songCount(_ count: Int) -> String { count == 1 ? "1 song" : "\(count) songs" }
+    private func songCount(_ count: Int) -> String { OctoStrings.p("count.songs", count: count) }
+    private func albumCount(_ count: Int) -> String { OctoStrings.p("count.albums", count: count) }
+    private func artistCount(_ count: Int) -> String { OctoStrings.p("count.artists", count: count) }
 }

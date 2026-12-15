@@ -306,6 +306,34 @@ final class Downloads {
         return await addAlbum(OutsideDownloadOk(), albumId, title: title, songs: songs)
     }
 
+    /// Adds a whole album found online for a background Shortcut without phone-only UI toasts.
+    /// Loads Family permissions first, enforces `albumAddShown`, fetches tracks, and requests the album.
+    func addOutsideAlbumForShortcut(_ albumId: String, title: String, songs: () async throws -> [Song]) async -> DownloadAskResult {
+        await ensureFamilyPlan()
+        let add = outsideAdd()
+        guard albumAddShown(add) else {
+            return DownloadAskResult(asked: false, error: nil, refusal: refusalNote(outsideMusic, add))
+        }
+        guard askingAlbums.insert(albumId).inserted else {
+            return DownloadAskResult(asked: true, error: nil)
+        }
+        defer { askingAlbums.remove(albumId) }
+        let all: [Song]
+        do {
+            all = try await songs()
+        } catch {
+            return DownloadAskResult(asked: false, error: userMessage(error))
+        }
+        guard let walked = albumWalk(all, arrived: { state($0) == .done }) else {
+            return DownloadAskResult(asked: false, error: "Album \"\(title)\" has no downloadable songs.")
+        }
+        let outcome = await requestAlbumResult(OutsideDownloadOk(), albumId, songs: all, title: title)
+        guard outcome.asked else { return outcome }
+        expectedAlbums[albumId] = walked
+        refreshAlbums()
+        return outcome
+    }
+
     /// Asks the server to download one find, returning whether it was asked and any plain error.
     /// An account whose add does not download is never asked for one: the answer says why.
     func requestResult(_ ok: OutsideDownloadOk, _ song: Song) async -> DownloadAskResult {

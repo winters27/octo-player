@@ -43,6 +43,10 @@ struct OctoShortcuts: AppShortcutsProvider {
             "Like this song in \(.applicationName)",
             "Heart this song in \(.applicationName)",
         ], shortTitle: "Like song", systemImageName: "heart")
+        AppShortcut(intent: SetSleepTimerIntent(), phrases: [
+            "Set a sleep timer in \(.applicationName)",
+            "Start sleep timer in \(.applicationName)",
+        ], shortTitle: "Sleep timer", systemImageName: "moon.zzz.fill")
     }
 }
 

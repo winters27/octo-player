@@ -29,11 +29,49 @@ public struct VoiceRequest: Sendable, Equatable {
     }
 }
 
+/// Where a spoken play request should land in the queue.
+public enum VoiceQueueLocation: Sendable, Equatable {
+    case now
+    case next
+    case later
+}
+
+/// Structured multi-field spoken search query so artist, album, title, and genre stay paired
+/// instead of discarding artist when Siri supplies both title and artist.
+public struct VoiceQuery: Sendable, Equatable {
+    public var title: String?
+    public var artist: String?
+    public var album: String?
+    public var genre: String?
+    public var kind: VoiceRequest.Kind
+
+    public init(
+        title: String? = nil,
+        artist: String? = nil,
+        album: String? = nil,
+        genre: String? = nil,
+        kind: VoiceRequest.Kind = .unknown
+    ) {
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.genre = genre
+        self.kind = kind
+    }
+
+    /// Primary fallback text when a single search string is needed.
+    public var primaryText: String {
+        [title, album, artist, genre].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+}
+
 /// What the player does for a spoken request.
 public enum VoiceAsk: Sendable, Equatable {
     /// The voice rules: an album or artist named exactly, else songs that match; empty text
     /// shuffles everything.
     case search(String)
+    /// Multi-field or genre-typed spoken request preserving artist alongside title or album.
+    case query(VoiceQuery)
     /// Every liked song, shuffled.
     case liked
     /// The playlist with this name, else the voice rules for the same words.
@@ -55,17 +93,41 @@ public func namesLikedSongs(_ text: String) -> Bool {
     likedNames.contains(matchKey(text))
 }
 
-/// Turns a spoken request into what to play. The thing named is the name said, else the album,
-/// the artist or the genre; nothing named shuffles everything, unless the request was to carry
-/// on.
+/// Turns a spoken request into what to play. Preserves artist alongside title or album when Siri
+/// supplies both (such as "Play Sicko Mode by Travis Scott" or "Play Views by Drake"), routes
+/// genre asks cleanly, and falls back to single-field voice rules otherwise.
 public func voiceAsk(_ request: VoiceRequest) -> VoiceAsk {
     if request.current { return .resume }
-    let said = [request.name, request.album, request.artist, request.genres.first]
-        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .first { !$0.isEmpty }
+    let clean: (String?) -> String? = { raw in
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+    let name = clean(request.name)
+    let album = clean(request.album)
+    let artist = clean(request.artist)
+    let genre = request.genres.compactMap(clean).first
+
+    let said = name ?? album ?? artist ?? genre
     guard let said else { return request.resume ? .resume : .search("") }
     if request.kind == .station { return .radio(said) }
-    if [.unknown, .playlist, .music].contains(request.kind), namesLikedSongs(said) { return .liked }
+    if [.unknown, .playlist, .music].contains(request.kind), artist == nil, album == nil, namesLikedSongs(said) {
+        return .liked
+    }
     if request.kind == .playlist { return .playlist(said) }
+    if request.kind == .genre, let targetGenre = genre ?? name {
+        return .query(VoiceQuery(title: nil, artist: artist, album: nil, genre: targetGenre, kind: .genre))
+    }
+    if request.kind == .album, let targetAlbum = album ?? name, let artist {
+        return .query(VoiceQuery(title: nil, artist: artist, album: targetAlbum, genre: genre, kind: .album))
+    }
+    if let title = name, let artist {
+        return .query(VoiceQuery(title: title, artist: artist, album: album, genre: genre, kind: request.kind))
+    }
+    if let targetAlbum = album, let artist {
+        let effectiveKind: VoiceRequest.Kind = request.kind == .unknown ? .album : request.kind
+        return .query(VoiceQuery(title: nil, artist: artist, album: targetAlbum, genre: genre, kind: effectiveKind))
+    }
     return .search(said)
 }

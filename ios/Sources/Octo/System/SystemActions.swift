@@ -76,7 +76,9 @@ final class SystemActions: OctoIntentHandling {
             guard let picks else { return Self.noSongs }
             let (ids, shuffled) = await picks.songs(pick)
             guard !ids.isEmpty else { return pick == .liked ? Self.noLiked : Self.noSongs }
-            player.play(ids: ids, shuffled: shuffled)
+            let loaded = await player.playNow(ids: ids, shuffled: shuffled)
+            guard loaded > 0 else { return pick == .liked ? Self.noLiked : Self.noSongs }
+            player.noteExternalPlayStarted()
         }
         return nil
     }
@@ -87,15 +89,20 @@ final class SystemActions: OctoIntentHandling {
             // A queue that played out starts the song it ended on again from its start.
             if player.engine.state == .ended { player.engine.seek(to: player.engine.queue.current) }
             player.resume()
+            player.noteExternalPlayStarted()
             return nil
         }
         guard let picks else {
-            await player.shuffleLibrary()
+            let loaded = await player.shuffleLibraryNow()
+            guard loaded > 0 else { return Self.noSongs }
+            player.noteExternalPlayStarted()
             return nil
         }
         let ids = await picks.everything()
         guard !ids.isEmpty else { return Self.noSongs }
-        player.play(ids: ids, shuffled: true)
+        let loaded = await player.playNow(ids: ids, shuffled: true)
+        guard loaded > 0 else { return Self.noSongs }
+        player.noteExternalPlayStarted()
         return nil
     }
 
@@ -157,8 +164,13 @@ final class SystemActions: OctoIntentHandling {
             if ids.isEmpty {
                 words = Self.noSongs
             } else {
-                player.play(ids: ids, shuffled: true)
-                words = nil
+                let loaded = await player.playNow(ids: ids, shuffled: true)
+                if loaded > 0 {
+                    player.noteExternalPlayStarted()
+                    words = nil
+                } else {
+                    words = Self.noSongs
+                }
             }
         case .liked: words = await run(.quick(.liked))
         case .recentlyAdded: words = await run(.quick(.recentlyAdded))
@@ -180,26 +192,178 @@ final class SystemActions: OctoIntentHandling {
     func playMusic(_ text: String?) async -> String? {
         await restored()
         let words = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        await player.playFromSearch(words)
-        guard player.engine.queue.isEmpty else { return nil }
-        return words.isEmpty ? Self.noSongs : Self.nothingToPlay
+        let loaded = await player.playFromSearch(words)
+        guard loaded > 0 else {
+            return words.isEmpty ? Self.noSongs : Self.nothingToPlay
+        }
+        player.noteExternalPlayStarted()
+        return nil
     }
 
-    /// Plays what a spoken request asks for.
-    func voice(_ ask: VoiceAsk) async -> String? {
+    /// Plays or queues what a spoken request asks for, honoring queue location, shuffle, and repeat.
+    func voice(
+        _ ask: VoiceAsk,
+        queueLocation: VoiceQueueLocation = .now,
+        shuffle: Bool = false,
+        repeatMode: OctoKit.RepeatMode? = nil
+    ) async -> String? {
+        await restored()
+        let error: String?
         switch ask {
-        case .search(let text): return await playMusic(text)
-        case .liked: return await run(.quick(.liked))
-        case .resume: return await run(.play)
+        case .search(let text):
+            error = await runVoiceSearch(text, queueLocation: queueLocation, shuffle: shuffle)
+        case .query(let query):
+            error = await runVoiceQuery(query, queueLocation: queueLocation, shuffle: shuffle)
+        case .liked:
+            if queueLocation == .now {
+                error = await run(.quick(.liked))
+            } else if let picks {
+                let (ids, _) = await picks.songs(.liked)
+                guard !ids.isEmpty else { return Self.noLiked }
+                error = await enqueueLibraryIds(ids, name: "Liked songs", shuffled: true, queueLocation: queueLocation)
+            } else {
+                error = Self.noLiked
+            }
+        case .resume:
+            error = await run(.play)
+            if error == nil, shuffle, !player.shuffled {
+                await player.setShuffleNow(true)
+            }
         case .playlist(let name):
             let key = matchKey(name)
             if let list = await library?.playlists().first(where: { matchKey($0.name) == key }) {
-                return await play(MusicItemRef(kind: .playlist, libraryId: list.id, title: list.name))
+                let ids = await library?.playlistTracks(list.id).map(\.track.id) ?? []
+                guard !ids.isEmpty else { return Self.nothingToPlay }
+                error = await enqueueLibraryIds(ids, name: list.name, shuffled: shuffle, queueLocation: queueLocation)
+            } else {
+                error = await runVoiceSearch(name, queueLocation: queueLocation, shuffle: shuffle)
             }
-            return await playMusic(name)
         case .radio(let text):
             guard let item = await find(text).first(where: { $0.kind != .playlist && $0.kind != .liked }) else { return Self.noRadio }
-            return await startRadio(item)
+            error = await startRadio(item)
+        }
+        if error == nil, let repeatMode {
+            await player.setRepeatNow(repeatMode)
+        }
+        return error
+    }
+
+    private func runVoiceSearch(_ text: String, queueLocation: VoiceQueueLocation, shuffle: Bool) async -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if queueLocation == .now {
+            let loaded = await player.playFromSearch(trimmed, shuffled: shuffle)
+            guard loaded > 0 else {
+                return trimmed.isEmpty ? Self.noSongs : Self.nothingToPlay
+            }
+            player.noteExternalPlayStarted()
+            return nil
+        }
+        guard let library else { return Self.nothingToPlay }
+        let ids: [String]
+        if trimmed.isEmpty {
+            ids = await library.tracks().sorted { $0.sortKey < $1.sortKey }.map(\.id)
+        } else {
+            let name = matchKey(trimmed)
+            let found = await library.search(trimmed, artists: 5, albums: 5, songs: 50)
+            if let album = found.albums.prefix(5).first(where: { !name.isEmpty && matchKey($0.title) == name }) {
+                ids = await library.albumTracks(album.id).map(\.id)
+            } else if let artist = found.artists.prefix(5).first(where: { SongIdentity.sameArtistName($0.name, trimmed) }) {
+                var artistIds: [String] = []
+                for album in await library.artistAlbums(artist.id) { artistIds += await library.albumTracks(album.id).map(\.id) }
+                if artistIds.isEmpty { artistIds = await library.artistTracks(artist.id).map(\.id) }
+                ids = artistIds
+            } else {
+                ids = found.tracks.prefix(50).map(\.id)
+            }
+        }
+        guard !ids.isEmpty else { return trimmed.isEmpty ? Self.noSongs : Self.nothingToPlay }
+        return await enqueueLibraryIds(ids, name: trimmed.isEmpty ? nil : trimmed, shuffled: shuffle, queueLocation: queueLocation)
+    }
+
+    private func runVoiceQuery(_ query: VoiceQuery, queueLocation: VoiceQueueLocation, shuffle: Bool) async -> String? {
+        guard let library else { return Self.nothingToPlay }
+
+        if query.kind == .genre, let genre = query.genre {
+            let key = matchKey(genre)
+            let genres = await library.genres()
+            if let matched = genres.first(where: { matchKey($0.name) == key }) ?? genres.first(where: { searchKey($0.name).contains(searchKey(genre)) }) {
+                let ids = await library.genreTrackIds(matched.name)
+                if !ids.isEmpty {
+                    return await enqueueLibraryIds(ids, name: matched.name, shuffled: true, queueLocation: queueLocation)
+                }
+            }
+            return await runVoiceSearch(genre, queueLocation: queueLocation, shuffle: shuffle)
+        }
+
+        if query.kind == .album || (query.title == nil && query.album != nil), let albumTitle = query.album ?? query.title {
+            if let album = await findLibraryAlbum(title: albumTitle, artist: query.artist, library: library) {
+                let ids = await library.albumTracks(album.id).map(\.id)
+                if !ids.isEmpty {
+                    return await enqueueLibraryIds(ids, name: album.title, shuffled: shuffle, queueLocation: queueLocation)
+                }
+            }
+        }
+
+        if let title = query.title, let artist = query.artist {
+            let candidates = await searchLibraryTracks(title: title, artist: artist, library: library)
+            let sourceId = player.data?.discovery.sourceId
+            let matcherCandidates = candidates.map { shortcutCandidate(from: $0, inLibrary: true, sourceId: sourceId) }
+            let ranked = ShortcutSongMatcher.rank(candidates: matcherCandidates, title: title, artist: artist, limit: 25)
+            if let best = ShortcutSongMatcher.bestMatch(candidates: matcherCandidates, title: title, artist: artist) ?? ranked.first {
+                return await enqueueLibraryIds([best.id], name: nil, shuffled: false, queueLocation: queueLocation)
+            }
+            if let album = await findLibraryAlbum(title: title, artist: artist, library: library) {
+                let ids = await library.albumTracks(album.id).map(\.id)
+                if !ids.isEmpty {
+                    return await enqueueLibraryIds(ids, name: album.title, shuffled: shuffle, queueLocation: queueLocation)
+                }
+            }
+        }
+
+        return await runVoiceSearch(query.primaryText, queueLocation: queueLocation, shuffle: shuffle)
+    }
+
+    private func findLibraryAlbum(title: String, artist: String?, library: Library) async -> LibraryAlbum? {
+        let titleKey = matchKey(title)
+        let searched = await library.search(title, artists: 0, albums: 25, songs: 0).albums
+        let pool = searched.isEmpty ? await library.albums() : searched
+        if let artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let exactBoth = pool.first(where: { matchKey($0.title) == titleKey && SongIdentity.sameArtistName($0.artist, artist) }) {
+                return exactBoth
+            }
+            let titleSearch = searchKey(title)
+            if let looseBoth = pool.first(where: { searchKey($0.title).contains(titleSearch) && SongIdentity.sameArtistName($0.artist, artist) }) {
+                return looseBoth
+            }
+        }
+        return pool.first(where: { matchKey($0.title) == titleKey })
+    }
+
+    private func enqueueLibraryIds(
+        _ ids: [String],
+        name: String?,
+        shuffled: Bool,
+        queueLocation: VoiceQueueLocation
+    ) async -> String? {
+        guard !ids.isEmpty else { return Self.nothingToPlay }
+        switch queueLocation {
+        case .now:
+            let loaded = await player.playNow(ids: ids, name: name, shuffled: shuffled)
+            guard loaded > 0 else { return Self.nothingToPlay }
+            player.noteExternalPlayStarted()
+            return nil
+        case .next, .later:
+            guard let library else { return Self.nothingToPlay }
+            let orderedIds = shuffled ? ids.shuffled() : ids
+            let tracks = await library.tracks(ids: orderedIds)
+            let songs: [Song] = tracks.map { track in
+                var song = track.asSong
+                song.id = track.id
+                return song
+            }
+            guard !songs.isEmpty else { return Self.nothingToPlay }
+            let count = queueLocation == .next ? await player.playNextNow(songs) : await player.appendNow(songs)
+            return count > 0 ? nil : Self.nothingToPlay
         }
     }
 
@@ -210,27 +374,30 @@ final class SystemActions: OctoIntentHandling {
     func play(_ item: MusicItemRef) async -> String? {
         await restored()
         guard let library else { return Self.nothingToPlay }
+        let loaded: Int
         switch item.kind {
         case .liked:
             return await run(.quick(.liked))
         case .album:
             let ids = await library.albumTracks(item.libraryId).map(\.id)
             guard !ids.isEmpty else { return Self.nothingToPlay }
-            player.play(ids: ids, name: item.title)
+            loaded = await player.playNow(ids: ids, name: item.title)
         case .artist:
             var ids: [String] = []
             for album in await library.artistAlbums(item.libraryId) { ids += await library.albumTracks(album.id).map(\.id) }
             if ids.isEmpty { ids = await library.artistTracks(item.libraryId).map(\.id) }
             guard !ids.isEmpty else { return Self.nothingToPlay }
-            player.play(ids: ids, name: item.title, shuffled: true)
+            loaded = await player.playNow(ids: ids, name: item.title, shuffled: true)
         case .playlist:
             let ids = await library.playlistTracks(item.libraryId).map(\.track.id)
             guard !ids.isEmpty else { return Self.nothingToPlay }
-            player.play(ids: ids, name: item.title)
+            loaded = await player.playNow(ids: ids, name: item.title)
         case .song:
             guard await library.track(item.libraryId) != nil else { return Self.nothingToPlay }
-            player.play(ids: [item.libraryId])
+            loaded = await player.playNow(ids: [item.libraryId])
         }
+        guard loaded > 0 else { return Self.nothingToPlay }
+        player.noteExternalPlayStarted()
         return nil
     }
 
@@ -254,6 +421,7 @@ final class SystemActions: OctoIntentHandling {
         var song = seed.asSong
         song.id = seed.id
         await player.startRadio(from: song)
+        player.noteExternalPlayStarted()
         return nil
     }
 
@@ -830,7 +998,11 @@ final class SystemActions: OctoIntentHandling {
             return words
         case .ok(let playable):
             let loaded = await player.playNow([playable])
-            return loaded > 0 ? nil : "Could not play \"\(song.title)\"."
+            if loaded > 0 {
+                player.noteExternalPlayStarted()
+                return nil
+            }
+            return "Could not play \"\(song.title)\"."
         }
     }
 
@@ -912,12 +1084,753 @@ final class SystemActions: OctoIntentHandling {
         return .ok("Added \"\(current.title)\" to your Liked songs.")
     }
 
+    func unlikeCurrentSong() async -> ShortcutResult<String> {
+        await restored()
+        guard let item = player.currentItem, let current = player.current else {
+            return .error("Nothing is playing right now.")
+        }
+        if item.isRadioStation {
+            return .error("Live radio stations cannot be unliked.")
+        }
+        if isOpenedFile(item.trackId) {
+            return .error("\"\(current.title)\" is not in your library.")
+        }
+        guard let data = player.data else { return .error(Self.noSongs) }
+
+        let targetTrackId: String
+        if item.isFind {
+            let bareId = findServerId(item.trackId)
+            if let adoptedId = await adoptedTrackId(for: bareId, data: data) {
+                targetTrackId = adoptedId
+            } else {
+                return .error("\"\(current.title)\" is not in your library yet.")
+            }
+        } else {
+            targetTrackId = item.trackId
+        }
+
+        let currentlyLiked = (try? await data.library.store.isLiked(targetTrackId)) ?? data.likes.isLiked(targetTrackId)
+        if !currentlyLiked {
+            return .ok("\"\(current.title)\" is not in your Liked songs.")
+        }
+        let result = await data.likes.setAndWait(targetTrackId, liked: false)
+        guard result.saved else {
+            return .error("Could not unlike \"\(current.title)\".")
+        }
+        if !result.syncedToServer {
+            return .ok("Removed \"\(current.title)\" from your Liked songs on this device. It will sync when online.")
+        }
+        return .ok("Removed \"\(current.title)\" from your Liked songs.")
+    }
+
     func currentSong() async -> ShortcutResult<ShortcutSongRef?> {
         await restored()
         return .ok(await currentPlayingSongRef())
     }
 
+    func removeSongFromPlaylist(
+        song: ShortcutSongRef?,
+        title: String?,
+        artist: String?,
+        playlist: PlaylistRef,
+        removeAllCopies: Bool
+    ) async -> ShortcutResult<String> {
+        await restored()
+        guard let data = player.data else { return .error(Self.noSongs) }
+        guard let summary = await data.library.playlists().first(where: { $0.id == playlist.id }) else {
+            return .error("Playlist \"\(playlist.name)\" was not found.")
+        }
+        if !isWritablePlaylist(summary) {
+            return .error("You cannot edit \"\(summary.name)\".")
+        }
+
+        let resolved: ShortcutSongRef
+        if let given = song {
+            if isRadio(given.id) {
+                return .error("Live radio stations cannot be removed from playlists.")
+            }
+            if isOpenedFile(given.id) {
+                return .error("Opened files cannot be removed from playlists.")
+            }
+            resolved = await refreshSongRef(given, data: data)
+        } else if let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmedTitle.isEmpty {
+            let playlistTracks = await data.library.playlistTracks(summary.id).map(\.track)
+            let sourceId = data.discovery.sourceId
+            let playlistCandidates = playlistTracks.map { shortcutCandidate(from: $0, inLibrary: !isFind($0.id), sourceId: sourceId) }
+            if let hit = ShortcutSongMatcher.bestMatch(candidates: playlistCandidates, title: trimmedTitle, artist: artist) {
+                resolved = songRef(from: hit)
+            } else {
+                let libTracks = await searchLibraryTracks(title: trimmedTitle, artist: artist, library: data.library)
+                let libCandidates = libTracks.map { shortcutCandidate(from: $0, inLibrary: true, sourceId: sourceId) }
+                guard let hit = ShortcutSongMatcher.bestMatch(candidates: libCandidates, title: trimmedTitle, artist: artist) else {
+                    let queryDesc = artist.flatMap {
+                        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\(trimmedTitle) by \($0)"
+                    } ?? trimmedTitle
+                    return .ok("\"\(queryDesc)\" is not in \"\(summary.name)\".")
+                }
+                resolved = songRef(from: hit)
+            }
+        } else {
+            guard let current = await currentPlayingSongRef() else {
+                return .error("Nothing is playing right now. Provide a song or title to remove.")
+            }
+            if isRadio(current.id) {
+                return .error("Live radio stations cannot be removed from playlists.")
+            }
+            if isOpenedFile(current.id) {
+                return .error("Opened files cannot be removed from playlists.")
+            }
+            resolved = await refreshSongRef(current, data: data)
+        }
+
+        var matchIds = Set([resolved.id])
+        if let srv = resolved.serverId, !srv.isEmpty {
+            let bare = findServerId(srv)
+            matchIds.insert(findId(bare))
+            if let adopted = await adoptedTrackId(for: bare, data: data) {
+                matchIds.insert(adopted)
+            }
+        }
+        if isFind(resolved.id) {
+            let bare = findServerId(resolved.id)
+            matchIds.insert(findId(bare))
+            if let adopted = await adoptedTrackId(for: bare, data: data) {
+                matchIds.insert(adopted)
+            }
+        }
+
+        let items = (try? await data.library.store.playlistItems(summary.id)) ?? []
+        let matching = items.filter { matchIds.contains($0.trackId) }
+        guard !matching.isEmpty else {
+            return .ok("\"\(resolved.title)\" is not in \"\(summary.name)\".")
+        }
+
+        let idsToRemove = removeAllCopies ? matching.map(\.id) : [matching[0].id]
+        do {
+            let syncOutcome = try await data.playlists.removeAndWait(summary.id, itemIds: idsToRemove)
+            let tail = syncOutcome == .queuedOffline ? " on this device. It will sync when online." : "."
+            if idsToRemove.count > 1 {
+                return .ok("Removed \(idsToRemove.count) copies of \"\(resolved.title)\" from \"\(summary.name)\"\(tail)")
+            }
+            return .ok("Removed \"\(resolved.title)\" from \"\(summary.name)\"\(tail)")
+        } catch {
+            return .error("Could not remove \"\(resolved.title)\" from \"\(summary.name)\".")
+        }
+    }
+
+    func getQueue(includePlayed: Bool) async -> ShortcutResult<[ShortcutSongRef]> {
+        await restored()
+        let items = player.items
+        guard !items.isEmpty else { return .ok([]) }
+
+        let orderedItems: [QueueItem]
+        if includePlayed {
+            orderedItems = items
+        } else if !player.upNextSlots.isEmpty {
+            orderedItems = player.upNextSlots.compactMap { items.indices.contains($0.index) ? items[$0.index] : nil }
+        } else {
+            let start = min(max(player.index, 0), items.count)
+            orderedItems = Array(items[start...])
+        }
+
+        let sourceId = player.data?.discovery.sourceId
+        let libraryIds = distinct(orderedItems.filter { !$0.isRadioStation && !isOpenedFile($0.trackId) && !$0.isFind }.map(\.trackId))
+        var tracksById: [String: LibraryTrack] = [:]
+        if !libraryIds.isEmpty, let library {
+            for track in await library.tracks(ids: libraryIds) {
+                tracksById[track.id] = track
+            }
+        }
+
+        let currentEntryId = player.currentItem?.id
+        let refs: [ShortcutSongRef] = orderedItems.map { item in
+            if item.isRadioStation {
+                if item.id == currentEntryId, let live = player.live, live.onAir.named {
+                    return ShortcutSongRef(
+                        id: item.trackId,
+                        title: live.onAir.title,
+                        artist: live.onAir.artist,
+                        album: live.station,
+                        inLibrary: false,
+                        isOnline: false,
+                        serverId: nil
+                    )
+                }
+                return ShortcutSongRef(
+                    id: item.trackId,
+                    title: item.title,
+                    artist: "",
+                    album: item.artist,
+                    inLibrary: false,
+                    isOnline: false,
+                    serverId: nil
+                )
+            }
+            if !item.isFind, let track = tracksById[item.trackId] {
+                return songRef(from: track, sourceId: sourceId)
+            }
+            if item.isFind {
+                let bareId = findServerId(item.trackId)
+                return ShortcutSongRef(
+                    id: item.trackId,
+                    title: item.title,
+                    artist: item.artist,
+                    album: item.album,
+                    inLibrary: false,
+                    isOnline: true,
+                    serverId: bareId
+                )
+            }
+            return ShortcutSongRef(
+                id: item.trackId,
+                title: item.title,
+                artist: item.artist,
+                album: item.album,
+                inLibrary: false,
+                isOnline: false,
+                serverId: nil
+            )
+        }
+        return .ok(refs)
+    }
+
+    func clearQueue(scope: ShortcutClearQueueScope) async -> ShortcutResult<String> {
+        await restored()
+        guard !player.items.isEmpty else {
+            return .ok("Your queue is already empty.")
+        }
+        switch scope {
+        case .upcoming:
+            if player.upNextSlots.count <= 1 {
+                return .ok("There are no upcoming songs in your queue.")
+            }
+            _ = player.clearUpcoming()
+            await player.saveQueueAndWait()
+            return .ok("Cleared upcoming songs from your queue.")
+        case .all:
+            await player.clearQueueNow()
+            return .ok("Cleared your queue.")
+        }
+    }
+
+    func downloadAlbum(album: AlbumRef?, title: String?, artist: String?) async -> ShortcutResult<ShortcutDownloadAlbumResult> {
+        guard let data = player.data else { return .error(Self.noSongs) }
+
+        let resolved: AlbumRef
+        switch await resolveAlbumRef(album: album, title: title, artist: artist, allowOnline: true, data: data) {
+        case .error(let words):
+            return .error(words)
+        case .ok(let found):
+            resolved = found
+        }
+
+        if resolved.inLibrary {
+            let outcome = await data.offline.downloadAlbumAndWait(resolved.id)
+            switch outcome {
+            case .alreadyDownloaded:
+                return .ok(ShortcutDownloadAlbumResult(
+                    album: resolved,
+                    dialog: "\"\(resolved.title)\" is already downloaded on this device."
+                ))
+            case .queued(let count, let waitingForWifi):
+                let songLabel = count == 1 ? "1 song" : "\(count) songs"
+                let suffix = waitingForWifi ? " (waiting for Wi-Fi)." : "."
+                return .ok(ShortcutDownloadAlbumResult(
+                    album: resolved,
+                    dialog: "Downloading \"\(resolved.title)\" (\(songLabel)) for offline listening\(suffix)"
+                ))
+            case .refused(let reason):
+                return .error(reason)
+            case .offline:
+                return .error("You appear to be offline. Connect to download \"\(resolved.title)\".")
+            case .empty:
+                return .error("\"\(resolved.title)\" has no downloadable songs.")
+            }
+        }
+
+        // Online album acquisition via server.
+        guard data.session.outsideMusic.showsOutside else {
+            return .error(OUTSIDE_OFF_NOTE)
+        }
+        guard data.session.client != nil else {
+            return .error("Sign in to your server to download online albums.")
+        }
+        guard OnlineWatch.shared.online else {
+            return .error("You appear to be offline. Online downloads require an internet connection.")
+        }
+
+        await data.downloads.ensureFamilyPlan()
+        let add = data.downloads.outsideAdd()
+        guard albumAddShown(add) else {
+            return .error(refusalNote(data.downloads.outsideMusic, add))
+        }
+
+        let srvId = resolved.serverId ?? Self.bareOnlineAlbumId(resolved.id)
+        let ask = await data.downloads.addOutsideAlbumForShortcut(srvId, title: resolved.title) {
+            try await data.discovery.album(srvId)?.songs.map(\.asSong) ?? []
+        }
+        if let refusal = ask.refusal {
+            return .error(refusal)
+        }
+        guard ask.asked else {
+            return .error(ask.error ?? "Could not download \"\(resolved.title)\".")
+        }
+        return .ok(ShortcutDownloadAlbumResult(
+            album: resolved,
+            dialog: "Requested \"\(resolved.title)\" for your library."
+        ))
+    }
+
+    func setSleepTimer(mode: ShortcutSleepTimerMode, minutes: Int, songCount: Int) async -> ShortcutResult<String> {
+        await restored()
+        switch mode {
+        case .off:
+            if player.sleepState == .off {
+                return .ok("Sleep timer is already off.")
+            }
+            player.cancelSleep()
+            return .ok("Turned off the sleep timer.")
+        case .minutes:
+            let clamped = min(max(minutes, 1), maxSleepMinutes)
+            player.startSleep(minutes: clamped)
+            let summary = sleepSummary(player.sleepState)
+            let note = (player.isPlaying || player.wantsToPlay) ? "" : " Nothing is playing right now."
+            return .ok("Sleep timer set: \(summary).\(note)")
+        case .endOfSong:
+            player.sleepAtEndOfSong()
+            let summary = sleepSummary(player.sleepState)
+            let note = player.currentItem != nil ? "" : " Nothing is playing right now."
+            return .ok("Sleep timer set: \(summary).\(note)")
+        case .afterSongs:
+            let clamped = min(max(songCount, 1), 50)
+            if clamped == 1 {
+                player.sleepAtEndOfSong()
+            } else {
+                player.sleepAfterSongs(clamped)
+            }
+            let summary = sleepSummary(player.sleepState)
+            let note = player.currentItem != nil ? "" : " Nothing is playing right now."
+            return .ok("Sleep timer set: \(summary).\(note)")
+        }
+    }
+
+    func albums(ids: [String]) async -> [AlbumRef] {
+        guard let data = player.data, !ids.isEmpty else { return [] }
+        var results: [AlbumRef] = []
+        for id in ids {
+            if id.hasPrefix(Self.onlineAlbumPrefix) {
+                let bare = Self.bareOnlineAlbumId(id)
+                if data.session.outsideMusic.showsOutside, OnlineWatch.shared.online,
+                   let page = try? await data.discovery.album(bare) {
+                    results.append(albumRef(from: page.album))
+                }
+            } else if let album = await data.library.album(id) {
+                results.append(albumRef(from: album))
+            }
+        }
+        return results
+    }
+
+    func albums(matching text: String) async -> [AlbumRef] {
+        guard let data = player.data else { return [] }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return await suggestedAlbums() }
+        let candidates = await gatherAlbumCandidates(title: trimmed, artist: nil, allowOnline: true, data: data).candidates
+        return ShortcutEntityMatcher.rankAlbums(candidates, title: trimmed, artist: nil, limit: 20).map(albumRef(from:))
+    }
+
+    func suggestedAlbums() async -> [AlbumRef] {
+        guard let library else { return [] }
+        let combined = await library.recentlyPlayedAlbums(limit: 20) + library.recentAlbums(limit: 20)
+        var seen = Set<String>()
+        var unique = combined.filter { seen.insert($0.id).inserted }
+        if unique.count < 20 {
+            let more = await library.albums().prefix(30).filter { seen.insert($0.id).inserted }
+            unique.append(contentsOf: more)
+        }
+        return Array(unique.prefix(30)).map(albumRef(from:))
+    }
+
+    func artists(ids: [String]) async -> [OctoSystem.ArtistRef] {
+        guard let library, !ids.isEmpty else { return [] }
+        var results: [OctoSystem.ArtistRef] = []
+        for id in ids {
+            if let artist = await library.artist(id) {
+                results.append(artistRef(from: artist))
+            }
+        }
+        return results
+    }
+
+    func artists(matching text: String) async -> [OctoSystem.ArtistRef] {
+        guard let library else { return [] }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return await suggestedArtists() }
+        let searched = await library.search(trimmed, artists: 25, albums: 0, songs: 0).artists
+        let pool = searched.isEmpty ? await library.artists() : searched
+        let candidates = pool.map { ShortcutArtistCandidate(id: $0.id, name: $0.name, albumCount: $0.albumCount, songCount: $0.songCount) }
+        return ShortcutEntityMatcher.rankArtists(candidates, name: trimmed, limit: 20).map {
+            OctoSystem.ArtistRef(id: $0.id, name: $0.name, albumCount: $0.albumCount, songCount: $0.songCount)
+        }
+    }
+
+    func suggestedArtists() async -> [OctoSystem.ArtistRef] {
+        guard let library else { return [] }
+        let sorted = await library.artists().sorted { $0.songCount > $1.songCount }.prefix(30)
+        return sorted.map(artistRef(from:))
+    }
+
+    func playPlaylist(
+        playlist: PlaylistRef?,
+        name: String?,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult> {
+        await restored()
+        guard let data = player.data else { return .error(Self.noSongs) }
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        if playlist == nil && !trimmedName.isEmpty && namesLikedSongs(trimmedName) {
+            let tracks = await data.library.likedTracks()
+            guard !tracks.isEmpty else { return .error(Self.noLiked) }
+            return await playResolvedCollection(
+                tracks: tracks,
+                collectionName: "Liked songs",
+                shuffle: shuffle,
+                queueMode: queueMode,
+                data: data
+            )
+        }
+
+        let target: PlaylistSummary?
+        if let given = playlist {
+            let all = await data.library.playlists()
+            target = all.first(where: { $0.id == given.id }) ?? all.first(where: { matchKey($0.name) == matchKey(given.name) })
+        } else if !trimmedName.isEmpty {
+            let all = await data.library.playlists()
+            let candidates = all.map { ShortcutPlaylistCandidate(id: $0.id, name: $0.name, songCount: $0.songCount) }
+            if let hit = ShortcutEntityMatcher.bestPlaylist(candidates, name: trimmedName) {
+                target = all.first(where: { $0.id == hit.id })
+            } else {
+                target = nil
+            }
+        } else {
+            return .error("Choose a playlist or provide a playlist name.")
+        }
+
+        guard let summary = target else {
+            let label = playlist?.name ?? trimmedName
+            return .error("Playlist \"\(label)\" was not found.")
+        }
+        let tracks = await data.library.playlistTracks(summary.id).map(\.track)
+        guard !tracks.isEmpty else {
+            return .error("Playlist \"\(summary.name)\" has no songs.")
+        }
+        return await playResolvedCollection(
+            tracks: tracks,
+            collectionName: summary.name,
+            shuffle: shuffle,
+            queueMode: queueMode,
+            data: data
+        )
+    }
+
+    func playAlbum(
+        album: AlbumRef?,
+        title: String?,
+        artist: String?,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult> {
+        await restored()
+        guard let data = player.data else { return .error(Self.noSongs) }
+
+        let resolved: AlbumRef
+        switch await resolveAlbumRef(album: album, title: title, artist: artist, allowOnline: true, data: data) {
+        case .error(let words):
+            return .error(words)
+        case .ok(let found):
+            resolved = found
+        }
+
+        let tracks: [LibraryTrack]
+        if resolved.inLibrary {
+            tracks = await data.library.albumTracks(resolved.id)
+        } else {
+            guard keepsInQueue(isFind: true, mode: data.session.outsideMusic) else {
+                return .error(OUTSIDE_OFF_NOTE)
+            }
+            guard data.session.client != nil else {
+                return .error("Sign in to your server to play online albums.")
+            }
+            guard OnlineWatch.shared.online else {
+                return .error("You appear to be offline. Online albums require an internet connection.")
+            }
+            let srvId = resolved.serverId ?? Self.bareOnlineAlbumId(resolved.id)
+            do {
+                tracks = try await data.discovery.album(srvId)?.songs ?? []
+            } catch {
+                return .error(userMessage(error))
+            }
+        }
+
+        guard !tracks.isEmpty else {
+            return .error("Album \"\(resolved.title)\" has no playable songs.")
+        }
+        return await playResolvedCollection(
+            tracks: tracks,
+            collectionName: resolved.title,
+            shuffle: shuffle,
+            queueMode: queueMode,
+            data: data
+        )
+    }
+
+    func playArtist(
+        artist: OctoSystem.ArtistRef?,
+        name: String?,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult> {
+        await restored()
+        guard let data = player.data else { return .error(Self.noSongs) }
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        let target: LibraryArtist?
+        if let given = artist {
+            target = await data.library.artist(given.id)
+        } else if !trimmedName.isEmpty {
+            let searched = await data.library.search(trimmedName, artists: 25, albums: 0, songs: 0).artists
+            let pool = searched.isEmpty ? await data.library.artists() : searched
+            let candidates = pool.map { ShortcutArtistCandidate(id: $0.id, name: $0.name, albumCount: $0.albumCount, songCount: $0.songCount) }
+            if let hit = ShortcutEntityMatcher.bestArtist(candidates, name: trimmedName) {
+                target = pool.first(where: { $0.id == hit.id })
+            } else {
+                target = nil
+            }
+        } else {
+            return .error("Choose an artist or provide an artist name.")
+        }
+
+        guard let foundArtist = target else {
+            let label = artist?.name ?? trimmedName
+            return .error("Artist \"\(label)\" was not found in your library.")
+        }
+
+        var tracks: [LibraryTrack] = []
+        var seen = Set<String>()
+        for album in await data.library.artistAlbums(foundArtist.id) {
+            for track in await data.library.albumTracks(album.id) where seen.insert(track.id).inserted {
+                tracks.append(track)
+            }
+        }
+        if tracks.isEmpty {
+            tracks = await data.library.artistTracks(foundArtist.id)
+        }
+        guard !tracks.isEmpty else {
+            return .error("No songs by \"\(foundArtist.name)\" are in your library.")
+        }
+        return await playResolvedCollection(
+            tracks: tracks,
+            collectionName: foundArtist.name,
+            shuffle: shuffle,
+            queueMode: queueMode,
+            data: data
+        )
+    }
+
     // MARK: Shortcuts helpers
+
+    private static let onlineAlbumPrefix = "online-album:"
+
+    private static func bareOnlineAlbumId(_ id: String) -> String {
+        id.hasPrefix(onlineAlbumPrefix) ? String(id.dropFirst(onlineAlbumPrefix.count)) : id
+    }
+
+    private func albumRef(from album: LibraryAlbum) -> AlbumRef {
+        AlbumRef(
+            id: album.id,
+            title: album.title,
+            artist: album.artist,
+            year: album.year,
+            songCount: album.songCount,
+            inLibrary: true,
+            isOnline: false,
+            serverId: album.nativeId.isEmpty ? nil : album.nativeId
+        )
+    }
+
+    private func albumRef(from album: OnlineAlbum) -> AlbumRef {
+        AlbumRef(
+            id: Self.onlineAlbumPrefix + album.id,
+            title: album.title,
+            artist: album.artist,
+            year: album.year,
+            songCount: album.songCount,
+            inLibrary: false,
+            isOnline: true,
+            serverId: album.id
+        )
+    }
+
+    private func albumRef(from candidate: ShortcutAlbumCandidate) -> AlbumRef {
+        AlbumRef(
+            id: candidate.id,
+            title: candidate.title,
+            artist: candidate.artist,
+            year: candidate.year,
+            songCount: candidate.songCount,
+            inLibrary: candidate.inLibrary,
+            isOnline: candidate.isOnline,
+            serverId: candidate.serverId
+        )
+    }
+
+    private func artistRef(from artist: LibraryArtist) -> OctoSystem.ArtistRef {
+        OctoSystem.ArtistRef(id: artist.id, name: artist.name, albumCount: artist.albumCount, songCount: artist.songCount)
+    }
+
+    private func gatherAlbumCandidates(
+        title: String,
+        artist: String?,
+        allowOnline: Bool,
+        data: DataServices
+    ) async -> (candidates: [ShortcutAlbumCandidate], onlineError: String?) {
+        let searchedLib = await data.library.search(title, artists: 0, albums: 30, songs: 0).albums
+        let libAlbums = searchedLib.isEmpty ? await data.library.albums() : searchedLib
+        var candidates: [ShortcutAlbumCandidate] = libAlbums.map {
+            ShortcutAlbumCandidate(
+                id: $0.id,
+                title: $0.title,
+                artist: $0.artist,
+                year: $0.year,
+                songCount: $0.songCount,
+                inLibrary: true,
+                isOnline: false,
+                serverId: $0.nativeId.isEmpty ? nil : $0.nativeId
+            )
+        }
+
+        var onlineError: String?
+        if allowOnline && data.session.outsideMusic.showsOutside && data.discovery.sourceId != nil && OnlineWatch.shared.online {
+            let queryText = ShortcutSongMatcher.buildQuery(title: title, artist: artist)
+            if !queryText.isEmpty {
+                do {
+                    if let found = try await data.discovery.search(queryText) {
+                        for online in found.albums + found.partAlbums {
+                            candidates.append(ShortcutAlbumCandidate(
+                                id: Self.onlineAlbumPrefix + online.id,
+                                title: online.title,
+                                artist: online.artist,
+                                year: online.year,
+                                songCount: online.songCount,
+                                inLibrary: false,
+                                isOnline: true,
+                                serverId: online.id
+                            ))
+                        }
+                    }
+                } catch {
+                    onlineError = userMessage(error)
+                }
+            }
+        }
+        return (candidates, onlineError)
+    }
+
+    private func resolveAlbumRef(
+        album: AlbumRef?,
+        title: String?,
+        artist: String?,
+        allowOnline: Bool,
+        data: DataServices
+    ) async -> ShortcutResult<AlbumRef> {
+        if let given = album {
+            if !given.id.hasPrefix(Self.onlineAlbumPrefix), let existing = await data.library.album(given.id) {
+                return .ok(albumRef(from: existing))
+            }
+            if given.isOnline || given.id.hasPrefix(Self.onlineAlbumPrefix) {
+                // Check if the album was adopted into the library since the entity was picked.
+                let libMatches = await data.library.search(given.title, artists: 0, albums: 15, songs: 0).albums
+                let libCandidates = libMatches.map {
+                    ShortcutAlbumCandidate(id: $0.id, title: $0.title, artist: $0.artist, year: $0.year, songCount: $0.songCount, inLibrary: true)
+                }
+                if let adopted = ShortcutEntityMatcher.bestAlbum(libCandidates, title: given.title, artist: given.artist.isEmpty ? nil : given.artist) {
+                    return .ok(albumRef(from: adopted))
+                }
+                return .ok(given)
+            }
+            return .error("Album \"\(given.title)\" is no longer in your library.")
+        }
+
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmedTitle.isEmpty else {
+            return .error("Choose an album or provide an album title.")
+        }
+        let gathered = await gatherAlbumCandidates(title: trimmedTitle, artist: artist, allowOnline: allowOnline, data: data)
+        if let best = ShortcutEntityMatcher.bestAlbum(gathered.candidates, title: trimmedTitle, artist: artist) {
+            return .ok(albumRef(from: best))
+        }
+        if let onlineError = gathered.onlineError {
+            return .error(onlineError)
+        }
+        let queryDesc = artist.flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\(trimmedTitle) by \($0)"
+        } ?? trimmedTitle
+        return .error("Could not find album \"\(queryDesc)\".")
+    }
+
+    private func playResolvedCollection(
+        tracks: [LibraryTrack],
+        collectionName: String,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode,
+        data: DataServices
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult> {
+        guard !tracks.isEmpty else {
+            return .error("Nothing to play in \"\(collectionName)\".")
+        }
+        let sourceId = data.discovery.sourceId
+        let hasFind = tracks.contains(where: { isFind($0.id) })
+        switch queueMode {
+        case .playNow:
+            let loaded: Int
+            if hasFind {
+                let songs: [Song] = tracks.map { track in
+                    var song = track.asSong
+                    if !isFind(track.id) { song.id = track.id }
+                    return song
+                }
+                loaded = await player.playNow(songs, from: 0, source: .played(collectionName), shuffled: shuffle)
+            } else {
+                loaded = await player.playNow(ids: tracks.map(\.id), from: 0, name: collectionName, shuffled: shuffle)
+            }
+            guard loaded > 0 else {
+                return .error("Could not play \"\(collectionName)\".")
+            }
+            player.noteExternalPlayStarted()
+            let first = await currentPlayingSongRef() ?? songRef(from: tracks[0], sourceId: sourceId)
+            let verb = shuffle ? "Shuffling" : "Playing"
+            return .ok(ShortcutPlayCollectionResult(firstSong: first, dialog: "\(verb) \"\(collectionName)\"."))
+
+        case .playNext, .addToQueue:
+            let ordered = shuffle ? tracks.shuffled() : tracks
+            let songs: [Song] = ordered.map { track in
+                var song = track.asSong
+                if !isFind(track.id) { song.id = track.id }
+                return song
+            }
+            let queued = queueMode == .playNext ? await player.playNextNow(songs) : await player.appendNow(songs)
+            guard queued > 0 else {
+                return .error("Could not queue \"\(collectionName)\".")
+            }
+            let first = songRef(from: ordered[0], sourceId: sourceId)
+            let dialog = queueMode == .playNext
+                ? "Queued \"\(collectionName)\" to play next."
+                : "Added \"\(collectionName)\" to your queue."
+            return .ok(ShortcutPlayCollectionResult(firstSong: first, dialog: dialog))
+        }
+    }
 
     private func isWritablePlaylist(_ summary: PlaylistSummary) -> Bool {
         !(summary.family && !summary.familyMayAdd) && !summary.octoImport

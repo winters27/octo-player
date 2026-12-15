@@ -127,6 +127,9 @@ final class Player {
     @ObservationIgnored var announce: (String) -> Void = { _ in }
     /// The car's browse tree, told when the library changes.
     @ObservationIgnored var onLibraryChanged: (() -> Void)?
+    /// Called when external playback (Siri, Shortcuts, widgets) starts playback so active CarPlay
+    /// sessions can surface Now Playing immediately.
+    @ObservationIgnored var onExternalPlayStarted: (@MainActor () -> Void)?
     /// Told when Close takes the music off the lock screen, for the home screen widget.
     @ObservationIgnored var onClose: (() -> Void)?
     /// The car's now playing screen, told when the heart beside the song changes.
@@ -346,14 +349,21 @@ final class Player {
         engine.setQueue(items, startIndex: shuffled ? -1 : startIndex, shuffled: shuffled, play: true)
     }
 
+    /// Signals that external playback (Siri, Shortcuts, widgets) started playing.
+    func noteExternalPlayStarted() {
+        onExternalPlayStarted?()
+    }
+
     /// A spoken request, like "play Nothing Was the Same". An album or artist named exactly (case,
     /// accents and punctuation aside) wins, then songs that match; saying nothing in particular
-    /// shuffles everything. Only the library is searched. Nothing matching leaves the queue empty.
-    func playFromSearch(_ query: String) async {
-        guard let library = data?.library else { return }
+    /// shuffles everything. Only the library is searched. A miss leaves any existing queue intact
+    /// and returns 0.
+    @discardableResult
+    func playFromSearch(_ query: String, shuffled forceShuffle: Bool = false) async -> Int {
+        guard let library = data?.library else { return 0 }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var ids: [String] = []
-        var shuffled = false
+        var shuffled = forceShuffle
         if text.isEmpty {
             ids = await library.tracks().sorted { $0.sortKey < $1.sortKey }.map(\.id)
             shuffled = true
@@ -369,16 +379,12 @@ final class Player {
                 ids = found.tracks.prefix(50).map(\.id)
             }
         }
-        guard !ids.isEmpty else {
-            engine.clear()
-            return
-        }
+        guard !ids.isEmpty else { return 0 }
         let items = await playable.items(ids: ids, source: .none).compactMap { $0 }
-        guard !items.isEmpty else {
-            engine.clear()
-            return
-        }
+        guard !items.isEmpty else { return 0 }
         load(items, startIndex: 0, shuffled: shuffled)
+        await saveQueueAndWait()
+        return items.count
     }
 
     func shuffle(_ songs: [Song]) {
@@ -1218,6 +1224,13 @@ final class Player {
         var undo: QueueUndo?
         engine.edit { undo = $0.clearAllButCurrent(); return undo?.ended ?? false }
         return undo
+    }
+
+    /// Clears the entire queue (ending any live radio session) and awaits disk settlement.
+    func clearQueueNow() async {
+        clearRadioSession()
+        engine.clear()
+        await saveQueueAndWait()
     }
 
     @discardableResult

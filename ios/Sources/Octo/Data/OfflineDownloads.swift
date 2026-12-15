@@ -169,6 +169,56 @@ final class OfflineDownloads {
         Task { download(await (try? library.store.albumTrackIds(albumId)) ?? []) }
     }
 
+    /// Result of an awaited offline album download request from Shortcuts.
+    enum OfflineAlbumDownloadOutcome: Equatable, Sendable {
+        case queued(count: Int, waitingForWifi: Bool)
+        case alreadyDownloaded
+        case refused(String)
+        case offline
+        case empty
+    }
+
+    /// Awaited offline album download for background Shortcuts: enforces `offlineCopiesAllowed`
+    /// and connectivity, detects idempotently when already downloaded on device, queues missing
+    /// tracks, and pumps the transfer queue before returning.
+    func downloadAlbumAndWait(_ albumId: String) async -> OfflineAlbumDownloadOutcome {
+        let store = library.store
+        let trackIds = distinct((try? await store.albumTrackIds(albumId)) ?? [])
+        guard !trackIds.isEmpty else { return .empty }
+
+        let tracks = (try? await store.tracks(ids: trackIds)) ?? []
+        let downloadable = Set((try? await store.downloadable(trackIds)) ?? [])
+        let missingNotDone = trackIds.filter { downloadable.contains($0) && !done.contains($0) }
+        if missingNotDone.isEmpty || tracks.allSatisfy({ $0.onPhone || done.contains($0.id) || !downloadable.contains($0.id) }) {
+            return .alreadyDownloaded
+        }
+
+        let refusedSrc = await refusedSource()
+        let held = downloadsHeld((try? await store.allDownloads()) ?? [], serverInUse: session.inUse?.sourceId)
+        let plan = planManualDownloads(held: held, trackIds: trackIds)
+        if refusedSrc != nil && !plan.add.isEmpty {
+            return .refused(offlineCopiesOffWords)
+        }
+        if !connectivity.online {
+            return .offline
+        }
+
+        for (trackId, reasons) in plan.change {
+            for row in (try? await store.downloads(forTrack: trackId)) ?? [] {
+                try? await store.setDownloadReason(row.sourceId, row.serverId, reason: DownloadReasons.join(reasons))
+            }
+        }
+        let refused = (try? await store.queueDownloads(plan.add, now: epochNowMs(), refusedSource: refusedSrc)) ?? 0
+        if refused > 0 && refused >= plan.add.count && plan.change.isEmpty {
+            return .refused(offlineCopiesOffWords)
+        }
+        let queuedCount = max(0, plan.add.count - refused)
+        let waitingWifi = settings.offline.wifiOnly && !connectivity.onWifi
+        await reload()
+        await pump()
+        return .queued(count: queuedCount > 0 ? queuedCount : missingNotDone.count, waitingForWifi: waitingWifi)
+    }
+
     func downloadPlaylist(_ playlistId: String) {
         Task { download(await (try? library.store.playlistTrackIds(playlistId)) ?? []) }
     }

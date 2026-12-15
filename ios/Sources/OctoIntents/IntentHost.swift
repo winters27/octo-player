@@ -63,8 +63,60 @@ public protocol OctoIntentHandling: AnyObject {
     func setRepeat(_ choice: ShortcutRepeatChoice) async -> String?
     /// Likes the currently playing library song and awaits persistence and sync.
     func likeCurrentSong() async -> ShortcutResult<String>
+    /// Removes the currently playing library song from Liked songs and awaits persistence and sync.
+    func unlikeCurrentSong() async -> ShortcutResult<String>
     /// Returns the song currently playing, if any.
     func currentSong() async -> ShortcutResult<ShortcutSongRef?>
+    /// Removes a song (or the currently playing song) from a writable playlist and awaits sync.
+    func removeSongFromPlaylist(
+        song: ShortcutSongRef?,
+        title: String?,
+        artist: String?,
+        playlist: PlaylistRef,
+        removeAllCopies: Bool
+    ) async -> ShortcutResult<String>
+    /// Returns the current playback queue (current + upcoming, or full queue when `includePlayed`).
+    func getQueue(includePlayed: Bool) async -> ShortcutResult<[ShortcutSongRef]>
+    /// Clears upcoming items or the entire queue and awaits persistence.
+    func clearQueue(scope: ShortcutClearQueueScope) async -> ShortcutResult<String>
+    /// Downloads an album (offline copy for library album, or server acquisition for online album).
+    func downloadAlbum(album: AlbumRef?, title: String?, artist: String?) async -> ShortcutResult<ShortcutDownloadAlbumResult>
+    /// Configures or cancels the sleep timer.
+    func setSleepTimer(mode: ShortcutSleepTimerMode, minutes: Int, songCount: Int) async -> ShortcutResult<String>
+    /// Looks up albums by id.
+    func albums(ids: [String]) async -> [AlbumRef]
+    /// Searches library (and online when allowed) albums matching `text`.
+    func albums(matching text: String) async -> [AlbumRef]
+    /// Suggested albums for Shortcuts pickers.
+    func suggestedAlbums() async -> [AlbumRef]
+    /// Looks up artists by id.
+    func artists(ids: [String]) async -> [ArtistRef]
+    /// Searches library artists matching `text`.
+    func artists(matching text: String) async -> [ArtistRef]
+    /// Suggested artists for Shortcuts pickers.
+    func suggestedArtists() async -> [ArtistRef]
+    /// Plays or queues a playlist (or Liked songs) by selection or name.
+    func playPlaylist(
+        playlist: PlaylistRef?,
+        name: String?,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult>
+    /// Plays or queues an album by selection or title/artist.
+    func playAlbum(
+        album: AlbumRef?,
+        title: String?,
+        artist: String?,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult>
+    /// Plays or queues an artist's catalog by selection or name.
+    func playArtist(
+        artist: ArtistRef?,
+        name: String?,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult>
 }
 
 /// Where the intents reach the app.
@@ -278,9 +330,121 @@ public enum OctoIntentHost {
         }
     }
 
+    public static func unlikeCurrentSong() async -> ShortcutResult<String> {
+        switch await reach() {
+        case .handler(let handler): return await handler.unlikeCurrentSong()
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
     public static func currentSong() async -> ShortcutResult<ShortcutSongRef?> {
         switch await reach() {
         case .handler(let handler): return await handler.currentSong()
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func removeSongFromPlaylist(
+        song: ShortcutSongRef?,
+        title: String?,
+        artist: String?,
+        playlist: PlaylistRef,
+        removeAllCopies: Bool
+    ) async -> ShortcutResult<String> {
+        switch await reach() {
+        case .handler(let handler):
+            return await handler.removeSongFromPlaylist(
+                song: song,
+                title: title,
+                artist: artist,
+                playlist: playlist,
+                removeAllCopies: removeAllCopies
+            )
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func getQueue(includePlayed: Bool) async -> ShortcutResult<[ShortcutSongRef]> {
+        switch await reach() {
+        case .handler(let handler): return await handler.getQueue(includePlayed: includePlayed)
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func clearQueue(scope: ShortcutClearQueueScope) async -> ShortcutResult<String> {
+        switch await reach() {
+        case .handler(let handler): return await handler.clearQueue(scope: scope)
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func downloadAlbum(album: AlbumRef?, title: String?, artist: String?) async -> ShortcutResult<ShortcutDownloadAlbumResult> {
+        switch await reach() {
+        case .handler(let handler): return await handler.downloadAlbum(album: album, title: title, artist: artist)
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func setSleepTimer(mode: ShortcutSleepTimerMode, minutes: Int, songCount: Int) async -> ShortcutResult<String> {
+        switch await reach() {
+        case .handler(let handler): return await handler.setSleepTimer(mode: mode, minutes: minutes, songCount: songCount)
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func albums(ids: [String]) async -> [AlbumRef] { await ready()?.albums(ids: ids) ?? [] }
+    public static func albums(matching text: String) async -> [AlbumRef] { await ready()?.albums(matching: text) ?? [] }
+    public static func suggestedAlbums() async -> [AlbumRef] { await ready()?.suggestedAlbums() ?? [] }
+
+    public static func artists(ids: [String]) async -> [ArtistRef] { await ready()?.artists(ids: ids) ?? [] }
+    public static func artists(matching text: String) async -> [ArtistRef] { await ready()?.artists(matching: text) ?? [] }
+    public static func suggestedArtists() async -> [ArtistRef] { await ready()?.suggestedArtists() ?? [] }
+
+    public static func playPlaylist(
+        playlist: PlaylistRef?,
+        name: String?,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult> {
+        switch await reach() {
+        case .handler(let handler):
+            return await handler.playPlaylist(playlist: playlist, name: name, shuffle: shuffle, queueMode: queueMode)
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func playAlbum(
+        album: AlbumRef?,
+        title: String?,
+        artist: String?,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult> {
+        switch await reach() {
+        case .handler(let handler):
+            return await handler.playAlbum(album: album, title: title, artist: artist, shuffle: shuffle, queueMode: queueMode)
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func playArtist(
+        artist: ArtistRef?,
+        name: String?,
+        shuffle: Bool,
+        queueMode: ShortcutQueueMode
+    ) async -> ShortcutResult<ShortcutPlayCollectionResult> {
+        switch await reach() {
+        case .handler(let handler):
+            return await handler.playArtist(artist: artist, name: name, shuffle: shuffle, queueMode: queueMode)
         case .words(let words): return .error(words)
         case .noApp: return .error(appUnavailable)
         }

@@ -8,16 +8,35 @@ import Testing
         #expect(voiceAsk(VoiceRequest(name: "  ", kind: .music)) == .search(""))
     }
 
-    @Test func theNameSaidGoesToTheVoiceRules() {
-        #expect(voiceAsk(VoiceRequest(name: "Nothing Was the Same", artist: "Drake", kind: .album)) == .search("Nothing Was the Same"))
+    @Test func theNameSaidGoesToTheVoiceRulesAndPreservesArtist() {
+        #expect(
+            voiceAsk(VoiceRequest(name: "Nothing Was the Same", artist: "Drake", kind: .album))
+                == .query(VoiceQuery(title: nil, artist: "Drake", album: "Nothing Was the Same", genre: nil, kind: .album))
+        )
+        #expect(
+            voiceAsk(VoiceRequest(name: "Sicko Mode", artist: "Travis Scott", kind: .song))
+                == .query(VoiceQuery(title: "Sicko Mode", artist: "Travis Scott", album: nil, genre: nil, kind: .song))
+        )
+        #expect(
+            voiceAsk(VoiceRequest(name: "Views", artist: "Drake", kind: .unknown))
+                == .query(VoiceQuery(title: "Views", artist: "Drake", album: nil, genre: nil, kind: .unknown))
+        )
         #expect(voiceAsk(VoiceRequest(name: " Drake ", kind: .artist)) == .search("Drake"))
         #expect(voiceAsk(VoiceRequest(name: "Hold On", kind: .song)) == .search("Hold On"))
     }
 
-    @Test func withoutANameTheAlbumThenTheArtistThenTheGenre() {
-        #expect(voiceAsk(VoiceRequest(artist: "Drake", album: "Take Care")) == .search("Take Care"))
+    @Test func withoutANameTheAlbumWithArtistThenArtistOnlyThenGenre() {
+        #expect(
+            voiceAsk(VoiceRequest(artist: "Drake", album: "Take Care"))
+                == .query(VoiceQuery(title: nil, artist: "Drake", album: "Take Care", genre: nil, kind: .album))
+        )
+        #expect(voiceAsk(VoiceRequest(album: "Take Care")) == .search("Take Care"))
         #expect(voiceAsk(VoiceRequest(artist: "Drake")) == .search("Drake"))
-        #expect(voiceAsk(VoiceRequest(genres: ["Jazz"], kind: .genre)) == .search("Jazz"))
+        #expect(
+            voiceAsk(VoiceRequest(genres: ["Jazz"], kind: .genre))
+                == .query(VoiceQuery(title: nil, artist: nil, album: nil, genre: "Jazz", kind: .genre))
+        )
+        #expect(voiceAsk(VoiceRequest(genres: ["Jazz"])) == .search("Jazz"))
     }
 
     @Test func thisSongOrCarryingOnResumes() {
