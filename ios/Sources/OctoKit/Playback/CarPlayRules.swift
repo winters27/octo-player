@@ -1,5 +1,17 @@
 import Foundation
 
+/// What sits in slot 0 of CarPlay's Now Playing buttons:
+/// - `like(liked:)`: heart for a library track
+/// - `download`: add/download button (`+`) for an eligible outside track not yet requested
+/// - `downloadPending`: disabled checkmark while an outside track download is in flight, requested, or done
+/// - `none`: no primary action (idle, live radio, opened file, or outside track where downloading is forbidden)
+public enum CarPlayPrimaryAction: Sendable, Equatable {
+    case like(liked: Bool)
+    case download
+    case downloadPending
+    case none
+}
+
 /// What CarPlay's Now Playing screen enables and shows for the current track: Up Next,
 /// Album/Artist navigation, Start Radio, shuffle/repeat modes, and the primary heart/download
 /// button.
@@ -8,10 +20,10 @@ public struct CarPlayNowPlayingState: Sendable, Equatable {
     public var isAlbumArtistEnabled: Bool
     public var canStartRadio: Bool
     public var showsPlaybackModes: Bool
-    public var primaryAction: NotificationHeart
+    public var primaryAction: CarPlayPrimaryAction
 
     public init(isUpNextEnabled: Bool, isAlbumArtistEnabled: Bool, canStartRadio: Bool,
-                showsPlaybackModes: Bool, primaryAction: NotificationHeart) {
+                showsPlaybackModes: Bool, primaryAction: CarPlayPrimaryAction) {
         self.isUpNextEnabled = isUpNextEnabled
         self.isAlbumArtistEnabled = isAlbumArtistEnabled
         self.canStartRadio = canStartRadio
@@ -30,16 +42,18 @@ public struct CarPlayNowPlayingState: Sendable, Equatable {
     /// - idle (`trackId == nil`): everything disabled, no buttons
     /// - live radio (`radio:...`): Up Next only when multiple stations are lined up; no album/artist, radio, or modes
     /// - opened file (`file:...`): Up Next when multiple items are queued, playback modes enabled; no like, download, album/artist, or radio
-    /// - outside find (`isFind` or `find:...`): Up Next, playback modes, Start Radio, and Download when allowed by `outsideAdd`
-    /// - library track: Up Next, Album/Artist when an id exists, Start Radio, playback modes, and Like
+    /// - outside find (`isFind` or `find:...`): Up Next, playback modes, Start Radio, and Download (`+`) or disabled checkmark when allowed by `outsideAdd`
+    /// - library track: Up Next, Album/Artist when a library and id exist, Start Radio, playback modes, and Like
     public static func evaluate(
         trackId: String?,
         isFind: Bool = false,
         albumId: String? = nil,
         artistId: String? = nil,
         queueCount: Int,
+        hasLibrary: Bool = true,
         liked: Set<String> = [],
         downloads: [String: DownloadState] = [:],
+        askingDownload: Bool = false,
         outsideAdd: OutsideAdd = .none
     ) -> CarPlayNowPlayingState {
         guard let trackId, !trackId.isEmpty else { return .idle }
@@ -63,13 +77,22 @@ public struct CarPlayNowPlayingState: Sendable, Equatable {
         let find = isFind || OctoKit.isFind(trackId)
         let hasAlbum = !(albumId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasArtist = !(artistId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let heart = notificationHeart(trackId, isFind: find, liked: liked, downloads: downloads, add: outsideAdd)
+        let action: CarPlayPrimaryAction
+        if !find {
+            action = .like(liked: liked.contains(trackId))
+        } else if !mayDownloadOutside(outsideAdd) {
+            action = .none
+        } else if askingDownload || (downloads[trackId] ?? DownloadState.none) != DownloadState.none {
+            action = .downloadPending
+        } else {
+            action = .download
+        }
         return CarPlayNowPlayingState(
             isUpNextEnabled: upNext,
-            isAlbumArtistEnabled: !find && (hasAlbum || hasArtist),
+            isAlbumArtistEnabled: hasLibrary && !find && (hasAlbum || hasArtist),
             canStartRadio: true,
             showsPlaybackModes: true,
-            primaryAction: heart)
+            primaryAction: action)
     }
 }
 
@@ -82,6 +105,21 @@ public enum CarPlayUpNextWindow {
         let start = min(max(currentIndex, 0), total - 1)
         let end = min(total, start + limit)
         return Array(start..<end)
+    }
+
+    /// Orders queue slots for CarPlay's Up Next list: upcoming slots starting at the current
+    /// track, appending wrapped `played` slots when `repeatMode == .all` or for a live radio
+    /// lineup so the driver sees the actual next items at the end of the queue.
+    public static func orderedSlots(
+        upNext: [QueueSlot],
+        played: [QueueSlot],
+        repeatMode: RepeatMode,
+        isLiveLineup: Bool = false,
+        limit: Int
+    ) -> [QueueSlot] {
+        guard limit > 0 else { return [] }
+        let combined = (repeatMode == .all || isLiveLineup) ? (upNext + played) : upNext
+        return CarPlayLimits.clamp(combined, limit: limit)
     }
 }
 

@@ -26,16 +26,33 @@ final class LikeStore {
     func isLiked(_ trackId: String) -> Bool { liked.contains(trackId) }
 
     func toggle(_ trackId: String) {
+        let wasLiked = liked.contains(trackId)
+        if wasLiked {
+            liked.remove(trackId)
+        } else {
+            liked.insert(trackId)
+        }
         Task {
             let store = library.store
-            if (try? await store.isLiked(trackId)) == true {
-                try? await store.unlike(trackId)
-                listening.likeChanged(trackId, liked: false)
+            if wasLiked {
+                do {
+                    try await store.unlike(trackId)
+                    listening.likeChanged(trackId, liked: false)
+                } catch {
+                    liked.insert(trackId)
+                }
             } else {
                 // A song the library does not have cannot be liked.
-                guard let track = try? await store.track(trackId) else { return }
-                try? await store.like(LikedTrack(trackId: trackId, relinkKey: track.relinkKey, likedAt: epochNowMs()))
-                listening.likeChanged(trackId, liked: true)
+                guard let track = try? await store.track(trackId) else {
+                    liked.remove(trackId)
+                    return
+                }
+                do {
+                    try await store.like(LikedTrack(trackId: trackId, relinkKey: track.relinkKey, likedAt: epochNowMs()))
+                    listening.likeChanged(trackId, liked: true)
+                } catch {
+                    liked.remove(trackId)
+                }
             }
         }
     }

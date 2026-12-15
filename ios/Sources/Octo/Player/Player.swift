@@ -325,6 +325,19 @@ final class Player {
         }
     }
 
+    /// Resolves and loads songs by library ids onto the engine before returning, answering how many loaded.
+    @discardableResult
+    func playNow(ids: [String], from start: Int = 0, name: String? = nil, shuffled: Bool = false) async -> Int {
+        guard !ids.isEmpty else { return 0 }
+        clearRadioSession()
+        let found = await playable.items(ids: ids, source: .played(name))
+        let items = found.compactMap { $0 }
+        guard !items.isEmpty else { return 0 }
+        load(items, startIndex: shuffled ? -1 : chosenStart(found, start), shuffled: shuffled)
+        await saveQueueAndWait()
+        return items.count
+    }
+
     private func load(_ items: [QueueItem], startIndex: Int, shuffled: Bool, keepRadio: Bool = false) {
         if !keepRadio { clearRadioSession() }
         waitingForConnection = false
@@ -386,17 +399,34 @@ final class Player {
         }
     }
 
+    /// Resolves and loads a server list or station before returning, answering how many loaded.
+    @discardableResult
+    func playServerListNow(_ songs: [Song], from start: Int = 0, id: String, name: String, octoGroup: String? = nil,
+                           shuffled: Bool = false) async -> Int {
+        let source = serverListSource(id: id, name: name, octoGroup: octoGroup)
+        if shuffled && source.isStation {
+            return await playNow(songs.shuffled(), from: 0, source: source)
+        } else {
+            return await playNow(songs, from: start, source: source, shuffled: shuffled)
+        }
+    }
+
     /// With nothing loaded, the play button shuffles the whole library.
     func shuffleLibrary() async {
+        _ = await shuffleLibraryNow()
+    }
+
+    /// Shuffles the whole library and awaits resolution, returning how many songs loaded.
+    @discardableResult
+    func shuffleLibraryNow() async -> Int {
         if let data {
             let ids = await data.library.tracks().map(\.id)
             if !ids.isEmpty {
-                play(ids: ids, shuffled: true)
-                return
+                return await playNow(ids: ids, shuffled: true)
             }
         }
-        guard let client = session.client, let songs = try? await client.randomSongs(count: 100), !songs.isEmpty else { return }
-        play(songs)
+        guard let client = session.client, let songs = try? await client.randomSongs(count: 100), !songs.isEmpty else { return 0 }
+        return await playNow(songs)
     }
 
     /// Library songs only as it holds now: the person's choice, or a server with songs found
@@ -836,6 +866,21 @@ final class Player {
         playStations(lineup.ids, from: lineup.index)
     }
 
+    /// Resolves and loads the live station lineup before returning, answering how many stations loaded.
+    @discardableResult
+    func playStationsNow(_ stations: [(stream: String, id: String)], tapped: Int) async -> Int {
+        let lineup = lineupOf(stations, tapped: tapped, stream: { $0.stream }, id: { $0.id })
+        let songs = lineup.ids.compactMap(radioSong)
+        guard !songs.isEmpty else { return 0 }
+        clearRadioSession()
+        let found = await playable.items(songs, source: .played(nil))
+        let items = found.compactMap { $0 }
+        guard !items.isEmpty else { return 0 }
+        load(items, startIndex: chosenStart(found, min(max(lineup.index, 0), songs.count - 1)), shuffled: false)
+        await saveQueueAndWait()
+        return items.count
+    }
+
     /// Play or pause. With nothing queued, the whole library plays shuffled. Asked while the saved
     /// queue is still coming back, it waits for it.
     func toggle() {
@@ -1235,12 +1280,16 @@ final class Player {
     }
 
     func downloadFromOutside() {
-        guard let item = engine.currentItem, item.isFind, let data else { return }
+        Task { _ = await downloadFromOutsideNow() }
+    }
+
+    /// Asks the server to download the current outside track and returns the server outcome.
+    func downloadFromOutsideNow() async -> DownloadAskResult? {
+        guard let item = engine.currentItem, item.isFind, let data else { return nil }
         let song = songOf(item)
-        Task {
-            _ = await data.downloads.addOutside(serverSong(song, item))
-            nowPlaying.updateHeart(item)
-        }
+        let result = await data.downloads.addOutside(serverSong(song, item))
+        nowPlaying.updateHeart(item)
+        return result
     }
 
     private func serverSong(_ song: Song, _ item: QueueItem) -> Song {
