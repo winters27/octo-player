@@ -158,13 +158,26 @@ final class PlaylistSync {
         saveToServer(localId)
     }
 
+    /// Awaits saving a newly created playlist to the server when saving new playlists is enabled.
+    func createdAndWait(_ localId: String) async {
+        guard newOnServer else { return }
+        await saveToServerAndWait(localId)
+    }
+
     /// Makes this playlist on the server too, and keeps the two in step.
     func saveToServer(_ localId: String) {
         Task {
-            guard let server = await signedIn() else { return }
-            try? await library.store.keepOnServer(localId, sourceId: server.sourceId)
-            await send(localId)
+            await saveToServerAndWait(localId)
         }
+    }
+
+    /// Makes this playlist on the server and awaits the initial sync before returning.
+    func saveToServerAndWait(_ localId: String) async {
+        waits[localId]?.cancel()
+        waits[localId] = nil
+        guard let server = await signedIn() else { return }
+        try? await library.store.keepOnServer(localId, sourceId: server.sourceId)
+        await send(localId)
     }
 
     /// A song found online went in a playlist only on the phone: on a server that keeps such songs
@@ -173,6 +186,13 @@ final class PlaylistSync {
         guard findsGoIn else { return }
         announce(PlaylistFolderWords.savedForFinds)
         saveToServer(localId)
+    }
+
+    /// Saves a phone-only playlist to the server for online finds and awaits sync completion.
+    func savedForFindsAndWait(_ localId: String, announce shouldAnnounce: Bool = true) async {
+        guard findsGoIn else { return }
+        if shouldAnnounce { announce(PlaylistFolderWords.savedForFinds) }
+        await saveToServerAndWait(localId)
     }
 
     /// A playlist changed on the phone. One kept with the server is sent shortly; one only on the
@@ -186,6 +206,13 @@ final class PlaylistSync {
             // Once started, a send runs to the end.
             await Task { await self?.send(localId) }.value
         }
+    }
+
+    /// Cancels any debounced send for `localId` and awaits syncing it to the server immediately.
+    func flush(_ localId: String) async {
+        waits[localId]?.cancel()
+        waits[localId] = nil
+        await send(localId)
     }
 
     /// A playlist was deleted on the phone. One kept with the server is deleted there too, now or

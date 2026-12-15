@@ -20,6 +20,49 @@ public protocol OctoIntentHandling: AnyObject {
     func suggestions() async -> [MusicItemRef]
     /// The items with these ids, those still in the library.
     func items(_ ids: [String]) async -> [MusicItemRef]
+
+    // MARK: Shortcuts
+
+    /// Searches library and/or online songs ranked for Shortcuts.
+    func searchSongs(title: String, artist: String?, scope: ShortcutSearchScope, limit: Int) async -> ShortcutResult<[SongRef]>
+    /// Looks up songs by their ids (library or online find).
+    func songs(ids: [String]) async -> [SongRef]
+    /// Suggested library songs for Shortcuts pickers.
+    func suggestedSongs() async -> [SongRef]
+    /// Adds a song (by entity or by title and artist) to the library and optionally to a playlist.
+    func addSongToLibrary(
+        song: SongRef?,
+        title: String?,
+        artist: String?,
+        playlist: PlaylistRef?,
+        waitForDownload: Bool
+    ) async -> ShortcutAddOutcome
+    /// Adds a song to an existing playlist and awaits persistence and sync.
+    func addSongToPlaylist(_ song: SongRef, playlist: PlaylistRef) async -> ShortcutResult<String>
+    /// Creates a new playlist (optionally with songs) and awaits persistence and sync.
+    func createPlaylist(name: String, songs: [SongRef]) async -> ShortcutResult<PlaylistRef>
+    /// Lists all user playlists.
+    func playlists() async -> [PlaylistRef]
+    /// Lists user playlists matching `text`.
+    func playlists(matching text: String) async -> [PlaylistRef]
+    /// Looks up user playlists by id.
+    func playlists(ids: [String]) async -> [PlaylistRef]
+    /// Toggles playback between playing and paused.
+    func togglePlayPause() async -> String?
+    /// Plays one song (library or online find).
+    func playSong(_ song: SongRef) async -> String?
+    /// Queues one song to play next.
+    func playNext(_ song: SongRef) async -> String?
+    /// Adds one song to the end of the queue.
+    func addToQueue(_ song: SongRef) async -> String?
+    /// Sets shuffle on or off.
+    func setShuffle(_ enabled: Bool) async -> String?
+    /// Sets repeat mode to off, all, or one.
+    func setRepeat(_ choice: ShortcutRepeatChoice) async -> String?
+    /// Likes the currently playing library song and awaits persistence and sync.
+    func likeCurrentSong() async -> ShortcutResult<String>
+    /// Returns the song currently playing, if any.
+    func currentSong() async -> ShortcutResult<SongRef?>
 }
 
 /// Where the intents reach the app.
@@ -101,6 +144,144 @@ public enum OctoIntentHost {
     static func find(_ text: String) async -> [MusicItemRef] { await ready()?.find(text) ?? [] }
     static func suggestions() async -> [MusicItemRef] { await ready()?.suggestions() ?? [] }
     static func items(_ ids: [String]) async -> [MusicItemRef] { await ready()?.items(ids) ?? [] }
+
+    // MARK: Shortcuts
+
+    private static let appUnavailable = "Open Octo and try again."
+
+    public static func searchSongs(title: String, artist: String?, scope: ShortcutSearchScope, limit: Int) async -> ShortcutResult<[SongRef]> {
+        switch await reach() {
+        case .handler(let handler): return await handler.searchSongs(title: title, artist: artist, scope: scope, limit: limit)
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func querySongs(matching text: String) async -> [SongRef] {
+        guard let handler = await ready() else { return [] }
+        switch await handler.searchSongs(title: text, artist: nil, scope: .all, limit: 15) {
+        case .ok(let songs): return songs
+        case .error: return []
+        }
+    }
+
+    public static func songs(ids: [String]) async -> [SongRef] { await ready()?.songs(ids: ids) ?? [] }
+    public static func suggestedSongs() async -> [SongRef] { await ready()?.suggestedSongs() ?? [] }
+
+    public static func addSongToLibrary(
+        song: SongRef?,
+        title: String?,
+        artist: String?,
+        playlist: PlaylistRef?,
+        waitForDownload: Bool
+    ) async -> ShortcutAddOutcome {
+        switch await reach() {
+        case .handler(let handler):
+            return await handler.addSongToLibrary(
+                song: song,
+                title: title,
+                artist: artist,
+                playlist: playlist,
+                waitForDownload: waitForDownload
+            )
+        case .words(let words):
+            return ShortcutAddOutcome(status: .failed(words))
+        case .noApp:
+            return ShortcutAddOutcome(status: .failed(appUnavailable))
+        }
+    }
+
+    public static func addSongToPlaylist(_ song: SongRef, playlist: PlaylistRef) async -> ShortcutResult<String> {
+        switch await reach() {
+        case .handler(let handler): return await handler.addSongToPlaylist(song, playlist: playlist)
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func createPlaylist(name: String, songs: [SongRef]) async -> ShortcutResult<PlaylistRef> {
+        switch await reach() {
+        case .handler(let handler): return await handler.createPlaylist(name: name, songs: songs)
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func getPlaylists() async -> ShortcutResult<[PlaylistRef]> {
+        switch await reach() {
+        case .handler(let handler): return .ok(await handler.playlists())
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func playlists() async -> [PlaylistRef] { await ready()?.playlists() ?? [] }
+    public static func playlists(matching text: String) async -> [PlaylistRef] { await ready()?.playlists(matching: text) ?? [] }
+    public static func playlists(ids: [String]) async -> [PlaylistRef] { await ready()?.playlists(ids: ids) ?? [] }
+
+    public static func togglePlayPause() async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.togglePlayPause()
+        case .words(let words): return words
+        case .noApp: return appUnavailable
+        }
+    }
+
+    public static func playSong(_ song: SongRef) async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.playSong(song)
+        case .words(let words): return words
+        case .noApp: return appUnavailable
+        }
+    }
+
+    public static func playNext(_ song: SongRef) async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.playNext(song)
+        case .words(let words): return words
+        case .noApp: return appUnavailable
+        }
+    }
+
+    public static func addToQueue(_ song: SongRef) async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.addToQueue(song)
+        case .words(let words): return words
+        case .noApp: return appUnavailable
+        }
+    }
+
+    public static func setShuffle(_ enabled: Bool) async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.setShuffle(enabled)
+        case .words(let words): return words
+        case .noApp: return appUnavailable
+        }
+    }
+
+    public static func setRepeat(_ choice: ShortcutRepeatChoice) async -> String? {
+        switch await reach() {
+        case .handler(let handler): return await handler.setRepeat(choice)
+        case .words(let words): return words
+        case .noApp: return appUnavailable
+        }
+    }
+
+    public static func likeCurrentSong() async -> ShortcutResult<String> {
+        switch await reach() {
+        case .handler(let handler): return await handler.likeCurrentSong()
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
+
+    public static func currentSong() async -> ShortcutResult<SongRef?> {
+        switch await reach() {
+        case .handler(let handler): return await handler.currentSong()
+        case .words(let words): return .error(words)
+        case .noApp: return .error(appUnavailable)
+        }
+    }
 }
 
 /// Nothing to play: the words Siri says instead.
@@ -108,4 +289,15 @@ struct NothingToPlay: Error, CustomLocalizedStringResourceConvertible {
     let words: String
 
     var localizedStringResource: LocalizedStringResource { LocalizedStringResource(stringLiteral: words) }
+}
+
+/// Plain user-facing error thrown by Shortcuts actions when an operation fails or is refused.
+public struct ShortcutActionError: Error, CustomLocalizedStringResourceConvertible {
+    public let words: String
+
+    public init(words: String) {
+        self.words = words
+    }
+
+    public var localizedStringResource: LocalizedStringResource { LocalizedStringResource(stringLiteral: words) }
 }

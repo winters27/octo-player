@@ -973,6 +973,16 @@ final class Player {
         }
     }
 
+    /// Sets shuffle explicitly to `on` once the queue is restored.
+    func setShuffle(_ on: Bool) {
+        whenRestored { [weak self] in
+            guard let self else { return }
+            self.engine.shuffle = on
+            self.shuffled = on
+            self.autoplay?.check()
+        }
+    }
+
     func setSpeed(_ value: Float) {
         AppSettings.shared.setSpeed(value)
     }
@@ -1013,6 +1023,15 @@ final class Player {
         }
     }
 
+    /// Resolves and queues `songs` next before returning, answering how many were queued.
+    @discardableResult
+    func playNextNow(_ songs: [Song]) async -> Int {
+        let items = await playable.items(songs, source: .you).compactMap { $0 }
+        guard !items.isEmpty else { return 0 }
+        whenRestored { self.engine.addNext(items) }
+        return items.count
+    }
+
     /// "Add to queue": at the end, before any Autoplay songs still to come. With nothing queued,
     /// the songs wait there, paused.
     func append(_ songs: [Song]) {
@@ -1020,6 +1039,15 @@ final class Player {
             let items = await playable.items(songs, source: .you).compactMap { $0 }
             whenRestored { self.engine.add(items) }
         }
+    }
+
+    /// Resolves and appends `songs` to the queue before returning, answering how many were queued.
+    @discardableResult
+    func appendNow(_ songs: [Song]) async -> Int {
+        let items = await playable.items(songs, source: .you).compactMap { $0 }
+        guard !items.isEmpty else { return 0 }
+        whenRestored { self.engine.add(items) }
+        return items.count
     }
 
     /// Play next with an undo: undo finds the run of those songs nearest where they went in and

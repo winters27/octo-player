@@ -68,18 +68,24 @@ final class ListeningSync {
 
     /// A like changed on the phone. The song's server copies follow; a phone-only song has none.
     func likeChanged(_ trackId: String, liked: Bool) {
-        guard let server = session.inUse else { return }
+        guard session.inUse != nil else { return }
         Task {
-            let ids = await serverIds(server, trackId)
-            guard !ids.isEmpty else { return }
-            await stars.run {
-                let failure = await failureOf {
-                    if liked { try await server.client.star(songIds: ids) } else { try await server.client.unstar(songIds: ids) }
-                }
-                if failure == nil {
-                    _ = try? await self.library.store.updateMark(kind: .syncedStars, owner: server.account) {
-                        liked ? $0.union(ids) : $0.subtracting(ids)
-                    }
+            await likeChangedAndWait(trackId, liked: liked)
+        }
+    }
+
+    /// Persists a like change to the signed-in server and awaits completion for background intents.
+    func likeChangedAndWait(_ trackId: String, liked: Bool) async {
+        guard let server = session.inUse else { return }
+        let ids = await serverIds(server, trackId)
+        guard !ids.isEmpty else { return }
+        await stars.run {
+            let failure = await failureOf {
+                if liked { try await server.client.star(songIds: ids) } else { try await server.client.unstar(songIds: ids) }
+            }
+            if failure == nil {
+                _ = try? await self.library.store.updateMark(kind: .syncedStars, owner: server.account) {
+                    liked ? $0.union(ids) : $0.subtracting(ids)
                 }
             }
         }
