@@ -211,10 +211,12 @@ func lyricsSettle() async {
             onState: { states.append($0) }
         )
         fastFeed.start(wanted: LyricsWanted("a"), watched: true)
+        await lyricsSettle()
         #expect(states == [.found("a", words("a"))])
         states.removeAll()
 
         fastFeed.setWanted(nil)
+        await lyricsSettle()
         fastFeed.setWanted(LyricsWanted("a"))
         await lyricsSettle()
         #expect(states == [.hidden, .found("a", words("a"))])
