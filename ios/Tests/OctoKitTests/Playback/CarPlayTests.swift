@@ -278,10 +278,14 @@ import Testing
 
         #expect(carPlay.contains("CarPlayAlphabetBuckets.partition("))
         #expect(carPlay.contains("CarPlayResumeRow.evaluate("))
+        #expect(carPlay.contains("CarPlayRecentBudget.plan("))
+        #expect(carPlay.contains("CarPlayOfflinePlaylists.filter("))
         #expect(carPlay.contains("player.onExternalPlayStarted"))
         #expect(carPlay.contains("OctoStrings.p(\"count.albums\""))
         #expect(carPlay.contains("OctoStrings.p(\"count.artists\""))
         #expect(carPlay.contains("OctoStrings.t(\"carplay.resume_queue\")"))
+        let playbackStamp = try #require(LaunchSourceTests.block("private struct PlaybackStamp", in: carPlay))
+        #expect(playbackStamp.contains("var restoring: Bool"))
 
         let playerSrc = try LaunchSourceTests.code(at: "Octo/Player/Player.swift", in: sources)
         let playFromSearch = try #require(LaunchSourceTests.block("func playFromSearch(", in: playerSrc))
@@ -520,5 +524,185 @@ import Testing
         let k1 = CarPlayResumeKey(hasQueue: true, isPlaying: false, trackId: "t-1", index: 2, count: 10)
         let k2 = CarPlayResumeKey(hasQueue: true, isPlaying: true, trackId: "t-1", index: 2, count: 10)
         #expect(k1 != k2)
+    }
+
+    // MARK: Round 2 Hardening (No Cross-Script Buckets, Prefix Boundaries, 1000 Artists, Recent Budget, Offline Playlists)
+
+    @Test func alphabetBucketsNeverMergeAcrossLatinAndCyrillicScripts() {
+        let latinLetters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        let cyrillicLetters = Array("АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ").prefix(30)
+        var items: [String] = []
+        for ch in latinLetters {
+            items.append("\(ch)alpha")
+            items.append("\(ch)omega")
+        }
+        for ch in cyrillicLetters {
+            items.append("\(ch)альфа")
+            items.append("\(ch)омега")
+        }
+        items.append("404 Band")
+
+        for maxItems in [12, 50] {
+            let layout = CarPlayAlphabetBuckets.partition(items, sortKey: { $0 }, maxItems: maxItems, maxSubLevels: 1)
+            guard case .buckets(let buckets) = layout else {
+                Issue.record("Expected buckets for 113 mixed-script items")
+                return
+            }
+            #expect(buckets.count <= maxItems)
+            #expect(buckets.last?.title == "#")
+            for bucket in buckets {
+                let letters = Set(bucket.items.map { CarPlayAlphabetBuckets.letter(for: $0) })
+                let hasLatin = letters.contains { letter in
+                    guard let scalar = letter.unicodeScalars.first else { return false }
+                    return scalar.value >= 0x41 && scalar.value <= 0x5A
+                }
+                let hasCyrillic = letters.contains { letter in
+                    guard let scalar = letter.unicodeScalars.first else { return false }
+                    return scalar.value >= 0x0400 && scalar.value <= 0x04FF
+                }
+                let hasHash = letters.contains("#")
+                let scriptsPresent = (hasLatin ? 1 : 0) + (hasCyrillic ? 1 : 0) + (hasHash ? 1 : 0)
+                #expect(scriptsPresent == 1, "Bucket \(bucket.title) mixed scripts: \(letters)")
+            }
+            #expect(Set(buckets.flatMap(\.items)) == Set(items))
+        }
+    }
+
+    @Test func alphabetBucketsKeepAlphabeticalLabelsWhenLiveAtRunExists() {
+        var albums: [String] = [
+            "Labyrinth", "Lady Stardust", "Lagos", "Lament", "Landmark",
+            "Landscape", "Laser", "Last Dance", "Late Night", "Latitude",
+            "Lavender", "Legacy", "Legend", "Lemonade", "Liftoff",
+            "Lightyear", "Limbo", "Limitless",
+        ]
+        for i in 1...10 {
+            albums.append("Live at Venue \(i)")
+        }
+        albums += [
+            "Loading", "Locket", "Locomotion", "Logic", "Lonely",
+            "Longing", "Loop", "Lotus", "Lounge", "Love Story",
+            "Lullaby", "Luminous", "Lunar", "Lyric",
+        ]
+
+        let layout = CarPlayAlphabetBuckets.partition(albums, sortKey: { $0 }, maxItems: 12, maxSubLevels: 1)
+        guard case .buckets(let buckets) = layout, let lBucket = buckets.first else {
+            Issue.record("Expected L bucket")
+            return
+        }
+        #expect(!lBucket.subBuckets.isEmpty)
+        #expect(lBucket.subBuckets.count <= 12)
+        // None of the slices should collapse to bare numbered "L (1-...)" fallback!
+        for sub in lBucket.subBuckets {
+            #expect(!sub.title.hasPrefix("L ("), "Slice collapsed to bare numbered label: \(sub.title)")
+        }
+        #expect(Set(lBucket.subBuckets.flatMap(\.items)) == Set(albums))
+    }
+
+    @Test func alphabetBucketsDriving1000ArtistsReachTaylorSwiftAndZAndFormatClampedCountsHonestly() {
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        var artists: [String] = []
+        for i in 0..<998 {
+            let a = letters[i % 26]
+            let b = letters[(i / 26) % 26]
+            let c = letters[(i / 676) % 26]
+            artists.append("\(a)\(b)\(c) Artist \(i)")
+        }
+        artists.append("Taylor Swift")
+        artists.append("Zedd")
+
+        // Driving mode uses maxSubLevels = 1 when maxItems <= 16.
+        let layout = CarPlayAlphabetBuckets.partition(artists, sortKey: { $0 }, maxItems: 12, maxSubLevels: 1)
+        guard case .buckets(let buckets) = layout else {
+            Issue.record("Expected buckets for 1,000 artists")
+            return
+        }
+        #expect(buckets.count <= 12)
+
+        var visibleSet = Set<String>()
+        for bucket in buckets {
+            if bucket.subBuckets.isEmpty {
+                for item in CarPlayLimits.clamp(bucket.items, limit: 12) { visibleSet.insert(item) }
+            } else {
+                #expect(bucket.subBuckets.count <= 12)
+                for sub in bucket.subBuckets {
+                    #expect(sub.subBuckets.isEmpty)
+                    for item in CarPlayLimits.clamp(sub.items, limit: 12) { visibleSet.insert(item) }
+                }
+            }
+        }
+        #expect(visibleSet.contains("Taylor Swift"), "Taylor Swift must be reachable while driving in a 1,000-artist library")
+        #expect(visibleSet.contains("Zedd"), "Zedd must be reachable while driving in a 1,000-artist library")
+        #expect(visibleSet.count == 1_000)
+
+        // Verify localized clamped count string formats cleanly in EN and RU.
+        let en = OctoStrings.shared.forLocale(.en)
+        let enText = en.get("carplay.clamped_count", ["shown": "12", "total": en.plural("count.artists", count: 83)])
+        #expect(enText == "12 of 83 artists")
+        let ru = OctoStrings.shared.forLocale(.ru)
+        let ruText = ru.get("carplay.clamped_count", ["shown": "12", "total": ru.plural("count.artists", count: 83)])
+        #expect(ruText == "12 из 83 исполнителя")
+    }
+
+    @Test func recentBudgetProtectsRecentlyPlayedSongsWhileDrivingAndParked() {
+        // Driving: maxItems = 12, maxSections = 4, paused queue + likes + 4 quick (6 total), 2 shelves, 10 stations, 10 recent songs.
+        let driving = CarPlayRecentBudget.plan(
+            hasCopyStatus: false,
+            quickPlayCount: 6,
+            shelfCount: 2,
+            stationCount: 10,
+            recentSongCount: 10,
+            mostPlayedCount: 10,
+            maxItems: 12,
+            maxSections: 4
+        )
+        #expect(driving.totalItems <= 12)
+        #expect(driving.totalSections <= 4)
+        #expect(driving.collapseStationsIntoSingleRow)
+        #expect(driving.inlineStationLimit == 0)
+        #expect(driving.recentSongLimit >= 3, "Recently played songs must never starve while driving (got \(driving.recentSongLimit))")
+        #expect(driving.quickPlayLimit == 6)
+        #expect(driving.shelfLimit == 2)
+
+        // Parked: maxItems = 50, maxSections = 5.
+        let parked = CarPlayRecentBudget.plan(
+            hasCopyStatus: false,
+            quickPlayCount: 6,
+            shelfCount: 2,
+            stationCount: 10,
+            recentSongCount: 10,
+            mostPlayedCount: 10,
+            maxItems: 50,
+            maxSections: 5
+        )
+        #expect(parked.totalItems <= 50)
+        #expect(parked.totalSections <= 5)
+        #expect(!parked.collapseStationsIntoSingleRow)
+        #expect(parked.inlineStationLimit == 6)
+        #expect(parked.recentSongLimit == 10)
+        #expect(parked.quickPlayLimit == 6)
+        #expect(parked.shelfLimit == 2)
+    }
+
+    @Test func offlinePlaylistsFilterDropsEmptyAndReportsExactPlayableCounts() {
+        let p1 = PlaylistSummary(id: "p1", name: "Roadtrip", songCount: 25, durationMs: 0, covers: [])
+        let p2 = PlaylistSummary(id: "p2", name: "Cloud Only", songCount: 18, durationMs: 0, covers: [])
+        let p3 = PlaylistSummary(id: "p3", name: "Workout", songCount: 10, durationMs: 0, covers: [])
+        let members: [PlaylistMember] = [
+            PlaylistMember(playlistId: "p1", trackId: "t1"),
+            PlaylistMember(playlistId: "p1", trackId: "t2"),
+            PlaylistMember(playlistId: "p1", trackId: "t3"),
+            PlaylistMember(playlistId: "p2", trackId: "t99"),
+            PlaylistMember(playlistId: "p3", trackId: "t2"),
+        ]
+        let filtered = CarPlayOfflinePlaylists.filter(
+            playlists: [p1, p2, p3],
+            members: members,
+            localTrackIds: ["t1", "t2"]
+        )
+        #expect(filtered.count == 2)
+        #expect(filtered[0].playlist.id == "p1")
+        #expect(filtered[0].playableCount == 2)
+        #expect(filtered[1].playlist.id == "p3")
+        #expect(filtered[1].playableCount == 1)
     }
 }

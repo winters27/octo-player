@@ -245,7 +245,7 @@ public enum CarPlayAlphabetBuckets {
         }
     }
 
-    // MARK: - Contiguous Range Merging (Painter's Partition)
+    // MARK: - Contiguous Range Merging (Script-Safe Painter's Partition)
 
     private static func mergeLetterGroups<T>(_ groups: [LetterGroup<T>], limit: Int) -> [RawBucket<T>] {
         guard limit > 1 else {
@@ -254,30 +254,57 @@ public enum CarPlayAlphabetBuckets {
             return [RawBucket(letters: letters, title: rangeTitle(letters), entries: allEntries)]
         }
 
-        // Keep "#" distinct when budget allows.
-        let hashIndex = groups.firstIndex(where: { $0.letter == "#" })
-        let letterOnly: [LetterGroup<T>]
-        let hashGroup: LetterGroup<T>?
-        if let hashIndex, groups.count > 1 {
-            var copy = groups
-            hashGroup = copy.remove(at: hashIndex)
-            letterOnly = copy
-        } else {
-            hashGroup = nil
-            letterOnly = groups
+        // Partition each Unicode script cohort independently so no bucket ever merges across
+        // scripts (e.g. Latin "Z" with Cyrillic "А"/"Б") or merges "#" into letters when budget allows.
+        let latin = groups.filter { letterScriptRank($0.letter) == 0 }
+        let other = groups.filter { letterScriptRank($0.letter) == 1 }
+        let hash = groups.filter { letterScriptRank($0.letter) == 2 }
+
+        let nonEmptyCohorts = [latin, other, hash].filter { !$0.isEmpty }
+        guard limit >= nonEmptyCohorts.count else {
+            return partitionContiguous(groups, maxBuckets: limit).map { span in
+                let letters = span.map(\.letter)
+                return RawBucket(letters: letters, title: rangeTitle(letters), entries: span.flatMap(\.entries))
+            }
         }
 
-        let targetCount = hashGroup != nil ? (limit - 1) : limit
-        let mergedLetters = partitionContiguous(letterOnly, maxBuckets: max(targetCount, 1))
-        var result = mergedLetters.map { span -> RawBucket<T> in
-            let letters = span.map(\.letter)
-            return RawBucket(
-                letters: letters,
-                title: rangeTitle(letters),
-                entries: span.flatMap(\.entries)
-            )
+        let hashSlots = hash.isEmpty ? 0 : 1
+        let letterBudget = limit - hashSlots
+
+        let letterCohorts = [latin, other].filter { !$0.isEmpty }
+        var budgets: [Int] = []
+        if letterCohorts.count == 1 {
+            budgets = [min(letterBudget, letterCohorts[0].count)]
+        } else if letterCohorts.count == 2 {
+            let w0 = max(letterCohorts[0].reduce(0) { $0 + $1.entries.count }, 1)
+            let w1 = max(letterCohorts[1].reduce(0) { $0 + $1.entries.count }, 1)
+            var b0 = Int((Double(letterBudget) * Double(w0) / Double(w0 + w1)).rounded())
+            b0 = max(1, min(b0, letterCohorts[0].count))
+            var b1 = letterBudget - b0
+            if b1 < 1 {
+                b1 = 1
+                b0 = max(1, letterBudget - 1)
+            }
+            if b1 > letterCohorts[1].count {
+                b1 = letterCohorts[1].count
+                b0 = min(letterCohorts[0].count, letterBudget - b1)
+            }
+            budgets = [b0, b1]
         }
-        if let hashGroup {
+
+        var result: [RawBucket<T>] = []
+        for (cohort, cap) in zip(letterCohorts, budgets) {
+            let spans = partitionContiguous(cohort, maxBuckets: max(cap, 1))
+            for span in spans {
+                let letters = span.map(\.letter)
+                result.append(RawBucket(
+                    letters: letters,
+                    title: rangeTitle(letters),
+                    entries: span.flatMap(\.entries)
+                ))
+            }
+        }
+        if let hashGroup = hash.first {
             result.append(RawBucket(letters: ["#"], title: "#", entries: hashGroup.entries))
         }
         return result
@@ -400,18 +427,33 @@ public enum CarPlayAlphabetBuckets {
             return [RawBucket(letters: [baseLetter], title: baseLetter, entries: entries)]
         }
 
+        // Compute balanced target cut points, then nudge each interior cut within +/-25% to the
+        // nearest clean 2..4-char prefix boundary so runs like "Live at ..." stay intact.
         let baseSize = entries.count / k
         let remainder = entries.count % k
+        var cuts: [Int] = [0]
+        var cursor = 0
+        for idx in 0..<(k - 1) {
+            let size = baseSize + (idx < remainder ? 1 : 0)
+            let target = cursor + size
+            let remainingSlices = k - 1 - idx
+            let minCut = cuts.last! + 1
+            let maxCut = entries.count - remainingSlices
+            let slack = max(1, size / 4)
+            let low = max(minCut, target - slack)
+            let high = min(maxCut, target + slack)
+            let chosen = bestPrefixBoundary(in: entries, target: target, low: low, high: high)
+            cuts.append(chosen)
+            cursor = target
+        }
+        cuts.append(entries.count)
+
         var slices: [[Entry<T>]] = []
         slices.reserveCapacity(k)
-        var offset = 0
-        for idx in 0..<k {
-            let size = baseSize + (idx < remainder ? 1 : 0)
-            slices.append(Array(entries[offset..<(offset + size)]))
-            offset += size
+        for i in 0..<k {
+            slices.append(Array(entries[cuts[i]..<cuts[i + 1]]))
         }
 
-        // Compute clean prefix labels for each slice; fall back to numbered ranges if keys collide.
         let labels = prefixLabels(for: slices, baseLetter: baseLetter)
         return zip(slices, labels).map { slice, title in
             let distinctLetters = slice.reduce(into: [String]()) { acc, entry in
@@ -421,56 +463,90 @@ public enum CarPlayAlphabetBuckets {
         }
     }
 
-    private static func prefixLabels<T>(for slices: [[Entry<T>]], baseLetter: String) -> [String] {
-        // Choose shortest prefix length in 2...4 that distinguishes adjacent slice boundaries.
-        var chosenLength = 2
-        var distinctAcrossBoundaries = false
+    /// Finds the cut index closest to `target` within `low...high` where adjacent entries differ
+    /// in their 2..4 character normalized prefix (preferring shorter prefix separation).
+    private static func bestPrefixBoundary<T>(in entries: [Entry<T>], target: Int, low: Int, high: Int) -> Int {
+        guard low <= high else { return target }
         for len in 2...4 {
-            var allGood = true
-            for i in 0..<(slices.count - 1) {
-                let leftEnd = prefixToken(slices[i].last?.normKey ?? "", length: len)
-                let rightStart = prefixToken(slices[i + 1].first?.normKey ?? "", length: len)
-                if leftEnd.isEmpty || rightStart.isEmpty || leftEnd == rightStart {
-                    allGood = false
-                    break
+            var bestCut: Int?
+            var bestDist = Int.max
+            for cut in low...high {
+                let left = prefixToken(entries[cut - 1].normKey, length: len)
+                let right = prefixToken(entries[cut].normKey, length: len)
+                if !left.isEmpty && !right.isEmpty && left != right {
+                    let dist = abs(cut - target)
+                    if dist < bestDist {
+                        bestDist = dist
+                        bestCut = cut
+                    }
                 }
             }
-            if allGood {
-                chosenLength = len
-                distinctAcrossBoundaries = true
-                break
+            if let bestCut { return bestCut }
+        }
+        return min(max(target, low), high)
+    }
+
+    private static func prefixLabels<T>(for slices: [[Entry<T>]], baseLetter: String) -> [String] {
+        // Compute per-slice alphabetical range labels so one identical-prefix run never forces
+        // unrelated slices in the same letter to collapse into numbered buckets.
+        var rawTitles: [String] = []
+        rawTitles.reserveCapacity(slices.count)
+
+        for i in 0..<slices.count {
+            let slice = slices[i]
+            let firstKey = slice.first?.normKey ?? ""
+            let lastKey = slice.last?.normKey ?? ""
+            let prevLast = i > 0 ? (slices[i - 1].last?.normKey ?? "") : nil
+            let nextFirst = i + 1 < slices.count ? (slices[i + 1].first?.normKey ?? "") : nil
+
+            let startLen = distinguishingLength(for: firstKey, neighbor: prevLast)
+            let endLen = distinguishingLength(for: lastKey, neighbor: nextFirst)
+            let startTok = prefixToken(firstKey, length: startLen)
+            let endTok = prefixToken(lastKey, length: endLen)
+
+            if startTok.isEmpty || endTok.isEmpty {
+                rawTitles.append(baseLetter)
+            } else if startTok == endTok {
+                rawTitles.append(startTok)
+            } else {
+                rawTitles.append("\(startTok)-\(endTok)")
             }
         }
 
-        if distinctAcrossBoundaries {
-            var titles: [String] = []
-            titles.reserveCapacity(slices.count)
-            for slice in slices {
-                let startTok = prefixToken(slice.first?.normKey ?? "", length: chosenLength)
-                let endTok = prefixToken(slice.last?.normKey ?? "", length: chosenLength)
-                if startTok.isEmpty || endTok.isEmpty {
-                    titles.append(baseLetter)
-                } else if startTok == endTok {
-                    titles.append(startTok)
-                } else {
-                    titles.append("\(startTok)-\(endTok)")
-                }
-            }
-            if Set(titles).count == titles.count {
-                return titles
-            }
+        // Disambiguate ONLY slices whose alphabetical labels still collide (e.g. 200 items sharing
+        // the exact same 4-character prefix), keeping every unique alphabetical label intact.
+        var counts: [String: Int] = [:]
+        for title in rawTitles { counts[title, default: 0] += 1 }
+        if counts.values.allSatisfy({ $0 == 1 }) {
+            return rawTitles
         }
 
-        // Fallback for identical or punctuation-heavy keys: deterministic 1-based index slices.
-        var numbered: [String] = []
-        numbered.reserveCapacity(slices.count)
+        var out: [String] = []
+        out.reserveCapacity(slices.count)
         var startNum = 1
-        for slice in slices {
+        for (idx, slice) in slices.enumerated() {
             let endNum = startNum + slice.count - 1
-            numbered.append("\(baseLetter) (\(startNum)-\(endNum))")
+            let title = rawTitles[idx]
+            if (counts[title] ?? 0) > 1 {
+                out.append("\(title) (\(startNum)-\(endNum))")
+            } else {
+                out.append(title)
+            }
             startNum = endNum + 1
         }
-        return numbered
+        return out
+    }
+
+    private static func distinguishingLength(for key: String, neighbor: String?) -> Int {
+        guard let neighbor else { return 2 }
+        for len in 2...4 {
+            let a = prefixToken(key, length: len)
+            let b = prefixToken(neighbor, length: len)
+            if !a.isEmpty && !b.isEmpty && a != b {
+                return len
+            }
+        }
+        return 4
     }
 
     private static func prefixToken(_ normKey: String, length: Int) -> String {

@@ -45,6 +45,8 @@ public protocol OctoIntentHandling: AnyObject {
     func playlists() async -> [PlaylistRef]
     /// Lists only playlists the user can add songs to.
     func writablePlaylists() async -> [PlaylistRef]
+    /// Lists only playlists the user can remove songs from.
+    func removablePlaylists() async -> [PlaylistRef]
     /// Lists user playlists matching `text`.
     func playlists(matching text: String) async -> [PlaylistRef]
     /// Looks up user playlists by id.
@@ -271,6 +273,7 @@ public enum OctoIntentHost {
 
     public static func playlists() async -> [PlaylistRef] { await ready()?.playlists() ?? [] }
     public static func writablePlaylists() async -> [PlaylistRef] { await ready()?.writablePlaylists() ?? [] }
+    public static func removablePlaylists() async -> [PlaylistRef] { await ready()?.removablePlaylists() ?? [] }
     public static func playlists(matching text: String) async -> [PlaylistRef] { await ready()?.playlists(matching: text) ?? [] }
     public static func playlists(ids: [String]) async -> [PlaylistRef] { await ready()?.playlists(ids: ids) ?? [] }
 

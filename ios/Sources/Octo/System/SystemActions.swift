@@ -230,14 +230,17 @@ final class SystemActions: OctoIntentHandling {
                 await player.setShuffleNow(true)
             }
         case .playlist(let name):
-            let key = matchKey(name)
-            if let list = await library?.playlists().first(where: { matchKey($0.name) == key }) {
-                let ids = await library?.playlistTracks(list.id).map(\.track.id) ?? []
-                guard !ids.isEmpty else { return Self.nothingToPlay }
-                error = await enqueueLibraryIds(ids, name: list.name, shuffled: shuffle, queueLocation: queueLocation)
-            } else {
-                error = await runVoiceSearch(name, queueLocation: queueLocation, shuffle: shuffle)
+            if let all = await library?.playlists() {
+                let candidates = all.map { ShortcutPlaylistCandidate(id: $0.id, name: $0.name, songCount: $0.songCount) }
+                if let hit = ShortcutEntityMatcher.bestPlaylist(candidates, name: name),
+                   let list = all.first(where: { $0.id == hit.id }) {
+                    let ids = await library?.playlistTracks(list.id).map(\.track.id) ?? []
+                    guard !ids.isEmpty else { return Self.nothingToPlay }
+                    error = await enqueueLibraryIds(ids, name: list.name, shuffled: shuffle, queueLocation: queueLocation)
+                    break
+                }
             }
+            error = await runVoiceSearch(name, queueLocation: queueLocation, shuffle: shuffle)
         case .radio(let text):
             guard let item = await find(text).first(where: { $0.kind != .playlist && $0.kind != .liked }) else { return Self.noRadio }
             error = await startRadio(item)
@@ -308,8 +311,7 @@ final class SystemActions: OctoIntentHandling {
             let candidates = await searchLibraryTracks(title: title, artist: artist, library: library)
             let sourceId = player.data?.discovery.sourceId
             let matcherCandidates = candidates.map { shortcutCandidate(from: $0, inLibrary: true, sourceId: sourceId) }
-            let ranked = ShortcutSongMatcher.rank(candidates: matcherCandidates, title: title, artist: artist, limit: 25)
-            if let best = ShortcutSongMatcher.bestMatch(candidates: matcherCandidates, title: title, artist: artist) ?? ranked.first {
+            if let best = ShortcutSongMatcher.bestMatch(candidates: matcherCandidates, title: title, artist: artist) {
                 return await enqueueLibraryIds([best.id], name: nil, shuffled: false, queueLocation: queueLocation)
             }
             if let album = await findLibraryAlbum(title: title, artist: artist, library: library) {
@@ -320,23 +322,32 @@ final class SystemActions: OctoIntentHandling {
             }
         }
 
+        if let artist = query.artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           (query.title != nil || query.album != nil) {
+            return Self.nothingToPlay
+        }
         return await runVoiceSearch(query.primaryText, queueLocation: queueLocation, shuffle: shuffle)
     }
 
     private func findLibraryAlbum(title: String, artist: String?, library: Library) async -> LibraryAlbum? {
-        let titleKey = matchKey(title)
         let searched = await library.search(title, artists: 0, albums: 25, songs: 0).albums
         let pool = searched.isEmpty ? await library.albums() : searched
-        if let artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if let exactBoth = pool.first(where: { matchKey($0.title) == titleKey && SongIdentity.sameArtistName($0.artist, artist) }) {
-                return exactBoth
-            }
-            let titleSearch = searchKey(title)
-            if let looseBoth = pool.first(where: { searchKey($0.title).contains(titleSearch) && SongIdentity.sameArtistName($0.artist, artist) }) {
-                return looseBoth
-            }
+        let candidates = pool.map {
+            ShortcutAlbumCandidate(
+                id: $0.id,
+                title: $0.title,
+                artist: $0.artist,
+                year: $0.year,
+                songCount: $0.songCount,
+                inLibrary: true,
+                isOnline: false,
+                serverId: $0.nativeId.isEmpty ? nil : $0.nativeId
+            )
         }
-        return pool.first(where: { matchKey($0.title) == titleKey })
+        guard let best = ShortcutEntityMatcher.bestAlbum(candidates, title: title, artist: artist) else {
+            return nil
+        }
+        return pool.first(where: { $0.id == best.id })
     }
 
     private func enqueueLibraryIds(
@@ -420,8 +431,11 @@ final class SystemActions: OctoIntentHandling {
         let seed = byPlayCount(played, limit: 1).first ?? first
         var song = seed.asSong
         song.id = seed.id
+        let beforeSession = player.activeRadio?.id
         await player.startRadio(from: song)
-        player.noteExternalPlayStarted()
+        if player.activeRadio?.id != beforeSession {
+            player.noteExternalPlayStarted()
+        }
         return nil
     }
 
@@ -967,6 +981,13 @@ final class SystemActions: OctoIntentHandling {
             .map { PlaylistRef(id: $0.id, name: $0.name, songCount: $0.songCount) }
     }
 
+    func removablePlaylists() async -> [PlaylistRef] {
+        guard let library else { return [] }
+        return await library.playlists()
+            .filter(canRemoveFromPlaylist)
+            .map { PlaylistRef(id: $0.id, name: $0.name, songCount: $0.songCount) }
+    }
+
     func playlists(matching text: String) async -> [PlaylistRef] {
         guard let library else { return [] }
         let key = searchKey(text)
@@ -1140,8 +1161,8 @@ final class SystemActions: OctoIntentHandling {
         guard let summary = await data.library.playlists().first(where: { $0.id == playlist.id }) else {
             return .error("Playlist \"\(playlist.name)\" was not found.")
         }
-        if !isWritablePlaylist(summary) {
-            return .error("You cannot edit \"\(summary.name)\".")
+        if !canRemoveFromPlaylist(summary) {
+            return .error("You cannot remove songs from \"\(summary.name)\".")
         }
 
         let resolved: ShortcutSongRef
@@ -1184,6 +1205,23 @@ final class SystemActions: OctoIntentHandling {
         }
 
         var matchIds = Set([resolved.id])
+        if let given = song {
+            matchIds.insert(given.id)
+            if let srv = given.serverId, !srv.isEmpty {
+                let bare = findServerId(srv)
+                matchIds.insert(findId(bare))
+                if let adopted = await adoptedTrackId(for: bare, data: data) {
+                    matchIds.insert(adopted)
+                }
+            }
+            if isFind(given.id) {
+                let bare = findServerId(given.id)
+                matchIds.insert(findId(bare))
+                if let adopted = await adoptedTrackId(for: bare, data: data) {
+                    matchIds.insert(adopted)
+                }
+            }
+        }
         if let srv = resolved.serverId, !srv.isEmpty {
             let bare = findServerId(srv)
             matchIds.insert(findId(bare))
@@ -1225,7 +1263,12 @@ final class SystemActions: OctoIntentHandling {
 
         let orderedItems: [QueueItem]
         if includePlayed {
-            orderedItems = items
+            let allSlots = player.playedSlots + player.upNextSlots
+            if !allSlots.isEmpty {
+                orderedItems = allSlots.compactMap { items.indices.contains($0.index) ? items[$0.index] : nil }
+            } else {
+                orderedItems = items
+            }
         } else if !player.upNextSlots.isEmpty {
             orderedItems = player.upNextSlots.compactMap { items.indices.contains($0.index) ? items[$0.index] : nil }
         } else {
@@ -1777,6 +1820,17 @@ final class SystemActions: OctoIntentHandling {
         let queryDesc = artist.flatMap {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\(trimmedTitle) by \($0)"
         } ?? trimmedTitle
+        if allowOnline {
+            if !data.session.outsideMusic.showsOutside {
+                return .error("Could not find album \"\(queryDesc)\" in your library. \(OUTSIDE_OFF_NOTE)")
+            }
+            if data.discovery.sourceId == nil {
+                return .error("Could not find album \"\(queryDesc)\" in your library. Sign in to your server to search online.")
+            }
+            if !OnlineWatch.shared.online {
+                return .error("Could not find album \"\(queryDesc)\" in your library. You appear to be offline, so online search is unavailable.")
+            }
+        }
         return .error("Could not find album \"\(queryDesc)\".")
     }
 
@@ -1833,7 +1887,11 @@ final class SystemActions: OctoIntentHandling {
     }
 
     private func isWritablePlaylist(_ summary: PlaylistSummary) -> Bool {
-        !(summary.family && !summary.familyMayAdd) && !summary.octoImport
+        ShortcutPlaylistAccess.canAdd(summary)
+    }
+
+    private func canRemoveFromPlaylist(_ summary: PlaylistSummary) -> Bool {
+        ShortcutPlaylistAccess.canRemove(summary)
     }
 
     private func currentPlayingSongRef() async -> ShortcutSongRef? {

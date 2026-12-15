@@ -460,6 +460,55 @@ struct ShortcutIntentsTests {
         #expect(ShortcutEntityMatcher.bestPlaylist(playlists, name: "Late Night")?.id == "pl:3")
         #expect(ShortcutEntityMatcher.bestPlaylist(playlists, name: "Vibes")?.id == "pl:3")
         #expect(ShortcutEntityMatcher.bestPlaylist(playlists, name: "Missing") == nil)
+
+        // Voice query disambiguation: "Discovery" + "Daft Punk" must reject wrong-artist song
+        // "Discovery" and match Daft Punk's album; "Hello" + "Adele" with only Lionel Richie returns nil.
+        let wrongArtistTrack = [
+            ShortcutSongCandidate(id: "lib:wrong-song", title: "Discovery", artist: "Other Artist", inLibrary: true),
+        ]
+        #expect(ShortcutSongMatcher.bestMatch(candidates: wrongArtistTrack, title: "Discovery", artist: "Daft Punk") == nil)
+        #expect(ShortcutEntityMatcher.bestAlbum(albums, title: "Discovery", artist: "Daft Punk")?.id == "lib:unrelated")
+
+        let lionelTrack = [ShortcutSongCandidate(id: "lib:lr", title: "Hello", artist: "Lionel Richie", inLibrary: true)]
+        let lionelAlbum = [ShortcutAlbumCandidate(id: "lib:lr-al", title: "Hello", artist: "Lionel Richie", inLibrary: true)]
+        #expect(ShortcutSongMatcher.bestMatch(candidates: lionelTrack, title: "Hello", artist: "Adele") == nil)
+        #expect(ShortcutEntityMatcher.bestAlbum(lionelAlbum, title: "Hello", artist: "Adele") == nil)
+
+        // Voice playlist matching: "Gym" matches "Gym Mix" via prefix/contains.
+        let gymLists = [ShortcutPlaylistCandidate(id: "pl:gym", name: "Gym Mix", songCount: 20)]
+        #expect(ShortcutEntityMatcher.bestPlaylist(gymLists, name: "Gym")?.id == "pl:gym")
+    }
+
+    @Test func playlistAccessExhaustivelyEnforcesAddAndRemovePermissions() {
+        for family in [false, true] {
+            for mayAdd in [false, true] {
+                for mayRemove in [false, true] {
+                    for octoImport in [false, true] {
+                        let summary = PlaylistSummary(
+                            id: "pl",
+                            name: "Test",
+                            songCount: 5,
+                            durationMs: 0,
+                            covers: [],
+                            family: family,
+                            familyMayAdd: mayAdd,
+                            familyMayRemove: mayRemove,
+                            octoImport: octoImport
+                        )
+                        let expectedAdd = (!family || mayAdd) && !octoImport
+                        let expectedRemove = (!family || mayRemove) && !octoImport
+                        #expect(
+                            ShortcutPlaylistAccess.canAdd(summary) == expectedAdd,
+                            "canAdd mismatch for family=\(family) mayAdd=\(mayAdd) mayRemove=\(mayRemove) octoImport=\(octoImport)"
+                        )
+                        #expect(
+                            ShortcutPlaylistAccess.canRemove(summary) == expectedRemove,
+                            "canRemove mismatch for family=\(family) mayAdd=\(mayAdd) mayRemove=\(mayRemove) octoImport=\(octoImport)"
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Source-Level Static Guardrails
@@ -495,6 +544,8 @@ struct ShortcutIntentsTests {
         #expect(shortcuts.contains("inputConnectionBehavior: .connectToPreviousIntentResult"))
         #expect(shortcuts.contains("$title.requestValue("))
         #expect(shortcuts.contains("struct WritablePlaylistOptionsProvider: DynamicOptionsProvider"))
+        #expect(shortcuts.contains("struct RemovablePlaylistOptionsProvider: DynamicOptionsProvider"))
+        #expect(shortcuts.contains("When(\\.$title, .hasAnyValue)"))
         #expect(shortcuts.contains("enum ShortcutToggleEnum: String, AppEnum"))
         #expect(!shortcuts.contains("by entity"), "Intent descriptions must use plain user words")
 
@@ -571,6 +622,8 @@ struct ShortcutIntentsTests {
         #expect(actions.contains("data.downloads.watchingForShortcut("))
         #expect(!actions.contains("data.downloads.showing("), "Background Shortcuts must use watchingForShortcut, not showing")
         #expect(actions.contains("ShortcutSongMatcher.bestMatch("))
+        #expect(actions.contains("func canRemoveFromPlaylist("))
+        #expect(actions.contains("ShortcutPlaylistAccess.canRemove("))
         #expect(actions.contains("titleKeys(title)"))
         #expect(actions.contains("async let libTask"))
         #expect(actions.contains("OUTSIDE_OFF_NOTE"))

@@ -188,20 +188,21 @@ final class OfflineDownloads {
 
         let tracks = (try? await store.tracks(ids: trackIds)) ?? []
         let downloadable = Set((try? await store.downloadable(trackIds)) ?? [])
+        if downloadable.isEmpty && tracks.allSatisfy({ !$0.onPhone && !done.contains($0.id) }) {
+            return .empty
+        }
         let missingNotDone = trackIds.filter { downloadable.contains($0) && !done.contains($0) }
         if missingNotDone.isEmpty || tracks.allSatisfy({ $0.onPhone || done.contains($0.id) || !downloadable.contains($0.id) }) {
             return .alreadyDownloaded
         }
 
-        let refusedSrc = await refusedSource()
-        let held = downloadsHeld((try? await store.allDownloads()) ?? [], serverInUse: session.inUse?.sourceId)
-        let plan = planManualDownloads(held: held, trackIds: trackIds)
-        if refusedSrc != nil && !plan.add.isEmpty {
-            return .refused(offlineCopiesOffWords)
-        }
-        if !connectivity.online {
+        if !connectivity.online || session.inUse == nil {
             return .offline
         }
+
+        let refusedSrc = await refusedSource()
+        let held = downloadsHeld((try? await store.allDownloads()) ?? [], serverInUse: session.inUse?.sourceId)
+        let plan = planManualDownloads(held: held, trackIds: missingNotDone)
 
         for (trackId, reasons) in plan.change {
             for row in (try? await store.downloads(forTrack: trackId)) ?? [] {

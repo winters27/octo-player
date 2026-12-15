@@ -112,6 +112,14 @@ struct WritablePlaylistOptionsProvider: DynamicOptionsProvider {
     }
 }
 
+/// Supplies only playlists that the user can remove songs from (honoring `familyMayRemove` and
+/// excluding Octo import playlists).
+struct RemovablePlaylistOptionsProvider: DynamicOptionsProvider {
+    func results() async throws -> [PlaylistEntity] {
+        await OctoIntentHost.removablePlaylists().map(PlaylistEntity.init)
+    }
+}
+
 /// An album in the listener's Octo library or online catalog.
 struct AlbumEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation { "Album" }
@@ -794,7 +802,7 @@ struct RemoveSongFromPlaylistIntent: AppIntent {
     @Parameter(
         title: "Playlist",
         requestValueDialog: IntentDialog("Which playlist should the song be removed from?"),
-        optionsProvider: WritablePlaylistOptionsProvider()
+        optionsProvider: RemovablePlaylistOptionsProvider()
     )
     var playlist: PlaylistEntity
 
@@ -807,11 +815,19 @@ struct RemoveSongFromPlaylistIntent: AppIntent {
                 \.$removeAllCopies
             }
         } otherwise: {
-            Summary("Remove current song from \(\.$playlist)") {
-                \.$song
-                \.$title
-                \.$artist
-                \.$removeAllCopies
+            When(\.$title, .hasAnyValue) {
+                Summary("Remove \(\.$title) from \(\.$playlist)") {
+                    \.$song
+                    \.$artist
+                    \.$removeAllCopies
+                }
+            } otherwise: {
+                Summary("Remove current song from \(\.$playlist)") {
+                    \.$song
+                    \.$title
+                    \.$artist
+                    \.$removeAllCopies
+                }
             }
         }
     }

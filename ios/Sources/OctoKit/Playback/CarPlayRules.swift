@@ -324,3 +324,158 @@ public struct CarPlayResumeRow: Sendable, Equatable {
         )
     }
 }
+
+/// Pure section/item budget plan for CarPlay's Recent tab so Live radio never starves Recently
+/// played songs under strict driving limits (`maxItems = 12, maxSections = 4`).
+public struct CarPlayRecentPlan: Sendable, Equatable {
+    public var showCopyStatus: Bool
+    public var quickPlayLimit: Int
+    public var shelfLimit: Int
+    public var inlineStationLimit: Int
+    public var collapseStationsIntoSingleRow: Bool
+    public var recentSongLimit: Int
+    public var mostPlayedLimit: Int
+
+    public var totalItems: Int {
+        (showCopyStatus ? 1 : 0)
+            + quickPlayLimit
+            + shelfLimit
+            + (collapseStationsIntoSingleRow ? 1 : inlineStationLimit)
+            + recentSongLimit
+            + mostPlayedLimit
+    }
+
+    public var totalSections: Int {
+        (showCopyStatus ? 1 : 0)
+            + (quickPlayLimit > 0 ? 1 : 0)
+            + (shelfLimit > 0 ? 1 : 0)
+            + ((collapseStationsIntoSingleRow || inlineStationLimit > 0) ? 1 : 0)
+            + ((recentSongLimit > 0 || mostPlayedLimit > 0) ? 1 : 0)
+    }
+}
+
+/// Computes a fair item & section allocation across CarPlay's Recent tab sections.
+public enum CarPlayRecentBudget {
+    public static func plan(
+        hasCopyStatus: Bool,
+        quickPlayCount: Int,
+        shelfCount: Int,
+        stationCount: Int,
+        recentSongCount: Int,
+        mostPlayedCount: Int,
+        maxItems: Int,
+        maxSections: Int
+    ) -> CarPlayRecentPlan {
+        var remainingItems = max(maxItems, 0)
+        var remainingSections = max(maxSections, 0)
+        let driving = maxItems <= 16
+
+        let showCopy = hasCopyStatus && remainingItems > 0 && remainingSections > 0
+        if showCopy {
+            remainingItems -= 1
+            remainingSections -= 1
+        }
+
+        let hasSongs = recentSongCount > 0 || mostPlayedCount > 0
+        let songAvailable = recentSongCount > 0 ? recentSongCount : mostPlayedCount
+
+        // Reserve guaranteed room for Recent/Most played songs so stations or quick actions never
+        // starve the songs section to 0 when budget permits.
+        let wantQuickSection = quickPlayCount > 0
+        let wantShelfSection = shelfCount > 0
+        let wantRadioSection = stationCount > 0
+        let wantSongSection = hasSongs
+
+        var sectionsAfterCopy = 0
+        let includeQuick = wantQuickSection && sectionsAfterCopy < remainingSections
+        if includeQuick { sectionsAfterCopy += 1 }
+        let includeShelf = wantShelfSection && sectionsAfterCopy < remainingSections
+        if includeShelf { sectionsAfterCopy += 1 }
+        let includeSongs = wantSongSection && sectionsAfterCopy < remainingSections
+        if includeSongs { sectionsAfterCopy += 1 }
+        let includeRadio = wantRadioSection && sectionsAfterCopy < remainingSections
+        if includeRadio { sectionsAfterCopy += 1 }
+
+        // Minimum item reservations for lower sections.
+        let minShelves = includeShelf ? min(shelfCount, 2) : 0
+        let minRadio = includeRadio ? 1 : 0
+        let minSongs = includeSongs ? min(songAvailable, driving ? 3 : 5) : 0
+
+        let quickBudget = includeQuick
+            ? min(quickPlayCount, max(min(quickPlayCount, 1), remainingItems - minShelves - minRadio - minSongs))
+            : 0
+        remainingItems -= quickBudget
+
+        let shelfBudget = includeShelf
+            ? min(shelfCount, max(0, min(2, remainingItems - minRadio - minSongs)))
+            : 0
+        remainingItems -= shelfBudget
+
+        var inlineStations = 0
+        var collapseRadio = false
+        if includeRadio && remainingItems > 0 {
+            let maxRadioItems = max(1, remainingItems - minSongs)
+            if driving {
+                if stationCount > 1 && (stationCount > 2 || maxRadioItems < stationCount) {
+                    collapseRadio = true
+                    remainingItems -= 1
+                } else {
+                    inlineStations = min(stationCount, min(2, maxRadioItems))
+                    remainingItems -= inlineStations
+                }
+            } else {
+                let parkedCap = min(6, maxRadioItems)
+                if stationCount > parkedCap && parkedCap <= 1 {
+                    collapseRadio = true
+                    remainingItems -= 1
+                } else {
+                    inlineStations = min(stationCount, parkedCap)
+                    remainingItems -= inlineStations
+                }
+            }
+        }
+
+        let songBudget = includeSongs ? min(songAvailable, max(0, remainingItems)) : 0
+        let recentLimit = recentSongCount > 0 ? songBudget : 0
+        let mostLimit = recentSongCount > 0 ? 0 : songBudget
+
+        return CarPlayRecentPlan(
+            showCopyStatus: showCopy,
+            quickPlayLimit: quickBudget,
+            shelfLimit: shelfBudget,
+            inlineStationLimit: inlineStations,
+            collapseStationsIntoSingleRow: collapseRadio,
+            recentSongLimit: recentLimit,
+            mostPlayedLimit: mostLimit
+        )
+    }
+}
+
+/// Offline-playable playlist summary paired with its locally playable track count.
+public struct CarPlayOfflinePlaylist: Sendable, Equatable {
+    public var playlist: PlaylistSummary
+    public var playableCount: Int
+
+    public init(playlist: PlaylistSummary, playableCount: Int) {
+        self.playlist = playlist
+        self.playableCount = playableCount
+    }
+}
+
+/// Filters user playlists for CarPlay offline mode using one batched playlist-members result.
+public enum CarPlayOfflinePlaylists {
+    public static func filter(
+        playlists: [PlaylistSummary],
+        members: [PlaylistMember],
+        localTrackIds: Set<String>
+    ) -> [CarPlayOfflinePlaylist] {
+        var counts: [String: Int] = [:]
+        for member in members where localTrackIds.contains(member.trackId) {
+            counts[member.playlistId, default: 0] += 1
+        }
+        return playlists.compactMap { list in
+            guard let playable = counts[list.id], playable > 0 else { return nil }
+            return CarPlayOfflinePlaylist(playlist: list, playableCount: playable)
+        }
+    }
+}
