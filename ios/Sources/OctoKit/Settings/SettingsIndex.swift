@@ -142,7 +142,15 @@ public enum SettingsIndex {
         case "sound_crossfeed": "sound.crossfeed"
         default: nil
         }
-        return SettingEntry($0.id, .sound, $0.title, $0.summary, $0.keywords, titleKey: key)
+        let extraRu: [String] = switch $0.id {
+        case "sound_equalizer": ["звук", "эквалайзер", "бас"]
+        case "sound_loudness": ["звук", "громкость"]
+        case "sound_balance": ["звук", "баланс"]
+        case "sound_crossfeed": ["звук", "кроссфид"]
+        case "sound_correction": ["звук", "коррекция"]
+        default: ["звук"]
+        }
+        return SettingEntry($0.id, .sound, $0.title, $0.summary, $0.keywords + extraRu, titleKey: key)
     }
 
     // Appearance
@@ -156,7 +164,7 @@ public enum SettingsIndex {
                                                 section: "Theme", titleKey: "settings.match_system", summaryKey: "settings.match_system_summary", sectionKey: "settings.theme")
     public static let language = SettingEntry("language", .appearance, "Language", "The language of every screen, menu and setting",
                                               ["language", "russian", "locale", "translation", "язык", "русский", "перевод"],
-                                              section: "Language", titleKey: "lang.title", summaryKey: "lang.summary", sectionKey: "lang.title")
+                                              section: "Language", titleKey: "lang.row_title", summaryKey: "lang.summary", sectionKey: "lang.title")
     public static let ambient = SettingEntry("ambient", .appearance, "Ambient color from the artwork", "The artwork's colors glowing behind the pages",
                                              ["glow", "background", "colours", "colors", "theme", "strength", "подсветка", "фон"],
                                              titleKey: "settings.ambient", summaryKey: "settings.ambient_summary")
@@ -230,19 +238,22 @@ public enum SettingsIndex {
                                             ["scan", "refresh", "find", "update", "new music"], section: "Music on this phone")
     public static let libraryOnly = SettingEntry("library_only", .library, LibraryOnlyWords.setting,
                                                  "Leave songs found online out of albums, search, artists and radio",
-                                                 ["outside", "online", "found", "hide", "only", "my songs", "not in library", "discover"],
-                                                 section: "Songs found online")
+                                                 ["outside", "online", "found", "hide", "only", "my songs", "not in library", "discover", "медиатека", "из сети"],
+                                                 section: "Songs found online", titleKey: "settings.library_only", sectionKey: "settings.songs_found_online")
     public static let musicFolders = SettingEntry("music_folders", .library, "Music folders", "Leave a folder's music out of your library",
-                                                  ["folders", "exclude", "hide", "include", "podcasts", "recordings"])
+                                                  ["folders", "exclude", "hide", "include", "podcasts", "recordings", "папки"],
+                                                  titleKey: "settings.music_folders")
 
     // Server and sync
     public static let connectServer = SettingEntry("connect_server", .server, "Connect a server", "Add the music on your own server",
-                                                   ["sign in", "login", "add server", "account"])
+                                                   ["sign in", "login", "add server", "account", "сервер", "войти"],
+                                                   titleKey: "server.connect")
     public static let yourServers = SettingEntry("your_servers", .server, "Your servers", "The servers kept on this phone, and the one in use",
-                                                 ["servers", "switch server", "several servers", "accounts", "sign out", "remove server", "in use"],
-                                                 section: "Your servers")
+                                                 ["servers", "switch server", "several servers", "accounts", "sign out", "remove server", "in use", "серверы"],
+                                                 section: "Your servers", titleKey: "server.your_servers", sectionKey: "server.your_servers")
     public static let addServer = SettingEntry("add_server", .server, "Add a server", "Keep another server here and switch to it in one tap",
-                                               ["add server", "another server", "second server", "new server", "account"], section: "Your servers")
+                                               ["add server", "another server", "second server", "new server", "account", "добавить сервер"],
+                                               section: "Your servers", titleKey: "server.add", sectionKey: "server.your_servers")
     public static let serverAddress = SettingEntry("server_address", .server, "Address", "Where the server is", ["server", "url", "host"],
                                                    section: "Connection")
     public static let serverConnection = SettingEntry("server_connection", .server, "Connection", "Whether you are connected at home or away",
@@ -292,7 +303,7 @@ public enum SettingsIndex {
     public static let listeningNow = SettingEntry("listening_now", .server, "Listening now", "Who else is playing music from the server",
                                                   ["others", "users", "now playing"])
     public static let disconnect = SettingEntry("disconnect", .server, "Sign out", "Sign out of the server in use, which stays in your list",
-                                                ["sign out", "log out", "disconnect"])
+                                                ["sign out", "log out", "disconnect", "выйти"], titleKey: "server.sign_out")
 
     // Streaming and downloads, with Audio quality written among them as it always was
     public static let copies = SettingEntry("copies", .streaming, "When a song is on the phone and the server", "Which copy plays",
@@ -304,11 +315,14 @@ public enum SettingsIndex {
     public static let deviceQuality = SettingEntry("device_quality", .audioQuality, "This phone follows", "Your account's choice, or this app's",
                                                    ["quality", "device", "family", "app"], section: "Quality on this device")
     public static let streamWifi = SettingEntry("stream_wifi", .audioQuality, "Streaming on Wi-Fi", "This app's quality over Wi-Fi",
-                                                ["quality", "bitrate", "kbps", "streaming", "wifi"], section: "This app")
+                                                ["quality", "bitrate", "kbps", "flac", "lossless", "streaming", "wifi", "качество", "битрейт"],
+                                                section: "This app", titleKey: "quality.stream_wifi", sectionKey: "settings.this_app")
     public static let startAfter = SettingEntry("start_after", .streaming, StartAfter.settingName, "How much of a song is ready before it starts",
-                                                ["buffer", "preload", "start", "slow", "wait", "stutter"], section: "Streaming")
+                                                ["buffer", "preload", "start", "slow", "wait", "stutter", "буфер"],
+                                                section: "Streaming", titleKey: "quality.start_after")
     public static let streamMobile = SettingEntry("stream_mobile", .audioQuality, "Streaming on mobile data", "This app's quality over mobile data",
-                                                  ["quality", "bitrate", "kbps", "cellular", "data saver", "streaming", "mobile"], section: "This app")
+                                                  ["quality", "bitrate", "kbps", "flac", "lossless", "cellular", "data saver", "streaming", "mobile", "качество", "мобильная сеть"],
+                                                  section: "This app", titleKey: "quality.stream_mobile", sectionKey: "settings.this_app")
     public static let cacheSize = SettingEntry("cache_size", .streaming, "Cache size", "Room for songs played lately, to play without a connection",
                                                ["storage", "offline", "space"], section: "Cache")
     public static let fetchWifi = SettingEntry("fetch_wifi", .streaming, "Fetch ahead on Wi-Fi", "Songs ahead in the queue saved while one plays",
@@ -318,11 +332,14 @@ public enum SettingsIndex {
     public static let clearCache = SettingEntry("clear_cache", .streaming, "Clear cache", "Free the room the cache takes",
                                                 ["free space", "storage", "delete"], section: "Cache")
     public static let downloadQuality = SettingEntry("download_quality", .streaming, "Download quality", "The file downloads come as",
-                                                     ["bitrate", "kbps", "offline"], section: "Downloads")
+                                                     ["bitrate", "kbps", "flac", "lossless", "offline", "качество загрузки"],
+                                                     section: "Downloads", titleKey: "quality.download_quality", sectionKey: "downloads.title")
     public static let downloadFormat = SettingEntry("download_format", .streaming, DownloadFormat.title, DownloadFormat.help,
-                                                    ["opus", "aac", "mp3", "format", "codec", "offline"], section: "Downloads")
+                                                    ["opus", "aac", "mp3", "flac", "lossless", "format", "codec", "offline", "формат"],
+                                                    section: "Downloads", titleKey: "quality.download_format", sectionKey: "downloads.title")
     public static let streamFormat = SettingEntry("stream_format", .audioQuality, DownloadFormat.streamTitle, DownloadFormat.streamHelp,
-                                                  ["opus", "aac", "mp3", "format", "codec", "data saver"], section: "This app")
+                                                  ["opus", "aac", "mp3", "flac", "lossless", "format", "codec", "data saver", "формат"],
+                                                  section: "This app", titleKey: "quality.stream_format", sectionKey: "settings.this_app")
     public static let wifiOnly = SettingEntry("wifi_only", .streaming, "Download on Wi-Fi only", "Downloads wait for Wi-Fi", ["mobile data", "cellular"],
                                               section: "Downloads")
     public static let keepLiked = SettingEntry("keep_liked", .streaming, "Keep Liked songs downloaded", "Liked songs follow your likes offline",
@@ -334,9 +351,11 @@ public enum SettingsIndex {
 
     // Lyrics
     public static let lyricsOnline = SettingEntry("lyrics_online", .lyrics, "Find lyrics online", "Look lyrics up when your music has none",
-                                                  ["internet", "lookup", "synced", "words"])
+                                                  ["internet", "lookup", "lrclib", "synced", "words", "тексты", "текст"],
+                                                  titleKey: "lyrics.find_online")
     public static let lyricsScreenOn = SettingEntry("lyrics_screen_on", .lyrics, "Keep the screen on", "While lyrics show in the player",
-                                                    ["screen", "timeout", "awake", "display"])
+                                                    ["screen", "timeout", "awake", "display", "экран"],
+                                                    titleKey: "lyrics.keep_screen_on")
     public static let lyricsStyle = SettingEntry("lyrics_style", .lyrics, "Lyrics style", "Flowing, or the classic view",
                                                  ["look", "flowing", "classic", "animation", "synced", "karaoke"], section: "Synced lyrics")
     public static let lyricsEmphasis = SettingEntry("lyrics_fx_emphasis", .lyrics, "Emphasis", "How much long notes swell letter by letter",
@@ -357,11 +376,12 @@ public enum SettingsIndex {
                                                ["arc", "curve", "3d", "perspective", "wheel"], section: "Look")
     public static let lyricsBloomFast = SettingEntry("lyrics_bloom_fast", .lyrics, "Bloom fast singing",
                                                      "Notes held out among quick singing bloom too",
-                                                     ["bloom", "rap", "fast", "held", "notes", "emphasis"], section: "Look")
+                                                     ["bloom", "rap", "fast", "held", "notes", "emphasis", "текст"],
+                                                     section: "Look", titleKey: "lyrics.bloom_fast")
     public static let lyricsOutputTiming = SettingEntry("lyrics_output_timing", .lyrics, "Lyrics timing on this output",
                                                         "Words earlier or later on this speaker or headphones",
-                                                        ["sync", "delay", "latency", "bluetooth", "earbuds", "offset", "late", "early", "behind"],
-                                                        section: "Timing")
+                                                        ["sync", "delay", "latency", "bluetooth", "earbuds", "offset", "late", "early", "behind", "синхронизация", "задержка"],
+                                                        section: "Timing", sectionKey: "lyrics.timing_section")
 
     // Scrobbling
     public static let listenBrainz = SettingEntry("listenbrainz", .scrobbling, "ListenBrainz", "Add the songs you play to your profile",

@@ -155,7 +155,7 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
         GlassInput(
             value = vm.text,
             onValueChange = { vm.text = it },
-            placeholder = if (OctoStrings.currentLocale == OctoLocale.Ru) OctoStrings.t("search.empty_prompt") else "Search songs, albums, artists",
+            placeholder = OctoStrings.t("search.android_placeholder"),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
             modifier = Modifier.padding(horizontal = 20.dp),
@@ -168,8 +168,8 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
             verticalAlignment = Alignment.CenterVertically,
         ) {
             HeaderDropdown(filter.label, onClick = {
-                showDropdown(sheet, if (OctoStrings.currentLocale == OctoLocale.Ru) "Показать" else "Show", SearchFilter.entries.map { it.label }, filter.ordinal) { pick(SearchFilter.entries[it]) }
-            }, clickLabel = if (OctoStrings.currentLocale == OctoLocale.Ru) "Выбрать категорию" else "Choose what to show")
+                showDropdown(sheet, OctoStrings.t("search.show"), SearchFilter.entries.map { it.label }, filter.ordinal) { pick(SearchFilter.entries[it]) }
+            }, clickLabel = OctoStrings.t("search.choose_show"))
             if (signedIn && LocalOutsideMusic.current.showsOutside) FilterChip(OctoStrings.t("library.only_setting"), libraryOnly) { setLibraryOnly(!libraryOnly) }
         }
         val found = results
@@ -194,29 +194,17 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
             ) {
                 chart?.let { list ->
                     rankedSection(
-                        "chart", "Popular right now", list, TOP_CHART_SHOWN, vm.chartOpen, { vm.chartOpen = it },
+                        "chart", OctoStrings.t("search.popular_now"), list, TOP_CHART_SHOWN, vm.chartOpen, { vm.chartOpen = it },
                         withArtist = true, top = recent.isNotEmpty(),
                     ) { vm.playRanked(list, it) }
                 }
                 if (recent.isEmpty() && chart == null) {
                     item(key = "hint") {
-                        Hint(
-                            if (OctoStrings.currentLocale == OctoLocale.Ru) {
-                                if (signedIn) "Ищите в медиатеке и открывайте новое" else "Ищите музыку на телефоне"
-                            } else {
-                                if (signedIn) "Search your music and discover more" else "Search the music on your phone"
-                            },
-                        )
+                        Hint(OctoStrings.t(if (signedIn) "search.discover_prompt" else "search.phone_prompt"))
                     }
                 }
             }
-            found == null -> Hint(
-                if (OctoStrings.currentLocale == OctoLocale.Ru) {
-                    if (signedIn) "Ищите в медиатеке и открывайте новое" else "Ищите музыку на телефоне"
-                } else {
-                    if (signedIn) "Search your music and discover more" else "Search the music on your phone"
-                },
-            )
+            found == null -> Hint(OctoStrings.t(if (signedIn) "search.discover_prompt" else "search.phone_prompt"))
             found.isEmpty && nothingOnline -> Hint(OctoStrings.t("search.no_results", "query" to vm.text.trim()))
             // Songs from the library and from the server can be picked together.
             else -> SelectableSongs(pickableResults(found, online, top)) {

@@ -420,8 +420,10 @@ private struct ChooserBackground: ViewModifier {
 /// near the listener.
 struct FindNearbyCard: View {
     private static let size: CGFloat = 150
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let _ = language.locale
         NavigationLink(value: Route.liveRadioNear) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack {

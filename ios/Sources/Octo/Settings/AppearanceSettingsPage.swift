@@ -81,7 +81,7 @@ struct AppearanceSettingsPage: View {
                 SettingsIndex.animatedArt.title, AnimatedArtSetting.allCases, current: settings.animatedArt,
                 answer: { SettingsAnswer($0.label, $0.detail) }, pick: settings.setAnimatedArt))
             ToggleRow(SettingsIndex.liveBackground, isOn: prefs.liveBackground && moves,
-                      helper: moves ? nil : "This background stays still.", enabled: moves, onChange: settings.setLiveBackground)
+                      helper: moves ? nil : language.t("background.stays_still"), enabled: moves, onChange: settings.setLiveBackground)
             if background.prepared {
                 percentSlider(SettingsIndex.backgroundBrightnessCap, background.brightnessCap, BackgroundPrefs.brightnessCapRange, step: 5) { value in
                     settings.setBackground { $0.brightnessCap = value }
@@ -95,12 +95,12 @@ struct AppearanceSettingsPage: View {
                 percentSlider(SettingsIndex.backgroundSpeed, background.speed, BackgroundPrefs.speedRange, step: 5) { value in
                     settings.setBackground { $0.speed = value }
                 }
-                ToggleRow(SettingsIndex.backgroundUseBpm, isOn: background.useBpm, helper: "Drifts with the song's tempo, when it's known.") { on in
+                ToggleRow(SettingsIndex.backgroundUseBpm, isOn: background.useBpm, helper: language.t("background.use_bpm_help")) { on in
                     settings.setBackground { $0.useBpm = on }
                 }
                 ChoiceRow(SettingsIndex.backgroundFps, value: "\(background.fps) fps", question: SettingsQuestion(
                     SettingsIndex.backgroundFps.title, BackgroundPrefs.fpsChoices, current: background.fps,
-                    answer: { SettingsAnswer("\($0) fps", $0 == 30 ? "Easiest on the battery." : nil) },
+                    answer: { SettingsAnswer("\($0) fps", $0 == 30 ? language.t("ambience.motion_still_help") : nil) },
                     pick: { fps in settings.setBackground { $0.fps = fps } }))
             }
         }

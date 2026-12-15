@@ -51,6 +51,27 @@ public final class OctoCatalog: @unchecked Sendable {
         plural(key, count: Int64(count), args)
     }
 
+    public func pluralGrouped(_ key: String, count: Int64, _ args: [String: String] = [:]) -> String {
+        let category = pluralCategory(locale: locale, count: count)
+        let forms = plurals[key]
+        let template: String
+        if let direct = forms?[category.rawValue] ?? forms?[PluralCategory.other.rawValue] {
+            template = direct
+        } else if let fb = fallback {
+            let fbCat = pluralCategory(locale: fb.locale, count: count)
+            template = fb.plurals[key]?[fbCat.rawValue] ?? fb.plurals[key]?[PluralCategory.other.rawValue] ?? key
+        } else {
+            template = key
+        }
+        var merged = args
+        merged["count"] = formatGroupedNumber(count, locale: locale)
+        return format(template, merged)
+    }
+
+    public func pluralGrouped(_ key: String, count: Int, _ args: [String: String] = [:]) -> String {
+        pluralGrouped(key, count: Int64(count), args)
+    }
+
     public func systemOptionLabel(resolvedSystemLocale: OctoLocale) -> String {
         get("lang.system_with_locale", ["language": resolvedSystemLocale.nativeName])
     }
@@ -63,14 +84,27 @@ public final class OctoCatalog: @unchecked Sendable {
         }
     }
 
+    /// Single-pass `{token}` scanner so parameter values containing `{other}` never re-expand.
     private func format(_ template: String, _ args: [String: String]) -> String {
         guard !args.isEmpty, template.contains("{") else { return template }
-        var out = template
-        for (name, value) in args {
-            let token = "{\(name)}"
-            if out.contains(token) {
-                out = out.replacingOccurrences(of: token, with: value)
+        var out = ""
+        out.reserveCapacity(template.count + 16)
+        var i = template.startIndex
+        while i < template.endIndex {
+            let ch = template[i]
+            if ch == "{", let close = template[template.index(after: i)...].firstIndex(of: "}") {
+                let nameStart = template.index(after: i)
+                if nameStart < close {
+                    let key = String(template[nameStart..<close])
+                    if let value = args[key] {
+                        out.append(value)
+                        i = template.index(after: close)
+                        continue
+                    }
+                }
             }
+            out.append(ch)
+            i = template.index(after: i)
         }
         return out
     }
@@ -141,6 +175,10 @@ public final class OctoStrings: @unchecked Sendable {
 
     public static func p(_ key: String, count: Int, _ args: [String: String] = [:]) -> String {
         shared.current.plural(key, count: Int64(count), args)
+    }
+
+    public static func pGrouped(_ key: String, count: Int, _ args: [String: String] = [:]) -> String {
+        shared.current.pluralGrouped(key, count: Int64(count), args)
     }
 
     public static func rawCatalogData(for locale: OctoLocale) -> Data? {

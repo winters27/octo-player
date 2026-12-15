@@ -671,8 +671,9 @@ internal fun SliderRow(
     onRelease: () -> Unit = {},
     wheelStep: Float? = null,
     id: String? = null,
+    stable: String? = null,
 ) {
-    SettingRow(title, caption, id = id) {
+    SettingRow(title, caption, stable = stable, id = id) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
             LineSlider(
                 fraction = { fraction },

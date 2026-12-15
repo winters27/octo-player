@@ -4,9 +4,9 @@ import Foundation
 /// equals the key of the same name in the shared bug-details/words.json, which both phones' tests
 /// read.
 public enum BugDetailsWords {
-    public static let group = "Help"
+    public static var group: String { OctoStrings.t("about.help") }
     public static let rowTitle = "Details for a bug report"
-    public static let rowHelper = "Version, memory and how Octo started and stopped lately, to share in an issue."
+    public static var rowHelper: String { OctoStrings.t("about.bug_details_row_helper") }
     public static let searchId = "bug_details"
     public static let searchHelper = "Version, memory and how Octo started and stopped lately, to share in an issue"
     public static let keywords = ["bug", "issue", "report", "logs", "version", "copy", "support", "share", "diagnostics", "crash"]
@@ -20,7 +20,7 @@ public enum BugDetailsWords {
     public static let notReady = "Some details weren't ready and are left out."
     public static let cannotWrite = "Octo couldn't make the file. You can copy the text below."
     public static let showEverything = "Show everything"
-    public static let share = "Share"
+    public static var share: String { OctoStrings.t("action.share") }
     public static let cancel = "Cancel"
     public static let shareTitle = "Octo details for a bug report"
     /// Holds <yyyy-MM-dd-HHmm> once, replaced by the local time.

@@ -136,13 +136,27 @@ class OctoI18nTest {
 
         OctoStrings.setLocale(OctoLocale.Ru)
         assertEquals("Главная", OctoStrings.t("nav.home"))
-        assertEquals("Система (Русский)", OctoStrings.current.choiceLabel(AppLanguage.System, OctoLocale.Ru))
+        assertEquals("Как в системе (Русский)", OctoStrings.current.choiceLabel(AppLanguage.System, OctoLocale.Ru))
         assertEquals("English", OctoStrings.current.choiceLabel(AppLanguage.En, OctoLocale.Ru))
 
         // Extra or missing params never crash.
         assertEquals("Диск 2", OctoStrings.t("album.disc", "number" to 2, "extra" to "ignored"))
         assertEquals("Диск {number}", OctoStrings.t("album.disc"))
         assertEquals("unknown.key", OctoStrings.t("unknown.key"))
+
+        // Single-pass token scanner prevents chained expansion when a value contains "{other}".
+        assertEquals(
+            "Днем: {dark}. Ночью: Светлая.",
+            OctoStrings.t("theme.match_help", "light" to "{dark}", "dark" to "Светлая"),
+        )
+
+        // Long.MIN_VALUE pluralization never overflows signed abs().
+        assertEquals(PluralCategory.Many, pluralCategory(OctoLocale.Ru, Long.MIN_VALUE))
+        assertEquals(PluralCategory.Other, pluralCategory(OctoLocale.En, Long.MIN_VALUE))
+
+        // Locale-aware thousands grouping uses NBSP in Russian and comma in English.
+        assertEquals("1\u00A0234 песни", OctoStrings.forLocale(OctoLocale.Ru).pluralGrouped("count.songs", 1_234))
+        assertEquals("1,234 songs", OctoStrings.forLocale(OctoLocale.En).pluralGrouped("count.songs", 1_234))
     }
 
     private fun placeholders(text: String): List<String> =

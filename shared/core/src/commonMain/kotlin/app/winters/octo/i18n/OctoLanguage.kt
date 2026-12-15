@@ -55,20 +55,33 @@ enum class PluralCategory(val key: String) {
 }
 
 // Exact CLDR cardinal plural selection for supported locales.
+// Handles Long.MIN_VALUE safely without signed-abs overflow.
 fun pluralCategory(locale: OctoLocale, count: Long): PluralCategory {
-    val n = abs(count)
+    val n: ULong = if (count == Long.MIN_VALUE) Long.MAX_VALUE.toULong() + 1UL else abs(count).toULong()
     return when (locale) {
-        OctoLocale.En -> if (n == 1L) PluralCategory.One else PluralCategory.Other
+        OctoLocale.En -> if (n == 1UL) PluralCategory.One else PluralCategory.Other
         OctoLocale.Ru -> {
-            val mod10 = n % 10L
-            val mod100 = n % 100L
+            val mod10 = n % 10UL
+            val mod100 = n % 100UL
             when {
-                mod10 == 1L && mod100 != 11L -> PluralCategory.One
-                mod10 in 2L..4L && mod100 !in 12L..14L -> PluralCategory.Few
+                mod10 == 1UL && mod100 != 11UL -> PluralCategory.One
+                mod10 in 2UL..4UL && mod100 !in 12UL..14UL -> PluralCategory.Few
                 else -> PluralCategory.Many
             }
         }
     }
+}
+
+fun formatGroupedNumber(count: Long, locale: OctoLocale): String {
+    val sep = if (locale == OctoLocale.Ru) '\u00A0' else ','
+    val absStr = if (count == Long.MIN_VALUE) (Long.MAX_VALUE.toULong() + 1UL).toString() else abs(count).toString()
+    val sb = StringBuilder(absStr.length + absStr.length / 3 + 1)
+    if (count < 0L) sb.append('-')
+    for (i in absStr.indices) {
+        if (i > 0 && (absStr.length - i) % 3 == 0) sb.append(sep)
+        sb.append(absStr[i])
+    }
+    return sb.toString()
 }
 
 fun pluralCategory(locale: OctoLocale, count: Int): PluralCategory = pluralCategory(locale, count.toLong())

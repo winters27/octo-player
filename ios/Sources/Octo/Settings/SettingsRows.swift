@@ -154,9 +154,14 @@ struct SettingsGroup<Content: View, Mark: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let title {
+                let shownTitle = switch title {
+                case "Updates": OctoStrings.t("about.updates")
+                case "Licenses": OctoStrings.t("about.licenses")
+                default: title
+                }
                 HStack(spacing: 7) {
                     mark()
-                    Text(title.uppercased())
+                    Text(shownTitle.uppercased())
                         .font(.settingsLabel)
                         .tracking(0.6)
                         .foregroundStyle(OctoColor.textMuted)
@@ -164,7 +169,7 @@ struct SettingsGroup<Content: View, Mark: View>: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(title)
+                .accessibilityLabel(shownTitle)
                 .accessibilityAddTraits(.isHeader)
             }
             Group(subviews: content()) { rows in

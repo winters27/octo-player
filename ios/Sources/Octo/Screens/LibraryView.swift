@@ -47,7 +47,7 @@ struct LibraryView: View {
                     LibraryHairline()
                     Button { router.showServerDownloads() } label: {
                         // "2 on the way, 1 waits for you".
-                        SectionRow(icon: .cloud, label: language.t("library.downloads"), detail: drawerState(serverDownloads.watch.rows))
+                        SectionRow(icon: .cloud, label: language.t("library.server_downloads"), detail: drawerState(serverDownloads.watch.rows))
                     }
                     .buttonStyle(SqueezeStyle())
                 }

@@ -567,7 +567,7 @@ private fun SongWords(state: PlayerState, modifier: Modifier) {
     val live = state.live
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
         if (song == null) {
-            Txt("Nothing playing", DesktopType.emphasis, OctoColors.TextMuted)
+            Txt(app.winters.octo.i18n.LocalOctoStrings.current["player.nothing_playing"], DesktopType.emphasis, OctoColors.TextMuted)
         } else if (live != null) {
             Txt(song.title, DesktopType.emphasis, OctoColors.TextPrimary)
             Txt(live.shown.subtitle, DesktopType.meta, OctoColors.TextSecondary)

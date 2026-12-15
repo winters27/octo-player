@@ -53,6 +53,26 @@ class OctoCatalog internal constructor(
     fun plural(key: String, count: Int, vararg args: Pair<String, Any?>): String =
         plural(key, count.toLong(), *args)
 
+    fun pluralGrouped(key: String, count: Long, vararg args: Pair<String, Any?>): String {
+        val category = pluralCategory(locale, count)
+        val forms = plurals[key]
+        val template = forms?.get(category.key)
+            ?: forms?.get(PluralCategory.Other.key)
+            ?: fallback?.let { fb ->
+                val fbCat = pluralCategory(fb.locale, count)
+                fb.plurals[key]?.get(fbCat.key) ?: fb.plurals[key]?.get(PluralCategory.Other.key)
+            }
+            ?: key
+        val merged = buildList(args.size + 1) {
+            add("count" to formatGroupedNumber(count, locale))
+            for (arg in args) add(arg)
+        }.toTypedArray()
+        return formatTemplate(template, merged)
+    }
+
+    fun pluralGrouped(key: String, count: Int, vararg args: Pair<String, Any?>): String =
+        pluralGrouped(key, count.toLong(), *args)
+
     // Localized label for the "System (English)" / "Система (Русский)" option.
     fun systemOptionLabel(resolvedSystemLocale: OctoLocale): String =
         get("lang.system_with_locale", "language" to resolvedSystemLocale.nativeName)
@@ -64,16 +84,33 @@ class OctoCatalog internal constructor(
         AppLanguage.Ru -> OctoLocale.Ru.nativeName
     }
 
+    // Single-pass token scanner so parameter values containing "{other}" never re-expand.
     private fun formatTemplate(template: String, args: Array<out Pair<String, Any?>>): String {
         if (args.isEmpty() || '{' !in template) return template
-        var out = template
+        val lookup = HashMap<String, String>(args.size * 2)
         for ((name, value) in args) {
-            val token = "{$name}"
-            if (token in out) {
-                out = out.replace(token, value?.toString().orEmpty())
-            }
+            lookup[name] = value?.toString().orEmpty()
         }
-        return out
+        val out = StringBuilder(template.length + 16)
+        var i = 0
+        while (i < template.length) {
+            val ch = template[i]
+            if (ch == '{') {
+                val close = template.indexOf('}', i + 1)
+                if (close > i + 1) {
+                    val key = template.substring(i + 1, close)
+                    val replacement = lookup[key]
+                    if (replacement != null) {
+                        out.append(replacement)
+                        i = close + 1
+                        continue
+                    }
+                }
+            }
+            out.append(ch)
+            i++
+        }
+        return out.toString()
     }
 }
 
@@ -122,6 +159,8 @@ object OctoStrings {
     fun p(key: String, count: Long, vararg args: Pair<String, Any?>): String = current.plural(key, count, *args)
 
     fun p(key: String, count: Int, vararg args: Pair<String, Any?>): String = current.plural(key, count.toLong(), *args)
+
+    fun pGrouped(key: String, count: Int, vararg args: Pair<String, Any?>): String = current.pluralGrouped(key, count.toLong(), *args)
 
     // Non-snapshot fast read for background threads / non-Compose callers.
     fun currentNonReactive(): OctoCatalog = forLocale(atomicLocale)

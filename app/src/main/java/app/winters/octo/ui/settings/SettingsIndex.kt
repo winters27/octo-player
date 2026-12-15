@@ -195,7 +195,7 @@ object SettingsIndex {
     )
     val Equalizer = add(
         "sound_equalizer", SettingsPage.Sound, "Equalizer", "Shape the sound, with presets",
-        listOf("eq", "bass", "treble", "presets", "bands", "filters", "эквалайзер", "бас"), titleKey = "sound.equalizer",
+        listOf("eq", "bass", "treble", "presets", "bands", "filters", "звук", "эквалайзер", "бас"), titleKey = "sound.equalizer",
     )
     val Loudness = add(
         "sound_loudness", SettingsPage.Sound, "Loudness", "Even out the volume between songs",
@@ -218,7 +218,7 @@ object SettingsIndex {
     val Language = add(
         "language", SettingsPage.Appearance, "Language", "The language of every screen, menu and setting",
         listOf("language", "russian", "locale", "translation", "язык", "русский", "перевод"),
-        section = "Language", titleKey = "lang.title", summaryKey = "lang.summary", sectionKey = "lang.title",
+        section = "Language", titleKey = "lang.row_title", summaryKey = "lang.summary", sectionKey = "lang.title",
     )
     val Ambient = add(
         "ambient", SettingsPage.Appearance, "Ambient color from the artwork", "The artwork's colors glowing behind the pages",
@@ -345,27 +345,30 @@ object SettingsIndex {
     )
     val LibraryOnly = add(
         "library_only", SettingsPage.Library, LIBRARY_ONLY_SETTING, "Leave songs found online out of albums, search, artists and radio",
-        listOf("outside", "online", "found", "hide", "only", "my songs", "not in library", "discover"), section = "Songs found online",
+        listOf("outside", "online", "found", "hide", "only", "my songs", "not in library", "discover", "медиатека", "из сети"),
+        section = "Songs found online", titleKey = "settings.library_only", sectionKey = "settings.songs_found_online",
     )
     val MusicFolders = add(
         "music_folders", SettingsPage.Library, "Music folders", "Leave a folder's music out of your library",
-        listOf("folders", "exclude", "hide", "include", "podcasts", "recordings"),
+        listOf("folders", "exclude", "hide", "include", "podcasts", "recordings", "папки"),
+        titleKey = "settings.music_folders",
     )
 
     // Server and sync
     val ConnectServer = add(
         "connect_server", SettingsPage.Server, "Connect a server", "Add the music on your own server",
-        listOf("sign in", "login", "add server", "account"),
+        listOf("sign in", "login", "add server", "account", "сервер", "войти"),
+        titleKey = "server.connect",
     )
     val YourServers = add(
         "your_servers", SettingsPage.Server, "Your servers", "The servers kept on this phone, and the one in use",
-        listOf("servers", "switch server", "several servers", "accounts", "sign out", "remove server", "in use"),
-        section = "Your servers",
+        listOf("servers", "switch server", "several servers", "accounts", "sign out", "remove server", "in use", "серверы"),
+        section = "Your servers", titleKey = "server.your_servers", sectionKey = "server.your_servers",
     )
     val AddServer = add(
         "add_server", SettingsPage.Server, "Add a server", "Keep another server here and switch to it in one tap",
-        listOf("add server", "another server", "second server", "new server", "account"),
-        section = "Your servers",
+        listOf("add server", "another server", "second server", "new server", "account", "добавить сервер"),
+        section = "Your servers", titleKey = "server.add", sectionKey = "server.your_servers",
     )
     val ServerAddress = add(
         "server_address", SettingsPage.Server, "Address", "Where the server is",
@@ -459,7 +462,8 @@ object SettingsIndex {
     )
     val Disconnect = add(
         "disconnect", SettingsPage.Server, "Sign out", "Sign out of the server in use, which stays in your list",
-        listOf("sign out", "log out", "disconnect"),
+        listOf("sign out", "log out", "disconnect", "выйти"),
+        titleKey = "server.sign_out",
     )
 
     // Streaming and downloads
@@ -482,15 +486,18 @@ object SettingsIndex {
     )
     val StreamWifi = add(
         "stream_wifi", SettingsPage.AudioQuality, "Streaming on Wi-Fi", "This app's quality over Wi-Fi",
-        listOf("quality", "bitrate", "kbps", "streaming", "wifi"), section = "This app",
+        listOf("quality", "bitrate", "kbps", "flac", "lossless", "streaming", "wifi", "качество", "битрейт"),
+        section = "This app", titleKey = "quality.stream_wifi", sectionKey = "settings.this_app",
     )
     val StartAfter = add(
         "start_after", SettingsPage.Streaming, START_AFTER_SETTING, "How much of a song is ready before it starts",
-        listOf("buffer", "preload", "start", "slow", "wait", "stutter"), section = "Streaming",
+        listOf("buffer", "preload", "start", "slow", "wait", "stutter", "буфер"),
+        section = "Streaming", titleKey = "quality.start_after",
     )
     val StreamMobile = add(
         "stream_mobile", SettingsPage.AudioQuality, "Streaming on mobile data", "This app's quality over mobile data",
-        listOf("quality", "bitrate", "kbps", "cellular", "data saver", "streaming", "mobile"), section = "This app",
+        listOf("quality", "bitrate", "kbps", "flac", "lossless", "cellular", "data saver", "streaming", "mobile", "качество", "мобильная сеть"),
+        section = "This app", titleKey = "quality.stream_mobile", sectionKey = "settings.this_app",
     )
     val CacheSize = add(
         "cache_size", SettingsPage.Streaming, "Cache size", "Room for songs played lately, to play without a connection",
@@ -510,15 +517,18 @@ object SettingsIndex {
     )
     val DownloadQuality = add(
         "download_quality", SettingsPage.Streaming, "Download quality", "The file downloads come as",
-        listOf("bitrate", "kbps", "offline"), section = "Downloads",
+        listOf("bitrate", "kbps", "flac", "lossless", "offline", "качество загрузки"),
+        section = "Downloads", titleKey = "quality.download_quality", sectionKey = "downloads.title",
     )
     val DownloadFormat = add(
         "download_format", SettingsPage.Streaming, "Download format", "What smaller downloads are saved as",
-        listOf("opus", "aac", "mp3", "format", "codec", "offline"), section = "Downloads",
+        listOf("opus", "aac", "mp3", "flac", "lossless", "format", "codec", "offline", "формат"),
+        section = "Downloads", titleKey = "quality.download_format", sectionKey = "downloads.title",
     )
     val StreamFormat = add(
         "stream_format", SettingsPage.AudioQuality, STREAM_FORMAT_TITLE, STREAM_FORMAT_HELP,
-        listOf("opus", "aac", "mp3", "format", "codec", "data saver"), section = "This app",
+        listOf("opus", "aac", "mp3", "flac", "lossless", "format", "codec", "data saver", "формат"),
+        section = "This app", titleKey = "quality.stream_format", sectionKey = "settings.this_app",
     )
     val WifiOnly = add(
         "wifi_only", SettingsPage.Streaming, "Download on Wi-Fi only", "Downloads wait for Wi-Fi",
@@ -540,11 +550,13 @@ object SettingsIndex {
     // Lyrics
     val LyricsOnline = add(
         "lyrics_online", SettingsPage.Lyrics, "Find lyrics online", "Look lyrics up when your music has none",
-        listOf("internet", "lookup", "synced", "words"),
+        listOf("internet", "lookup", "lrclib", "synced", "words", "тексты", "текст"),
+        titleKey = "lyrics.find_online",
     )
     val LyricsScreenOn = add(
         "lyrics_screen_on", SettingsPage.Lyrics, "Keep the screen on", "While lyrics show in the player",
-        listOf("screen", "timeout", "awake", "display"),
+        listOf("screen", "timeout", "awake", "display", "экран"),
+        titleKey = "lyrics.keep_screen_on",
     )
     val LyricsStyle = add(
         "lyrics_style", SettingsPage.Lyrics, "Lyrics style", "Flowing, or the classic view",
@@ -584,7 +596,7 @@ object SettingsIndex {
     )
     val LyricsBloomFast = add(
         "lyrics_bloom_fast", SettingsPage.Lyrics, "Bloom fast singing", "A word held long for its line swells and glows too",
-        listOf("glow", "bloom", "rap", "fast", "swell", "emphasis"), section = "Look",
+        listOf("glow", "bloom", "rap", "fast", "swell", "emphasis", "текст"), section = "Look", titleKey = "lyrics.bloom_fast",
     )
     val LyricsArc = add(
         "lyrics_arc", SettingsPage.Lyrics, "Curved lyrics", "The lines bend around a drum",
@@ -592,7 +604,8 @@ object SettingsIndex {
     )
     val LyricsOutputTiming = add(
         "lyrics_output_timing", SettingsPage.Lyrics, "Lyrics timing on this output", "Words earlier or later on this speaker or headphones",
-        listOf("sync", "delay", "latency", "bluetooth", "earbuds", "offset", "late", "early", "behind"), section = "Timing",
+        listOf("sync", "delay", "latency", "bluetooth", "earbuds", "offset", "late", "early", "behind", "синхронизация", "задержка"),
+        section = "Timing", sectionKey = "lyrics.timing_section",
     )
 
     // Scrobbling

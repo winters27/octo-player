@@ -49,9 +49,10 @@ final class LanguageState {
     }
 }
 
-/// Keeps `LanguageState` synced with `AppSettings.shared.player.language` and injects it into the
-/// SwiftUI environment once at the root.
+/// Keeps `LanguageState` synced with `AppSettings.shared.player.language` and iOS system locale
+/// changes, and injects it into the SwiftUI environment once at the root.
 struct KeepLanguage: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var settings = AppSettings.shared
     @State private var language = LanguageState.shared
 
@@ -60,6 +61,14 @@ struct KeepLanguage: ViewModifier {
             .environment(language)
             .onChange(of: settings.player.language, initial: true) { _, code in
                 language.apply(AppLanguage.fromCode(code))
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    language.syncFromSettings()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
+                language.syncFromSettings()
             }
     }
 }

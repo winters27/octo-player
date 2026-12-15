@@ -138,7 +138,7 @@ internal fun settingsGroupOf(page: String): String = when (page) {
 private fun settingsGroupTitle(raw: String): String = when (raw) {
     LISTENING -> OctoStrings.t("settings.page.listening")
     YOUR_MUSIC -> OctoStrings.t("library.your_music")
-    THIS_COMPUTER -> if (OctoStrings.currentLocale == OctoLocale.Ru) "Этот компьютер" else THIS_COMPUTER
+    THIS_COMPUTER -> OctoStrings.t("settings.this_computer")
     else -> raw
 }
 
@@ -243,7 +243,7 @@ internal fun SettingsList(app: AppState, chosen: FocusRequester, live: Boolean, 
     }
     val here = settingsHere(app)
     val query = ui.query
-    val hits = remember(query, here) { searchDesktopSettings(query, here) }
+    val hits = remember(query, here, OctoStrings.currentLocale) { searchDesktopSettings(query, here) }
     // The result Enter opens, moved with Up and Down; the first while typing.
     var at by remember(query) { mutableIntStateOf(0) }
     fun open(index: Int) {
@@ -511,7 +511,7 @@ private fun SettingsSearch(app: AppState, live: Boolean, onMove: (Int) -> Unit, 
 @Composable
 private fun SettingsResults(hits: List<SettingsHit>, marked: Int, onOpen: (Int) -> Unit) {
     val count = if (hits.isEmpty()) {
-        if (OctoStrings.currentLocale == OctoLocale.Ru) "Ничего не найдено" else "No settings match"
+        OctoStrings.t("search.no_settings_match").removeSuffix(".")
     } else {
         OctoStrings.p("count.results", hits.size)
     }

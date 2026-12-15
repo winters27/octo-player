@@ -121,10 +121,7 @@ public enum GlassTintWords {
 
     /// The line under the switch for the accent chosen.
     public static func helper(_ choice: AccentChoice) -> String {
-        if OctoStrings.shared.currentLocale == .ru {
-            return choice == .octo ? OctoStrings.t("accent.glass_tint_same") : OctoStrings.t("accent.glass_tint_help")
-        }
-        return choice == .octo ? same : help
+        choice == .octo ? OctoStrings.t("accent.glass_tint_same") : OctoStrings.t("accent.glass_tint_ios_help")
     }
 }
 

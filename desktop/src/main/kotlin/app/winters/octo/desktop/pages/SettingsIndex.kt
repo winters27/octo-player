@@ -154,10 +154,10 @@ private val EngineOnly = setOf(SettingsNeed.Engine)
 val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
     page(SettingsKey.Playback) {
         card("When the queue ends", listed = false) {
-            row("Autoplay", listOf("similar", "continue", "endless", "radio", "queue"), "Similar songs keep playing when the queue ends")
+            row("Autoplay", listOf("similar", "continue", "endless", "radio", "queue", "автовоспроизведение"), "Similar songs keep playing when the queue ends", titleKey = "settings.autoplay", summaryKey = "settings.autoplay_summary")
         }
         card("Songs found online", listed = false) {
-            row(LIBRARY_ONLY_SETTING, listOf("outside", "online", "found", "hide", "only", "my songs", "not in library", "discover"), "Leave songs found online out of albums, search, artists and radio")
+            row(LIBRARY_ONLY_SETTING, listOf("outside", "online", "found", "hide", "only", "my songs", "not in library", "discover", "медиатека", "из сети"), "Leave songs found online out of albums, search, artists and radio", titleKey = "settings.library_only")
         }
         // Between songs keeps the id the Crossfade card had, and Length the
         // id Longest blend had; the choice's own row is found by the card.
@@ -185,7 +185,7 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         card("Output", keywords = listOf("bluetooth", "speaker", "device", "headphones", "usb"), needs = EngineOnly, listed = false) {
             row("Each output keeps its own sound", listOf("bluetooth", "speaker", "device", "output", "headphones", "usb"), "Headphones and speakers keep their own sound")
         }
-        card("Equalizer", id = "eq", keywords = listOf("eq", "bass", "treble", "presets", "bands", "filters", "curve"), summary = "Shape the sound, with presets", needs = EngineOnly) {
+        card("Equalizer", id = "eq", keywords = listOf("eq", "bass", "treble", "presets", "bands", "filters", "curve", "звук", "эквалайзер"), summary = "Shape the sound, with presets", needs = EngineOnly) {
             row("Preset", listOf("eq", "presets", "bass boost", "save"), "Ready-made curves, and your own")
             row("Bands", listOf("eq", "graphic", "parametric", "ten bands", "free filters"), "Ten fixed bands or free filters")
             row("No filters yet", listOf("eq", "parametric", "add filter"))
@@ -271,20 +271,20 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
             row(QUALITY_ON_THIS_DEVICE, listOf("quality", "device", "family", "app", "my account", "this app"), "Your account's choice, or this app's")
         }
         card("From your server", id = "stream", listed = false) {
-            row("Stream quality", listOf("quality", "bitrate", "kbps", "streaming", "original", "opus", "mp3", "lossless"), "How songs stream from the server")
-            row(STREAM_FORMAT_TITLE, listOf("opus", "aac", "mp3", "format", "codec", "data saver"), STREAM_FORMAT_HELP)
+            row("Stream quality", listOf("quality", "bitrate", "kbps", "flac", "lossless", "streaming", "original", "opus", "mp3", "качество", "битрейт"), "How songs stream from the server", titleKey = "quality.stream_quality")
+            row(STREAM_FORMAT_TITLE, listOf("opus", "aac", "mp3", "flac", "lossless", "format", "codec", "data saver", "формат"), STREAM_FORMAT_HELP, titleKey = "quality.stream_format")
         }
     }
     page(SettingsKey.Offline) {
         card("Streaming", listed = false) {
-            row(START_AFTER_SETTING, listOf("buffer", "preload", "start", "slow", "wait", "stutter"), "How much of a song is ready before it starts")
+            row(START_AFTER_SETTING, listOf("buffer", "preload", "start", "slow", "wait", "stutter", "буфер"), "How much of a song is ready before it starts", titleKey = "quality.start_after")
         }
         card("Kept on this computer", id = "kept", listed = false) {
-            row("Kept on this computer", listOf("offline", "downloads", "downloaded", "kept", "check now", "storage"), "What is kept here to play offline")
-            row("Folder", listOf("offline", "downloads", "location", "where", "storage", "disk"), "Where kept songs are saved")
-            row("Keep Liked songs", listOf("offline", "likes", "liked", "auto download", "favorites"), "Every song you like, as you like it")
-            row("Download quality", listOf("bitrate", "kbps", "offline", "file size"), "For songs fetched from now on")
-            row(DOWNLOAD_FORMAT_TITLE, listOf("opus", "aac", "mp3", "format", "codec", "offline"), DOWNLOAD_FORMAT_HELP)
+            row("Kept on this computer", listOf("offline", "downloads", "downloaded", "kept", "check now", "storage", "офлайн", "загрузки"), "What is kept here to play offline", titleKey = "downloads.kept_here")
+            row("Folder", listOf("offline", "downloads", "location", "where", "storage", "disk", "папка"), "Where kept songs are saved")
+            row("Keep Liked songs", listOf("offline", "likes", "liked", "auto download", "favorites", "любимые"), "Every song you like, as you like it", titleKey = "downloads.keep_liked")
+            row("Download quality", listOf("bitrate", "kbps", "flac", "lossless", "offline", "file size", "качество загрузки"), "For songs fetched from now on", titleKey = "quality.download_quality")
+            row(DOWNLOAD_FORMAT_TITLE, listOf("opus", "aac", "mp3", "flac", "lossless", "format", "codec", "offline", "формат"), DOWNLOAD_FORMAT_HELP, titleKey = "quality.download_format")
         }
         card("Playlists", keywords = listOf("offline", "download playlist", "keep playlist", "kept"), summary = "Playlists kept on this computer")
         row("Remove all", listOf("delete", "downloads", "offline", "free space", "storage", "clear"), "Lets every kept song go and stops keeping any")
@@ -306,7 +306,7 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
                 listOf("language", "russian", "locale", "translation", "язык", "русский", "перевод"),
                 "The language of every screen, menu and setting",
                 id = "language",
-                titleKey = "lang.title",
+                titleKey = "lang.row_title",
                 summaryKey = "lang.summary",
             )
         }

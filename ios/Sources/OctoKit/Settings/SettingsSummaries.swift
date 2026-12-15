@@ -36,9 +36,9 @@ public enum SettingsSummaries {
     /// What plays between songs, as the front page says it: "Automix", "Crossfade 8 s" or "Gapless".
     public static func betweenSongs(_ prefs: PlayerPrefs) -> String {
         switch prefs.betweenSongs {
-        case .gapless: "Gapless"
-        case .crossfade: "Crossfade \(prefs.crossfadeSeconds) s"
-        case .automix: "Automix"
+        case .gapless: OctoStrings.t("between_songs.gapless")
+        case .crossfade: OctoStrings.t("playback.crossfade_seconds", ["seconds": String(prefs.crossfadeSeconds)])
+        case .automix: OctoStrings.t("between_songs.automix")
         }
     }
 
@@ -46,8 +46,8 @@ public enum SettingsSummaries {
         line(
             betweenSongs(prefs),
             prefs.paceIsDefault ? nil : Pace.speedLabel(prefs.speed),
-            prefs.autoplay ? "Autoplay" : nil,
-            prefs.skipSilence ? "Skip silence" : nil
+            prefs.autoplay ? OctoStrings.t("settings.autoplay") : nil,
+            prefs.skipSilence ? OctoStrings.t("settings.skip_silence") : nil
         )
     }
 
@@ -55,44 +55,49 @@ public enum SettingsSummaries {
     public static func radio(_ prefs: PlayerPrefs, mode: OutsideMusic) -> String {
         line(
             radioDiscoverySummary(prefs.radioDiscoveryPercent, libraryOnly: prefs.libraryOnly(mode)),
-            RadioWords.liveRadio
+            OctoStrings.t("radio.live_radio")
         )
     }
 
     public static func appearance(_ ambient: AmbientPrefs, liveBackground: Bool) -> String {
         let glow = switch ambient.strength {
-        case .off: "No glow"
-        case .subtle: "Subtle glow"
-        case .rich: "Rich glow"
+        case .off: OctoStrings.t("settings.ambient_no_glow")
+        case .subtle: OctoStrings.t("settings.ambient_subtle_glow")
+        case .rich: OctoStrings.t("settings.ambient_rich_glow")
         }
-        return line(glow, liveBackground ? "Live background" : nil)
+        return line(glow, liveBackground ? OctoStrings.t("settings.background_live") : nil)
     }
 
     public static func library(_ access: PhoneAccess, songs: Int, folders: [MusicFolder]) -> String {
-        if access != .granted { return "Music on this phone not allowed yet" }
+        if access != .granted { return OctoStrings.t("library.no_phone_access") }
         let left = folders.filter { !$0.included }.count
-        return line(count(songs, one: "song", many: "songs"), left > 0 ? count(left, one: "folder", many: "folders") + " left out" : nil)
+        let songsText = OctoStrings.pGrouped("count.songs", count: songs)
+        let foldersText = left > 0 ? OctoStrings.t("library.folders_left_out", ["folders": OctoStrings.pGrouped("count.folders", count: left)]) : nil
+        return line(songsText, foldersText)
     }
 
     /// The phone's part of the account card.
     public static func phoneLine(_ access: PhoneAccess, songs: Int) -> String {
-        access == .granted ? count(songs, one: "song", many: "songs") + " on this phone" : "Allow music on this phone"
+        access == .granted
+            ? OctoStrings.t("library.on_this_phone", ["songs": OctoStrings.pGrouped("count.songs", count: songs)])
+            : OctoStrings.t("library.allow_phone_music")
     }
 
     /// How long ago something happened, in words: "Just now", "5 min ago". Times are in ms.
     public static func timeAgo(_ at: Int64, now: Int64) -> String {
         let gone = max(now - at, 0)
-        if gone < minuteMs { return "Just now" }
-        if gone < hourMs { return "\(gone / minuteMs) min ago" }
-        if gone < dayMs { return "\(gone / hourMs) hr ago" }
-        if gone < 2 * dayMs { return "Yesterday" }
-        return "\(gone / dayMs) days ago"
+        if gone < minuteMs { return OctoStrings.t("time.just_now") }
+        if gone < hourMs { return OctoStrings.t("time.min_ago", ["count": String(gone / minuteMs)]) }
+        if gone < dayMs { return OctoStrings.t("time.hr_ago", ["count": String(gone / hourMs)]) }
+        if gone < 2 * dayMs { return OctoStrings.t("time.yesterday") }
+        return OctoStrings.t("time.days_ago", ["count": String(gone / dayMs)])
     }
 
     /// When the library was last copied from the server, in words.
     public static func syncedAgo(_ at: Int64, now: Int64) -> String {
         let ago = timeAgo(at, now: now)
-        return "Synced " + ago.prefix(1).lowercased() + ago.dropFirst()
+        let lowered = ago.prefix(1).lowercased() + ago.dropFirst()
+        return OctoStrings.t("server.synced_ago", ["ago": lowered])
     }
 
     /// How the server is doing, for the account card and its category: syncing (how far, while a
@@ -100,41 +105,54 @@ public enum SettingsSummaries {
     /// when the server has one address.
     public static func serverStatus(syncing: Bool, place: ServerPlace?, syncedAt: Int64?, now: Int64, run: CopyRunState? = nil) -> String {
         if let run { return CopyWords.status(run) }
-        if syncing { return "Syncing" }
+        if syncing { return OctoStrings.t("server.syncing") }
         let where_: String? = switch place {
-        case .home: "Connected at home"
-        case .away: "Connected away"
+        case .home: OctoStrings.t("server.connected_home")
+        case .away: OctoStrings.t("server.connected_away")
         case nil: nil
         }
-        return line(where_, syncedAt.map { syncedAgo($0, now: now) } ?? "Not synced yet")
+        return line(where_, syncedAt.map { syncedAgo($0, now: now) } ?? OctoStrings.t("server.not_synced"))
     }
 
     public static func streaming(_ stream: StreamPrefs, _ offline: OfflinePrefs) -> String {
-        line(
-            "Wi-Fi \(stream.wifi.label)",
-            "mobile \(stream.mobile.label)",
-            offline.cacheSize == .off ? "no cache" : "\(offline.cacheSize.label) cache"
+        let wifiLabel = stream.wifi.kbps.map { "\($0) \(OctoStrings.t("unit.kbps"))" } ?? OctoStrings.t("quality.original")
+        let mobileLabel = stream.mobile.kbps.map { "\($0) \(OctoStrings.t("unit.kbps"))" } ?? OctoStrings.t("quality.original")
+        let cachePart = if offline.cacheSize == .off {
+            OctoStrings.t("streaming.no_cache")
+        } else {
+            OctoStrings.t("streaming.cache_amount", ["size": "\(offline.cacheSize.bytes >> 30) \(OctoStrings.t("unit.gb"))"])
+        }
+        return line(
+            "Wi-Fi \(wifiLabel)",
+            "\(OctoStrings.t("streaming.mobile")) \(mobileLabel)",
+            cachePart
         )
     }
 
     public static func lyrics(online: Bool, keepScreenOn: Bool) -> String {
-        line(online ? "Found online" : "From your music only", keepScreenOn ? "Screen stays on" : nil)
+        line(
+            OctoStrings.t(online ? "lyrics.found_online" : "lyrics.from_music_only"),
+            keepScreenOn ? OctoStrings.t("lyrics.screen_stays_on") : nil
+        )
     }
 
     public static func scrobbling(_ prefs: ListenBrainzPrefs) -> String {
-        if !prefs.enabled { return "Off" }
-        if !prefs.connected { return "Not connected yet" }
-        if prefs.needsAttention { return "Needs a new token" }
+        if !prefs.enabled { return OctoStrings.t("common.off") }
+        if !prefs.connected { return OctoStrings.t("scrobbling.not_connected") }
+        if prefs.needsAttention { return OctoStrings.t("scrobbling.needs_token") }
         guard let user = prefs.user, !user.isEmpty else { return prefs.serverName }
-        return "\(prefs.serverName) as \(user)"
+        return OctoStrings.t("scrobbling.as_user", ["server": prefs.serverName, "user": user])
     }
 
-    public static let backup = "Settings, playlists, likes and favorites"
+    public static var backup: String { OctoStrings.t("backup.summary") }
 
-    public static let audioQuality = "At home, away, on Wi-Fi and on mobile data"
+    public static var audioQuality: String { OctoStrings.t("settings.audio_quality_summary") }
 
     public static func about(version: String, updateReady: String? = nil) -> String {
-        updateReady.map { "Update ready: \($0)" } ?? "Version \(version)"
+        if let updateReady {
+            return OctoStrings.t("about.update_ready", ["version": updateReady])
+        }
+        return OctoStrings.t("about.version_value", ["version": version])
     }
 }
 
@@ -142,18 +160,18 @@ public enum SettingsSummaries {
 public enum SettingsWords {
     /// A size in the units people read: "850 KB", "12.4 MB", "3.1 GB".
     public static func sizeLabel(_ bytes: Int64) -> String {
-        if bytes >= 1 << 30 { return String(format: "%.1f GB", locale: Locale(identifier: "en_US_POSIX"), Double(bytes) / Double(1 << 30)) }
-        if bytes >= 1 << 20 { return String(format: "%.1f MB", locale: Locale(identifier: "en_US_POSIX"), Double(bytes) / Double(1 << 20)) }
-        return "\((bytes + 1023) / 1024) KB"
+        if bytes >= 1 << 30 {
+            return String(format: "%.1f %@", locale: Locale(identifier: "en_US_POSIX"), Double(bytes) / Double(1 << 30), OctoStrings.t("unit.gb"))
+        }
+        if bytes >= 1 << 20 {
+            return String(format: "%.1f %@", locale: Locale(identifier: "en_US_POSIX"), Double(bytes) / Double(1 << 20), OctoStrings.t("unit.mb"))
+        }
+        return "\((bytes + 1023) / 1024) \(OctoStrings.t("unit.kb"))"
     }
 
     /// How many songs ahead: "Off", "1 song", "3 songs".
     public static func ahead(_ count: Int) -> String {
-        switch count {
-        case 0: "Off"
-        case 1: "1 song"
-        default: "\(count) songs"
-        }
+        count == 0 ? OctoStrings.t("common.off") : OctoStrings.p("count.songs", count: count)
     }
 
     /// The counts the fetch ahead lists offer, with a stored one not among them put in its place.
@@ -165,8 +183,8 @@ public enum SettingsWords {
     /// The speed as the Playback page's row shows it: "1x", or "1.25x, voices keep their pitch".
     public static func paceLabel(_ prefs: PlayerPrefs) -> String {
         var text = Pace.speedLabel(prefs.speed)
-        if prefs.speed != 1 { text += prefs.keepPitch ? ", voices keep their pitch" : ", pitch follows the speed" }
-        if prefs.pitchSemitones != 0 { text += ", shifted \(prefs.pitchSemitones) st" }
+        if prefs.speed != 1 { text += OctoStrings.t(prefs.keepPitch ? "playback.pitch_kept" : "playback.pitch_follows") }
+        if prefs.pitchSemitones != 0 { text += OctoStrings.t("playback.pitch_shifted", ["st": String(prefs.pitchSemitones)]) }
         return text
     }
 

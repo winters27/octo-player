@@ -48,18 +48,21 @@ fun songLine(now: NowPlaying): String = if (now.artist.isBlank()) now.title else
 
 // The tray menu for what is playing: the song, the transport, then the
 // window, the mini player and Quit.
-fun trayMenu(now: NowPlaying?, miniPlayerOpen: Boolean): List<TrayEntry> = listOf(
-    TrayEntry.Heading(now?.let { shortLabel(songLine(it)) } ?: "Nothing playing"),
-    TrayEntry.Divider,
-    TrayEntry.Action(TrayAction.PlayPause, if (now?.playing == true) "Pause" else "Play", enabled = now != null),
-    TrayEntry.Action(TrayAction.Next, "Next", enabled = now?.canNext == true),
-    TrayEntry.Action(TrayAction.Previous, "Previous", enabled = now != null),
-    TrayEntry.Divider,
-    TrayEntry.Action(TrayAction.ShowWindow, "Show Octo"),
-    TrayEntry.Action(TrayAction.MiniPlayer, if (miniPlayerOpen) "Close the mini player" else "Mini player"),
-    TrayEntry.Divider,
-    TrayEntry.Action(TrayAction.Quit, "Quit Octo"),
-)
+fun trayMenu(now: NowPlaying?, miniPlayerOpen: Boolean): List<TrayEntry> {
+    val strings = app.winters.octo.i18n.OctoStrings.currentNonReactive()
+    return listOf(
+        TrayEntry.Heading(now?.let { shortLabel(songLine(it)) } ?: strings["player.nothing_playing"]),
+        TrayEntry.Divider,
+        TrayEntry.Action(TrayAction.PlayPause, strings[if (now?.playing == true) "tray.pause" else "tray.play"], enabled = now != null),
+        TrayEntry.Action(TrayAction.Next, strings["tray.next"], enabled = now?.canNext == true),
+        TrayEntry.Action(TrayAction.Previous, strings["tray.previous"], enabled = now != null),
+        TrayEntry.Divider,
+        TrayEntry.Action(TrayAction.ShowWindow, strings["tray.open"]),
+        TrayEntry.Action(TrayAction.MiniPlayer, strings[if (miniPlayerOpen) "tray.close_mini_player" else "player.mini_player"]),
+        TrayEntry.Divider,
+        TrayEntry.Action(TrayAction.Quit, strings["tray.quit"]),
+    )
+}
 
 // The words shown when the pointer rests on the tray icon: the read of the
 // library while one runs and the window is hidden (`read`), its step and

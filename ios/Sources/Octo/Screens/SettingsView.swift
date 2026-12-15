@@ -109,20 +109,18 @@ struct SettingsView: View {
                 run: run
             )
             AccountRow(icon: SettingsIcon.cloud, title: active.name, lines: [
-                (active.username.isEmpty ? "Signed in with a key" : active.username, AnyShapeStyle(OctoColor.textSecondary)),
+                (active.username.isEmpty ? language.t("server.signed_in_key") : active.username, AnyShapeStyle(OctoColor.textSecondary)),
                 (status, problem != nil ? AnyShapeStyle(OctoColor.error) : AnyShapeStyle(OctoColor.textMuted)),
             ]) { label in NavigationLink(value: SettingsRoute(.server)) { label } }
         } else if session.servers.isEmpty {
-            let ru = language.locale == .ru
-            AccountRow(icon: SettingsIcon.cloud, title: ru ? language.t("server.connect") : "Connect a music server",
-                       lines: [(ru ? "Добавьте музыку с вашего сервера" : "Add the music on your own server", AnyShapeStyle(OctoColor.textMuted))]) { label in
+            AccountRow(icon: SettingsIcon.cloud, title: language.t("server.connect_music"),
+                       lines: [(language.t("server.add_music_subtitle"), AnyShapeStyle(OctoColor.textMuted))]) { label in
                 Button { router.signIn = .signIn } label: { label }
             }
         } else {
             // Servers are kept, none in use: the list is where to go.
-            let ru = language.locale == .ru
             AccountRow(icon: SettingsIcon.cloud, title: language.t("server.your_servers"),
-                       lines: [(ru ? "Вы вышли. Войдите в сервер или добавьте новый." : "Signed out. Sign in to one, or add another.", AnyShapeStyle(OctoColor.textMuted))]) { label in
+                       lines: [(language.t("server.signed_out_help"), AnyShapeStyle(OctoColor.textMuted))]) { label in
                 NavigationLink(value: SettingsRoute(.server)) { label }
             }
         }
@@ -140,7 +138,7 @@ struct SettingsView: View {
     /// What a search found: each setting, with the page it is on.
     private func results(_ found: [SettingEntry]) -> some View {
         SettingsGroup {
-            if found.isEmpty { NoteRow(language.locale == .ru ? "Ничего не найдено." : "No settings match.") }
+            if found.isEmpty { NoteRow(language.t("search.no_settings_match")) }
             ForEach(found) { entry in
                 if entry.page == .sound {
                     LinkRow(nil, title: entry.title, helper: entry.place, to: Route.sound)
@@ -156,12 +154,11 @@ struct SettingsView: View {
     private var categories: some View {
         let player = settings.player
         let serverLine: String = {
-            guard let active = session.active, session.client != nil else { return language.locale == .ru ? "Не подключен" : "Not connected" }
+            guard let active = session.active, session.client != nil else { return language.t("server.not_connected") }
             return SettingsSummaries.serverStatus(syncing: feeds.syncing, place: nil, syncedAt: syncedAt(active.id), now: now,
                                                   run: feeds.copyRun.flatMap { $0.account == active.id ? $0 : nil })
         }()
         return VStack(spacing: 20) {
-            let ru = language.locale == .ru
             SettingsGroup(title: language.t("settings.page.listening"), inset: iconRowInset) {
                 CategoryRow(icon: SettingsIcon.playback, title: SettingsPage.playback.title,
                             summary: SettingsSummaries.playback(player), to: SettingsRoute(.playback))
@@ -184,14 +181,14 @@ struct SettingsView: View {
                 CategoryRow(icon: SettingsIcon.audioQuality, title: SettingsPage.audioQuality.title,
                             summary: SettingsSummaries.audioQuality, to: SettingsRoute(.audioQuality))
             }
-            SettingsGroup(title: ru ? "Тексты и история" : "Lyrics and history", inset: iconRowInset) {
+            SettingsGroup(title: language.t("settings.lyrics_and_history"), inset: iconRowInset) {
                 CategoryRow(icon: SettingsIcon.lyrics, title: SettingsPage.lyrics.title,
                             summary: SettingsSummaries.lyrics(online: player.lyricsOnline, keepScreenOn: settings.keepScreenOn),
                             to: SettingsRoute(.lyrics))
                 CategoryRow(icon: SettingsIcon.scrobbling, title: SettingsPage.scrobbling.title,
                             summary: SettingsSummaries.scrobbling(settings.listenBrainz), to: SettingsRoute(.scrobbling))
             }
-            SettingsGroup(title: ru ? "Приложение" : "This app", inset: iconRowInset) {
+            SettingsGroup(title: language.t("settings.this_app"), inset: iconRowInset) {
                 CategoryRow(icon: SettingsIcon.backup, title: SettingsPage.backup.title, summary: SettingsSummaries.backup,
                             to: SettingsRoute(.backup))
                 // A ready update shows here, quietly, in place of the version.
@@ -305,7 +302,7 @@ struct SettingsSearchField: View {
                         .foregroundStyle(OctoColor.textMuted)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+                .accessibilityLabel(OctoStrings.t("search.clear"))
             }
         }
         .padding(.horizontal, 14)

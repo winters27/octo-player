@@ -99,7 +99,7 @@ fun SettingsGroup(
     content: @Composable () -> Unit,
 ) {
     if (LocalLookKit.current != null) {
-        MaterialGroup(modifier, title, footer, content)
+        MaterialGroup(modifier, title, footer, icon = icon.takeIf { !brand }, content = content)
         return
     }
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {

@@ -12,7 +12,9 @@ public func asClock(_ seconds: Int) -> String {
 /// 1 hr 12 min.
 public func asLength(_ seconds: Int) -> String {
     let minutes = (seconds + 30) / 60
-    return minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
+    let hr = OctoStrings.t("time.hr_short")
+    let min = OctoStrings.t("time.min_short")
+    return minutes >= 60 ? "\(minutes / 60) \(hr) \(minutes % 60) \(min)" : "\(minutes) \(min)"
 }
 
 public func songsCount(_ count: Int) -> String { OctoStrings.p("count.songs", count: count) }

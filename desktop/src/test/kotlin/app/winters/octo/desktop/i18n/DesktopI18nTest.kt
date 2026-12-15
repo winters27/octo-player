@@ -1,12 +1,15 @@
 package app.winters.octo.desktop.i18n
 
 import app.winters.octo.desktop.nav.SettingsKey
+import app.winters.octo.desktop.pages.DesktopSettingsIndex
 import app.winters.octo.desktop.pages.SettingsHere
 import app.winters.octo.desktop.pages.searchDesktopSettings
 import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.desktop.settings.Appearance
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.SettingsStore
+import app.winters.octo.desktop.system.TrayEntry
+import app.winters.octo.desktop.system.trayMenu
 import app.winters.octo.i18n.AppLanguage
 import app.winters.octo.i18n.OctoLocale
 import app.winters.octo.i18n.OctoStrings
@@ -47,15 +50,29 @@ class DesktopI18nTest {
 
         val byRussian = searchDesktopSettings("язык", here)
         assertTrue("finds language by Russian query: $byRussian", byRussian.any { it.entry.page == SettingsKey.Look && it.entry.row == "language.language" })
-        assertEquals("Язык", byRussian.first().entry.title)
+        assertEquals("Язык интерфейса", byRussian.first().entry.title)
 
-        val byEnglish = searchDesktopSettings("language", here)
-        assertTrue("finds language by English query", byEnglish.any { it.entry.row == "language.language" })
+        assertTrue("finds language by Russian word", searchDesktopSettings("русский", here).any { it.entry.row == "language.language" })
+        assertTrue("finds language by English query", searchDesktopSettings("language", here).any { it.entry.row == "language.language" })
+        assertTrue("finds language by russian keyword", searchDesktopSettings("russian", here).any { it.entry.row == "language.language" })
+        assertTrue("finds sound by Russian query", searchDesktopSettings("звук", here).any { it.entry.page == SettingsKey.Sound })
+        assertTrue("finds appearance by Russian query", searchDesktopSettings("оформление", here).any { it.entry.page == SettingsKey.Look })
+        assertTrue("finds equalizer by English keyword", searchDesktopSettings("eq", here).any { it.entry.page == SettingsKey.Sound })
+        assertTrue("finds flac by English keyword", searchDesktopSettings("flac", here).any { it.entry.page == SettingsKey.Quality })
+        assertTrue("finds crossfade by English keyword", searchDesktopSettings("crossfade", here).any { it.entry.page == SettingsKey.Playback })
+        assertTrue("finds lrclib by English keyword", searchDesktopSettings("lrclib", here).any { it.entry.page == SettingsKey.Lyrics })
+        assertTrue("finds codec by English keyword", searchDesktopSettings("opus", here).isNotEmpty())
+    }
 
-        val eq = searchDesktopSettings("eq", here)
-        assertTrue("finds equalizer by English keyword in Russian locale", eq.any { it.entry.page == SettingsKey.Sound })
-
-        val opus = searchDesktopSettings("opus", here)
-        assertTrue("finds codec by English keyword in Russian locale", opus.isNotEmpty())
+    @Test
+    fun russianSettingsAnchorsStayValidAsciiAndTrayIsLocalized() {
+        OctoStrings.setLocale(OctoLocale.Ru)
+        val asciiSlug = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*$")
+        for (entry in DesktopSettingsIndex) {
+            val row = entry.row
+            assertTrue("Expected valid ASCII anchor for ${entry.page}/${entry.title}, got '$row'", row != null && asciiSlug.matches(row))
+        }
+        val menu = trayMenu(now = null, miniPlayerOpen = false)
+        assertEquals("Ничего не играет", (menu.first() as TrayEntry.Heading).text)
     }
 }

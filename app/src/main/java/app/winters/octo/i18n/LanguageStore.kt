@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -30,7 +31,8 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
     private val state = MutableStateFlow(readLanguage())
 
     // Held in a field: SharedPreferences keeps only a weak reference to listeners.
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != LANGUAGE) return@OnSharedPreferenceChangeListener
         val next = readLanguage()
         state.value = next
         OctoStrings.setLanguage(next, systemLanguageTag())
@@ -38,6 +40,7 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(listener)
+        syncFromPlatformLocale()
         OctoStrings.setLanguage(state.value, systemLanguageTag())
     }
 
@@ -50,10 +53,13 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
         get() = state.value.resolve(systemLanguageTag())
 
     fun pick(next: AppLanguage) {
-        prefs.edit().putString(LANGUAGE, next.code).apply()
+        val syncedToPlatform = syncPlatformLocale(next)
+        prefs.edit()
+            .putString(LANGUAGE, next.code)
+            .putBoolean(PLATFORM_SYNCED, syncedToPlatform)
+            .apply()
         state.value = next
         OctoStrings.setLanguage(next, systemLanguageTag())
-        syncPlatformLocale(next)
         refreshSystemSurfaces()
     }
 
@@ -61,7 +67,54 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
         pick(AppLanguage.fromCode(rawCode))
     }
 
-    fun systemLanguageTag(): String? {
+    // Reconciles Android 13+ per-app language changes made in OS Settings without
+    // writing back to LocaleManager in a loop.
+    fun syncFromPlatformLocale(config: Configuration? = null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val appLocales = runCatching {
+            context.getSystemService(LocaleManager::class.java)?.applicationLocales
+        }.getOrNull() ?: return
+
+        val beforeLocale = OctoStrings.currentNonReactive().locale
+        val next: AppLanguage? = if (!appLocales.isEmpty) {
+            val tag = appLocales[0]?.toLanguageTag()
+            if (OctoLocale.resolve(tag) == OctoLocale.Ru) AppLanguage.Ru else AppLanguage.En
+        } else if (state.value != AppLanguage.System && prefs.getBoolean(PLATFORM_SYNCED, false)) {
+            AppLanguage.System
+        } else {
+            null
+        }
+
+        if (next != null && next != state.value) {
+            prefs.edit()
+                .putString(LANGUAGE, next.code)
+                .putBoolean(PLATFORM_SYNCED, next != AppLanguage.System)
+                .apply()
+            state.value = next
+        }
+        val afterLocale = OctoStrings.setLanguage(state.value, systemLanguageTag(config))
+        if (afterLocale != beforeLocale) {
+            refreshSystemSurfaces()
+        }
+    }
+
+    // Re-evaluates System language when Android delivers a locale Configuration change.
+    fun onConfigurationChanged(newConfig: Configuration) {
+        val beforeLocale = OctoStrings.currentNonReactive().locale
+        syncFromPlatformLocale(newConfig)
+        val afterLocale = OctoStrings.setLanguage(state.value, systemLanguageTag(newConfig))
+        if (afterLocale != beforeLocale) {
+            refreshSystemSurfaces()
+        }
+    }
+
+    fun systemLanguageTag(config: Configuration? = null): String? {
+        val passedTag = runCatching {
+            val locales = config?.locales
+            if (locales != null && !locales.isEmpty) locales[0]?.toLanguageTag() else null
+        }.getOrNull()
+        if (!passedTag.isNullOrBlank()) return passedTag
+
         val systemTag = runCatching {
             val locales = android.content.res.Resources.getSystem()?.configuration?.locales
             if (locales != null && !locales.isEmpty) locales[0]?.toLanguageTag() else null
@@ -79,18 +132,18 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
 
     private fun readLanguage(): AppLanguage = AppLanguage.fromCode(prefs.getString(LANGUAGE, null))
 
-    private fun syncPlatformLocale(next: AppLanguage) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching {
-                val manager = context.getSystemService(LocaleManager::class.java)
-                val list = if (next == AppLanguage.System) {
-                    LocaleList.getEmptyLocaleList()
-                } else {
-                    LocaleList.forLanguageTags(next.code)
-                }
-                manager?.applicationLocales = list
+    private fun syncPlatformLocale(next: AppLanguage): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        return runCatching {
+            val manager = context.getSystemService(LocaleManager::class.java) ?: return false
+            val list = if (next == AppLanguage.System) {
+                LocaleList.getEmptyLocaleList()
+            } else {
+                LocaleList.forLanguageTags(next.code)
             }
-        }
+            manager.applicationLocales = list
+            next != AppLanguage.System
+        }.getOrDefault(false)
     }
 
     private fun refreshSystemSurfaces() {
@@ -113,5 +166,6 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
     companion object {
         const val FILE = "octo_language"
         const val LANGUAGE = "language"
+        private const val PLATFORM_SYNCED = "platform_synced"
     }
 }

@@ -19,6 +19,7 @@ struct OctoBar: View {
     /// The glass's film, which can carry a trace of the song's color.
     var film: Color?
     @Environment(Player.self) private var player
+    @State private var language = LanguageState.shared
 
     static let height = ShellMeasures.barHeight
     static let gap = ShellMeasures.barGap
@@ -33,7 +34,7 @@ struct OctoBar: View {
 
     var body: some View {
         GeometryReader { box in
-            BarFrame(width: box.size.width, tab: tab, folded: showsPlayer, hasSong: player.current != nil, film: film,
+            BarFrame(width: box.size.width, tab: tab, folded: showsPlayer, hasSong: player.current != nil, locale: language.locale, film: film,
                      select: select, roundButton: roundButton, showTabs: showTabs, openPlayer: openPlayer)
         }
         .frame(height: Self.height)
@@ -54,6 +55,7 @@ private struct BarFrame: View {
     let tab: AppTab
     let folded: Bool
     let hasSong: Bool
+    let locale: OctoLocale
     let film: Color?
     let select: (AppTab) -> Void
     let roundButton: () -> Void
@@ -66,7 +68,7 @@ private struct BarFrame: View {
         let tray = folded ? height : full
         GlassEffectContainer(spacing: ShellMeasures.barGap) {
             ZStack(alignment: .topLeading) {
-                TabTray(fullWidth: full, folded: folded, tab: tab, select: select)
+                TabTray(fullWidth: full, folded: folded, tab: tab, locale: locale, select: select)
                     .equatable()
                     .frame(width: max(0, tray), height: height, alignment: .leading)
                     .clipShape(Capsule())
@@ -78,7 +80,7 @@ private struct BarFrame: View {
                                 .contentShape(Capsule())
                                 .onTapGesture(perform: showTabs)
                                 .accessibilityElement()
-                                .accessibilityLabel("Show tabs")
+                                .accessibilityLabel(OctoStrings.shared.forLocale(locale).get("player.show_tabs"))
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityAction { showTabs() }
                         }
@@ -120,10 +122,11 @@ private struct TabTray: View, Equatable {
     let fullWidth: CGFloat
     let folded: Bool
     let tab: AppTab
+    let locale: OctoLocale
     let select: (AppTab) -> Void
 
     nonisolated static func == (a: TabTray, b: TabTray) -> Bool {
-        a.fullWidth == b.fullWidth && a.folded == b.folded && a.tab == b.tab
+        a.fullWidth == b.fullWidth && a.folded == b.folded && a.tab == b.tab && a.locale == b.locale
     }
 
     @State private var updates = ServerUpdates.shared
@@ -212,8 +215,10 @@ private struct TabButton: View {
     /// Something waits on the tab: a small dot on the icon's corner.
     var marked = false
     let action: () -> Void
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let _ = language.locale
         Button(action: action) {
             IconView(selected ? item.selectedIcon : item.icon, size: 23,
                      color: selected ? AnyShapeStyle(OctoColor.accent) : AnyShapeStyle(OctoColor.textPrimary))

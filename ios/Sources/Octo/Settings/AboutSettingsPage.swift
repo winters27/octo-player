@@ -10,6 +10,7 @@ struct AboutSettingsPage: View {
     private static let signingEnd = ProvisioningProfile.expiry()
     @Environment(\.openURL) private var openURL
     @State private var settings = AppSettings.shared
+    @State private var language = LanguageState.shared
     @State private var updates = AppUpdates.shared
     @State private var navigator = SettingsNavigator.shared
     @State private var whatsNewOpen = false
@@ -27,6 +28,7 @@ struct AboutSettingsPage: View {
     @Environment(OfflineDownloads.self) private var offline
 
     var body: some View {
+        let _ = language.locale
         let state = updates.state
         SettingsPageFrame(title: SettingsPage.about.title, highlight: highlight) {
             SettingsGroup {
@@ -38,8 +40,8 @@ struct AboutSettingsPage: View {
                                 : "Refresh Octo in the app you installed it with before then.")
                 }
                 if let ready = state.ready {
-                    ActionRow(nil, title: "Update ready: \(ready.version)", helper: "Install it the way you put Octo on this iPhone.",
-                              trailing: "Open", enabled: ready.page != nil) {
+                    ActionRow(nil, title: language.t("about.update_ready", ["version": ready.version]), helper: "Install it the way you put Octo on this iPhone.",
+                              trailing: language.t("action.open"), enabled: ready.page != nil) {
                         if let page = ready.page { openURL(page) }
                     }
                     let notes = ready.notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -49,11 +51,12 @@ struct AboutSettingsPage: View {
             }
             SettingsGroup(title: "Updates", icon: SettingsIcon.sync) {
                 if let off = state.off {
-                    NoteRow(off)
+                    let localizedOff = off == "This is a test build, so it doesn't update itself." ? language.t("about.test_build_no_update") : off
+                    NoteRow(localizedOff)
                 } else {
-                    ToggleRow(SettingsIndex.checkUpdates, isOn: settings.checkUpdatesAutomatically, helper: "Every few hours.",
+                    ToggleRow(SettingsIndex.checkUpdates, isOn: settings.checkUpdatesAutomatically, helper: language.t("about.check_updates_helper"),
                               onChange: settings.setCheckUpdatesAutomatically)
-                    ToggleRow(SettingsIndex.earlyVersions, isOn: settings.earlyVersions, helper: "Before they're finished. Can have rough edges.",
+                    ToggleRow(SettingsIndex.earlyVersions, isOn: settings.earlyVersions, helper: language.t("about.early_versions_helper"),
                               onChange: settings.setEarlyVersions)
                     ActionRow(SettingsIndex.checkNow, helper: state.line, chevron: false, busy: state.checking) { updates.checkNow() }
                 }
@@ -71,16 +74,22 @@ struct AboutSettingsPage: View {
                 let newest = crashRecords.first
                 let newestLabel = newest?.serverId.flatMap { CrashServers.facts(forId: $0)?.label } ?? ""
                 let sentCount = crashRecords.filter { $0.state == .sent }.count
-                ActionRow(SettingsIndex.crashReports, helper: CrashWords.summary(newest: newest, count: sentCount, label: newestLabel),
+                let crashSummary = CrashWords.summary(newest: newest, count: sentCount, label: newestLabel)
+                let localizedCrash = switch crashSummary {
+                case "None yet": language.t("about.crash_reports_none")
+                case "Kept on this phone": language.t("about.crash_reports_kept_phone")
+                default: crashSummary
+                }
+                ActionRow(SettingsIndex.crashReports, helper: localizedCrash,
                           chevron: true) { crashOpen = true }
             }
             SettingsGroup(title: "Licenses", icon: SettingsIcon.info) {
                 ActionRow(SettingsIndex.octoLicense,
-                          helper: "PolyForm Noncommercial 1.0.0. Free to use and share, not for commercial resale. \"Octo\" and the octopus logo are trademarks of Brandon Winters.",
-                          trailing: "Read", chevron: false) { octoLicenseOpen = true }
+                          helper: language.t("about.octo_license_summary"),
+                          trailing: language.t("about.read"), chevron: false) { octoLicenseOpen = true }
                 ActionRow(nil, title: "Opus audio decoder",
                           helper: "libopus 1.5.2, under the BSD license. Copyright Xiph.Org Foundation and others.",
-                          trailing: "Read", enabled: true) { opusLicenseOpen = true }
+                          trailing: language.t("about.read"), enabled: true) { opusLicenseOpen = true }
             }
             credit
         }
@@ -169,16 +178,16 @@ private struct LicenseSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
-            .navigationTitle(title)
+            .navigationTitle(title == "Octo license" ? OctoStrings.t("about.octo_license") : title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(copied ? "Copied" : "Copy") {
+                    Button(copied ? OctoStrings.t("action.copied") : OctoStrings.t("action.copy")) {
                         UIPasteboard.general.string = text
                         copied = true
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(OctoStrings.t("action.done")) { dismiss() } }
             }
             .sensoryFeedback(.success, trigger: copied)
             .task(id: copied) {

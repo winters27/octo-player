@@ -75,6 +75,10 @@ class RussianLookShotsTest {
         stage.tab(settingsTab)
         stage.shoot("ru", "ru_android_settings")
 
+        stage.tap(SettingsPage.Playback.title)
+        stage.shoot("ru", "ru_android_playback")
+        stage.back()
+
         stage.scrollBy(1400f)
         stage.tap(SettingsPage.About.title)
         stage.scrollBy(1400f)
@@ -84,6 +88,10 @@ class RussianLookShotsTest {
 
         stage.tap(SettingsPage.Appearance.title)
         stage.shoot("ru", "ru_android_appearance")
+
+        stage.tap(OctoStrings.t("lang.row_title"))
+        stage.shoot("ru", "ru_android_language_picker")
+        stage.back()
 
         stage.tab(homeTab)
         stage.tab(homeTab)
@@ -107,5 +115,8 @@ class RussianLookShotsTest {
         stage.tab(settingsTab)
         stage.tap(SettingsPage.Appearance.title)
         stage.shoot("ru", "ru_android_material_appearance")
+
+        stage.tap(OctoStrings.t("lang.row_title"))
+        stage.shoot("ru", "ru_android_material_language_picker")
     }
 }

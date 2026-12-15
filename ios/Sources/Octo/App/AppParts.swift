@@ -83,6 +83,7 @@ final class AppParts {
         data.start()
         CacheUpkeep.start(activity: Launch.shared.activity)
         SegmentedAccent.tint(ThemeState.shared.resolved)
+        _ = LanguageState.shared
         let accounts = Accounts(session: session, router: router)
         libraryActions.state.family = accounts.family
         downloads.outsideAdd = { [weak family = accounts.family] in family?.outside.add ?? .none }

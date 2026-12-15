@@ -301,11 +301,11 @@ public func radioDiscoveryLabel(_ percent: Int) -> String {
 public func radioDiscoverySummary(_ percent: Int, libraryOnly: Bool) -> String {
     let p = libraryOnly ? 0 : clampDiscoveryPercent(percent)
     switch p {
-    case 0: return "Song radio from your library"
-    case 50: return "Song radio balanced (50%)"
-    case 75: return "Song radio discovery (75%)"
-    case 100: return "Song radio all new (100%)"
-    default: return "Song radio \(p)% new"
+    case 0: return OctoStrings.t("radio.summary_library")
+    case 50: return OctoStrings.t("radio.summary_balanced")
+    case 75: return OctoStrings.t("radio.summary_discovery")
+    case 100: return OctoStrings.t("radio.summary_all_new")
+    default: return OctoStrings.t("radio.summary_percent", ["percent": String(p)])
     }
 }
 

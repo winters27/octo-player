@@ -5,25 +5,23 @@ import Foundation
 /// "1,234" whatever the phone's language: the comma grouping the other apps write.
 public func grouped(_ count: Int) -> String { SettingsSummaries.grouped(count) }
 
-/// "1 song" or "1,234 songs".
+/// "1 song" or "1,234 songs" (with CLDR plural forms and locale thousands grouping).
 public func countText(_ count: Int, _ one: String, _ many: String) -> String {
-    if OctoStrings.shared.currentLocale == .ru {
-        let key: String? = switch one {
-        case "song": "count.songs"
-        case "track": "count.tracks"
-        case "album": "count.albums"
-        case "artist": "count.artists"
-        case "playlist": "count.playlists"
-        case "genre": "count.genres"
-        case "folder": "count.folders"
-        case "station": "count.stations"
-        case "disc": "count.discs"
-        case "day": "count.days"
-        case "filter": "count.filters"
-        default: nil
-        }
-        if let key { return OctoStrings.p(key, count: count) }
+    let key: String? = switch one {
+    case "song": "count.songs"
+    case "track": "count.tracks"
+    case "album": "count.albums"
+    case "artist": "count.artists"
+    case "playlist": "count.playlists"
+    case "genre": "count.genres"
+    case "folder": "count.folders"
+    case "station": "count.stations"
+    case "disc": "count.discs"
+    case "day": "count.days"
+    case "filter": "count.filters"
+    default: nil
     }
+    if let key { return OctoStrings.pGrouped(key, count: count) }
     return SettingsSummaries.count(count, one: one, many: many)
 }
 

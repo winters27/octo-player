@@ -183,8 +183,8 @@ private fun AccountCard(onOpen: (NavKey) -> Unit, vm: SettingsViewModel) {
             SessionState.SignedOut -> if (kept.servers.isEmpty()) {
                 AccountRow(
                     icon = OctoIcons.Cloud,
-                    title = if (OctoStrings.currentLocale == OctoLocale.Ru) OctoStrings.t("server.connect") else "Connect a music server",
-                    lines = listOf((if (OctoStrings.currentLocale == OctoLocale.Ru) "Добавьте музыку с вашего сервера" else "Add the music on your own server") to OctoColors.TextMuted),
+                    title = OctoStrings.t("server.connect_music"),
+                    lines = listOf(OctoStrings.t("server.add_music_subtitle") to OctoColors.TextMuted),
                     onClick = { onOpen(SignInRoute) },
                 )
             } else {
@@ -192,7 +192,7 @@ private fun AccountCard(onOpen: (NavKey) -> Unit, vm: SettingsViewModel) {
                 AccountRow(
                     icon = OctoIcons.Cloud,
                     title = OctoStrings.t("server.your_servers"),
-                    lines = listOf((if (OctoStrings.currentLocale == OctoLocale.Ru) "Вы вышли. Войдите в сервер или добавьте новый." else "Signed out. Sign in to one, or add another.") to OctoColors.TextMuted),
+                    lines = listOf(OctoStrings.t("server.signed_out_help") to OctoColors.TextMuted),
                     onClick = { onOpen(routeFor(SettingsPage.Server)) },
                 )
             }
@@ -213,7 +213,7 @@ private fun AccountCard(onOpen: (NavKey) -> Unit, vm: SettingsViewModel) {
                     icon = OctoIcons.Cloud,
                     title = session.name,
                     lines = listOf(
-                        session.client.username.ifEmpty { "Signed in with a key" } to OctoColors.TextSecondary,
+                        session.client.username.ifEmpty { OctoStrings.t("server.signed_in_key") } to OctoColors.TextSecondary,
                         status to if (shownProblem != null) OctoColors.Error else OctoColors.TextMuted,
                     ),
                     onClick = { onOpen(routeFor(SettingsPage.Server)) },
@@ -278,7 +278,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
             } else {
                 Icon(
                     painterResource(OctoIcons.Close),
-                    contentDescription = "Clear search",
+                    contentDescription = OctoStrings.t("search.clear"),
                     tint = OctoColors.TextMuted,
                     modifier = Modifier.size(20.dp).clickable(role = Role.Button) { onChange("") },
                 )
@@ -291,7 +291,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
 @Composable
 private fun Results(found: List<SettingEntry>, onOpen: (NavKey) -> Unit) {
     SettingsGroup {
-        if (found.isEmpty()) NoteRow(if (OctoStrings.currentLocale == OctoLocale.Ru) "Ничего не найдено." else "No settings match.")
+        if (found.isEmpty()) NoteRow(OctoStrings.t("search.no_settings_match"))
         found.forEach { entry ->
             ActionRow(null, title = entry.title, helper = entry.place, onClick = { onOpen(routeFor(entry.page, entry.id)) })
         }
@@ -318,7 +318,7 @@ private fun Categories(onOpen: (NavKey) -> Unit, vm: SettingsViewModel) {
 
     val serverLine = when (val current = state) {
         SessionState.Loading -> ""
-        SessionState.SignedOut -> if (OctoStrings.currentLocale == OctoLocale.Ru) "Не подключен" else "Not connected"
+        SessionState.SignedOut -> OctoStrings.t("server.not_connected")
         is SessionState.SignedIn -> serverStatus(
             syncing,
             null,
@@ -328,7 +328,6 @@ private fun Categories(onOpen: (NavKey) -> Unit, vm: SettingsViewModel) {
         )
     }
 
-    val ru = OctoStrings.currentLocale == OctoLocale.Ru
     SettingsGroup(title = OctoStrings.t("settings.page.listening"), separatorInset = IconRowInset) {
         CategoryRow(OctoIcons.Playback, SettingsPage.Playback.title, playbackSummary(player)) { open(SettingsPage.Playback) }
         CategoryRow(OctoIcons.Sound, SettingsPage.Sound.title, soundSummary(sound)) { open(SettingsPage.Sound) }
@@ -347,15 +346,15 @@ private fun Categories(onOpen: (NavKey) -> Unit, vm: SettingsViewModel) {
         CategoryRow(
             OctoIcons.AudioQuality,
             SettingsPage.AudioQuality.title,
-            if (ru) "Дома, в дороге, по Wi-Fi и мобильной сети" else "At home, away, on Wi-Fi and on mobile data",
+            OctoStrings.t("settings.audio_quality_summary"),
         ) { open(SettingsPage.AudioQuality) }
     }
-    SettingsGroup(title = if (ru) "Тексты и история" else "Lyrics and history", separatorInset = IconRowInset) {
+    SettingsGroup(title = OctoStrings.t("settings.lyrics_and_history"), separatorInset = IconRowInset) {
         CategoryRow(OctoIcons.Lyrics, SettingsPage.Lyrics.title, lyricsSummary(player.lyricsOnline, keepScreenOn)) { open(SettingsPage.Lyrics) }
         CategoryRow(OctoIcons.Scrobbling, SettingsPage.Scrobbling.title, scrobblingSummary(listenBrainz)) { open(SettingsPage.Scrobbling) }
     }
-    SettingsGroup(title = if (ru) "Приложение" else "This app", separatorInset = IconRowInset) {
-        CategoryRow(OctoIcons.Backup, SettingsPage.Backup.title, if (ru) "Настройки, плейлисты, лайки и избранное" else BACKUP_SUMMARY) { open(SettingsPage.Backup) }
+    SettingsGroup(title = OctoStrings.t("settings.this_app"), separatorInset = IconRowInset) {
+        CategoryRow(OctoIcons.Backup, SettingsPage.Backup.title, OctoStrings.t("backup.summary")) { open(SettingsPage.Backup) }
         // A ready update shows here, quietly, in place of the version.
         val updates = hiltViewModel<UpdatesViewModel>()
         val update by updates.state.collectAsStateWithLifecycle()

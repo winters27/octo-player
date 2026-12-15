@@ -173,7 +173,7 @@ fun LibraryScreen(
                         Separator()
                         // "2 on the way, 1 waits for you".
                         SectionRow(
-                            Section(OctoIcons.Cloud, "library.downloads", LibraryRoute),
+                            Section(OctoIcons.Cloud, "library.server_downloads", LibraryRoute),
                             detail = app.winters.octo.ui.downloads.drawerState(serverRows),
                         ) { server.downloads.open() }
                     }

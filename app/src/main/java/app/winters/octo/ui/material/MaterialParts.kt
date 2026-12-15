@@ -59,16 +59,32 @@ private val PlayInkNudge = (-2).dp
 private val ExpressivePressSpring = spring<Dp>(dampingRatio = 0.6f, stiffness = 800f)
 
 @Composable
-fun MaterialGroup(modifier: Modifier, title: String?, footer: String?, content: @Composable () -> Unit) {
+fun MaterialGroup(
+    modifier: Modifier,
+    title: String?,
+    footer: String?,
+    @DrawableRes icon: Int? = null,
+    content: @Composable () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         title?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.primary,
-                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp).semantics { heading() },
-            )
+            Row(
+                Modifier
+                    .padding(start = 16.dp, bottom = 8.dp)
+                    .semantics(mergeDescendants = true) { heading() },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                icon?.let {
+                    Icon(octoIcon(it), contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
+                }
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.primary,
+                )
+            }
         }
         SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
             val loose = constraints.copy(minHeight = 0)

@@ -81,10 +81,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     private unowned let player: Player
     private weak var interface: CPInterfaceController?
-    private let recent = CPListTemplate(title: OctoStrings.t("carplay.recently_played"), sections: [])
-    private let playlists = CPListTemplate(title: OctoStrings.t("carplay.playlists"), sections: [])
-    private let albums = CPListTemplate(title: OctoStrings.t("carplay.albums"), sections: [])
-    private let artists = CPListTemplate(title: OctoStrings.t("carplay.artists"), sections: [])
+    private var recent: CPListTemplate
+    private var playlists: CPListTemplate
+    private var albums: CPListTemplate
+    private var artists: CPListTemplate
+    private weak var tabBar: CPTabBarTemplate?
 
     /// The pixels a row's cover is asked at: the list's largest row picture, in the car screen's
     /// own pixels.
@@ -98,6 +99,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     private var copyWatch: Watch<String>?
     private var libraryWatch: Watch<LibraryStamp?>?
     private var playbackWatch: Watch<PlaybackStamp?>?
+    private var languageWatch: Watch<OctoLocale>?
     private var refreshTask: Task<Void, Never>?
     private var stationsTask: Task<Void, Never>?
     private var cachedStations: [Station] = []
@@ -172,6 +174,11 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
 
     init(player: Player, interface: CPInterfaceController) {
         self.player = player
+        _ = LanguageState.shared
+        self.recent = CPListTemplate(title: OctoStrings.t("carplay.recently_played"), sections: [])
+        self.playlists = CPListTemplate(title: OctoStrings.t("carplay.playlists"), sections: [])
+        self.albums = CPListTemplate(title: OctoStrings.t("carplay.albums"), sections: [])
+        self.artists = CPListTemplate(title: OctoStrings.t("carplay.artists"), sections: [])
         self.interface = interface
         let scale = max(interface.carTraitCollection.displayScale, 1)
         let rowImage = CPListItem.maximumImageSize
@@ -181,13 +188,36 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         shelfCoverPx = Int((max(shelfImage.width, shelfImage.height) * scale).rounded(.up))
         shelfPlaceholder = Self.makePlaceholderTile(size: shelfTileSize)
         super.init()
+        configureTabTemplates()
+    }
+
+    private func configureTabTemplates() {
         recent.tabImage = UIImage(systemName: "clock")
         playlists.tabImage = UIImage(systemName: "music.note.list")
         albums.tabImage = UIImage(systemName: "square.stack")
         artists.tabImage = UIImage(systemName: "music.mic")
-        playlists.emptyViewTitleVariants = ["No playlists yet"]
-        albums.emptyViewTitleVariants = ["No albums yet"]
-        artists.emptyViewTitleVariants = ["No artists yet"]
+        playlists.emptyViewTitleVariants = [OctoStrings.t("library.empty_playlists")]
+        albums.emptyViewTitleVariants = [OctoStrings.t("library.empty_albums")]
+        artists.emptyViewTitleVariants = [OctoStrings.t("library.empty_artists")]
+    }
+
+    private func localeChanged() {
+        guard !stopped else { return }
+        recent = CPListTemplate(title: OctoStrings.t("carplay.recently_played"), sections: [])
+        playlists = CPListTemplate(title: OctoStrings.t("carplay.playlists"), sections: [])
+        albums = CPListTemplate(title: OctoStrings.t("carplay.albums"), sections: [])
+        artists = CPListTemplate(title: OctoStrings.t("carplay.artists"), sections: [])
+        configureTabTemplates()
+        let tabs = CarPlayLimits.clamp([recent, playlists, albums, artists], limit: min(CPTabBarTemplate.maximumTabCount, CarPlayLimits.maxTabCount))
+        if let tabBar {
+            tabBar.updateTemplates(tabs)
+        } else {
+            let rebuilt = CPTabBarTemplate(templates: tabs)
+            self.tabBar = rebuilt
+            interface?.setRootTemplate(rebuilt, animated: false, completion: nil)
+        }
+        reload()
+        updateNowPlaying()
     }
 
     func start() -> CPTabBarTemplate {
@@ -226,8 +256,15 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             self?.playbackChanged()
         }
 
+        languageWatch?.stop()
+        languageWatch = Watch({ LanguageState.shared.locale }) { [weak self] _ in
+            self?.localeChanged()
+        }
+
         let tabs = CarPlayLimits.clamp([recent, playlists, albums, artists], limit: min(CPTabBarTemplate.maximumTabCount, CarPlayLimits.maxTabCount))
-        return CPTabBarTemplate(templates: tabs)
+        let bar = CPTabBarTemplate(templates: tabs)
+        tabBar = bar
+        return bar
     }
 
     func stop() {
@@ -244,6 +281,9 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         libraryWatch = nil
         playbackWatch?.stop()
         playbackWatch = nil
+        languageWatch?.stop()
+        languageWatch = nil
+        tabBar = nil
         player.onLibraryChanged = nil
         player.onHeartChange = nil
         askingDownloadTrackIds.removeAll()

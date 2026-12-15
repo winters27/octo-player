@@ -241,9 +241,15 @@ class MainActivity : ComponentActivity() {
         versionFeed.foreground()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        languages.onConfigurationChanged(newConfig)
+    }
+
     // The first time Octo is in front in this process, for the memory log.
     override fun onResume() {
         super.onResume()
+        languages.syncFromPlatformLocale()
         DiagnosticsLog.mark(PHASE_ACTIVE)
     }
 

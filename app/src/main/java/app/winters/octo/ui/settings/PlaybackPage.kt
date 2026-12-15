@@ -18,6 +18,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.BetweenSongs
 import app.winters.octo.playback.FadeCurve
 import app.winters.octo.playback.curveRowLook
@@ -71,8 +73,8 @@ class PlaybackViewModel @Inject constructor(private val settings: PlayerSettings
 // The speed as its row shows it: "1x", or "1.25x, voices keep their pitch".
 private fun paceLabel(prefs: PlayerPrefs): String = buildString {
     append(speedLabel(prefs.speed))
-    if (prefs.speed != 1f) append(if (prefs.keepPitch) ", voices keep their pitch" else ", pitch follows the speed")
-    if (prefs.pitchSemitones != 0) append(", shifted ${prefs.pitchSemitones} st")
+    if (prefs.speed != 1f) append(OctoStrings.t(if (prefs.keepPitch) "playback.pitch_kept" else "playback.pitch_follows"))
+    if (prefs.pitchSemitones != 0) append(OctoStrings.t("playback.pitch_shifted", "st" to prefs.pitchSemitones))
 }
 
 // The rows under Between songs, each shown only for the choice it belongs
@@ -97,9 +99,16 @@ fun playbackHighlight(id: String?, choice: BetweenSongs): String? {
 // Each choice as the row and its list say it.
 private val BetweenSongs.choiceDetail: String
     get() = when (this) {
-        BetweenSongs.Gapless -> "Each song plays straight into the next."
-        BetweenSongs.Crossfade -> "Each song fades into the next over the length you set."
-        BetweenSongs.Automix -> "Songs blend where they meet best, on the beat when they can."
+        BetweenSongs.Gapless -> OctoStrings.t("playback.gapless_detail")
+        BetweenSongs.Crossfade -> OctoStrings.t("playback.crossfade_detail")
+        BetweenSongs.Automix -> OctoStrings.t("playback.automix_detail")
+    }
+
+private val BetweenSongs.localizedLabel: String
+    get() = when (this) {
+        BetweenSongs.Gapless -> OctoStrings.t("between_songs.gapless")
+        BetweenSongs.Crossfade -> OctoStrings.t("between_songs.crossfade")
+        BetweenSongs.Automix -> OctoStrings.t("between_songs.automix")
     }
 
 // How songs play: what plays between them, speed and skipping silence; the
@@ -112,6 +121,7 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
     val prefs = read ?: PlayerPrefs()
     var speedOpen by rememberSaveable { mutableStateOf(false) }
 
+    val strings = LocalOctoStrings.current
     // The row to light waits for the settings, so it is the one this
     // device's choice shows.
     SettingsPageFrame(SettingsPage.Playback.title, onBack, read?.let { playbackHighlight(highlight, it.betweenSongs) }) {
@@ -125,13 +135,13 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                         row.entry,
                         checked = prefs.filterSweeps,
                         onChange = { vm.editBetweenSongs(BetweenSongsChange.FilterSweeps(it)) },
-                        helper = "The song ending loses its highs and bass as the next one comes in.",
+                        helper = strings["playback.filter_sweeps_help"],
                     )
                     UnderBetweenSongs.MatchTempo -> SwitchRow(
                         row.entry,
                         checked = prefs.matchTempo,
                         onChange = { vm.editBetweenSongs(BetweenSongsChange.MatchTempo(it)) },
-                        helper = "Songs with a close tempo blend in step. The next song settles back to its own speed after.",
+                        helper = strings["playback.match_tempo_help"],
                     )
                 }
             }
@@ -139,7 +149,7 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                 SettingsIndex.Speed,
                 value = paceLabel(prefs),
                 helper = if (prefs.betweenSongs == BetweenSongs.Automix && kotlin.math.abs(prefs.speed - 1f) > 0.001f) {
-                    "Automix tempo matching and bar-lock pause while playback speed is not 1.0x."
+                    strings["playback.automix_pause_speed"]
                 } else {
                     null
                 },
@@ -150,13 +160,13 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                 checked = prefs.skipSilence,
                 onChange = vm::setSkipSilence,
                 helper = if (prefs.betweenSongs == BetweenSongs.Automix && prefs.skipSilence) {
-                    "Automix tempo matching and bar-lock pause while Skip silence is on."
+                    strings["playback.automix_pause_silence"]
                 } else {
                     null
                 },
             )
         }
-        SettingsGroup(title = "Queue", icon = OctoIcons.Queue) {
+        SettingsGroup(title = strings["settings.queue"], icon = OctoIcons.Queue) {
             val sheet = LocalChoiceSheet.current
             val actions = SwipeAction.entries
             ChoiceRow(SettingsIndex.SongSwipe, value = prefs.swipeAction.label, helper = prefs.swipeAction.detail, answers = actions.map { it.label }, helpers = actions.map { it.detail }, onClick = {
@@ -170,14 +180,14 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                 SettingsIndex.Autoplay,
                 checked = prefs.autoplay,
                 onChange = vm::setAutoplay,
-                helper = "When the queue ends, similar songs keep playing, picked as Radio settings say.",
+                helper = strings["playback.autoplay_android_help"],
             )
         }
         SettingsGroup(
-            title = "Headphones",
+            title = strings["settings.headphones"],
             icon = OctoIcons.Headphones,
             footer = if (prefs.resumeWired || prefs.resumeBluetooth) {
-                "Only while Octo is open or paused in the background."
+                strings["playback.headphones_footer"]
             } else {
                 null
             },
@@ -186,35 +196,35 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                 SettingsIndex.ResumeWired,
                 checked = prefs.resumeWired,
                 onChange = vm::setResumeWired,
-                helper = "If unplugging paused it ${resumeWindowWords()}.",
+                helper = strings["playback.resume_wired_help", "window" to resumeWindowWords()],
             )
             SwitchRow(
                 SettingsIndex.ResumeBluetooth,
                 checked = prefs.resumeBluetooth,
                 onChange = vm::setResumeBluetooth,
-                helper = "If losing them paused it ${resumeWindowWords()}.",
+                helper = strings["playback.resume_bluetooth_help", "window" to resumeWindowWords()],
             )
             if (prefs.resumeWired || prefs.resumeBluetooth) {
                 SwitchRow(
                     SettingsIndex.ResumeAlways,
                     checked = prefs.resumeAlways,
                     onChange = vm::setResumeAlways,
-                    helper = "However or whenever the music was paused.",
+                    helper = strings["playback.resume_always_help"],
                 )
             }
         }
-        SettingsGroup(title = "Casting", icon = OctoIcons.Cast) {
+        SettingsGroup(title = strings["settings.casting"], icon = OctoIcons.Cast) {
             SwitchRow(
                 SettingsIndex.CastRenderers,
                 checked = prefs.castRenderers,
                 onChange = vm::setCastRenderers,
-                helper = "TVs, receivers and streamers on your Wi-Fi, beside Cast devices.",
+                helper = strings["playback.cast_renderers_help"],
             )
             SwitchRow(
                 SettingsIndex.CastKeepPlaying,
                 checked = prefs.castKeepPlaying,
                 onChange = vm::setCastKeepPlaying,
-                helper = "When a TV or speaker drops out, the music carries on here.",
+                helper = strings["playback.cast_keep_help"],
             )
         }
     }
@@ -228,14 +238,15 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
 private fun BetweenSongsRow(choice: BetweenSongs, onPick: (BetweenSongs) -> Unit) {
     val sheet = LocalChoiceSheet.current
     val choices = BetweenSongs.entries
+    val strings = LocalOctoStrings.current
     ChoiceRow(
         SettingsIndex.BetweenSongs,
-        value = choice.name,
-        helper = "Albums played in order stay gapless.",
-        answers = choices.map { it.name },
+        value = choice.localizedLabel,
+        helper = strings["playback.albums_gapless"],
+        answers = choices.map { it.localizedLabel },
         onClick = {
             sheet.show(
-                ChoiceRequest(SettingsIndex.BetweenSongs.title, choices.map { Choice(it.name, it.choiceDetail) }, choices.indexOf(choice)) {
+                ChoiceRequest(SettingsIndex.BetweenSongs.title, choices.map { Choice(it.localizedLabel, it.choiceDetail) }, choices.indexOf(choice)) {
                     onPick(choices[it])
                 },
             )
@@ -250,7 +261,7 @@ private fun CrossfadeLength(seconds: Int, onChange: (Int) -> Unit) {
     val span = (range.last - range.first).toFloat()
     SliderRow(
         SettingsIndex.CrossfadeLength,
-        value = "$seconds s",
+        value = "$seconds ${LocalOctoStrings.current["time.sec_short"]}",
         fraction = { (seconds - range.first) / span },
         onSeek = { fraction ->
             val picked = range.first + Math.round(fraction * span)

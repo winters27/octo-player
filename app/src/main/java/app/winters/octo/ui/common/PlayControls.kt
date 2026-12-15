@@ -42,6 +42,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.winters.octo.design.Glaze
 import app.winters.octo.design.GlazeLight
 import app.winters.octo.design.LocalLookKit
@@ -124,10 +125,15 @@ fun PlayShuffle(
 private val PlayInkNudge = (-2).dp
 
 // The room kept at each end of a capsule, the icon's box and the gap
-// between the icon and the word.
+// between the icon and the word, plus compact measurements that keep the
+// icon visible alongside longer localized words like "Перемешать".
 private val CapsuleEnd = 12.dp
 private val CapsuleIcon = 22.dp
 private val CapsuleIconGap = 8.dp
+private val CompactCapsuleEnd = 10.dp
+private val CompactCapsuleIcon = 18.dp
+private val CompactCapsuleGap = 6.dp
+private val MinCapsuleFontSize = 12.sp
 
 // One glass capsule with a white icon and word. A lit one wears the glaze
 // as a control under the finger does; any capsule does while pressed, and
@@ -171,25 +177,31 @@ private fun PlayCapsule(
                 val measurer = rememberTextMeasurer()
                 val density = LocalDensity.current
                 val word = remember(text, measurer, density) { measurer.measure(text, OctoType.body, maxLines = 1, softWrap = false).size.width }
-                val room = with(density) { maxWidth.roundToPx() - (CapsuleEnd * 2).roundToPx() }
-                val withIcon = with(density) { (CapsuleIcon + CapsuleIconGap).roundToPx() } + word <= room
-                val scale = if (word <= room || word == 0) 1f else room.toFloat() / word
-                val style = if (scale < 1f) OctoType.body.copy(fontSize = OctoType.body.fontSize * scale) else OctoType.body
+                val fullRoom = with(density) { maxWidth.roundToPx() - (CapsuleEnd * 2).roundToPx() }
+                val fullIconSpace = with(density) { (CapsuleIcon + CapsuleIconGap).roundToPx() }
+                val fitsFull = fullIconSpace + word <= fullRoom
+                val iconSize = if (fitsFull) CapsuleIcon else CompactCapsuleIcon
+                val gapSize = if (fitsFull) CapsuleIconGap else CompactCapsuleGap
+                val compactRoom = with(density) { maxWidth.roundToPx() - (CompactCapsuleEnd * 2).roundToPx() }
+                val compactIconSpace = with(density) { (CompactCapsuleIcon + CompactCapsuleGap).roundToPx() }
+                val wordRoom = (if (fitsFull) fullRoom - fullIconSpace else compactRoom - compactIconSpace).coerceAtLeast(1)
+                val baseFontSp = OctoType.body.fontSize.value
+                val minScale = (MinCapsuleFontSize.value / baseFontSp).coerceAtMost(1f)
+                val scale = if (fitsFull || word <= wordRoom || word == 0) 1f else (wordRoom.toFloat() / word).coerceIn(minScale, 1f)
+                val style = if (scale < 1f) OctoType.body.copy(fontSize = (baseFontSp * scale).sp) else OctoType.body
                 Row(
-                    Modifier.offset(x = if (withIcon) inkNudge else 0.dp),
+                    Modifier.offset(x = inkNudge),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(CapsuleIconGap),
+                    horizontalArrangement = Arrangement.spacedBy(gapSize),
                 ) {
-                    if (withIcon || loading) {
-                        Box(Modifier.size(CapsuleIcon), contentAlignment = Alignment.Center) {
-                            if (loading) {
-                                CircularProgressIndicator(color = OctoColors.TextPrimary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                            } else {
-                                Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(CapsuleIcon))
-                            }
+                    Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) {
+                        if (loading) {
+                            CircularProgressIndicator(color = OctoColors.TextPrimary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(painterResource(icon), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(iconSize))
                         }
                     }
-                    Text(text, style = style, color = OctoColors.TextPrimary, maxLines = 1, softWrap = false)
+                    Text(text, style = style, color = OctoColors.TextPrimary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

@@ -75,3 +75,15 @@ public func pluralCategory(locale: OctoLocale, count: Int64) -> PluralCategory {
 public func pluralCategory(locale: OctoLocale, count: Int) -> PluralCategory {
     pluralCategory(locale: locale, count: Int64(count))
 }
+
+public func formatGroupedNumber(_ count: Int64, locale: OctoLocale) -> String {
+    let sep: Character = locale == .ru ? "\u{00A0}" : ","
+    let digits = String(count.magnitude)
+    var out = count < 0 ? "-" : ""
+    out.reserveCapacity(digits.count + digits.count / 3 + 1)
+    for (i, ch) in digits.enumerated() {
+        if i > 0, (digits.count - i) % 3 == 0 { out.append(sep) }
+        out.append(ch)
+    }
+    return out
+}

@@ -38,16 +38,16 @@ private fun line(vararg parts: String?): String = parts.filterNotNull().take(MOS
 private fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "%,d $many".format(n)
 
 // A streaming size as the settings show it.
-internal val StreamQuality.label: String get() = kbps?.let { "$it kbps" } ?: OctoStrings.t("quality.original")
+internal val StreamQuality.label: String get() = kbps?.let { "$it ${OctoStrings.t("unit.kbps")}" } ?: OctoStrings.t("quality.original")
 
 // A cache size as the settings show it.
-internal val CacheSize.label: String get() = if (this == CacheSize.Off) OctoStrings.t("common.off") else "${bytes shr 30} GB"
+internal val CacheSize.label: String get() = if (this == CacheSize.Off) OctoStrings.t("common.off") else "${bytes shr 30} ${OctoStrings.t("unit.gb")}"
 
 // What plays between songs, as the front page says it: "Automix",
 // "Crossfade 8 s" or "Gapless".
 fun betweenSongsSummary(prefs: PlayerPrefs): String = when (prefs.betweenSongs) {
     BetweenSongs.Gapless -> OctoStrings.t("between_songs.gapless")
-    BetweenSongs.Crossfade -> if (OctoStrings.currentLocale == OctoLocale.Ru) "${OctoStrings.t("between_songs.crossfade")} ${prefs.crossfadeSeconds} с" else "Crossfade ${prefs.crossfadeSeconds} s"
+    BetweenSongs.Crossfade -> OctoStrings.t("playback.crossfade_seconds", "seconds" to prefs.crossfadeSeconds)
     BetweenSongs.Automix -> OctoStrings.t("between_songs.automix")
 }
 
@@ -65,54 +65,48 @@ fun radioSummary(prefs: PlayerPrefs, mode: OutsideMusic): String = line(
     OctoStrings.t("radio.live_radio"),
 )
 
-fun appearanceSummary(theme: ThemeChoice, ambient: AmbientPrefs, liveBackground: Boolean, material: Boolean = false): String {
-    val ru = OctoStrings.currentLocale == OctoLocale.Ru
-    return line(
-        if (material) MATERIAL_LOOK else theme.label,
-        if (material) null else when (ambient.strength) {
-            AmbientStrength.Off -> if (ru) "Без подсветки" else "No glow"
-            AmbientStrength.Subtle -> if (ru) "Мягкая подсветка" else "Subtle glow"
-            AmbientStrength.Rich -> if (ru) "Насыщенная подсветка" else "Rich glow"
-        },
-        OctoStrings.t("settings.background_live").takeIf { liveBackground },
-    )
-}
+fun appearanceSummary(theme: ThemeChoice, ambient: AmbientPrefs, liveBackground: Boolean, material: Boolean = false): String = line(
+    if (material) MATERIAL_LOOK else theme.label,
+    if (material) null else when (ambient.strength) {
+        AmbientStrength.Off -> OctoStrings.t("settings.ambient_no_glow")
+        AmbientStrength.Subtle -> OctoStrings.t("settings.ambient_subtle_glow")
+        AmbientStrength.Rich -> OctoStrings.t("settings.ambient_rich_glow")
+    },
+    OctoStrings.t("settings.background_live").takeIf { liveBackground },
+)
 
 fun librarySummary(access: Access, songs: Int, folders: List<MusicFolder>): String {
-    val ru = OctoStrings.currentLocale == OctoLocale.Ru
-    if (access != Access.Granted) return if (ru) "Нет доступа к музыке на телефоне" else "Music on this phone not allowed yet"
+    if (access != Access.Granted) return OctoStrings.t("library.no_phone_access")
     val left = folders.count { !it.included }
-    val songsText = if (ru) OctoStrings.p("count.songs", songs) else count(songs, "song", "songs")
+    val songsText = OctoStrings.pGrouped("count.songs", songs)
     val foldersText = if (left > 0) {
-        if (ru) "${OctoStrings.p("count.folders", left)} скрыто" else count(left, "folder", "folders") + " left out"
+        OctoStrings.t("library.folders_left_out", "folders" to OctoStrings.pGrouped("count.folders", left))
     } else null
     return line(songsText, foldersText)
 }
 
 // The phone's part of the account card, short enough for its one line.
-fun phoneLine(access: Access, songs: Int): String {
-    val ru = OctoStrings.currentLocale == OctoLocale.Ru
-    return if (access == Access.Granted) {
-        if (ru) "${OctoStrings.p("count.songs", songs)} на телефоне" else count(songs, "song", "songs") + " on this phone"
-    } else {
-        if (ru) "Разрешить доступ к музыке" else "Allow music on this phone"
-    }
+fun phoneLine(access: Access, songs: Int): String = if (access == Access.Granted) {
+    OctoStrings.t("library.on_this_phone", "songs" to OctoStrings.pGrouped("count.songs", songs))
+} else {
+    OctoStrings.t("library.allow_phone_music")
 }
 
 // How long ago something happened, in words: "Just now", "5 min ago".
 fun timeAgo(at: Long, now: Long): String {
     val gone = (now - at).coerceAtLeast(0)
     return when {
-        gone < MINUTE_MS -> "Just now"
-        gone < HOUR_MS -> "${gone / MINUTE_MS} min ago"
-        gone < DAY_MS -> "${gone / HOUR_MS} hr ago"
-        gone < 2 * DAY_MS -> "Yesterday"
-        else -> "${gone / DAY_MS} days ago"
+        gone < MINUTE_MS -> OctoStrings.t("time.just_now")
+        gone < HOUR_MS -> OctoStrings.t("time.min_ago", "count" to (gone / MINUTE_MS))
+        gone < DAY_MS -> OctoStrings.t("time.hr_ago", "count" to (gone / HOUR_MS))
+        gone < 2 * DAY_MS -> OctoStrings.t("time.yesterday")
+        else -> OctoStrings.t("time.days_ago", "count" to (gone / DAY_MS))
     }
 }
 
 // When the library was last copied from the server, in words.
-fun syncedAgo(at: Long, now: Long): String = "Synced " + timeAgo(at, now).replaceFirstChar { it.lowercase() }
+fun syncedAgo(at: Long, now: Long): String =
+    OctoStrings.t("server.synced_ago", "ago" to timeAgo(at, now).replaceFirstChar { it.lowercase() })
 
 // How the server is doing, for the account card and its category: syncing,
 // or where it is reached from and how fresh the copy is. Place is null when
@@ -120,55 +114,40 @@ fun syncedAgo(at: Long, now: Long): String = "Synced " + timeAgo(at, now).replac
 // While a copy runs (`run`), how far it is: "Syncing, 15%".
 fun serverStatus(syncing: Boolean, place: Place?, syncedAt: Long?, now: Long, run: CopyRunState? = null): String {
     if (run != null) return copyStatus(run)
-    if (syncing) return "Syncing"
+    if (syncing) return OctoStrings.t("server.syncing")
     return line(
         when (place) {
-            Place.Home -> "Connected at home"
-            Place.Away -> "Connected away"
+            Place.Home -> OctoStrings.t("server.connected_home")
+            Place.Away -> OctoStrings.t("server.connected_away")
             null -> null
         },
-        syncedAt?.let { syncedAgo(it, now) } ?: "Not synced yet",
+        syncedAt?.let { syncedAgo(it, now) } ?: OctoStrings.t("server.not_synced"),
     )
 }
 
-fun streamingSummary(stream: StreamPrefs, offline: OfflinePrefs): String {
-    val ru = OctoStrings.currentLocale == OctoLocale.Ru
-    val mobilePrefix = if (ru) "моб." else "mobile"
-    val cachePart = if (offline.cacheSize == CacheSize.Off) {
-        if (ru) "без кэша" else "no cache"
-    } else {
-        if (ru) "кэш ${offline.cacheSize.bytes shr 30} ГБ" else "${offline.cacheSize.label} cache"
-    }
-    return line(
-        "Wi-Fi ${stream.wifi.label}",
-        "$mobilePrefix ${stream.mobile.label}",
-        cachePart,
-    )
-}
+fun streamingSummary(stream: StreamPrefs, offline: OfflinePrefs): String = line(
+    "Wi-Fi ${stream.wifi.label}",
+    "${OctoStrings.t("streaming.mobile")} ${stream.mobile.label}",
+    if (offline.cacheSize == CacheSize.Off) OctoStrings.t("streaming.no_cache") else OctoStrings.t("streaming.cache_amount", "size" to offline.cacheSize.label),
+)
 
-fun lyricsSummary(online: Boolean, keepScreenOn: Boolean): String {
-    val ru = OctoStrings.currentLocale == OctoLocale.Ru
-    return line(
-        if (online) (if (ru) "Поиск в сети" else "Found online") else (if (ru) "Только из медиатеки" else "From your music only"),
-        (if (ru) "Экран не гаснет" else "Screen stays on").takeIf { keepScreenOn },
-    )
-}
+fun lyricsSummary(online: Boolean, keepScreenOn: Boolean): String = line(
+    OctoStrings.t(if (online) "lyrics.found_online" else "lyrics.from_music_only"),
+    OctoStrings.t("lyrics.screen_stays_on").takeIf { keepScreenOn },
+)
 
 fun scrobblingSummary(prefs: ListenBrainzPrefs): String = when {
     !prefs.enabled -> OctoStrings.t("common.off")
-    !prefs.connected -> if (OctoStrings.currentLocale == OctoLocale.Ru) "Не подключен" else "Not connected yet"
-    prefs.needsAttention -> if (OctoStrings.currentLocale == OctoLocale.Ru) "Нужен новый токен" else "Needs a new token"
+    !prefs.connected -> OctoStrings.t("scrobbling.not_connected")
+    prefs.needsAttention -> OctoStrings.t("scrobbling.needs_token")
     prefs.user.isNullOrBlank() -> prefs.serverName
-    else -> "${prefs.serverName} as ${prefs.user}"
+    else -> OctoStrings.t("scrobbling.as_user", "server" to prefs.serverName, "user" to prefs.user)
 }
 
 const val BACKUP_SUMMARY = "Settings, playlists, likes and favorites"
 
-fun aboutSummary(version: String, updateReady: String? = null): String {
-    val ru = OctoStrings.currentLocale == OctoLocale.Ru
-    return if (updateReady != null) {
-        if (ru) "Доступно обновление: $updateReady" else "Update ready: $updateReady"
-    } else {
-        "${OctoStrings.t("about.version")} $version"
-    }
+fun aboutSummary(version: String, updateReady: String? = null): String = if (updateReady != null) {
+    OctoStrings.t("about.update_ready", "version" to updateReady)
+} else {
+    OctoStrings.t("about.version_value", "version" to version)
 }

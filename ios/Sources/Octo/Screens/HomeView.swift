@@ -131,7 +131,7 @@ struct HomeView: View {
 
     /// A quiet way to the page that orders and hides the shelves, after the last one.
     private var editHomeButton: some View {
-        GlazeButton("Edit Home", size: .small) { router.go(.homeSections) }
+        GlazeButton(language.t("home.edit"), size: .small) { router.go(.homeSections) }
             .frame(maxWidth: .infinity)
             .padding(.top, 32)
             .padding(.bottom, 8)
@@ -219,21 +219,21 @@ struct HomeView: View {
     @ViewBuilder
     private var pinnedShelf: some View {
         if !model.pins.isEmpty {
-            SectionTitle("Pinned").padding(.top, 18)
+            SectionTitle(language.t("home.section.pinned")).padding(.top, 18)
             SideScroller {
                 ForEach(model.pins) { pin in
                     switch pin {
                     case .album(let album):
                         AlbumCard(album: album.asAlbum, library: album)
                     case .artist(let artist):
-                        PinnedCard(title: artist.name, subtitle: "Artist",
+                        PinnedCard(title: artist.name, subtitle: language.t("home.artist_label"),
                                    route: .artist(id: artist.pageId(discovery.sourceId), name: artist.name)) {
                             Cover(id: artist.artwork, size: 150, radius: 75)
                         }
                         .contextMenu { CollectionMenuItems(subject: .artist(artist)) }
                     case .playlist(let summary):
                         if let playlist = summary.asPlaylist(discovery.sourceId) {
-                            PinnedCard(title: summary.name, subtitle: "Playlist", route: .playlist(playlist)) {
+                            PinnedCard(title: summary.name, subtitle: language.t("home.playlist_label"), route: .playlist(playlist)) {
                                 PlaylistCover(playlist: summary, size: 150)
                             }
                             .contextMenu { CollectionMenuItems(subject: .playlist(summary)) }
@@ -251,13 +251,13 @@ struct HomeView: View {
     /// good; the empty Library pages still offer access.
     private var accessCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Music on this phone").font(.octoBodySmall).foregroundStyle(OctoColor.textPrimary)
-            Text("Allow access to play the music already on your phone here too.")
+            Text(language.t("home.access_title")).font(.octoBodySmall).foregroundStyle(OctoColor.textPrimary)
+            Text(language.t("home.access_body"))
                 .font(.octoCaption)
                 .foregroundStyle(OctoColor.textSecondary)
             HStack(spacing: 12) {
-                AccentButton(model.access == .deniedForever ? accessButtonLabel(model.access) : "Allow") { model.requestAccess() }
-                GlazeButton("Not now") { model.dismissAccess() }
+                AccentButton(model.access == .deniedForever ? accessButtonLabel(model.access) : language.t("home.access_allow")) { model.requestAccess() }
+                GlazeButton(language.t("home.access_not_now")) { model.dismissAccess() }
             }
             .padding(.top, 10)
         }
@@ -271,11 +271,11 @@ struct HomeView: View {
     /// A quiet card, once after an update, saying what is new.
     private var whatsNewCard: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("New in Octo").font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+            Text(language.t("home.whats_new_title")).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
             Text(WhatsNew.summary).font(.octoBody).foregroundStyle(OctoColor.textPrimary).lineLimit(2)
             HStack(spacing: 12) {
-                GlazeButton("See what's new") { reading = true }
-                GlazeButton("Dismiss") { model.dismissWhatsNew() }
+                GlazeButton(language.t("about.whats_new")) { reading = true }
+                GlazeButton(language.t("home.whats_new_dismiss")) { model.dismissWhatsNew() }
             }
             .padding(.top, 12)
         }
@@ -345,14 +345,14 @@ struct HomeView: View {
         let askAccess = offerAccess && model.access != .granted
         let signIn = session.client == nil
         return VStack(alignment: .leading, spacing: 6) {
-            Text("No music yet").font(.octoHeadline).foregroundStyle(OctoColor.textPrimary)
-            Text("Songs on this phone and on your server show up here on their own.")
+            Text(language.t("home.empty")).font(.octoHeadline).foregroundStyle(OctoColor.textPrimary)
+            Text(language.t("home.empty_detail"))
                 .font(.octoBodySmall)
                 .foregroundStyle(OctoColor.textMuted)
             if askAccess || signIn {
                 FlowRow(spacing: 12) {
                     if askAccess { GlazeButton(accessButtonLabel(model.access)) { model.requestAccess() } }
-                    if signIn { GlazeButton("Sign in to a server") { router.signIn = .signIn } }
+                    if signIn { GlazeButton(language.t("server.connect")) { router.signIn = .signIn } }
                 }
                 .padding(.top, 12)
             }

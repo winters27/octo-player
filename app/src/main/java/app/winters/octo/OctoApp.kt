@@ -1,6 +1,7 @@
 package app.winters.octo
 
 import android.app.Application
+import android.content.res.Configuration
 import app.winters.octo.admin.ServerUpdates
 import app.winters.octo.animated.AnimatedArts
 import app.winters.octo.catalog.CatalogMerge
@@ -129,6 +130,13 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
         // until then.
         if (upgradeGuard.check()) startAll()
         DiagnosticsLog.mark(PHASE_INIT_END)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::languages.isInitialized) {
+            languages.onConfigurationChanged(newConfig)
+        }
     }
 
     // Android asking for memory back, for the memory log; the levels every
