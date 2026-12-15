@@ -217,7 +217,6 @@ final class Player {
         sleepTimer.attach(engine)
         sleepTimer.onChange = { [weak self] state in self?.sleepState = state }
         nowPlaying = NowPlayingCenter(player: self)
-        CarLink.player = self
         headset = HeadsetWatch(player: self)
         observers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
