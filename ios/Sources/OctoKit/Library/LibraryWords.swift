@@ -234,30 +234,24 @@ public func sizeLabel(_ bytes: Int64) -> String { SettingsWords.sizeLabel(bytes)
 /// "manual", "liked" and "playlist:<id>".
 public func keptBy(_ reasons: Set<String>, playlistNames: [String: String]) -> String? {
     if reasons.contains("manual") { return nil }
-    if reasons.contains("liked") { return "Kept with Liked songs" }
-    let playlists = reasons.compactMap { reason -> String? in
+    let liked = reasons.contains("liked")
+    let playlists = Set(reasons.compactMap { reason -> String? in
         guard reason.hasPrefix("playlist:") else { return nil }
         return String(reason.dropFirst("playlist:".count))
+    })
+    let named = playlists.compactMap { playlistNames[$0] }
+        .sorted { $0.caseInsensitiveCompare($1) == .orderedAscending }
+    let unnamed = playlists.count - named.count
+    let labels = (liked ? ["Liked songs"] : []) + named
+    guard let first = labels.first else {
+        if unnamed == 0 { return nil }
+        return unnamed == 1 ? "Kept with a playlist" : "Kept with \(unnamed) playlists"
     }
-    guard !playlists.isEmpty else { return nil }
-    var seen = Set<String>()
-    let known = playlists.compactMap { playlistNames[$0] }
-        .filter { seen.insert($0).inserted }
-        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    let unknown = playlists.filter { playlistNames[$0] == nil }.count
-    if known.isEmpty {
-        return unknown == 1 ? "Kept with a playlist" : "Kept with \(unknown) playlists"
-    }
-    if known.count == 1 && unknown == 0 {
-        return "Kept with \(known[0])"
-    }
-    if known.count == 2 && unknown == 0 {
-        return "Kept with \(known[0]) and \(known[1])"
-    }
-    let rest = (known.count - 1) + unknown
-    return rest == 1
-        ? "Kept with \(known[0]) and 1 other playlist"
-        : "Kept with \(known[0]) and \(rest) other playlists"
+    let rest = labels.count + unnamed - 1
+    if rest == 0 { return "Kept with \(first)" }
+    if rest == 1 && labels.count == 2 && labels[0] != labels[1] { return "Kept with \(first) and \(labels[1])" }
+    if rest == 1 { return liked ? "Kept with \(first) and a playlist" : "Kept with \(first) and 1 other playlist" }
+    return "Kept with \(first) and \(rest) \(liked ? "" : "other ")playlists"
 }
 
 /// The line under a download: where it is, or why it is kept.
@@ -271,27 +265,57 @@ public func downloadDetail(_ state: DownloadStatus, progress: Double, sizeBytes:
     }
 }
 
-/// Deduplicates server-only track IDs and summarizes download progress for a kept playlist/liked list.
-public func uniqueKeptSummary(
-    tracks: [(id: String, onPhone: Bool, isFound: Bool)],
-    isDone: (String) -> Bool
-) -> String {
-    var seen = Set<String>()
-    var serverOnlyIds: [String] = []
-    for track in tracks where !track.onPhone && !track.isFound {
-        if seen.insert(track.id).inserted {
-            serverOnlyIds.append(track.id)
-        }
+/// How many distinct songs a list has that can be on the phone (`total`), how many of those are
+/// only on a server, and how many of those have a finished download. A song twice counts once.
+public struct KeepCounts: Equatable, Sendable {
+    public let serverOnly: Int
+    public let done: Int
+    public let total: Int
+    public var onPhone: Int { total - serverOnly + done }
+
+    public init(serverOnly: Int, done: Int, total: Int? = nil) {
+        self.serverOnly = serverOnly
+        self.done = done
+        self.total = total ?? serverOnly
     }
-    let done = serverOnlyIds.reduce(0) { $0 + (isDone($1) ? 1 : 0) }
-    return keptSummary(serverOnly: serverOnlyIds.count, done: done)
+
+    /// Counts a list's songs, found-online ones left out.
+    public init(tracks: [(id: String, onPhone: Bool, isFound: Bool)], isDone: (String) -> Bool) {
+        var seen = Set<String>()
+        var serverOnly = 0
+        var done = 0
+        for track in tracks where !track.isFound && seen.insert(track.id).inserted {
+            guard !track.onPhone else { continue }
+            serverOnly += 1
+            if isDone(track.id) { done += 1 }
+        }
+        self.init(serverOnly: serverOnly, done: done, total: seen.count)
+    }
 }
 
-/// The line under a switched-on keep rule: how many of its songs are on the phone.
-public func keptSummary(serverOnly: Int, done: Int) -> String {
-    if serverOnly == 0 { return "Every song is already on this phone" }
-    if done >= serverOnly { return "All \(serverOnly) downloaded" }
-    return "\(done) of \(serverOnly) downloaded"
+/// The line under a switched-on keep rule: how many of its songs are on the phone, local files and
+/// downloads alike, out of every song it can keep there.
+public func keptSummary(_ counts: KeepCounts) -> String {
+    if counts.serverOnly == 0 { return "Every song is already on this phone" }
+    if counts.done >= counts.serverOnly { return "All \(counts.total) on this phone" }
+    return "\(counts.onPhone) of \(counts.total) on this phone"
+}
+
+/// What an off Keep downloaded switch does, with how many songs are already on the phone (downloaded
+/// through another playlist, say) when any are.
+public let keepDownloadedOff = "Download the songs only on your server, and keep them in step"
+
+/// The line under a Keep downloaded switch.
+public func keepDetail(checked: Bool, _ counts: KeepCounts) -> String {
+    if checked { return keptSummary(counts) }
+    if counts.serverOnly == 0 || counts.onPhone == 0 { return keepDownloadedOff }
+    if counts.done >= counts.serverOnly { return "All \(counts.total) already on this phone. Turn on to keep them here" }
+    return "\(counts.onPhone) of \(counts.total) already on this phone. Turn on to download the rest and keep them in step"
+}
+
+/// The details-line note while a kept list's songs are still on their way, or nil.
+public func keepingNote(_ counts: KeepCounts) -> String? {
+    counts.serverOnly > 0 && counts.done < counts.serverOnly ? keptSummary(counts) : nil
 }
 
 /// The words on the Songs page's filters button: "Filters" with none on, else how many are.

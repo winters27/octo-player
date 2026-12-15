@@ -730,7 +730,7 @@ struct NowPlayingView: View {
     private func showLyrics(_ open: Bool, animated: Bool) {
         lyricsTransitionId += 1
         let transitionId = lyricsTransitionId
-        let resumingOpen = open && lyricsLayer && lyricsAlpha > 0
+        let resumingOpen = open && lyricsLayer
         if open { lyricsLayer = true }
         guard animated, !calm else {
             fold = open ? 1 : 0

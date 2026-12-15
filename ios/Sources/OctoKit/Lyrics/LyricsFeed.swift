@@ -154,7 +154,6 @@ public final class LyricsFeed {
         }
         let resumed = on != lookedIn
         lookedIn = on
-        // Apply valid synchronous cache hits immediately on repeat open/toggle to prevent spinner flicker.
         if let hit = cached(song.id, resumed) {
             applyAnswer(hit, for: song)
             return

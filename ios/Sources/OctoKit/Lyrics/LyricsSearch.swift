@@ -133,11 +133,7 @@ public final class LyricsAnswers {
         self.clock = clock
     }
 
-    /// The song's answer: the saved one while it stands, or else what `search` finds. `resumed` is
-    /// set when the lyrics have just come back on screen, so a "none" found while they were away
-    /// is asked again. `away` says whether the lyrics are off screen right now, and is noted with
-    /// what is saved.
-    /// Synchronous cache lookup matching `answer`'s standing rules without invoking a network search.
+    /// The saved answer while it stands, by the same rules as `answer`, with no search.
     public func cached(_ songId: String, picked: String?, onlineAllowed: Bool, resumed: Bool) -> LyricsAnswer? {
         guard let known = standingEntry(songId, picked: picked, onlineAllowed: onlineAllowed, resumed: resumed) else {
             return nil
@@ -146,6 +142,10 @@ public final class LyricsAnswers {
         return known.lyrics.map(LyricsAnswer.found) ?? LyricsAnswer.none
     }
 
+    /// The song's answer: the saved one while it stands, or else what `search` finds. `resumed` is
+    /// set when the lyrics have just come back on screen, so a "none" found while they were away
+    /// is asked again. `away` says whether the lyrics are off screen right now, and is noted with
+    /// what is saved.
     public func answer(
         _ songId: String,
         picked: String?,

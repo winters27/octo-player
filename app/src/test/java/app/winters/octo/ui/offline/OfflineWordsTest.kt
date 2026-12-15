@@ -4,6 +4,7 @@ import app.winters.octo.offline.DownloadRow
 import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.offline.Reasons
 import app.winters.octo.ui.album.albumDownloadLabel
+import app.winters.octo.ui.playlist.KeepCounts
 import app.winters.octo.ui.playlist.keptSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,14 +31,17 @@ class OfflineWordsTest {
         assertEquals("Downloading, 42%", downloadDetail(row(DownloadStatus.Downloading, setOf(Reasons.MANUAL), progress = 0.42f), names))
         assertEquals("3.0 MB", downloadDetail(row(DownloadStatus.Done, setOf(Reasons.MANUAL), size = 3L shl 20), names))
         assertEquals("3.0 MB · Kept with Gym", downloadDetail(row(DownloadStatus.Done, setOf(Reasons.playlist("gym")), size = 3L shl 20), names))
-        assertEquals("Kept with Liked songs", keptBy(setOf(Reasons.LIKED, Reasons.playlist("gym")), names))
+        assertEquals("Kept with Liked songs", keptBy(setOf(Reasons.LIKED), names))
+        assertEquals("Kept with Liked songs and Gym", keptBy(setOf(Reasons.LIKED, Reasons.playlist("gym")), names))
+        assertEquals("Kept with Liked songs and a playlist", keptBy(setOf(Reasons.LIKED, Reasons.playlist("gone")), names))
         assertEquals("Kept with a playlist", keptBy(setOf(Reasons.playlist("gone")), names))
         val multi = mapOf("gym" to "Gym", "road" to "Road trip", "chill" to "Chill", "dup" to "Gym")
         assertEquals("Kept with Gym and Road trip", keptBy(setOf(Reasons.playlist("road"), Reasons.playlist("gym")), multi))
         assertEquals("Kept with Chill and 2 other playlists", keptBy(setOf(Reasons.playlist("road"), Reasons.playlist("gym"), Reasons.playlist("chill")), multi))
         assertEquals("Kept with Gym and 1 other playlist", keptBy(setOf(Reasons.playlist("gone"), Reasons.playlist("gym")), multi))
         assertEquals("Kept with 2 playlists", keptBy(setOf(Reasons.playlist("g1"), Reasons.playlist("g2")), multi))
-        assertEquals("Kept with Gym", keptBy(setOf(Reasons.playlist("gym"), Reasons.playlist("dup")), multi))
+        assertEquals("Kept with Gym and 1 other playlist", keptBy(setOf(Reasons.playlist("gym"), Reasons.playlist("dup")), multi))
+        assertEquals("Kept with Liked songs and 2 playlists", keptBy(setOf(Reasons.LIKED, Reasons.playlist("road"), Reasons.playlist("gym")), multi))
         assertNull(keptBy(setOf(Reasons.MANUAL, Reasons.LIKED), names))
     }
 
@@ -59,8 +63,9 @@ class OfflineWordsTest {
 
     @Test
     fun aKeptListSaysHowFarItHasGot() {
-        assertEquals("3 of 12 downloaded", keptSummary(serverOnly = 12, done = 3))
-        assertEquals("All 12 downloaded", keptSummary(serverOnly = 12, done = 12))
-        assertEquals("Every song is already on this phone", keptSummary(serverOnly = 0, done = 0))
+        assertEquals("3 of 12 on this phone", keptSummary(KeepCounts(serverOnly = 12, done = 3)))
+        assertEquals("5 of 14 on this phone", keptSummary(KeepCounts(serverOnly = 12, done = 3, total = 14)))
+        assertEquals("All 14 on this phone", keptSummary(KeepCounts(serverOnly = 12, done = 12, total = 14)))
+        assertEquals("Every song is already on this phone", keptSummary(KeepCounts(serverOnly = 0, done = 0, total = 4)))
     }
 }

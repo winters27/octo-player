@@ -90,7 +90,7 @@ final class FlowingLayerView: UIView {
 
     // MARK: Drawing
 
-    /// Places every line shown for this frame, drawing again only the lines that changed.
+    /// Places the lines again whenever the view's size or place changes.
     override func layoutSubviews() {
         super.layoutSubviews()
         render()
@@ -382,8 +382,6 @@ final class LineLayer: CALayer, @unchecked Sendable {
             self.blurred[blur] = image
             self.blurOrder.removeAll { $0 == blur }
             self.blurOrder.append(blur)
-            // Apply immediately when this blur is still wanted so paused or Reduce Motion lyrics
-            // update without waiting for another display-link frame.
             if self.wantedBlur == blur && self.shownBlur != blur {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)

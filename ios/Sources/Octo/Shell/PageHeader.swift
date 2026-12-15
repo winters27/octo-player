@@ -336,21 +336,30 @@ struct KeepDownloadedToggle: View {
             Toggle(isOn: Binding(get: { checked }, set: { on in
                 if let playlistId { offline.setPlaylistKept(playlistId, on) } else { offline.setKeepLiked(on) }
             })) {
-                Label("Keep downloaded", systemImage: OctoIcon.download.symbol)
+                Label {
+                    Text("Keep downloaded")
+                    Text(keepDetail(checked: checked, keepCounts(offline, tracks: tracks)))
+                } icon: {
+                    Image(systemName: OctoIcon.download.symbol)
+                }
             }
         }
     }
 }
 
-/// While a list is kept downloaded, how far its downloads are, for its details line; nil while
-/// it is not kept.
+/// A list's songs as Keep downloaded counts them.
+@MainActor
+func keepCounts(_ offline: OfflineDownloads, tracks: [LibraryTrack]) -> KeepCounts {
+    KeepCounts(tracks: tracks.map { (id: $0.id, onPhone: $0.onPhone, isFound: $0.isFound) },
+               isDone: { offline.byTrack[$0]?.state == .done })
+}
+
+/// While a list is kept downloaded and songs are still on their way, how far they are, for its
+/// details line; nil while it is not kept or once they are all on the phone.
 @MainActor
 func keptDownloadedWords(_ offline: OfflineDownloads, tracks: [LibraryTrack], playlistId: String?) -> String? {
     guard keptDownloaded(offline, playlistId: playlistId) else { return nil }
-    return uniqueKeptSummary(
-        tracks: tracks.map { (id: $0.id, onPhone: $0.onPhone, isFound: $0.isFound) },
-        isDone: { offline.byTrack[$0]?.state == .done }
-    )
+    return keepingNote(keepCounts(offline, tracks: tracks))
 }
 
 /// Whether Keep downloaded is offered: while it is on, or while some songs are only on a server.

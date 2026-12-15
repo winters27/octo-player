@@ -28,16 +28,25 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
-// How many of a list's songs are only on a server, and how many of those
-// have a finished download: two counts, never the songs.
-data class KeepCounts(val serverOnly: Int, val done: Int)
+// How many distinct songs a list has that can be on the phone (`total`),
+// how many of those are only on a server, and how many of those have a
+// finished download: counts, never the songs. A song twice counts once.
+data class KeepCounts(val serverOnly: Int, val done: Int, val total: Int = serverOnly) {
+    val onPhone: Int get() = total - serverOnly + done
+}
 
-// Distinct songs only on a server that are not found online, and those of them
-// with a finished download, over the rows `from` names (`t` the song).
-internal fun keepCountsSql(from: String, where: String) =
-    "SELECT COUNT(DISTINCT t.id) FROM $from WHERE $where AND t.onPhone = 0 AND t.id NOT LIKE 'find:%'" to
-        "SELECT COUNT(DISTINCT t.id) FROM $from WHERE $where AND t.onPhone = 0 AND t.id NOT LIKE 'find:%' " +
-        "AND EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id AND d.state = 'Done')"
+internal data class KeepCountsSql(val serverOnly: String, val done: String, val total: String)
+
+// Distinct songs not found online, those of them only on a server, and those
+// of them with a finished download, over the rows `from` names (`t` the song).
+internal fun keepCountsSql(from: String, where: String): KeepCountsSql {
+    val songs = "SELECT COUNT(DISTINCT t.id) FROM $from WHERE $where AND t.id NOT LIKE 'find:%'"
+    return KeepCountsSql(
+        serverOnly = "$songs AND t.onPhone = 0",
+        done = "$songs AND t.onPhone = 0 AND EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id AND d.state = 'Done')",
+        total = songs,
+    )
+}
 
 internal fun playlistKeepCountsSql() = keepCountsSql(
     "playlist p CROSS JOIN playlist_item i ON i.playlistId = p.id AND i.itemSet = p.itemSet CROSS JOIN track t ON t.id = i.trackId",
@@ -62,38 +71,42 @@ class KeepDownloadedViewModel @Inject constructor(
 
     // Read again when a download finishes or goes, and when the list's own
     // rows change.
-    private fun counts(tables: Array<String>, sql: Pair<String, String>, args: List<SqlValue>): Flow<KeepCounts> =
+    private fun counts(tables: Array<String>, sql: KeepCountsSql, args: List<SqlValue>): Flow<KeepCounts> =
         combine(offline.doneVersion, db.tableChanges(tables).onStart { emit(Unit) }) { _, _ -> }.conflate().map {
             val dao = db.listsDao()
-            KeepCounts(dao.count(rawQuery(sql.first, args)), dao.count(rawQuery(sql.second, args)))
+            KeepCounts(
+                serverOnly = dao.count(rawQuery(sql.serverOnly, args)),
+                done = dao.count(rawQuery(sql.done, args)),
+                total = dao.count(rawQuery(sql.total, args)),
+            )
         }
 
     fun likedCounts(): Flow<KeepCounts> =
         counts(arrayOf("liked_track", "track"), likedKeepCountsSql(), emptyList())
 
-    // Unique songs across the playlist's shown item set so duplicate entries count once.
     fun playlistCounts(id: String): Flow<KeepCounts> =
         counts(arrayOf("playlist", "playlist_item", "track"), playlistKeepCountsSql(), listOf(SqlValue.Text(id)))
 }
 
-// The line under a switched-on rule: how many of its songs are on the phone.
-fun keptSummary(serverOnly: Int, done: Int): String = when {
-    serverOnly == 0 -> "Every song is already on this phone"
-    done >= serverOnly -> "All $serverOnly downloaded"
-    else -> "$done of $serverOnly downloaded"
+// The line under a switched-on rule: how many of its songs are on the phone,
+// local files and downloads alike, out of every song it can keep there.
+fun keptSummary(counts: KeepCounts): String = when {
+    counts.serverOnly == 0 -> "Every song is already on this phone"
+    counts.done >= counts.serverOnly -> "All ${counts.total} on this phone"
+    else -> "${counts.onPhone} of ${counts.total} on this phone"
 }
 
 // The words of a Keep downloaded switch: its quiet line, how many are on
-// the phone while it is on and what it does while it is off.
+// the phone while it is on, and what it does while it is off, with how many
+// are already there (downloaded through another playlist, say) when any are.
 const val KEEP_DOWNLOADED = "Keep downloaded"
 const val KEEP_DOWNLOADED_OFF = "Download the songs only on your server, and keep them in step"
 
-// When checked, shows full progress; when unchecked, surfaces any tracks already downloaded
-// (such as songs shared with another playlist) instead of hiding the count.
-fun keepDetail(checked: Boolean, serverOnly: Int, done: Int): String = when {
-    checked -> keptSummary(serverOnly, done)
-    done > 0 && serverOnly > 0 -> keptSummary(serverOnly, done)
-    else -> KEEP_DOWNLOADED_OFF
+fun keepDetail(checked: Boolean, counts: KeepCounts): String = when {
+    checked -> keptSummary(counts)
+    counts.serverOnly == 0 || counts.onPhone == 0 -> KEEP_DOWNLOADED_OFF
+    counts.done >= counts.serverOnly -> "All ${counts.total} already on this phone. Turn on to keep them here"
+    else -> "${counts.onPhone} of ${counts.total} already on this phone. Turn on to download the rest and keep them in step"
 }
 
 // "Keep downloaded" for a playlist, as a switch in its More menu: its
@@ -118,7 +131,7 @@ fun keepLikedItem(vm: KeepDownloadedViewModel = hiltViewModel()): MoreItem? {
 private fun keepItem(checked: Boolean, counts: KeepCounts?, onChange: (Boolean) -> Unit): MoreItem? {
     val known = counts ?: return null
     if (known.serverOnly == 0 && !checked) return null
-    return MoreItem(KEEP_DOWNLOADED, OctoIcons.Download, detail = keepDetail(checked, known.serverOnly, known.done), checked = checked) { onChange(!checked) }
+    return MoreItem(KEEP_DOWNLOADED, OctoIcons.Download, detail = keepDetail(checked, known), checked = checked) { onChange(!checked) }
 }
 
 // While Keep downloaded is on and songs are still coming, how far it has
@@ -129,8 +142,9 @@ fun keepPlaylistProgress(playlistId: String, vm: KeepDownloadedViewModel = hiltV
     val counts by remember(playlistId) { vm.playlistCounts(playlistId) }.collectAsStateWithLifecycle(null)
     if (playlistId !in prefs.keptPlaylists) return null
     val known = counts ?: return null
-    return keepingNote(known.serverOnly, known.done)
+    return keepingNote(known)
 }
 
 // The progress note while songs are still on their way, or nothing.
-fun keepingNote(serverOnly: Int, done: Int): String? = if (serverOnly > 0 && done < serverOnly) keptSummary(serverOnly, done) else null
+fun keepingNote(counts: KeepCounts): String? =
+    if (counts.serverOnly > 0 && counts.done < counts.serverOnly) keptSummary(counts) else null

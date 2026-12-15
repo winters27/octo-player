@@ -51,7 +51,7 @@ import Testing
         #expect(nowPlaying.contains(".onChange(of: sideways)"))
 
         let pane = try MemorySourceTests.code("Octo/Lyrics/LyricsPane.swift")
-        #expect(pane.contains("@State private var heldState: LyricsState = .hidden"))
-        #expect(pane.contains("private func noteVisibleState("))
+        #expect(pane.contains("@State private var hold = LyricsHold.empty"))
+        #expect(pane.contains("let displayed = hold.shown(state, songId: songId)"))
     }
 }

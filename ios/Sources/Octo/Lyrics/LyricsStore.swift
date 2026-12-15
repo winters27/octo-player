@@ -214,16 +214,17 @@ final class LyricsStore {
 
     // MARK: Looking lyrics up
 
-    /// The song's lyrics, None when every source answered without any (or the listener hid
-    /// them), or Failed when the lookup could not finish. Lyrics the listener picked come first,
-    /// while their source still has them; when it does not, the usual order stands in and the
-    /// pick is tried again next time.
+    /// The song's saved answer while it stands, with no lookup; nil when one is needed.
     func cachedAnswer(_ songId: String, resumed: Bool) -> LyricsAnswer? {
         let choice = choices.current(songId)
         if choice.hidden { return LyricsAnswer.none }
         return answers.cached(songId, picked: choice.pick?.encoded, onlineAllowed: online, resumed: resumed)
     }
 
+    /// The song's lyrics, None when every source answered without any (or the listener hid
+    /// them), or Failed when the lookup could not finish. Lyrics the listener picked come first,
+    /// while their source still has them; when it does not, the usual order stands in and the
+    /// pick is tried again next time.
     func answerFor(_ song: LyricsSong, resumed: Bool) async throws -> LyricsAnswer {
         let choice = choices.current(song.id)
         let onlineAllowed = online

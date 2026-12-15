@@ -27,9 +27,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-// Playlist download counts count distinct library songs only on a server once per playlist even
-// when a song is repeated in a playlist or already downloaded because it belongs to other kept
-// playlists, and query plans remain index-led on SQLite 3.21 and current SQLite.
+// Playlist download counts count each song once, however often the playlist
+// holds it and whichever playlist downloaded it, count local files as on the
+// phone, and stay index-led on SQLite 3.21 and current SQLite.
 @RunWith(RobolectricTestRunner::class)
 class KeepDownloadedCountsTest {
     private val db = openTestCatalog()
@@ -42,13 +42,14 @@ class KeepDownloadedCountsTest {
         val sql = playlistKeepCountsSql()
         val args = listOf(SqlValue.Text(playlistId))
         return KeepCounts(
-            serverOnly = dao.count(rawQuery(sql.first, args)),
-            done = dao.count(rawQuery(sql.second, args)),
+            serverOnly = dao.count(rawQuery(sql.serverOnly, args)),
+            done = dao.count(rawQuery(sql.done, args)),
+            total = dao.count(rawQuery(sql.total, args)),
         )
     }
 
     @Test
-    fun duplicateEntriesAndSharedSongsAcrossPlaylistsMatchDownloadedUniqueSongs() = runBlocking {
+    fun repeatedEntriesSharedDownloadsAndLocalFilesCountAsTheSongsOnThePhone() = runBlocking {
         val s1 = "$IN_USE:s1"
         val s2 = "$IN_USE:s2"
         val s3 = "$IN_USE:s3"
@@ -56,9 +57,6 @@ class KeepDownloadedCountsTest {
         val local = "device:local"
         db.putServerSongs(listOf(s1, s2, s3, s4))
         db.putLibrary(listOf(librarySong(local, onPhone = true)), emptyList())
-
-        // Playlist A is kept downloaded and holds s1, s2. Playlist B has s1 twice, shared s2,
-        // undownloaded s3, failed s4, local phone file, and an external find entry.
         db.putPlaylist("pA", listOf(s1, s2))
         db.putPlaylist("pB", listOf(s1, s1, s2, s3, s4, local, "find:ext:1"))
         db.putKept(
@@ -70,17 +68,20 @@ class KeepDownloadedCountsTest {
             ),
         )
 
-        val aCounts = queryKeepCounts("pA")
-        assertEquals(KeepCounts(serverOnly = 2, done = 2), aCounts)
+        assertEquals(KeepCounts(serverOnly = 2, done = 2, total = 2), queryKeepCounts("pA"))
 
-        // pB has 4 unique server-only library tracks (s1, s2, s3, s4); 2 are Done (s1 via pA/pB, s2 via pA).
         val bCounts = queryKeepCounts("pB")
-        assertEquals(KeepCounts(serverOnly = 4, done = 2), bCounts)
-        assertEquals("2 of 4 downloaded", keepDetail(checked = false, serverOnly = bCounts.serverOnly, done = bCounts.done))
+        assertEquals(KeepCounts(serverOnly = 4, done = 2, total = 5), bCounts)
+        assertEquals(3, bCounts.onPhone)
+        assertEquals("3 of 5 on this phone", keepDetail(checked = true, counts = bCounts))
+        assertEquals(
+            "3 of 5 already on this phone. Turn on to download the rest and keep them in step",
+            keepDetail(checked = false, counts = bCounts),
+        )
     }
 
     @Test
-    fun disablingKeepOnOnePlaylistPreservesSharedDownloadedSongsForTheOtherPlaylist() = runBlocking {
+    fun turningKeepOffOnOnePlaylistLeavesTheSharedSongsTheOtherKeeps() = runBlocking {
         val shared = "$IN_USE:shared"
         val onlyA = "$IN_USE:onlyA"
         val onlyB = "$IN_USE:onlyB"
@@ -92,25 +93,26 @@ class KeepDownloadedCountsTest {
         db.putPlaylist("pB", listOf(shared, onlyB, shared))
         val rig = RulesRig(db)
 
-        // Keep both playlists downloaded first, mark all Done, then verify Downloads attribution names both.
         rig.rules.walk(keepLiked = false, playlists = setOf("pA", "pB"), refused = null)
         val dao = db.downloadDao()
         dao.all().forEach { dao.finish(it.sourceId, it.serverId, "/m/${it.serverId}.flac", 1024, "audio/flac", null) }
         val names = mapOf("pA" to "Chill", "pB" to "Workout")
-        val sharedRow = dao.forTrack(shared).single()
-        assertEquals("Kept with Chill and Workout", keptBy(sharedRow.reasons, names))
-        assertEquals(KeepCounts(serverOnly = 2, done = 2), queryKeepCounts("pA"))
-        assertEquals(KeepCounts(serverOnly = 2, done = 2), queryKeepCounts("pB"))
+        assertEquals("Kept with Chill and Workout", keptBy(dao.forTrack(shared).single().reasons, names))
+        assertEquals(KeepCounts(serverOnly = 2, done = 2, total = 2), queryKeepCounts("pA"))
+        assertEquals(KeepCounts(serverOnly = 2, done = 2, total = 2), queryKeepCounts("pB"))
 
-        // Turn off Keep downloaded on pA while pB stays kept: onlyA is removed, shared remains Done for pB.
         rig.rules.walk(keepLiked = false, playlists = setOf("pB"), refused = null)
         assertTrue(dao.forTrack(onlyA).isEmpty())
         val survivingShared = dao.forTrack(shared).single()
         assertEquals(DownloadStatus.Done, survivingShared.state)
         assertEquals("Kept with Workout", keptBy(survivingShared.reasons, names))
-        assertEquals(KeepCounts(serverOnly = 2, done = 1), queryKeepCounts("pA"))
-        assertEquals(KeepCounts(serverOnly = 2, done = 2), queryKeepCounts("pB"))
-        assertEquals("1 of 2 downloaded", keepDetail(checked = false, serverOnly = 2, done = 1))
+        val aCounts = queryKeepCounts("pA")
+        assertEquals(KeepCounts(serverOnly = 2, done = 1, total = 2), aCounts)
+        assertEquals(KeepCounts(serverOnly = 2, done = 2, total = 2), queryKeepCounts("pB"))
+        assertEquals(
+            "1 of 2 already on this phone. Turn on to download the rest and keep them in step",
+            keepDetail(checked = false, counts = aCounts),
+        )
     }
 
     @Test
@@ -118,13 +120,13 @@ class KeepDownloadedCountsTest {
         db.putServerSongs(listOf("$IN_USE:a"))
         db.likeAll(listOf("$IN_USE:a"))
         db.putPlaylist("p1", listOf("$IN_USE:a", "$IN_USE:a"))
-        val likedCountsSql = likedKeepCountsSql()
-        assertEquals(1, db.listsDao().count(rawQuery(likedCountsSql.first, emptyList())))
+        val likedSql = likedKeepCountsSql()
+        assertEquals(1, db.listsDao().count(rawQuery(likedSql.serverOnly, emptyList())))
+        assertEquals(1, db.listsDao().count(rawQuery(playlistKeepCountsSql().total, listOf(SqlValue.Text("p1")))))
 
-        val playlistSql = playlistKeepCountsSql()
         val bad = mutableListOf<String>()
-        for ((name, pair) in listOf("playlist" to (playlistSql to listOf("p1")), "liked" to (likedCountsSql to emptyList<String?>()))) {
-            for (sql in listOf(pair.first.first, pair.first.second)) {
+        for ((name, pair) in listOf("playlist" to (playlistKeepCountsSql() to listOf("p1")), "liked" to (likedSql to emptyList<String?>()))) {
+            for (sql in listOf(pair.first.serverOnly, pair.first.done, pair.first.total)) {
                 val lines = OldSqlite.open().use { conn -> OldSqlite.plan(conn, sql, pair.second) } + CurrentSqlite.plan(sql, pair.second)
                 for (line in lines) {
                     val wholeScan = line.startsWith("SCAN") && "USING" !in line && Regex("""\b(playlist_item|track|download)\b""").containsMatchIn(line)

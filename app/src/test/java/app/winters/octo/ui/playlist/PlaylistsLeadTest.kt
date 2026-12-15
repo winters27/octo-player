@@ -30,12 +30,26 @@ class PlaylistsLeadTest {
 
     @Test
     fun keepDownloadedSaysHowFarItHasGotUntilItIsDone() {
-        assertEquals("3 of 12 downloaded", keepingNote(serverOnly = 12, done = 3))
-        assertEquals(null, keepingNote(serverOnly = 12, done = 12))
-        assertEquals(null, keepingNote(serverOnly = 0, done = 0))
-        assertEquals("All 12 downloaded", keepDetail(checked = true, serverOnly = 12, done = 12))
-        assertEquals("4 of 12 downloaded", keepDetail(checked = false, serverOnly = 12, done = 4))
-        assertEquals("All 12 downloaded", keepDetail(checked = false, serverOnly = 12, done = 12))
-        assertEquals(KEEP_DOWNLOADED_OFF, keepDetail(checked = false, serverOnly = 12, done = 0))
+        assertEquals("3 of 12 on this phone", keepingNote(KeepCounts(serverOnly = 12, done = 3)))
+        assertEquals(null, keepingNote(KeepCounts(serverOnly = 12, done = 12)))
+        assertEquals(null, keepingNote(KeepCounts(serverOnly = 0, done = 0)))
+        assertEquals("All 12 on this phone", keepDetail(checked = true, counts = KeepCounts(serverOnly = 12, done = 12)))
+    }
+
+    @Test
+    fun anOffKeepSwitchSaysWhatItDoesAndWhatIsAlreadyThere() {
+        assertEquals(KEEP_DOWNLOADED_OFF, keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 0)))
+        assertEquals(
+            "4 of 12 already on this phone. Turn on to download the rest and keep them in step",
+            keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 4)),
+        )
+        assertEquals(
+            "2 of 14 already on this phone. Turn on to download the rest and keep them in step",
+            keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 0, total = 14)),
+        )
+        assertEquals(
+            "All 12 already on this phone. Turn on to keep them here",
+            keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 12)),
+        )
     }
 }

@@ -188,21 +188,24 @@ fun downloadDetail(row: DownloadRow, playlistNames: Map<String, String>): String
 // Which rule keeps a download that was not asked for by hand, if one does.
 fun keptBy(reasons: Set<String>, playlistNames: Map<String, String>): String? {
     if (Reasons.MANUAL in reasons) return null
-    if (Reasons.LIKED in reasons) return "Kept with Liked songs"
-    val playlists = reasons.mapNotNull { Reasons.playlistOf(it) }
-    if (playlists.isEmpty()) return null
-    val known = playlists.mapNotNull { playlistNames[it] }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
-    val unknown = playlists.count { it !in playlistNames }
+    val liked = Reasons.LIKED in reasons
+    val playlists = reasons.mapNotNull { Reasons.playlistOf(it) }.distinct()
+    val named = playlists.mapNotNull { playlistNames[it] }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    val unnamed = playlists.size - named.size
+    val labels = (if (liked) listOf(LIKED_SONGS) else emptyList()) + named
+    if (labels.isEmpty()) return if (unnamed == 0) null else if (unnamed == 1) "Kept with a playlist" else "Kept with $unnamed playlists"
+    val first = labels[0]
+    val rest = labels.size + unnamed - 1
+    val other = if (liked) "" else "other "
     return when {
-        known.isEmpty() -> if (unknown == 1) "Kept with a playlist" else "Kept with $unknown playlists"
-        known.size == 1 && unknown == 0 -> "Kept with ${known[0]}"
-        known.size == 2 && unknown == 0 -> "Kept with ${known[0]} and ${known[1]}"
-        else -> {
-            val rest = (known.size - 1) + unknown
-            if (rest == 1) "Kept with ${known[0]} and 1 other playlist" else "Kept with ${known[0]} and $rest other playlists"
-        }
+        rest == 0 -> "Kept with $first"
+        rest == 1 && labels.size == 2 && labels[0] != labels[1] -> "Kept with $first and ${labels[1]}"
+        rest == 1 -> if (liked) "Kept with $first and a playlist" else "Kept with $first and 1 other playlist"
+        else -> "Kept with $first and $rest ${other}playlists"
     }
 }
+
+private const val LIKED_SONGS = "Liked songs"
 
 private val RowShape = RoundedCornerShape(12.dp)
 
