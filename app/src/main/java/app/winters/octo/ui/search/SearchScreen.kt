@@ -82,6 +82,7 @@ import app.winters.octo.discovery.SEARCH_TOP_SHOWN
 import app.winters.octo.discovery.TOP_CHART_SHOWN
 import app.winters.octo.discovery.playsText
 import app.winters.octo.discovery.rankedBy
+import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.ui.common.SelectableSongs
 import app.winters.octo.ui.common.Pickable
 import app.winters.octo.ui.common.AlbumCard
@@ -662,6 +663,7 @@ private fun LazyListScope.rankedSection(
     onPlay: (Int) -> Unit,
 ) {
     item(key = "$key:title") {
+        val strings = LocalOctoStrings.current
         Row(
             Modifier.fillMaxWidth().padding(top = if (top) 12.dp else 0.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -669,8 +671,8 @@ private fun LazyListScope.rankedSection(
             SectionTitle(title, Modifier.weight(1f))
             when {
                 list.songs.size <= shown -> Unit
-                open -> QuietButton("Show fewer") { onOpen(false) }
-                else -> QuietButton("Show all") { onOpen(true) }
+                open -> QuietButton(strings["action.show_less"]) { onOpen(false) }
+                else -> QuietButton(strings["search.show_all"]) { onOpen(true) }
             }
         }
     }

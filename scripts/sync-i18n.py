@@ -13,12 +13,53 @@ DESTS = [
     ROOT / "shared" / "core" / "src" / "commonMain" / "resources" / "app" / "winters" / "octo" / "i18n",
     ROOT / "ios" / "Sources" / "OctoKit" / "Locales",
 ]
+SOURCE_ROOTS = [
+    ROOT / "app" / "src" / "main",
+    ROOT / "desktop" / "src" / "main",
+    ROOT / "shared" / "core" / "src" / "commonMain",
+    ROOT / "ios" / "Sources",
+]
 PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z0-9_]+\}|%[0-9$]*[dsf]")
 FORBIDDEN_DASHES = ("\u2014", "\u2013")
+STRING_KEY_RES = (
+    re.compile(r'\b(?:OctoStrings(?:\.shared)?|language|strings|LocalOctoStrings\.current|OctoStrings\.currentNonReactive\(\))\s*(?:\.\s*(?:t|get)\(\s*|\[\s*)"([a-z][a-z0-9_.]*)"'),
+    re.compile(r'\b(?:titleKey|summaryKey|sectionKey|labelKey|detailKey)\s*(?:=|:)\s*"([a-z][a-z0-9_.]*)"'),
+)
+PLURAL_KEY_RES = (
+    re.compile(r'\b(?:OctoStrings(?:\.shared)?|language|strings|LocalOctoStrings\.current|OctoStrings\.currentNonReactive\(\))\s*\.\s*(?:p|pGrouped|plural|pluralGrouped)\(\s*"([a-z][a-z0-9_.]*)"'),
+)
 
 
 def placeholders(text: str) -> list[str]:
     return sorted(PLACEHOLDER_RE.findall(text))
+
+
+def scan_source_keys(en_strings: dict[str, str], en_plurals: dict[str, dict]) -> tuple[list[str], int, int]:
+    errors: list[str] = []
+    string_refs = 0
+    plural_refs = 0
+    for src_root in SOURCE_ROOTS:
+        if not src_root.exists():
+            continue
+        for ext in ("*.kt", "*.swift"):
+            for path in sorted(src_root.rglob(ext)):
+                text = path.read_text(encoding="utf-8")
+                rel = path.relative_to(ROOT).as_posix()
+                for pat in STRING_KEY_RES:
+                    for match in pat.finditer(text):
+                        string_refs += 1
+                        key = match.group(1)
+                        if key not in en_strings:
+                            lineno = text.count("\n", 0, match.start()) + 1
+                            errors.append(f"missing string key {key!r} at {rel}:{lineno}")
+                for pat in PLURAL_KEY_RES:
+                    for match in pat.finditer(text):
+                        plural_refs += 1
+                        key = match.group(1)
+                        if key not in en_plurals:
+                            lineno = text.count("\n", 0, match.start()) + 1
+                            errors.append(f"missing plural key {key!r} at {rel}:{lineno}")
+    return errors, string_refs, plural_refs
 
 
 def validate() -> dict[str, bytes]:
@@ -75,14 +116,17 @@ def validate() -> dict[str, bytes]:
                 if key in en_plurals and placeholders(val) != placeholders(en_plurals[key]["other"]):
                     errors.append(f"{locale}: placeholder mismatch in plural {key}.{form}")
 
+    src_errors, string_refs, plural_refs = scan_source_keys(en_strings, en_plurals)
+    errors.extend(src_errors)
+
     if errors:
         raise SystemExit("\n".join(errors))
-    return raw_by_name
+    return raw_by_name, string_refs, plural_refs
 
 
 def main() -> int:
     check_only = "--check" in sys.argv
-    raw_by_name = validate()
+    raw_by_name, string_refs, plural_refs = validate()
     for dest in DESTS:
         dest.mkdir(parents=True, exist_ok=True)
         for name, raw in raw_by_name.items():
@@ -92,7 +136,10 @@ def main() -> int:
                     raise SystemExit(f"Drift detected: {target} does not match {SRC / name}")
             else:
                 target.write_bytes(raw)
-    print(f"OK: {len(raw_by_name)} locale catalogs validated and synced.")
+    print(
+        f"OK: {len(raw_by_name)} locale catalogs validated and synced "
+        f"({string_refs} string refs, {plural_refs} plural refs verified)."
+    )
     return 0
 
 

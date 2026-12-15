@@ -149,7 +149,16 @@ fun OverArt(enabled: Boolean = true, content: @Composable () -> Unit) {
 fun SelectedFill(selected: Boolean = true, content: @Composable () -> Unit) {
     val words = LocalOctoAccent.current.selectedWords
     val current = LocalOctoSurfaces.current
-    val surfaces = if (selected) current.copy(secondary = words, muted = words, inkSecondary = words, accentWords = words) else current
+    val kit = LocalLookKit.current
+    val surfaces = if (selected) {
+        if (kit != null) {
+            current.copy(text = words, inkPrimary = words, secondary = words, muted = words, inkSecondary = words, accentWords = words)
+        } else {
+            current.copy(secondary = words, muted = words, inkSecondary = words, accentWords = words)
+        }
+    } else {
+        current
+    }
     CompositionLocalProvider(LocalOctoSurfaces provides surfaces, content = content)
 }
 

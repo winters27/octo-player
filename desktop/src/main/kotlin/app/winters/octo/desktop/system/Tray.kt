@@ -14,6 +14,7 @@ import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.TrayState
 import app.winters.octo.desktop.ui.readLine
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.server.CopyRunState
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
@@ -241,6 +242,8 @@ private fun screenDensity(): Density = Density(
 // OctoTray below, drawn at the size Compose's tray uses on Linux.
 @Composable
 fun KeptTray(tray: AwtTray, keeper: TrayKeeper, icon: Painter, now: NowPlaying?, miniPlayerOpen: Boolean, read: CopyRunState? = null) {
+    @Suppress("UNUSED_VARIABLE")
+    val locale = OctoStrings.currentLocale
     val image = remember(icon) { icon.toAwtImage(screenDensity(), LayoutDirection.Ltr, Size(22f, 22f)) }
     val entries = trayMenu(now, miniPlayerOpen)
     val tooltip = trayTooltip(now, read)
@@ -260,6 +263,8 @@ fun ApplicationScope.OctoTray(
     onAction: (TrayAction) -> Unit,
     read: CopyRunState? = null,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val locale = OctoStrings.currentLocale
     Tray(
         icon = icon,
         state = state,

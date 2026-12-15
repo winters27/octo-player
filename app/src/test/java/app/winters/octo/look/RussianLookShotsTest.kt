@@ -29,7 +29,7 @@ import org.robolectric.annotation.experimental.LazyApplication
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LazyApplication(LazyApplication.LazyLoad.ON)
-@Config(sdk = [35], qualifiers = LOOK_PHONE, shadows = [SongUnderWay::class], instrumentedPackages = ["app.winters.octo.playback"])
+@Config(sdk = [35], qualifiers = LOOK_PHONE, shadows = [WallpaperColors::class, SongUnderWay::class], instrumentedPackages = ["androidx.compose.material3", "app.winters.octo.playback"])
 class RussianLookShotsTest {
     init {
         preparePhone()
