@@ -35,6 +35,9 @@ final class NowPlayingCenter {
     /// Puts the song on now, where it is and whether it plays, on the lock screen.
     func publish() {
         let center = MPNowPlayingInfoCenter.default()
+        let commands = MPRemoteCommandCenter.shared()
+        commands.changeRepeatModeCommand.currentRepeatType = CarPlayRepeatMapping.toRemote(player.repeatMode).mpRepeatType
+        commands.changeShuffleModeCommand.currentShuffleType = CarPlayShuffleMapping.toRemote(player.shuffled).mpShuffleType
         if player.isPlaying { closed = false }
         guard !closed, let item = player.engine.currentItem else {
             center.nowPlayingInfo = nil
@@ -90,6 +93,8 @@ final class NowPlayingCenter {
         commands.pauseCommand.isEnabled = buttons.pause
         commands.togglePlayPauseCommand.isEnabled = buttons.togglePlayPause
         commands.stopCommand.isEnabled = buttons.stop
+        commands.changeRepeatModeCommand.isEnabled = !buttons.live
+        commands.changeShuffleModeCommand.isEnabled = !buttons.live
     }
 
     /// Takes everything off the lock screen, as Close does.
@@ -259,19 +264,57 @@ final class NowPlayingCenter {
         commands.ratingCommand.isEnabled = false
         commands.changeRepeatModeCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangeRepeatModeCommandEvent else { return .commandFailed }
-            let mode = event.repeatType
+            let mode = CarPlayRepeatMapping.fromRemote(CarPlayRepeatType(event.repeatType))
             MainActor.assumeIsolated {
-                self?.player.setRepeat(mode == .one ? .one : mode == .all ? .all : .off)
+                self?.player.setRepeat(mode)
             }
             return .success
         }
         commands.changeShuffleModeCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangeShuffleModeCommandEvent else { return .commandFailed }
-            let on = event.shuffleType != .off
+            let on = CarPlayShuffleMapping.fromRemote(CarPlayShuffleType(event.shuffleType))
             MainActor.assumeIsolated {
                 if self?.player.shuffled != on { self?.player.toggleShuffle() }
             }
             return .success
+        }
+    }
+}
+
+private extension CarPlayRepeatType {
+    var mpRepeatType: MPRepeatType {
+        switch self {
+        case .off: .off
+        case .one: .one
+        case .all: .all
+        }
+    }
+
+    init(_ remote: MPRepeatType) {
+        switch remote {
+        case .one: self = .one
+        case .all: self = .all
+        case .off: self = .off
+        @unknown default: self = .off
+        }
+    }
+}
+
+private extension CarPlayShuffleType {
+    var mpShuffleType: MPShuffleType {
+        switch self {
+        case .off: .off
+        case .items: .items
+        case .collections: .collections
+        }
+    }
+
+    init(_ remote: MPShuffleType) {
+        switch remote {
+        case .off: self = .off
+        case .items: self = .items
+        case .collections: self = .collections
+        @unknown default: self = .off
         }
     }
 }
