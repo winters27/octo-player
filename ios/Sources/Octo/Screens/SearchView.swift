@@ -278,7 +278,7 @@ private struct SearchResultsBody: View {
             .padding(.top, 12)
             .padding(.bottom, 140)
         }
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var chartOpen: Binding<Bool> { Binding(get: { model.chartOpen }, set: { model.chartOpen = $0 }) }
@@ -299,7 +299,7 @@ private struct SearchResultsBody: View {
             }
             .contentMargins(.top, 12, for: .scrollContent)
             .barClearance()
-            .scrollDismissesKeyboard(.immediately)
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: model.filter) { _, _ in proxy.scrollTo("top", anchor: .top) }
         }
         // Songs from the library and from the server can be picked together.

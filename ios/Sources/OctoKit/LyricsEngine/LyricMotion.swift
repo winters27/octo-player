@@ -427,7 +427,10 @@ public func dotsPose(_ p: Double, f: Double, grown: Bool) -> DotsPose {
     if r < 0.75 { scale *= 1 - easeInOutBack((0.75 - r) / 0.75 / 2) }
     if r < 0.375 { opacity = r / 0.375 }
     let u = max(0.001, f - 0.75)
-    let lights = (0..<3).map { k in ((p - Double(k) * u / 3) * 3 / u * 0.75).clamped(0.25, 1.0) }
+    let lights: [Double] = (0..<3).map { k in
+        let raw = (p - Double(k) * u / 3) * 3 / u * 0.75
+        return raw.clamped(0.25, 1.0)
+    }
     return DotsPose(scale: scale * 0.7, opacity: opacity.clamped(0.0, 1.0), lights: lights)
 }
 

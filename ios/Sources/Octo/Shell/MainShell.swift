@@ -85,10 +85,16 @@ enum ShellMeasures {
     /// How far the bar sits from the screen's bottom edge: the same as from its sides, so the
     /// bar's round ends follow the phone's rounded corners.
     static let barEdgeGap: CGFloat = sideMargin
-    /// Messages and the downloads pill sit this far above the screen's bottom edge: just above the bar.
-    static let aboveBar: CGFloat = barEdgeGap + barHeight + 10
-    /// Room pages leave under their content for the bar.
-    static let clearance: CGFloat = 120
+    /// Messages and the downloads pill sit this far above the screen's bottom edge: above the
+    /// native tab bar and its bottom accessory.
+    static let aboveBar: CGFloat = 160
+    /// The same for the floating bar, just above its glass.
+    static let floatingAboveBar: CGFloat = 86
+    /// Room pages leave under their content beyond the tab bar's own safe area.
+    static let clearance: CGFloat = 24
+    /// Extra bottom safe area under pages for the floating glass bar, beyond the phone's own
+    /// bottom safe area.
+    static let floatingBarInset: CGFloat = 42
 }
 
 /// Centralized z-index scale for shell overlays so concurrent surfaces never collide or invert.
@@ -111,27 +117,45 @@ final class TabWake {
     }
 }
 
+/// Whether Octo's floating bar shows the small player instead of the tabs. Only the bar reads
+/// it, so opening and closing the small player never lays the pages out again.
+@MainActor
+@Observable
+final class BarMode {
+    /// Nil until something in this launch sets it: the bar then shows what the scene last showed.
+    var player: Bool?
+}
+
+/// A tap on the tab already in use at its first page: the page scrolls back to its top, as it
+/// does on iOS. The count changes so the page's scroll view hears each tap.
+struct TabReselect: Equatable {
+    var tab: AppTab
+    var count: Int
+}
+
 extension EnvironmentValues {
     /// Shared by the bar's small player and the full player's artwork card, so the cover flies
     /// between them. The id is the same whatever song is on.
     @Entry var nowPlayingArt: Namespace.ID? = nil
-    /// Tells a tab's first page that its tab was tapped again while it was showing.
-    @Entry var tabReselects = 0
     /// Whether the pages here are in front and uncovered, so their glow may drift.
     @Entry var shellAwake = true
     /// Whether the bottom bar is faded behind the full player so its rings rest immediately.
     @Entry var barCovered = false
-    @Entry var tabStackBox: TabStackBox? = nil
     @Entry var tabWake: TabWake? = nil
+    /// The tab whose first page was tapped again, and how many times.
+    @Entry var tabReselect: TabReselect? = nil
+    /// The tab this stack belongs to.
+    @Entry var tabID: AppTab = .home
+    @Entry var tabStackBox: TabStackBox? = nil
 }
 
 /// The id the bar's cover and the player's card share in `nowPlayingArt`.
 let nowPlayingArtID = "now-playing-art"
 
 /// The app's frame: every tab's pages, kept alive while another tab is in front, the artwork's
-/// glow behind them, the floating bar over them, the full player over that, and the selection
-/// bar. Sheets, popovers, menus and questions are the system's own, and the message line floats
-/// over all of them in its own window.
+/// glow behind them, the tab bar (the system's, or Octo's floating glass), the full player over
+/// them, and the selection bar. Sheets, popovers, menus and questions are the system's own, and
+/// the message line floats over all of them in its own window.
 struct MainShell: View {
     @Environment(Player.self) private var player
     @Environment(Router.self) private var router
@@ -142,6 +166,7 @@ struct MainShell: View {
     @Environment(AmbientSettings.self) private var ambience
     @Environment(Overlays.self) private var overlays
     @Environment(Accounts.self) private var accounts
+    @Environment(SelectionBarState.self) private var selectionBar
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.motionScale) private var motion
     @SceneStorage("tab") private var tab: AppTab = .home
@@ -154,19 +179,22 @@ struct MainShell: View {
     @SceneStorage("paths") private var savedPaths: Data?
     /// The tab that was in front before the last change, still drawn full size while it fades.
     @State private var leaving: AppTab?
-    @State private var reselects: [AppTab: Int] = [:]
     @State private var drift = AmbientDrift()
     /// The player stays in place, faded out, until its cover has flown home, and only then is
     /// taken down; the pages under it wake at the same moment. Both are heavy, so neither lands
     /// in the middle of the closing animation.
     @State private var playerMounted = false
     @State private var pagesCovered = false
+    /// Counts taps on the tab already in use, so its first page can scroll back to the top.
+    @State private var reselects = 0
     /// A new player for each opening, so one opened again while the last still lingers starts
     /// fresh.
     @State private var playerOpening = 0
     @State private var takeDown: Task<Void, Never>?
     /// The player opening a frame after its cover took off.
     @State private var openingSoon: Task<Void, Never>?
+    @State private var serverUpdates = ServerUpdates.shared
+    @State private var settings = AppSettings.shared
     @Namespace private var art
 
     private var hasTrack: Bool { player.current != nil }
@@ -174,7 +202,7 @@ struct MainShell: View {
     /// The glow drifts only while music plays, the app is in view, the player does not cover
     /// the pages, the glow shows and nothing asks for less motion.
     private var drifting: Bool {
-        player.isPlaying && scenePhase == .active && !(playerOpen && hasTrack) && !motion.still
+        player.isPlaying && scenePhase == .active && !pagesCovered && !motion.still
             && ambience.prefs.strength != .off
     }
 
@@ -182,19 +210,23 @@ struct MainShell: View {
         ZStack {
             Rectangle().fill(OctoColor.background).ignoresSafeArea()
             tabs
-                .onChange(of: playerOpen && hasTrack, initial: true) { _, open in playerShown(open) }
+                .environment(\.tabReselect, TabReselect(tab: tab, count: reselects))
 
-            BarHost(mode: bar, tab: tab, select: select, roundButton: roundButton, openPlayer: openPlayer)
-                .padding(.bottom, ShellMeasures.barEdgeGap)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .ignoresSafeArea(.container, edges: .bottom)
-                .opacity(playerOpen && hasTrack ? 0 : 1)
-                .allowsHitTesting(!(playerOpen && hasTrack))
-                .animation(.octoTween(fixed: 300), value: playerOpen && hasTrack)
-                .environment(\.barCovered, playerOpen && hasTrack)
-                .ignoresSafeArea(.keyboard)
+            if settings.tabBarStyle == .floatingGlass {
+                BarHost(mode: bar, tab: tab, select: { select($0) },
+                        dragSelect: { select($0) },
+                        roundButton: roundButton, openPlayer: openPlayer)
+                    .padding(.bottom, ShellMeasures.barEdgeGap)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .opacity(selectionBar.selecting != nil || (playerOpen && hasTrack) ? 0 : 1)
+                    .allowsHitTesting(selectionBar.selecting == nil && !(playerOpen && hasTrack))
+                    .animation(.octoTween(fixed: 300), value: playerOpen && hasTrack)
+                    .environment(\.barCovered, playerOpen && hasTrack)
+                    .ignoresSafeArea(.keyboard)
+            }
 
-            AboveBarTrailing {
+            AboveBarTrailing(lift: settings.tabBarStyle == .floatingGlass ? ShellMeasures.floatingAboveBar : ShellMeasures.aboveBar) {
                 DownloadsPill()
             }
             .opacity(playerOpen && hasTrack ? 0 : 1)
@@ -268,6 +300,7 @@ struct MainShell: View {
                 playerOpen = false
             }
         }
+        .onChange(of: settings.tabBarStyle) { _, _ in leaving = nil }
         .onChange(of: router.drive) { _, request in
             guard let request else { return }
             router.drive = nil
@@ -275,8 +308,6 @@ struct MainShell: View {
             case .tab(let item): select(item)
             case .openPlayer, .lyrics: openPlayer()
             case .closePlayer: leavePlayer()
-            case .barPlayer: if hasTrack { bar.player = true }
-            case .showTabs: bar.player = false
             case .reselect: select(tab)
             case .back: back()
             }
@@ -292,8 +323,8 @@ struct MainShell: View {
             savedPaths = try? JSONEncoder().encode(byName)
         }
         .task(id: session.activeId) { await downloads.resume() }
-        // The server's own updates are followed from the start, for the Settings tab's dot.
-        .task { ServerUpdates.shared.start(session) }
+        // The server's own updates are followed from the start, for the Settings tab's badge.
+        .task { serverUpdates.start(session) }
         .task { ListenBrainzSync.shared.start() }
         .onChange(of: session.client == nil) { _, _ in Task { await downloads.resume() } }
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -338,18 +369,71 @@ struct MainShell: View {
         "\(session.activeId ?? "")|\(session.client != nil)|\(session.profile?.extensions.joined(separator: ",") ?? "-")"
     }
 
-    /// Every tab's stack, each keeping its pages while another tab is in front. Changing tab,
-    /// the new one fades in a touch after the old one fades out, growing from 0.97 into place;
-    /// nothing slides.
+    /// Every tab's stack, each keeping its pages while another tab is in front. The system style
+    /// keeps the system `TabView` and its own transition. The floating glass style keeps a plain
+    /// stack and Octo's original bar in `BarHost`, with the system's fade and scale run on the
+    /// navigation layers so no tab bar sits behind it and a tap answers at once.
+    @ViewBuilder
     private var tabs: some View {
-        ZStack {
-            ForEach(AppTab.allCases, id: \.self) { item in
-                ShellTab(item: item, front: item == tab, leaves: item == leaving, covered: pagesCovered,
-                         reselects: reselects[item, default: 0], path: paths[item] ?? NavigationPath(),
-                         setPath: { paths[item] = $0 }, goHome: { select(.home) })
-                    .equatable()
+        if settings.tabBarStyle == .floatingGlass {
+            ZStack {
+                ForEach(AppTab.allCases, id: \.self) { item in
+                    floatingTab(item)
+                }
             }
+            .environment(\.barCovered, playerOpen && hasTrack)
+            .onChange(of: playerOpen && hasTrack, initial: true) { _, open in playerShown(open) }
+        } else {
+            TabView(selection: tabSelection) {
+                Tab("Home", systemImage: SettingsIcon.home, value: AppTab.home) {
+                    tabContent(.home)
+                }
+                Tab("Search", systemImage: SettingsIcon.search, value: AppTab.search) {
+                    tabContent(.search)
+                }
+                Tab("Library", systemImage: SettingsIcon.library, value: AppTab.library) {
+                    tabContent(.library)
+                }
+                Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
+                    tabContent(.settings)
+                }
+                .badge(serverUpdates.showsDot ? 1 : 0)
+            }
+            .tint(OctoColor.accent)
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .octoBottomAccessory(isEnabled: player.current != nil && selectionBar.selecting == nil) {
+                MiniPlayerAccessory(open: openPlayer)
+            }
+            .toolbar(selectionBar.selecting != nil ? .hidden : .visible, for: .tabBar)
+            .environment(\.barCovered, playerOpen && hasTrack)
+            .onChange(of: playerOpen && hasTrack, initial: true) { _, open in playerShown(open) }
         }
+    }
+
+    /// One tab's stack for the system tab view.
+    private func tabContent(_ item: AppTab) -> some View {
+        TabContent(item: item, path: paths[item] ?? NavigationPath(),
+                   setPath: { paths[item] = $0 },
+                   front: tab == item, covered: pagesCovered, bottomExtra: 0)
+    }
+
+    /// One tab's stack for the floating glass bar.
+    private func floatingTab(_ item: AppTab) -> some View {
+        let front = tab == item
+        let leaves = leaving == item
+        return FloatingTab(item: item, front: front, leaves: leaves, covered: pagesCovered,
+                           path: paths[item] ?? NavigationPath(), setPath: { paths[item] = $0 },
+                           bottomExtra: selectionBar.selecting == nil ? ShellMeasures.floatingBarInset : 0,
+                           showsBackdrop: !(leaving != nil && (front || leaves)),
+                           onLeaveEnd: { finishLeaving(item) })
+            .equatable()
+    }
+
+    /// The leaving tab's fade finished: restore the front tab's outer backdrop and let the old tab
+    /// wrapper hide, unless a newer switch has already taken over the leaving slot.
+    private func finishLeaving(_ item: AppTab) {
+        guard leaving == item else { return }
+        leaving = nil
     }
 
     /// Brings every tab's stack back as it was when the scene was last kept, unless recent instant
@@ -373,19 +457,27 @@ struct MainShell: View {
         paths = restored
     }
 
-    /// A tab tapped. The tab in use goes back to its first page, or, already there, scrolls it
-    /// to the top; another tab comes to the front as it was left. Either folds the bar's small
-    /// player back into the round button.
+    /// The tab view's selection. Choosing the tab already in use asks for its first page again,
+    /// as a tap on the active tab does on iOS; a different tab switches to it.
+    private var tabSelection: Binding<AppTab> {
+        Binding(get: { tab }, set: { chosen in
+            if chosen == tab { select(chosen) } else { tab = chosen }
+        })
+    }
+
+    /// A tab asked for from code: its first page, or the tab itself. Taps on the system bar go
+    /// through `tabSelection`; the floating bar calls this directly. Either folds the floating
+    /// bar's small player back into the round button.
     private func select(_ item: AppTab) {
         bar.player = false
         if item == tab {
             if paths[item]?.isEmpty == false {
                 paths[item] = NavigationPath()
-            } else {
-                reselects[item, default: 0] += 1
+            } else if settings.tabBarStyle == .floatingGlass {
+                reselects += 1
             }
         } else {
-            leaving = tab
+            if settings.tabBarStyle == .floatingGlass { leaving = tab }
             tab = item
         }
     }
@@ -429,7 +521,7 @@ struct MainShell: View {
         FullRate.hold(ms: 700)
         PlayerMotion.shared.moved(for: open ? PlayerMotionClock.openSeconds : PlayerMotionClock.closeSeconds)
         if open {
-            if playerMounted { playerOpening += 1 }
+            playerOpening += 1
             playerMounted = true
             pagesCovered = true
             return
@@ -472,21 +564,13 @@ struct MainShell: View {
     }
 }
 
-/// Whether the bar shows the small player instead of the tabs. Only the bar reads it, so opening
-/// and closing the small player never lays the pages out again.
-@MainActor
-@Observable
-final class BarMode {
-    /// Nil until something in this launch sets it: the bar then shows what the scene last showed.
-    var player: Bool?
-}
-
-/// The bar with what only it watches: whether the small player shows, kept through a relaunch of
-/// the scene, and the film the song tints its glass with.
+/// The floating bar with what only it watches: whether the small player shows, kept through a
+/// relaunch of the scene, and the film the song tints its glass with.
 private struct BarHost: View {
     let mode: BarMode
     let tab: AppTab
     let select: (AppTab) -> Void
+    let dragSelect: (AppTab) -> Void
     let roundButton: () -> Void
     let openPlayer: () -> Void
     @SceneStorage("bar.player") private var saved = false
@@ -497,41 +581,67 @@ private struct BarHost: View {
 
     var body: some View {
         let film = BarFilm.color(settings: ambience, store: colorStore, player: player, palette: palette)
-        OctoBar(tab: tab, playerMode: mode.player ?? saved, select: select, roundButton: roundButton,
-                showTabs: { mode.player = false }, openPlayer: openPlayer, film: film)
+        OctoBar(tab: tab, playerMode: mode.player ?? saved, select: select, dragSelect: dragSelect,
+                roundButton: roundButton, showTabs: { mode.player = false }, openPlayer: openPlayer, film: film)
             .animation(.octoTween(fixed: AmbientTiming.crossMs), value: film)
             .onChange(of: mode.player) { _, now in if let now { saved = now } }
             .task(id: player.current != nil) { if player.current != nil { await WashGPU.prepare() } }
     }
 }
 
-/// One tab's stack. It is drawn again only for what changes about this tab, so a change of tab
-/// draws the two it is between and no others, and the shell being drawn again draws none.
-private struct ShellTab: View, Equatable {
+/// One tab's stack in the system tab view. The stack is drawn again only for a change of its own
+/// pages; the small wake view follows whether this tab is in front and uncovered.
+private struct TabContent: View {
     let item: AppTab
-    let front: Bool
-    /// It was in front before the last change, still there while it fades.
-    let leaves: Bool
-    let covered: Bool
-    let reselects: Int
     let path: NavigationPath
     let setPath: (NavigationPath) -> Void
-    let goHome: () -> Void
+    let front: Bool
+    let covered: Bool
+    let bottomExtra: CGFloat
+    @State private var wake = TabWake()
 
+    var body: some View {
+        TabStack(item: item, path: path, setPath: setPath, wake: wake, bottomExtra: bottomExtra, stackBox: nil)
+            .equatable()
+            .background { PageBackdrop(page: item.rootPage, route: nil) }
+            .background { WakeSetter(active: front && !covered, wake: wake) }
+    }
+}
+
+/// One tab in the floating glass bar's plain stack. It is drawn again only for its own pages or
+/// when it is coming or going; the navigation layer runs the fade and scale as a finished picture.
+private struct FloatingTab: View, Equatable {
+    let item: AppTab
+    let front: Bool
+    /// It was in front before the last change: coming straight back, it is already full size.
+    let leaves: Bool
+    let covered: Bool
+    let path: NavigationPath
+    let setPath: (NavigationPath) -> Void
+    let bottomExtra: CGFloat
+    /// The backdrop behind the whole stack stays out of a tab cross-fade, so the incoming tab's
+    /// backdrop does not cover the outgoing tab while both fade. The stack's own page backdrops
+    /// still cross-fade with their layers.
+    let showsBackdrop: Bool
+    let onLeaveEnd: () -> Void
     @State private var stackBox = TabStackBox()
     @State private var wake = TabWake()
 
-    nonisolated static func == (a: ShellTab, b: ShellTab) -> Bool {
-        a.item == b.item && a.front == b.front && a.leaves == b.leaves && a.reselects == b.reselects && a.path == b.path
+    nonisolated static func == (a: FloatingTab, b: FloatingTab) -> Bool {
+        a.item == b.item && a.front == b.front && a.leaves == b.leaves && a.path == b.path
+            && a.bottomExtra == b.bottomExtra && a.showsBackdrop == b.showsBackdrop
             && (a.front && !a.covered) == (b.front && !b.covered)
     }
 
     var body: some View {
-        TabStack(item: item, reselects: reselects, path: path, setPath: setPath, goHome: goHome,
-                 stackBox: stackBox, wake: wake)
+        TabStack(item: item, path: path, setPath: setPath, wake: wake, bottomExtra: bottomExtra, stackBox: stackBox)
             .equatable()
             .background {
-                TabChange(front: front, leaves: leaves)
+                if showsBackdrop { PageBackdrop(page: item.rootPage, route: nil) }
+            }
+            .background { WakeSetter(active: front && !covered, wake: wake) }
+            .background {
+                TabChange(front: front, leaves: leaves, onLeaveEnd: onLeaveEnd)
                     .environment(\.tabStackBox, stackBox)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -539,99 +649,225 @@ private struct ShellTab: View, Equatable {
             .opacity(front || leaves ? 1 : 0)
             .allowsHitTesting(front)
             .accessibilityHidden(!front)
-            .onChange(of: front && !covered, initial: true) { _, now in wake.awake = now }
     }
 }
 
-/// The inner stack for one tab: its equality ignores `front`, `leaves`, and `covered` so switching
-/// tabs or opening the player never re-evaluates `NavigationStack` or page bars.
 private struct TabStack: View, Equatable {
     let item: AppTab
-    let reselects: Int
     let path: NavigationPath
     let setPath: (NavigationPath) -> Void
-    let goHome: () -> Void
-    let stackBox: TabStackBox
     let wake: TabWake
+    let bottomExtra: CGFloat
+    let stackBox: TabStackBox?
 
     nonisolated static func == (a: TabStack, b: TabStack) -> Bool {
-        a.item == b.item && a.reselects == b.reselects && a.path == b.path
+        a.item == b.item && a.path == b.path && a.bottomExtra == b.bottomExtra
     }
 
     var body: some View {
-        NavigationStack(path: Binding(get: { path }, set: setPath)) {
+        NavigationStack(path: Binding(get: { path }, set: { newPath in setPath(newPath) })) {
             TabRoot(item: item).equatable().rootPage(showsBar: item != .search)
+                .background { NavigationBackdrop() }
+                // The root's scroll view needs its own backdrop to show the glow through; the
+                // backdrop behind the stack keeps the glow during a push or pop. Both use the
+                // same page, so they match.
                 .background { PageBackdrop(page: item.rootPage, route: nil) }
-                .pageMotion(rootBack: item == .home ? nil : goHome)
                 .routes()
-                .environment(\.tabReselects, reselects)
-                .background(ScrollTopProbe(signal: reselects))
-                .background(TabStackProbe(box: stackBox).allowsHitTesting(false).accessibilityHidden(true))
+                .background {
+                    if let stackBox {
+                        TabStackProbe(box: stackBox).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if bottomExtra > 0 {
+                Color.clear.frame(height: bottomExtra).allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
         .environment(\.tabWake, wake)
+        .environment(\.tabID, item)
+    }
+}
+
+/// Per-tab reference to its `UINavigationController`'s root layer so `TabChange` animates the
+/// finished page without drawing the stack again.
+@MainActor
+final class TabStackBox {
+    weak var navigationLayer: CALayer?
+}
+
+/// Captures the owning `UINavigationController.view.layer` inside `TabStack` once when mounted.
+struct TabStackProbe: UIViewRepresentable {
+    let box: TabStackBox
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        view.box = box
+        return view
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        view.box = box
+        view.record()
+    }
+
+    final class Probe: UIView {
+        weak var box: TabStackBox?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            record()
+        }
+
+        func record() {
+            guard window != nil else { return }
+            var responder: UIResponder? = self
+            while let current = responder, !(current is UINavigationController) { responder = current.next }
+            if let layer = (responder as? UINavigationController)?.view.layer {
+                box?.navigationLayer = layer
+            }
+        }
+    }
+}
+
+/// A change of tab in the floating glass bar: the stack coming to the front fades in and grows
+/// from just under full size, and the one leaving fades out. The system moves both as finished
+/// pictures; run as a view's animation, every page would be laid out again for each frame. There
+/// is no delay, so a tap answers at once.
+struct TabChange: UIViewRepresentable {
+    let front: Bool
+    /// It was in front before the last change: coming straight back, it is already full size.
+    let leaves: Bool
+    /// Called when the leaving layer's fade finishes, so the shell can clear `leaving` on the
+    /// animation's own clock, including Reduce Motion's shorter fade.
+    let onLeaveEnd: () -> Void
+    @Environment(\.motionScale) private var motion
+    @Environment(\.tabStackBox) private var stackBox
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        probe.front = front
+        probe.stackBox = stackBox
+        probe.onLeaveEnd = onLeaveEnd
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        probe.stackBox = stackBox
+        probe.onLeaveEnd = onLeaveEnd
+        if front != probe.front {
+            if let layer = probe.targetLayer {
+                let from = layer.presentation()?.opacity ?? layer.opacity
+                if front {
+                    Self.run(on: layer, "opacity", from: probe.leaves ? from : 0, to: 1, motion.ms(200), OctoEasing.standard)
+                    if !probe.leaves {
+                        Self.run(on: layer, "transform.scale", from: Float(motion.scale(0.97)), to: 1, motion.ms(240), OctoEasing.spring)
+                    }
+                } else if leaves {
+                    Self.run(on: layer, "opacity", from: from, to: 0, motion.ms(200), OctoEasing.standard,
+                             completion: probe.onLeaveEnd)
+                }
+            } else if !front, leaves {
+                DispatchQueue.main.async(execute: probe.onLeaveEnd)
+            }
+        }
+        probe.front = front
+        probe.leaves = leaves
+    }
+
+    private static func run(on layer: CALayer, _ path: String, from: Float, to: Float, _ ms: Int, _ curve: EasingCurve,
+                            completion: (() -> Void)? = nil) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.setValue(to, forKeyPath: path)
+        CATransaction.commit()
+        guard ms > 0, from != to else {
+            layer.removeAnimation(forKey: "octo.\(path)")
+            if let completion { DispatchQueue.main.async(execute: completion) }
+            return
+        }
+        let change = CABasicAnimation(keyPath: path)
+        change.fromValue = from
+        change.toValue = to
+        change.duration = Double(ms) / 1_000
+        change.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2))
+        CATransaction.begin()
+        if let completion { CATransaction.setCompletionBlock(completion) }
+        layer.add(change, forKey: "octo.\(path)")
+        CATransaction.commit()
+    }
+
+    final class Probe: UIView {
+        var front = false
+        var leaves = false
+        var onLeaveEnd: () -> Void = {}
+        weak var stackBox: TabStackBox?
+
+        var targetLayer: CALayer? { stackBox?.navigationLayer ?? stack?.layer }
+
+        var stack: UIView? {
+            var responder: UIResponder? = self
+            while let current = responder, !(current is UINavigationController) { responder = current.next }
+            return (responder as? UINavigationController)?.view
+        }
+    }
+}
+
+/// Keeps a tab's background work awake only while the tab is in front and the player is not
+/// covering it, without drawing the tab's stack again.
+private struct WakeSetter: View {
+    let active: Bool
+    let wake: TabWake
+
+    var body: some View {
+        Color.clear
+            .onChange(of: active, initial: true) { _, now in wake.awake = now }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The small player above the tab bar while a song is loaded.
+private struct MiniPlayerAccessory: View {
+    let open: () -> Void
+
+    var body: some View {
+        MiniPlayerPill(shown: true, open: open)
+            .frame(height: ShellMeasures.barHeight)
+            .barSwipes(enabled: true, openPlayer: open)
+    }
+}
+
+private extension View {
+    /// The system's bottom accessory, hidden when no song is loaded or the selection bar takes the
+    /// bottom of the screen. The enabled form arrives in iOS 26.1; earlier systems draw nothing
+    /// when it is off.
+    @ViewBuilder
+    func octoBottomAccessory<Content: View>(isEnabled: Bool, @ViewBuilder content: () -> Content) -> some View {
+        if #available(iOS 26.1, *) {
+            tabViewBottomAccessory(isEnabled: isEnabled, content: content)
+        } else {
+            tabViewBottomAccessory {
+                if isEnabled { content() }
+            }
+        }
     }
 }
 
 /// A place at the bottom right just above the bar, 20 points in, for a small pill.
 struct AboveBarTrailing<Content: View>: View {
+    var lift: CGFloat = ShellMeasures.aboveBar
     @ViewBuilder var content: Content
 
     var body: some View {
         content
             .padding(.trailing, ShellMeasures.sideMargin)
-            .padding(.bottom, ShellMeasures.aboveBar)
+            .padding(.bottom, lift)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .ignoresSafeArea(.container, edges: .bottom)
             .ignoresSafeArea(.keyboard)
-    }
-}
-
-/// Scrolls the first page's list back to its top when its tab is tapped again there.
-private struct ScrollTopProbe: UIViewRepresentable {
-    let signal: Int
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        guard signal != context.coordinator.seen else { return }
-        context.coordinator.seen = signal
-        DispatchQueue.main.async { Self.scrollToTop(from: view) }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(seen: signal) }
-
-    final class Coordinator {
-        var seen: Int
-        init(seen: Int) { self.seen = seen }
-    }
-
-    /// Finds the nearest vertical scroll view around `view` and takes it to its top.
-    private static func scrollToTop(from view: UIView) {
-        var ancestor = view.superview
-        while let current = ancestor {
-            if let scroll = firstScroll(in: current, skipping: view) {
-                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top), animated: true)
-                return
-            }
-            ancestor = current.superview
-        }
-    }
-
-    private static func firstScroll(in root: UIView, skipping: UIView) -> UIScrollView? {
-        var queue: [UIView] = [root]
-        while !queue.isEmpty {
-            let next = queue.removeFirst()
-            if next === skipping { continue }
-            if let scroll = next as? UIScrollView, scroll.contentSize.height > scroll.bounds.height, scroll.isScrollEnabled {
-                return scroll
-            }
-            queue.append(contentsOf: next.subviews)
-        }
-        return nil
     }
 }
 

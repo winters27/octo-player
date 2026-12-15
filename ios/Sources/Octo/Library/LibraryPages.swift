@@ -148,8 +148,6 @@ struct SongsPage: View {
         }
         .barClearance()
         .inlineTitle("Songs")
-        .backAction(searching ? { closeSearch() } : nil)
-        .backStopsPicking()
         .selectableSongs(state.pickables(list), tracks: list)
         .libraryRefreshable {}
         .onAppear {
@@ -397,7 +395,6 @@ struct GenrePage: View {
         .barClearance()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         .inlineTitle(name)
-        .backStopsPicking()
         .selectableSongs(state.pickables(songs), tracks: songs)
         .task(id: "\(name)|\(library.stamp(.library, .likes, .ratings, .plays))|\(order.by.id)|\(order.descending)") {
             albums = await library.genreAlbums(name).sorted { $0.sortKey < $1.sortKey }

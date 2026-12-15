@@ -8,7 +8,6 @@ struct FoldersPage: View {
     @Environment(LibraryActions.self) private var actions
     @Environment(Session.self) private var session
     @Environment(DeviceLibrary.self) private var device
-    @Environment(\.dismiss) private var dismiss
     @State private var phone: Collapsed<LibraryTrack>?
     @State private var phoneRead = false
     /// Where the page is: nil at the start, else a source and the folders gone into.
@@ -67,8 +66,6 @@ struct FoldersPage: View {
         }
         .barClearance()
         .inlineTitle(shownNames.last ?? "Folders")
-        .backAction(trail.isEmpty ? nil : { goUp() })
-        .backStopsPicking()
         .selectableSongs(state.pickables(shownSongs), tracks: shownSongs)
         .libraryRefreshable { await rereadServer() }
         .task(id: library.stamp(.library)) {
@@ -99,11 +96,6 @@ struct FoldersPage: View {
     private func phonePath(_ track: LibraryTrack) -> [String] {
         guard let uri = track.uri, let url = URL(string: uri) else { return [] }
         return pathNames(url.deletingLastPathComponent().path)
-    }
-
-    private func goUp() {
-        note = nil
-        if !trail.isEmpty { trail.removeLast() } else { dismiss() }
     }
 
     // MARK: Header

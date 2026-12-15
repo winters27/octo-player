@@ -93,9 +93,16 @@ final class ThemeState {
         guard let scene else { return }
         let settings = themes
         let style: UIUserInterfaceStyle = settings.match ? .unspecified : (active.light ? .light : .dark)
+        let page = UIColor(resolved.color(.background))
         for window in scene.windows {
             let wanted: UIUserInterfaceStyle = window === toastWindow && playerOpen ? .dark : style
             if window.overrideUserInterfaceStyle != wanted { window.overrideUserInterfaceStyle = wanted }
+            // The page's own color behind the app view, so no part of the main window shows
+            // black. Overlay windows (the status bar over the player, the message window) stay
+            // clear, or they would cover the whole screen with this color.
+            if window !== toastWindow, window.windowLevel == .normal, window.backgroundColor != page {
+                window.backgroundColor = page
+            }
         }
     }
 
@@ -136,7 +143,7 @@ struct KeepTheme: ViewModifier {
             .overlay { LaunchFade() }
             .background { ThemeWindowProbe() }
             .onChange(of: art, initial: true) { _, seed in theme.see(art: seed) }
-            .onChange(of: WindowStyleAsk(themes: prefs.themes, active: theme.active), initial: true) { _, _ in theme.styleWindows() }
+            .onChange(of: WindowStyleAsk(themes: prefs.themes, active: theme.active, page: palette.page), initial: true) { _, _ in theme.styleWindows() }
     }
 
     /// The cover's most vivid color, or none for music without artwork or before it is read.
@@ -148,6 +155,7 @@ struct KeepTheme: ViewModifier {
     private struct WindowStyleAsk: Equatable {
         let themes: ThemeSettings
         let active: ThemeChoice
+        let page: UInt32
     }
 }
 

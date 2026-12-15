@@ -41,26 +41,45 @@ import Testing
     /// Red when the shell reads the bar's mode again, so opening the small player lays out every page.
     @Test func onlyTheBarReadsItsMode() throws {
         let code = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
-        let shell = try Self.part(code, from: "struct MainShell: View", to: "final class BarMode")
+        let shell = try Self.part(code, from: "struct MainShell: View", to: "private struct BarHost")
         let reads = shell.components(separatedBy: "bar.player").dropFirst().filter { !$0.hasPrefix(" = ") }
         #expect(reads.isEmpty)
         #expect(!shell.contains("BarFilm.color("))
-        #expect(shell.contains("ShellTab(item: item"))
-        #expect(code.contains("private struct ShellTab: View, Equatable"))
+        let host = try Self.part(code, from: "private struct BarHost", to: "private struct TabContent")
+        #expect(host.contains("mode.player ?? saved"))
+        #expect(code.contains("private struct TabContent: View {"))
+        #expect(code.contains("private struct FloatingTab: View, Equatable"))
+        #expect(code.contains("private struct TabStack: View, Equatable"))
     }
 
-    /// Red when a change of tab is a view's animation again, which lays the page out and draws its
-    /// words for every frame; the system fades and scales the finished page instead.
+    /// Red when the floating glass bar loses its native-like layer transition, or brings back a
+    /// system `TabView` bar behind the custom glass, or animates pages as SwiftUI views.
     @Test func aChangeOfTabIsRunByTheSystem() throws {
         let shell = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
-        let tab = try Self.part(shell, from: "private struct ShellTab", to: "struct AboveBarTrailing")
-        #expect(tab.contains("TabChange(front: front, leaves: leaves)"))
-        #expect(tab.contains(".opacity(front || leaves ? 1 : 0)"))
-        #expect(!tab.contains(".scaleEffect("))
-        #expect(!tab.contains(".animation("))
-        let motion = try MemorySourceTests.code("Octo/Shell/PageMotion.swift")
-        #expect(motion.contains("from: Float(motion.scale(0.97)), to: 1, motion.ms(260), OctoEasing.spring)"))
-        #expect(motion.contains("motion.ms(220), OctoEasing.standard, delay: motion.ms(40))"))
+        let tabs = try Self.part(shell, from: "private var tabs: some View", to: "private func tabContent")
+        let split = try #require(tabs.range(of: "} else {"))
+        let floatingBranch = String(tabs[..<split.lowerBound])
+        let systemBranch = String(tabs[split.upperBound...])
+        #expect(floatingBranch.contains("ZStack {"))
+        #expect(floatingBranch.contains("floatingTab(item)"))
+        #expect(!floatingBranch.contains("TabView"))
+        #expect(!floatingBranch.contains(".toolbar("))
+        #expect(systemBranch.contains("TabView(selection: tabSelection)"))
+        #expect(systemBranch.contains(".octoBottomAccessory(isEnabled: player.current != nil && selectionBar.selecting == nil)"))
+        #expect(!tabs.contains(".scaleEffect("))
+        #expect(!tabs.contains(".animation("))
+        let floating = try Self.part(shell, from: "private struct FloatingTab", to: "private struct TabStack")
+        #expect(floating.contains(".equatable()"))
+        #expect(floating.contains(".opacity(front || leaves ? 1 : 0)"))
+        #expect(floating.contains("TabChange(front: front, leaves: leaves, onLeaveEnd: onLeaveEnd)"))
+        #expect(!floating.contains(".animation("))
+        let change = try Self.part(shell, from: "struct TabChange", to: "private struct WakeSetter")
+        #expect(change.contains("layer.presentation()?.opacity ?? layer.opacity"))
+        #expect(change.contains("CABasicAnimation(keyPath: path)"))
+        #expect(change.contains("transform.scale"))
+        #expect(change.contains("CATransaction.setCompletionBlock(completion)"))
+        #expect(!change.contains("delay:"))
+        #expect(!change.contains("beginTime"))
     }
 
     /// Red when a system list has to make every row of a library to count them again, which held the
@@ -188,9 +207,10 @@ import Testing
         let shell = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
         #expect(shell.contains("private struct TabStack: View, Equatable"))
         #expect(shell.contains("@Observable\nfinal class TabWake"))
-        let stack = try Self.part(shell, from: "private struct TabStack", to: "struct AboveBarTrailing")
-        #expect(stack.contains("a.item == b.item && a.reselects == b.reselects && a.path == b.path"))
-        #expect(stack.contains("TabStackProbe(box: stackBox)"))
+        let stack = try Self.part(shell, from: "private struct TabStack", to: "private struct WakeSetter")
+        #expect(stack.contains("a.item == b.item && a.path == b.path && a.bottomExtra == b.bottomExtra"))
+        #expect(stack.contains(".environment(\\.tabWake, wake)"))
+        #expect(shell.contains("private struct WakeSetter: View"))
     }
 
     /// Red when typing in Search invalidates filter menus or results on every character.

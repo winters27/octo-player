@@ -87,7 +87,7 @@ struct PageHeader: View {
     nonisolated private static let space = "pageHeader"
 
     /// The room before the button's place, so the button's middle sits where the bar puts it.
-    private var roomLead: CGFloat { max(0, BarMetrics.shared.back.x - barButtonSide / 2 - (top?.headerLeft ?? 0)) }
+    private var roomLead: CGFloat { max(0, BarMetrics.back.x - barButtonSide / 2 - (top?.headerLeft ?? 0)) }
 
     /// Whether the count fits on the title's line beside the whole title.
     private var showsCount: Bool {

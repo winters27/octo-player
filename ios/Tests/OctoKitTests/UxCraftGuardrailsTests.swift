@@ -21,10 +21,11 @@ import Testing
 
     @Test func downloadsPillBlocksHitTestingWhilePlayerIsOpen() throws {
         let mainShell = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
-        let pillStart = try #require(mainShell.range(of: "AboveBarTrailing {")?.lowerBound)
-        let afterPill = String(mainShell[pillStart...].prefix(320))
-        #expect(afterPill.contains("DownloadsPill()"))
-        #expect(afterPill.contains(".allowsHitTesting(!(playerOpen && hasTrack))"))
+        let pillStart = try #require(mainShell.range(of: "AboveBarTrailing(")?.lowerBound)
+        let pillEnd = try #require(mainShell.range(of: "SelectionBarHost()", range: pillStart..<mainShell.endIndex)?.lowerBound)
+        let pill = String(mainShell[pillStart..<pillEnd])
+        #expect(pill.contains("DownloadsPill()"))
+        #expect(pill.contains(".allowsHitTesting(!(playerOpen && hasTrack))"))
     }
 
     @Test func playerStatusBarSitsBelowToastWindowAndDefersToPresentedSheets() throws {

@@ -151,7 +151,7 @@ func railTargets(_ headings: [String]?) -> [RailStop] {
 
 extension View {
     /// The letter rail beside a long list ordered by name, clear of the system bar above and the
-    /// floating bar below.
+    /// tab bar and player accessory below.
     func letterRail(_ headings: [String]?, count: Int, byName: Bool, jump: @escaping (Int) -> Void) -> some View {
         modifier(LetterRailPlace(headings: headings, count: count, byName: byName, jump: jump))
     }
@@ -380,7 +380,6 @@ struct FavoritesView: View {
         }
         .barClearance()
         .inlineTitle("Favorites")
-        .backStopsPicking()
         .selectableSongs(state.pickables(songs ?? []), tracks: songs ?? [])
         .libraryRefreshable {}
         .task(id: "\(library.stamp(.library, .likes, .favorites))|\(state.order(.liked).by.id)|\(state.order(.liked).descending)|\(state.order(.favorites).by.id)|\(state.order(.favorites).descending)") {

@@ -24,6 +24,8 @@ final class AppSettings {
     private(set) var outputTimings: [String: Int]
     private(set) var listenBrainz: ListenBrainzPrefs
     private(set) var playlistCovers: PlaylistCoverStyle
+    /// The bottom tab bar's look: the floating glass pill by default, or the system's own.
+    private(set) var tabBarStyle: TabBarStyle
     /// Phone music folders left out of the library, by name.
     private(set) var excludedFolders: Set<String>
     private(set) var checkUpdatesAutomatically: Bool
@@ -63,6 +65,7 @@ final class AppSettings {
         outputTimings = Self.readOutputTimings(lyricsStore)
         listenBrainz = ListenBrainzPrefs()
         playlistCovers = PlaylistCoverStyle.stored(playlistArtStore.string(forKey: Keys.playlistCovers), or: .designed)
+        tabBarStyle = TabBarStyle.stored(playerStore.string(forKey: Keys.tabBarStyle), or: .defaultStyle)
         excludedFolders = Set(libraryStore.stringArray(forKey: Keys.excludedFolders) ?? [])
         checkUpdatesAutomatically = updatesStore.object(forKey: Keys.checkAutomatically) as? Bool ?? true
         earlyVersions = updatesStore.object(forKey: Keys.earlyVersions) as? Bool ?? false
@@ -452,6 +455,12 @@ final class AppSettings {
         playlistCovers = style
     }
 
+    func setTabBarStyle(_ style: TabBarStyle) {
+        guard style != tabBarStyle else { return }
+        playerStore.set(style.storedName, forKey: Keys.tabBarStyle)
+        tabBarStyle = style
+    }
+
     func setFolderIncluded(_ name: String, _ included: Bool) {
         if included { excludedFolders.remove(name) } else { excludedFolders.insert(name) }
         libraryStore.set(excludedFolders.sorted(), forKey: Keys.excludedFolders)
@@ -599,6 +608,7 @@ final class AppSettings {
         static let earlyVersions = "early_versions"
 
         static let playlistCovers = "playlist_covers"
+        static let tabBarStyle = "tab_bar_style"
         static let excludedFolders = "excluded_folders"
     }
 

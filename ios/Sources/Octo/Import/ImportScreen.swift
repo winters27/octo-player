@@ -27,7 +27,6 @@ struct ImportScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .barClearance()
-        .backAction(shownList == nil ? nil : { if let model { model.close() } })
         .onAppear {
             let model = model ?? makeModel()
             self.model = model

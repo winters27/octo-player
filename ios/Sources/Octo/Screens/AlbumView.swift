@@ -68,7 +68,6 @@ struct AlbumView: View {
         .barClearance()
         .inlineTitle(shown?.title ?? online?.name ?? album.name)
         .pageArtwork(.album(album), shown.flatMap { coverRef(of: $0.artwork) } ?? album.coverArt)
-        .backStopsPicking()
         .selectableSongs(state.pickables(listed), tracks: listed)
         .libraryRefreshable {}
         .task(id: "\(album.id)|\(library.stamp(.library, .ratings, .finds))") { await read() }
@@ -1069,8 +1068,6 @@ struct PlaylistPage: View {
         .environment(\.editMode, $editMode)
         .barClearance()
         .inlineTitle(summary?.name ?? "")
-        .backAction(reordering ? { editMode = .inactive } : nil)
-        .backStopsPicking()
         .selectableSongs(state.pickables(rows), tracks: rows.map(\.track), onRemove: summary.map(takesOut) == true ? { picked in
             guard let summary else { return }
             actions.remove(picked.compactMap { Int64($0.key) }, from: summary)

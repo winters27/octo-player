@@ -36,8 +36,8 @@ final class Router {
     enum DriveRequest: Equatable {
         case tab(AppTab)
         case openPlayer, closePlayer, lyrics
-        /// The bar's small player shown, the tabs shown again, the tab in use tapped again, back.
-        case barPlayer, showTabs, reselect, back
+        /// The tab in use tapped again, back.
+        case reselect, back
     }
 
     /// The full player opens on its lyrics when this is set; it clears it.

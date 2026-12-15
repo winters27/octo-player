@@ -168,6 +168,10 @@ public enum SettingsIndex {
                                                  section: "Accent color")
     public static let glassTint = SettingEntry("accent_glass", .appearance, "Color the glass", "The bar, glass buttons and toasts take the accent too",
                                                ["glass", "glaze", "frosted", "bar", "tint", "accent", "color", "colour", "theme"], section: "Accent color")
+    public static let tabBarStyle = SettingEntry("tab_bar_style", .appearance, TabBarStyle.settingName,
+                                                 "A floating glass pill you can drag between tabs, or the system tab bar",
+                                                 ["tab", "tabs", "tab bar", "bar", "navigation", "liquid glass", "floating", "pill", "icons",
+                                                  "drag", "swipe", "bottom"], section: "Tabs")
     public static let reduceMotion = SettingEntry("reduce_motion", .appearance, "Reduce motion", "What moves only for show holds still",
                                                   ["animation", "animations", "accessibility", "still", "calm", "motion sickness"], section: "Motion")
 
@@ -357,7 +361,7 @@ public enum SettingsIndex {
     ] + sound + [
         theme, themeMatch, ambient, ambientHome, ambientLibrary, ambientSearch, ambientSettings, ambientBar, ambientPageArtwork, homeSections,
         playerBackground, animatedArt, liveBackground, backgroundBrightnessCap, backgroundSaturation, backgroundContrast, backgroundUseBpm,
-        backgroundSpeed, backgroundFps, playlistCovers, accentColor, glassTint, reduceMotion,
+        backgroundSpeed, backgroundFps, playlistCovers, accentColor, glassTint, tabBarStyle, reduceMotion,
         phoneAccess, phoneSongs, rescan, libraryOnly, musicFolders,
         connectServer, yourServers, addServer, serverAddress, serverConnection, serverUser, serverMusicFolder, editConnection,
         changePassword, serverKind, serverAnswer, serverScan, octoAdmin, importMusic, family, signInElsewhere, lastSynced, syncNow,

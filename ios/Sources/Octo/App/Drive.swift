@@ -14,7 +14,6 @@ import UIKit
 ///   its first page, or scrolls it to the top)
 /// - `reselect` taps the tab in use again; `back` goes back once
 /// - `scroll:POINTS` scrolls the page in front down by POINTS (400 when left out)
-/// - `barplayer` grows the bar's small player; `showtabs` folds it back into the round button
 /// - `player` opens the full player, `close` closes it, `lyrics` opens its lyrics
 /// - `player:STATE` opens the full player in a state: `player:queue` (Up next), `player:sleep`
 ///   (the sleep card's popover), `player:sleep:MINUTES` (a countdown started, then the card),
@@ -89,8 +88,6 @@ enum Drive {
             case "tab": if let tab = AppTab(rawValue: value) { router.drive = .tab(tab) }
             case "reselect": router.drive = .reselect
             case "back": router.drive = .back
-            case "barplayer": router.drive = .barPlayer
-            case "showtabs": router.drive = .showTabs
             case "player":
                 router.drive = .openPlayer
                 if !value.isEmpty {

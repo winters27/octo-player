@@ -695,6 +695,7 @@ struct NowPlayingView: View {
         #if DEBUG
         FlightProbe.note("player arrives")
         #endif
+        entrance.closing = false
         PlayerMotion.shared.moved(for: PlayerMotionClock.openSeconds)
         flight.playerOpening(flightKey(player.current))
         showLyrics(lyrics.open, animated: false)

@@ -25,6 +25,7 @@ struct QueueEntry: Identifiable, Equatable {
 enum QueuePlace { case played, now, coming }
 
 private let queueRowHeight: CGFloat = 56
+private let queueRowShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
 
 /// Up next, in a sheet: the songs already played, the song on now in its own card, and the songs
 /// to come in the order they play. A song to come can be dragged by its handle to another place
@@ -152,7 +153,7 @@ struct QueueSheet: View {
             .octoGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true)
         }
         .buttonStyle(PressScale())
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
         .padding(.bottom, 6)
         .accessibilityLabel("Radio mix, \(percent)% discovery")
     }
@@ -160,10 +161,18 @@ struct QueueSheet: View {
     // MARK: Heading and tools
 
     /// The listener's own songs still to come, "N songs · length", and how many Autoplay added.
-    /// The cards the songs to come and the song on now sit on: the page and the card a little lit
-    /// with the accent.
-    private var comingFill: Color { palette.color(.background).mix(with: palette.color(.accent), by: 0.05) }
-    private var nowFill: Color { palette.color(.backgroundTertiary).mix(with: palette.color(.accent), by: 0.12) }
+    /// Every queue row uses the same glass card: the song on now carries a faint accent tint,
+    /// while played and coming rows stay clear, so no row is a flat solid color.
+    private var nowFilm: Color { palette.color(.accent).opacity(0.16) }
+
+    /// One row's inner glass card, with the shape its context menu and swipe preview share.
+    private func queueCard<Content: View>(film: Color, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 8)
+            .octoGlass(queueRowShape, film: film)
+            .contentShape(.contextMenuPreview, queueRowShape)
+            .contentShape(Rectangle())
+    }
 
     private func summary(_ coming: [QueueEntry]) -> String {
         let own = coming.filter { $0.source != .autoplay }
@@ -224,48 +233,47 @@ struct QueueSheet: View {
     // MARK: Rows
 
     private func playedRow(_ entry: QueueEntry) -> some View {
-        QueueSongRow(song: entry.song)
-            .opacity(0.5)
-            .padding(.horizontal, 20)
-            .contentShape(.contextMenuPreview, Rectangle())
-            .contentShape(Rectangle())
-            .onTapGesture { player.jump(toKey: entry.id) }
-            .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
-            .accessibilityAction(named: "Play") { player.jump(toKey: entry.id) }
-            .id(entry.id)
+        queueCard(film: .clear) {
+            QueueSongRow(song: entry.song)
+        }
+        .opacity(0.5)
+        .onTapGesture { player.jump(toKey: entry.id) }
+        .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .accessibilityAction(named: "Play") { player.jump(toKey: entry.id) }
+        .id(entry.id)
     }
 
     private func nowRow(_ entry: QueueEntry) -> some View {
-        QueueSongRow(song: entry.song)
-            .padding(.horizontal, 8)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(nowFill))
-            .octoGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), film: .clear)
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .id(entry.id)
+        queueCard(film: nowFilm) {
+            QueueSongRow(song: entry.song)
+        }
+        .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .id(entry.id)
     }
 
     private func comingRow(_ entry: QueueEntry, offset: Int, count: Int) -> some View {
         let moving = drag?.key == entry.id
         return SwipeAway(enabled: drag == nil, onRemove: { remove(entry) }) {
-            QueueSongRow(song: entry.song) {
-                if entry.source == .autoplay {
-                    Text("Autoplay").font(.octoCaption).foregroundStyle(OctoColor.textMuted).lineLimit(1)
-                }
-                if !player.shuffled {
-                    ReorderHandle()
-                        .gesture(reorder(entry, offset: offset, count: count))
+            queueCard(film: .clear) {
+                QueueSongRow(song: entry.song) {
+                    if entry.source == .autoplay {
+                        Text("Autoplay").font(.octoCaption).foregroundStyle(OctoColor.textMuted).lineLimit(1)
+                    }
+                    if !player.shuffled {
+                        ReorderHandle()
+                            .gesture(reorder(entry, offset: offset, count: count))
+                    }
                 }
             }
-            .padding(.horizontal, 20)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(comingFill))
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(Rectangle())
             .onTapGesture { player.jump(toKey: entry.id) }
             .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
         .elevation3Shape(moving)
         .offset(y: moving ? (drag?.lift ?? 0) : 0)
         .zIndex(moving ? 1 : 0)
@@ -525,7 +533,7 @@ private struct SwipeAway<Content: View>: View {
             .background(alignment: .trailing) {
                 if offset < 0 {
                     ZStack(alignment: .trailing) {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0xEF4444, opacity: 0.25))
+                        queueRowShape.fill(Color(hex: 0xEF4444, opacity: 0.25))
                         IconView(.delete, size: 22, color: .white)
                             .padding(.trailing, 24)
                             .accessibilityLabel("Remove")

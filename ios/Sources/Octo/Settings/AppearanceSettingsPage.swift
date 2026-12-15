@@ -42,6 +42,11 @@ struct AppearanceSettingsPage: View {
             SettingsGroup(title: "Home", icon: SettingsIcon.home) {
                 LinkRow(SettingsIndex.homeSections, helper: homeSectionsSummary(settings.homeSections), to: Route.homeSections)
             }
+            SettingsGroup(title: "Tabs", icon: SettingsIcon.layout) {
+                ChoiceRow(SettingsIndex.tabBarStyle, value: settings.tabBarStyle.label, question: SettingsQuestion(
+                    SettingsIndex.tabBarStyle.title, TabBarStyle.allCases, current: settings.tabBarStyle,
+                    answer: { SettingsAnswer($0.label, $0.detail) }, pick: settings.setTabBarStyle))
+            }
             playerBackground(prefs)
             SettingsGroup(title: "Playlists", icon: SettingsIcon.playlists) {
                 ChoiceRow(SettingsIndex.playlistCovers, value: settings.playlistCovers.label, question: SettingsQuestion(

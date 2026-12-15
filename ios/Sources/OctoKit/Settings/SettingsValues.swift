@@ -935,6 +935,33 @@ public enum PlaylistCoverStyle: String, StoredChoice, Codable {
     }
 }
 
+// MARK: Tabs
+
+/// The app's bottom tab bar: Octo's original floating Liquid Glass bar with a translucent
+/// draggable selection, or the system's own.
+public enum TabBarStyle: String, StoredChoice, Codable {
+    case floatingGlass = "FloatingGlass"
+    case system = "System"
+
+    /// The style a device gets before it chooses one: Octo's floating glass bar.
+    public static let defaultStyle = TabBarStyle.floatingGlass
+    public static let settingName = "Tab bar"
+
+    public var label: String {
+        switch self {
+        case .system: "System"
+        case .floatingGlass: "Floating glass"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .system: "Apple's Liquid Glass tab bar, with icons and labels."
+        case .floatingGlass: "Octo's original floating glass bar. Drag the selection across the tabs."
+        }
+    }
+}
+
 // MARK: Scrobbling
 
 /// Which plays are sent: all of them, or only those the server never hears, so a server that
