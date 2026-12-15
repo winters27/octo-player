@@ -135,9 +135,32 @@ import Testing
         #expect(shown == 0)
     }
 
+    @Test func pollWithNegativeTriesDoesNotTrap() async {
+        var asks = 0
+        var shown = 0
+        await pollAlbumFillIn(
+            tries: -1,
+            pending: \.pending,
+            wait: { _ in },
+            ask: {
+                asks += 1
+                return Listing(songs: ["lib1"], pending: true)
+            },
+            show: { _ in shown += 1 }
+        )
+        #expect(asks == 0)
+        #expect(shown == 0)
+    }
+
     @Test func albumViewWiresFillInPolling() throws {
         let view = try SourceText.read("Octo/Screens/AlbumView.swift")
         #expect(view.contains("pollAlbumFillIn("))
+        #expect(view.contains("askOnline()"))
+        #expect(view.contains("currentServerKey"))
+        #expect(view.contains("ForEach(discs, id: \\.number)"))
+        #expect(view.contains("ForEach(disc.items)"))
+        #expect(view.contains("ForEach(indexedSongs)"))
+        #expect(!view.contains("ForEach(disc.positions, id: \\.self)"))
         let discovery = try SourceText.read("Octo/Data/ServerDiscovery.swift")
         #expect(discovery.contains("album.octoFillInPending"))
     }

@@ -169,6 +169,30 @@ class AlbumFillInTest {
     }
 
     @Test
+    fun followStopsEarlyOnceFilledInSongsArrive() = runTest {
+        val answers = ArrayDeque(
+            listOf(
+                Listing(listOf("lib1", "find2", "find3"), pending = false),
+                Listing(listOf("never-asked"), pending = false),
+            ),
+        )
+        val askedAt = mutableListOf<Long>()
+        var latest = listOf("lib1")
+        followAlbumFillIn(
+            first = Listing(listOf("lib1"), pending = true),
+            pending = { it.pending },
+            ask = {
+                askedAt += currentTime
+                answers.removeFirst()
+            },
+            show = { latest = it.songs },
+        )
+        assertEquals(listOf(1_500L), askedAt)
+        assertEquals(listOf("lib1", "find2", "find3"), latest)
+        assertEquals(1, answers.size)
+    }
+
+    @Test
     fun followPropagatesCancellationFromAsk() = runTest {
         var caught: CancellationException? = null
         try {

@@ -19,6 +19,7 @@ public func pollAlbumFillIn<Answer>(
     ask: () async -> Answer?,
     show: (Answer) -> Void
 ) async {
+    guard tries >= 0 else { return }
     for tried in 0...tries {
         if tried > 0 {
             do { try await wait(gap) } catch { return }

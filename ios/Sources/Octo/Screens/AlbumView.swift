@@ -24,6 +24,8 @@ struct AlbumView: View {
     @State private var serverKey = ""
     /// Bumped when a downloaded find arrives so the server listing is asked again.
     @State private var serverRound = 0
+    /// Which `album.id` has finished `library.resolveAlbum`, so the online fallback waits for it.
+    @State private var resolvedAlbumId: String?
     @State private var arrivalTask: Task<Void, Never>?
     @State private var more: [LibraryAlbum] = []
     @State private var highlight: String?
@@ -41,9 +43,11 @@ struct AlbumView: View {
 
     private var awake: Bool { tabWake?.awake ?? fallbackAwake }
 
+    private var currentServerKey: String { "\(shown?.id ?? "")|\(session.activeId ?? "")" }
+
     /// The server's listing with songs found online in their places, when it lists any.
     private var whole: [LibraryTrack]? {
-        guard serverSongs.contains(where: \.isFound) else { return nil }
+        guard !serverKey.isEmpty, serverKey == currentServerKey, serverSongs.contains(where: \.isFound) else { return nil }
         var adoptions: [String: String] = [:]
         for (serverId, trackId) in downloads.adoptions ?? [:] { adoptions[findId(serverId)] = trackId }
         return wholeAlbum(tracks, server: serverSongs, adoptions: adoptions)
@@ -87,6 +91,7 @@ struct AlbumView: View {
         .libraryRefreshable {}
         .task(id: "\(album.id)|\(library.stamp(.library, .ratings, .finds))") { await read() }
         .task(id: "\(shown?.id ?? "")|\(library.stamp(.library))|\(session.activeId ?? "")|\(serverRound)") { await askServer() }
+        .task(id: "\(album.id)|\(resolvedAlbumId == album.id && shown == nil)|\(session.activeId ?? "")") { await askOnline() }
         .task(id: "\(shown?.id ?? "")|\(state.canShare)") { await lookUpShareAlbum() }
         .task(id: loopAlbumId) { _ = await animated.want(loopAlbumId) }
         .onChange(of: downloads.arrived) { _, _ in
@@ -112,25 +117,24 @@ struct AlbumView: View {
 
     private func read() async {
         guard let found = await library.resolveAlbum(album.id) else {
+            guard !Task.isCancelled else { return }
             shown = nil
             serverSongs = []
             serverKey = ""
-            if online == nil, let client = session.client {
-                await pollAlbumFillIn(
-                    pending: \.octoFillInPending,
-                    ask: { try? await client.album(album.id) },
-                    show: { full in
-                        animated.note(full.id, full.animatedArt)
-                        online = full
-                    }
-                )
-            }
+            if online?.id != album.id { online = nil }
+            resolvedAlbumId = album.id
             return
         }
         let loadedTracks = await library.albumTracks(found.id)
         guard !Task.isCancelled else { return }
+        if shown?.id != found.id {
+            serverSongs = []
+            serverKey = ""
+        }
         tracks = loadedTracks
         shown = found
+        online = nil
+        resolvedAlbumId = album.id
         serverAlbum = await state.data.controls.shareableAlbumId(found.id)
         more = await library.artistAlbums(found.artistId)
             .filter { $0.id != found.id }
@@ -139,6 +143,26 @@ struct AlbumView: View {
                 return ya != yb ? ya > yb : a.sortKey < b.sortKey
             }
         highlight = await mainSong(found)
+    }
+
+    /// Asks the signed-in server for an album the local library does not hold yet, polling up to
+    /// three more times, 1.5 s apart, while the server is still looking up missing tracks.
+    private func askOnline() async {
+        guard resolvedAlbumId == album.id, shown == nil, let client = session.client else { return }
+        let targetId = album.id
+        let targetServer = session.activeId
+        if online?.id != targetId { online = nil }
+        guard online == nil || online?.octoFillInPending == true else { return }
+        await pollAlbumFillIn(
+            pending: \.octoFillInPending,
+            ask: { try? await client.album(targetId) },
+            show: { full in
+                guard !Task.isCancelled, resolvedAlbumId == targetId, shown == nil, session.activeId == targetServer else { return }
+                guard online?.id == nil || online?.id == targetId else { return }
+                animated.note(full.id, full.animatedArt)
+                online = full
+            }
+        )
     }
 
     /// Asks the signed-in Octo server for this album's listing, polling up to three more times,
@@ -157,6 +181,7 @@ struct AlbumView: View {
             pending: \.pending,
             ask: { try? await state.data.discovery.libraryAlbum(trackIds) },
             show: { listing in
+                guard serverKey == key, currentServerKey == key else { return }
                 serverSongs = outsideAlbumSongs(listing.sent, listing.resolved)
             }
         )
@@ -328,7 +353,7 @@ struct AlbumView: View {
         let list = listed
         let discs = discGroups(list)
         let numbered = hasTrackNumbers(list.map(\.trackNo))
-        ForEach(Array(discs.enumerated()), id: \.offset) { _, disc in
+        ForEach(discs, id: \.number) { disc in
             if discs.count > 1 {
                 Text("Disc \(disc.number)")
                     .font(.system(size: 12, weight: .bold))
@@ -337,24 +362,36 @@ struct AlbumView: View {
                     .padding(.top, 16)
                     .padding(.bottom, 4)
             }
-            ForEach(disc.positions, id: \.self) { position in
-                let track = list[position]
+            ForEach(disc.items) { item in
+                let track = item.track
                 TrackRow(track: track, lead: numbered ? .number(track.trackNo) : .artwork, subtitle: track.artist == album.artist ? "" : track.artist,
                          context: SongMenuContext(albumId: album.id), ownership: mixed, highlighted: track.id == highlight) {
-                    actions.play(list, from: position, source: album.title)
+                    actions.play(list, from: item.position, source: album.title)
                 }
             }
         }
     }
 
+    private struct IndexedAlbumTrack: Identifiable {
+        let id: String
+        let position: Int
+        let track: LibraryTrack
+    }
+
     /// Songs by disc (no disc number counts as disc 1), discs in the order they first appear.
-    private func discGroups(_ list: [LibraryTrack]) -> [(number: Int, positions: [Int])] {
+    /// Row keys stay stable by track id (with an occurrence suffix if duplicates exist) so tracks
+    /// joining ahead do not shift existing rows' identity.
+    private func discGroups(_ list: [LibraryTrack]) -> [(number: Int, items: [IndexedAlbumTrack])] {
         var order: [Int] = []
-        var groups: [Int: [Int]] = [:]
+        var groups: [Int: [IndexedAlbumTrack]] = [:]
+        var seen: [String: Int] = [:]
         for (position, track) in list.enumerated() {
             let disc = track.discNo ?? 1
+            let occurrence = seen[track.id, default: 0]
+            seen[track.id] = occurrence + 1
+            let key = occurrence == 0 ? track.id : "\(track.id)#\(occurrence)"
             if groups[disc] == nil { order.append(disc) }
-            groups[disc, default: []].append(position)
+            groups[disc, default: []].append(IndexedAlbumTrack(id: key, position: position, track: track))
         }
         return order.map { ($0, groups[$0] ?? []) }
     }
@@ -382,6 +419,21 @@ private struct OnlineAlbum: View {
 
     private var awake: Bool { tabWake?.awake ?? fallbackAwake }
 
+    private struct IndexedOnlineSong: Identifiable {
+        let id: String
+        let position: Int
+        let song: Song
+    }
+
+    private var indexedSongs: [IndexedOnlineSong] {
+        var seen: [String: Int] = [:]
+        return album.song.enumerated().map { position, song in
+            let occurrence = seen[song.id, default: 0]
+            seen[song.id] = occurrence + 1
+            return IndexedOnlineSong(id: "\(song.id)#\(occurrence)", position: position, song: song)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             BadgedCover(id: album.coverArt, size: 240, radius: 10, external: album.isExternal)
@@ -400,9 +452,9 @@ private struct OnlineAlbum: View {
         .padding(.horizontal, 20)
         .padding(.top, detailTopGap)
         .padding(.bottom, 12)
-        ForEach(Array(album.song.enumerated()), id: \.offset) { position, song in
-            SongRow(song: song, list: album.song, position: position, showsCover: false, number: song.track ?? position + 1,
-                    subtitle: song.byline == album.byline ? "" : song.byline, offersAdd: true, addSpace: true)
+        ForEach(indexedSongs) { item in
+            SongRow(song: item.song, list: album.song, position: item.position, showsCover: false, number: item.song.track ?? item.position + 1,
+                    subtitle: item.song.byline == album.byline ? "" : item.song.byline, offersAdd: true, addSpace: true)
         }
     }
 }
