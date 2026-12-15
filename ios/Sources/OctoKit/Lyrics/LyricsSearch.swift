@@ -143,7 +143,7 @@ public final class LyricsAnswers {
             return nil
         }
         remember(songId, known)
-        return known.lyrics.map(LyricsAnswer.found) ?? .none
+        return known.lyrics.map(LyricsAnswer.found) ?? LyricsAnswer.none
     }
 
     public func answer(

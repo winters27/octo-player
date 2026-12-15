@@ -202,10 +202,10 @@ func lyricsSettle() async {
 
     @Test func cachedAnswerSkipsLoadingFlashAcrossToggleAndReopen() async {
         var states: [LyricsState] = []
-        var syncCache: [String: LyricsAnswer] = ["a": .found(words("a"))]
+        let syncCache: [String: LyricsAnswer] = ["a": .found(words("a"))]
         let fastFeed = LyricsFeed(
             cached: { id, _ in syncCache[id] },
-            lookUp: { id, _ in .found(words(id)) },
+            lookUp: { id, _ in .found(self.words(id)) },
             networkBack: {},
             sleep: { _ in },
             onState: { states.append($0) }
@@ -219,7 +219,6 @@ func lyricsSettle() async {
         await lyricsSettle()
         #expect(states == [.hidden, .found("a", words("a"))])
         #expect(!states.contains(.loading))
-        _ = syncCache.count
     }
 
     @Test func rapidToggleOpenCloseOpenAndSongSwitchSettleOnLatestSong() async {
