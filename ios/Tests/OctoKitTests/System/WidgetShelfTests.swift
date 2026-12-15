@@ -101,4 +101,23 @@ import Testing
         let asked = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
         #expect(Set(asked.keys) == ProvisioningProfile.distributed)
     }
+
+    @Test func carPlayEntitlementIsReadFromTheProfileOnlyWhenGranted() {
+        let granted = Data("""
+            junk<?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict><key>Entitlements</key><dict>
+            <key>com.apple.developer.carplay-audio</key><true/>
+            </dict></dict></plist>junk
+            """.utf8)
+        let denied = Data("""
+            junk<?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict><key>Entitlements</key><dict>
+            <key>com.apple.developer.carplay-audio</key><false/>
+            </dict></dict></plist>junk
+            """.utf8)
+        #expect(ProvisioningProfile.hasCarPlay(granted))
+        #expect(!ProvisioningProfile.hasCarPlay(denied))
+        #expect(!ProvisioningProfile.hasCarPlay(nil))
+        #expect(!ProvisioningProfile.hasCarPlay)
+    }
 }
