@@ -1,5 +1,7 @@
 package app.winters.octo.discovery
 
+import app.winters.octo.catalog.readCredits
+import app.winters.octo.catalog.artistCredits
 import android.database.sqlite.SQLiteFullException
 import androidx.room.withTransaction
 import app.winters.octo.animated.AnimatedArts
@@ -568,7 +570,7 @@ class ServerReads internal constructor(
                         st.bindAll(
                             arrayOf<Any?>(
                                 read.owner, from + i, e.songId, e.external, e.title, e.artist, e.lengthMs, e.album, e.albumId, e.artistId,
-                                e.coverId, e.mimeType, e.bitrate, e.explicit,
+                                e.coverId, e.mimeType, e.bitrate, e.explicit, e.artistCredits,
                             ),
                         )
                         st.executeInsert()
@@ -753,6 +755,7 @@ class ServerReads internal constructor(
                     id = findId(c.getString(1)), sourceId = sourceId, nativeId = c.getString(1), title = c.getString(2), artist = c.getString(3),
                     album = c.getString(5), albumId = c.stringOrNull(6), artistId = c.stringOrNull(7), durationMs = c.getLong(4),
                     coverId = c.stringOrNull(8), mimeType = c.stringOrNull(9), bitrate = c.intOrNull(10), seenAt = at,
+                    artistCredits = c.getString(12),
                     explicit = if (c.isNull(11)) null else c.getInt(11) == 1,
                 )
             }
@@ -780,7 +783,7 @@ class ServerReads internal constructor(
         val songs = db.read(SERVER_OWNED_SQL, owner, OWNED_KEPT) { c ->
             Song(
                 id = c.getString(0), title = c.getString(1), artist = c.getString(2), duration = (c.getLong(3) / 1000).toInt(),
-                album = c.getString(4), albumId = c.stringOrNull(5), artistId = c.stringOrNull(6), coverArt = c.stringOrNull(7),
+                album = c.getString(4), albumId = c.stringOrNull(5), artistId = c.stringOrNull(6), coverArt = c.stringOrNull(7), artists = c.getString(8).readCredits(),
             )
         }
         if (songs.isNotEmpty()) owned(sourceId, songs)
@@ -1078,6 +1081,7 @@ internal class DrainedEntry(
     @SerialName("s") val suggestedBy: String? = null,
     @SerialName("k") val titleKeys: List<String> = emptyList(),
     @SerialName("u") val lookupKeys: List<String> = emptyList(),
+    @SerialName("ac") val artistCredits: String = "",
 )
 
 // A server song as a read writes it, with its keys when `keys`.
@@ -1089,6 +1093,7 @@ internal fun drainedOf(song: Song, keys: Boolean): DrainedEntry = DrainedEntry(
     lengthMs = knownLengthMs(song),
     album = song.album.orEmpty(),
     albumId = song.albumId?.takeIf(String::isNotEmpty),
+    artistCredits = song.artistCredits(),
     artistId = song.artistId?.takeIf(String::isNotEmpty),
     coverId = song.coverArt?.takeIf(String::isNotEmpty),
     mimeType = mimeTypeOf(song),
@@ -1102,6 +1107,7 @@ internal fun drainedOf(song: Song, keys: Boolean): DrainedEntry = DrainedEntry(
 // The find an entry is, as the copy keeps it (ServerReads.finds).
 internal fun DrainedEntry.toFind(sourceId: String, at: Long) = OnlineSongEntity(
     id = findId(songId), sourceId = sourceId, nativeId = songId, title = title, artist = artist, album = album, albumId = albumId,
+    artistCredits = artistCredits,
     artistId = artistId, durationMs = lengthMs, coverId = coverId, mimeType = mimeType, bitrate = bitrate, seenAt = at, explicit = explicit,
 )
 

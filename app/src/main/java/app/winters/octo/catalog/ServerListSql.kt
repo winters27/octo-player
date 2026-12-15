@@ -10,8 +10,8 @@ val SERVER_TABLES = listOf("server_entry", "server_key", "server_match", "server
 
 internal const val SERVER_ENTRY_INSERT_SQL =
     "INSERT INTO server_entry (owner, position, songId, external, title, artist, lengthMs, album, albumId, artistId, coverId, " +
-        "mimeType, bitrate, explicit, trackId, kind, groupId, firstFind, held, relinkKey) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, 0, 0, '')"
+        "mimeType, bitrate, explicit, artistCredits, trackId, kind, groupId, firstFind, held, relinkKey) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, 0, 0, '')"
 
 internal const val SERVER_HEADS_SQL =
     "SELECT position, songId, external, title, artist, lengthMs FROM server_entry WHERE owner = ? AND position >= ? ORDER BY position LIMIT ?"
@@ -68,7 +68,7 @@ internal const val SERVER_FINDS_BY_SONG_SQL = """
 """
 
 internal const val SERVER_FIRST_FINDS_SQL =
-    "SELECT position, songId, title, artist, lengthMs, album, albumId, artistId, coverId, mimeType, bitrate, explicit " +
+    "SELECT position, songId, title, artist, lengthMs, album, albumId, artistId, coverId, mimeType, bitrate, explicit, artistCredits " +
         "FROM server_entry WHERE owner = ? AND position > ? AND firstFind = 1 ORDER BY position LIMIT ?"
 
 // Whether a read carries Octo's marks: any entry marked as outside the library.
@@ -76,7 +76,7 @@ internal const val SERVER_MARKED_SQL = "SELECT EXISTS(SELECT 1 FROM server_entry
 
 // The finds of a read the server did not mark, each once, in order, up to a limit.
 internal const val SERVER_OWNED_SQL =
-    "SELECT songId, title, artist, lengthMs, album, albumId, artistId, coverId " +
+    "SELECT songId, title, artist, lengthMs, album, albumId, artistId, coverId, artistCredits " +
         "FROM server_entry WHERE owner = ? AND firstFind = 1 AND external = 0 ORDER BY position LIMIT ?"
 
 // A find the library has downloaded since shows as the song it became.
@@ -103,9 +103,9 @@ internal const val SERVER_COMPLETE_SQL = "UPDATE server_head SET complete = 1, s
 // The rows a copy of a whole read takes, a page at a time.
 internal const val SERVER_COPY_SQL =
     "INSERT INTO server_entry (owner, position, songId, external, title, artist, lengthMs, album, albumId, artistId, coverId, " +
-        "mimeType, bitrate, explicit, trackId, kind, groupId, firstFind, held, relinkKey) " +
+        "mimeType, bitrate, explicit, artistCredits, trackId, kind, groupId, firstFind, held, relinkKey) " +
         "SELECT ?, position, songId, external, title, artist, lengthMs, album, albumId, artistId, coverId, mimeType, bitrate, " +
-        "explicit, trackId, kind, NULL, firstFind, 0, relinkKey FROM server_entry WHERE owner = ? AND position > ? ORDER BY position LIMIT ?"
+        "explicit, artistCredits, trackId, kind, NULL, firstFind, 0, relinkKey FROM server_entry WHERE owner = ? AND position > ? ORDER BY position LIMIT ?"
 
 internal const val SERVER_LAST_POSITION_SQL = "SELECT MAX(position) FROM server_entry WHERE owner = ?"
 

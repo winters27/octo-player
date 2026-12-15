@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.ui
 
+import app.winters.octo.catalog.linkedArtists
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.LocalReduceMotion
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -905,7 +906,7 @@ private fun SongCell(
                 OctoTooltip(upgradeHint(upgrade)) { ProgressRing(upgrade.fraction, size = IconSize.Inline - Space.Xxs) }
             }
         }
-        SongColumn.Artist -> LinkText(song.displayArtist ?: song.artist.orEmpty(), song.artistId) { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
+        SongColumn.Artist -> SongArtistLink(app, song)
         SongColumn.Album -> LinkText(song.album.orEmpty(), song.albumId) { app.navigator.go(Page.Album(it)) }
         SongColumn.Genre -> {
             val genre = (song.genres.firstOrNull() ?: song.genre).orEmpty()
@@ -987,6 +988,16 @@ private fun PickedBar(
             IconAction(OctoIcons.Close, "Let go of the picked songs", clear, size = ControlHeight.S, iconSize = IconSize.Table)
         }
     }
+}
+
+@Composable
+internal fun SongArtistLink(app: AppState, song: Song, text: String = song.displayArtist ?: song.artist.orEmpty(), queue: Boolean = false) {
+    val artists = remember(song) { song.linkedArtists() }
+    val link = if (artists.canOpenArtist()) {
+        Modifier.pointerHoverIcon(PointerIcon.Hand).tabStop(LocalTabStops.current).clickable(role = Role.Button) { app.openSongArtist(artists) }
+    } else Modifier
+    if (queue) CutTxt(text, DesktopType.meta, OctoColors.TextMuted, link)
+    else CutTxt(text, DesktopType.table, OctoColors.TextSecondary, link)
 }
 
 // Words that open a page when clicked: an artist's or album's name, shown

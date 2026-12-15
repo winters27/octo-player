@@ -79,6 +79,9 @@ interface CatalogDao {
     @Query("SELECT * FROM artist WHERE id = :id")
     fun artist(id: String): Flow<ArtistEntity?>
 
+    @Query("SELECT id FROM artist WHERE sourceId = :sourceId AND id IN (:ids)")
+    suspend fun localArtistIds(sourceId: String, ids: List<String>): List<String>
+
     // An artist's songs, album by album, newest album first, each in its
     // own order.
     @Query(

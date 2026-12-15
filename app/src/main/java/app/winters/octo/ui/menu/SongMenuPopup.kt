@@ -58,7 +58,6 @@ import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.SelectionBarHost
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.nav.AlbumRoute
-import app.winters.octo.ui.nav.ArtistRoute
 import app.winters.octo.ui.nav.SoundRoute
 import app.winters.octo.ui.output.OutputList
 import app.winters.octo.ui.output.OutputsViewModel
@@ -222,6 +221,7 @@ private fun SongActionsPage(
     val online = links?.takeIf { it.trackId == trackId }
     val last = recent.firstOrNull()?.let { id -> playlists.firstOrNull { it.id == id && it.takesSongs && !(find && it.refusesFinds) } }
     val context = state.lastContext
+    val openArtist = songArtistAction(trackId, online, context.artistId, vm, onOpen)
     val isLiked by remember(trackId) { vm.liked(trackId) }.collectAsStateWithLifecycle(false)
     val downloads by vm.downloadStates.collectAsStateWithLifecycle()
     val keptRow by remember(trackId) { vm.kept(trackId) }.collectAsStateWithLifecycle(null)
@@ -261,7 +261,7 @@ private fun SongActionsPage(
         outsideAdd = outsideActions.add,
         savesOutside = outsideMusic.savesOutside,
         onlineAlbum = online?.album != null,
-        onlineArtist = online?.artist != null,
+        canOpenArtist = openArtist != null,
     )
     // A family account whose songs are saved rather than added.
     val saves = outsideActions.add == OutsideAdd.Save
@@ -377,8 +377,7 @@ private fun SongActionsPage(
                 })
                 SongAction.GoToArtist -> GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
                     state.close()
-                    val route: NavKey? = if (find) online?.artist else ArtistRoute(song.artistId)
-                    route?.let(onOpen)
+                    openArtist?.invoke()
                 })
                 SongAction.SetAsSound -> GlassMenuAction(OctoIcons.Ringtone, "Set as ringtone", onClick = {
                     state.close()

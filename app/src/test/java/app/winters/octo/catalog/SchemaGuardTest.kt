@@ -406,10 +406,10 @@ internal val SCHEMA_COLUMNS: Map<String, Map<String, IdClass>> = run {
     val sourceTrackRest = "sourceId nativeId title searchKey sortKey artist album trackNo discNo year durationMs addedAt mimeType " +
         "sizeBytes artwork uri albumOrder relinkKey genre bitrate sampleRate bitDepth playCount lastPlayedAt starredAt trackGain " +
         "albumGain trackPeak albumPeak baseGain fallbackGain rating originalYear genres artists composer bpm comment explicit " +
-        "discTitle mbRecordingId mbAlbumId mbReleaseGroupId mbArtistIds personal seq titleKey matchKey keysVersion folder fileName storageVolume"
+        "discTitle mbRecordingId mbAlbumId mbReleaseGroupId mbArtistIds personal seq titleKey matchKey keysVersion folder fileName storageVolume artistCredits"
     // A server listing's song as a sync read and a server list hold it,
     // with the server's own ids, beside the library song it resolved to.
-    val listed = "position songId external title artist lengthMs album albumId artistId coverId mimeType bitrate explicit kind groupId firstFind held relinkKey"
+    val listed = "position songId external title artist lengthMs album albumId artistId coverId mimeType bitrate explicit kind groupId firstFind held relinkKey artistCredits"
 
     mapOf(
         // the library, its sources, a copy's stage and the merge's output
@@ -469,7 +469,7 @@ internal val SCHEMA_COLUMNS: Map<String, Map<String, IdClass>> = run {
         "playlist_edit_log" to cols(trigger = "trackId", none = "seq playlistId itemSet op itemKey ord relinkKey serverSongId"),
         "online_song" to cols(
             trigger = "adoptedId",
-            none = "id sourceId nativeId title artist album albumId artistId durationMs coverId mimeType bitrate seenAt requestedAt explicit",
+            none = "id sourceId nativeId title artist album albumId artistId durationMs coverId mimeType bitrate seenAt requestedAt explicit artistCredits",
         ),
         "download" to cols(owner = "trackId", none = "sourceId serverId path sizeBytes format state progress addedAt reason title artist fileSize titleKey"),
         // a copy's pages of the server's library

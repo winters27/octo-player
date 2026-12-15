@@ -1,5 +1,9 @@
 package app.winters.octo.catalog
 
+import app.winters.octo.discovery.drainedOf
+import app.winters.octo.discovery.toFind
+import app.winters.octo.subsonic.ArtistRef
+import app.winters.octo.subsonic.Song
 import android.database.sqlite.SQLiteDatabase
 import app.winters.octo.testing.OldSqlite
 import app.winters.octo.testing.openTestCatalog
@@ -23,6 +27,32 @@ import java.nio.file.Files
 // and column against the entities, and the rows are kept.
 @RunWith(RobolectricTestRunner::class)
 class MigrationTo20Test {
+    @Test
+    fun aVersion20FindKeepsItsPrimaryLinkAndCanReceiveCredits() = runBlocking {
+        val dir = Files.createTempDirectory("m21").toFile()
+        SQLiteDatabase.openOrCreateDatabase(File(dir, CATALOG_FILE), null).use { db ->
+            OldSqlite.schemaStatements(20).forEach(db::execSQL)
+            db.execSQL(
+                "INSERT INTO online_song (id, sourceId, nativeId, title, artist, album, artistId, durationMs, seenAt) " +
+                    "VALUES ('find:x', 'server:h', 'x', 'Song', 'A, B', '', 'band', 1000, 1)",
+            )
+            db.version = 20
+        }
+        val db = openTestCatalog(dir)
+        val old = db.onlineDao().song("find:x")!!
+        assertEquals("band", old.artistId)
+        assertEquals("", old.artistCredits)
+        val credits = listOf(ArtistRef("a", "A"), ArtistRef("b", "B"))
+        val song = Song("x", artist = "A, B", artistId = "band", artists = credits)
+        val find = drainedOf(song, keys = true).toFind("server:h", 2)
+        assertEquals(song.toFind("server:h", 2).artistCredits, find.artistCredits)
+        db.onlineDao().keep(listOf(find))
+        db.close()
+        val reopened = openTestCatalog(dir)
+        assertEquals(credits, reopened.onlineDao().song("find:x")!!.artistCredits.readCredits())
+        reopened.close()
+    }
+
     private fun version19(dir: File): File {
         val file = File(dir, CATALOG_FILE)
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
@@ -49,7 +79,7 @@ class MigrationTo20Test {
         val db = openTestCatalog(dir)
         val w = db.openHelper.writableDatabase
         w.query("PRAGMA user_version").use { it.moveToFirst(); assertEquals(CATALOG_VERSION, it.getInt(0)) }
-        assertEquals(20, CATALOG_VERSION)
+        assertEquals(21, CATALOG_VERSION)
         val row = db.userDao().playlistRow("p")!!
         assertFalse("upkeep starts off", row.upkeep)
         assertEquals(null, row.upkeepKind)

@@ -71,7 +71,7 @@ import app.winters.octo.desktop.lyrics.LyricsAnswer
 import app.winters.octo.desktop.lyrics.LyricsMenuButton
 import app.winters.octo.desktop.lyrics.LyricsView
 import app.winters.octo.desktop.lyrics.sourceLine
-import app.winters.octo.desktop.nav.Page
+import app.winters.octo.catalog.linkedArtists
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.LiveNow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -409,14 +409,14 @@ private fun PlayerColumn(
         Row(Modifier.fillMaxWidth().onGloballyPositioned { onTitleTop(with(density) { it.positionInRoot().y.toDp() }) }, verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 MarkedTitle(song, OctoType.headline, markColor = muted) { Txt(song.title, OctoType.headline, ink, it, maxLines = 2) }
+                val artists = remember(song) { song.linkedArtists() }
                 val artist = song.displayArtist ?: song.artist.orEmpty()
                 Txt(
                     artist,
                     OctoType.body,
                     muted,
-                    Modifier.heightIn(min = Focus.MinTarget).clickable(enabled = song.artistId != null, role = Role.Button) {
-                        song.artistId?.let { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
-                        app.fullPlayer = false
+                    Modifier.heightIn(min = Focus.MinTarget).clickable(enabled = artists.canOpenArtist(), role = Role.Button) {
+                        app.openSongArtist(artists)
                     },
                 )
             }
