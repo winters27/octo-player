@@ -104,6 +104,7 @@ final class LyricsStore {
         self.player = player
         if feed == nil {
             let feed = LyricsFeed(
+                cached: { [weak self] id, resumed in self?.cachedAnswer(id, resumed: resumed) },
                 lookUp: { [weak self] id, resumed in
                     guard let self else { return .failed }
                     return try await self.lookUp(id, resumed: resumed)
@@ -217,6 +218,12 @@ final class LyricsStore {
     /// them), or Failed when the lookup could not finish. Lyrics the listener picked come first,
     /// while their source still has them; when it does not, the usual order stands in and the
     /// pick is tried again next time.
+    func cachedAnswer(_ songId: String, resumed: Bool) -> LyricsAnswer? {
+        let choice = choices.current(songId)
+        if choice.hidden { return .none }
+        return answers.cached(songId, picked: choice.pick?.encoded, onlineAllowed: online, resumed: resumed)
+    }
+
     func answerFor(_ song: LyricsSong, resumed: Bool) async throws -> LyricsAnswer {
         let choice = choices.current(song.id)
         let onlineAllowed = online

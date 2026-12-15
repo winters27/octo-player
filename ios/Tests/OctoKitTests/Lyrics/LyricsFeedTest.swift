@@ -199,4 +199,52 @@ func lyricsSettle() async {
         #expect(shown == .hiddenForSong)
         #expect(asked.isEmpty)
     }
+
+    @Test func cachedAnswerSkipsLoadingFlashAcrossToggleAndReopen() async {
+        var states: [LyricsState] = []
+        var syncCache: [String: LyricsAnswer] = ["a": .found(words("a"))]
+        let fastFeed = LyricsFeed(
+            cached: { id, _ in syncCache[id] },
+            lookUp: { id, _ in .found(words(id)) },
+            networkBack: {},
+            sleep: { _ in },
+            onState: { states.append($0) }
+        )
+        fastFeed.start(wanted: LyricsWanted("a"), watched: true)
+        #expect(states == [.found("a", words("a"))])
+        states.removeAll()
+
+        fastFeed.setWanted(nil)
+        fastFeed.setWanted(LyricsWanted("a"))
+        await lyricsSettle()
+        #expect(states == [.hidden, .found("a", words("a"))])
+        #expect(!states.contains(.loading))
+        _ = syncCache.count
+    }
+
+    @Test func rapidToggleOpenCloseOpenAndSongSwitchSettleOnLatestSong() async {
+        var current = LyricsState.hidden
+        let localFeed = LyricsFeed(
+            lookUp: { [weak self] id, resumed in
+                _ = resumed
+                return self?.answers[id] ?? .none
+            },
+            networkBack: {},
+            sleep: { _ in },
+            onState: { current = $0 }
+        )
+        answers["a"] = .found(words("a"))
+        answers["b"] = .found(words("b"))
+
+        localFeed.start(wanted: LyricsWanted("a"), watched: true)
+        localFeed.setWanted(nil)
+        localFeed.setWanted(LyricsWanted("a"))
+        await lyricsSettle()
+        #expect(current == .found("a", words("a")))
+
+        localFeed.setWanted(nil)
+        localFeed.setWanted(LyricsWanted("b"))
+        await lyricsSettle()
+        #expect(current == .found("b", words("b")))
+    }
 }

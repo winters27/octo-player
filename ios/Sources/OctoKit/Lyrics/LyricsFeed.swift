@@ -46,6 +46,7 @@ public let QUIET_RETRY_MS = 4_000
 /// turn stops the lookup under way and starts over.
 @MainActor
 public final class LyricsFeed {
+    private let cached: (String, Bool) -> LyricsAnswer?
     private let lookUp: (String, Bool) async throws -> LyricsAnswer
     private let networkBack: () async throws -> Void
     private let sleep: (Int) async throws -> Void
@@ -66,11 +67,13 @@ public final class LyricsFeed {
     private var running: Task<Void, Never>?
 
     public init(
+        cached: @escaping (String, Bool) -> LyricsAnswer? = { _, _ in nil },
         lookUp: @escaping (String, Bool) async throws -> LyricsAnswer,
         networkBack: @escaping () async throws -> Void,
         sleep: @escaping (Int) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max($0, 0)) * 1_000_000) },
         onState: @escaping (LyricsState) -> Void
     ) {
+        self.cached = cached
         self.lookUp = lookUp
         self.networkBack = networkBack
         self.sleep = sleep
@@ -151,6 +154,11 @@ public final class LyricsFeed {
         }
         let resumed = on != lookedIn
         lookedIn = on
+        // Apply valid synchronous cache hits immediately on repeat open/toggle to prevent spinner flicker.
+        if let hit = cached(song.id, resumed) {
+            applyAnswer(hit, for: song)
+            return
+        }
         // Lyrics or "none" for this song stay while they are checked.
         let keeps: Bool
         switch shown {
@@ -176,6 +184,10 @@ public final class LyricsFeed {
             guard let next = await safeLookUp(song.id, false) else { return }
             answer = next
         }
+        applyAnswer(answer, for: song)
+    }
+
+    private func applyAnswer(_ answer: LyricsAnswer, for song: LyricsWanted) {
         switch answer {
         case .found(let lyrics): show(.found(song.id, lyrics), for: song)
         case .none: show(.none, for: song)

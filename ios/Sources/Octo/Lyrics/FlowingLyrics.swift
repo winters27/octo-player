@@ -77,7 +77,13 @@ final class FlowingModel {
                                     interludeFull: Double(measured.spec.interludeFull), height: Double(size.height))
             self.layout = measured
             if first {
-                withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: FADE_IN.seconds)) { self.shown = 1 }
+                if self.calm {
+                    self.shown = 1
+                } else {
+                    withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: FADE_IN.seconds)) { self.shown = 1 }
+                }
+            } else if self.shown < 1 {
+                self.shown = 1
             }
             self.start()
         }

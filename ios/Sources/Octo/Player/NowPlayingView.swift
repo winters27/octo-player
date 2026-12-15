@@ -41,6 +41,7 @@ struct NowPlayingView: View {
     @State private var fold = 0.0
     @State private var lyricsAlpha = 0.0
     @State private var lyricsLayer = false
+    @State private var lyricsTransitionId = 0
 
     // The pull and the artwork's swipe.
     @State private var pull = PlayerPull()
@@ -150,6 +151,7 @@ struct NowPlayingView: View {
                 .modifier(PulledFrame(pull: pull, cap: cap))
                 .contentShape(Rectangle())
                 .gesture(playerDrag(cap: cap, folded: lyrics.open && !sideways))
+                .onChange(of: sideways) { _, _ in showLyrics(lyrics.open, animated: false) }
             }
             .ignoresSafeArea()
         }
@@ -281,6 +283,7 @@ struct NowPlayingView: View {
                     .padding(.bottom, insets.bottom + 76 + 8)
                     .padding(.horizontal, 24)
                     .opacity(lyricsAlpha)
+                    .allowsHitTesting(lyrics.open)
             }
         }
     }
@@ -725,6 +728,9 @@ struct NowPlayingView: View {
 
     /// Folds the artwork and fades the lyrics in, or the other way.
     private func showLyrics(_ open: Bool, animated: Bool) {
+        lyricsTransitionId += 1
+        let transitionId = lyricsTransitionId
+        let resumingOpen = open && lyricsLayer && lyricsAlpha > 0
         if open { lyricsLayer = true }
         guard animated, !calm else {
             fold = open ? 1 : 0
@@ -734,12 +740,12 @@ struct NowPlayingView: View {
         }
         withAnimation(.octoTween(fixed: 300, OctoEasing.standard)) { fold = open ? 1 : 0 }
         if open {
-            withAnimation(.octoTween(fixed: 360, OctoEasing.standard, delay: 120)) { lyricsAlpha = 1 }
+            withAnimation(.octoTween(fixed: 360, OctoEasing.standard, delay: resumingOpen ? 0 : 120)) { lyricsAlpha = 1 }
         } else {
             withAnimation(.octoTween(fixed: 360, OctoEasing.standard)) {
                 lyricsAlpha = 0
             } completion: {
-                if !lyrics.open { lyricsLayer = false }
+                if self.lyricsTransitionId == transitionId, !lyrics.open { lyricsLayer = false }
             }
         }
     }

@@ -21,21 +21,28 @@ struct LyricsPane: View {
     @State private var watching = false
     @State private var timing = LyricsSongTiming.shared
     @State private var refreshHz = 60.0
+    @State private var heldState: LyricsState = .hidden
+    @State private var heldSongId: String?
 
     var body: some View {
         let state = store.state
+        let songId = store.song?.id
+        let displayed: LyricsState = (state == .hidden && songId == heldSongId) ? heldState : state
         ZStack {
-            content(state)
-                .id(StateKey(state))
+            content(displayed)
+                .id(StateKey(displayed))
                 .transition(.opacity)
         }
-        .animation(.octoTween(fixed: 300), value: StateKey(state))
+        .animation(.octoTween(fixed: 300), value: StateKey(displayed))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             store.attach(player)
+            noteVisibleState(state, songId: songId)
             visible = true
             syncWatch()
         }
+        .onChange(of: state) { _, next in noteVisibleState(next, songId: songId) }
+        .onChange(of: songId) { _, next in noteVisibleState(state, songId: next) }
         .onDisappear {
             visible = false
             syncWatch()
@@ -46,6 +53,17 @@ struct LyricsPane: View {
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .background(RefreshRateReader(hz: $refreshHz))
         .octoOverArt()
+    }
+
+    private func noteVisibleState(_ state: LyricsState, songId: String?) {
+        if songId != heldSongId {
+            heldSongId = songId
+            heldState = (state == .hidden) ? .hidden : state
+            return
+        }
+        if state != .hidden {
+            heldState = state
+        }
     }
 
     private func syncWatch() {
