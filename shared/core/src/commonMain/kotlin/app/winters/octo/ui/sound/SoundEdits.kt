@@ -124,9 +124,13 @@ fun presetLabel(settings: SoundSettings): String =
 
 // The equalizer in a few words, for the line that opens the Sound page.
 fun soundSummary(settings: SoundSettings): String = when {
-    !settings.eqEnabled -> "Equalizer off"
-    settings.correction != null -> "Equalizer on, ${presetLabel(settings)}, with ${settings.correction.name}"
-    else -> "Equalizer on, ${presetLabel(settings)}"
+    !settings.eqEnabled -> app.winters.octo.i18n.OctoStrings.t("sound.eq_off")
+    settings.correction != null -> app.winters.octo.i18n.OctoStrings.t(
+        "sound.eq_on_preset_correction",
+        "preset" to presetLabel(settings),
+        "correction" to settings.correction.name,
+    )
+    else -> app.winters.octo.i18n.OctoStrings.t("sound.eq_on_preset", "preset" to presetLabel(settings))
 }
 
 // A frequency as a short label: 31, 500, 1k, 1.2k, 16k.

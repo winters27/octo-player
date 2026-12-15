@@ -139,15 +139,16 @@ internal fun serverOffers(connection: Connection): String? =
 // engine, how songs blend and how fast they play.
 @Composable
 private fun PlaybackCards(app: AppState, settings: AppSettings) {
-    SettingsCard("When the queue ends", OctoIcons.Queue) {
-        SwitchRow("Autoplay", "Similar songs keep playing, picked as Radio says.", settings.playback.autoplay) { on ->
+    val strings = LocalOctoStrings.current
+    SettingsCard(strings["settings.when_queue_ends"], OctoIcons.Queue, id = "when-the-queue-ends") {
+        SwitchRow(strings["settings.autoplay"], strings["settings.autoplay_help"], settings.playback.autoplay, stable = "Autoplay") { on ->
             app.setAutoplay(on)
         }
     }
     val foundOnline = librarySongsFoundOnlineGroup(app.outsideMusic)
-    SettingsCard("Songs found online", OctoIcons.Globe, footer = foundOnline.note.takeIf { foundOnline.showsSwitch }) {
+    SettingsCard(strings["settings.songs_found_online"], OctoIcons.Globe, id = "songs-found-online", footer = foundOnline.note.takeIf { foundOnline.showsSwitch }) {
         if (foundOnline.showsSwitch) {
-            SwitchRow(LIBRARY_ONLY_SETTING, LIBRARY_ONLY_HELP, settings.libraryOnlyChoice) { on -> app.setLibraryOnly(on) }
+            SwitchRow(strings["settings.library_only"], strings["settings.library_only_help"], settings.libraryOnlyChoice, stable = LIBRARY_ONLY_SETTING) { on -> app.setLibraryOnly(on) }
         } else {
             SettingRow(foundOnline.note.orEmpty(), null, dim = true)
         }
@@ -196,7 +197,7 @@ private fun AppearanceCards(app: AppState, settings: AppSettings) {
         ) { size -> appearance { it.copy(textSize = size) } }
     }
     SettingsCard(strings["settings.window_background"], OctoIcons.Backdrop, id = "window-background") {
-        PictureChoiceRow("Ambience", ambienceHelp(chosen), listOf(null, AmbienceStyle.Glow, AmbienceStyle.Immersive), chosen, ::ambienceName, { style ->
+        PictureChoiceRow(strings["ambience.title"], ambienceHelp(chosen), listOf(null, AmbienceStyle.Glow, AmbienceStyle.Immersive), chosen, ::ambienceName, { style ->
             appearance { withAmbience(it, style) }
         }) { AmbiencePicture(it) }
         if (chosen != null) {
@@ -364,16 +365,16 @@ private fun KeyRows(app: AppState) {
 
 // The ambience choices by name, null being off.
 private fun ambienceName(style: AmbienceStyle?): String = when (style) {
-    null -> "Off"
-    AmbienceStyle.Glow -> "Glow"
-    AmbienceStyle.Immersive -> "Immersive"
+    null -> OctoStrings.t("ambience.off")
+    AmbienceStyle.Glow -> OctoStrings.t("ambience.glow")
+    AmbienceStyle.Immersive -> OctoStrings.t("ambience.immersive")
 }
 
 // When each ambience choice is the one to pick.
 private fun ambienceHelp(style: AmbienceStyle?): String = when (style) {
-    null -> "The plain background."
-    AmbienceStyle.Glow -> "The song's colors glow across the top of the window."
-    AmbienceStyle.Immersive -> "The cover's colors behind the whole window."
+    null -> OctoStrings.t("ambience.off_help")
+    AmbienceStyle.Glow -> OctoStrings.t("ambience.glow_help")
+    AmbienceStyle.Immersive -> OctoStrings.t("ambience.immersive_help")
 }
 
 private fun motionName(motion: AmbienceMotion): String = when (motion) {
@@ -391,4 +392,4 @@ private fun motionHelp(motion: AmbienceMotion): String = when (motion) {
 
 // The version the build stamped, or "Development build" when run from source
 // without it.
-fun appVersion(): String = System.getProperty("octo.version")?.takeIf(String::isNotBlank) ?: "Development build"
+fun appVersion(): String = System.getProperty("octo.version")?.takeIf(String::isNotBlank) ?: OctoStrings.t("about.dev_build")

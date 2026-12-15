@@ -13,6 +13,7 @@ import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoTooltip
 import app.winters.octo.design.Space
 import app.winters.octo.design.Txt
+import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.FixedAccents
 import app.winters.octo.theme.ThemeChoice
@@ -24,8 +25,9 @@ import app.winters.octo.theme.themedAccent
 // line naming the chosen one and saying what it colors.
 @Composable
 internal fun AccentRow(chosen: AccentChoice, active: ThemeChoice, onPick: (AccentChoice) -> Unit) {
+    val strings = LocalOctoStrings.current
     Column(Modifier.settingsRow(ACCENT_COLOR).fillMaxWidth().padding(horizontal = RowInset, vertical = Space.L)) {
-        Txt(ACCENT_COLOR, RowTitleWords, OctoColors.TextPrimary)
+        Txt(strings["settings.accent_color"], RowTitleWords, OctoColors.TextPrimary)
         AccentSwatches(
             swatches = AccentChoice.entries.map { choice ->
                 AccentSwatch(choice.label, choice.argb?.let { Color(themedAccent(active, choice, null)) }, selected = choice == chosen)

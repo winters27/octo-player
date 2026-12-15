@@ -33,6 +33,7 @@ import app.winters.octo.desktop.home.AlbumShelf
 import app.winters.octo.desktop.home.SHELF_SIZE
 import app.winters.octo.desktop.home.pinnedFirst
 import app.winters.octo.home.EDIT_HOME
+import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.home.HomeSection
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.home.homeSectionOrder
@@ -270,7 +271,7 @@ private fun <T> ShelfRow(title: String, items: List<T>, id: (T) -> Any, seeAll: 
 internal fun ShelfTitle(title: String, seeAll: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().padding(top = Space.Xxl, bottom = Space.Xs).heightIn(min = ControlHeight.L), verticalAlignment = Alignment.CenterVertically) {
         Txt(title, DesktopType.section, modifier = Modifier.weight(1f).padding(start = Space.M))
-        if (seeAll != null) TextAction("See all", seeAll)
+        if (seeAll != null) TextAction(LocalOctoStrings.current["action.see_all"], seeAll)
     }
 }
 
@@ -305,9 +306,10 @@ private fun StationCard(app: AppState, station: RadioStation, starting: Boolean,
 // The first card on the Live radio shelf: the way to the Live radio page.
 @Composable
 private fun FindStationsCard(app: AppState) {
+    val strings = LocalOctoStrings.current
     MediaCard(
-        FIND_STATIONS_NEAR,
-        LIVE_RADIO,
+        strings["radio.find_near"],
+        strings["radio.live_radio"],
         null,
         onOpen = { app.navigator.go(Page.LiveRadio) },
         picture = { modifier, shape -> FindStationsArt(modifier, shape) },

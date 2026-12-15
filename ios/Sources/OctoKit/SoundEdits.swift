@@ -123,9 +123,11 @@ public enum SoundEdits {
 
     /// The equalizer in a few words, for the line that opens the Sound page.
     public static func soundSummary(_ settings: SoundSettings) -> String {
-        if !settings.eqEnabled { return "Equalizer off" }
-        if let correction = settings.correction { return "Equalizer on, \(presetLabel(settings)), with \(correction.name)" }
-        return "Equalizer on, \(presetLabel(settings))"
+        if !settings.eqEnabled { return OctoStrings.t("sound.eq_off") }
+        if let correction = settings.correction {
+            return OctoStrings.t("sound.eq_on_preset_correction", ["preset": presetLabel(settings), "correction": correction.name])
+        }
+        return OctoStrings.t("sound.eq_on_preset", ["preset": presetLabel(settings)])
     }
 
     /// A frequency as a short label: 31, 500, 1k, 1.2k, 16k.

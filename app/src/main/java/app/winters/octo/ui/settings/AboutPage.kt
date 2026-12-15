@@ -143,7 +143,12 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
         SettingsGroup(title = strings["about.updates"], icon = OctoIcons.Sync) {
             val off = state.off
             if (off != null) {
-                NoteRow(off)
+                val localizedOff = when (off) {
+                    "This is a test build, so it doesn't update itself." -> strings["about.test_build_no_update"]
+                    "This build has no key to check updates with." -> strings["about.no_update_key"]
+                    else -> off
+                }
+                NoteRow(localizedOff)
                 return@SettingsGroup
             }
             SwitchRow(
@@ -187,7 +192,8 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
                 busy = details.gathering,
                 chevron = false,
             )
-            ActionRow(SettingsIndex.CrashReports, onClick = { onOpen(CrashReportsRoute) }, helper = crashState.subtitle)
+            val crashSubtitle = if (crashState.subtitle == CrashReportsWords.NONE_YET) strings["downloads.kept_phone"] else crashState.subtitle
+            ActionRow(SettingsIndex.CrashReports, onClick = { onOpen(CrashReportsRoute) }, helper = crashSubtitle)
             if (crashState.switchShown) {
                 SwitchRow(
                     SettingsIndex.SendCrashReports,

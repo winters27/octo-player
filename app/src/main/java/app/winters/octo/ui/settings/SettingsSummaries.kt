@@ -131,11 +131,20 @@ fun serverStatus(syncing: Boolean, place: Place?, syncedAt: Long?, now: Long, ru
     )
 }
 
-fun streamingSummary(stream: StreamPrefs, offline: OfflinePrefs): String = line(
-    "Wi-Fi ${stream.wifi.label}",
-    "mobile ${stream.mobile.label}",
-    if (offline.cacheSize == CacheSize.Off) "no cache" else "${offline.cacheSize.label} cache",
-)
+fun streamingSummary(stream: StreamPrefs, offline: OfflinePrefs): String {
+    val ru = OctoStrings.currentLocale == OctoLocale.Ru
+    val mobilePrefix = if (ru) "моб." else "mobile"
+    val cachePart = if (offline.cacheSize == CacheSize.Off) {
+        if (ru) "без кэша" else "no cache"
+    } else {
+        if (ru) "кэш ${offline.cacheSize.bytes shr 30} ГБ" else "${offline.cacheSize.label} cache"
+    }
+    return line(
+        "Wi-Fi ${stream.wifi.label}",
+        "$mobilePrefix ${stream.mobile.label}",
+        cachePart,
+    )
+}
 
 fun lyricsSummary(online: Boolean, keepScreenOn: Boolean): String {
     val ru = OctoStrings.currentLocale == OctoLocale.Ru

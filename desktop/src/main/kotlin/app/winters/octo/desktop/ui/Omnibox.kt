@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.ui
 
 import app.winters.octo.catalog.isExplicit
+import app.winters.octo.i18n.LocalOctoStrings
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -181,7 +182,7 @@ fun OmniField(app: AppState, modifier: Modifier = Modifier, active: Boolean = tr
                 box.highlight = 0
             },
             Modifier.fillMaxWidth().height(RowHeight.Nav),
-            placeholder = "Search",
+            placeholder = LocalOctoStrings.current["search.placeholder"],
             icon = OctoIcons.Search,
             focusRequester = if (pageShown) app.searchFocus else null,
             onEscape = { model.type("") },

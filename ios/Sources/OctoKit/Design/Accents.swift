@@ -19,16 +19,16 @@ public enum AccentChoice: String, StoredChoice, Codable {
 
     public var label: String {
         switch self {
-        case .octo: "Theme"
-        case .sky: "Sky"
-        case .iris: "Iris"
-        case .lilac: "Lilac"
-        case .rose: "Rose"
-        case .coral: "Coral"
-        case .amber: "Amber"
-        case .lime: "Lime"
-        case .mint: "Mint"
-        case .fromArt: "From the album art"
+        case .octo: OctoStrings.t("accent.theme")
+        case .sky: OctoStrings.t("accent.sky")
+        case .iris: OctoStrings.t("accent.iris")
+        case .lilac: OctoStrings.t("accent.lilac")
+        case .rose: OctoStrings.t("accent.rose")
+        case .coral: OctoStrings.t("accent.coral")
+        case .amber: OctoStrings.t("accent.amber")
+        case .lime: OctoStrings.t("accent.lime")
+        case .mint: OctoStrings.t("accent.mint")
+        case .fromArt: OctoStrings.t("accent.from_art")
         }
     }
 
@@ -72,9 +72,9 @@ private let minArtChroma = 0.04
 /// One line under the picker saying what the choice does in `theme`.
 public func accentHelp(_ choice: AccentChoice, _ theme: ThemeChoice) -> String {
     switch choice {
-    case .fromArt: "Follows the playing song's cover. \(theme.label)'s own color while nothing plays or the cover is gray."
-    case .octo: "\(theme.label)'s own color for selections, sliders, switches and buttons."
-    default: "Selections, sliders, switches and buttons in \(choice.label.lowercased())."
+    case .fromArt: OctoStrings.t("accent.help_from_art", ["theme": theme.label])
+    case .octo: OctoStrings.t("accent.help_theme", ["theme": theme.label])
+    default: OctoStrings.t("accent.help_fixed", ["color": choice.label.lowercased()])
     }
 }
 
@@ -120,7 +120,12 @@ public enum GlassTintWords {
     public static let same = "The theme's own accent is already the glass's color. Pick another accent to tint the glass with it."
 
     /// The line under the switch for the accent chosen.
-    public static func helper(_ choice: AccentChoice) -> String { choice == .octo ? same : help }
+    public static func helper(_ choice: AccentChoice) -> String {
+        if OctoStrings.shared.currentLocale == .ru {
+            return choice == .octo ? OctoStrings.t("accent.glass_tint_same") : OctoStrings.t("accent.glass_tint_help")
+        }
+        return choice == .octo ? same : help
+    }
 }
 
 /// The film laid into Octo's glass. Plain, it is the faintest dim; with Color the glass on, the

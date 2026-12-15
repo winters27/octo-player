@@ -140,11 +140,12 @@ fun AccentPicker(active: ThemeChoice, vm: AccentViewModel = hiltViewModel()) {
 fun GlassTintRow(vm: AccentViewModel = hiltViewModel()) {
     val chosen = vm.choice.collectAsStateWithLifecycle().value ?: AccentChoice.Octo
     val on = vm.glassTint.collectAsStateWithLifecycle().value ?: false
+    val strings = app.winters.octo.i18n.LocalOctoStrings.current
     SwitchRow(
         SettingsIndex.GlassTint,
         checked = on,
         onChange = vm::setGlassTint,
-        helper = if (chosen == AccentChoice.Octo) GLASS_TINT_SAME else GLASS_TINT_HELP,
+        helper = if (chosen == AccentChoice.Octo) strings["accent.glass_tint_same"] else strings["accent.glass_tint_help"],
         enabled = chosen != AccentChoice.Octo,
     )
 }

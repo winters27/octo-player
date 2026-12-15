@@ -95,11 +95,11 @@ fun radioDiscoveryLabel(percent: Int): String = when (val p = clampDiscoveryPerc
 fun radioDiscoverySummary(percent: Int, libraryOnly: Boolean): String {
     val p = if (libraryOnly) 0 else clampDiscoveryPercent(percent)
     return when (p) {
-        0 -> "Song radio from your library"
-        50 -> "Song radio balanced (50%)"
-        75 -> "Song radio discovery (75%)"
-        100 -> "Song radio all new (100%)"
-        else -> "Song radio $p% new"
+        0 -> app.winters.octo.i18n.OctoStrings.t("radio.summary_library")
+        50 -> app.winters.octo.i18n.OctoStrings.t("radio.summary_balanced")
+        75 -> app.winters.octo.i18n.OctoStrings.t("radio.summary_discovery")
+        100 -> app.winters.octo.i18n.OctoStrings.t("radio.summary_all_new")
+        else -> app.winters.octo.i18n.OctoStrings.t("radio.summary_percent", "percent" to p.toString())
     }
 }
 

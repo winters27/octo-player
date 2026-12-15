@@ -157,7 +157,7 @@ fun FindNearCard(onClick: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            FIND_NEAR_TITLE,
+            app.winters.octo.i18n.OctoStrings.t("radio.find_near"),
             style = OctoType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
             color = OctoColors.TextPrimary,
             maxLines = 2,

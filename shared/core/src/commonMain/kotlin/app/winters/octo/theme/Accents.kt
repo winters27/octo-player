@@ -2,6 +2,7 @@ package app.winters.octo.theme
 
 import app.winters.octo.covers.lchToArgb
 import app.winters.octo.covers.toLch
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.player.immersive.contrastRatio
 import kotlinx.serialization.Serializable
 
@@ -11,17 +12,19 @@ import kotlinx.serialization.Serializable
 // as words on the page and as the fill under the page's dark ink. `argb`
 // is null for the one taken from the playing song's cover.
 @Serializable
-enum class AccentChoice(val label: String, val argb: Int?) {
-    Octo("Theme", 0xFF97B1B9.toInt()),
-    Sky("Sky", 0xFF73BAEA.toInt()),
-    Iris("Iris", 0xFFA3A9F6.toInt()),
-    Lilac("Lilac", 0xFFC79DE6.toInt()),
-    Rose("Rose", 0xFFE496B4.toInt()),
-    Coral("Coral", 0xFFEF9687.toInt()),
-    Amber("Amber", 0xFFDAA75D.toInt()),
-    Lime("Lime", 0xFFA0BE66.toInt()),
-    Mint("Mint", 0xFF6FC5A1.toInt()),
-    FromArt("From the album art", null),
+enum class AccentChoice(private val labelKey: String, val argb: Int?) {
+    Octo("accent.theme", 0xFF97B1B9.toInt()),
+    Sky("accent.sky", 0xFF73BAEA.toInt()),
+    Iris("accent.iris", 0xFFA3A9F6.toInt()),
+    Lilac("accent.lilac", 0xFFC79DE6.toInt()),
+    Rose("accent.rose", 0xFFE496B4.toInt()),
+    Coral("accent.coral", 0xFFEF9687.toInt()),
+    Amber("accent.amber", 0xFFDAA75D.toInt()),
+    Lime("accent.lime", 0xFFA0BE66.toInt()),
+    Mint("accent.mint", 0xFF6FC5A1.toInt()),
+    FromArt("accent.from_art", null);
+
+    val label: String get() = OctoStrings.t(labelKey)
 }
 
 // The fixed accents, in the order the pickers show them.
@@ -41,9 +44,9 @@ const val AccentContrast = 4.5
 
 // One line under the picker saying what the choice does in `theme`.
 fun accentHelp(choice: AccentChoice, theme: ThemeChoice): String = when (choice) {
-    AccentChoice.FromArt -> "Follows the playing song's cover. ${theme.label}'s own color while nothing plays or the cover is gray."
-    AccentChoice.Octo -> "${theme.label}'s own color for selections, sliders, switches and buttons."
-    else -> "Selections, sliders, switches and buttons in ${choice.label.lowercase()}."
+    AccentChoice.FromArt -> OctoStrings.t("accent.help_from_art", "theme" to theme.label)
+    AccentChoice.Octo -> OctoStrings.t("accent.help_theme", "theme" to theme.label)
+    else -> OctoStrings.t("accent.help_fixed", "color" to choice.label.lowercase())
 }
 
 // The same line in Octo's own theme.

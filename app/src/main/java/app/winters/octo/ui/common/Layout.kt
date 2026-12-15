@@ -78,7 +78,9 @@ fun Int.asClock(): String {
 // 7,489 hr 27 min.
 fun Int.asLength(): String {
     val minutes = (this + 30) / 60
-    return if (minutes >= 60) "%,d hr %d min".format(minutes / 60, minutes % 60) else "$minutes min"
+    val hr = app.winters.octo.i18n.OctoStrings.t("time.hr_short")
+    val min = app.winters.octo.i18n.OctoStrings.t("time.min_short")
+    return if (minutes >= 60) "%,d $hr %d $min".format(minutes / 60, minutes % 60) else "$minutes $min"
 }
 
 // "1 song", "12 songs", "200,000 songs" (and CLDR 4-form plurals in Russian).

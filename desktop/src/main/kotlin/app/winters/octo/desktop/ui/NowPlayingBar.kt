@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.ui
 
 import app.winters.octo.design.OctoDuration
+import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.design.octoTween
 import app.winters.octo.design.motionScale
 import androidx.compose.ui.draw.alpha
@@ -223,7 +224,7 @@ private fun SongZone(app: AppState, song: Song?) {
         // Far enough apart that the title and the artist are two targets.
         Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
             if (song == null) {
-                Txt("Nothing playing", DesktopType.emphasis, OctoColors.TextMuted)
+                Txt(LocalOctoStrings.current["player.nothing_playing"], DesktopType.emphasis, OctoColors.TextMuted)
             } else {
                 val album = song.albumId?.takeIf(String::isNotBlank)
                 MarkedTitle(song, DesktopType.emphasis) { title ->
