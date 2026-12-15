@@ -62,14 +62,18 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
     }
 
     fun systemLanguageTag(): String? {
-        val systemLocales = runCatching { android.content.res.Resources.getSystem()?.configuration?.locales }.getOrNull()
-        if (systemLocales != null && !systemLocales.isEmpty) {
-            return systemLocales[0]?.toLanguageTag()
-        }
-        val locales = context.resources?.configuration?.locales
-        if (locales != null && !locales.isEmpty) {
-            return locales[0]?.toLanguageTag()
-        }
+        val systemTag = runCatching {
+            val locales = android.content.res.Resources.getSystem()?.configuration?.locales
+            if (locales != null && !locales.isEmpty) locales[0]?.toLanguageTag() else null
+        }.getOrNull()
+        if (!systemTag.isNullOrBlank()) return systemTag
+
+        val contextTag = runCatching {
+            val locales = context.resources?.configuration?.locales
+            if (locales != null && !locales.isEmpty) locales[0]?.toLanguageTag() else null
+        }.getOrNull()
+        if (!contextTag.isNullOrBlank()) return contextTag
+
         return AppLanguage.defaultSystemLanguageTag()
     }
 
