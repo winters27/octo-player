@@ -294,16 +294,19 @@ final class Player {
         }
     }
 
-    /// Resolves and loads `songs` onto the engine before returning.
-    func playNow(_ songs: [Song], from start: Int = 0, radio seed: Song? = nil, source: QueueSource = .played(nil), shuffled: Bool = false) async {
-        guard !songs.isEmpty else { return }
-        if seed == nil { clearRadioSession() }
-        radioSeed = seed
+    /// Resolves and loads `songs` onto the engine before returning, answering how many loaded.
+    @discardableResult
+    func playNow(_ songs: [Song], from start: Int = 0, radio seed: Song? = nil, source: QueueSource = .played(nil), shuffled: Bool = false) async -> Int {
+        guard !songs.isEmpty else { return 0 }
         let found = await playable.items(songs, source: source)
         let items = found.compactMap { $0 }
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty else { return 0 }
+        if seed == nil { clearRadioSession() }
+        radioSeed = seed
         // The chosen song by its place; the first when it is gone.
         load(items, startIndex: shuffled ? -1 : chosenStart(found, start), shuffled: shuffled, keepRadio: seed != nil)
+        await saveQueueAndWait()
+        return items.count
     }
 
     /// Releases security-scoped access for any opened file no longer in the queue or on a deck.
@@ -963,6 +966,14 @@ final class Player {
         }
     }
 
+    /// Sets repeat mode and awaits queue disk settlement for background Shortcuts.
+    func setRepeatNow(_ mode: RepeatMode) async {
+        engine.repeatMode = mode
+        repeatMode = mode
+        autoplay?.check()
+        await saveQueueAndWait()
+    }
+
     /// Shuffle changes the play order only; the queue keeps its order.
     func toggleShuffle() {
         whenRestored { [weak self] in
@@ -981,6 +992,14 @@ final class Player {
             self.shuffled = on
             self.autoplay?.check()
         }
+    }
+
+    /// Sets shuffle explicitly and awaits queue disk settlement for background Shortcuts.
+    func setShuffleNow(_ on: Bool) async {
+        engine.shuffle = on
+        shuffled = on
+        autoplay?.check()
+        await saveQueueAndWait()
     }
 
     func setSpeed(_ value: Float) {
@@ -1028,7 +1047,8 @@ final class Player {
     func playNextNow(_ songs: [Song]) async -> Int {
         let items = await playable.items(songs, source: .you).compactMap { $0 }
         guard !items.isEmpty else { return 0 }
-        whenRestored { self.engine.addNext(items) }
+        engine.addNext(items)
+        await saveQueueAndWait()
         return items.count
     }
 
@@ -1046,7 +1066,8 @@ final class Player {
     func appendNow(_ songs: [Song]) async -> Int {
         let items = await playable.items(songs, source: .you).compactMap { $0 }
         guard !items.isEmpty else { return 0 }
-        whenRestored { self.engine.add(items) }
+        engine.add(items)
+        await saveQueueAndWait()
         return items.count
     }
 
@@ -1677,6 +1698,15 @@ final class Player {
     func saveQueue() {
         guard !restoring, !holding else { return }
         queueStore.save(queueSnapshot())
+    }
+
+    /// Cancels any debounced queue save, writes the queue immediately, and awaits settlement on disk.
+    func saveQueueAndWait() async {
+        saveSoon?.cancel()
+        saveSoon = nil
+        guard !restoring, !holding else { return }
+        saveQueue()
+        await queueStore.settle()
     }
 
     /// Brings back the queue in use, paused at its song and place, once the library is there.

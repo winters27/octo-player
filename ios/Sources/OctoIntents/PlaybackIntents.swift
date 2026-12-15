@@ -56,10 +56,12 @@ public struct PreviousIntent: AudioPlaybackIntent {
     }
 }
 
-/// "Resume Octo": exactly the play button.
+/// "Resume Octo": exactly the play button. Kept as a curated AppShortcut phrase while `PlayIntent`
+/// serves the Shortcuts action picker without duplicating the action.
 public struct ResumeIntent: AudioPlaybackIntent {
     public static var title: LocalizedStringResource { "Resume" }
     public static var description: IntentDescription { IntentDescription("Carries on with the queue, or with none, shuffles everything.") }
+    public static var isDiscoverable: Bool { false }
 
     public init() {}
 

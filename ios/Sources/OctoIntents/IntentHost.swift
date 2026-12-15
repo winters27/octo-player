@@ -24,25 +24,27 @@ public protocol OctoIntentHandling: AnyObject {
     // MARK: Shortcuts
 
     /// Searches library and/or online songs ranked for Shortcuts.
-    func searchSongs(title: String, artist: String?, scope: ShortcutSearchScope, limit: Int) async -> ShortcutResult<[SongRef]>
-    /// Looks up songs by their ids (library or online find).
-    func songs(ids: [String]) async -> [SongRef]
+    func searchSongs(title: String, artist: String?, scope: ShortcutSearchScope, limit: Int) async -> ShortcutResult<[ShortcutSongRef]>
+    /// Looks up songs by their ids (library, online find, or current playing item).
+    func songs(ids: [String]) async -> [ShortcutSongRef]
     /// Suggested library songs for Shortcuts pickers.
-    func suggestedSongs() async -> [SongRef]
-    /// Adds a song (by entity or by title and artist) to the library and optionally to a playlist.
+    func suggestedSongs() async -> [ShortcutSongRef]
+    /// Adds a song (by selection or by title and artist) to the library and optionally to a playlist.
     func addSongToLibrary(
-        song: SongRef?,
+        song: ShortcutSongRef?,
         title: String?,
         artist: String?,
         playlist: PlaylistRef?,
         waitForDownload: Bool
     ) async -> ShortcutAddOutcome
     /// Adds a song to an existing playlist and awaits persistence and sync.
-    func addSongToPlaylist(_ song: SongRef, playlist: PlaylistRef) async -> ShortcutResult<String>
+    func addSongToPlaylist(_ song: ShortcutSongRef, playlist: PlaylistRef) async -> ShortcutResult<String>
     /// Creates a new playlist (optionally with songs) and awaits persistence and sync.
-    func createPlaylist(name: String, songs: [SongRef]) async -> ShortcutResult<PlaylistRef>
+    func createPlaylist(name: String, songs: [ShortcutSongRef]) async -> ShortcutResult<ShortcutCreatePlaylistResult>
     /// Lists all user playlists.
     func playlists() async -> [PlaylistRef]
+    /// Lists only playlists the user can add songs to.
+    func writablePlaylists() async -> [PlaylistRef]
     /// Lists user playlists matching `text`.
     func playlists(matching text: String) async -> [PlaylistRef]
     /// Looks up user playlists by id.
@@ -50,11 +52,11 @@ public protocol OctoIntentHandling: AnyObject {
     /// Toggles playback between playing and paused.
     func togglePlayPause() async -> String?
     /// Plays one song (library or online find).
-    func playSong(_ song: SongRef) async -> String?
+    func playSong(_ song: ShortcutSongRef) async -> String?
     /// Queues one song to play next.
-    func playNext(_ song: SongRef) async -> String?
+    func playNext(_ song: ShortcutSongRef) async -> String?
     /// Adds one song to the end of the queue.
-    func addToQueue(_ song: SongRef) async -> String?
+    func addToQueue(_ song: ShortcutSongRef) async -> String?
     /// Sets shuffle on or off.
     func setShuffle(_ enabled: Bool) async -> String?
     /// Sets repeat mode to off, all, or one.
@@ -62,7 +64,7 @@ public protocol OctoIntentHandling: AnyObject {
     /// Likes the currently playing library song and awaits persistence and sync.
     func likeCurrentSong() async -> ShortcutResult<String>
     /// Returns the song currently playing, if any.
-    func currentSong() async -> ShortcutResult<SongRef?>
+    func currentSong() async -> ShortcutResult<ShortcutSongRef?>
 }
 
 /// Where the intents reach the app.
@@ -149,7 +151,7 @@ public enum OctoIntentHost {
 
     private static let appUnavailable = "Open Octo and try again."
 
-    public static func searchSongs(title: String, artist: String?, scope: ShortcutSearchScope, limit: Int) async -> ShortcutResult<[SongRef]> {
+    public static func searchSongs(title: String, artist: String?, scope: ShortcutSearchScope, limit: Int) async -> ShortcutResult<[ShortcutSongRef]> {
         switch await reach() {
         case .handler(let handler): return await handler.searchSongs(title: title, artist: artist, scope: scope, limit: limit)
         case .words(let words): return .error(words)
@@ -157,7 +159,7 @@ public enum OctoIntentHost {
         }
     }
 
-    public static func querySongs(matching text: String) async -> [SongRef] {
+    public static func querySongs(matching text: String) async -> [ShortcutSongRef] {
         guard let handler = await ready() else { return [] }
         switch await handler.searchSongs(title: text, artist: nil, scope: .all, limit: 15) {
         case .ok(let songs): return songs
@@ -165,11 +167,11 @@ public enum OctoIntentHost {
         }
     }
 
-    public static func songs(ids: [String]) async -> [SongRef] { await ready()?.songs(ids: ids) ?? [] }
-    public static func suggestedSongs() async -> [SongRef] { await ready()?.suggestedSongs() ?? [] }
+    public static func songs(ids: [String]) async -> [ShortcutSongRef] { await ready()?.songs(ids: ids) ?? [] }
+    public static func suggestedSongs() async -> [ShortcutSongRef] { await ready()?.suggestedSongs() ?? [] }
 
     public static func addSongToLibrary(
-        song: SongRef?,
+        song: ShortcutSongRef?,
         title: String?,
         artist: String?,
         playlist: PlaylistRef?,
@@ -191,7 +193,7 @@ public enum OctoIntentHost {
         }
     }
 
-    public static func addSongToPlaylist(_ song: SongRef, playlist: PlaylistRef) async -> ShortcutResult<String> {
+    public static func addSongToPlaylist(_ song: ShortcutSongRef, playlist: PlaylistRef) async -> ShortcutResult<String> {
         switch await reach() {
         case .handler(let handler): return await handler.addSongToPlaylist(song, playlist: playlist)
         case .words(let words): return .error(words)
@@ -199,7 +201,7 @@ public enum OctoIntentHost {
         }
     }
 
-    public static func createPlaylist(name: String, songs: [SongRef]) async -> ShortcutResult<PlaylistRef> {
+    public static func createPlaylist(name: String, songs: [ShortcutSongRef]) async -> ShortcutResult<ShortcutCreatePlaylistResult> {
         switch await reach() {
         case .handler(let handler): return await handler.createPlaylist(name: name, songs: songs)
         case .words(let words): return .error(words)
@@ -216,6 +218,7 @@ public enum OctoIntentHost {
     }
 
     public static func playlists() async -> [PlaylistRef] { await ready()?.playlists() ?? [] }
+    public static func writablePlaylists() async -> [PlaylistRef] { await ready()?.writablePlaylists() ?? [] }
     public static func playlists(matching text: String) async -> [PlaylistRef] { await ready()?.playlists(matching: text) ?? [] }
     public static func playlists(ids: [String]) async -> [PlaylistRef] { await ready()?.playlists(ids: ids) ?? [] }
 
@@ -227,7 +230,7 @@ public enum OctoIntentHost {
         }
     }
 
-    public static func playSong(_ song: SongRef) async -> String? {
+    public static func playSong(_ song: ShortcutSongRef) async -> String? {
         switch await reach() {
         case .handler(let handler): return await handler.playSong(song)
         case .words(let words): return words
@@ -235,7 +238,7 @@ public enum OctoIntentHost {
         }
     }
 
-    public static func playNext(_ song: SongRef) async -> String? {
+    public static func playNext(_ song: ShortcutSongRef) async -> String? {
         switch await reach() {
         case .handler(let handler): return await handler.playNext(song)
         case .words(let words): return words
@@ -243,7 +246,7 @@ public enum OctoIntentHost {
         }
     }
 
-    public static func addToQueue(_ song: SongRef) async -> String? {
+    public static func addToQueue(_ song: ShortcutSongRef) async -> String? {
         switch await reach() {
         case .handler(let handler): return await handler.addToQueue(song)
         case .words(let words): return words
@@ -275,7 +278,7 @@ public enum OctoIntentHost {
         }
     }
 
-    public static func currentSong() async -> ShortcutResult<SongRef?> {
+    public static func currentSong() async -> ShortcutResult<ShortcutSongRef?> {
         switch await reach() {
         case .handler(let handler): return await handler.currentSong()
         case .words(let words): return .error(words)

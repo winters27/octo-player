@@ -41,27 +41,27 @@ final class LikeStore {
     }
 
     /// Sets a library song's liked state and awaits both local persistence and server sync.
-    /// Returns false if the song is not in the library or could not be saved.
-    func setAndWait(_ trackId: String, liked: Bool) async -> Bool {
+    /// Reports whether the change was saved locally and whether server sync completed.
+    func setAndWait(_ trackId: String, liked: Bool) async -> (saved: Bool, syncedToServer: Bool) {
         let store = library.store
         if liked {
-            guard let track = try? await store.track(trackId) else { return false }
+            guard let track = try? await store.track(trackId) else { return (false, false) }
             do {
                 try await store.like(LikedTrack(trackId: trackId, relinkKey: track.relinkKey, likedAt: epochNowMs()))
             } catch {
-                return false
+                return (false, false)
             }
             self.liked.insert(trackId)
         } else {
             do {
                 try await store.unlike(trackId)
             } catch {
-                return false
+                return (false, false)
             }
             self.liked.remove(trackId)
         }
-        await listening.likeChangedAndWait(trackId, liked: liked)
-        return true
+        let synced = await listening.likeChangedAndWait(trackId, liked: liked)
+        return (true, synced)
     }
 
     /// Takes a like away. `removed` hears the like as it was, to put it back.
@@ -115,6 +115,22 @@ final class RatingStore {
     }
 }
 
+/// Result of awaiting a playlist add including post-sync `octoSkipped` verification.
+struct PlaylistAddOutcome: Sendable {
+    let addedRowIds: [Int64]
+    let survivingRowIds: [Int64]
+    let syncOutcome: PlaylistSyncOutcome
+
+    var skippedByServer: Bool { !addedRowIds.isEmpty && survivingRowIds.isEmpty }
+}
+
+/// Result of awaiting a playlist creation including post-sync surviving song count.
+struct PlaylistCreateOutcome: Sendable {
+    let id: String
+    let survivingCount: Int
+    let syncOutcome: PlaylistSyncOutcome
+}
+
 /// The listener's playlists. Changes run on their own, so they finish even if the page that asked
 /// for them closes. A playlist kept with the server sends each change there.
 @MainActor
@@ -146,10 +162,25 @@ final class PlaylistStore {
     /// Creates a playlist and awaits persistence so callers can verify success or report failure.
     /// When `syncNow` is true, also awaits immediate server sync before returning.
     func createAndWait(_ name: String, trackIds: [String] = [], in folderId: String? = nil, syncNow: Bool = false) async throws -> String {
-        let id = UUID().uuidString.lowercased()
-        return try await createWithId(id, name: name, trackIds: trackIds, in: folderId, findsGoIn: sync.findsGoIn, syncNow: syncNow)
+        let outcome = try await createAndWaitWithOutcome(name, trackIds: trackIds, in: folderId, syncNow: syncNow)
+        return outcome.id
     }
 
+    /// Creates a playlist, awaits local persistence and optional server sync, and reports the
+    /// surviving post-sync track count (accounting for `octoSkipped`) and sync outcome.
+    func createAndWaitWithOutcome(
+        _ name: String,
+        trackIds: [String] = [],
+        in folderId: String? = nil,
+        syncNow: Bool = true
+    ) async throws -> PlaylistCreateOutcome {
+        let id = UUID().uuidString.lowercased()
+        let outcome = try await createWithId(id, name: name, trackIds: trackIds, in: folderId, findsGoIn: sync.findsGoIn, syncNow: syncNow)
+        let surviving = (try? await library.store.playlistItems(id).count) ?? 0
+        return PlaylistCreateOutcome(id: id, survivingCount: surviving, syncOutcome: outcome)
+    }
+
+    @discardableResult
     private func createWithId(
         _ id: String,
         name: String,
@@ -157,7 +188,7 @@ final class PlaylistStore {
         in folderId: String?,
         findsGoIn: Bool,
         syncNow: Bool = false
-    ) async throws -> String {
+    ) async throws -> PlaylistSyncOutcome {
         let now = epochNowMs()
         let store = library.store
         try await store.insertPlaylist(PlaylistRow(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), createdAt: now, updatedAt: now))
@@ -166,18 +197,19 @@ final class PlaylistStore {
         if !songs.isEmpty { _ = try await store.addToPlaylist(id, tracks: songs, now: now) }
         if songs.contains(where: { isFind($0.id) }) {
             if syncNow {
-                await sync.savedForFindsAndWait(id, announce: false)
+                return await sync.savedForFindsAndWait(id, announce: false)
             } else {
                 sync.savedForFinds(id)
+                return .localOnlyPlaylist
             }
         } else {
             if syncNow {
-                await sync.createdAndWait(id)
+                return await sync.createdAndWait(id)
             } else {
                 sync.created(id)
+                return .localOnlyPlaylist
             }
         }
-        return id
     }
 
     func rename(_ id: String, _ name: String) {
@@ -213,19 +245,31 @@ final class PlaylistStore {
     }
 
     /// Adds songs to the end and awaits both local persistence and immediate server sync so
-    /// background Shortcuts runs do not lose edits if iOS suspends right after returning.
+    /// background Shortcuts runs do not lose edits if iOS suspends right after returning. Checks
+    /// surviving rows after sync so server `octoSkipped` rejections are detected honestly.
     @discardableResult
-    func addAndWait(_ id: String, trackIds: [String]) async throws -> [Int64] {
+    func addAndWait(_ id: String, trackIds: [String]) async throws -> PlaylistAddOutcome {
         let store = library.store
         let tracks = await songs(trackIds)
-        guard !tracks.isEmpty else { return [] }
-        let rows = try await store.addToPlaylist(id, tracks: tracks, now: epochNowMs())
-        if tracks.contains(where: { isFind($0.id) }), let playlist = try? await store.playlist(id), playlist.sourceId == nil {
-            await sync.savedForFindsAndWait(id, announce: false)
-        } else {
-            await sync.flush(id)
+        guard !tracks.isEmpty else {
+            return PlaylistAddOutcome(addedRowIds: [], survivingRowIds: [], syncOutcome: .localOnlyPlaylist)
         }
-        return rows
+        let rows = try await store.addToPlaylist(id, tracks: tracks, now: epochNowMs())
+        let syncOutcome: PlaylistSyncOutcome
+        if tracks.contains(where: { isFind($0.id) }), let playlist = try? await store.playlist(id), playlist.sourceId == nil {
+            syncOutcome = await sync.savedForFindsAndWait(id, announce: false)
+        } else {
+            syncOutcome = await sync.flush(id)
+        }
+        let itemsAfter = (try? await store.playlistItems(id)) ?? []
+        let addedSet = Set(rows)
+        let addedTrackIds = Set(tracks.map(\.id))
+        var surviving = itemsAfter.filter { addedSet.contains($0.id) }.map(\.id)
+        if surviving.isEmpty {
+            // Family playlist merges can re-key item ids; fall back to checking surviving track ids.
+            surviving = itemsAfter.filter { addedTrackIds.contains($0.trackId) }.map(\.id)
+        }
+        return PlaylistAddOutcome(addedRowIds: rows, survivingRowIds: surviving, syncOutcome: syncOutcome)
     }
 
     /// Takes a song out. `removed` hears the row as it was, to put it back.

@@ -314,66 +314,78 @@ final class SystemActions: OctoIntentHandling {
 
     // MARK: Shortcuts
 
-    func searchSongs(title: String, artist: String?, scope: ShortcutSearchScope, limit: Int) async -> ShortcutResult<[OctoSystem.SongRef]> {
+    private struct PlaylistWriteOutcome {
+        var added = false
+        var alreadyPresent = false
+        var localOnly = false
+        var playlistName: String?
+        var hardError: String?
+    }
+
+    func searchSongs(title: String, artist: String?, scope: ShortcutSearchScope, limit: Int) async -> ShortcutResult<[ShortcutSongRef]> {
         guard let data = player.data else { return .error(Self.noSongs) }
         let clamped = ShortcutSongMatcher.clampedLimit(limit)
         let queryText = ShortcutSongMatcher.buildQuery(title: title, artist: artist)
         guard !queryText.isEmpty else { return .ok([]) }
 
-        var libraryTracks: [LibraryTrack] = []
-        if scope.includesLibrary {
-            libraryTracks = await searchLibraryTracks(title: title, artist: artist, library: data.library)
+        let gathered = await gatherSongCandidates(title: title, artist: artist, scope: scope, data: data)
+        if let fatal = gathered.fatalError {
+            return .error(fatal)
         }
-
-        var onlineTracks: [LibraryTrack] = []
-        var onlineError: String?
-        if scope.includesOnline {
-            if data.discovery.sourceId == nil {
-                if scope == .online {
-                    return .error("No server is signed in.")
-                }
-            } else {
-                do {
-                    if let found = try await data.discovery.search(queryText) {
-                        if await data.discovery.takeIn(found), scope.includesLibrary {
-                            libraryTracks = await searchLibraryTracks(title: title, artist: artist, library: data.library)
-                        }
-                        onlineTracks = found.songs
-                    }
-                    // If combined title + artist returned no online hits, retry once with just the clean title.
-                    if onlineTracks.isEmpty, let artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        let titleOnly = ShortcutSongMatcher.buildQuery(title: title, artist: nil)
-                        if !titleOnly.isEmpty, titleOnly != queryText, let fallback = try await data.discovery.search(titleOnly) {
-                            if await data.discovery.takeIn(fallback), scope.includesLibrary {
-                                libraryTracks = await searchLibraryTracks(title: title, artist: artist, library: data.library)
-                            }
-                            onlineTracks = fallback.songs
-                        }
-                    }
-                } catch {
-                    onlineError = userMessage(error)
-                }
-            }
-        }
-
-        if let onlineError, scope == .online || libraryTracks.isEmpty {
+        let ranked = ShortcutSongMatcher.rank(candidates: gathered.candidates, title: title, artist: artist, limit: clamped)
+        if ranked.isEmpty, let onlineError = gathered.onlineError {
             return .error(onlineError)
         }
-
-        let sourceId = data.discovery.sourceId
-        let candidates = libraryTracks.map { shortcutCandidate(from: $0, inLibrary: true, sourceId: sourceId) }
-            + onlineTracks.map { shortcutCandidate(from: $0, inLibrary: false, sourceId: sourceId) }
-        let ranked = ShortcutSongMatcher.rank(candidates: candidates, title: title, artist: artist, limit: clamped)
         return .ok(ranked.map(songRef(from:)))
     }
 
-    func songs(ids: [String]) async -> [OctoSystem.SongRef] {
+    func songs(ids: [String]) async -> [ShortcutSongRef] {
         guard let data = player.data, !ids.isEmpty else { return [] }
         let sourceId = data.discovery.sourceId
-        return await data.library.songs(ids: ids).map { songRef(from: $0, sourceId: sourceId) }
+        let currentRef = await currentPlayingSongRef()
+        var results: [ShortcutSongRef] = []
+        for id in ids {
+            if let currentRef, currentRef.id == id {
+                results.append(currentRef)
+                continue
+            }
+            if isFind(id) {
+                let bareId = findServerId(id)
+                if let track = await data.library.songs(ids: [id]).first {
+                    let adopted = !isFind(track.id)
+                    results.append(ShortcutSongRef(
+                        id: id,
+                        title: track.title,
+                        artist: track.artist,
+                        album: track.album,
+                        inLibrary: adopted,
+                        isOnline: !adopted,
+                        serverId: bareId
+                    ))
+                    continue
+                }
+                if let adoptedId = await adoptedTrackId(for: bareId, data: data),
+                   let track = await data.library.track(adoptedId) {
+                    results.append(ShortcutSongRef(
+                        id: id,
+                        title: track.title,
+                        artist: track.artist,
+                        album: track.album,
+                        inLibrary: true,
+                        isOnline: false,
+                        serverId: bareId
+                    ))
+                }
+                continue
+            }
+            if let track = await data.library.track(id) {
+                results.append(songRef(from: track, sourceId: sourceId))
+            }
+        }
+        return results
     }
 
-    func suggestedSongs() async -> [OctoSystem.SongRef] {
+    func suggestedSongs() async -> [ShortcutSongRef] {
         guard let data = player.data else { return [] }
         let sourceId = data.discovery.sourceId
         var tracks = await data.library.mostPlayedTracks(limit: 25)
@@ -385,7 +397,7 @@ final class SystemActions: OctoIntentHandling {
     }
 
     func addSongToLibrary(
-        song: OctoSystem.SongRef?,
+        song: ShortcutSongRef?,
         title: String?,
         artist: String?,
         playlist: PlaylistRef?,
@@ -395,43 +407,83 @@ final class SystemActions: OctoIntentHandling {
             return ShortcutAddOutcome(status: .failed(Self.noSongs))
         }
 
-        // 1. Resolve the song from either the provided entity or a title/artist search.
-        let resolved: OctoSystem.SongRef
+        // Fail fast if a target playlist was provided but is missing or read-only.
+        let targetPlaylistSummary: PlaylistSummary?
+        if let playlist {
+            guard let summary = await data.library.playlists().first(where: { $0.id == playlist.id }) else {
+                return ShortcutAddOutcome(status: .failed("Playlist \"\(playlist.name)\" was not found."))
+            }
+            if !isWritablePlaylist(summary) {
+                return ShortcutAddOutcome(status: .failed("You cannot add songs to \"\(summary.name)\"."))
+            }
+            targetPlaylistSummary = summary
+        } else {
+            targetPlaylistSummary = nil
+        }
+
+        // 1. Resolve the song from either the provided selection or a confidence-checked search.
+        let resolved: ShortcutSongRef
         if let given = song {
-            resolved = await refreshSongRef(given, data: data)
+            if isOpenedFile(given.id) {
+                return ShortcutAddOutcome(status: .failed("Opened files cannot be added to your library from Shortcuts."))
+            }
+            if isRadio(given.id) {
+                let radioTitle = given.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let radioArtist = given.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !radioTitle.isEmpty, !radioArtist.isEmpty else {
+                    return ShortcutAddOutcome(status: .failed("This live radio station does not report a song title and artist to add."))
+                }
+                switch await findBestSongForAdd(title: radioTitle, artist: radioArtist, data: data) {
+                case .error(let words):
+                    return ShortcutAddOutcome(status: .failed(words))
+                case .ok(let best):
+                    resolved = await refreshSongRef(best, data: data)
+                }
+            } else {
+                let refreshed = await refreshSongRef(given, data: data)
+                if !refreshed.inLibrary && !refreshed.isOnline {
+                    return ShortcutAddOutcome(status: .failed("\"\(given.title)\" is no longer in your library."))
+                }
+                resolved = refreshed
+            }
         } else {
             let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !trimmedTitle.isEmpty else {
                 return ShortcutAddOutcome(status: .failed("Provide a song or a song title."))
             }
-            switch await searchSongs(title: trimmedTitle, artist: artist, scope: .all, limit: 10) {
+            switch await findBestSongForAdd(title: trimmedTitle, artist: artist, data: data) {
             case .error(let words):
                 return ShortcutAddOutcome(status: .failed(words))
-            case .ok(let matches):
-                guard let best = matches.first else {
-                    let queryDesc = artist.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\(trimmedTitle) by \($0)" } ?? trimmedTitle
-                    return ShortcutAddOutcome(status: .failed("Could not find \"\(queryDesc)\" in your library or online."))
-                }
+            case .ok(let best):
                 resolved = await refreshSongRef(best, data: data)
             }
         }
 
         // 2. If already in library, optionally add straight to the playlist.
         if resolved.inLibrary {
-            guard let playlist else {
+            guard let summary = targetPlaylistSummary else {
                 return ShortcutAddOutcome(status: .alreadyInLibrary, song: resolved)
             }
-            let (added, note) = await addResolvedTrackToPlaylist(
+            let write = await addResolvedTrackToPlaylist(
                 trackId: resolved.id,
                 isOnline: false,
                 songTitle: resolved.title,
-                playlist: playlist,
+                summary: summary,
                 data: data
             )
-            return ShortcutAddOutcome(status: .alreadyInLibrary, song: resolved, playlistAdded: added, playlistNote: note)
+            return ShortcutAddOutcome(
+                status: .alreadyInLibrary,
+                song: resolved,
+                playlistAdded: write.added,
+                playlistAlreadyPresent: write.alreadyPresent,
+                playlistLocalOnly: write.localOnly,
+                playlistError: write.hardError,
+                playlistNote: write.playlistName
+            )
         }
 
-        // 3. Song is outside the library: request download or Family save via Downloads.addOutside.
+        // 3. Song is outside the library: load Family permissions before checking outsideAdd.
+        await data.downloads.ensureFamilyPlan()
         let bareServerId = findServerId(resolved.serverId ?? resolved.id)
         let externalSong = Song(
             id: bareServerId,
@@ -441,7 +493,7 @@ final class SystemActions: OctoIntentHandling {
             isExternal: true
         )
         let route = outsideRoute(data.downloads.outsideAdd())
-        let ask = await data.downloads.addOutside(externalSong, announceError: false)
+        let ask = await data.downloads.addOutsideForShortcut(externalSong)
         if let refusal = ask.refusal {
             return ShortcutAddOutcome(status: .refused(refusal), song: resolved)
         }
@@ -451,35 +503,47 @@ final class SystemActions: OctoIntentHandling {
 
         let fId = findId(bareServerId)
         if route == .toggleSave {
-            guard let playlist else {
+            guard let summary = targetPlaylistSummary else {
                 return ShortcutAddOutcome(status: .saved, song: resolved)
             }
-            let (added, note) = await addResolvedTrackToPlaylist(
-                trackId: fId,
-                isOnline: true,
+            let persistedId = await ensureCatalogTrackId(for: externalSong, fallback: fId, data: data)
+            let isStillOnline = isFind(persistedId)
+            if isStillOnline && !data.playlistSync.findsGoIn {
+                return ShortcutAddOutcome(
+                    status: .saved,
+                    song: resolved,
+                    playlistNote: "\"\(resolved.title)\" is saved in Family, not in your library yet, so it could not be added to \"\(summary.name)\"."
+                )
+            }
+            let write = await addResolvedTrackToPlaylist(
+                trackId: persistedId,
+                isOnline: isStillOnline,
                 songTitle: resolved.title,
-                playlist: playlist,
+                summary: summary,
                 data: data
             )
-            return ShortcutAddOutcome(status: .saved, song: resolved, playlistAdded: added, playlistNote: note)
+            return ShortcutAddOutcome(
+                status: .saved,
+                song: resolved,
+                playlistAdded: write.added,
+                playlistAlreadyPresent: write.alreadyPresent,
+                playlistLocalOnly: write.localOnly,
+                playlistError: write.hardError,
+                playlistNote: write.playlistName
+            )
         }
 
         // 4. Download was requested. Optionally await adoption and/or add to playlist.
-        let targetPlaylistSummary: PlaylistSummary? = if let playlist {
-            await data.library.playlists().first { $0.id == playlist.id }
-        } else {
-            nil
-        }
         let canAddFindImmediately = targetPlaylistSummary.map {
-            data.playlistSync.findsGoIn && !refusesFinds($0.upkeep) && !($0.family && !$0.familyMayAdd) && !$0.octoImport
+            data.playlistSync.findsGoIn && !refusesFinds($0.upkeep)
         } ?? false
 
         if waitForDownload {
-            let stopShowing = data.downloads.showing(bareServerId)
-            defer { stopShowing() }
+            let stopWatching = data.downloads.watchingForShortcut(bareServerId)
+            defer { stopWatching() }
             let adoption = await waitForShortcutAdoption(timeout: .seconds(20), pollInterval: .milliseconds(500)) {
                 await MainActor.run { () -> ShortcutAdoptionPoll in
-                    if let adoptedId = data.downloads.adoptions?[fId], !adoptedId.isEmpty {
+                    if let adoptedId = data.downloads.adoptedId(for: bareServerId) {
                         return .adopted(adoptedId)
                     }
                     if case .failed(let reason) = data.downloads.phase(bareServerId) {
@@ -491,11 +555,11 @@ final class SystemActions: OctoIntentHandling {
 
             switch adoption {
             case .adopted(let adoptedId):
-                let upgraded: OctoSystem.SongRef
+                let upgraded: ShortcutSongRef
                 if let track = await data.library.track(adoptedId) {
                     upgraded = songRef(from: track, sourceId: data.discovery.sourceId)
                 } else {
-                    upgraded = OctoSystem.SongRef(
+                    upgraded = ShortcutSongRef(
                         id: adoptedId,
                         title: resolved.title,
                         artist: resolved.artist,
@@ -505,17 +569,25 @@ final class SystemActions: OctoIntentHandling {
                         serverId: bareServerId
                     )
                 }
-                guard let playlist else {
+                guard let summary = targetPlaylistSummary else {
                     return ShortcutAddOutcome(status: .downloaded, song: upgraded)
                 }
-                let (added, note) = await addResolvedTrackToPlaylist(
+                let write = await addResolvedTrackToPlaylist(
                     trackId: upgraded.id,
                     isOnline: false,
                     songTitle: upgraded.title,
-                    playlist: playlist,
+                    summary: summary,
                     data: data
                 )
-                return ShortcutAddOutcome(status: .downloaded, song: upgraded, playlistAdded: added, playlistNote: note)
+                return ShortcutAddOutcome(
+                    status: .downloaded,
+                    song: upgraded,
+                    playlistAdded: write.added,
+                    playlistAlreadyPresent: write.alreadyPresent,
+                    playlistLocalOnly: write.localOnly,
+                    playlistError: write.hardError,
+                    playlistNote: write.playlistName
+                )
 
             case .failed(let reason):
                 return ShortcutAddOutcome(
@@ -524,116 +596,192 @@ final class SystemActions: OctoIntentHandling {
                 )
 
             case .timedOut, .cancelled:
-                guard let playlist else {
+                guard let summary = targetPlaylistSummary else {
                     return ShortcutAddOutcome(
                         status: .downloadRequested,
                         song: resolved,
-                        playlistAdded: false,
                         playlistNote: "Still downloading in the background."
                     )
                 }
                 if canAddFindImmediately {
-                    let (added, note) = await addResolvedTrackToPlaylist(
-                        trackId: fId,
-                        isOnline: true,
+                    let persistedId = await ensureCatalogTrackId(for: externalSong, fallback: fId, data: data)
+                    let write = await addResolvedTrackToPlaylist(
+                        trackId: persistedId,
+                        isOnline: isFind(persistedId),
                         songTitle: resolved.title,
-                        playlist: playlist,
+                        summary: summary,
                         data: data
                     )
-                    return ShortcutAddOutcome(status: .downloadRequested, song: resolved, playlistAdded: added, playlistNote: note)
+                    return ShortcutAddOutcome(
+                        status: .downloadRequested,
+                        song: resolved,
+                        playlistAdded: write.added,
+                        playlistAlreadyPresent: write.alreadyPresent,
+                        playlistLocalOnly: write.localOnly,
+                        playlistError: write.hardError,
+                        playlistNote: write.playlistName
+                    )
                 }
                 return ShortcutAddOutcome(
                     status: .downloadRequested,
                     song: resolved,
-                    playlistAdded: false,
-                    playlistNote: "Still downloading. Add it to \"\(playlist.name)\" once it arrives in your library."
+                    playlistNote: "Still downloading. Add it to \"\(summary.name)\" once it arrives in your library."
                 )
             }
         }
 
-        guard let playlist else {
+        guard let summary = targetPlaylistSummary else {
             return ShortcutAddOutcome(status: .downloadRequested, song: resolved)
         }
         if canAddFindImmediately {
-            let (added, note) = await addResolvedTrackToPlaylist(
-                trackId: fId,
-                isOnline: true,
+            let persistedId = await ensureCatalogTrackId(for: externalSong, fallback: fId, data: data)
+            let write = await addResolvedTrackToPlaylist(
+                trackId: persistedId,
+                isOnline: isFind(persistedId),
                 songTitle: resolved.title,
-                playlist: playlist,
+                summary: summary,
                 data: data
             )
-            return ShortcutAddOutcome(status: .downloadRequested, song: resolved, playlistAdded: added, playlistNote: note)
+            return ShortcutAddOutcome(
+                status: .downloadRequested,
+                song: resolved,
+                playlistAdded: write.added,
+                playlistAlreadyPresent: write.alreadyPresent,
+                playlistLocalOnly: write.localOnly,
+                playlistError: write.hardError,
+                playlistNote: write.playlistName
+            )
         }
-        let note: String
-        if let summary = targetPlaylistSummary {
-            if summary.family && !summary.familyMayAdd || summary.octoImport {
-                note = "You cannot add songs to \"\(summary.name)\"."
-            } else if refusesFinds(summary.upkeep) {
-                note = PlaylistFolderWords.upkeepRefusesFinds
-            } else {
-                note = "It can be added to \"\(summary.name)\" once it finishes downloading."
-            }
-        } else {
-            note = "Playlist \"\(playlist.name)\" was not found."
+        if refusesFinds(summary.upkeep) && data.playlistSync.findsGoIn {
+            return ShortcutAddOutcome(
+                status: .downloadRequested,
+                song: resolved,
+                playlistError: PlaylistFolderWords.upkeepRefusesFinds
+            )
         }
-        return ShortcutAddOutcome(status: .downloadRequested, song: resolved, playlistAdded: false, playlistNote: note)
+        return ShortcutAddOutcome(
+            status: .downloadRequested,
+            song: resolved,
+            playlistNote: "It can be added to \"\(summary.name)\" once it finishes downloading."
+        )
     }
 
-    func addSongToPlaylist(_ song: OctoSystem.SongRef, playlist: PlaylistRef) async -> ShortcutResult<String> {
+    func addSongToPlaylist(_ song: ShortcutSongRef, playlist: PlaylistRef) async -> ShortcutResult<String> {
         guard let data = player.data else { return .error(Self.noSongs) }
+        if isRadio(song.id) {
+            return .error("Live radio stations cannot be added to playlists.")
+        }
+        if isOpenedFile(song.id) {
+            return .error("Opened files cannot be added to playlists.")
+        }
+        guard let summary = await data.library.playlists().first(where: { $0.id == playlist.id }) else {
+            return .error("Playlist \"\(playlist.name)\" was not found.")
+        }
+        if !isWritablePlaylist(summary) {
+            return .error("You cannot add songs to \"\(summary.name)\".")
+        }
+
         let resolved = await refreshSongRef(song, data: data)
-        if !resolved.inLibrary {
-            // Ensure online finds are stored in the catalog before adding when findsGoIn allows them.
+        let trackId: String
+        let isStillOnline: Bool
+        if resolved.inLibrary {
+            trackId = resolved.id
+            isStillOnline = false
+        } else if resolved.isOnline {
             let bareId = findServerId(resolved.serverId ?? resolved.id)
             let fId = findId(bareId)
-            if await data.library.finds([fId]).isEmpty {
-                let raw = Song(id: bareId, title: resolved.title, artist: resolved.artist, album: resolved.album, isExternal: true)
-                _ = await data.discovery.idsFromServer([raw])
-            }
+            let raw = Song(id: bareId, title: resolved.title, artist: resolved.artist, album: resolved.album, isExternal: true)
+            trackId = await ensureCatalogTrackId(for: raw, fallback: fId, data: data)
+            isStillOnline = isFind(trackId)
+        } else {
+            return .error("\"\(song.title)\" is no longer in your library.")
         }
-        let (added, note) = await addResolvedTrackToPlaylist(
-            trackId: resolved.inLibrary ? resolved.id : findId(findServerId(resolved.serverId ?? resolved.id)),
-            isOnline: !resolved.inLibrary,
+
+        let write = await addResolvedTrackToPlaylist(
+            trackId: trackId,
+            isOnline: isStillOnline,
             songTitle: resolved.title,
-            playlist: playlist,
+            summary: summary,
             data: data
         )
-        if added {
-            return .ok("Added \"\(resolved.title)\" to \"\(note ?? playlist.name)\".")
+        if let error = write.hardError {
+            return .error(error)
         }
-        return .error(note ?? "Could not add \"\(resolved.title)\" to \"\(playlist.name)\".")
+        let targetName = write.playlistName ?? summary.name
+        if write.alreadyPresent {
+            return .ok("\"\(resolved.title)\" is already in \"\(targetName)\".")
+        }
+        let tail = write.localOnly ? " on this device. It will sync when online." : "."
+        return .ok("Added \"\(resolved.title)\" to \"\(targetName)\"\(tail)")
     }
 
-    func createPlaylist(name: String, songs: [OctoSystem.SongRef]) async -> ShortcutResult<PlaylistRef> {
+    func createPlaylist(name: String, songs: [ShortcutSongRef]) async -> ShortcutResult<ShortcutCreatePlaylistResult> {
         guard let data = player.data else { return .error(Self.noSongs) }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .error("Provide a name for the playlist.") }
 
         var trackIds: [String] = []
+        var skippedLocal = 0
+        var skippedReasons: [String] = []
+        func noteReason(_ text: String) {
+            if !skippedReasons.contains(text) { skippedReasons.append(text) }
+        }
+
         let findsAllowed = data.playlistSync.findsGoIn
         for song in songs {
+            if isRadio(song.id) {
+                skippedLocal += 1
+                noteReason("live radio stations cannot be added to playlists")
+                continue
+            }
+            if isOpenedFile(song.id) {
+                skippedLocal += 1
+                noteReason("opened files cannot be added to playlists")
+                continue
+            }
             let resolved = await refreshSongRef(song, data: data)
             if resolved.inLibrary {
                 trackIds.append(resolved.id)
-            } else if findsAllowed {
+            } else if resolved.isOnline && findsAllowed {
                 let bareId = findServerId(resolved.serverId ?? resolved.id)
                 let fId = findId(bareId)
-                if await data.library.finds([fId]).isEmpty {
-                    let raw = Song(id: bareId, title: resolved.title, artist: resolved.artist, album: resolved.album, isExternal: true)
-                    _ = await data.discovery.idsFromServer([raw])
-                }
-                trackIds.append(fId)
+                let raw = Song(id: bareId, title: resolved.title, artist: resolved.artist, album: resolved.album, isExternal: true)
+                let actualId = await ensureCatalogTrackId(for: raw, fallback: fId, data: data)
+                trackIds.append(actualId)
+            } else {
+                skippedLocal += 1
+                noteReason(resolved.isOnline ? "online songs are not in your library yet" : "some songs are no longer in your library")
             }
         }
 
         if !songs.isEmpty && trackIds.isEmpty {
-            return .error("Those songs are not in your library yet. Add them to your library before creating a playlist with them.")
+            let reason = skippedReasons.first.map { $0.prefix(1).uppercased() + $0.dropFirst() + "." }
+                ?? "None of those songs can be added to a playlist yet."
+            return .error(reason)
         }
 
         do {
-            let id = try await data.playlists.createAndWait(trimmed, trackIds: trackIds, syncNow: true)
-            let count = await data.library.playlistTracks(id).count
-            return .ok(PlaylistRef(id: id, name: trimmed, songCount: count))
+            let created = try await data.playlists.createAndWaitWithOutcome(trimmed, trackIds: trackIds, syncNow: true)
+            let serverSkipped = max(0, trackIds.count - created.survivingCount)
+            if !songs.isEmpty && created.survivingCount == 0 && serverSkipped > 0 {
+                data.playlists.delete(created.id)
+                return .error("The server skipped all requested songs and could not add them to \"\(trimmed)\".")
+            }
+            if serverSkipped > 0 {
+                noteReason("the server skipped \(serverSkipped == 1 ? "1 song" : "\(serverSkipped) songs")")
+            }
+            let totalSkipped = skippedLocal + serverSkipped
+            let skippedNote: String? = if totalSkipped > 0 {
+                "\(totalSkipped == 1 ? "1 song was" : "\(totalSkipped) songs were") skipped (\(skippedReasons.joined(separator: "; ")))."
+            } else {
+                nil
+            }
+            return .ok(ShortcutCreatePlaylistResult(
+                playlist: PlaylistRef(id: created.id, name: trimmed, songCount: created.survivingCount),
+                skippedCount: totalSkipped,
+                skippedNote: skippedNote,
+                localOnly: created.syncOutcome == .queuedOffline
+            ))
         } catch {
             return .error("Could not create playlist \"\(trimmed)\".")
         }
@@ -642,6 +790,13 @@ final class SystemActions: OctoIntentHandling {
     func playlists() async -> [PlaylistRef] {
         guard let library else { return [] }
         return await library.playlists().map { PlaylistRef(id: $0.id, name: $0.name, songCount: $0.songCount) }
+    }
+
+    func writablePlaylists() async -> [PlaylistRef] {
+        guard let library else { return [] }
+        return await library.playlists()
+            .filter(isWritablePlaylist)
+            .map { PlaylistRef(id: $0.id, name: $0.name, songCount: $0.songCount) }
     }
 
     func playlists(matching text: String) async -> [PlaylistRef] {
@@ -668,30 +823,42 @@ final class SystemActions: OctoIntentHandling {
         return await resumeOrShuffle()
     }
 
-    func playSong(_ song: OctoSystem.SongRef) async -> String? {
+    func playSong(_ song: ShortcutSongRef) async -> String? {
         await restored()
-        guard let playable = await playableSong(for: song) else { return Self.nothingToPlay }
-        await player.playNow([playable])
-        return player.engine.queue.isEmpty ? Self.nothingToPlay : nil
+        switch await playableSong(for: song) {
+        case .error(let words):
+            return words
+        case .ok(let playable):
+            let loaded = await player.playNow([playable])
+            return loaded > 0 ? nil : "Could not play \"\(song.title)\"."
+        }
     }
 
-    func playNext(_ song: OctoSystem.SongRef) async -> String? {
+    func playNext(_ song: ShortcutSongRef) async -> String? {
         await restored()
-        guard let playable = await playableSong(for: song) else { return Self.nothingToPlay }
-        let count = await player.playNextNow([playable])
-        return count > 0 ? nil : "Could not queue \"\(song.title)\"."
+        switch await playableSong(for: song) {
+        case .error(let words):
+            return words
+        case .ok(let playable):
+            let count = await player.playNextNow([playable])
+            return count > 0 ? nil : "Could not queue \"\(song.title)\"."
+        }
     }
 
-    func addToQueue(_ song: OctoSystem.SongRef) async -> String? {
+    func addToQueue(_ song: ShortcutSongRef) async -> String? {
         await restored()
-        guard let playable = await playableSong(for: song) else { return Self.nothingToPlay }
-        let count = await player.appendNow([playable])
-        return count > 0 ? nil : "Could not add \"\(song.title)\" to the queue."
+        switch await playableSong(for: song) {
+        case .error(let words):
+            return words
+        case .ok(let playable):
+            let count = await player.appendNow([playable])
+            return count > 0 ? nil : "Could not add \"\(song.title)\" to the queue."
+        }
     }
 
     func setShuffle(_ enabled: Bool) async -> String? {
         await restored()
-        player.setShuffle(enabled)
+        await player.setShuffleNow(enabled)
         return nil
     }
 
@@ -702,7 +869,7 @@ final class SystemActions: OctoIntentHandling {
         case .all: .all
         case .one: .one
         }
-        player.setRepeat(mode)
+        await player.setRepeatNow(mode)
         return nil
     }
 
@@ -714,32 +881,78 @@ final class SystemActions: OctoIntentHandling {
         if item.isRadioStation {
             return .error("Live radio stations cannot be liked.")
         }
-        if item.isFind {
-            return .error("\"\(current.title)\" is not in your library yet. Add it to your library before liking it.")
+        if isOpenedFile(item.trackId) {
+            return .error("\"\(current.title)\" is not in your library and cannot be liked.")
         }
         guard let data = player.data else { return .error(Self.noSongs) }
-        let alreadyLiked = (try? await data.library.store.isLiked(item.trackId)) ?? data.likes.isLiked(item.trackId)
+
+        let targetTrackId: String
+        if item.isFind {
+            let bareId = findServerId(item.trackId)
+            if let adoptedId = await adoptedTrackId(for: bareId, data: data) {
+                targetTrackId = adoptedId
+            } else {
+                return .error("\"\(current.title)\" is not in your library yet. Add it to your library before liking it.")
+            }
+        } else {
+            targetTrackId = item.trackId
+        }
+
+        let alreadyLiked = (try? await data.library.store.isLiked(targetTrackId)) ?? data.likes.isLiked(targetTrackId)
         if alreadyLiked {
             return .ok("\"\(current.title)\" is already in your Liked songs.")
         }
-        let saved = await data.likes.setAndWait(item.trackId, liked: true)
-        if saved {
-            return .ok("Added \"\(current.title)\" to your Liked songs.")
+        let result = await data.likes.setAndWait(targetTrackId, liked: true)
+        guard result.saved else {
+            return .error("Could not like \"\(current.title)\".")
         }
-        return .error("Could not like \"\(current.title)\".")
+        if !result.syncedToServer {
+            return .ok("Added \"\(current.title)\" to your Liked songs on this device. It will sync when online.")
+        }
+        return .ok("Added \"\(current.title)\" to your Liked songs.")
     }
 
-    func currentSong() async -> ShortcutResult<OctoSystem.SongRef?> {
+    func currentSong() async -> ShortcutResult<ShortcutSongRef?> {
         await restored()
-        guard let item = player.currentItem, let current = player.current else {
-            return .ok(nil)
+        return .ok(await currentPlayingSongRef())
+    }
+
+    // MARK: Shortcuts helpers
+
+    private func isWritablePlaylist(_ summary: PlaylistSummary) -> Bool {
+        !(summary.family && !summary.familyMayAdd) && !summary.octoImport
+    }
+
+    private func currentPlayingSongRef() async -> ShortcutSongRef? {
+        guard let item = player.currentItem, let current = player.current else { return nil }
+        if item.isRadioStation {
+            if let live = player.live, live.onAir.named {
+                return ShortcutSongRef(
+                    id: item.trackId,
+                    title: live.onAir.title,
+                    artist: live.onAir.artist,
+                    album: live.station,
+                    inLibrary: false,
+                    isOnline: false,
+                    serverId: nil
+                )
+            }
+            return ShortcutSongRef(
+                id: item.trackId,
+                title: current.title,
+                artist: "",
+                album: current.byline,
+                inLibrary: false,
+                isOnline: false,
+                serverId: nil
+            )
         }
-        if !item.isFind, !item.isRadioStation, let track = await library?.track(item.trackId) {
-            return .ok(songRef(from: track, sourceId: player.data?.discovery.sourceId))
+        if !item.isFind, let track = await library?.track(item.trackId) {
+            return songRef(from: track, sourceId: player.data?.discovery.sourceId)
         }
         if item.isFind {
             let bareId = findServerId(item.trackId)
-            return .ok(OctoSystem.SongRef(
+            return ShortcutSongRef(
                 id: item.trackId,
                 title: current.title,
                 artist: current.byline,
@@ -747,26 +960,132 @@ final class SystemActions: OctoIntentHandling {
                 inLibrary: false,
                 isOnline: true,
                 serverId: bareId
-            ))
+            )
         }
-        return .ok(OctoSystem.SongRef(
+        return ShortcutSongRef(
             id: item.trackId,
             title: current.title,
             artist: current.byline,
             album: current.album ?? "",
             inLibrary: false,
-            isOnline: item.isRadioStation,
+            isOnline: false,
             serverId: nil
-        ))
+        )
     }
 
-    // MARK: Shortcuts helpers
+    private struct GatheredCandidates {
+        var candidates: [ShortcutSongCandidate] = []
+        var onlineError: String?
+        var fatalError: String?
+    }
+
+    private func gatherSongCandidates(
+        title: String,
+        artist: String?,
+        scope: ShortcutSearchScope,
+        data: DataServices
+    ) async -> GatheredCandidates {
+        let queryText = ShortcutSongMatcher.buildQuery(title: title, artist: artist)
+        guard !queryText.isEmpty else { return GatheredCandidates() }
+
+        let allowsOnline = data.session.outsideMusic.showsOutside
+        if scope == .online && !allowsOnline {
+            return GatheredCandidates(fatalError: OUTSIDE_OFF_NOTE)
+        }
+        if scope == .online && data.discovery.sourceId == nil {
+            return GatheredCandidates(fatalError: "No server is signed in.")
+        }
+
+        let shouldSearchLibrary = scope.includesLibrary
+        let shouldSearchOnline = scope.includesOnline && allowsOnline && data.discovery.sourceId != nil
+
+        var libraryTracks: [LibraryTrack] = []
+        var onlineTracks: [LibraryTrack] = []
+        var onlineError: String?
+        var needsLibraryRefresh = false
+
+        if shouldSearchLibrary && shouldSearchOnline {
+            async let libTask = searchLibraryTracks(title: title, artist: artist, library: data.library)
+            async let netTask = searchOnlineTracks(queryText: queryText, title: title, artist: artist, discovery: data.discovery)
+            let (lib, net) = await (libTask, netTask)
+            libraryTracks = lib
+            onlineTracks = net.tracks
+            onlineError = net.error
+            needsLibraryRefresh = net.tookIn
+        } else if shouldSearchLibrary {
+            libraryTracks = await searchLibraryTracks(title: title, artist: artist, library: data.library)
+        } else if shouldSearchOnline {
+            let net = await searchOnlineTracks(queryText: queryText, title: title, artist: artist, discovery: data.discovery)
+            onlineTracks = net.tracks
+            onlineError = net.error
+        }
+
+        if needsLibraryRefresh && shouldSearchLibrary {
+            libraryTracks = await searchLibraryTracks(title: title, artist: artist, library: data.library)
+        }
+
+        if let onlineError, scope == .online {
+            return GatheredCandidates(fatalError: onlineError)
+        }
+
+        let sourceId = data.discovery.sourceId
+        let candidates = libraryTracks.map { shortcutCandidate(from: $0, inLibrary: true, sourceId: sourceId) }
+            + onlineTracks.map { shortcutCandidate(from: $0, inLibrary: false, sourceId: sourceId) }
+        return GatheredCandidates(candidates: candidates, onlineError: onlineError)
+    }
+
+    private func searchOnlineTracks(
+        queryText: String,
+        title: String,
+        artist: String?,
+        discovery: ServerDiscovery
+    ) async -> (tracks: [LibraryTrack], tookIn: Bool, error: String?) {
+        do {
+            var tracks: [LibraryTrack] = []
+            var tookIn = false
+            if let found = try await discovery.search(queryText) {
+                if await discovery.takeIn(found) { tookIn = true }
+                tracks = found.songs
+            }
+            if tracks.isEmpty, let artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let titleOnly = ShortcutSongMatcher.buildQuery(title: title, artist: nil)
+                if !titleOnly.isEmpty, titleOnly != queryText, let fallback = try await discovery.search(titleOnly) {
+                    if await discovery.takeIn(fallback) { tookIn = true }
+                    tracks = fallback.songs
+                }
+            }
+            return (tracks, tookIn, nil)
+        } catch {
+            return ([], false, userMessage(error))
+        }
+    }
+
+    private func findBestSongForAdd(title: String, artist: String?, data: DataServices) async -> ShortcutResult<ShortcutSongRef> {
+        let gathered = await gatherSongCandidates(title: title, artist: artist, scope: .all, data: data)
+        if let fatal = gathered.fatalError {
+            return .error(fatal)
+        }
+        if let best = ShortcutSongMatcher.bestMatch(candidates: gathered.candidates, title: title, artist: artist) {
+            return .ok(songRef(from: best))
+        }
+        if let onlineError = gathered.onlineError {
+            return .error(onlineError)
+        }
+        let queryDesc = artist.flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\(title) by \($0)"
+        } ?? title
+        return .error("Could not find \"\(queryDesc)\" in your library or online.")
+    }
 
     private func searchLibraryTracks(title: String, artist: String?, library: Library) async -> [LibraryTrack] {
+        var exactKeys = Set(titleKeys(title))
+        let parsedCore = SongIdentity.parseTitle(title, artist: artist ?? "").core
+        let coreKey = searchKey(parsedCore)
+        if !coreKey.isEmpty { exactKeys.insert(coreKey) }
+
         var tracks: [LibraryTrack] = []
-        let exactKeys = Array(SongIdentity.titleLookupKeys(title, artist))
         if !exactKeys.isEmpty {
-            tracks += await library.tracksWithKeys(exactKeys)
+            tracks += await library.tracksWithKeys(Array(exactKeys))
         }
         for query in ShortcutSongMatcher.libraryQueries(title: title, artist: artist) {
             tracks += await library.search(query, artists: 0, albums: 0, songs: 50).tracks
@@ -775,72 +1094,126 @@ final class SystemActions: OctoIntentHandling {
         return tracks.filter { !isFind($0.id) && seen.insert($0.id).inserted }
     }
 
-    private func refreshSongRef(_ ref: OctoSystem.SongRef, data: DataServices) async -> OctoSystem.SongRef {
+    private func adoptedTrackId(for songId: String, data: DataServices) async -> String? {
+        if let live = data.downloads.adoptedId(for: songId) { return live }
+        let fId = findId(findServerId(songId))
+        if let persisted = await data.library.adoptions()[fId], !persisted.isEmpty { return persisted }
+        return nil
+    }
+
+    private func refreshSongRef(_ ref: ShortcutSongRef, data: DataServices) async -> ShortcutSongRef {
+        if isRadio(ref.id) || isOpenedFile(ref.id) {
+            var copy = ref
+            copy.inLibrary = false
+            copy.isOnline = false
+            return copy
+        }
         let sourceId = data.discovery.sourceId
         if let track = await data.library.songs(ids: [ref.id]).first {
             return songRef(from: track, sourceId: sourceId)
         }
-        if ref.isOnline {
+        if ref.isOnline || isFind(ref.id) {
             let bareId = findServerId(ref.serverId ?? ref.id)
-            let fId = findId(bareId)
-            let adoptedId: String?
-            if let liveAdopted = data.downloads.adoptions?[fId], !liveAdopted.isEmpty {
-                adoptedId = liveAdopted
-            } else {
-                adoptedId = await data.library.adoptions()[fId]
-            }
-            if let adoptedId, !adoptedId.isEmpty,
+            if let adoptedId = await adoptedTrackId(for: bareId, data: data),
                let track = await data.library.track(adoptedId) {
                 return songRef(from: track, sourceId: sourceId)
             }
+            return ref
         }
-        return ref
+        // Previously-library track no longer exists in the catalog: never claim inLibrary = true.
+        var missing = ref
+        missing.inLibrary = false
+        missing.isOnline = false
+        return missing
     }
 
-    private func playableSong(for ref: OctoSystem.SongRef) async -> Song? {
-        guard let data = player.data else { return nil }
+    private func ensureCatalogTrackId(for externalSong: Song, fallback findTrackId: String, data: DataServices) async -> String {
+        if let adopted = await adoptedTrackId(for: externalSong.id, data: data),
+           await data.library.track(adopted) != nil {
+            return adopted
+        }
+        if let existing = await data.library.songs(ids: [findTrackId]).first {
+            return existing.id
+        }
+        if let resolved = await data.discovery.idsFromServer([externalSong]).first, !resolved.isEmpty {
+            return resolved
+        }
+        return findTrackId
+    }
+
+    private func playableSong(for ref: ShortcutSongRef) async -> ShortcutResult<Song> {
+        guard let data = player.data else { return .error(Self.nothingToPlay) }
+        if isRadio(ref.id) {
+            return .error("Live radio stations cannot be played or queued as songs.")
+        }
+        if isOpenedFile(ref.id) {
+            return .error("Opened files cannot be played or queued from Shortcuts.")
+        }
         let resolved = await refreshSongRef(ref, data: data)
-        if let track = await data.library.songs(ids: [resolved.id]).first {
+        if resolved.inLibrary, let track = await data.library.songs(ids: [resolved.id]).first {
             var song = track.asSong
             song.id = track.id
-            return song
+            return .ok(song)
         }
         if resolved.isOnline {
+            guard keepsInQueue(isFind: true, mode: data.session.outsideMusic) else {
+                return .error(OUTSIDE_OFF_NOTE)
+            }
+            guard data.session.client != nil else {
+                return .error("Sign in to your server to play online songs.")
+            }
+            guard OnlineWatch.shared.online else {
+                return .error("You appear to be offline. Online songs require an internet connection.")
+            }
+            if let track = await data.library.songs(ids: [resolved.id]).first {
+                var song = track.asSong
+                song.id = track.id
+                return .ok(song)
+            }
             let bareId = findServerId(resolved.serverId ?? resolved.id)
-            return Song(id: bareId, title: resolved.title, artist: resolved.artist, album: resolved.album, isExternal: true)
+            return .ok(Song(id: bareId, title: resolved.title, artist: resolved.artist, album: resolved.album, isExternal: true))
         }
-        return nil
+        return .error("\"\(ref.title)\" is no longer in your library.")
     }
 
     private func addResolvedTrackToPlaylist(
         trackId: String,
         isOnline: Bool,
         songTitle: String,
-        playlist: PlaylistRef,
+        summary: PlaylistSummary,
         data: DataServices
-    ) async -> (added: Bool, note: String?) {
-        guard let summary = await data.library.playlists().first(where: { $0.id == playlist.id }) else {
-            return (false, "Playlist \"\(playlist.name)\" was not found.")
-        }
-        if (summary.family && !summary.familyMayAdd) || summary.octoImport {
-            return (false, "You cannot add songs to \"\(summary.name)\".")
+    ) async -> PlaylistWriteOutcome {
+        if !isWritablePlaylist(summary) {
+            return PlaylistWriteOutcome(hardError: "You cannot add songs to \"\(summary.name)\".")
         }
         if isOnline {
             if !data.playlistSync.findsGoIn {
-                return (false, "\"\(songTitle)\" is not in your library yet. Add it to your library and wait for it to download before adding it to \"\(summary.name)\".")
+                return PlaylistWriteOutcome(hardError: "\"\(songTitle)\" is not in your library yet. Add it to your library and wait for it to download before adding it to \"\(summary.name)\".")
             }
             if refusesFinds(summary.upkeep) {
-                return (false, PlaylistFolderWords.upkeepRefusesFinds)
+                return PlaylistWriteOutcome(hardError: PlaylistFolderWords.upkeepRefusesFinds)
             }
         }
+        // Idempotent check: avoid adding duplicates when an automation runs twice.
+        let existing = await data.library.playlistTracks(summary.id)
+        if existing.contains(where: { $0.track.id == trackId }) {
+            return PlaylistWriteOutcome(alreadyPresent: true, playlistName: summary.name)
+        }
         do {
-            let rows = try await data.playlists.addAndWait(summary.id, trackIds: [trackId])
-            if rows.isEmpty {
-                return (false, "Could not add \"\(songTitle)\" to \"\(summary.name)\".")
+            let outcome = try await data.playlists.addAndWait(summary.id, trackIds: [trackId])
+            if outcome.skippedByServer {
+                return PlaylistWriteOutcome(hardError: "The server skipped \"\(songTitle)\" and could not add it to \"\(summary.name)\".")
             }
-            return (true, summary.name)
+            if outcome.addedRowIds.isEmpty {
+                return PlaylistWriteOutcome(hardError: "Could not add \"\(songTitle)\" to \"\(summary.name)\".")
+            }
+            return PlaylistWriteOutcome(
+                added: true,
+                localOnly: outcome.syncOutcome == .queuedOffline,
+                playlistName: summary.name
+            )
         } catch {
-            return (false, "Could not add \"\(songTitle)\" to \"\(summary.name)\".")
+            return PlaylistWriteOutcome(hardError: "Could not add \"\(songTitle)\" to \"\(summary.name)\".")
         }
     }
 
@@ -858,8 +1231,8 @@ final class SystemActions: OctoIntentHandling {
         )
     }
 
-    private func songRef(from candidate: ShortcutSongCandidate) -> OctoSystem.SongRef {
-        OctoSystem.SongRef(
+    private func songRef(from candidate: ShortcutSongCandidate) -> ShortcutSongRef {
+        ShortcutSongRef(
             id: candidate.id,
             title: candidate.title,
             artist: candidate.artist,
@@ -870,10 +1243,10 @@ final class SystemActions: OctoIntentHandling {
         )
     }
 
-    private func songRef(from track: LibraryTrack, sourceId: String?) -> OctoSystem.SongRef {
+    private func songRef(from track: LibraryTrack, sourceId: String?) -> ShortcutSongRef {
         let online = isFind(track.id)
         let srvId = online ? findServerId(track.id) : serverId(of: track.id, sourceId: sourceId)
-        return OctoSystem.SongRef(
+        return ShortcutSongRef(
             id: track.id,
             title: track.title,
             artist: track.artist,

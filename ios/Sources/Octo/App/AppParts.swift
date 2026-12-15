@@ -86,7 +86,12 @@ final class AppParts {
         let accounts = Accounts(session: session, router: router)
         libraryActions.state.family = accounts.family
         downloads.outsideAdd = { [weak family = accounts.family] in family?.outside.add ?? .none }
+        downloads.ensureFamilyPlan = { [weak family = accounts.family] in _ = await family?.model.plan() }
         downloads.saveOutside = { [weak family = accounts.family] song in family?.toggleSaved(findId(song.id), title: song.title) }
+        downloads.saveOutsideAndWait = { [weak family = accounts.family] song in
+            guard let family else { return DownloadAskResult(asked: false, error: "Could not reach the server") }
+            return await family.saveAndWait(findId(song.id), title: song.title)
+        }
         let entries = SystemEntries(session: session, player: player, router: router, accounts: accounts)
         SystemEntries.shared = entries
         SystemHooks.start(player: player, router: router)

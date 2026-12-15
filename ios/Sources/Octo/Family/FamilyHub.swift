@@ -139,6 +139,32 @@ final class FamilyHub {
         }
     }
 
+    /// Idempotently saves an outside song to Family's Saved and awaits server confirmation.
+    /// Never unstars a song that is already saved, and returns real errors when offline or signed out.
+    func saveAndWait(_ id: String, title: String) async -> DownloadAskResult {
+        guard id.hasPrefix("find:") || id.hasPrefix("ext-") else {
+            return DownloadAskResult(asked: false, error: "Could not save \"\(title)\".")
+        }
+        guard let client = session.client else {
+            return DownloadAskResult(asked: false, error: "Could not reach the server")
+        }
+        let fId = findId(id)
+        let bare = findServerId(id)
+        if isSaved(fId) || isSaved(bare) {
+            savedHere.insert(fId)
+            return DownloadAskResult(asked: true, error: nil)
+        }
+        do {
+            try await client.star(songId: bare)
+            savedHere.insert(fId)
+            await model.refresh()
+            return DownloadAskResult(asked: true, error: nil)
+        } catch {
+            let message = GatewayWords.failureFor(error) ?? SubsonicError(error).message
+            return DownloadAskResult(asked: false, error: message.isEmpty ? "The server did not save \"\(title)\"." : message)
+        }
+    }
+
     /// Sends the request from the sheet, and says what became of it.
     func request(_ ask: CopyAsk, quality: RequestQuality) {
         asking = nil

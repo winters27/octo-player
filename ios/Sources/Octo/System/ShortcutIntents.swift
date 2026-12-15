@@ -12,7 +12,7 @@ struct SongEntity: AppEntity {
     static var defaultQuery: SongEntityQuery { SongEntityQuery() }
 
     let id: String
-    let ref: SongRef
+    let ref: ShortcutSongRef
 
     @Property(title: "Title")
     var title: String
@@ -26,7 +26,7 @@ struct SongEntity: AppEntity {
     @Property(title: "In Library")
     var inLibrary: Bool
 
-    init(_ ref: SongRef) {
+    init(_ ref: ShortcutSongRef) {
         self.id = ref.id
         self.ref = ref
         self.title = ref.title
@@ -89,7 +89,7 @@ struct PlaylistEntity: AppEntity {
     }
 }
 
-/// Lists and searches user playlists for Shortcuts.
+/// Lists and searches all user playlists for Shortcuts.
 struct PlaylistEntityQuery: EntityStringQuery {
     func entities(for identifiers: [String]) async throws -> [PlaylistEntity] {
         await OctoIntentHost.playlists(ids: identifiers).map(PlaylistEntity.init)
@@ -101,6 +101,14 @@ struct PlaylistEntityQuery: EntityStringQuery {
 
     func suggestedEntities() async throws -> [PlaylistEntity] {
         await OctoIntentHost.playlists().map(PlaylistEntity.init)
+    }
+}
+
+/// Supplies only playlists that the user can add songs to (excluding read-only family and import
+/// playlists) for playlist-mutating Shortcuts actions.
+struct WritablePlaylistOptionsProvider: DynamicOptionsProvider {
+    func results() async throws -> [PlaylistEntity] {
+        await OctoIntentHost.writablePlaylists().map(PlaylistEntity.init)
     }
 }
 
@@ -154,6 +162,22 @@ enum ShortcutRepeatEnum: String, AppEnum {
     }
 }
 
+/// On/off toggle selectable in `SetShuffleIntent` so Shortcuts summaries read naturally.
+enum ShortcutToggleEnum: String, AppEnum {
+    case on
+    case off
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Shuffle State" }
+    static var caseDisplayRepresentations: [ShortcutToggleEnum: DisplayRepresentation] {
+        [
+            .on: "on",
+            .off: "off",
+        ]
+    }
+
+    var isOn: Bool { self == .on }
+}
+
 // MARK: - Search, Library & Playlist Actions
 
 /// Searches the library and/or online server catalog for songs and returns ranked results.
@@ -203,15 +227,15 @@ struct SearchSongsIntent: AppIntent {
     }
 }
 
-/// Adds a song to the library (accepting either a `SongEntity` or Shazam-style title + artist)
-/// and optionally adds it to a chosen playlist.
+/// Adds a song to the library (accepting either a previous song result or title + artist such as
+/// from Shazam) and optionally adds it to a chosen playlist.
 struct AddSongToLibraryIntent: AppIntent {
     static var title: LocalizedStringResource { "Add Song to Library" }
     static var description: IntentDescription {
-        IntentDescription("Finds a song by entity or by title and artist, adds it to your library, and optionally adds it to a playlist.")
+        IntentDescription("Finds a song by selection or by title and artist, adds it to your library, and optionally adds it to a playlist.")
     }
 
-    @Parameter(title: "Song")
+    @Parameter(title: "Song", inputConnectionBehavior: .connectToPreviousIntentResult)
     var song: SongEntity?
 
     @Parameter(title: "Title")
@@ -220,7 +244,7 @@ struct AddSongToLibraryIntent: AppIntent {
     @Parameter(title: "Artist")
     var artist: String?
 
-    @Parameter(title: "Playlist")
+    @Parameter(title: "Playlist", optionsProvider: WritablePlaylistOptionsProvider())
     var playlist: PlaylistEntity?
 
     @Parameter(title: "Wait for Download", default: false)
@@ -258,13 +282,17 @@ struct AddSongToLibraryIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<SongEntity> & ProvidesDialog {
-        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if song == nil && trimmedTitle.isEmpty {
-            throw ShortcutActionError(words: "Provide a song or a song title.")
+        var effectiveTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if song == nil && effectiveTitle.isEmpty {
+            let asked = try await $title.requestValue(IntentDialog("What song do you want to add?"))
+            effectiveTitle = asked.trimmingCharacters(in: .whitespacesAndNewlines)
+            if effectiveTitle.isEmpty {
+                throw ShortcutActionError(words: "Provide a song or a song title.")
+            }
         }
         let outcome = await OctoIntentHost.addSongToLibrary(
             song: song?.ref,
-            title: trimmedTitle.isEmpty ? nil : trimmedTitle,
+            title: effectiveTitle.isEmpty ? nil : effectiveTitle,
             artist: artist,
             playlist: playlist?.ref,
             waitForDownload: waitForDownload
@@ -289,7 +317,11 @@ struct AddSongToPlaylistIntent: AppIntent {
     @Parameter(title: "Song", requestValueDialog: IntentDialog("Which song should be added?"))
     var song: SongEntity
 
-    @Parameter(title: "Playlist", requestValueDialog: IntentDialog("Which playlist should it be added to?"))
+    @Parameter(
+        title: "Playlist",
+        requestValueDialog: IntentDialog("Which playlist should it be added to?"),
+        optionsProvider: WritablePlaylistOptionsProvider()
+    )
     var playlist: PlaylistEntity
 
     static var parameterSummary: some ParameterSummary {
@@ -345,11 +377,8 @@ struct CreatePlaylistIntent: AppIntent {
             throw ShortcutActionError(words: "Provide a name for the playlist.")
         }
         switch await OctoIntentHost.createPlaylist(name: trimmed, songs: (songs ?? []).map(\.ref)) {
-        case .ok(let created):
-            let dialog = created.songCount > 0
-                ? "Created playlist \"\(created.name)\" with \(created.subtitle)."
-                : "Created playlist \"\(created.name)\"."
-            return .result(value: PlaylistEntity(created), dialog: IntentDialog(stringLiteral: dialog))
+        case .ok(let result):
+            return .result(value: PlaylistEntity(result.playlist), dialog: IntentDialog(stringLiteral: result.dialog))
         case .error(let words):
             throw ShortcutActionError(words: words)
         }
@@ -485,21 +514,21 @@ struct SetShuffleIntent: AudioPlaybackIntent {
         IntentDescription("Turns shuffle on or off for the playback queue.")
     }
 
-    @Parameter(title: "Shuffle", default: true)
-    var enabled: Bool
+    @Parameter(title: "Shuffle", default: .on)
+    var state: ShortcutToggleEnum
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Set shuffle to \(\.$enabled)")
+        Summary("Turn shuffle \(\.$state)")
     }
 
     init() {}
 
-    init(enabled: Bool) {
-        self.enabled = enabled
+    init(state: ShortcutToggleEnum) {
+        self.state = state
     }
 
     func perform() async throws -> some IntentResult {
-        if let words = await OctoIntentHost.setShuffle(enabled) {
+        if let words = await OctoIntentHost.setShuffle(state.isOn) {
             throw ShortcutActionError(words: words)
         }
         return .result()
