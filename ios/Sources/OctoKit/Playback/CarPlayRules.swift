@@ -231,3 +231,96 @@ public enum CarPlayTemplateStack {
         depth < maxDepth ? .push : .popToRootThenPush
     }
 }
+
+/// Lightweight change key deciding whether CarPlay's Recent tab "Resume queue" row needs refresh.
+/// Deliberately excludes elapsed playback time so progress ticks never rebuild the Recent tab.
+public struct CarPlayResumeKey: Sendable, Equatable {
+    public var hasQueue: Bool
+    public var isPlaying: Bool
+    public var restoring: Bool
+    public var trackId: String?
+    public var index: Int
+    public var count: Int
+    public var isPlayableOffline: Bool
+
+    public init(
+        hasQueue: Bool,
+        isPlaying: Bool,
+        restoring: Bool = false,
+        trackId: String?,
+        index: Int,
+        count: Int,
+        isPlayableOffline: Bool = true
+    ) {
+        self.hasQueue = hasQueue
+        self.isPlaying = isPlaying
+        self.restoring = restoring
+        self.trackId = trackId
+        self.index = index
+        self.count = count
+        self.isPlayableOffline = isPlayableOffline
+    }
+}
+
+/// Pure view model for the CarPlay Recent tab's "Resume queue" row.
+public struct CarPlayResumeRow: Sendable, Equatable {
+    public var title: String
+    public var detail: String
+    public var trackId: String
+    public var artwork: String?
+    public var isPlayableOffline: Bool
+
+    public init(
+        title: String,
+        detail: String,
+        trackId: String,
+        artwork: String? = nil,
+        isPlayableOffline: Bool
+    ) {
+        self.title = title
+        self.detail = detail
+        self.trackId = trackId
+        self.artwork = artwork
+        self.isPlayableOffline = isPlayableOffline
+    }
+
+    /// Evaluates whether the "Resume queue" row should appear and formats its detail string.
+    /// Returns nil when the queue is empty, currently playing, still restoring, or offline with an
+    /// unplayable current item.
+    public static func evaluate(
+        titleLabel: String,
+        trackId: String?,
+        trackTitle: String,
+        artist: String,
+        stationName: String? = nil,
+        artwork: String? = nil,
+        index: Int,
+        count: Int,
+        isPlaying: Bool,
+        restoring: Bool,
+        online: Bool,
+        isPlayableOffline: Bool
+    ) -> CarPlayResumeRow? {
+        guard count > 0, !isPlaying, !restoring, let trackId, !trackId.isEmpty else { return nil }
+        if !online && !isPlayableOffline { return nil }
+        let safeIndex = min(max(index, 0), count - 1)
+        let detail: String
+        if isRadio(trackId) {
+            let station = (stationName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = !station.isEmpty ? station : trackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            detail = count > 1 ? "\(name) (\(safeIndex + 1)/\(count))" : name
+        } else {
+            let cleanTitle = trackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            let head = cleanArtist.isEmpty ? cleanTitle : "\(cleanTitle) \u{00B7} \(cleanArtist)"
+            detail = "\(head) (\(safeIndex + 1)/\(count))"
+        }
+        return CarPlayResumeRow(
+            title: titleLabel,
+            detail: detail,
+            trackId: trackId,
+            artwork: artwork,
+            isPlayableOffline: isPlayableOffline
+        )
+    }
+}

@@ -223,6 +223,119 @@ public struct ShortcutCreatePlaylistResult: Hashable, Sendable, Codable {
     }
 }
 
+/// An album reference passed between Shortcuts and the app.
+public struct AlbumRef: Hashable, Sendable, Codable, Identifiable {
+    public var id: String
+    public var title: String
+    public var artist: String
+    public var year: Int?
+    public var songCount: Int
+    public var inLibrary: Bool
+    public var isOnline: Bool
+    public var serverId: String?
+
+    public init(
+        id: String,
+        title: String,
+        artist: String = "",
+        year: Int? = nil,
+        songCount: Int = 0,
+        inLibrary: Bool = true,
+        isOnline: Bool = false,
+        serverId: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.year = year
+        self.songCount = songCount
+        self.inLibrary = inLibrary
+        self.isOnline = isOnline
+        self.serverId = serverId
+    }
+
+    /// Short secondary line for Shortcuts entity displays.
+    public var subtitle: String {
+        let trimmedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let countText = songCount > 0 ? (songCount == 1 ? "1 song" : "\(songCount) songs") : ""
+        if !trimmedArtist.isEmpty && !countText.isEmpty {
+            return "\(trimmedArtist) \u{00B7} \(countText)"
+        }
+        if !trimmedArtist.isEmpty { return trimmedArtist }
+        if !countText.isEmpty { return countText }
+        return "Album"
+    }
+}
+
+/// An artist reference passed between Shortcuts and the app.
+public struct ArtistRef: Hashable, Sendable, Codable, Identifiable {
+    public var id: String
+    public var name: String
+    public var albumCount: Int
+    public var songCount: Int
+
+    public init(id: String, name: String, albumCount: Int = 0, songCount: Int = 0) {
+        self.id = id
+        self.name = name
+        self.albumCount = albumCount
+        self.songCount = songCount
+    }
+
+    /// Short secondary line for Shortcuts entity displays.
+    public var subtitle: String {
+        if songCount > 0 {
+            return songCount == 1 ? "1 song" : "\(songCount) songs"
+        }
+        if albumCount > 0 {
+            return albumCount == 1 ? "1 album" : "\(albumCount) albums"
+        }
+        return "Artist"
+    }
+}
+
+/// Queue placement mode for variable-composable playback intents.
+public enum ShortcutQueueMode: String, CaseIterable, Hashable, Sendable, Codable {
+    case playNow
+    case playNext
+    case addToQueue
+}
+
+/// Scope for `ClearQueueIntent`.
+public enum ShortcutClearQueueScope: String, CaseIterable, Hashable, Sendable, Codable {
+    case upcoming
+    case all
+}
+
+/// Mode for `SetSleepTimerIntent`.
+public enum ShortcutSleepTimerMode: String, CaseIterable, Hashable, Sendable, Codable {
+    case minutes
+    case endOfSong
+    case afterSongs
+    case off
+}
+
+/// Result of playing or queueing a playlist, album, or artist from Shortcuts.
+public struct ShortcutPlayCollectionResult: Hashable, Sendable, Codable {
+    public var firstSong: ShortcutSongRef
+    public var dialog: String
+
+    public init(firstSong: ShortcutSongRef, dialog: String) {
+        self.firstSong = firstSong
+        self.dialog = dialog
+    }
+}
+
+/// Result of downloading an album (library offline copy or online server download) from Shortcuts.
+public struct ShortcutDownloadAlbumResult: Hashable, Sendable, Codable {
+    public var album: AlbumRef
+    public var dialog: String
+
+    public init(album: AlbumRef, dialog: String) {
+        self.album = album
+        self.dialog = dialog
+    }
+}
+
 /// Generic success-or-error result returned from `OctoIntentHost` to Shortcut intents.
 public enum ShortcutResult<Value: Sendable>: Sendable {
     case ok(Value)
