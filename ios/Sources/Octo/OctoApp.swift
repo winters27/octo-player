@@ -11,7 +11,6 @@ struct OctoApp: App {
     @State private var launch: Launch
 
     init() {
-        _ = LanguageState.shared
         _launch = State(initialValue: Launch.shared)
     }
 

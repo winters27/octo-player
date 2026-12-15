@@ -35,23 +35,35 @@ enum class SettingsPage(private val titleKey: String) {
 // One setting as search finds it: the page it is on, the part of the page
 // when there is one, its title, a line about it, and other words people
 // might look for it by. The id marks its row, so search can point at it.
-data class SettingEntry(
+class SettingEntry(
     val id: String,
     val page: SettingsPage,
-    private val rawTitle: String,
-    private val rawSummary: String = "",
+    title: String,
+    summary: String = "",
     val keywords: List<String> = emptyList(),
-    private val rawSection: String? = null,
+    section: String? = null,
     private val titleKey: String? = null,
     private val summaryKey: String? = null,
     private val sectionKey: String? = null,
 ) {
+    private val rawTitle: String = title
+    private val rawSummary: String = summary
+    private val rawSection: String? = section
+
     val title: String get() = titleKey?.let { OctoStrings.t(it) } ?: rawTitle
     val summary: String get() = summaryKey?.let { OctoStrings.t(it) } ?: rawSummary
     val section: String? get() = sectionKey?.let { OctoStrings.t(it) } ?: rawSection
 
     // Where it lives, for a search result: "Appearance · Where it shows".
     val place: String get() = listOfNotNull(page.title, section).joinToString(" · ")
+
+    override fun equals(other: Any?): Boolean = other is SettingEntry &&
+        id == other.id && page == other.page && rawTitle == other.rawTitle &&
+        rawSummary == other.rawSummary && keywords == other.keywords && rawSection == other.rawSection
+
+    override fun hashCode(): Int = listOf(id, page, rawTitle, rawSummary, keywords, rawSection).hashCode()
+
+    override fun toString(): String = "SettingEntry(id=$id, page=$page, title=$title)"
 }
 
 // The Radio page's part for the stations on the air; the other is SONG_RADIO.
