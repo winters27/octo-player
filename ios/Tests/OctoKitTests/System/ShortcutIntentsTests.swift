@@ -7,7 +7,7 @@ import Testing
 struct ShortcutIntentsTests {
     // MARK: - ShortcutSongMatcher
 
-    @Test func buildQueryHandlesShazamFeaturedArtistAndWhitespace() {
+    @Test func buildQueryHandlesShazamFeaturedArtistVersionMarkersAndWhitespace() {
         #expect(
             ShortcutSongMatcher.buildQuery(
                 title: "  SICKO MODE (feat. Drake)  ",
@@ -25,6 +25,30 @@ struct ShortcutIntentsTests {
                 title: "Drake - Hotline Bling",
                 artist: nil
             ) == "Hotline Bling Drake"
+        )
+        #expect(
+            ShortcutSongMatcher.buildQuery(
+                title: "Hotel California (Live)",
+                artist: "Eagles"
+            ) == "Hotel California live Eagles"
+        )
+        #expect(
+            ShortcutSongMatcher.buildQuery(
+                title: "Too Good (Club Remix)",
+                artist: "Drake"
+            ) == "Too Good remix Drake"
+        )
+        #expect(
+            ShortcutSongMatcher.buildQuery(
+                title: "Too Good (Daft Punk Remix)",
+                artist: "Drake"
+            ) == "Too Good daftpunk remix Drake"
+        )
+        #expect(
+            ShortcutSongMatcher.buildQuery(
+                title: "Creep (Acoustic)",
+                artist: "Radiohead"
+            ) == "Creep acoustic Radiohead"
         )
         #expect(ShortcutSongMatcher.buildQuery(title: "   ", artist: "   ").isEmpty)
         #expect(ShortcutSongMatcher.buildQuery(title: "", artist: "Daft Punk") == "Daft Punk")
@@ -88,6 +112,73 @@ struct ShortcutIntentsTests {
         #expect(ranked.first?.id == "lib:exact")
         #expect(!ranked.contains(where: { $0.id == "find:online-dup" }), "online duplicate of library recording must be deduplicated")
         #expect(ranked.contains(where: { $0.id == "find:remix" }), "distinct version such as a remix should stay available")
+    }
+
+    @Test func rankPreservesVersionedRemixLiveAndAcousticAboveStudioOriginal() {
+        let remixCandidates: [ShortcutSongCandidate] = [
+            ShortcutSongCandidate(id: "lib:studio", title: "Too Good", artist: "Drake", inLibrary: true),
+            ShortcutSongCandidate(id: "find:remix", title: "Too Good (Club Remix)", artist: "Drake", inLibrary: false, isOnline: true, serverId: "remix"),
+        ]
+        #expect(
+            ShortcutSongMatcher.rank(candidates: remixCandidates, title: "Too Good (Club Remix)", artist: "Drake").first?.id == "find:remix"
+        )
+        #expect(
+            ShortcutSongMatcher.bestMatch(candidates: remixCandidates, title: "Too Good (Club Remix)", artist: "Drake")?.id == "find:remix"
+        )
+
+        let liveCandidates: [ShortcutSongCandidate] = [
+            ShortcutSongCandidate(id: "lib:studio", title: "Hotel California", artist: "Eagles", inLibrary: true),
+            ShortcutSongCandidate(id: "find:live", title: "Hotel California (Live)", artist: "Eagles", inLibrary: false, isOnline: true, serverId: "live"),
+        ]
+        #expect(
+            ShortcutSongMatcher.rank(candidates: liveCandidates, title: "Hotel California (Live)", artist: "Eagles").first?.id == "find:live"
+        )
+        #expect(
+            ShortcutSongMatcher.rank(candidates: liveCandidates, title: "Hotel California (Live)", artist: nil).first?.id == "find:live"
+        )
+
+        let acousticCandidates: [ShortcutSongCandidate] = [
+            ShortcutSongCandidate(id: "lib:studio", title: "Creep", artist: "Radiohead", inLibrary: true),
+            ShortcutSongCandidate(id: "find:acoustic", title: "Creep (Acoustic)", artist: "Radiohead", inLibrary: false, isOnline: true, serverId: "ac"),
+        ]
+        #expect(
+            ShortcutSongMatcher.bestMatch(candidates: acousticCandidates, title: "Creep (Acoustic)", artist: "Radiohead")?.id == "find:acoustic"
+        )
+    }
+
+    @Test func rankExcludesZeroScoreNonMatchesEvenWhenInLibrary() {
+        let candidates: [ShortcutSongCandidate] = [
+            ShortcutSongCandidate(id: "lib:unrelated", title: "Bohemian Rhapsody", artist: "Queen", inLibrary: true),
+            ShortcutSongCandidate(id: "find:unrelated", title: "Smells Like Teen Spirit", artist: "Nirvana", inLibrary: false, isOnline: true, serverId: "u2"),
+        ]
+
+        #expect(ShortcutSongMatcher.rank(candidates: candidates, title: "Blinding Lights", artist: "The Weeknd").isEmpty)
+        #expect(ShortcutSongMatcher.rank(candidates: candidates, title: "Blinding Lights", artist: nil).isEmpty)
+        #expect(ShortcutSongMatcher.bestMatch(candidates: candidates, title: "Blinding Lights", artist: "The Weeknd") == nil)
+    }
+
+    @Test func bestMatchEnforcesConfidenceFloorAgainstWrongArtistAndUnrelatedSongs() {
+        let wrongArtistOnly: [ShortcutSongCandidate] = [
+            ShortcutSongCandidate(id: "lib:wrong", title: "Hello", artist: "Lionel Richie", inLibrary: true),
+        ]
+        #expect(
+            ShortcutSongMatcher.bestMatch(candidates: wrongArtistOnly, title: "Hello", artist: "Adele") == nil,
+            "wrong artist must not pass the confidence floor when artist is supplied"
+        )
+
+        let artistOnlyMatch: [ShortcutSongCandidate] = [
+            ShortcutSongCandidate(id: "lib:other-song", title: "Rolling in the Deep", artist: "Adele", inLibrary: true),
+        ]
+        #expect(
+            ShortcutSongMatcher.bestMatch(candidates: artistOnlyMatch, title: "Hello", artist: "Adele") == nil,
+            "artist-only match must not pass the confidence floor for a different song"
+        )
+
+        let rightMatch: [ShortcutSongCandidate] = [
+            ShortcutSongCandidate(id: "lib:wrong", title: "Hello", artist: "Lionel Richie", inLibrary: true),
+            ShortcutSongCandidate(id: "find:right", title: "Hello", artist: "Adele", inLibrary: false, isOnline: true, serverId: "adele-hello"),
+        ]
+        #expect(ShortcutSongMatcher.bestMatch(candidates: rightMatch, title: "Hello", artist: "Adele")?.id == "find:right")
     }
 
     @Test func rankAllowsExactOnlineMatchToBeatWeakLibraryMatch() {
@@ -202,8 +293,8 @@ struct ShortcutIntentsTests {
 
     // MARK: - OctoSystem Shortcut Models
 
-    @Test func songRefAndPlaylistRefSubtitlesAndCodableRoundTrip() throws {
-        let song = OctoSystem.SongRef(
+    @Test func shortcutSongRefAndPlaylistRefSubtitlesAndCodableRoundTrip() throws {
+        let song = ShortcutSongRef(
             id: "find:srv-1",
             title: "Starboy",
             artist: "The Weeknd",
@@ -213,13 +304,13 @@ struct ShortcutIntentsTests {
             serverId: "srv-1"
         )
         #expect(song.subtitle == "The Weeknd")
-        let noArtist = OctoSystem.SongRef(id: "lib:2", title: "Intro", artist: "  ", album: "Discovery", inLibrary: true)
+        let noArtist = ShortcutSongRef(id: "lib:2", title: "Intro", artist: "  ", album: "Discovery", inLibrary: true)
         #expect(noArtist.subtitle == "Discovery")
-        let bare = OctoSystem.SongRef(id: "lib:3", title: "Untitled", artist: "", album: "", inLibrary: true)
+        let bare = ShortcutSongRef(id: "lib:3", title: "Untitled", artist: "", album: "", inLibrary: true)
         #expect(bare.subtitle == "Song")
 
         let encodedSong = try JSONEncoder().encode(song)
-        let decodedSong = try JSONDecoder().decode(OctoSystem.SongRef.self, from: encodedSong)
+        let decodedSong = try JSONDecoder().decode(ShortcutSongRef.self, from: encodedSong)
         #expect(decodedSong == song)
 
         let one = PlaylistRef(id: "pl-1", name: "Roadtrip", songCount: 1)
@@ -231,39 +322,66 @@ struct ShortcutIntentsTests {
         #expect(decodedPlaylist == many)
     }
 
-    @Test func searchScopeAndAddOutcomeDialogsAreHonest() {
+    @Test func addOutcomeDistinguishesHardPlaylistErrorDeferredWaitIdempotencyAndOfflineSave() {
         #expect(ShortcutSearchScope.all.includesLibrary && ShortcutSearchScope.all.includesOnline)
         #expect(ShortcutSearchScope.library.includesLibrary && !ShortcutSearchScope.library.includesOnline)
         #expect(!ShortcutSearchScope.online.includesLibrary && ShortcutSearchScope.online.includesOnline)
         #expect(ShortcutRepeatChoice.allCases == [.off, .all, .one])
 
-        let song = OctoSystem.SongRef(id: "lib:1", title: "One More Time", artist: "Daft Punk", inLibrary: true)
+        let song = ShortcutSongRef(id: "lib:1", title: "One More Time", artist: "Daft Punk", inLibrary: true)
+
         let already = ShortcutAddOutcome(status: .alreadyInLibrary, song: song, playlistAdded: true, playlistNote: "Party")
         #expect(already.errorMessage == nil)
         #expect(already.dialog.contains("One More Time"))
         #expect(already.dialog.contains("Party"))
 
-        let downloaded = ShortcutAddOutcome(status: .downloaded, song: song, playlistAdded: true, playlistNote: "Gym")
-        #expect(downloaded.errorMessage == nil)
-        #expect(downloaded.dialog.contains("Downloaded"))
-        #expect(downloaded.dialog.contains("Gym"))
+        let idempotent = ShortcutAddOutcome(
+            status: .alreadyInLibrary,
+            song: song,
+            playlistAlreadyPresent: true,
+            playlistNote: "Party"
+        )
+        #expect(idempotent.errorMessage == nil)
+        #expect(idempotent.dialog.contains("already in \"Party\""))
 
-        let pending = ShortcutAddOutcome(
+        let offlineLocal = ShortcutAddOutcome(
+            status: .alreadyInLibrary,
+            song: song,
+            playlistAdded: true,
+            playlistLocalOnly: true,
+            playlistNote: "Party"
+        )
+        #expect(offlineLocal.errorMessage == nil)
+        #expect(offlineLocal.dialog.contains("on this device. It will sync when online."))
+
+        let hardPlaylistError = ShortcutAddOutcome(
+            status: .alreadyInLibrary,
+            song: song,
+            playlistError: "The server skipped \"One More Time\" and could not add it to \"Party\"."
+        )
+        #expect(hardPlaylistError.errorMessage == "The server skipped \"One More Time\" and could not add it to \"Party\".")
+
+        let deferred = ShortcutAddOutcome(
             status: .downloadRequested,
             song: song,
-            playlistAdded: false,
             playlistNote: "It can be added to \"Gym\" once it finishes downloading."
         )
-        #expect(pending.errorMessage == nil)
-        #expect(pending.dialog.contains("Requested"))
-        #expect(pending.dialog.contains("once it finishes downloading"))
+        #expect(deferred.errorMessage == nil)
+        #expect(deferred.dialog.contains("Requested"))
+        #expect(deferred.dialog.contains("once it finishes downloading"))
 
         let refused = ShortcutAddOutcome(status: .refused("Downloads are disabled for this account."), song: song)
         #expect(refused.errorMessage == "Downloads are disabled for this account.")
         #expect(refused.dialog == "Downloads are disabled for this account.")
 
-        let failed = ShortcutAddOutcome(status: .failed("Could not reach the server"), song: song)
-        #expect(failed.errorMessage == "Could not reach the server")
+        let createdSkipped = ShortcutCreatePlaylistResult(
+            playlist: PlaylistRef(id: "pl-9", name: "Mix", songCount: 2),
+            skippedCount: 1,
+            skippedNote: "1 song was skipped (online songs are not in your library yet).",
+            localOnly: true
+        )
+        #expect(createdSkipped.dialog.contains("on this device. It will sync when online."))
+        #expect(createdSkipped.dialog.contains("1 song was skipped"))
     }
 
     // MARK: - Source-Level Static Guardrails
@@ -291,11 +409,16 @@ struct ShortcutIntentsTests {
         }
     }
 
-    @Test func shortcutIntentsRouteThroughIntentHostAndRespectLimits() throws {
+    @Test func shortcutIntentsRouteThroughIntentHostAndRespectHardeningInvariants() throws {
         let root = try Self.iosSourcesRoot()
         let shortcuts = try String(contentsOf: root.appendingPathComponent("Octo/System/ShortcutIntents.swift"), encoding: .utf8)
         #expect(shortcuts.contains("OctoIntentHost."))
         #expect(!shortcuts.contains("SystemActions.shared"), "Shortcut intents must route through OctoIntentHost, not SystemActions.shared directly")
+        #expect(shortcuts.contains("inputConnectionBehavior: .connectToPreviousIntentResult"))
+        #expect(shortcuts.contains("$title.requestValue("))
+        #expect(shortcuts.contains("struct WritablePlaylistOptionsProvider: DynamicOptionsProvider"))
+        #expect(shortcuts.contains("enum ShortcutToggleEnum: String, AppEnum"))
+        #expect(!shortcuts.contains("by entity"), "Intent descriptions must use plain user words")
 
         let expectedIntents = [
             "SearchSongsIntent",
@@ -317,7 +440,10 @@ struct ShortcutIntentsTests {
         }
 
         let playback = try String(contentsOf: root.appendingPathComponent("OctoIntents/PlaybackIntents.swift"), encoding: .utf8)
-        #expect(!playback.contains("isDiscoverable: Bool { false }"), "Play/Pause/Next/Previous intents should be discoverable in Shortcuts")
+        #expect(playback.contains("struct PlayIntent: AudioPlaybackIntent"))
+        #expect(playback.contains("struct ResumeIntent: AudioPlaybackIntent"))
+        #expect(playback.components(separatedBy: "isDiscoverable: Bool { true }").count - 1 == 4)
+        #expect(playback.components(separatedBy: "isDiscoverable: Bool { false }").count - 1 == 1)
 
         let provider = try String(contentsOf: root.appendingPathComponent("Octo/System/OctoShortcuts.swift"), encoding: .utf8)
         let shortcutCount = provider.components(separatedBy: "AppShortcut(").count - 1
@@ -326,6 +452,24 @@ struct ShortcutIntentsTests {
         let stores = try String(contentsOf: root.appendingPathComponent("Octo/Data/Stores.swift"), encoding: .utf8)
         #expect(stores.contains("func addAndWait("))
         #expect(stores.contains("await sync.flush("))
+        #expect(stores.contains("store.playlistItems(id)"))
+
+        let downloads = try String(contentsOf: root.appendingPathComponent("Octo/Discovery/Downloads.swift"), encoding: .utf8)
+        #expect(downloads.contains("func adoptedId(for songId: String) -> String?"))
+        #expect(downloads.contains("func watchingForShortcut(_ songId: String)"))
+        #expect(downloads.contains("func addOutsideForShortcut(_ song: Song)"))
+
+        let actions = try String(contentsOf: root.appendingPathComponent("Octo/System/SystemActions.swift"), encoding: .utf8)
+        #expect(actions.contains("data.downloads.adoptedId(for:"))
+        #expect(!actions.contains("data.downloads.adoptions?["), "Must use Downloads.adoptedId(for:) rather than indexing adoptions directly")
+        #expect(actions.contains("await data.downloads.ensureFamilyPlan()"))
+        #expect(actions.contains("data.downloads.watchingForShortcut("))
+        #expect(!actions.contains("data.downloads.showing("), "Background Shortcuts must use watchingForShortcut, not showing")
+        #expect(actions.contains("ShortcutSongMatcher.bestMatch("))
+        #expect(actions.contains("titleKeys(title)"))
+        #expect(actions.contains("async let libTask"))
+        #expect(actions.contains("OUTSIDE_OFF_NOTE"))
+        #expect(actions.contains("keepsInQueue(isFind: true"))
     }
 
     @Test func shortcutSourceFilesArePureLfWithNoEmOrEnDashes() throws {
@@ -341,6 +485,9 @@ struct ShortcutIntentsTests {
             "Octo/Data/Stores.swift",
             "Octo/Data/PlaylistSync.swift",
             "Octo/Data/ListeningSync.swift",
+            "Octo/Discovery/Downloads.swift",
+            "Octo/Family/FamilyHub.swift",
+            "Octo/App/AppParts.swift",
             "Octo/Player/Player.swift",
         ]
         for rel in paths {
