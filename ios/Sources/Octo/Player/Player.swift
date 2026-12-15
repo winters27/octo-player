@@ -329,10 +329,10 @@ final class Player {
     @discardableResult
     func playNow(ids: [String], from start: Int = 0, name: String? = nil, shuffled: Bool = false) async -> Int {
         guard !ids.isEmpty else { return 0 }
-        clearRadioSession()
         let found = await playable.items(ids: ids, source: .played(name))
         let items = found.compactMap { $0 }
-        guard !items.isEmpty else { return 0 }
+        guard !items.isEmpty, !Task.isCancelled else { return 0 }
+        clearRadioSession()
         load(items, startIndex: shuffled ? -1 : chosenStart(found, start), shuffled: shuffled)
         await saveQueueAndWait()
         return items.count
@@ -872,10 +872,10 @@ final class Player {
         let lineup = lineupOf(stations, tapped: tapped, stream: { $0.stream }, id: { $0.id })
         let songs = lineup.ids.compactMap(radioSong)
         guard !songs.isEmpty else { return 0 }
-        clearRadioSession()
         let found = await playable.items(songs, source: .played(nil))
         let items = found.compactMap { $0 }
-        guard !items.isEmpty else { return 0 }
+        guard !items.isEmpty, !Task.isCancelled else { return 0 }
+        clearRadioSession()
         load(items, startIndex: chosenStart(found, min(max(lineup.index, 0), songs.count - 1)), shuffled: false)
         await saveQueueAndWait()
         return items.count

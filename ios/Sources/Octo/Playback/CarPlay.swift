@@ -936,7 +936,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             let beforeSession = self.player.activeRadio?.id
             await self.player.startRadio(from: current)
             guard !self.stopped else { return }
-            if self.player.activeRadio?.id == beforeSession && self.player.radioSeed == nil {
+            if self.player.activeRadio?.id == beforeSession {
                 self.showAlert("Could not start radio for \(current.title)")
             }
         }
@@ -1292,7 +1292,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         guard !stopped, let interface else { return }
         let ok = CPAlertAction(title: "OK", style: .default) { [weak interface] _ in
             MainActor.assumeIsolated {
-                interface?.dismissTemplate(animated: true, completion: nil)
+                interface?.dismissTemplate(animated: true, completion: { _, _ in })
             }
         }
         let alert = CPAlertTemplate(titleVariants: [title], actions: [ok])
@@ -1300,11 +1300,11 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             interface.dismissTemplate(animated: false) { [weak self, weak interface] _, _ in
                 MainActor.assumeIsolated {
                     guard let self, !self.stopped, let interface else { return }
-                    interface.presentTemplate(alert, animated: true, completion: nil)
+                    interface.presentTemplate(alert, animated: true, completion: { _, _ in })
                 }
             }
         } else {
-            interface.presentTemplate(alert, animated: true, completion: nil)
+            interface.presentTemplate(alert, animated: true, completion: { _, _ in })
         }
     }
 

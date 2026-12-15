@@ -255,6 +255,12 @@ import Testing
         #expect(carPlay.contains("player.jump(toKey:"))
         #expect(carPlay.contains("player.playNow(ids:"))
         #expect(!carPlay.contains("CPSearchTemplate"))
+        for call in LaunchSourceTests.calls(of: "presentTemplate(", in: carPlay) {
+            #expect(!call.contains("completion: nil"), "CarPlay presentTemplate throws on nil completion: \(call)")
+        }
+        for call in LaunchSourceTests.calls(of: "dismissTemplate(", in: carPlay) {
+            #expect(!call.contains("completion: nil"), "CarPlay dismissTemplate should pass a completion handler: \(call)")
+        }
 
         let buttonKey = try #require(LaunchSourceTests.block("private struct NowPlayingButtonKey", in: carPlay))
         #expect(!buttonKey.contains("shuffled"))
