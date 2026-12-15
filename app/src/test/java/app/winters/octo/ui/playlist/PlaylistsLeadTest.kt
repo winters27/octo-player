@@ -34,6 +34,8 @@ class PlaylistsLeadTest {
         assertEquals(null, keepingNote(serverOnly = 12, done = 12))
         assertEquals(null, keepingNote(serverOnly = 0, done = 0))
         assertEquals("All 12 downloaded", keepDetail(checked = true, serverOnly = 12, done = 12))
+        assertEquals("4 of 12 downloaded", keepDetail(checked = false, serverOnly = 12, done = 4))
+        assertEquals("All 12 downloaded", keepDetail(checked = false, serverOnly = 12, done = 12))
         assertEquals(KEEP_DOWNLOADED_OFF, keepDetail(checked = false, serverOnly = 12, done = 0))
     }
 }

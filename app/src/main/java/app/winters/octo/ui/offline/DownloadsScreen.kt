@@ -189,8 +189,19 @@ fun downloadDetail(row: DownloadRow, playlistNames: Map<String, String>): String
 fun keptBy(reasons: Set<String>, playlistNames: Map<String, String>): String? {
     if (Reasons.MANUAL in reasons) return null
     if (Reasons.LIKED in reasons) return "Kept with Liked songs"
-    val playlist = reasons.firstNotNullOfOrNull { Reasons.playlistOf(it) } ?: return null
-    return playlistNames[playlist]?.let { "Kept with $it" } ?: "Kept with a playlist"
+    val playlists = reasons.mapNotNull { Reasons.playlistOf(it) }
+    if (playlists.isEmpty()) return null
+    val known = playlists.mapNotNull { playlistNames[it] }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
+    val unknown = playlists.count { it !in playlistNames }
+    return when {
+        known.isEmpty() -> if (unknown == 1) "Kept with a playlist" else "Kept with $unknown playlists"
+        known.size == 1 && unknown == 0 -> "Kept with ${known[0]}"
+        known.size == 2 && unknown == 0 -> "Kept with ${known[0]} and ${known[1]}"
+        else -> {
+            val rest = (known.size - 1) + unknown
+            if (rest == 1) "Kept with ${known[0]} and 1 other playlist" else "Kept with ${known[0]} and $rest other playlists"
+        }
+    }
 }
 
 private val RowShape = RoundedCornerShape(12.dp)

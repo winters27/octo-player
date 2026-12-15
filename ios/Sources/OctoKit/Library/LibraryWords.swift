@@ -235,9 +235,29 @@ public func sizeLabel(_ bytes: Int64) -> String { SettingsWords.sizeLabel(bytes)
 public func keptBy(_ reasons: Set<String>, playlistNames: [String: String]) -> String? {
     if reasons.contains("manual") { return nil }
     if reasons.contains("liked") { return "Kept with Liked songs" }
-    guard let playlist = reasons.sorted().first(where: { $0.hasPrefix("playlist:") }).map({ String($0.dropFirst("playlist:".count)) })
-    else { return nil }
-    return playlistNames[playlist].map { "Kept with \($0)" } ?? "Kept with a playlist"
+    let playlists = reasons.compactMap { reason -> String? in
+        guard reason.hasPrefix("playlist:") else { return nil }
+        return String(reason.dropFirst("playlist:".count))
+    }
+    guard !playlists.isEmpty else { return nil }
+    var seen = Set<String>()
+    let known = playlists.compactMap { playlistNames[$0] }
+        .filter { seen.insert($0).inserted }
+        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    let unknown = playlists.filter { playlistNames[$0] == nil }.count
+    if known.isEmpty {
+        return unknown == 1 ? "Kept with a playlist" : "Kept with \(unknown) playlists"
+    }
+    if known.count == 1 && unknown == 0 {
+        return "Kept with \(known[0])"
+    }
+    if known.count == 2 && unknown == 0 {
+        return "Kept with \(known[0]) and \(known[1])"
+    }
+    let rest = (known.count - 1) + unknown
+    return rest == 1
+        ? "Kept with \(known[0]) and 1 other playlist"
+        : "Kept with \(known[0]) and \(rest) other playlists"
 }
 
 /// The line under a download: where it is, or why it is kept.
@@ -249,6 +269,22 @@ public func downloadDetail(_ state: DownloadStatus, progress: Double, sizeBytes:
     case .failed: return "Could not download. Tap to try again"
     case .done: return [sizeLabel(sizeBytes), keptBy(reasons, playlistNames: playlistNames)].compactMap { $0 }.joined(separator: " · ")
     }
+}
+
+/// Deduplicates server-only track IDs and summarizes download progress for a kept playlist/liked list.
+public func uniqueKeptSummary(
+    tracks: [(id: String, onPhone: Bool, isFound: Bool)],
+    isDone: (String) -> Bool
+) -> String {
+    var seen = Set<String>()
+    var serverOnlyIds: [String] = []
+    for track in tracks where !track.onPhone && !track.isFound {
+        if seen.insert(track.id).inserted {
+            serverOnlyIds.append(track.id)
+        }
+    }
+    let done = serverOnlyIds.reduce(0) { $0 + (isDone($1) ? 1 : 0) }
+    return keptSummary(serverOnly: serverOnlyIds.count, done: done)
 }
 
 /// The line under a switched-on keep rule: how many of its songs are on the phone.

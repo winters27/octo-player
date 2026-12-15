@@ -253,7 +253,7 @@ fun PlaylistScreen(
                                         playlist.name,
                                         onServer,
                                         canSave = serverAvailable && !onServer,
-                                        canDownload = (counts?.serverOnly ?: 0) > 0,
+                                        canDownload = counts?.let { it.serverOnly > 0 && it.done < it.serverOnly } == true,
                                         keep = true,
                                         family = playlist.family,
                                         canRename = playlist.renamesHere,

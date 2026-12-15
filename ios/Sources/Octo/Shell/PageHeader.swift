@@ -347,9 +347,10 @@ struct KeepDownloadedToggle: View {
 @MainActor
 func keptDownloadedWords(_ offline: OfflineDownloads, tracks: [LibraryTrack], playlistId: String?) -> String? {
     guard keptDownloaded(offline, playlistId: playlistId) else { return nil }
-    let serverOnly = tracks.filter { !$0.onPhone && !$0.isFound }
-    let done = serverOnly.filter { offline.byTrack[$0.id]?.state == .done }.count
-    return keptSummary(serverOnly: serverOnly.count, done: done)
+    return uniqueKeptSummary(
+        tracks: tracks.map { (id: $0.id, onPhone: $0.onPhone, isFound: $0.isFound) },
+        isDone: { offline.byTrack[$0]?.state == .done }
+    )
 }
 
 /// Whether Keep downloaded is offered: while it is on, or while some songs are only on a server.

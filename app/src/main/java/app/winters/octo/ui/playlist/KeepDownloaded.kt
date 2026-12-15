@@ -32,12 +32,20 @@ import javax.inject.Inject
 // have a finished download: two counts, never the songs.
 data class KeepCounts(val serverOnly: Int, val done: Int)
 
-// Songs only on a server that are not found online, and those of them
+// Distinct songs only on a server that are not found online, and those of them
 // with a finished download, over the rows `from` names (`t` the song).
-private fun keepCountsSql(from: String, where: String) =
-    "SELECT COUNT(*) FROM $from WHERE $where AND t.onPhone = 0 AND t.id NOT LIKE 'find:%'" to
-        "SELECT COUNT(*) FROM $from WHERE $where AND t.onPhone = 0 AND t.id NOT LIKE 'find:%' " +
+internal fun keepCountsSql(from: String, where: String) =
+    "SELECT COUNT(DISTINCT t.id) FROM $from WHERE $where AND t.onPhone = 0 AND t.id NOT LIKE 'find:%'" to
+        "SELECT COUNT(DISTINCT t.id) FROM $from WHERE $where AND t.onPhone = 0 AND t.id NOT LIKE 'find:%' " +
         "AND EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id AND d.state = 'Done')"
+
+internal fun playlistKeepCountsSql() = keepCountsSql(
+    "playlist p CROSS JOIN playlist_item i ON i.playlistId = p.id AND i.itemSet = p.itemSet CROSS JOIN track t ON t.id = i.trackId",
+    "p.id = ?",
+)
+
+internal fun likedKeepCountsSql() =
+    keepCountsSql("liked_track l CROSS JOIN track t ON t.id = l.trackId", "1")
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -61,17 +69,11 @@ class KeepDownloadedViewModel @Inject constructor(
         }
 
     fun likedCounts(): Flow<KeepCounts> =
-        counts(arrayOf("liked_track", "track"), keepCountsSql("liked_track l CROSS JOIN track t ON t.id = l.trackId", "1"), emptyList())
+        counts(arrayOf("liked_track", "track"), likedKeepCountsSql(), emptyList())
 
-    // Over the playlist's rows, each counted, a song there twice twice.
-    fun playlistCounts(id: String): Flow<KeepCounts> = counts(
-        arrayOf("playlist", "playlist_item", "track"),
-        keepCountsSql(
-            "playlist p CROSS JOIN playlist_item i ON i.playlistId = p.id AND i.itemSet = p.itemSet CROSS JOIN track t ON t.id = i.trackId",
-            "p.id = ?",
-        ),
-        listOf(SqlValue.Text(id)),
-    )
+    // Unique songs across the playlist's shown item set so duplicate entries count once.
+    fun playlistCounts(id: String): Flow<KeepCounts> =
+        counts(arrayOf("playlist", "playlist_item", "track"), playlistKeepCountsSql(), listOf(SqlValue.Text(id)))
 }
 
 // The line under a switched-on rule: how many of its songs are on the phone.
@@ -86,7 +88,13 @@ fun keptSummary(serverOnly: Int, done: Int): String = when {
 const val KEEP_DOWNLOADED = "Keep downloaded"
 const val KEEP_DOWNLOADED_OFF = "Download the songs only on your server, and keep them in step"
 
-fun keepDetail(checked: Boolean, serverOnly: Int, done: Int): String = if (checked) keptSummary(serverOnly, done) else KEEP_DOWNLOADED_OFF
+// When checked, shows full progress; when unchecked, surfaces any tracks already downloaded
+// (such as songs shared with another playlist) instead of hiding the count.
+fun keepDetail(checked: Boolean, serverOnly: Int, done: Int): String = when {
+    checked -> keptSummary(serverOnly, done)
+    done > 0 && serverOnly > 0 -> keptSummary(serverOnly, done)
+    else -> KEEP_DOWNLOADED_OFF
+}
 
 // "Keep downloaded" for a playlist, as a switch in its More menu: its
 // songs only on a server are downloaded to the phone, and the downloads

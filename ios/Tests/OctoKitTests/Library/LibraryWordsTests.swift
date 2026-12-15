@@ -142,6 +142,21 @@ import Testing
         #expect(downloadDetail(.done, progress: 1, sizeBytes: 1024, reasons: ["liked"], playlistNames: [:]) == "1 KB · Kept with Liked songs")
         #expect(keptBy(["playlist:p1"], playlistNames: ["p1": "Road trip"]) == "Kept with Road trip")
         #expect(keptBy(["playlist:gone"], playlistNames: [:]) == "Kept with a playlist")
+        #expect(keptBy(["playlist:p1", "playlist:p2"], playlistNames: ["p1": "Road trip", "p2": "Gym"]) == "Kept with Gym and Road trip")
+        #expect(keptBy(["playlist:p1", "playlist:p2", "playlist:p3"], playlistNames: ["p1": "Road trip", "p2": "Gym", "p3": "Chill"]) == "Kept with Chill and 2 other playlists")
+        #expect(keptBy(["playlist:gone", "playlist:p1"], playlistNames: ["p1": "Road trip"]) == "Kept with Road trip and 1 other playlist")
+        #expect(keptBy(["playlist:g1", "playlist:g2"], playlistNames: [:]) == "Kept with 2 playlists")
+        #expect(keptBy(["playlist:p1", "playlist:p2"], playlistNames: ["p1": "Gym", "p2": "Gym"]) == "Kept with Gym")
+        #expect(uniqueKeptSummary(
+            tracks: [
+                (id: "s1", onPhone: false, isFound: false),
+                (id: "s1", onPhone: false, isFound: false),
+                (id: "s2", onPhone: false, isFound: false),
+                (id: "local", onPhone: true, isFound: false),
+                (id: "find", onPhone: false, isFound: true),
+            ],
+            isDone: { $0 == "s1" }
+        ) == "1 of 2 downloaded")
         #expect(keptSummary(serverOnly: 0, done: 0) == "Every song is already on this phone")
         #expect(keptSummary(serverOnly: 5, done: 5) == "All 5 downloaded")
         #expect(keptSummary(serverOnly: 5, done: 2) == "2 of 5 downloaded")
