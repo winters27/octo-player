@@ -51,6 +51,7 @@ import app.winters.octo.ui.material.MaterialPlayShuffle
 import app.winters.octo.design.OctoDuration
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.i18n.OctoStrings
 
 // How tall Play and Shuffle's capsules are drawn, and the touch target
 // around each, which is never under 48dp.
@@ -113,8 +114,8 @@ fun PlayShuffle(
         return
     }
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        PlayCapsule(OctoIcons.Play, "Play", onPlay, lit = true, enabled = enabled && !loading, loading = loading, modifier = Modifier.weight(1f), inkNudge = PlayInkNudge)
-        PlayCapsule(OctoIcons.Shuffle, "Shuffle", onShuffle, lit = false, enabled = enabled && !loading, modifier = Modifier.weight(1f))
+        PlayCapsule(OctoIcons.Play, OctoStrings.t("action.play"), onPlay, lit = true, enabled = enabled && !loading, loading = loading, modifier = Modifier.weight(1f), inkNudge = PlayInkNudge)
+        PlayCapsule(OctoIcons.Shuffle, OctoStrings.t("action.shuffle"), onShuffle, lit = false, enabled = enabled && !loading, modifier = Modifier.weight(1f))
     }
 }
 

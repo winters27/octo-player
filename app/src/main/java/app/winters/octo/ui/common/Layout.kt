@@ -81,12 +81,24 @@ fun Int.asLength(): String {
     return if (minutes >= 60) "%,d hr %d min".format(minutes / 60, minutes % 60) else "$minutes min"
 }
 
-// "1 song", "12 songs", "200,000 songs".
-fun songs(count: Int) = if (count == 1) "1 song" else "%,d songs".format(count)
+// "1 song", "12 songs", "200,000 songs" (and CLDR 4-form plurals in Russian).
+fun songs(count: Int): String = if (app.winters.octo.i18n.OctoStrings.currentLocale == app.winters.octo.i18n.OctoLocale.En) {
+    if (count == 1) "1 song" else "%,d songs".format(count)
+} else {
+    app.winters.octo.i18n.OctoStrings.p("count.songs", count)
+}
 
-fun albums(count: Int) = if (count == 1) "1 album" else "%,d albums".format(count)
+fun albums(count: Int): String = if (app.winters.octo.i18n.OctoStrings.currentLocale == app.winters.octo.i18n.OctoLocale.En) {
+    if (count == 1) "1 album" else "%,d albums".format(count)
+} else {
+    app.winters.octo.i18n.OctoStrings.p("count.albums", count)
+}
 
-fun artists(count: Int) = if (count == 1) "1 artist" else "%,d artists".format(count)
+fun artists(count: Int): String = if (app.winters.octo.i18n.OctoStrings.currentLocale == app.winters.octo.i18n.OctoLocale.En) {
+    if (count == 1) "1 artist" else "%,d artists".format(count)
+} else {
+    app.winters.octo.i18n.OctoStrings.p("count.artists", count)
+}
 
 // A fact with each number held to the word beside it ("56 min", "15 songs",
 // "Rated 4.3"), so a line of facts only breaks between facts.

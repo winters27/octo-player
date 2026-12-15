@@ -21,6 +21,10 @@ import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.home.DefaultHomeSections
 import app.winters.octo.home.homeSectionsSummary
+import app.winters.octo.i18n.AppLanguage
+import app.winters.octo.i18n.LocalLanguageStore
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.nav.HomeSectionsRoute
 import androidx.navigation3.runtime.NavKey
 import app.winters.octo.player.PlayerPrefs
@@ -44,10 +48,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-private val StrengthChoices = mapOf(
-    AmbientStrength.Off to Choice("Off", "The plain background everywhere."),
-    AmbientStrength.Subtle to Choice("Subtle", "A faint glow of the artwork's colors behind the pages."),
-    AmbientStrength.Rich to Choice("Rich", "A fuller glow, still kept soft enough for text."),
+private fun strengthChoices(): Map<AmbientStrength, Choice> = mapOf(
+    AmbientStrength.Off to Choice(OctoStrings.t("common.off"), OctoStrings.t("settings.ambient_off_help")),
+    AmbientStrength.Subtle to Choice(OctoStrings.t("settings.ambient_subtle"), OctoStrings.t("settings.ambient_subtle_help")),
+    AmbientStrength.Rich to Choice(OctoStrings.t("settings.ambient_rich"), OctoStrings.t("settings.ambient_rich_help")),
 )
 
 // Whether playlists show designed covers or their album mosaics.
@@ -90,11 +94,36 @@ fun AppearancePage(
     val sheet = LocalChoiceSheet.current
 
     val themes = LocalThemeStore.current
+    val languages = LocalLanguageStore.current
+    val strings = LocalOctoStrings.current
     val own = LocalLookKit.current == null
+    val strengths = strengthChoices()
 
-    SettingsPageFrame("Appearance", onBack, highlight) {
+    SettingsPageFrame(SettingsPage.Appearance.title, onBack, highlight) {
         if (themes != null) {
             SettingsGroup { ThemePicker(themes, LocalDeviceDark.current) }
+        }
+        if (languages != null) {
+            val selectedLanguage by languages.language.collectAsStateWithLifecycle()
+            val systemLocale = languages.resolvedSystemLocale
+            val options = AppLanguage.entries
+            SettingsGroup(title = strings["lang.title"], icon = OctoIcons.Globe) {
+                ChoiceRow(
+                    SettingsIndex.Language,
+                    value = strings.choiceLabel(selectedLanguage, systemLocale),
+                    helper = strings["lang.helper"],
+                    answers = options.map { strings.choiceLabel(it, systemLocale) },
+                    onClick = {
+                        sheet.show(
+                            ChoiceRequest(
+                                SettingsIndex.Language.title,
+                                options.map { Choice(strings.choiceLabel(it, systemLocale)) },
+                                options.indexOf(selectedLanguage),
+                            ) { languages.pick(options[it]) },
+                        )
+                    },
+                )
+            }
         }
         if (own) {
             SettingsGroup {
@@ -103,10 +132,10 @@ fun AppearancePage(
             }
             AmbientPreview(prefs.strength, Modifier.padding(horizontal = 16.dp))
             SettingsGroup {
-                ChoiceRow(SettingsIndex.Ambient, value = StrengthChoices.getValue(prefs.strength).label, answers = AmbientStrength.entries.map { StrengthChoices.getValue(it).label }, onClick = {
+                ChoiceRow(SettingsIndex.Ambient, value = strengths.getValue(prefs.strength).label, answers = AmbientStrength.entries.map { strengths.getValue(it).label }, onClick = {
                     val options = AmbientStrength.entries
                     sheet.show(
-                        ChoiceRequest(SettingsIndex.Ambient.title, options.map(StrengthChoices::getValue), options.indexOf(prefs.strength)) {
+                        ChoiceRequest(SettingsIndex.Ambient.title, options.map(strengths::getValue), options.indexOf(prefs.strength)) {
                             vm.setStrength(options[it])
                         },
                     )
@@ -114,7 +143,7 @@ fun AppearancePage(
             }
         }
         if (own && prefs.strength != AmbientStrength.Off) {
-            SettingsGroup(title = "Where it shows", icon = OctoIcons.Layout) {
+            SettingsGroup(title = strings["settings.ambient_where"], icon = OctoIcons.Layout) {
                 SwitchRow(SettingsIndex.AmbientHome, prefs.home, { vm.setArea(AmbientArea.Home, it) })
                 SwitchRow(
                     SettingsIndex.AmbientLibrary,
@@ -123,16 +152,16 @@ fun AppearancePage(
                 )
                 SwitchRow(SettingsIndex.AmbientSearch, prefs.search, { vm.setArea(AmbientArea.Search, it) })
                 SwitchRow(SettingsIndex.AmbientSettings, prefs.settings, { vm.setArea(AmbientArea.Settings, it) })
-                SwitchRow(SettingsIndex.AmbientBar, prefs.bar, vm::setBar, helper = "A trace of the song's color in its glass.")
+                SwitchRow(SettingsIndex.AmbientBar, prefs.bar, vm::setBar, helper = strings["settings.ambient_bar_helper"])
                 SwitchRow(
                     SettingsIndex.AmbientPageArtwork,
                     prefs.pageArtwork,
                     vm::setPageArtwork,
-                    helper = "The glow follows the page's album or artist, not the song.",
+                    helper = strings["settings.ambient_page_artwork_helper"],
                 )
             }
         }
-        SettingsGroup(title = "Home", icon = OctoIcons.Home) {
+        SettingsGroup(title = strings["nav.home"], icon = OctoIcons.Home) {
             ActionRow(
                 SettingsIndex.HomeSections,
                 onClick = { onOpen(HomeSectionsRoute) },
@@ -140,7 +169,7 @@ fun AppearancePage(
             )
         }
         PlayerBackgroundSection()
-        SettingsGroup(title = "Playlists", icon = OctoIcons.Playlists) {
+        SettingsGroup(title = strings["nav.playlists"], icon = OctoIcons.Playlists) {
             ChoiceRow(SettingsIndex.PlaylistCovers, value = playlistCoverStyleName(coverStyle), answers = PlaylistCoverStyle.entries.map(::playlistCoverStyleName), onClick = {
                 val options = PlaylistCoverStyle.entries
                 sheet.show(
@@ -152,12 +181,12 @@ fun AppearancePage(
                 )
             })
         }
-        SettingsGroup(title = "Motion", icon = OctoIcons.Sparkle) {
+        SettingsGroup(title = strings["settings.motion"], icon = OctoIcons.Sparkle) {
             SwitchRow(
                 SettingsIndex.ReduceMotion,
                 checked = motionPrefs.reduceMotion,
                 onChange = motion::setReduceMotion,
-                helper = "Backgrounds and lyrics hold still. On by itself when the phone's animations are off.",
+                helper = strings["settings.reduce_motion_helper"],
             )
         }
     }

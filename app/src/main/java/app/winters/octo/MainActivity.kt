@@ -5,6 +5,7 @@ import app.winters.octo.family.ClipReads
 import app.winters.octo.family.FamilyOpen
 import app.winters.octo.family.FamilyNotifier
 import app.winters.octo.family.FamilyHub
+import app.winters.octo.i18n.LanguageStore
 import app.winters.octo.theme.AppLook
 import app.winters.octo.theme.LAUNCH_PAGE
 import app.winters.octo.theme.ThemeApplier
@@ -79,6 +80,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var imports: ImportInbox
     // The theme showing, kept where the first frame can read it.
     @Inject lateinit var themes: ThemeStore
+    // The app language, kept synchronously so the first frame renders in the chosen language.
+    @Inject lateinit var languages: LanguageStore
     // Whether the library can open, and the space an upgrade still needs.
     @Inject lateinit var upgradeGuard: UpgradeGuard
     // Play counts that could not be brought up to date try again on return.
@@ -123,7 +126,7 @@ class MainActivity : ComponentActivity() {
         }
         // The app opens on the library; servers are an optional add-on.
         setContent {
-            ThemeRoot(themes, launchFade = firstScreen || savedInstanceState == null) {
+            ThemeRoot(themes, launchFade = firstScreen || savedInstanceState == null, languages = languages) {
                 when (val state = upgradeGuard.state.collectAsState().value) {
                     is UpgradeState.NeedsSpace -> {
                         var checking by remember { mutableStateOf(false) }

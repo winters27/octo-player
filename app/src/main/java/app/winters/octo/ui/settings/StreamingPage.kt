@@ -136,7 +136,7 @@ fun StreamingPage(
     val qualities = StreamQuality.entries
     val sizes = CacheSize.entries
 
-    SettingsPageFrame("Streaming and downloads", onBack, highlight) {
+    SettingsPageFrame(SettingsPage.Streaming.title, onBack, highlight) {
         SettingsGroup(title = "Streaming", icon = OctoIcons.Wifi) {
             ChoiceRow(SettingsIndex.Copies, value = CopyChoices.getValue(prefs.copies).label, answers = CopyPreference.entries.map { CopyChoices.getValue(it).label }, onClick = {
                 val options = CopyPreference.entries

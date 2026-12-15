@@ -43,6 +43,7 @@ import app.winters.octo.sort.SortSettings
 import app.winters.octo.sound.EqPreset
 import app.winters.octo.sound.SoundEngine
 import app.winters.octo.sound.UserPresets
+import app.winters.octo.i18n.LanguageStore
 import app.winters.octo.theme.ThemeStore
 import app.winters.octo.home.encodeHomeSections
 import app.winters.octo.home.homeSectionOrder
@@ -106,6 +107,7 @@ class Backups @Inject constructor(
     private val sorts: SortSettings,
     private val home: HomePrefs,
     private val themes: ThemeStore,
+    private val languages: LanguageStore,
     private val db: CatalogDatabase,
     merge: CatalogMerge,
     sets: PlaylistSets,
@@ -127,6 +129,7 @@ class Backups @Inject constructor(
         val playlistNames = userDao.playlists().first().associate { it.id to it.name }
         val theme = themes.settings.value
         val appLook = themes.look.value
+        val appLanguage = languages.language.value
         val likedAlbums = favouritesDao.likedAlbumRows().sortedBy { it.likedAt }
         val likedArtists = favouritesDao.likedArtistRows().sortedBy { it.likedAt }
         val pinned = favouritesDao.pins()
@@ -136,7 +139,7 @@ class Backups @Inject constructor(
         val keyed = songKeysOf(offsets.keys.toList())
         Backup(
             createdAt = now,
-            player = PlayerBackup(playerPrefs, theme.theme.name, theme.light.name, theme.dark.name, theme.match, appLook.name),
+            player = PlayerBackup(playerPrefs, theme.theme.name, theme.light.name, theme.dark.name, theme.match, appLook.name, appLanguage.code),
             streaming = streamPrefs,
             sound = SoundBackup(perOutput, profiles),
             presets = presets.saved().map { PresetBackup(it.name, it.gains) },
@@ -230,6 +233,7 @@ class Backups @Inject constructor(
         backup.player?.let {
             themes.write(it.themes())
             themes.pickLook(it.appLook())
+            languages.restoreFromBackup(it.language)
         }
         backup.sound?.let { sound.restore(it.perOutput, it.profiles) }
         presets.restore(backup.presets.map { EqPreset(it.name, it.gains) })

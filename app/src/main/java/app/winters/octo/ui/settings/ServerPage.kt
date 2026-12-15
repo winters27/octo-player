@@ -200,7 +200,7 @@ fun ServerPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?,
 
     val kept by vm.servers.collectAsStateWithLifecycle()
 
-    SettingsPageFrame("Server and sync", onBack, highlight) {
+    SettingsPageFrame(SettingsPage.Server.title, onBack, highlight) {
         // A newer Octo for the server in use, above everything else.
         (state as? SessionState.SignedIn)?.session?.takeIf { it.runsOcto }?.let { ServerUpdateSection() }
         // Once a server is kept, the list of them leads the page.

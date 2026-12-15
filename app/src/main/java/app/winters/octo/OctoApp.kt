@@ -28,6 +28,7 @@ import app.winters.octo.playlists.PlaylistSync
 import app.winters.octo.server.ServerArtworkFetcher
 import app.winters.octo.server.ServerArtworkKeyer
 import app.winters.octo.server.ServerSync
+import app.winters.octo.i18n.LanguageStore
 import app.winters.octo.theme.ThemeApplier
 import app.winters.octo.theme.ThemeStore
 import app.winters.octo.update.AppUpdates
@@ -86,6 +87,7 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var animatedArts: AnimatedArts
     @Inject lateinit var security: ConnectionSecurity
     @Inject lateinit var themes: ThemeStore
+    @Inject lateinit var languages: LanguageStore
     @Inject lateinit var upgradeGuard: UpgradeGuard
     @Inject lateinit var merge: CatalogMerge
     @Inject lateinit var totals: PlayTotals

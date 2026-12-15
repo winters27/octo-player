@@ -70,6 +70,7 @@ import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.livelists.liveListQueryFrom
 import app.winters.octo.playback.ListSpec
 import app.winters.octo.sort.SongScope
@@ -125,20 +126,22 @@ import app.winters.octo.ui.nav.SongsRoute
 import kotlin.math.roundToInt
 
 // One way into the library, like Albums or Songs.
-private class Section(@DrawableRes val icon: Int, val label: String, val route: NavKey)
+private class Section(@DrawableRes val icon: Int, val labelKey: String, val route: NavKey) {
+    val label: String get() = OctoStrings.t(labelKey)
+}
 
 private val sections = listOf(
-    Section(OctoIcons.Playlists, "Playlists", PlaylistsRoute),
-    Section(OctoIcons.Like, "Favorites", FavouritesRoute()),
-    Section(OctoIcons.Artist, "Artists", ArtistsRoute),
-    Section(OctoIcons.Album, "Albums", AlbumsRoute),
-    Section(OctoIcons.Songs, "Songs", SongsRoute),
-    Section(OctoIcons.Genres, "Genres", GenresRoute),
-    Section(OctoIcons.Folder, "Folders", FoldersRoute),
-    Section(OctoIcons.Download, "Downloads", DownloadsRoute),
+    Section(OctoIcons.Playlists, "library.playlists", PlaylistsRoute),
+    Section(OctoIcons.Like, "library.favorites", FavouritesRoute()),
+    Section(OctoIcons.Artist, "library.artists", ArtistsRoute),
+    Section(OctoIcons.Album, "library.albums", AlbumsRoute),
+    Section(OctoIcons.Songs, "library.songs", SongsRoute),
+    Section(OctoIcons.Genres, "library.genres", GenresRoute),
+    Section(OctoIcons.Folder, "library.folders", FoldersRoute),
+    Section(OctoIcons.Download, "library.downloads", DownloadsRoute),
     // Stands in until the history symbol joins the icon set.
-    Section(OctoIcons.History, "History", HistoryRoute()),
-    Section(OctoIcons.Select, "Library health", LibraryHealthRoute),
+    Section(OctoIcons.History, "library.history", HistoryRoute()),
+    Section(OctoIcons.Select, "library.health", LibraryHealthRoute),
 )
 
 // The library's front page: a menu of ways in, then the newest albums,
@@ -155,9 +158,9 @@ fun LibraryScreen(
     val outsideMusic by server.downloads.outsideMusic.collectAsStateWithLifecycle()
     Refreshable {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding()) {
-            item { ScreenTitle("Library") }
+            item { ScreenTitle(OctoStrings.t("nav.library")) }
             sections.forEachIndexed { index, section ->
-                item(key = section.label) {
+                item(key = section.labelKey) {
                     Column {
                         if (index > 0) Separator()
                         SectionRow(section) { onOpen(section.route) }
@@ -170,14 +173,14 @@ fun LibraryScreen(
                         Separator()
                         // "2 on the way, 1 waits for you".
                         SectionRow(
-                            Section(OctoIcons.Cloud, app.winters.octo.ui.downloads.SERVER_DOWNLOADS, LibraryRoute),
+                            Section(OctoIcons.Cloud, "library.downloads", LibraryRoute),
                             detail = app.winters.octo.ui.downloads.drawerState(serverRows),
                         ) { server.downloads.open() }
                     }
                 }
             }
             if (recent.isNotEmpty()) {
-                item { SectionTitle("Recently added", Modifier.padding(top = 24.dp)) }
+                item { SectionTitle(OctoStrings.t("library.recently_added"), Modifier.padding(top = 24.dp)) }
                 items(recent.chunked(2), key = { pair -> pair.first().id }) { pair ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 9.dp),

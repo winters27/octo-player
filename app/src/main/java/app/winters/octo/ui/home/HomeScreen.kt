@@ -59,6 +59,7 @@ import app.winters.octo.device.Access
 import app.winters.octo.discovery.Station
 import app.winters.octo.home.EDIT_HOME
 import app.winters.octo.home.HomeSection
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.common.AlbumCard
 import app.winters.octo.ui.common.ArtistCircle
 import app.winters.octo.ui.common.LibrarySourceActions
@@ -141,9 +142,9 @@ fun HomeScreen(onOpen: (NavKey) -> Unit, vm: HomeViewModel = hiltViewModel()) {
             // the shelves are drawn.
             item {
                 PageHeader(
-                    "Home",
+                    OctoStrings.t("nav.home"),
                     onBack = null,
-                    trailing = if (layout.shelves && sections != null) ({ QuietButton(EDIT_HOME) { onOpen(HomeSectionsRoute) } }) else null,
+                    trailing = if (layout.shelves && sections != null) ({ QuietButton(OctoStrings.t("home.edit")) { onOpen(HomeSectionsRoute) } }) else null,
                 )
             }
             if (layout.askAccess) item(key = "access") { AccessCard(access, vm) }

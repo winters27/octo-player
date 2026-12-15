@@ -171,7 +171,7 @@ class LookStage(private val rule: ComposeTestRule, private val softwareOverlays:
         openPlayer()
         shoot(folder, "player")
         back()
-        val showTabs = SemanticsMatcher("shows tabs") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Show tabs") == true }
+        val showTabs = SemanticsMatcher("shows tabs") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(app.winters.octo.i18n.OctoStrings.t("player.show_tabs")) == true }
         if (rule.onAllNodes(showTabs).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()) {
             rule.onAllNodes(showTabs).onFirst().performSemanticsAction(SemanticsActions.OnClick)
             settle()
@@ -238,9 +238,11 @@ class LookStage(private val rule: ComposeTestRule, private val softwareOverlays:
     }
 
     fun openPlayer() {
-        val opens = SemanticsMatcher("opens the player") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open player" }
+        val openLabel = app.winters.octo.i18n.OctoStrings.t("player.open")
+        val controlsLabel = app.winters.octo.i18n.OctoStrings.t("player.show_controls")
+        val opens = SemanticsMatcher("opens the player") { it.config.getOrNull(SemanticsActions.OnClick)?.label == openLabel }
         if (rule.onAllNodes(opens).fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()) {
-            val showControls = SemanticsMatcher("shows controls") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Show the player controls" }
+            val showControls = SemanticsMatcher("shows controls") { it.config.getOrNull(SemanticsActions.OnClick)?.label == controlsLabel }
             rule.onAllNodes(showControls).onFirst().performSemanticsAction(SemanticsActions.OnClick)
             settle(12)
         }

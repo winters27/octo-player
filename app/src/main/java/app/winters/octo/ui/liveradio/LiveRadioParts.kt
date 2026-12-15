@@ -131,8 +131,12 @@ fun FindNearRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
             Icon(painterResource(OctoIcons.Radio), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(24.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(FIND_NEAR_TITLE, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
-            Text("Stations on the air around you", style = OctoType.caption, color = OctoColors.TextMuted)
+            Text(app.winters.octo.i18n.OctoStrings.t("radio.find_near"), style = OctoType.bodySmall, color = OctoColors.TextPrimary)
+            Text(
+                if (app.winters.octo.i18n.OctoStrings.currentLocale == app.winters.octo.i18n.OctoLocale.Ru) "Прямой эфир станций рядом с вами" else "Stations on the air around you",
+                style = OctoType.caption,
+                color = OctoColors.TextMuted,
+            )
         }
         Icon(painterResource(OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
     }

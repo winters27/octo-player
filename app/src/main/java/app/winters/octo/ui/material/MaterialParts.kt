@@ -153,7 +153,7 @@ fun MaterialPlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Mod
             shape = RoundedCornerShape(playCorner),
             contentPadding = sides,
             interactionSource = playInteraction,
-        ) { Face(OctoIcons.Play, "Play", loading, inkNudge = PlayInkNudge) }
+        ) { Face(OctoIcons.Play, app.winters.octo.i18n.OctoStrings.t("action.play"), loading, inkNudge = PlayInkNudge) }
         FilledTonalButton(
             onClick = onShuffle,
             modifier = tall,
@@ -161,7 +161,7 @@ fun MaterialPlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Mod
             shape = RoundedCornerShape(shuffleCorner),
             contentPadding = sides,
             interactionSource = shuffleInteraction,
-        ) { Face(OctoIcons.Shuffle, "Shuffle", loading = false) }
+        ) { Face(OctoIcons.Shuffle, app.winters.octo.i18n.OctoStrings.t("action.shuffle"), loading = false) }
     }
 }
 

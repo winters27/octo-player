@@ -33,6 +33,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.design.LocalThemeWrapper
 import app.winters.octo.design.material.MaterialAwareTheme
 import app.winters.octo.design.ProvideOctoTheme
+import app.winters.octo.i18n.LanguageStore
+import app.winters.octo.i18n.LocalLanguageStore
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.settings.AccentSeed
 import app.winters.octo.ui.settings.AccentViewModel
 
@@ -59,6 +63,7 @@ fun ThemeRoot(
     store: ThemeStore,
     launchFade: Boolean,
     accent: AccentViewModel = hiltViewModel(),
+    languages: LanguageStore? = null,
     content: @Composable () -> Unit,
 ) {
     val settings by store.settings.collectAsState()
@@ -108,6 +113,8 @@ fun ThemeRoot(
 
     CompositionLocalProvider(
         LocalThemeStore provides store,
+        LocalLanguageStore provides languages,
+        LocalOctoStrings provides OctoStrings.current,
         LocalActiveTheme provides active,
         LocalDeviceDark provides deviceDark,
         LocalBarRequest provides request,

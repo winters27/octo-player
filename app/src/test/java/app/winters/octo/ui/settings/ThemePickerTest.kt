@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import app.winters.octo.design.ProvideOctoTheme
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.AppLook
 import app.winters.octo.theme.MATERIAL_LOOK
@@ -96,4 +98,15 @@ class ThemePickerTest {
 
     @Test
     fun everyNameIsFullyDrawnAtTwiceTheTextSize() = assertEveryNameFullyDrawn(2.0f)
+
+    @Test
+    fun everyRussianNameIsFullyDrawnAtNormalAndTwiceTextSize() {
+        try {
+            OctoStrings.setLocale(OctoLocale.Ru)
+            assertEveryNameFullyDrawn(1.0f)
+            assertEveryNameFullyDrawn(2.0f)
+        } finally {
+            OctoStrings.setLocale(OctoLocale.En)
+        }
+    }
 }

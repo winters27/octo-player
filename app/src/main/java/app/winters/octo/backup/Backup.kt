@@ -6,6 +6,7 @@ import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.matchKey
 import app.winters.octo.discovery.TitleIndex
 import app.winters.octo.discovery.sameSong
+import app.winters.octo.i18n.AppLanguage
 import app.winters.octo.listening.SendPlays
 import app.winters.octo.listening.listenServerName
 import app.winters.octo.liveradio.LiveStation
@@ -195,6 +196,7 @@ data class PlayerBackup(
     val themeDark: String? = null,
     val themeMatch: Boolean? = null,
     val look: String? = null,
+    val language: String = AppLanguage.System.code,
 ) {
     // The theme settings this holds, a name this app does not know read as
     // that field's default.
@@ -202,6 +204,9 @@ data class PlayerBackup(
 
     // The look this holds, missing or unknown names reading safely as Octo.
     fun appLook(offered: Boolean = AppLook.materialOffered): AppLook = AppLook.named(look, offered)
+
+    // The language this holds, missing or unknown codes reading safely as System.
+    fun appLanguage(): AppLanguage = AppLanguage.fromCode(language)
 }
 
 object PlayerBackupSerializer : KSerializer<PlayerBackup> {
@@ -228,6 +233,7 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         value.themeDark?.let { fields["themeDark"] = JsonPrimitive(it) }
         value.themeMatch?.let { fields["themeMatch"] = JsonPrimitive(it) }
         value.look?.let { fields["look"] = JsonPrimitive(it) }
+        fields["language"] = JsonPrimitive(AppLanguage.fromCode(value.language).code)
         json.encodeJsonElement(JsonObject(fields))
     }
 
@@ -271,6 +277,7 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
             themeDark = text("themeDark"),
             themeMatch = (fields["themeMatch"] as? JsonPrimitive)?.booleanOrNull,
             look = text("look"),
+            language = AppLanguage.fromCode(text("language")).code,
         )
     }
 }

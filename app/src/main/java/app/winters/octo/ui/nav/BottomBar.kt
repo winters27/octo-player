@@ -75,6 +75,7 @@ import app.winters.octo.ui.material.MaterialTab
 import app.winters.octo.ui.material.materialDockHeight
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.NowPlaying
 import app.winters.octo.player.LiveStopIcon
 import app.winters.octo.player.fractionAt
@@ -91,20 +92,22 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// A tab: its icon, the filled icon it shows while selected, and its name.
+// A tab: its icon, the filled icon it shows while selected, and its localized key.
 private class Tab(
     @DrawableRes val icon: Int,
     @DrawableRes val selectedIcon: Int,
-    val label: String,
+    val labelKey: String,
     val scaleX: Float = 1f,
     val scaleY: Float = 1f,
-)
+) {
+    val label: String get() = OctoStrings.t(labelKey)
+}
 
 private val tabs = listOf(
-    Tab(OctoIcons.Home, OctoIcons.HomeSelected, "Home"),
-    Tab(OctoIcons.Search, OctoIcons.SearchSelected, "Search"),
-    Tab(OctoIcons.Library, OctoIcons.LibrarySelected, "Library", scaleX = 1.02f, scaleY = 1.10f),
-    Tab(OctoIcons.Settings, OctoIcons.SettingsSelected, "Settings"),
+    Tab(OctoIcons.Home, OctoIcons.HomeSelected, "nav.home"),
+    Tab(OctoIcons.Search, OctoIcons.SearchSelected, "nav.search"),
+    Tab(OctoIcons.Library, OctoIcons.LibrarySelected, "nav.library", scaleX = 1.02f, scaleY = 1.10f),
+    Tab(OctoIcons.Settings, OctoIcons.SettingsSelected, "nav.settings"),
 )
 
 val BarHeight = 56.dp
@@ -217,7 +220,7 @@ fun BottomBar(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
                                             role = Role.Button,
-                                            onClickLabel = if (now.trackId != null) "Show the player controls" else null,
+                                            onClickLabel = if (now.trackId != null) OctoStrings.t("player.show_controls") else null,
                                             onClick = actions.onRoundButton,
                                         )
                                         .semantics {
@@ -299,7 +302,7 @@ private fun TabBar(
                             role = Role.Button,
                             onClick = actions.onShowTabs,
                         )
-                        .semantics { contentDescription = "Show tabs" }
+                        .semantics { contentDescription = OctoStrings.t("player.show_tabs") }
                 } else {
                     Modifier
                 },
@@ -493,7 +496,7 @@ private fun PlayerCapsule(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     role = Role.Button,
-                    onClickLabel = "Open player",
+                    onClickLabel = OctoStrings.t("player.open"),
                     onClick = actions.onOpenPlayer,
                 )
             } else {
@@ -544,16 +547,16 @@ private fun PlayerCapsule(
             }
             val live = now.live
             if (live == null) {
-                CapsuleButton(OctoIcons.Previous, "Previous", actions.onPrevious, clickable = enabled)
-                CapsuleButton(if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play, if (now.isPlaying) "Pause" else "Play", actions.onPlayPause, clickable = enabled)
-                CapsuleButton(OctoIcons.Next, "Next", actions.onNext, clickable = enabled)
+                CapsuleButton(OctoIcons.Previous, OctoStrings.t("player.previous"), actions.onPrevious, clickable = enabled)
+                CapsuleButton(if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play, OctoStrings.t(if (now.isPlaying) "player.pause" else "player.play"), actions.onPlayPause, clickable = enabled)
+                CapsuleButton(OctoIcons.Next, OctoStrings.t("player.next"), actions.onNext, clickable = enabled)
             } else {
                 // A station stops rather than pauses; Back and Next change
                 // station, while there is more than one to change to.
                 val lineup = live.lineup
-                if (lineup.shows) CapsuleButton(OctoIcons.Previous, "Previous station", actions.onPrevious, enabled = lineup.hasPrevious, clickable = enabled)
-                CapsuleButton(if (now.playWhenReady) LiveStopIcon else OctoIcons.Play, if (now.playWhenReady) "Stop" else "Play", actions.onPlayPause, clickable = enabled)
-                if (lineup.shows) CapsuleButton(OctoIcons.Next, "Next station", actions.onNext, enabled = lineup.hasNext, clickable = enabled)
+                if (lineup.shows) CapsuleButton(OctoIcons.Previous, OctoStrings.t("player.previous_station"), actions.onPrevious, enabled = lineup.hasPrevious, clickable = enabled)
+                CapsuleButton(if (now.playWhenReady) LiveStopIcon else OctoIcons.Play, OctoStrings.t(if (now.playWhenReady) "player.stop" else "player.play"), actions.onPlayPause, clickable = enabled)
+                if (lineup.shows) CapsuleButton(OctoIcons.Next, OctoStrings.t("player.next_station"), actions.onNext, enabled = lineup.hasNext, clickable = enabled)
             }
         }
     }

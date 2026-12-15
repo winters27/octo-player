@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.AppLook
 import app.winters.octo.theme.MATERIAL_LOOK
@@ -93,8 +94,8 @@ fun ThemePicker(
                                     selected = theme == active,
                                     tag = when {
                                         material || !settings.match -> null
-                                        theme == settings.light -> "Day"
-                                        theme == settings.dark -> "Night"
+                                        theme == settings.light -> OctoStrings.t("theme.day")
+                                        theme == settings.dark -> OctoStrings.t("theme.night")
                                         else -> null
                                     },
                                     onPick = { store.pick(theme, deviceDark) },
@@ -119,7 +120,7 @@ fun ThemePicker(
                 }
             }
         }
-        if (material) NoteRow(MATERIAL_HELP) else SwitchRow(
+        if (material) NoteRow(OctoStrings.t("theme.material_help")) else SwitchRow(
             SettingsIndex.MatchSystem,
             checked = settings.match,
             onChange = { store.setMatch(it, deviceDark) },

@@ -89,6 +89,8 @@ import app.winters.octo.ui.common.ArtistCircle
 import app.winters.octo.ui.common.ArtistRow
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.discovery.inLibraryOnly
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.server.searchAddHint
 import app.winters.octo.ui.common.LocalLibraryOnly
 import app.winters.octo.ui.common.LocalOutsideAdd
@@ -153,7 +155,7 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
         GlassInput(
             value = vm.text,
             onValueChange = { vm.text = it },
-            placeholder = "Search songs, albums, artists",
+            placeholder = if (OctoStrings.currentLocale == OctoLocale.Ru) OctoStrings.t("search.empty_prompt") else "Search songs, albums, artists",
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
             modifier = Modifier.padding(horizontal = 20.dp),
@@ -166,9 +168,9 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
             verticalAlignment = Alignment.CenterVertically,
         ) {
             HeaderDropdown(filter.label, onClick = {
-                showDropdown(sheet, "Show", SearchFilter.entries.map { it.label }, filter.ordinal) { pick(SearchFilter.entries[it]) }
-            }, clickLabel = "Choose what to show")
-            if (signedIn && LocalOutsideMusic.current.showsOutside) FilterChip(LIBRARY_ONLY_SETTING, libraryOnly) { setLibraryOnly(!libraryOnly) }
+                showDropdown(sheet, if (OctoStrings.currentLocale == OctoLocale.Ru) "Показать" else "Show", SearchFilter.entries.map { it.label }, filter.ordinal) { pick(SearchFilter.entries[it]) }
+            }, clickLabel = if (OctoStrings.currentLocale == OctoLocale.Ru) "Выбрать категорию" else "Choose what to show")
+            if (signedIn && LocalOutsideMusic.current.showsOutside) FilterChip(OctoStrings.t("library.only_setting"), libraryOnly) { setLibraryOnly(!libraryOnly) }
         }
         val found = results
         // What the server found, of the kinds the filter shows, less any
@@ -197,11 +199,25 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
                     ) { vm.playRanked(list, it) }
                 }
                 if (recent.isEmpty() && chart == null) {
-                    item(key = "hint") { Hint(if (signedIn) "Search your music and discover more" else "Search the music on your phone") }
+                    item(key = "hint") {
+                        Hint(
+                            if (OctoStrings.currentLocale == OctoLocale.Ru) {
+                                if (signedIn) "Ищите в медиатеке и открывайте новое" else "Ищите музыку на телефоне"
+                            } else {
+                                if (signedIn) "Search your music and discover more" else "Search the music on your phone"
+                            },
+                        )
+                    }
                 }
             }
-            found == null -> Hint(if (signedIn) "Search your music and discover more" else "Search the music on your phone")
-            found.isEmpty && nothingOnline -> Hint("No results for \"${vm.text.trim()}\"")
+            found == null -> Hint(
+                if (OctoStrings.currentLocale == OctoLocale.Ru) {
+                    if (signedIn) "Ищите в медиатеке и открывайте новое" else "Ищите музыку на телефоне"
+                } else {
+                    if (signedIn) "Search your music and discover more" else "Search the music on your phone"
+                },
+            )
+            found.isEmpty && nothingOnline -> Hint(OctoStrings.t("search.no_results", "query" to vm.text.trim()))
             // Songs from the library and from the server can be picked together.
             else -> SelectableSongs(pickableResults(found, online, top)) {
                 val query = vm.text.trim()

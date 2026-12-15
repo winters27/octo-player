@@ -33,6 +33,9 @@ import app.winters.octo.design.OctoType
 import app.winters.octo.diagnostics.BugDetailsSheet
 import app.winters.octo.diagnostics.BugDetailsViewModel
 import app.winters.octo.diagnostics.BugDetailsWords
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import androidx.navigation3.runtime.NavKey
 import app.winters.octo.ui.common.Choice
 import app.winters.octo.ui.nav.CrashReportsRoute
@@ -109,7 +112,9 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
         onPauseOrDispose { }
     }
 
-    SettingsPageFrame("About", onBack, highlight) {
+    val strings = LocalOctoStrings.current
+    val ru = strings.locale == OctoLocale.Ru
+    SettingsPageFrame(SettingsPage.About.title, onBack, highlight) {
         SettingsGroup {
             InfoRow(SettingsIndex.Version, BuildConfig.VERSION_NAME)
             state.ready?.let { ready ->
@@ -135,7 +140,7 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
             }
             ActionRow(SettingsIndex.WhatsNew, onClick = { reading = true })
         }
-        SettingsGroup(title = "Updates", icon = OctoIcons.Sync) {
+        SettingsGroup(title = strings["about.updates"], icon = OctoIcons.Sync) {
             val off = state.off
             if (off != null) {
                 NoteRow(off)
@@ -173,12 +178,12 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
         }
         // Details for a bug report: gathered when asked, read in the sheet,
         // shared from there.
-        SettingsGroup(title = BugDetailsWords.GROUP, icon = OctoIcons.Info) {
+        SettingsGroup(title = strings["about.help"], icon = OctoIcons.Info) {
             ActionRow(
                 SettingsIndex.BugDetails,
                 onClick = details::gather,
-                helper = BugDetailsWords.ROW_HELPER,
-                trailing = BugDetailsWords.SHARE,
+                helper = if (ru) strings["about.bug_report_help"] else BugDetailsWords.ROW_HELPER,
+                trailing = if (ru) strings["action.share"] else BugDetailsWords.SHARE,
                 busy = details.gathering,
                 chevron = false,
             )
@@ -192,12 +197,12 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
                 )
             }
         }
-        SettingsGroup(title = "Licenses", icon = OctoIcons.Info) {
+        SettingsGroup(title = strings["about.licenses"], icon = OctoIcons.Info) {
             ActionRow(
                 SettingsIndex.OctoLicense,
                 onClick = { readingLicense = true },
-                helper = OCTO_LICENSE_HELPER,
-                trailing = "Read",
+                helper = if (ru) strings["about.octo_license_summary"] else OCTO_LICENSE_HELPER,
+                trailing = if (ru) "Читать" else "Read",
                 chevron = false,
             )
         }

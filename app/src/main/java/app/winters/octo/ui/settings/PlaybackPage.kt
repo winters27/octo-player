@@ -114,7 +114,7 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
 
     // The row to light waits for the settings, so it is the one this
     // device's choice shows.
-    SettingsPageFrame("Playback", onBack, read?.let { playbackHighlight(highlight, it.betweenSongs) }) {
+    SettingsPageFrame(SettingsPage.Playback.title, onBack, read?.let { playbackHighlight(highlight, it.betweenSongs) }) {
         SettingsGroup {
             BetweenSongsRow(prefs.betweenSongs) { vm.editBetweenSongs(BetweenSongsChange.Choose(it)) }
             rowsUnder(prefs.betweenSongs).forEach { row ->
