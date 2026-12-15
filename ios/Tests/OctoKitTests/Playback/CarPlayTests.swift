@@ -46,9 +46,17 @@ import Testing
             artistId: "",
             queueCount: 2)
         #expect(!noIds.isAlbumArtistEnabled)
+
+        let noLibrary = CarPlayNowPlayingState.evaluate(
+            trackId: "s:1|t-1",
+            albumId: "s:1|al-1",
+            artistId: "s:1|ar-1",
+            queueCount: 5,
+            hasLibrary: false)
+        #expect(!noLibrary.isAlbumArtistEnabled)
     }
 
-    @Test func outsideTrackHonorsDownloadEligibilityAndDisablesAlbumArtist() {
+    @Test func outsideTrackHonorsDownloadStabilityAndDisablesAlbumArtist() {
         let canDownload = CarPlayNowPlayingState.evaluate(
             trackId: "find:ext-1",
             isFind: true,
@@ -63,13 +71,22 @@ import Testing
         #expect(canDownload.showsPlaybackModes)
         #expect(canDownload.primaryAction == .download)
 
+        let inFlight = CarPlayNowPlayingState.evaluate(
+            trackId: "find:ext-1",
+            isFind: true,
+            queueCount: 3,
+            downloads: [:],
+            askingDownload: true,
+            outsideAdd: .download)
+        #expect(inFlight.primaryAction == .downloadPending)
+
         let alreadyRequested = CarPlayNowPlayingState.evaluate(
             trackId: "find:ext-1",
             isFind: true,
             queueCount: 3,
             downloads: ["find:ext-1": .requested],
             outsideAdd: .download)
-        #expect(alreadyRequested.primaryAction == .none)
+        #expect(alreadyRequested.primaryAction == .downloadPending)
 
         let alreadyDone = CarPlayNowPlayingState.evaluate(
             trackId: "find:ext-1",
@@ -77,7 +94,7 @@ import Testing
             queueCount: 3,
             downloads: ["find:ext-1": .done],
             outsideAdd: .download)
-        #expect(alreadyDone.primaryAction == .none)
+        #expect(alreadyDone.primaryAction == .downloadPending)
 
         let addForbidden = CarPlayNowPlayingState.evaluate(
             trackId: "find:ext-2",
@@ -136,6 +153,20 @@ import Testing
         #expect(CarPlayUpNextWindow.slice(total: 100, currentIndex: 98, limit: 20) == [98, 99])
         #expect(CarPlayUpNextWindow.slice(total: 10, currentIndex: -3, limit: 4) == [0, 1, 2, 3])
         #expect(CarPlayUpNextWindow.slice(total: 10, currentIndex: 99, limit: 4) == [9])
+    }
+
+    @Test func upNextOrderedSlotsWrapsOnRepeatAllAndLiveLineup() {
+        let upNext = [QueueSlot(3, "q:3"), QueueSlot(4, "q:4")]
+        let played = [QueueSlot(0, "q:0"), QueueSlot(1, "q:1"), QueueSlot(2, "q:2")]
+
+        #expect(CarPlayUpNextWindow.orderedSlots(upNext: upNext, played: played, repeatMode: .off, limit: 10) == upNext)
+        #expect(CarPlayUpNextWindow.orderedSlots(upNext: upNext, played: played, repeatMode: .one, limit: 10) == upNext)
+        #expect(CarPlayUpNextWindow.orderedSlots(upNext: upNext, played: played, repeatMode: .all, limit: 10) == upNext + played)
+        #expect(CarPlayUpNextWindow.orderedSlots(upNext: upNext, played: played, repeatMode: .all, limit: 4) == [
+            QueueSlot(3, "q:3"), QueueSlot(4, "q:4"), QueueSlot(0, "q:0"), QueueSlot(1, "q:1"),
+        ])
+        #expect(CarPlayUpNextWindow.orderedSlots(upNext: upNext, played: played, repeatMode: .off, isLiveLineup: true, limit: 10) == upNext + played)
+        #expect(CarPlayUpNextWindow.orderedSlots(upNext: upNext, played: played, repeatMode: .all, limit: 0).isEmpty)
     }
 
     // MARK: Repeat & Shuffle Mapping
@@ -221,7 +252,13 @@ import Testing
         #expect(carPlay.contains("CPNowPlayingTemplate.shared.remove(self)"))
         #expect(carPlay.contains("CarPlayTemplateStack.action("))
         #expect(carPlay.contains("CarPlayTemplateStack.pushAction("))
+        #expect(carPlay.contains("player.jump(toKey:"))
+        #expect(carPlay.contains("player.playNow(ids:"))
         #expect(!carPlay.contains("CPSearchTemplate"))
+
+        let buttonKey = try #require(LaunchSourceTests.block("private struct NowPlayingButtonKey", in: carPlay))
+        #expect(!buttonKey.contains("shuffled"))
+        #expect(!buttonKey.contains("repeatMode"))
 
         let center = try LaunchSourceTests.code(at: "Octo/Playback/NowPlayingCenter.swift", in: sources)
         let publish = try #require(LaunchSourceTests.block("func publish()", in: center))
