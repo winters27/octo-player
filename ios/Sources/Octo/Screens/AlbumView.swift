@@ -17,8 +17,14 @@ struct AlbumView: View {
     @Environment(Router.self) private var router
     @State private var shown: LibraryAlbum?
     @State private var tracks: [LibraryTrack] = []
-    /// The server's listing with songs found online in their places, when it lists any.
-    @State private var whole: [LibraryTrack]?
+    /// The server's listing for the album in view, once asked: songs found online join the
+    /// library's in their places.
+    @State private var serverSongs: [LibraryTrack] = []
+    /// Which album and server `serverSongs` belongs to, so a new album or server starts clear.
+    @State private var serverKey = ""
+    /// Bumped when a downloaded find arrives so the server listing is asked again.
+    @State private var serverRound = 0
+    @State private var arrivalTask: Task<Void, Never>?
     @State private var more: [LibraryAlbum] = []
     @State private var highlight: String?
     @State private var onlyMine = false
@@ -34,6 +40,14 @@ struct AlbumView: View {
     @Environment(\.shellAwake) private var fallbackAwake
 
     private var awake: Bool { tabWake?.awake ?? fallbackAwake }
+
+    /// The server's listing with songs found online in their places, when it lists any.
+    private var whole: [LibraryTrack]? {
+        guard serverSongs.contains(where: \.isFound) else { return nil }
+        var adoptions: [String: String] = [:]
+        for (serverId, trackId) in downloads.adoptions ?? [:] { adoptions[findId(serverId)] = trackId }
+        return wholeAlbum(tracks, server: serverSongs, adoptions: adoptions)
+    }
 
     /// The songs the page lists: the whole album with its finds, unless only the library's are
     /// wanted.
@@ -72,15 +86,19 @@ struct AlbumView: View {
         .selectableSongs(state.pickables(listed), tracks: listed)
         .libraryRefreshable {}
         .task(id: "\(album.id)|\(library.stamp(.library, .ratings, .finds))") { await read() }
+        .task(id: "\(shown?.id ?? "")|\(library.stamp(.library))|\(session.activeId ?? "")|\(serverRound)") { await askServer() }
         .task(id: "\(shown?.id ?? "")|\(state.canShare)") { await lookUpShareAlbum() }
         .task(id: loopAlbumId) { _ = await animated.want(loopAlbumId) }
         .onChange(of: downloads.arrived) { _, _ in
             guard !finds.isEmpty else { return }
-            Task {
+            arrivalTask?.cancel()
+            arrivalTask = Task {
                 try? await Task.sleep(for: .milliseconds(1_500))
-                await read()
+                guard !Task.isCancelled else { return }
+                serverRound += 1
             }
         }
+        .onDisappear { arrivalTask?.cancel() }
     }
 
     /// Finds the server album most of the page's songs came from; "Share" is hidden while it
@@ -95,14 +113,24 @@ struct AlbumView: View {
     private func read() async {
         guard let found = await library.resolveAlbum(album.id) else {
             shown = nil
-            if online == nil, let client = session.client, let full = try? await client.album(album.id) {
-                animated.note(full.id, full.animatedArt)
-                online = full
+            serverSongs = []
+            serverKey = ""
+            if online == nil, let client = session.client {
+                await pollAlbumFillIn(
+                    pending: \.octoFillInPending,
+                    ask: { try? await client.album(album.id) },
+                    show: { full in
+                        animated.note(full.id, full.animatedArt)
+                        online = full
+                    }
+                )
             }
             return
         }
+        let loadedTracks = await library.albumTracks(found.id)
+        guard !Task.isCancelled else { return }
+        tracks = loadedTracks
         shown = found
-        tracks = await library.albumTracks(found.id)
         serverAlbum = await state.data.controls.shareableAlbumId(found.id)
         more = await library.artistAlbums(found.artistId)
             .filter { $0.id != found.id }
@@ -110,17 +138,28 @@ struct AlbumView: View {
                 let ya = a.year ?? 0, yb = b.year ?? 0
                 return ya != yb ? ya > yb : a.sortKey < b.sortKey
             }
-        // The album as Octo lists it now, found from its songs' copies there: the songs it marks as
-        // outside the library join the library's in the server's order.
-        if let listing = try? await state.data.discovery.libraryAlbum(tracks.map(\.id)) {
-            let server = outsideAlbumSongs(listing.sent, listing.resolved)
-            var adoptions: [String: String] = [:]
-            for (serverId, trackId) in downloads.adoptions ?? [:] { adoptions[findId(serverId)] = trackId }
-            whole = server.contains(where: \.isFound) ? wholeAlbum(tracks, server: server, adoptions: adoptions) : nil
-        } else {
-            whole = nil
-        }
         highlight = await mainSong(found)
+    }
+
+    /// Asks the signed-in Octo server for this album's listing, polling up to three more times,
+    /// 1.5 s apart, while the server is still looking up the songs the library lacks. Kept in its
+    /// own task so `.finds` updates from storing resolved finds never re-trigger polling.
+    private func askServer() async {
+        guard let found = shown else { return }
+        let key = "\(found.id)|\(session.activeId ?? "")"
+        if key != serverKey {
+            serverSongs = []
+            serverKey = key
+        }
+        let trackIds = await library.albumTracks(found.id).map(\.id)
+        guard !Task.isCancelled, !trackIds.isEmpty else { return }
+        await pollAlbumFillIn(
+            pending: \.pending,
+            ask: { try? await state.data.discovery.libraryAlbum(trackIds) },
+            show: { listing in
+                serverSongs = outsideAlbumSongs(listing.sent, listing.resolved)
+            }
+        )
     }
 
     /// The album's main song: of its songs, the one that comes first in the artist's top songs on

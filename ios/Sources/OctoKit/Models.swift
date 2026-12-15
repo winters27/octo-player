@@ -185,10 +185,13 @@ public struct Album: Codable, Sendable, Hashable, Identifiable {
     /// Octo, only on `getAlbum`: the album's animated art, when the server already knows it.
     /// Missing says nothing either way; getAnimatedArt asks.
     public var animatedArt: AnimatedArt?
+    /// Octo, only on `getAlbum`: the songs the library lacks are still being looked up, so this
+    /// answer lists only the library's; asking again soon has them.
+    public var octoFillInPending: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, name, artist, artistId, displayArtist, coverArt, songCount, duration, year, genre, starred
-        case isCompilation, explicitStatus, isExternal, ownedCount, releaseTypes, song, animatedArt
+        case isCompilation, explicitStatus, isExternal, ownedCount, releaseTypes, song, animatedArt, octoFillInPending
     }
 
     public init(from decoder: Decoder) throws {
@@ -211,6 +214,7 @@ public struct Album: Codable, Sendable, Hashable, Identifiable {
         releaseTypes = c.looseStrings(.releaseTypes)
         song = (try? c.decodeIfPresent([Song].self, forKey: .song)) ?? []
         animatedArt = (try? c.decodeIfPresent(AnimatedArt.self, forKey: .animatedArt)) ?? nil
+        octoFillInPending = c.bool(.octoFillInPending) ?? false
     }
 
     /// An album known only by what a song says of it, enough to open its page.
@@ -224,6 +228,7 @@ public struct Album: Codable, Sendable, Hashable, Identifiable {
         isCompilation = false
         isExternal = false
         song = []
+        octoFillInPending = false
     }
 
     public var byline: String { displayArtist ?? artist }

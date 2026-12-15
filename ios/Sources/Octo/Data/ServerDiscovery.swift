@@ -187,17 +187,18 @@ final class ServerDiscovery {
     }
 
     /// A library album as the server lists it now, found from its songs (`trackIds`): the songs
-    /// the server sent, and each resolved to the library song it is or a find, in the server's
-    /// order. Nil when no Octo server is signed in (only Octo lists songs outside the library) or
-    /// none of the songs came from it.
-    func libraryAlbum(_ trackIds: [String]) async throws -> (sent: [Song], resolved: [LibraryTrack])? {
+    /// the server sent, each resolved to the library song it is or a find in the server's order,
+    /// and whether the server is still looking up the songs the library lacks (`pending`). Nil
+    /// when no Octo server is signed in (only Octo lists songs outside the library) or none of
+    /// the songs came from it.
+    func libraryAlbum(_ trackIds: [String]) async throws -> (sent: [Song], resolved: [LibraryTrack], pending: Bool)? {
         guard offersStations, let (client, sourceId) = server() else { return nil }
         let copies = (try? await library.store.copies(of: trackIds)) ?? []
         guard let row = serverAlbumRow(copies, sourceId: sourceId), let native = try await library.store.albumNativeId(row) else {
             return nil
         }
-        let sent = try await client.album(native).song
-        return (sent, await resolveFromServer(sent))
+        let album = try await client.album(native)
+        return (album.song, await resolveFromServer(album.song), album.octoFillInPending)
     }
 
     /// Which of Octo's radio sources suggested a song, for its info sheet.
