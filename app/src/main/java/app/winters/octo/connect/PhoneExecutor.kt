@@ -15,7 +15,9 @@ import app.winters.octo.subsonic.ConnectErrorCode
 import app.winters.octo.subsonic.ConnectLoadTransfer
 import app.winters.octo.subsonic.ConnectSleepTimer
 import app.winters.octo.subsonic.ConnectTrackKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -219,7 +221,8 @@ class PhoneExecutor(
         if (ids.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
         end(Ended.Superseded)
         markRemoteStart()
-        val request = ServerPlay(ids, action.startIndex.coerceIn(ids.indices), action.positionMs?.coerceAtLeast(0) ?: 0, play = true, shuffle = action.shuffle)
+        val positionMs = action.positionMs?.coerceAtLeast(0) ?: 0
+        val request = ServerPlay(ids, action.startIndex.coerceIn(ids.indices), { positionMs }, play = true, shuffle = action.shuffle)
         if (!p.playServerSongs(request)) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
         return started(p)
     }
@@ -241,13 +244,23 @@ class PhoneExecutor(
         val deadline = arrived + if (command == null) LOCAL_WAIT_MS else waitFor(load)
         if (command != null && load.play) markRemoteStart()
         if (command == null) claimPlayback()
+        try {
+            return carryOutLoad(p, load, command, start, deadline, ids, radio)
+        } catch (e: CancellationException) {
+            if (start.ended == Ended.Abandoned) withContext(NonCancellable) { p.abandonStart() }
+            throw e
+        }
+    }
+
+    private suspend fun carryOutLoad(p: PhonePlayer, load: ConnectLoadTransfer, command: ConnectCommand?, start: Start, deadline: Long, ids: List<String>, radio: Boolean): ConnectResult {
+        val current = load.current
         val loaded = if (radio) {
-            p.playStation(current?.stationId, current?.stationUuid).also { if (it && !load.play) p.pause() }
+            p.playStation(current?.stationId, current?.stationUuid) { start.ended == null }.also { if (it && !load.play) p.pause() }
         } else {
             val request = ServerPlay(
                 ids = ids,
                 start = load.startIndex.coerceIn(ids.indices),
-                positionMs = placeNow(load),
+                position = { placeNow(load, p.now.value.speed) },
                 play = load.play,
                 shuffle = load.shuffle,
                 repeat = load.repeat,
@@ -312,10 +325,10 @@ class PhoneExecutor(
         return minOf(startWaitMs, expires - serverNow() - EXPIRY_MARGIN_MS).coerceAtLeast(0)
     }
 
-    /** Where the song is on the device the music comes from now, kept inside its length when that is known. */
-    private fun placeNow(load: ConnectLoadTransfer): Long {
+    /** Where the song is on the device the music comes from now, at [rate], kept inside its length when that is known. */
+    private fun placeNow(load: ConnectLoadTransfer, rate: Float): Long {
         val at = load.positionAtServerMs ?: return load.positionMs.coerceAtLeast(0)
-        val place = load.positionMs + (serverNow() - at).coerceAtLeast(0)
+        val place = load.positionMs + ((serverNow() - at).coerceAtLeast(0) * (rate.takeIf { it > 0f } ?: 1f)).toLong()
         val length = load.current?.durationMs ?: 0
         return (if (length > 0) place.coerceAtMost(length) else place).coerceAtLeast(0)
     }
@@ -325,7 +338,7 @@ class PhoneExecutor(
         if (load.positionAtServerMs == null) return
         val trackId = load.current?.trackId ?: return
         if (p.now.value.current?.trackId != trackId) return
-        val want = placeNow(load)
+        val want = placeNow(load, p.now.value.speed)
         if (abs(want - p.sounding().positionMs) > LEFTOVER_MS) p.seekTo(want)
     }
 

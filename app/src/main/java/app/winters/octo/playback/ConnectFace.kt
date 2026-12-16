@@ -2,7 +2,8 @@
 // Connect): its song, queue rows, place, shuffle, repeat and volume, so the notification, the lock
 // screen, the system volume and the app's own bar all show the device being steered, and every
 // button there acts on that device. A press through it never plays on this phone. With nothing
-// controlled it is the phone's own player, untouched.
+// controlled it is the phone's own player, untouched, except that a play [beforeLocalPlay] refuses
+// (a car's own start held while music plays elsewhere) never reaches it.
 package app.winters.octo.playback
 
 import android.os.Bundle
@@ -37,6 +38,7 @@ internal class ConnectFace(
     inner: Player,
     private val connect: AndroidConnect,
     scope: CoroutineScope,
+    private val beforeLocalPlay: () -> Boolean = { true },
 ) : ForwardingSimpleBasePlayer(inner) {
     private var shown: RemotePlayback? = null
     private var shownKey: List<Any?>? = null
@@ -136,7 +138,10 @@ internal class ConnectFace(
     private fun routed(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (shown == null) return super.handleSetPlayWhenReady(playWhenReady)
+        if (shown == null) {
+            if (playWhenReady && !beforeLocalPlay()) return Futures.immediateVoidFuture()
+            return super.handleSetPlayWhenReady(playWhenReady)
+        }
         if (playWhenReady) connect.play() else connect.pause()
         return routed()
     }

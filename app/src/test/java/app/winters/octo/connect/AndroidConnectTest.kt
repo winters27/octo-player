@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class AndroidConnectTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var clock = 1_000L
+    @Volatile private var clock = 1_000L
 
     @After
     fun stop() = scope.cancel()
@@ -103,6 +103,7 @@ class AndroidConnectTest {
         override val now = MutableStateFlow(PhoneNow(loaded = true, queue = listOf(LocalQueueItem("s1", "One"), LocalQueueItem("s2", "Two")), index = 0))
         val plays = CopyOnWriteArrayList<String>()
         val requests = CopyOnWriteArrayList<ServerPlay>()
+        val positions = CopyOnWriteArrayList<Long>()
         val seeks = CopyOnWriteArrayList<Long>()
         @Volatile var quietPauses = 0
         @Volatile var saves = 0
@@ -172,7 +173,8 @@ class AndroidConnectTest {
             lookup()
             if (!request.stillWanted()) return false
             requests += request
-            startPosition = request.positionMs
+            startPosition = request.position()
+            positions += startPosition
             startedAt = System.nanoTime()
             val id = request.ids.getOrNull(request.start)
             now.value = now.value.copy(current = id?.let { ConnectNowPlaying(trackId = it, title = it, durationMs = request.current?.durationMs ?: 0) })
@@ -183,9 +185,11 @@ class AndroidConnectTest {
         override suspend fun addServerSongs(ids: List<String>, next: Boolean): Boolean = true
 
         @Volatile var stations = false
+        @Volatile var stationLookup: suspend () -> Unit = {}
 
-        override suspend fun playStation(stationId: String?, stationUuid: String?): Boolean {
-            if (!stations) return false
+        override suspend fun playStation(stationId: String?, stationUuid: String?, stillWanted: () -> Boolean): Boolean {
+            stationLookup()
+            if (!stations || !stillWanted()) return false
             set(true)
             return true
         }
@@ -317,7 +321,7 @@ class AndroidConnectTest {
         val asked = rig.phone.requests.single()
         assertEquals(listOf("s1", "s2", "s3"), asked.ids)
         assertEquals(1, asked.start)
-        assertEquals(42_000L, asked.positionMs)
+        assertEquals(42_000L, asked.position())
         assertEquals(true, asked.shuffle)
         assertEquals("all", asked.repeat)
         assertEquals(1, rig.phone.saves)
@@ -577,7 +581,52 @@ class AndroidConnectTest {
         val rig = rig()
         rig.transport.frames.trySend(load("m1", positionAtServerMs = 9_000, current = ConnectNowPlaying(trackId = "s1", title = "One", durationMs = 200_000)))
         assertEquals(true, ackOf(rig, "m1")[2])
-        assertEquals("30 s plus the second since then", 31_000L, rig.phone.requests.single().positionMs)
+        assertEquals("30 s plus the second since then", 31_000L, rig.phone.positions.single())
+    }
+
+    @Test
+    fun thePlaceIsReadRightBeforePlayAtThePlayersRate() {
+        val rig = rig()
+        rig.phone.now.value = rig.phone.now.value.copy(speed = 2f)
+        rig.phone.lookup = { clock += 1_000 }
+        rig.transport.frames.trySend(load("m1", positionAtServerMs = 9_000, current = ConnectNowPlaying(trackId = "s1", title = "One", durationMs = 200_000)))
+        ackOf(rig, "m1")
+        assertEquals("30 s plus the 2 s since then, at twice the speed, counting the lookup", 34_000L, rig.phone.positions.single())
+    }
+
+    @Test
+    fun aRadioMoveLetGoDuringTheStationLookupNeverSounds() {
+        val rig = rig()
+        rig.phone.stations = true
+        rig.phone.stationLookup = { rig.connect.personPlayed(newList = true) }
+        val radio = ConnectLoadTransfer(current = ConnectNowPlaying(title = "Jazz", kind = ConnectTrackKind.RADIO, stationId = "st1", stationName = "Jazz"), expiresAtServerMs = 17_500)
+        rig.transport.frames.trySend(command("r1", ConnectAction.LoadTransfer(radio)))
+        assertEquals(listOf("r1", "pc", false, ConnectErrorCode.SUPERSEDED), ackOf(rig, "r1"))
+        assertFalse("the station never started", rig.phone.now.value.playing)
+    }
+
+    @Test
+    fun theStripGivingUpWhileAStoredPlaceLoadsStopsIt() {
+        val rig = rig()
+        val loading = kotlinx.coroutines.CompletableDeferred<Unit>()
+        rig.phone.lookup = {
+            loading.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }
+        val start = scope.launch { rig.connect.executor.startLocal(ConnectLoadTransfer(queueTrackIds = listOf("s1"))) }
+        runBlocking { loading.await() }
+        rig.connect.executor.abandon()
+        start.cancel()
+        runBlocking { start.join() }
+        assertEquals("the give-up stopped the start still loading", 1, rig.phone.abandons)
+    }
+
+    @Test
+    fun aCarTakeOfMusicThatChangedThereAsksForNoWords() {
+        val rig = rig(places = listOf(place("pc-base", live = false, playing = false)))
+        eventually { rig.connect.offer.value is ConnectOffer.Resume }
+        rig.transport.resumeReply = { ConnectResumeReply(ok = false, errorCode = ConnectErrorCode.CHANGED) }
+        assertEquals("the car's Home row reloads instead", null, runBlocking { rig.connect.takeShownHere() })
     }
 
     @Test

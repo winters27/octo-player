@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -119,6 +120,20 @@ import app.winters.octo.ui.nav.PlaylistRoute
 import app.winters.octo.ui.playlist.PlaylistCover
 import app.winters.octo.ui.playlist.PlaylistLine
 
+/** The line under the search field: the [filters], then Devices at its end. */
+@Composable
+fun SearchTools(filters: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        filters()
+        Spacer(Modifier.weight(1f))
+        app.winters.octo.ui.connect.DevicesButton(compact = true)
+    }
+}
+
 @Composable
 fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()) {
     val results by vm.results.collectAsStateWithLifecycle()
@@ -163,17 +178,11 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
             trailing = if (vm.text.isEmpty()) null else ({ ClearButton { vm.text = "" } }),
         )
         val sheet = LocalChoiceSheet.current
-        Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        SearchTools {
             HeaderDropdown(filter.label, onClick = {
                 showDropdown(sheet, OctoStrings.t("search.show"), SearchFilter.entries.map { it.label }, filter.ordinal) { pick(SearchFilter.entries[it]) }
             }, clickLabel = OctoStrings.t("search.choose_show"))
             if (signedIn && LocalOutsideMusic.current.showsOutside) FilterChip(OctoStrings.t("library.only_setting"), libraryOnly) { setLibraryOnly(!libraryOnly) }
-            Spacer(Modifier.weight(1f))
-            app.winters.octo.ui.connect.DevicesButton(compact = true)
         }
         val found = results
         // What the server found, of the kinds the filter shows, less any

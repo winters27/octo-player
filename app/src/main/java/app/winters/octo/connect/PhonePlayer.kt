@@ -34,12 +34,13 @@ data class PhoneNow(
 /**
  * A list of server songs to play here, as a move or a command carries it. [stillWanted] turns
  * false once nothing waits for the start any more; the player checks it after each lookup and
- * before setting the queue, so a start given up on never sounds.
+ * before setting the queue, so a start given up on never sounds. [position] is read right before
+ * the queue is set, so the time the lookups took is counted in it.
  */
 data class ServerPlay(
     val ids: List<String>,
     val start: Int = 0,
-    val positionMs: Long = 0,
+    val position: () -> Long = { 0L },
     val play: Boolean = true,
     val shuffle: Boolean? = null,
     val repeat: String? = null,
@@ -92,7 +93,8 @@ interface PhonePlayer {
 
     suspend fun addServerSongs(ids: List<String>, next: Boolean): Boolean
 
-    suspend fun playStation(stationId: String?, stationUuid: String?): Boolean
+    /** Plays a server station here; [stillWanted] is checked after the station lookup, before it is set. */
+    suspend fun playStation(stationId: String?, stationUuid: String?, stillWanted: () -> Boolean = { true }): Boolean
 
     /** Saves the queue on the server once, now, as this phone's. */
     fun saveQueueNow()

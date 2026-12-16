@@ -34,7 +34,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -96,6 +98,9 @@ import javax.inject.Inject
 @HiltViewModel
 class ConnectViewModel @Inject constructor(val connect: AndroidConnect) : ViewModel()
 
+/** The Connect model the tabs' Devices buttons use when one is given above them, else Hilt's. */
+val LocalConnectModel = staticCompositionLocalOf<ConnectViewModel?> { null }
+
 /** The room the strip above the bar takes, for pages and notices to keep clear of. */
 val LocalRemoteStripSpace = staticCompositionLocalOf { 0.dp }
 
@@ -127,11 +132,14 @@ fun OctoDevicesSection(onDone: () -> Unit, model: ConnectViewModel = hiltViewMod
         SectionTitle(strings["connect.octo_devices"])
         when (state) {
             ConnectListState.Disabled -> DevicesNote(strings["connect.off_title"], strings["connect.off_detail"], strings["connect.turn_on"]) { connect.turnOn() }
-            is ConnectListState.Offline -> when {
-                state.stopReason == ConnectStopReason.SignedOut -> DevicesNote(strings["connect.signed_out_title"], strings["connect.signed_out_detail"])
-                state.stopReason == ConnectStopReason.Revoked -> DevicesNote(strings["connect.removed_title"], strings["connect.removed_detail"])
-                state.connecting -> DevicesNote(strings["connect.connecting_title"], strings["connect.connecting_detail"], waiting = true)
-                else -> DevicesNote(strings["connect.offline_title"], strings["connect.offline_detail"], strings["connect.retry"]) { connect.reconnect() }
+            is ConnectListState.Offline -> {
+                when {
+                    state.stopReason == ConnectStopReason.SignedOut -> DevicesNote(strings["connect.signed_out_title"], strings["connect.signed_out_detail"])
+                    state.stopReason == ConnectStopReason.Revoked -> DevicesNote(strings["connect.removed_title"], strings["connect.removed_detail"])
+                    state.connecting -> DevicesNote(strings["connect.connecting_title"], strings["connect.connecting_detail"], waiting = true)
+                    else -> DevicesNote(strings["connect.offline_title"], strings["connect.offline_detail"], strings["connect.retry"]) { connect.reconnect() }
+                }
+                EarlierGroup(connect, onDone)
             }
             is ConnectListState.Devices -> {
                 val active = state.active
@@ -496,7 +504,7 @@ private var SemanticsPropertyReceiver.stripNode by StripNodeKey
 
 /** The Devices button a tab's title row carries, so where music plays is one tap away from every tab. */
 @Composable
-fun DevicesButton(compact: Boolean = false, model: ConnectViewModel = hiltViewModel()) {
+fun DevicesButton(compact: Boolean = false, model: ConnectViewModel = LocalConnectModel.current ?: hiltViewModel<ConnectViewModel>()) {
     val connect = model.connect
     val supported by connect.supported.collectAsStateWithLifecycle()
     if (!supported) return
@@ -506,7 +514,8 @@ fun DevicesButton(compact: Boolean = false, model: ConnectViewModel = hiltViewMo
     DevicesPopup(open, onDismiss = { open = false })
     Row(
         Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = if (compact) 48.dp else 44.dp)
+            .then(if (compact) Modifier.widthIn(min = 48.dp) else Modifier)
             .clip(CircleShape)
             .clickable(role = Role.Button) { open = true }
             .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(strings["connect.devices"], pill?.words).joinToString(", ") }
@@ -538,7 +547,8 @@ private fun EarlierGroup(connect: AndroidConnect, onDone: () -> Unit) {
     val earlier by connect.earlier.collectAsStateWithLifecycle()
     if (earlier.isEmpty()) return
     val strings = LocalOctoStrings.current
-    val now = connect.serverNow()
+    val minute by minuteClock()
+    val now = remember(minute, earlier) { connect.serverNow() }
     SectionTitle(strings["connect.earlier"])
     earlier.forEach { place ->
         val song = place.current?.title.orEmpty()
@@ -560,6 +570,21 @@ private fun EarlierGroup(connect: AndroidConnect, onDone: () -> Unit) {
         }
     }
 }
+
+/** A count that steps once a minute while shown, so ages read beside it stay current. */
+@Composable
+private fun minuteClock(): State<Int> {
+    val minute = remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(MINUTE_MS)
+            minute.intValue += 1
+        }
+    }
+    return minute
+}
+
+private const val MINUTE_MS = 60_000L
 
 /** The room the strip takes above the bar, given its measured height. */
 fun stripSpace(heightDp: Dp): Dp = if (heightDp > 0.dp) heightDp + StripGap else 0.dp

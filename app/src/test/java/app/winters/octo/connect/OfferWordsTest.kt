@@ -29,6 +29,14 @@ class OfferWordsTest {
     )
 
     @Test
+    fun aMoveTooSlowToStartSaysSo() {
+        assertEquals(
+            "Desk PC took too long to start, so the music stayed where it was.",
+            ConnectWords.moveFailed(en, app.winters.octo.subsonic.ConnectErrorCode.TARGET_SLOW, "Desk PC", "Pixel"),
+        )
+    }
+
+    @Test
     fun playingElsewhereOffersMoveHereAndControl() {
         val words = OfferWords.of(en, ConnectOffer.Playing(pc), "Device")!!
         assertEquals("Playing on Desk PC", words.title)

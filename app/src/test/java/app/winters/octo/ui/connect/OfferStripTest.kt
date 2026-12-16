@@ -1,10 +1,15 @@
 // The offer strip as drawn: it shows when another device plays, Not now hides it, it gives way
 // while another device is controlled, and in Russian on a 360 dp phone at font scale 1.3 its
-// buttons stay inside it (they drop under the words rather than run off the edge).
+// buttons stay inside it (they drop under the words rather than run off the edge). Every tab's
+// header carries Devices, and Devices' Earlier group shows offline too, its ages moving on each minute.
 package app.winters.octo.ui.connect
 
 import android.app.Application
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -12,7 +17,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import app.winters.octo.connect.AndroidConnect
@@ -44,6 +51,10 @@ import app.winters.octo.testing.PageLocals
 import app.winters.octo.testing.RobolectricComposeRule
 import app.winters.octo.ui.common.LocalPressSpot
 import app.winters.octo.ui.common.PressSpot
+import app.winters.octo.ui.home.HomeTitle
+import app.winters.octo.ui.library.LibraryTitle
+import app.winters.octo.ui.search.SearchTools
+import app.winters.octo.ui.settings.SettingsTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -166,14 +177,108 @@ class OfferStripTest {
     fun devicesOneTapFromEveryTabWithEmptyQueue() {
         val connect = connect()
         val model = ConnectViewModel(connect)
-        rule.setContent { PageLocals { CompositionLocalProvider(LocalPressSpot provides PressSpot()) { DevicesButton(model = model) } } }
-        rule.waitForIdle()
-        val button = rule.onNode(SemanticsMatcher("devices button") { node ->
-            node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.startsWith("Devices") == true
-        })
-        button.assertExists()
-        button.assertHasClickAction()
+        val tabs = listOf<Pair<String, @Composable () -> Unit>>(
+            "Home" to { HomeTitle(onEdit = null) },
+            "Library" to { LibraryTitle() },
+            "Settings" to { SettingsTitle() },
+            "Search" to { SearchTools {} },
+        )
+        var shown by mutableIntStateOf(0)
+        rule.setContent {
+            PageLocals {
+                CompositionLocalProvider(LocalPressSpot provides PressSpot(), LocalConnectModel provides model, LocalOctoStrings provides OctoStrings.current) {
+                    tabs[shown].second()
+                }
+            }
+        }
+        tabs.indices.forEach { i ->
+            shown = i
+            rule.waitForIdle()
+            val button = rule.onNode(SemanticsMatcher("devices button") { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.startsWith("Devices") == true
+            })
+            button.assertExists("${tabs[i].first} has no Devices button in its header")
+            button.assertHasClickAction()
+        }
         assertTrue("nothing plays here", !connect.local.value.loaded)
+    }
+
+    @Volatile private var clock = 1_000L
+
+    private val serverNowMs = 10_000_000L
+
+    private fun earlierConnect(): Pair<AndroidConnect, Transport> {
+        val connect = AndroidConnect(ConnectSettings.inMemory(ConnectPrefs()), FixedVolume(), null, scope, Dispatchers.Unconfined, ConnectHooks(), monoNow = { clock }, io = Dispatchers.Default)
+        val transport = Transport()
+        connect.foreground(true)
+        connect.follow(ConnectAccount("earlier", supported = true, transport = transport, hasPlaces = true))
+        val place = ConnectPlace(
+            baseDeviceId = "pc-base",
+            deviceId = null,
+            name = "Desk PC",
+            platform = "desktop",
+            live = false,
+            playing = false,
+            session = 3,
+            playedAtServerMs = serverNowMs - 120_000,
+            positionMs = 95_000,
+            current = ConnectNowPlaying(trackId = "t1", title = "Night Bus Home"),
+        )
+        transport.frames.trySend(
+            ConnectEvent.Snapshot(ConnectDevices(serverNowMs = serverNowMs, selfDeviceId = "me", devices = listOf(me), selfBaseDeviceId = "me-base", places = listOf(place))),
+        )
+        repeat(400) {
+            if (connect.status.value == ConnectStatus.Online && connect.earlier.value.isNotEmpty()) return connect to transport
+            Thread.sleep(5)
+        }
+        error("the earlier place never came")
+    }
+
+    private fun showDevices(connect: AndroidConnect) {
+        val model = ConnectViewModel(connect)
+        rule.setContent {
+            PageLocals {
+                CompositionLocalProvider(LocalPressSpot provides PressSpot(), LocalOctoStrings provides OctoStrings.current) {
+                    OctoDevicesSection(onDone = {}, model = model)
+                }
+            }
+        }
+    }
+
+    private fun framesUntil(text: String) {
+        repeat(400) {
+            rule.mainClock.advanceTimeByFrame()
+            if (rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()) return
+            Thread.sleep(5)
+        }
+        throw AssertionError("never showed \"$text\"")
+    }
+
+    @Test
+    fun earlierAgesMoveOnEachMinute() {
+        val (connect, _) = earlierConnect()
+        rule.mainClock.autoAdvance = false
+        showDevices(connect)
+        framesUntil("2 min ago")
+        clock += 180_000
+        rule.mainClock.advanceTimeBy(61_000)
+        framesUntil("5 min ago")
+    }
+
+    @Test
+    fun earlierShowsUnderTheOfflineNote() {
+        val (connect, transport) = earlierConnect()
+        transport.frames.close()
+        repeat(400) {
+            if (connect.status.value != ConnectStatus.Online) return@repeat
+            Thread.sleep(5)
+        }
+        assertTrue("Connect is not online", connect.status.value != ConnectStatus.Online)
+        assertTrue(connect.earlier.value.isNotEmpty())
+        showDevices(connect)
+        rule.waitForIdle()
+        rule.onNodeWithText("Earlier").assertExists("the Earlier group shows under the offline note")
+        rule.onNodeWithText("Resume here").assertExists()
     }
 
     private fun Rect.contains(other: Rect): Boolean =

@@ -50,10 +50,23 @@ class PersonPlayHookTest {
             asked += 1
             true
         }
-        assertEquals(false, widgetTakesElsewhere(resume = true, loaded = true, systemResume = ask))
-        assertEquals(false, widgetTakesElsewhere(resume = false, loaded = false, systemResume = ask))
+        assertEquals(false, widgetTakesElsewhere(resume = true, loaded = true, holdPromise = {}, systemResume = ask))
+        assertEquals(false, widgetTakesElsewhere(resume = false, loaded = false, holdPromise = {}, systemResume = ask))
         assertEquals("a loaded song or another button never waits on Connect", 0, asked)
-        assertEquals(true, widgetTakesElsewhere(resume = true, loaded = false, systemResume = ask))
+        assertEquals(true, widgetTakesElsewhere(resume = true, loaded = false, holdPromise = {}, systemResume = ask))
         assertEquals(1, asked)
+    }
+
+    @Test
+    fun widgetPlayKeepsTheForegroundPromiseBeforeItWaits() = kotlinx.coroutines.runBlocking {
+        val steps = mutableListOf<String>()
+        widgetTakesElsewhere(resume = true, loaded = false, holdPromise = { steps += "foreground" }, systemResume = {
+            steps += "wait"
+            false
+        })
+        assertEquals("the notification is up before the wait for Connect starts", listOf("foreground", "wait"), steps)
+        steps.clear()
+        widgetTakesElsewhere(resume = true, loaded = true, holdPromise = { steps += "foreground" }, systemResume = { true })
+        assertEquals("nothing to wait for, nothing posted early", emptyList<String>(), steps)
     }
 }

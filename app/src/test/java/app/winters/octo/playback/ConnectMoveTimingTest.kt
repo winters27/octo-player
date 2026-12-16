@@ -2,7 +2,8 @@
 // path (ServicePhone over the real queue window): 100 of the songs are in the library, 300 are
 // not and go through a song resolver that takes 100 ms. The server keeps a move only if its
 // answer comes within 7.5 s, and the answer also waits up to the start wait for the music to
-// sound. A lookup that comes back after the start wait ran out never hands the player anything.
+// sound. A lookup that comes back after the start wait ran out never hands the player anything,
+// while the details fill for songs past the move's rows runs to its end however the start went.
 package app.winters.octo.playback
 
 import androidx.annotation.OptIn
@@ -24,6 +25,16 @@ import app.winters.octo.subsonic.ConnectLoadTransfer
 import app.winters.octo.subsonic.ConnectNowPlaying
 import app.winters.octo.subsonic.ConnectQueueRow
 import app.winters.octo.subsonic.Song
+import app.winters.octo.subsonic.SubsonicClient
+import app.winters.octo.subsonic.Credentials
+import app.winters.octo.connect.ServerPlay
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -165,7 +176,59 @@ class ConnectMoveTimingTest {
         assertNull("nothing was handed to the player", rig.current())
     }
 
+    private fun slowSongs(): SubsonicClient {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            Thread.sleep(SLOW_SONG_MS)
+            val id = chain.request().url.queryParameter("id").orEmpty()
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body("""{"subsonic-response":{"status":"ok","version":"1.16.1","song":{"id":"$id","title":"Far $id","artist":"Far"}}}""".toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        return SubsonicClient("http://localhost/".toHttpUrl(), Credentials("u", "p"), http)
+    }
+
+    @Test
+    fun detailsFillOutlivesTheStartsDeadlineAndAPersonsPlay() {
+        val queueSync = QueueSync(ApplicationProvider.getApplicationContext(), { null }, { null }, { _, _ -> emptyMap() }, Drains(temp.newFolder()))
+        val resolved = CopyOnWriteArrayList<Song>()
+        val client = slowSongs()
+        val phone = ServicePhone(
+            ServiceParts(
+                player = rig.player,
+                window = rig.window,
+                scope = rig.scope,
+                queueSync = queueSync,
+                sources = rig.db.sourceDao(),
+                catalog = rig.db.dao(),
+                online = rig.db.onlineDao(),
+                finds = rig.finds,
+                sourceId = { SERVER_SOURCE },
+                client = { client },
+                problem = { null },
+                resolve = { source, list ->
+                    resolved += list
+                    resolveEachRead(rig.db.sourceDao(), rig.db.dao(), rig.db.onlineDao(), rig.finds, source, list)
+                },
+            ),
+        )
+        val wanted = java.util.concurrent.atomic.AtomicBoolean(true)
+        val ids = (0 until ROWS + 10).map { "srv$it" }
+        val request = ServerPlay(ids, rows = (0 until ROWS).associateWith(::row), play = false, stillWanted = { wanted.get() })
+        var started: Boolean? = null
+        rig.scope.launch { started = phone.playServerSongs(request) }
+        rig.until("the start answers") { started != null }
+        assertTrue(started!!)
+        wanted.set(false)
+        rig.until("the songs past the rows get their details from the server") { resolved.any { it.id == "srv${ROWS + 5}" && it.title == "Far srv${ROWS + 5}" } }
+    }
+
     private companion object {
+        const val ROWS = 40
+        const val SLOW_SONG_MS = 400L
         const val SONGS = 400
         const val LINKED = 100
         const val RESOLVER_MS = 100L

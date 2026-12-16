@@ -565,14 +565,13 @@ class CarLibrary @Inject constructor(
         return top?.let { songs -> if (only) songs.filterNot { isOutsideLibrary(it.id, owned.ids.value) } else songs }
     }
 
-    // Home in the car: the resume row, then the phone's shelves in the
+    // Home in the car: a first copy on its way, else the music on another
+    // device as the strip offers it, then the phone's shelves in the
     // listener's order (see carHomeAnswer).
     private suspend fun home(): List<MediaItem> {
         val order = homePrefs.homeSections.first()
         val empty = catalog.libraryTrackCount().first() == 0
         val shelvesNow = homeShelves(carHomeWanted(order, empty))
-        // A first copy on its way leads Home, as on the phone; else the
-        // music on another device, as the strip offers it.
         val lead = copyStatus() ?: carLeadOf(connect.offer.value)?.let { look.resume(it.title, it.device) }
         return carHomeAnswer(lead, carHomeShelves(order, shelvesNow, empty), homeParts)
     }

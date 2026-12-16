@@ -5,6 +5,7 @@ package app.winters.octo.connect
 
 import app.winters.octo.i18n.OctoCatalog
 import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.subsonic.ConnectErrorCode
 import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.ConnectTransferResult
 
@@ -19,6 +20,7 @@ object ConnectWords {
         "already_there" -> strings["connect.err_already_there", "device" to to]
         "source_offline" -> strings["connect.err_source_offline", "from" to from]
         "transfer_expired" -> strings["connect.err_too_late", "device" to to]
+        ConnectErrorCode.TARGET_SLOW -> strings["connect.err_target_slow", "device" to to]
         "not_connected", "signed_out" -> strings["connect.err_reconnecting"]
         "rate_limited" -> strings["connect.err_rate_limited"]
         "unreachable" -> strings["connect.err_unreachable"]

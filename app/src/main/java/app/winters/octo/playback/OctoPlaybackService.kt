@@ -4,7 +4,6 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.view.KeyEvent
@@ -169,21 +168,18 @@ private val connectCarApps = setOf("com.google.android.projection.gearhead", "co
 private const val ANDROID_AUTO = "com.google.android.projection.gearhead"
 
 @OptIn(UnstableApi::class)
-private fun isCar(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
+internal fun isCar(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
     controller.packageName == ANDROID_AUTO || session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)
-
-// How long a car's start waits to reach the player before it is forgotten.
-private const val SYSTEM_START_MS = 3_000L
-
-// A start no person asked for, until it reaches the player: `hold` keeps it
-// paused.
-private class SystemStart(val hold: Boolean, val untilMs: Long)
 
 // Whether the widget's Play carried on music from another device instead of
 // starting here: only a resume with nothing loaded asks Connect, which takes
-// a place that is not live, never music playing elsewhere.
-internal suspend fun widgetTakesElsewhere(resume: Boolean, loaded: Boolean, systemResume: suspend () -> Boolean): Boolean =
-    resume && !loaded && systemResume()
+// a place that is not live, never music playing elsewhere. The foreground
+// promise is kept before that wait begins.
+internal suspend fun widgetTakesElsewhere(resume: Boolean, loaded: Boolean, holdPromise: () -> Unit, systemResume: suspend () -> Boolean): Boolean {
+    if (!resume || loaded) return false
+    holdPromise()
+    return systemResume()
+}
 
 // What the notification and the app's queue ask of the phone's own queue:
 // while another device is controlled these act on it, or do nothing here.
@@ -326,9 +322,12 @@ class OctoPlaybackService : MediaLibraryService() {
     private var reopened: String? = null
     private lateinit var headsets: HeadsetResume
     private lateinit var moveHere: MoveHereCues
-    // A start Media3 makes for a car connecting, until it reaches the
-    // player: held paused, or let through without counting as a person's.
-    private var systemStart: SystemStart? = null
+    private val carAutoplay = CarAutoplay(
+        isCar = { controller -> session?.let { isCar(it, controller) } == true },
+        holds = { connect.holdsSystemStart() },
+        started = { connect.systemStarted() },
+        log = { line -> Log.i("Octo", line) },
+    )
     // The queue as the server last saw it, kept so a save owed on leaving
     // needs no read once the service's work is cancelled.
     private var lastServerView: QueueSnapshot? = null
@@ -505,7 +504,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 scope.launch { onArtworkLoadOutcome(uri, ok) }
             },
         )
-        session = MediaLibrarySession.Builder(this, ConnectFace(SessionQueuePlayer(player), connect, scope), Callback())
+        session = MediaLibrarySession.Builder(this, ConnectFace(SessionQueuePlayer(player), connect, scope) { carAutoplay.beforeLocalPlay(session?.controllerForCurrentRequest) }, Callback())
             .setBitmapLoader(artLoader)
             // Periodic 10s position broadcasts push PlaybackStateCompat repeatedly,
             // which causes Android Auto's queue screen to snap scroll back to the top.
@@ -674,7 +673,10 @@ class OctoPlaybackService : MediaLibraryService() {
             session?.let { if (!isSessionAdded(it)) addSession(it) }
             scope.launch {
                 restored.await()
-                if (takesElsewhere(command)) return@launch
+                if (takesElsewhere(command)) {
+                    widgetRemote.settle()
+                    return@launch
+                }
                 if (command == WidgetCommand.Play) connect.personPlayed(newList = false)
                 widgetRemote.run(command)
             }
@@ -688,7 +690,7 @@ class OctoPlaybackService : MediaLibraryService() {
     // takes music playing in another room, and anything else resumes here.
     private suspend fun takesElsewhere(command: WidgetCommand): Boolean {
         val resume = command == WidgetCommand.Play || command == WidgetCommand.Quick(QuickPick.Resume)
-        return widgetTakesElsewhere(resume, player.mediaItemCount > 0, connect::systemResume)
+        return widgetTakesElsewhere(resume, player.mediaItemCount > 0, widgetRemote::holdPromise, connect::systemResume)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -1234,26 +1236,6 @@ class OctoPlaybackService : MediaLibraryService() {
         window.saveState()
     }
 
-    // A car's start held while music plays on another device: the play
-    // Media3 adds once it has set the resumed songs is taken back at once,
-    // leaving them ready and paused, and nothing is saved for it.
-    private fun heldBack(): Boolean {
-        val start = systemStart ?: return false
-        if (!start.hold || SystemClock.elapsedRealtime() > start.untilMs) return false
-        systemStart = null
-        serverQueue.skipNextPauseSave()
-        player.pause()
-        return true
-    }
-
-    // Whether a play that just reached the player is a car's start, which is
-    // never a person's (it pauses no other device and drops no move).
-    private fun systemStarted(): Boolean {
-        val start = systemStart ?: return false
-        systemStart = null
-        return SystemClock.elapsedRealtime() <= start.untilMs
-    }
-
     // Tells QueueSync of the queue as the server sees it.
     private fun queueChangedForServer(paused: Boolean = false) {
         scope.launch {
@@ -1468,7 +1450,6 @@ class OctoPlaybackService : MediaLibraryService() {
 
         // A pause keeps the server's copy of the queue exact.
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (playWhenReady && heldBack()) return
             if (playWhenReady) waitingForConnection = false
             if (!playWhenReady) queueChangedForServer(paused = true)
             if (playWhenReady && connect.routesControls) connect.stopControlling()
@@ -1738,6 +1719,7 @@ class OctoPlaybackService : MediaLibraryService() {
         ): ListenableFuture<ConnectionResult> {
             val remotePackage = controller.packageName.takeIf { it.isNotBlank() && it != packageName }
             if (controller.packageName in connectCarApps || session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)) {
+                carAutoplay.carConnected()
                 connect.stopControlling()
             }
             // Apps we don't trust keep the read-only access Media3 gives them.
@@ -1783,7 +1765,7 @@ class OctoPlaybackService : MediaLibraryService() {
         // car's own start at connecting or it acted on a controlled device.
         override fun onPlayerInteractionFinished(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, playerCommands: Player.Commands) {
             if (!playerCommands.contains(Player.COMMAND_PLAY_PAUSE) || !player.playWhenReady || connect.routesControls) return
-            if (systemStarted()) return
+            if (carAutoplay.systemStarted()) return
             connect.personPlayed(newList = false)
         }
 
@@ -1956,9 +1938,6 @@ class OctoPlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
             restored.await()
             val single = mediaItems.singleOrNull()
-            // The car's lead row for music on another device takes it here
-            // as the strip does: playing here once moved, or refused with
-            // the strip's words.
             if (single != null && parseCarId(single.mediaId) == CarNode.Resume) {
                 when (val took = car.takeLead()) {
                     CarTake.Played -> throw CarPlayRefused("superseded")
@@ -2001,17 +1980,7 @@ class OctoPlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
             // The library cannot open until its upgrade has room on disk.
             if (upgradeGuard.state.value != UpgradeState.Clear) throw UnsupportedOperationException("Nothing to resume")
-            // A car connecting starts the music by itself: that start holds
-            // (ready, paused) while music plays on another device, and never
-            // counts as a press of play. A key or earbud press is a person's.
-            if (isForPlayback && isCar(mediaSession, controller)) {
-                val hold = connect.holdsSystemStart()
-                Log.i("Octo", "resumption: car ${controller.packageName} ${if (hold) "held" else "resumed"}")
-                if (!hold) connect.systemStarted()
-                systemStart = SystemStart(hold, SystemClock.elapsedRealtime() + SYSTEM_START_MS)
-            } else if (isForPlayback) {
-                Log.i("Octo", "resumption: ${controller.packageName}")
-            }
+            if (isForPlayback) Log.i("Octo", "resumption: ${controller.packageName}")
             restored.await()
             // The queue is back already: it plays as it is.
             if (player.mediaItemCount > 0) {

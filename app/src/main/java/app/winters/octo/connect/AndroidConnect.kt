@@ -778,13 +778,17 @@ class AndroidConnect internal constructor(
 
     /**
      * The strip's main tap from a place with no strip (a car's lead row), awaited: null once the
-     * music plays here, else the words the strip would show for why it did not.
+     * music plays here or the music there changed (the row shows the new offer), else the words
+     * the strip would show for why it did not. A tap made while not online waits for Connect too.
      */
     suspend fun takeShownHere(): String? {
+        val online = controller.isOnline
         val job = scope.async { offers.tap() }.await() ?: return strings()["connect.cant_reach"]
-        withTimeoutOrNull(OfferRules.MOVING_GIVE_UP_MS + TAKE_SETTLE_MS) { job.join() }
+        val wait = OfferRules.MOVING_GIVE_UP_MS + TAKE_SETTLE_MS + if (online) 0L else OfferRules.TAP_WAIT_MS
+        val ended = withTimeoutOrNull(wait) { job.join() } != null
         offers.notice.value?.let { return ConnectWords.notice(strings(), it, it.device ?: otherDevice()) }
-        return if (local.value.playing) null else ConnectWords.moveFailed(strings(), null, deviceName(), deviceName())
+        if (local.value.playing || ended) return null
+        return ConnectWords.moveFailed(strings(), null, deviceName(), deviceName())
     }
 
     fun stripNotNow() {

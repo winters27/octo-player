@@ -82,7 +82,7 @@ class QueueSyncConnectTest {
     }
 
     // A kept server of its own for each test, so what one test keeps is not another's.
-    private fun sync(): QueueSync {
+    private fun sync(id: String = "kept-${UUID.randomUUID()}"): QueueSync {
         val session = Session(
             SubsonicClient(server.url("/"), Credentials("winters", "pw"), OkHttpClient()),
             null,
@@ -90,7 +90,7 @@ class QueueSyncConnectTest {
             isOcto = true,
             adminReachable = false,
             extensions = emptySet(),
-            id = "kept-${UUID.randomUUID()}",
+            id = id,
         )
         return QueueSync(
             ApplicationProvider.getApplicationContext(),
@@ -119,7 +119,35 @@ class QueueSyncConnectTest {
         sync.leavingApp(snapshot(1, 42_000))!!.join()
         assertEquals(1, saves.get())
         assertEquals(42_000L, sync.lastSaved?.positionMs)
-        assertFalse(sync.owes)
+        assertTrue("the music still plays, so its place stays owed", sync.owes)
+        sync.paused(snapshot(1, 43_000))
+        sync.settled()
+        assertFalse("a pause's save pays it", sync.owes)
+    }
+
+    @Test
+    fun swipeAwayMidSongAfterASongChangeSaveStillSends() = runBlocking {
+        val sync = sync()
+        sync.played()
+        sync.changed(snapshot(1, 0))
+        eventually { saves.get() == 1 }
+        sync.settled()
+        sync.leavingApp(snapshot(1, 42_000))?.join()
+        assertEquals("the place the song reached goes out on leaving", 2, saves.get())
+        assertEquals(42_000L, sync.lastSaved?.positionMs)
+    }
+
+    @Test
+    fun ownQueueIsKnownAfterARestartOnAServerWithoutOctoChanged() = runBlocking {
+        val id = "kept-${UUID.randomUUID()}"
+        sync(id).floorTick(snapshot(0, 60_000))!!.join()
+        assertEquals(1, saves.get())
+        val restarted = sync(id)
+        restarted.checkNow()
+        assertNull("its own save is never offered back after a restart", restarted.offer.value)
+        val other = sync()
+        other.checkNow()
+        assertNotNull("another account still sees the queue", other.offer.value)
     }
 
     @Test
