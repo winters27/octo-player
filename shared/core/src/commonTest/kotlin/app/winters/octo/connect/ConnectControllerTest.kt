@@ -681,6 +681,22 @@ class ConnectControllerTest {
         assertEquals(listOf("PC"), paused)
     }
 
+    @Test
+    fun finalReportSendsThePlaceNowAndNeverTriesAgain() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val publisher = phonePublisher(r, { LocalPlayback(playing = true, positionMs = 42_000, queue = listOf(LocalQueueItem("a0")), index = 0) })
+        publisher.finalReport()
+        assertEquals("the report is answered before finalReport returns", 42_000L, r.transport.reports.single().positionMs)
+        r.transport.failReports = 1
+        publisher.finalReport()
+        advanceTimeBy(ConnectPublisher.PAUSED_HEARTBEAT_MS)
+        runCurrent()
+        assertEquals("a failed final report is not sent again", 1, r.transport.reports.size)
+    }
+
     private fun phonePublisher(r: Rig, snap: () -> LocalPlayback, heartbeat: Long = ConnectPublisher.HEARTBEAT_PHONE_MS, wall: () -> Long = { 0L }) =
         ConnectPublisher(
             r.controller, r.scope.backgroundScope, snap, { DeviceAbout("Phone", "android", "1") },

@@ -5,6 +5,7 @@ import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.QueueEntry
 import app.winters.octo.desktop.player.RepeatMode
+import app.winters.octo.desktop.player.SavedQueue
 import app.winters.octo.desktop.player.SilentPlayer
 import app.winters.octo.subsonic.ConnectDevice
 import app.winters.octo.subsonic.ConnectNowPlaying
@@ -261,6 +262,19 @@ class MediaSessionTest {
         player.clear()
         runCurrent()
         assertEquals(listOf("clear"), controls.calls)
+    }
+
+    @Test
+    fun aMediaKeyPlayIsThePersonsPlay() = runTest(UnconfinedTestDispatcher()) {
+        val controls = FakeControls()
+        val (player, _) = session(controls)
+        val runs = ArrayList<Boolean>()
+        player.personStarts.listener = { runs += it }
+        player.restore(SavedQueue(songs, songs.indices.toList(), 0))
+        controls.events!!(SystemEvent.Play)
+        runCurrent()
+        assertTrue(player.state.value.playing)
+        assertEquals("a media key's Play runs the person-play hook once", listOf(false), runs)
     }
 
     @Test

@@ -94,6 +94,27 @@ data class SavedQueue(
     val sources: List<QueueSource>? = null,
 )
 
+// Who is told when the person starts music here: a new list or station
+// (newList), or Play on what is loaded. Starts made inside `unprompted`
+// (another device's, a take-here) are not the person's and tell no one.
+class PersonStarts {
+    @Volatile var listener: ((newList: Boolean) -> Unit)? = null
+    private val quiet = ThreadLocal.withInitial { 0 }
+
+    fun started(newList: Boolean) {
+        if (quiet.get() == 0) listener?.invoke(newList)
+    }
+
+    fun <T> unprompted(start: () -> T): T {
+        quiet.set(quiet.get() + 1)
+        try {
+            return start()
+        } finally {
+            quiet.set(quiet.get() - 1)
+        }
+    }
+}
+
 // What the desktop app needs from whatever plays its music. The screens
 // only ever talk to this. EnginePlayer (audio/) plays through the Rust
 // audio engine; SilentPlayer keeps time and the queue with no sound, for
@@ -105,6 +126,10 @@ interface DesktopPlayer : AutoCloseable {
     // The real lengths of songs whose listing was wrong, learned by playing
     // them, for every row that shows a song's length.
     val lengths: RealLengths
+
+    // Told by play (a new list) and by resume and togglePlay (when they
+    // start what is loaded), whoever called them.
+    val personStarts: PersonStarts
 
     // Where the song is, in milliseconds, right now.
     fun positionMs(): Long

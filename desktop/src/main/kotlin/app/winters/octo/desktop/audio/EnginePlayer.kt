@@ -12,6 +12,7 @@ import app.winters.octo.desktop.player.DEFAULT_OUTPUT
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.DeviceFormat
 import app.winters.octo.desktop.player.OutputDevice
+import app.winters.octo.desktop.player.PersonStarts
 import app.winters.octo.desktop.player.PlayFormat
 import app.winters.octo.desktop.player.PlayProblem
 import app.winters.octo.desktop.player.PlayQueue
@@ -80,6 +81,8 @@ class EnginePlayer(
 ) : DesktopPlayer, SoundTarget {
     private val queue = PlayQueue(random)
     private val lock = Any()
+
+    override val personStarts = PersonStarts()
 
     private var shuffle = false
     private var repeat = RepeatMode.Off
@@ -260,6 +263,7 @@ class EnginePlayer(
     // ---- Transport ----
 
     override fun play(songs: List<Song>, start: Int, shuffle: Boolean, source: QueueSource) {
+        if (songs.isNotEmpty()) personStarts.started(newList = true)
         synchronized(lock) {
             if (queue.currentEntry != null) outgoingPositionMs = positionLocked(engine.heard())
             // A lineup of stations plays in its own order; the listener's
@@ -276,6 +280,7 @@ class EnginePlayer(
     }
 
     override fun resume() {
+        state.value.let { if (it.current != null && !it.playing) personStarts.started(newList = false) }
         synchronized(lock) {
             val current = queue.currentEntry ?: return
             if (playing) return

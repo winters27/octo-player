@@ -194,6 +194,7 @@ class DesktopConnect(
             startWaitMs = startWaitMs,
             soundWaitMs = soundWaitMs,
         )
+        player.personStarts.listener = ::personPlayed
         controller.addViewListener { viewMono = monoNow() }
         queueSync.serverNow = ::serverNow
         queueSync.connectOnline = { controller.isOnline }
@@ -282,12 +283,14 @@ class DesktopConnect(
     }
 
     /**
-     * Signs this computer off now (sign-out, exit), so the others stop showing it at once; a save
-     * of the queue still owed goes alongside.
+     * Signs this computer off now (sign-out, exit), so the others stop showing it at once: its
+     * playback as it is now is reported and answered first, and a save of the queue still owed
+     * goes alongside.
      */
     suspend fun leave() = coroutineScope {
         remote.release()
         launch { queueSync.leaving() }
+        publisher.finalReport()
         controller.leave()
     }
 

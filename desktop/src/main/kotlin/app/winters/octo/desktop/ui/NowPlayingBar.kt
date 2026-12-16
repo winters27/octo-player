@@ -235,7 +235,7 @@ private fun SongZone(app: AppState, song: Song?) {
         // Far enough apart that the title and the artist are two targets.
         Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
             if (song == null) {
-                Txt(LocalOctoStrings.current["player.nothing_playing"], DesktopType.emphasis, OctoColors.TextMuted)
+                Txt(idleBarWords(app) ?: LocalOctoStrings.current["player.nothing_playing"], DesktopType.emphasis, OctoColors.TextMuted)
             } else {
                 val album = song.albumId?.takeIf(String::isNotBlank)
                 MarkedTitle(song, DesktopType.emphasis) { title ->

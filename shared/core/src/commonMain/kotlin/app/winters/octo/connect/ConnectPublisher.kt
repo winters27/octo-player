@@ -191,10 +191,26 @@ class ConnectPublisher(
         onPausedElsewhere(view.active?.name ?: "")
     }
 
+    /**
+     * Sends this device's playback as it is now and returns once the server answered or the send
+     * failed, never trying again: the last word before leaving.
+     */
+    suspend fun finalReport() {
+        val outgoing = prepare(snapshot(), false) ?: return
+        deliver(outgoing)
+    }
+
+    private class Outgoing(val report: ConnectReport, val claimed: Boolean, val offline: Boolean, val offlineWall: Long)
+
     private fun send(snap: LocalPlayback, explicit: Boolean) {
+        val outgoing = prepare(snap, explicit) ?: return
+        scope.launch { deliver(outgoing) }
+    }
+
+    private fun prepare(snap: LocalPlayback, explicit: Boolean): Outgoing? {
         debounce?.cancel()
         debounce = null
-        if (!enabled() || !controller.isOnline) return
+        if (!enabled() || !controller.isOnline) return null
         lastPositionMs = snap.positionMs
         lastPositionAt = wallNow()
         val claimed = claim
@@ -203,13 +219,16 @@ class ConnectPublisher(
         val report = report(snap, explicit || claimed).let {
             if (offline) it.copy(playedOffline = true, playedOfflineAtServerMs = offlineWall + serverOffsetMs) else it
         }
-        scope.launch {
-            val reply = controller.publish(report)
-            val accepted = reply?.ok == true
-            if (!accepted && report.queueTrackIds != null) carryQueue = true
-            if (accepted && claimed && report.playing) claim = false
-            if (accepted && offline && playedOfflineAtWall == offlineWall) playedOffline = false
-        }
+        return Outgoing(report, claimed, offline, offlineWall)
+    }
+
+    private suspend fun deliver(outgoing: Outgoing) {
+        val report = outgoing.report
+        val reply = controller.publish(report)
+        val accepted = reply?.ok == true
+        if (!accepted && report.queueTrackIds != null) carryQueue = true
+        if (accepted && outgoing.claimed && report.playing) claim = false
+        if (accepted && outgoing.offline && playedOfflineAtWall == outgoing.offlineWall) playedOffline = false
     }
 
     private fun syncHeartbeat(playing: Boolean) {

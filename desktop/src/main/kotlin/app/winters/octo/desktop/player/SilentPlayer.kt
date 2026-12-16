@@ -53,6 +53,8 @@ class SilentPlayer(
     // Nothing is measured without sound, so nothing is learned here.
     override val lengths = RealLengths()
 
+    override val personStarts = PersonStarts()
+
     private val ticker: Job? = scope?.launch {
         while (isActive) {
             delay(TICK_MS)
@@ -124,6 +126,7 @@ class SilentPlayer(
     }
 
     override fun play(songs: List<Song>, start: Int, shuffle: Boolean, source: QueueSource) {
+        if (songs.isNotEmpty()) personStarts.started(newList = true)
         synchronized(lock) {
             // A lineup of stations plays in its own order.
             val lineup = isLineup(songs)
@@ -134,6 +137,7 @@ class SilentPlayer(
     }
 
     override fun resume() {
+        state.value.let { if (it.current != null && !it.playing) personStarts.started(newList = false) }
         synchronized(lock) {
             if (queue.currentEntry == null || running) return
             // A station starts afresh.

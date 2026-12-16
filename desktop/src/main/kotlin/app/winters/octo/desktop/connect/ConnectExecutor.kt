@@ -178,7 +178,7 @@ class ConnectExecutor(
 
     private suspend fun starting(start: () -> Unit): ConnectResult {
         markRemoteStart()
-        start()
+        player.personStarts.unprompted(start)
         return started()
     }
 
@@ -318,7 +318,7 @@ class ConnectExecutor(
             val found = station(current.stationId, current.stationUuid) ?: return ConnectResult.failed("station_not_found", "This station isn't saved on the server.")
             if (!stillWanted()) return endedEarly()
             loadedGeneration = gen
-            player.play(listOf(found), 0)
+            player.personStarts.unprompted { player.play(listOf(found), 0) }
             if (!load.play) {
                 player.pause()
                 return ConnectResult.Ok
@@ -345,7 +345,7 @@ class ConnectExecutor(
             return ConnectResult.Ok
         }
         player.restore(saved)
-        player.resume()
+        player.personStarts.unprompted { player.resume() }
         val result = awaitSound(gen, radio = isRadio(ids[start]), load = load)
         if (!result.ok || !stillWanted()) return result
         if (command != null) carrySleepTimer(load.sleepTimer)

@@ -408,6 +408,51 @@ class DesktopConnectTest {
         assertEquals("s5", r.player.state.value.current?.song?.id)
     }
 
+    private fun Rig.hookRuns(): MutableList<Boolean> {
+        val runs = CopyOnWriteArrayList<Boolean>()
+        val hook = player.personStarts.listener!!
+        player.personStarts.listener = { newList ->
+            runs += newList
+            hook(newList)
+        }
+        return runs
+    }
+
+    @Test
+    fun personPlayHookRunsFromADirectPlayerCall() {
+        val r = rig()
+        val runs = r.hookRuns()
+        r.player.restore(SavedQueue(songs, songs.indices.toList(), 0))
+        r.player.togglePlay()
+        assertEquals("Play from paused runs the hook once, on the list loaded", listOf(false), runs.toList())
+        r.player.togglePlay()
+        assertEquals("a pause runs nothing", listOf(false), runs.toList())
+        r.player.togglePlay()
+        assertEquals("Play once more runs it once more", listOf(false, false), runs.toList())
+        r.player.resume()
+        assertEquals("Play on music already playing runs nothing", listOf(false, false), runs.toList())
+        r.player.play(songs, 2)
+        assertEquals("a new list runs it once as a new list", listOf(false, false, true), runs.toList())
+    }
+
+    @Test
+    fun connectStartsNeverRunThePersonHook() {
+        val r = rig()
+        val runs = r.hookRuns()
+        val move = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2"), start = 1)))
+        assertEquals("a take-over is not superseded by its own start", true, r.answer(move)[2])
+        r.player.pause()
+        val play = r.send(ConnectAction.Play)
+        assertEquals(true, r.answer(play)[2])
+        val tracks = r.send(ConnectAction.PlayTracks(listOf("s3", "s4"), 0))
+        assertEquals(true, r.answer(tracks)[2])
+        assertEquals("s3", r.player.state.value.current?.song?.id)
+        assertTrue("no start another device asked for ran the person hook", runs.isEmpty())
+        r.player.pause()
+        r.player.resume()
+        assertEquals("the person's own Play after them still does", listOf(false), runs.toList())
+    }
+
     @Test
     fun lateLookupAfterTimeoutNeverStartsSound() {
         val r = rig(songDelayMs = 1_500, soundWaitMs = 400)

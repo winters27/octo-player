@@ -1641,7 +1641,6 @@ class AppState(
         val listName = { id: String -> playlists.firstOrNull { it.id == id }?.name ?: liveLists.byId(id)?.name }
         val name = source ?: queueNameFor(navigator.current.page, songs, listName)
         clearActiveRadioSession()
-        connect.personPlayed(newList = true)
         player.play(songs, if (shuffle) (songs.indices).random() else start, shuffle, QueueSource.Played(name))
         jumpList?.let { list -> jumpTargetFor(navigator.current.page, songs, listName)?.let(list::played) }
     }
@@ -1653,7 +1652,6 @@ class AppState(
         if (songs.isEmpty()) return
         if (connect.routesControls) return connect.playTracks(songs, start, shuffle)
         clearActiveRadioSession()
-        connect.personPlayed(newList = true)
         val order = if (shuffle) songs.shuffled() else songs
         player.play(order, if (shuffle) 0 else start, false, QueueSource.Station(id, name))
     }
