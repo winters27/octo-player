@@ -491,14 +491,31 @@ private struct BarHost: View {
     let openPlayer: () -> Void
     @SceneStorage("bar.player") private var saved = false
     @Environment(Player.self) private var player
+    @Environment(ConnectBridge.self) private var connect
     @Environment(AmbientSettings.self) private var ambience
     @Environment(ArtworkColorStore.self) private var colorStore
     @Environment(\.octoPalette) private var palette
+    @State private var showsDevices = false
 
     var body: some View {
         let film = BarFilm.color(settings: ambience, store: colorStore, player: player, palette: palette)
         OctoBar(tab: tab, playerMode: mode.player ?? saved, select: select, roundButton: roundButton,
                 showTabs: { mode.player = false }, openPlayer: openPlayer, film: film)
+            .overlay(alignment: .top) {
+                if let remote = connect.shown {
+                    ControllingStrip(remote: remote) { showsDevices = true }
+                        .frame(maxWidth: ShellMeasures.maxWidth)
+                        .padding(.horizontal, ShellMeasures.sideMargin)
+                        .alignmentGuide(.top) { $0[.bottom] + 8 }
+                        .transition(.opacity)
+                }
+            }
+            .animation(.octoTween(fixed: 200, OctoEasing.standard), value: connect.shown?.device.deviceId)
+            .sheet(isPresented: $showsDevices) {
+                DevicesSheet()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
             .animation(.octoTween(fixed: AmbientTiming.crossMs), value: film)
             .onChange(of: mode.player) { _, now in if let now { saved = now } }
             .task(id: player.current != nil) { if player.current != nil { await WashGPU.prepare() } }
@@ -691,7 +708,15 @@ private struct PlayerHost: View, Equatable {
 
     nonisolated static func == (lhs: PlayerHost, rhs: PlayerHost) -> Bool { true }
 
-    var body: some View { NowPlayingView(dismiss: dismiss) }
+    @Environment(ConnectBridge.self) private var connect
+
+    var body: some View {
+        if connect.shown != nil {
+            RemotePlayerView(dismiss: dismiss)
+        } else {
+            NowPlayingView(dismiss: dismiss)
+        }
+    }
 }
 
 /// Calls `action` when the page wakes (the player stops covering it, or its tab comes back), and
