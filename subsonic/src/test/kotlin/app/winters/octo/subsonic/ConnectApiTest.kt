@@ -189,6 +189,15 @@ class ConnectApiTest {
     }
 
     @Test
+    fun theStreamGivesUpAfterFortyFiveQuietSecondsAndNeverRetriesOnItsOwn() {
+        val client = SubsonicClient(server.url("/"), Credentials("winters", "secret"), OkHttpClient())
+        val stream = client.connectStreamHttp
+        assertEquals(45_000, stream.readTimeoutMillis)
+        assertEquals(0, stream.callTimeoutMillis)
+        assertFalse(stream.retryOnConnectionFailure)
+    }
+
+    @Test
     fun theParserHandlesSplitFramesAndDefaultNames() {
         val frames = mutableListOf<Pair<String, String>>()
         val parser = SseParser { name, data -> frames += name to data }

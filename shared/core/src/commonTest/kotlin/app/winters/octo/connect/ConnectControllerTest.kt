@@ -1,0 +1,468 @@
+// The shared Connect engine against a pretend server on virtual time: the stream's life, sent
+// commands and their answers, commands carried out here, steering another device, the choice
+// each row offers, what this device reports, and the Connect words in English and Russian.
+package app.winters.octo.connect
+
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.subsonic.ConnectAction
+import app.winters.octo.subsonic.ConnectCommand
+import app.winters.octo.subsonic.ConnectCommandAck
+import app.winters.octo.subsonic.ConnectCommandReply
+import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.subsonic.ConnectDevices
+import app.winters.octo.subsonic.ConnectEvent
+import app.winters.octo.subsonic.ConnectNowPlaying
+import app.winters.octo.subsonic.ConnectQueueRow
+import app.winters.octo.subsonic.ConnectReport
+import app.winters.octo.subsonic.ConnectStateReply
+import app.winters.octo.subsonic.ConnectTransferResult
+import app.winters.octo.subsonic.ConnectTransport
+import app.winters.octo.subsonic.SubsonicException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ConnectControllerTest {
+    private object End
+
+    private class FakeTransport : ConnectTransport {
+        val frames = Channel<Any>(Channel.UNLIMITED)
+        var opened = 0
+        val commands = mutableListOf<Triple<String, String, ConnectAction>>()
+        val acks = mutableListOf<List<Any?>>()
+        val reports = mutableListOf<ConnectReport>()
+        var accept = true
+        var left = 0
+
+        override suspend fun events(onEvent: suspend (ConnectEvent) -> Unit) {
+            opened += 1
+            for (frame in frames) {
+                when (frame) {
+                    End -> return
+                    is Exception -> throw frame
+                    is ConnectEvent -> onEvent(frame)
+                }
+            }
+        }
+
+        override suspend fun devices() = ConnectDevices()
+
+        override suspend fun report(report: ConnectReport): ConnectStateReply {
+            reports += report
+            return ConnectStateReply(ok = true)
+        }
+
+        override suspend fun command(targetDeviceId: String, commandId: String, action: ConnectAction): ConnectCommandReply {
+            commands += Triple(targetDeviceId, commandId, action)
+            return if (accept) ConnectCommandReply(accepted = true, commandId = commandId) else ConnectCommandReply(errorCode = "target_offline")
+        }
+
+        override suspend fun ack(commandId: String, fromDeviceId: String?, ok: Boolean, errorCode: String?, message: String?) {
+            acks += listOf(commandId, fromDeviceId, ok, errorCode)
+        }
+
+        override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean) = ConnectTransferResult(ok = true)
+
+        override suspend fun leave() {
+            left += 1
+        }
+
+        fun send(event: ConnectEvent) = frames.trySend(event)
+    }
+
+    private val pc = ConnectDevice(
+        deviceId = "pc",
+        name = "PC",
+        playing = true,
+        positionMs = 10_000,
+        updatedAtServerMs = 1_000,
+        revision = 5,
+        queueIndex = 350,
+        queueCount = 600,
+        queueRevision = 9,
+        current = ConnectNowPlaying(trackId = "t350", title = "Now", durationMs = 200_000),
+        queueTracks = listOf(ConnectQueueRow(349, "t349"), ConnectQueueRow(350, "t350"), ConnectQueueRow(351, "t351")),
+        queueTrackIds = (300 until 700).map { "t$it" },
+        queueWindowOffset = 300,
+    )
+
+    private fun snapshot(vararg devices: ConnectDevice, active: String? = "pc", revision: Long = 1, serverNow: Long = 1_000) =
+        ConnectEvent.Snapshot(ConnectDevices(serverNow, "me", active, revision, listOf(ConnectDevice("me", "This")) + devices))
+
+    private class Rig(val scope: TestScope, val transport: FakeTransport, val handled: MutableList<ConnectCommand>, val controller: ConnectController)
+
+    private fun TestScope.rig(onCommand: suspend (ConnectCommand) -> ConnectResult = { ConnectResult.Ok }): Rig {
+        val transport = FakeTransport()
+        val handled = mutableListOf<ConnectCommand>()
+        val controller = ConnectController(
+            scope = backgroundScope,
+            transport = { transport },
+            onCommand = { handled += it; onCommand(it) },
+            monoNow = { testScheduler.currentTime },
+            random = Random(1),
+        )
+        return Rig(this, transport, handled, controller)
+    }
+
+    private fun TestScope.remote(controller: ConnectController, changes: MutableList<RemoteChange>, failures: MutableList<RemoteFailure>) =
+        ConnectRemote(controller, backgroundScope, { testScheduler.currentTime }, { changes += it }, { failures += it })
+
+    @Test
+    fun theStreamComesOnlineOnItsSnapshotAndAnUpdateKeepsAQueueItLeftOut() = runTest {
+        val r = rig()
+        r.controller.start()
+        runCurrent()
+        assertEquals(ConnectStatus.Connecting, r.controller.status.value)
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        assertEquals(ConnectStatus.Online, r.controller.status.value)
+        assertEquals("me", r.controller.view.value.selfDeviceId)
+        r.transport.send(ConnectEvent.Devices(ConnectDevices(2_000, null, "pc", 1, listOf(pc.copy(queueTrackIds = null, queueTracks = null, playing = false)))))
+        runCurrent()
+        val kept = r.controller.view.value.device("pc")!!
+        assertEquals(400, kept.queueTrackIds!!.size)
+        assertFalse(kept.playing)
+        assertEquals("me", r.controller.view.value.selfDeviceId)
+    }
+
+    @Test
+    fun aDroppedStreamGoesOfflineFirstThenRetriesWithBackoffAndARefusedSignInStopsForGood() = runTest {
+        val r = rig()
+        val seen = mutableListOf<Pair<ConnectStatus, Int>>()
+        r.controller.addViewListener { seen += r.controller.status.value to it.devices.size }
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        r.transport.frames.trySend(End)
+        runCurrent()
+        assertEquals(ConnectStatus.Offline, r.controller.status.value)
+        assertEquals(ConnectStatus.Offline to 0, seen.last())
+        assertEquals(1, r.transport.opened)
+        advanceTimeBy(1_300)
+        runCurrent()
+        assertEquals(2, r.transport.opened)
+        r.transport.frames.trySend(SubsonicException.WrongCredentials("no"))
+        runCurrent()
+        assertEquals(ConnectStatus.Stopped, r.controller.status.value)
+        assertEquals(ConnectStopReason.SignedOut, r.controller.stopReason)
+        r.controller.resume()
+        advanceTimeBy(60_000)
+        assertEquals(2, r.transport.opened)
+    }
+
+    @Test
+    fun aRevokedDeviceStopsAndNeverReconnects() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        r.transport.send(ConnectEvent.Revoked("session_revoked"))
+        runCurrent()
+        assertEquals(ConnectStopReason.Revoked, r.controller.stopReason)
+        advanceTimeBy(120_000)
+        assertEquals(1, r.transport.opened)
+    }
+
+    @Test
+    fun aCommandWaitsForItsAnswerGivesUpAfterFourSecondsAndSaysWhyARefusalHappened() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val answered = CompletableDeferred<ConnectResult>()
+        backgroundScope.launchAndComplete(answered) { r.controller.command("pc", ConnectAction.Next) }
+        runCurrent()
+        val id = r.transport.commands.single().second
+        r.transport.send(ConnectEvent.CommandAck(ConnectCommandAck(id, "pc", ok = true)))
+        runCurrent()
+        assertTrue(answered.await().ok)
+        assertEquals(id, answered.await().commandId)
+
+        val silent = CompletableDeferred<ConnectResult>()
+        backgroundScope.launchAndComplete(silent) { r.controller.command("pc", ConnectAction.Next) }
+        advanceTimeBy(ConnectController.ACK_TIMEOUT_MS + 1)
+        runCurrent()
+        assertEquals("timeout", silent.await().errorCode)
+
+        r.transport.accept = false
+        assertEquals("target_offline", r.controller.command("pc", ConnectAction.Next).errorCode)
+        r.controller.stop()
+        assertEquals("not_connected", r.controller.command("pc", ConnectAction.Next).errorCode)
+    }
+
+    @Test
+    fun commandsHereRunOnceInOrderAreAnsweredToTheirSenderAndASystemPauseIsNotAnswered() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val order = mutableListOf<String>()
+        val r = rig { command ->
+            if (command.action is ConnectAction.PlayNext) gate.await()
+            order += command.action.type
+            ConnectResult.Ok
+        }
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        val cmd = { id: String, action: ConnectAction -> ConnectEvent.Command(ConnectCommand(id, "phone", "Phone", 0, action)) }
+        r.transport.send(cmd("a", ConnectAction.PlayNext(listOf("z"))))
+        r.transport.send(cmd("b", ConnectAction.Next))
+        r.transport.send(cmd("b", ConnectAction.Next))
+        r.transport.send(cmd("s", ConnectAction.PauseSystem("transferred", "PC")))
+        runCurrent()
+        assertEquals(listOf("pauseSystem"), order)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("pauseSystem", "playNext", "next"), order)
+        assertEquals(listOf(listOf<Any?>("a", "phone", true, null), listOf<Any?>("b", "phone", true, null)), r.transport.acks)
+    }
+
+    @Test
+    fun theSeenListForgetsOnlyAfterSixtyFourAndASwitchedAccountForgetsAll() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        repeat(65) { r.transport.send(ConnectEvent.Command(ConnectCommand("c$it", "pc", "PC", 0, ConnectAction.Next))) }
+        r.transport.send(ConnectEvent.Command(ConnectCommand("c1", "pc", "PC", 0, ConnectAction.Next)))
+        r.transport.send(ConnectEvent.Command(ConnectCommand("c0", "pc", "PC", 0, ConnectAction.Next)))
+        runCurrent()
+        assertEquals(66, r.handled.size)
+        r.controller.switchAccount()
+        assertEquals(1, r.transport.left)
+        assertEquals(ConnectStatus.Off, r.controller.status.value)
+    }
+
+    @Test
+    fun progressRunsOnThisDevicesClockAndAServerClockThatJumpsNeverMovesTheBar() {
+        val anchor = ConnectClock.anchorFor(pc, serverNowMs = 3_000, monoMs = 100)
+        assertEquals(12_000, anchor.positionMs)
+        assertEquals(17_000, ConnectClock.positionAt(pc, anchor, 5_100))
+        val skewed = ConnectClock.anchorFor(pc.copy(updatedAtServerMs = 9_999_999), serverNowMs = 3_000, monoMs = 100)
+        assertEquals(10_000, skewed.positionMs)
+        assertEquals(200_000, ConnectClock.positionAt(pc, anchor, 10_000_000))
+        assertEquals(12_000, ConnectClock.positionAt(pc.copy(playing = false), anchor, 9_000))
+        assertEquals(12_000, ConnectClock.positionAt(pc.copy(online = false), anchor, 9_000))
+        assertEquals(21_500, ConnectClock.positionAt(pc.copy(playbackRate = 2f), ConnectAnchor(12_000, 0), 4_750))
+    }
+
+    @Test
+    fun aSeekShowsAtOnceHoldsUntilTheDeviceCatchesUpAndBatchesToOneCommandPerEightyMs() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val remote = remote(r.controller, mutableListOf(), mutableListOf())
+        remote.control("pc")
+        for (s in 1..10) remote.seek(s * 5_000L)
+        assertEquals(50_000, remote.snapshot()!!.positionMs)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(listOf<ConnectAction>(ConnectAction.Seek(5_000), ConnectAction.Seek(50_000)), r.transport.commands.map { it.third })
+        assertEquals(51_000, remote.snapshot()!!.positionMs)
+        advanceTimeBy(ConnectClock.SEEK_SETTLE_MS)
+        runCurrent()
+        assertTrue("the hold ends after 1.5 s", remote.snapshot()!!.positionMs != 52_500L)
+    }
+
+    @Test
+    fun aFailedCommandUndoesItsGuessAndRetriesUnderTheSameIdOrAsThePlayMeant() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val failures = mutableListOf<RemoteFailure>()
+        val remote = remote(r.controller, mutableListOf(), failures)
+        remote.control("pc")
+        val pending = CompletableDeferred<ConnectResult>()
+        backgroundScope.launchAndComplete(pending) { remote.togglePlay() }
+        runCurrent()
+        assertFalse("paused at once", remote.snapshot()!!.device.playing)
+        advanceTimeBy(ConnectController.ACK_TIMEOUT_MS + 1)
+        runCurrent()
+        assertEquals("timeout", pending.await().errorCode)
+        assertTrue("the guess is undone", remote.snapshot()!!.device.playing)
+        val retry = CompletableDeferred<ConnectResult>()
+        backgroundScope.launchAndComplete(retry) { failures.single().retry!!.invoke() }
+        runCurrent()
+        assertEquals(ConnectAction.Pause, r.transport.commands.last().third)
+
+        r.transport.commands.clear()
+        val late = CompletableDeferred<ConnectResult>()
+        backgroundScope.launchAndComplete(late) { remote.next() }
+        advanceTimeBy(ConnectController.ACK_TIMEOUT_MS + 1)
+        runCurrent()
+        val again = CompletableDeferred<ConnectResult>()
+        backgroundScope.launchAndComplete(again) { failures.last().retry!!.invoke() }
+        runCurrent()
+        assertEquals(r.transport.commands[0].second, r.transport.commands[1].second)
+    }
+
+    @Test
+    fun controlHoldsThroughThisDevicesOwnDropAndEndsWhenTheDeviceIsGoneAfterReconnecting() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val changes = mutableListOf<RemoteChange>()
+        val remote = remote(r.controller, changes, mutableListOf())
+        remote.control("pc")
+        remote.snapshot()
+        r.transport.frames.trySend(End)
+        runCurrent()
+        assertEquals("pc", remote.targetId)
+        val frozen = remote.snapshot()!!
+        assertTrue(frozen.reconnecting)
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(RemoteChange.Reconnecting, changes.last())
+        assertEquals(frozen.positionMs, remote.snapshot()?.positionMs ?: frozen.positionMs)
+        r.transport.send(snapshot())
+        runCurrent()
+        assertNull(remote.targetId)
+        assertEquals(RemoteChange.Lost("PC"), changes.last())
+    }
+
+    @Test
+    fun controlIsHandedBackAfterTenMinutesPausedOrFiveAwayWhilePaused() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc.copy(playing = false)))
+        runCurrent()
+        val changes = mutableListOf<RemoteChange>()
+        val remote = remote(r.controller, changes, mutableListOf())
+        remote.control("pc")
+        advanceTimeBy(ConnectRemote.IDLE_UNLATCH_MS - 60_000)
+        assertEquals("pc", remote.targetId)
+        advanceTimeBy(120_000)
+        assertNull(remote.targetId)
+        assertEquals(RemoteChange.HandedBack("pc", "PC"), changes.last())
+
+        remote.control("pc")
+        remote.setAway(true)
+        advanceTimeBy(ConnectRemote.AWAY_UNLATCH_MS + ConnectRemote.UNLATCH_CHECK_MS)
+        assertNull(remote.targetId)
+    }
+
+    @Test
+    fun aLongListPlaysOnTheOtherDeviceFromTheTappedSong() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val remote = remote(r.controller, mutableListOf(), mutableListOf())
+        remote.control("pc")
+        val done = CompletableDeferred<ConnectResult>()
+        backgroundScope.launchAndComplete(done) { remote.playTracks((0 until 1000).map { "s$it" }, 450) }
+        runCurrent()
+        val sent = r.transport.commands.single().third as ConnectAction.PlayTracks
+        assertEquals(400, sent.trackIds.size)
+        assertEquals("s450", sent.trackIds[sent.startIndex])
+        assertEquals(listOf("t351") + (352 until 700).map { "t$it" }, remote.upcomingIds())
+    }
+
+    @Test
+    fun eachRowOffersTheRightTap() {
+        fun choice(d: ConnectDevice, selfPlaying: Boolean = false, selfLoaded: Boolean = selfPlaying, target: String? = null, active: String? = null) =
+            ConnectChoice.forRow(d, "me", active, selfPlaying, selfLoaded, target).tap
+        val paused = pc.copy(playing = false)
+        val empty = pc.copy(playing = false, current = null)
+        assertEquals(ConnectTap.Control, choice(pc))
+        assertEquals(ConnectTap.Control, choice(paused))
+        assertEquals(ConnectTap.Choose, choice(paused, selfLoaded = true))
+        assertEquals(ConnectTap.MoveThere, choice(empty, selfLoaded = true))
+        assertEquals(ConnectTap.None, choice(pc.copy(online = false)))
+        assertEquals(ConnectTap.None, choice(pc, target = "pc"))
+        assertEquals(ConnectTap.MoveHere, choice(ConnectDevice("me"), active = "pc"))
+        assertEquals(ConnectTap.None, choice(ConnectDevice("me"), selfPlaying = true, active = "me"))
+        val view = ConnectView(selfDeviceId = "me", activeDeviceId = "pc")
+        assertEquals("me", ConnectChoice.moveSource(view, null, selfPlaying = true, selfLoaded = true))
+        assertEquals("pc", ConnectChoice.moveSource(view, null, selfPlaying = false, selfLoaded = false))
+        assertEquals("tv", ConnectChoice.moveSource(view, "tv", selfPlaying = true, selfLoaded = true))
+    }
+
+    @Test
+    fun reportsCarryTheQueueOnlyWhenItChangedAndSayWhenPlayWasPressedHere() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        var snap = LocalPlayback(queue = (0 until 3).map { LocalQueueItem("a$it", kind = if (it == 2) "local" else "library") }, index = 0)
+        var wall = 1_000L
+        val paused = mutableListOf<String>()
+        val publisher = ConnectPublisher(
+            r.controller, backgroundScope, { snap }, { DeviceAbout("Phone", "android", "1.18") },
+            { app.winters.octo.subsonic.ConnectCapabilities(canReceivePlayback = true) }, { true }, { true }, { paused += it }, { wall },
+        )
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        val first = r.transport.reports.last()
+        assertTrue(first.explicitPlay)
+        assertEquals(listOf("a0", "a1", "a2"), first.queueTrackIds)
+        assertEquals(listOf(2), first.localTrackOffsets)
+        assertFalse(first.queueTracks!![2].playableRemotely)
+        snap = snap.copy(volume = 0.4f)
+        publisher.changed(snap)
+        advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
+        runCurrent()
+        assertNull("an unchanged queue is left out", r.transport.reports.last().queueTrackIds)
+        publisher.markRemoteStart()
+        snap = snap.copy(playing = false)
+        publisher.changed(snap)
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertFalse("a start another device asked for is not a press of play", r.transport.reports.last().explicitPlay)
+        wall = 5_000
+        snap = snap.copy(queue = snap.queue.reversed())
+        publisher.changed(snap)
+        advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
+        runCurrent()
+        assertEquals(5_000L, r.transport.reports.last().queueRevision)
+    }
+
+    @Test
+    fun afterADropADeviceThatTookOverPausesThisOneUnlessPlayWasPressedHereOffline() = runTest {
+        val r = rig()
+        r.controller.start()
+        val snap = LocalPlayback(playing = true)
+        val paused = mutableListOf<String>()
+        ConnectPublisher(
+            r.controller, backgroundScope, { snap }, { DeviceAbout("Phone", "android", "1") },
+            { app.winters.octo.subsonic.ConnectCapabilities() }, { true }, { true }, { paused += it },
+        )
+        r.transport.send(snapshot(pc, active = "me", revision = 4))
+        r.transport.send(ConnectEvent.Devices(ConnectDevices(0, null, "pc", 5, listOf(pc))))
+        runCurrent()
+        assertTrue("an ordinary update leaves it to the server's own pause", paused.isEmpty())
+        r.transport.send(snapshot(pc, active = "pc", revision = 6))
+        runCurrent()
+        assertEquals(listOf("PC"), paused)
+    }
+
+    @Test
+    fun songsLeftBehindReadRightInEnglishAndRussian() {
+        val en = OctoStrings.forLocale(OctoLocale.En)
+        val ru = OctoStrings.forLocale(OctoLocale.Ru)
+        assertEquals("1 song stayed on PC.", en.plural("connect.songs_stayed", 1, "device" to "PC"))
+        assertEquals("3 songs stayed on PC.", en.plural("connect.songs_stayed", 3, "device" to "PC"))
+        assertEquals("1 песня осталась на PC.", ru.plural("connect.songs_stayed", 1, "device" to "PC"))
+        assertEquals("3 песни остались на PC.", ru.plural("connect.songs_stayed", 3, "device" to "PC"))
+        assertEquals("5 песен остались на PC.", ru.plural("connect.songs_stayed", 5, "device" to "PC"))
+        assertEquals("21 песня осталась на PC.", ru.plural("connect.songs_stayed", 21, "device" to "PC"))
+        assertEquals("Controlling PC", en["connect.controlling_device", "device" to "PC"])
+    }
+
+    private fun CoroutineScope.launchAndComplete(target: CompletableDeferred<ConnectResult>, block: suspend () -> ConnectResult) {
+        launch { target.complete(block()) }
+    }
+}
