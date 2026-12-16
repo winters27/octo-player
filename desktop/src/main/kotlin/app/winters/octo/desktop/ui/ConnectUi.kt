@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -118,7 +119,7 @@ fun DevicesButton(app: AppState, size: Dp = ControlHeight.M, iconSize: Dp = Icon
             OctoIcons.Devices,
             label,
             {
-                val from = if (inBar) anchor.clearOfBar(app.playerBarBounds) else anchor
+                val from = if (inBar) anchor.clearOfBar(app.barBlock) else anchor
                 app.popups.showUnder(from, width = FrameSize.DevicesMenu, gap = if (inBar) BarPopupGap else PopupGap) { close -> DevicesMenu(app, close) }
             },
             size = size,
@@ -312,7 +313,8 @@ fun RemoteBanner(app: AppState, backdrop: HazeState?, modifier: Modifier = Modif
     val device = now?.device
     val name = device?.name?.ifBlank { null } ?: strings["connect.devices"]
     val line = if (now?.reconnecting == true) strings["connect.controlling_reconnecting", "device" to name] else strings["connect.controlling_device", "device" to name]
-    FloatingGlaze(backdrop, modifier.heightIn(min = FrameSize.RemoteBanner), shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
+    DisposableEffect(Unit) { onDispose { app.remoteBannerBounds = null } }
+    FloatingGlaze(backdrop, modifier.heightIn(min = FrameSize.RemoteBanner).onGloballyPositioned { app.remoteBannerBounds = it.windowRect() }, shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
         Row(
             Modifier.fillMaxWidth().align(Alignment.Center).padding(start = Space.L, end = Space.Xs, top = Space.Xs, bottom = Space.Xs),
             verticalAlignment = Alignment.CenterVertically,
@@ -408,7 +410,7 @@ private fun RemoteUtility(app: AppState, now: RemotePlayback) {
             IconAction(
                 if (silent) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
                 volumeWords,
-                { app.popups.showUnder(anchor.clearOfBar(app.playerBarBounds), width = FrameSize.Menu, gap = BarPopupGap) { _ -> RemoteVolumeMenu(app) } },
+                { app.popups.showUnder(anchor.clearOfBar(app.barBlock), width = FrameSize.Menu, gap = BarPopupGap) { _ -> RemoteVolumeMenu(app) } },
                 size = ControlHeight.M,
                 iconSize = IconSize.Toolbar,
                 enabled = device.capabilities.canControlVolume && !now.reconnecting,

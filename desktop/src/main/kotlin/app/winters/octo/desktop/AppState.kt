@@ -496,6 +496,15 @@ class AppState(
 
     // Where the player bar is in the window, for its pop-ups to open clear of it and its notices to center on it.
     var playerBarBounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
+    var remoteBannerBounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
+
+    // The bar with the controlling banner over it, as one block a bar pop-up opens clear of.
+    val barBlock: androidx.compose.ui.unit.IntRect?
+        get() {
+            val bar = playerBarBounds ?: return null
+            val banner = remoteBannerBounds?.takeIf { !it.isEmpty && it.bottom <= bar.top + 1 } ?: return bar
+            return androidx.compose.ui.unit.IntRect(bar.left, minOf(bar.top, banner.top), bar.right, bar.bottom)
+        }
 
     // The color the full player draws its words and controls in while it
     // shows, dark over a light loop or wash, for the window's own controls

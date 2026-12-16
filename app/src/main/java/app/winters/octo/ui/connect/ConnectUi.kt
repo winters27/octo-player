@@ -392,12 +392,13 @@ internal fun StripLayout(modifier: Modifier, gap: Dp, content: @Composable () ->
                 close.place(width - close.width, (height - close.height) / 2)
             }
         } else {
-            val top = maxOf(words.height, close.height)
+            val top = maxOf(words.height, close.height) + gapPx / 2
             val height = maxOf(top + action.height, constraints.minHeight)
             layout(width, height) {
-                icon.place(0, (top - icon.height) / 2)
-                words.place(wordsX, (top - words.height) / 2)
-                close.place(width - close.width, (top - close.height) / 2)
+                val line = top - gapPx / 2
+                icon.place(0, (line - icon.height) / 2)
+                words.place(wordsX, (line - words.height) / 2)
+                close.place(width - close.width, (line - close.height) / 2)
                 action.place(wordsX, top)
             }
         }

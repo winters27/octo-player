@@ -451,7 +451,7 @@ private fun MoreButton(app: AppState, state: PlayerState, compact: Boolean) {
     val timing = sleep != SleepState.Off
     Box(Modifier.onGloballyPositioned { anchor = it.windowRect() }) {
         IconAction(OctoIcons.More, if (timing) "More (sleep timer: ${sleepSummary(sleep)})" else "More", {
-            app.popups.showUnder(anchor.clearOfBar(app.playerBarBounds), width = FrameSize.Menu, gap = BarPopupGap) { close -> MoreMenu(app, close, compact) }
+            app.popups.showUnder(anchor.clearOfBar(app.barBlock), width = FrameSize.Menu, gap = BarPopupGap) { close -> MoreMenu(app, close, compact) }
         }, size = ControlHeight.M, iconSize = IconSize.Toolbar, active = timing || state.stopAfterCurrent)
     }
 }
@@ -706,7 +706,7 @@ private fun VolumeButton(app: AppState, volume: Float, muted: Boolean) {
         IconAction(
             if (silent) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
             if (silent) "Volume muted" else "Volume ${(volume * 100).roundToInt()}%",
-            { app.popups.showUnder(anchor.clearOfBar(app.playerBarBounds), width = FrameSize.Menu, gap = BarPopupGap) { _ -> VolumeMenu(app) } },
+            { app.popups.showUnder(anchor.clearOfBar(app.barBlock), width = FrameSize.Menu, gap = BarPopupGap) { _ -> VolumeMenu(app) } },
             size = ControlHeight.M,
             iconSize = IconSize.Toolbar,
         )

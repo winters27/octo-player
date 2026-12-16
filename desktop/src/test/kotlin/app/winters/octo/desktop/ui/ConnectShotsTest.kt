@@ -96,7 +96,7 @@ class ConnectShotsTest {
         val button = nodes().firstOrNull { it.name() == OctoStrings.current["connect.devices"] || it.name().startsWith(OctoStrings.current["connect.controlling_device", "device" to ""].trim()) }
         val box = button?.boundsInRoot
         val anchor = if (box != null) IntRect(box.left.roundToInt(), box.top.roundToInt(), box.right.roundToInt(), box.bottom.roundToInt()) else IntRect(width - 200, height - 80, width - 160, height - 40)
-        onUi { app.popups.showUnder(anchor.clearOfBar(app.playerBarBounds), width = FrameSize.DevicesMenu, gap = BarPopupGap) { close -> DevicesMenu(app, close) } }
+        onUi { app.popups.showUnder(anchor.clearOfBar(app.barBlock), width = FrameSize.DevicesMenu, gap = BarPopupGap) { close -> DevicesMenu(app, close) } }
     }
 
     @Test
