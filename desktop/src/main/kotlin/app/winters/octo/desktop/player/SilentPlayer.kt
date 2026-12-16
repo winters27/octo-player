@@ -396,6 +396,7 @@ class SilentPlayer(
             canUndo = queue.canUndo,
             moves = moves,
             live = live,
+            soundPlaying = running,
         )
     }
 

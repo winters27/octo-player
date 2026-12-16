@@ -40,14 +40,21 @@ object ConnectWords {
     /** Whether trying the same move again could help. */
     fun moveRetries(code: String?): Boolean = code in setOf("target_unresponsive", "unreachable", "timeout", "not_connected", "transfer_expired")
 
-    /** The line a finished move shows: where it plays, and what stayed behind. */
-    fun moved(strings: OctoCatalog, result: ConnectTransferResult, to: String, from: String): String {
+    /** The line a finished move shows: where it plays ("this computer" when it came here), and what stayed behind. */
+    fun moved(strings: OctoCatalog, result: ConnectTransferResult, to: String, from: String, here: Boolean = false): String {
+        val playing = if (here) strings["connect.playing_on_this_computer"] else strings["connect.playing_on", "device" to to]
         val notes = buildList {
-            add(strings["connect.playing_on", "device" to to] + ".")
+            add("$playing.")
             if (result.skippedLocalCount > 0) add(strings.plural("connect.songs_stayed", result.skippedLocalCount, "device" to from))
             if (result.sleepTimerDropped) add(strings["connect.sleep_not_moved", "device" to to])
         }
-        return if (notes.size == 1) strings["connect.playing_on", "device" to to] else notes.joinToString(" ")
+        return if (notes.size == 1) playing else notes.joinToString(" ")
+    }
+
+    /** What this computer says when another device paused it: the music moved there, or that device started its own. */
+    fun pausedBy(strings: OctoCatalog, by: String, because: PausedBecause): String = when (because) {
+        PausedBecause.MovedThere -> strings["connect.moved_to", "device" to by]
+        PausedBecause.PlayingThere -> strings["connect.paused_elsewhere", "device" to by]
     }
 
     /** What a device is doing, under its name: the song, paused, idle or reconnecting. */

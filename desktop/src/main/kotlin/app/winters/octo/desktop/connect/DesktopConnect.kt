@@ -145,7 +145,7 @@ class DesktopConnect(
             serverNow = ::serverNow,
             pausedBy = { by, because ->
                 val ownMove = because == PausedBecause.MovedThere && monoNow() < movedFromHereUntil
-                if (!ownMove) say(strings()["connect.moved_to", "device" to by.ifEmpty { otherDevice() }])
+                if (!ownMove) say(ConnectWords.pausedBy(strings(), by.ifEmpty { otherDevice() }, because))
             },
             songsStayed = { count, from -> say(strings().plural("connect.songs_stayed", count, "device" to from.ifEmpty { otherDevice() })) },
             startWaitMs = startWaitMs,
@@ -267,7 +267,7 @@ class DesktopConnect(
         val playingMs = state.durationMs.takeIf { it > 0 }
         return LocalPlayback(
             playing = state.playing,
-            buffering = state.buffering,
+            buffering = state.buffering || (state.playing && !state.soundPlaying),
             positionMs = if (radio) 0 else player.positionMs(),
             playbackRate = state.speed.takeIf { it > 0f } ?: 1f,
             volume = state.volume,
@@ -423,7 +423,7 @@ class DesktopConnect(
                 if (ConnectWords.moveRetries(result.errorCode)) say(words, strings()["connect.retry"]) { moveTo(toId, from) } else say(words)
                 return@launch
             }
-            say(ConnectWords.moved(strings(), result, to, fromName))
+            say(ConnectWords.moved(strings(), result, to, fromName, here = toId == v.selfDeviceId))
             if (toId == v.selfDeviceId) remote.release() else remote.control(toId)
             refreshRemote()
         }

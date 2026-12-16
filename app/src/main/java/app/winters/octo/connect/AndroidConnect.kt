@@ -235,7 +235,7 @@ class AndroidConnect internal constructor(
             serverNow = ::serverNow,
             pausedBy = { by, because ->
                 val ownMove = because == PausedBecause.MovedThere && monoNow() < movedFromHereUntil
-                if (!ownMove) say(strings()["connect.moved_to", "device" to by.ifEmpty { otherDevice() }])
+                if (!ownMove) say(ConnectWords.pausedBy(strings(), by.ifEmpty { otherDevice() }, because))
             },
             songsStayed = { count, from -> say(strings().plural("connect.songs_stayed", count, "device" to from.ifEmpty { otherDevice() })) },
             startWaitMs = startWaitMs,
@@ -550,7 +550,7 @@ class AndroidConnect internal constructor(
                 return@launch
             }
             if (fromHere && toId != v.selfDeviceId && hooks.casting()) withContext(main) { hooks.stopCasting() }
-            say(ConnectWords.moved(strings(), result, to, fromName))
+            say(ConnectWords.moved(strings(), result, to, fromName, here = toId == v.selfDeviceId))
             if (toId == v.selfDeviceId) release() else remote.control(toId)
             refreshRemote()
         }

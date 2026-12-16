@@ -28,6 +28,10 @@ import kotlin.math.roundToInt
 // Marks a media item that stands for a song on another device, with that device's name.
 internal const val EXTRA_CONNECT_DEVICE = "app.winters.octo.connectDevice"
 
+/** Where a seek sends the controlled device: nowhere while its song's length is unknown, so it never starts over. */
+internal fun remoteSeekTarget(positionMs: Long, durationMs: Long): Long? =
+    if (durationMs > 0 && positionMs != androidx.media3.common.C.TIME_UNSET) positionMs.coerceIn(0, durationMs) else null
+
 @UnstableApi
 internal class ConnectFace(
     inner: Player,
@@ -99,7 +103,7 @@ internal class ConnectFace(
         MediaItemData.Builder("connect:$index:${item.mediaId}")
             .setMediaItem(item)
             .setDurationUs(if (durationMs > 0 && !radio) durationMs * 1_000 else androidx.media3.common.C.TIME_UNSET)
-            .setIsSeekable(!radio)
+            .setIsSeekable(!radio && durationMs > 0)
             .build()
 
     private fun itemOf(row: ConnectQueueRow, deviceName: String, current: app.winters.octo.subsonic.ConnectNowPlaying?): MediaItem {
@@ -153,7 +157,7 @@ internal class ConnectFace(
             else -> {
                 val at = if (now.rows.isNotEmpty()) now.rowIndex else 0
                 if (mediaItemIndex == at || mediaItemIndex < 0) {
-                    connect.seekTo(positionMs.takeIf { it != androidx.media3.common.C.TIME_UNSET }?.coerceAtLeast(0) ?: 0)
+                    remoteSeekTarget(positionMs, now.device.current?.durationMs ?: 0)?.let(connect::seekTo)
                 } else {
                     connect.jumpTo(mediaItemIndex)
                 }

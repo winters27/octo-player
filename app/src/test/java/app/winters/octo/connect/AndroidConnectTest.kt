@@ -276,10 +276,31 @@ class AndroidConnectTest {
         assertTrue(rig.notices.isEmpty())
 
         rig.phone.playing()
-        rig.transport.frames.trySend(command("p2", ConnectAction.PauseSystem("transferred", "Living room PC")))
+        rig.transport.frames.trySend(command("e1", ConnectAction.PauseSystem("playing_elsewhere", "Living room PC")))
         eventually { rig.phone.quietPauses == 2 }
         eventually { rig.notices.isNotEmpty() }
-        assertEquals("Playback moved to Living room PC", rig.notices.single())
+        assertEquals("Paused here. Living room PC started playing", rig.notices.single())
+        assertEquals("its own music there is no reason to control it", null, rig.connect.target.value)
+
+        rig.phone.playing()
+        rig.transport.frames.trySend(command("p2", ConnectAction.PauseSystem("transferred", "Living room PC")))
+        eventually { rig.phone.quietPauses == 3 }
+        eventually { rig.notices.size == 2 }
+        assertEquals("Playback moved to Living room PC", rig.notices.last())
+        eventually { rig.connect.target.value == "pc" }
+        assertTrue("controls now act where the music went", rig.connect.routesControls)
+    }
+
+    @Test
+    fun aMoveHereSaysThisPhoneAndNeverItsName() {
+        val rig = rig(active = "pc")
+        rig.connect.moveHere()
+        eventually { rig.notices.isNotEmpty() }
+        assertEquals(listOf("Playing on this phone"), rig.notices.toList())
+        assertEquals(
+            "Играет на этом телефоне",
+            ConnectWords.moved(app.winters.octo.i18n.OctoStrings.forLocale(app.winters.octo.i18n.OctoLocale.Ru), ConnectTransferResult(ok = true), "Pixel", "PC", here = true),
+        )
     }
 
     @Test

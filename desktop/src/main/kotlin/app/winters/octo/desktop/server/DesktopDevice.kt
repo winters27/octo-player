@@ -6,8 +6,10 @@ import app.winters.octo.desktop.settings.currentOs
 import app.winters.octo.subsonic.DeviceIdentity
 import app.winters.octo.subsonic.FamilyPlatform
 import okhttp3.Interceptor
+import java.io.File
 import java.net.InetAddress
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 // This install's id, made the first time it is asked for and kept in the
 // settings from then on.
@@ -22,14 +24,65 @@ fun deviceId(settings: SettingsStore): String {
 fun desktopDevice(settings: SettingsStore, name: () -> String = ::computerName): DeviceIdentity =
     DeviceIdentity(deviceId(settings), name())
 
-// The computer's name as the system has it: Windows and most Linux shells
-// say it in the environment; otherwise the network name, which can take a
-// moment, so this is read off the window's thread.
-fun computerName(env: (String) -> String? = System::getenv): String =
-    env("COMPUTERNAME")?.takeIf(String::isNotBlank)
-        ?: env("HOSTNAME")?.takeIf(String::isNotBlank)
-        ?: runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf(String::isNotBlank)?.removeSuffix(".local")
-        ?: "Octo for ${osName(currentOs())}"
+// The computer's name as a person knows it: on Windows the name they gave it,
+// with the random one Windows setup invents read as "Windows PC" or "Windows
+// laptop"; on a Mac the name AirDrop shows; on Linux the pretty host name, else
+// "Linux PC". Asking the system can take a moment, so this is read off the
+// window's thread, once.
+fun computerName(
+    os: DesktopOs = currentOs(),
+    env: (String) -> String? = System::getenv,
+    ask: (List<String>) -> String? = ::firstLineOf,
+    read: (String) -> String? = ::textOf,
+): String = when (os) {
+    DesktopOs.Windows -> windowsName(env("COMPUTERNAME"))
+    DesktopOs.Mac -> ask(listOf("scutil", "--get", "ComputerName")).plain()
+        ?: runCatching { InetAddress.getLocalHost().hostName }.getOrNull().plain()?.removeSuffix(".local")
+        ?: "Mac"
+    DesktopOs.Linux -> read(MACHINE_INFO)?.let(::prettyHostName).plain()
+        ?: ask(listOf("hostnamectl", "--pretty")).plain()
+        ?: "Linux PC"
+}
+
+private val WINDOWS_DESKTOP = Regex("^DESKTOP-[A-Z0-9]{7}$")
+private val WINDOWS_LAPTOP = Regex("^LAPTOP-[A-Z0-9]{8}$")
+private const val MACHINE_INFO = "/etc/machine-info"
+
+// A name Windows setup made up says what the computer is; one a person chose stays.
+fun windowsName(raw: String?): String {
+    val name = raw.plain() ?: return "Windows PC"
+    return when {
+        WINDOWS_DESKTOP.matches(name) -> "Windows PC"
+        WINDOWS_LAPTOP.matches(name) -> "Windows laptop"
+        else -> name
+    }
+}
+
+// PRETTY_HOSTNAME from /etc/machine-info, quoted or not.
+fun prettyHostName(machineInfo: String): String? =
+    machineInfo.lineSequence()
+        .map(String::trim)
+        .firstOrNull { it.startsWith("PRETTY_HOSTNAME=") }
+        ?.removePrefix("PRETTY_HOSTNAME=")
+        ?.trim()
+        ?.removeSurrounding("\"")
+        ?.removeSurrounding("'")
+
+private fun String?.plain(): String? = this?.trim()?.takeIf(String::isNotEmpty)
+
+private fun firstLineOf(command: List<String>): String? = runCatching {
+    val process = ProcessBuilder(command).redirectErrorStream(true).start()
+    if (!process.waitFor(ASK_WAIT_S, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        return@runCatching null
+    }
+    if (process.exitValue() != 0) return@runCatching null
+    process.inputStream.bufferedReader().use { it.readLine() }
+}.getOrNull()
+
+private fun textOf(path: String): String? = runCatching { File(path).takeIf(File::isFile)?.readText() }.getOrNull()
+
+private const val ASK_WAIT_S = 2L
 
 // The system as Octo's server names it.
 fun osName(os: DesktopOs): String = when (os) {

@@ -198,6 +198,7 @@ class DesktopConnectTest {
         Thread.sleep(300)
         assertEquals("a pause another device made saves nothing", 1, saves())
         assertEquals(listOf("Playback moved to Pixel"), r.notices.toList())
+        assertEquals("the music moved, so this computer now controls where it went", "phone", r.connect.target.value)
         r.player.resume()
         r.player.next()
         waitFor { saves() == 2 }
@@ -374,6 +375,27 @@ class DesktopConnectTest {
         assertEquals("the next song keeps its listed length", 200_000L, r.transport.reports.last { it.queueTracks != null }.queueTracks!![1].durationMs)
     }
 
+    private class OpeningPlayer(private val inner: SilentPlayer, scope: CoroutineScope) : DesktopPlayer by inner {
+        val sounding = MutableStateFlow(false)
+        override val state: StateFlow<PlayerState> = combine(inner.state, sounding) { s, on -> s.copy(soundPlaying = s.playing && on) }
+            .stateIn(scope, SharingStarted.Eagerly, inner.state.value)
+    }
+
+    @Test
+    fun aTakenOverSongThatIsStillOpeningIsReportedAsWaitingSoOtherDevicesDoNotRunItsClockOn() {
+        var opening: OpeningPlayer? = null
+        val r = rig(wrap = { OpeningPlayer(it, scope).also { p -> opening = p } })
+        val outside = Song("ext-1", "From Autoplay", artist = "Someone", duration = 0, isExternal = true)
+        val load = ConnectLoadTransfer(queueTrackIds = listOf("ext-1"), positionMs = 14_000, play = true, current = ConnectNowPlaying(trackId = "ext-1", title = outside.title))
+        r.send(ConnectAction.LoadTransfer(load))
+        waitFor { r.transport.reports.any { it.playing && it.current?.trackId == "ext-1" } }
+        val first = r.transport.reports.first { it.playing && it.current?.trackId == "ext-1" }
+        assertTrue("no sound yet, so the place holds at where the music stopped", first.buffering)
+        assertEquals(14_000.0, first.positionMs.toDouble(), 500.0)
+        opening!!.sounding.value = true
+        waitFor { r.transport.reports.last().let { it.playing && !it.buffering } }
+    }
+
     @Test
     fun theReportCarriesMuteSleepAndWhereItCameFrom() {
         val r = rig()
@@ -396,9 +418,38 @@ class DesktopConnectTest {
         assertEquals("These songs are only on Desk, so they can't play on Pixel.", ConnectWords.moveFailed(en, "all_tracks_local", "Pixel", "Desk"))
         assertEquals("Queue updated on Pixel. Try again.", ConnectWords.commandFailed(en, "stale_revision", "Pixel"))
         assertEquals("Playing on Pixel. 1 song stayed on Desk. Sleep timer didn't move to Pixel.", ConnectWords.moved(en, ConnectTransferResult(ok = true, skippedLocalCount = 1, sleepTimerDropped = true), "Pixel", "Desk"))
+        assertEquals("Playing on this computer", ConnectWords.moved(en, ConnectTransferResult(ok = true), "DESKTOP-K85C9O9", "Pixel", here = true))
+        assertEquals("Playback moved to Pixel", ConnectWords.pausedBy(en, "Pixel", PausedBecause.MovedThere))
+        assertEquals("Paused here. Pixel started playing", ConnectWords.pausedBy(en, "Pixel", PausedBecause.PlayingThere))
         OctoStrings.setLocale(OctoLocale.Ru)
         val ru = OctoStrings.current
         assertFalse(ConnectWords.commandFailed(ru, "stale_revision", "Pixel").contains("Queue"))
         assertTrue(ConnectWords.moved(ru, ConnectTransferResult(ok = true, skippedLocalCount = 3), "Pixel", "Desk").contains("Pixel"))
+        assertEquals("Играет на этом компьютере", ConnectWords.moved(ru, ConnectTransferResult(ok = true), "DESKTOP-K85C9O9", "Pixel", here = true))
+    }
+
+    @Test
+    fun aMoveHereSaysThisComputerAndNeverItsHostName() {
+        val r = rig()
+        r.connect.moveHere()
+        waitFor { r.notices.isNotEmpty() }
+        assertEquals(listOf("Playing on this computer"), r.notices.toList())
+        assertNull(r.connect.target.value)
+    }
+
+    @Test
+    fun musicMovedAwayFromHereControlsWhereItWentAndAnotherDevicesOwnMusicOnlyPausesHere() {
+        val r = rig()
+        r.player.play(songs, 0)
+        r.send(ConnectAction.PauseSystem("playing_elsewhere", "Pixel"))
+        waitFor { !r.player.state.value.playing }
+        waitFor { r.notices.isNotEmpty() }
+        assertEquals(listOf("Paused here. Pixel started playing"), r.notices.toList())
+        assertNull("its own music there is no reason to control it", r.connect.target.value)
+        r.player.resume()
+        r.send(ConnectAction.PauseSystem("transferred", "Pixel"))
+        waitFor { r.connect.target.value == "phone" }
+        waitFor { !r.player.state.value.playing }
+        assertTrue(r.connect.routesControls)
     }
 }

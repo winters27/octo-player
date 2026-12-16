@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,7 +79,10 @@ import app.winters.octo.design.MenuTitle
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.design.OctoInk
 import app.winters.octo.design.Scrubber
+import app.winters.octo.design.ScrubberState
+import app.winters.octo.design.scrubberBarHeight
 import app.winters.octo.design.Space
 import app.winters.octo.design.Spinner
 import app.winters.octo.design.TextAction
@@ -425,18 +429,31 @@ private fun RemoteProgress(app: AppState, now: RemotePlayback) {
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
         Txt(lengthText((position.longValue / 1000).toInt()).ifEmpty { "0:00" }, RemoteTimeStyle, OctoColors.TextMuted, Modifier.width(RemoteTimeWidth))
-        Scrubber(
-            fraction = { if (duration > 0) position.longValue.toFloat() / duration else 0f },
-            onSeek = { fraction ->
-                val target = (fraction.coerceIn(0f, 1f) * duration).toLong()
-                position.longValue = target
-                app.connect.seekTo(target)
-            },
-            modifier = Modifier.weight(1f),
-        )
-        Txt(lengthText((duration / 1000).toInt()).ifEmpty { "0:00" }, RemoteTimeStyle, OctoColors.TextMuted, Modifier.width(RemoteTimeWidth), align = androidx.compose.ui.text.style.TextAlign.End)
+        if (duration > 0) {
+            Scrubber(
+                fraction = { position.longValue.toFloat() / duration },
+                onSeek = { fraction ->
+                    remoteSeekTarget(fraction, duration)?.let { target ->
+                        position.longValue = target
+                        app.connect.seekTo(target)
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Box(Modifier.weight(1f).height(scrubberBarHeight(ScrubberState.Rest)).background(OctoInk.Quaternary, CircleShape))
+        }
+        Txt(remoteTotalText(duration), RemoteTimeStyle, OctoColors.TextMuted, Modifier.width(RemoteTimeWidth), align = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
+
+/** Where a click on the remote scrubber sends the other device; nothing while its length is unknown. */
+internal fun remoteSeekTarget(fraction: Float, durationMs: Long): Long? =
+    if (durationMs > 0) (fraction.coerceIn(0f, 1f) * durationMs).toLong() else null
+
+/** The remote song's length under the scrubber; blank while unknown, never "0:00". */
+internal fun remoteTotalText(durationMs: Long): String =
+    if (durationMs > 0) lengthText((durationMs / 1000).toInt()) else ""
 
 private const val REMOTE_TICK_MS = 250L
 private val RemoteTimeStyle = DesktopType.meta.copy(fontFeatureSettings = "tnum")
