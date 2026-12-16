@@ -44,6 +44,8 @@ import kotlin.coroutines.resumeWithException
 
 const val API_VERSION = "1.16.1"
 
+const val OCTO_CHANGED = "octoChanged"
+
 // How many bytes a drain reads at a time, checking for a cancel between.
 const val DRAIN_BUFFER = 64L * 1024
 
@@ -1271,6 +1273,14 @@ class SubsonicClient(
         withContext(Dispatchers.Default) { decode(body, null, ServerInfo.serializer(), null) }
     }
 
+    internal suspend fun sendReading(endpoint: String, params: List<Pair<String, String>>, key: String): String? {
+        val url = url(endpoint).newBuilder().apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }.build()
+        val body = fetch(url, endpoint)
+        return withContext(Dispatchers.Default) {
+            (decode(body, null, JsonObject.serializer(), null)[key] as? JsonPrimitive)?.contentOrNull
+        }
+    }
+
     // A call whose answer may leave its key out, or null: null then.
     internal suspend fun <T> getOptional(
         endpoint: String,
@@ -1364,13 +1374,11 @@ class SubsonicClient(
         get("getPlayQueue", key = "playQueue", serializer = PlayQueue.serializer(), default = PlayQueue())
             .takeIf { it.entry.isNotEmpty() }
 
-    // Saves the queue, with the current song as its place in the list.
-    suspend fun savePlayQueueByIndex(ids: List<String>, currentIndex: Int, positionMs: Long) =
-        send("savePlayQueueByIndex", queueSaveParams(ids, currentIndex, positionMs, indexBased = true))
+    suspend fun savePlayQueueByIndex(ids: List<String>, currentIndex: Int, positionMs: Long): String? =
+        sendReading("savePlayQueueByIndex", queueSaveParams(ids, currentIndex, positionMs, indexBased = true), OCTO_CHANGED)
 
-    // Saves the queue, with the current song named by id.
-    suspend fun savePlayQueue(ids: List<String>, currentIndex: Int, positionMs: Long) =
-        send("savePlayQueue", queueSaveParams(ids, currentIndex, positionMs, indexBased = false))
+    suspend fun savePlayQueue(ids: List<String>, currentIndex: Int, positionMs: Long): String? =
+        sendReading("savePlayQueue", queueSaveParams(ids, currentIndex, positionMs, indexBased = false), OCTO_CHANGED)
 
     // Makes a public link to songs or an album. Servers answer with the new
     // share; one with sharing switched off answers with an error.
