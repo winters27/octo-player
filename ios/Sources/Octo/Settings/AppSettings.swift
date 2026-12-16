@@ -174,6 +174,20 @@ final class AppSettings {
     func setResumeBluetooth(_ on: Bool) { update { $0.resumeBluetooth = on } }
     func setResumeAlways(_ on: Bool) { update { $0.resumeAlways = on } }
     func setCastKeepPlaying(_ on: Bool) { update { $0.castKeepPlaying = on } }
+    func setRemoteControl(_ on: Bool) { update { $0.remoteControl = on } }
+    func setRemotePauseElsewhere(_ on: Bool) { update { $0.remotePauseElsewhere = on } }
+
+    /// The name this phone shows to the person's other devices; empty means the phone's own name.
+    /// It belongs to this phone, so backups leave it out.
+    private(set) var connectDeviceName: String = UserDefaults(suiteName: "player")?.string(forKey: Keys.connectDeviceName) ?? ""
+
+    func setConnectDeviceName(_ name: String) {
+        let kept = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ConnectPrefs.nameMax))
+        guard kept != connectDeviceName else { return }
+        connectDeviceName = kept
+        playerStore.set(kept, forKey: Keys.connectDeviceName)
+    }
+
     func setLiveBackground(_ on: Bool) { update { $0.liveBackground = on } }
     func setReduceMotion(_ on: Bool) { update { $0.reduceMotion = on } }
 
@@ -561,6 +575,9 @@ final class AppSettings {
         static let reduceMotion = "reduce_motion"
         static let castRenderers = "cast_renderers"
         static let castKeepPlaying = "cast_keep_playing"
+        static let remoteControl = "connect_enabled"
+        static let remotePauseElsewhere = "connect_pause_elsewhere"
+        static let connectDeviceName = "connect_device_name"
         static let libraryOnly = "library_only"
         static let swipeAction = "swipe_action"
         static let accent = "accent_color"
@@ -655,6 +672,8 @@ final class AppSettings {
         p.reduceMotion = bool(Keys.reduceMotion, d.reduceMotion)
         p.castRenderers = bool(Keys.castRenderers, d.castRenderers)
         p.castKeepPlaying = bool(Keys.castKeepPlaying, d.castKeepPlaying)
+        p.remoteControl = bool(Keys.remoteControl, d.remoteControl)
+        p.remotePauseElsewhere = bool(Keys.remotePauseElsewhere, d.remotePauseElsewhere)
         p.libraryOnlyChoice = bool(Keys.libraryOnly, d.libraryOnlyChoice)
         p.swipeAction = SwipeAction.stored(s.string(forKey: Keys.swipeAction), or: d.swipeAction)
         p.accent = AccentChoice.stored(s.string(forKey: Keys.accent), or: d.accent)
@@ -723,6 +742,8 @@ final class AppSettings {
         put(\.reduceMotion, Keys.reduceMotion)
         put(\.castRenderers, Keys.castRenderers)
         put(\.castKeepPlaying, Keys.castKeepPlaying)
+        put(\.remoteControl, Keys.remoteControl)
+        put(\.remotePauseElsewhere, Keys.remotePauseElsewhere)
         put(\.libraryOnlyChoice, Keys.libraryOnly)
         put(\.swipeAction, Keys.swipeAction) { $0.storedName }
         put(\.accent, Keys.accent) { $0.storedName }

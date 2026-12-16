@@ -161,6 +161,7 @@ extension BackupShape {
             BackupField("settings", .flag), BackupField("bar", .flag), BackupField("pageArtwork", .flag)
         )),
         BackupField("reduceMotion", .flag), BackupField("castRenderers", .flag), BackupField("castKeepPlaying", .flag),
+        BackupField("remoteControl", .flag), BackupField("remotePauseElsewhere", .flag),
         BackupField("libraryOnly", .flag), BackupField("swipeAction", .choice), BackupField("accent", .choice), BackupField("glassTint", .flag),
         BackupField("animatedArt", .choice),
         BackupField("theme", .choice), BackupField("themeLight", .choice), BackupField("themeDark", .choice), BackupField("themeMatch", .flag),

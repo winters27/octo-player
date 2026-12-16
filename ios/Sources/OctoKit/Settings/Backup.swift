@@ -386,6 +386,7 @@ public enum BackupFile {
                 ("settings", .bool(a.settings)), ("bar", .bool(a.bar)), ("pageArtwork", .bool(a.pageArtwork)),
             ])),
             ("reduceMotion", .bool(p.reduceMotion)), ("castRenderers", .bool(p.castRenderers)), ("castKeepPlaying", .bool(p.castKeepPlaying)),
+            ("remoteControl", .bool(p.remoteControl)), ("remotePauseElsewhere", .bool(p.remotePauseElsewhere)),
             ("libraryOnly", .bool(p.libraryOnlyChoice)), ("swipeAction", .string(p.swipeAction.storedName)), ("accent", .string(p.accent.storedName)), ("glassTint", .bool(p.glassTint)),
             ("animatedArt", .string(p.animatedArt.storedName)),
             ("theme", .string(p.theme.storedName)), ("themeLight", .string(p.themeLight.storedName)),

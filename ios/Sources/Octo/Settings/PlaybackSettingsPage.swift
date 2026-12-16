@@ -10,6 +10,29 @@ struct PlaybackSettingsPage: View {
     @State private var navigator = SettingsNavigator.shared
     @State private var speedOpen = false
     @State private var curveOpen = false
+    @State private var naming = false
+    @State private var nameDraft = ""
+    @State private var language = LanguageState.shared
+
+    private var words: OctoCatalog { OctoStrings.shared.forLocale(language.locale) }
+
+    /// Remote control (Octo Connect), with its two settings under it while it is on. The name is
+    /// this phone's own; empty means the phone's name.
+    private func remoteControl(_ prefs: PlayerPrefs) -> some View {
+        SettingsGroup(title: words.get("connect.setting_group"), icon: SettingsIcon.cast) {
+            ToggleRow(SettingsIndex.remoteControl, title: words.get("connect.setting_title"), isOn: prefs.remoteControl,
+                      helper: words.get("connect.setting_note"), onChange: settings.setRemoteControl)
+            if prefs.remoteControl {
+                ToggleRow(SettingsIndex.remotePauseElsewhere, title: words.get("connect.setting_pause"), isOn: prefs.remotePauseElsewhere,
+                          helper: words.get("connect.setting_pause_note"), onChange: settings.setRemotePauseElsewhere)
+                ActionRow(SettingsIndex.connectDeviceName, title: words.get("connect.setting_name"),
+                          trailing: settings.connectDeviceName.isEmpty ? UIDevice.current.name : settings.connectDeviceName) {
+                    nameDraft = settings.connectDeviceName.isEmpty ? UIDevice.current.name : settings.connectDeviceName
+                    naming = true
+                }
+            }
+        }
+    }
 
     var body: some View {
         let prefs = settings.player
@@ -79,9 +102,18 @@ struct PlaybackSettingsPage: View {
                 ToggleRow(SettingsIndex.castKeepPlaying, isOn: prefs.castKeepPlaying,
                           helper: "When a TV or speaker drops out, the music carries on here.", onChange: settings.setCastKeepPlaying)
             }
+            remoteControl(prefs)
             SettingsGroup(title: SettingsIndex.siriShortcuts.section ?? "", icon: SettingsIcon.voice) {
                 LinkRow(SettingsIndex.siriShortcuts, helper: SettingsIndex.siriShortcuts.summary, to: SettingsSideRoute.siriShortcuts)
             }
+        }
+        .alert(words.get("connect.setting_name"), isPresented: $naming) {
+            TextField(UIDevice.current.name, text: $nameDraft)
+                .textInputAutocapitalization(.words)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { settings.setConnectDeviceName(nameDraft) }
+        } message: {
+            Text(SettingsIndex.connectDeviceName.summary)
         }
         .onChange(of: navigator.popup, initial: true) { _, popup in
             if popup == SettingsIndex.speed.id {

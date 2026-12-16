@@ -114,6 +114,20 @@ public enum SettingsIndex {
                                                     "сири", "быстрые команды", "голос", "команды"],
                                                    section: "Siri", titleKey: "siri.settings_title", summaryKey: "siri.settings_summary",
                                                    sectionKey: "siri.settings_group")
+    public static let remoteControl = SettingEntry("connect_enabled", .playback, "Remote control",
+                                                   "Control playback across your devices signed into this server.",
+                                                   ["remote", "remote control", "connect", "octo connect", "devices", "other devices", "control", "пульт",
+                                                    "устройства", "управление"],
+                                                   section: "Devices", titleKey: "connect.setting_title", sectionKey: "connect.setting_group")
+    public static let remotePauseElsewhere = SettingEntry("connect_pause_elsewhere", .playback, "Pause when another device plays",
+                                                          "Music stops here when you press play on another device.",
+                                                          ["pause", "another device", "other device", "remote", "devices", "connect", "пауза",
+                                                           "устройство"],
+                                                          section: "Devices", titleKey: "connect.setting_pause", sectionKey: "connect.setting_group")
+    public static let connectDeviceName = SettingEntry("connect_device_name", .playback, "Device name",
+                                                       "The name your other devices see.",
+                                                       ["device name", "name", "rename", "devices", "remote", "connect", "имя", "название"],
+                                                       section: "Devices", titleKey: "connect.setting_name", sectionKey: "connect.setting_group")
 
     // Radio: Octo's song radio, made from your music, and live radio, the stations on the air
     public static let radioDiscovery = SettingEntry("radio_discovery", .radio, "Discovery", "How much of a song radio comes from outside your library",
@@ -436,7 +450,7 @@ public enum SettingsIndex {
     /// Every setting, in the order written.
     public static let all: [SettingEntry] = [
         betweenSongs, crossfadeLength, crossfadeCurve, filterSweeps, matchTempo, speed, skipSilence, songSwipe, autoplay,
-        resumeWired, resumeBluetooth, resumeAlways, castKeepPlaying, siriShortcuts,
+        resumeWired, resumeBluetooth, resumeAlways, castKeepPlaying, remoteControl, remotePauseElsewhere, connectDeviceName, siriShortcuts,
         radioDiscovery, radioAdventure, radioVariety, radioFavorites, liveRadioNear, radioStations,
     ] + sound + [
         theme, themeMatch, language, ambient, ambientHome, ambientLibrary, ambientSearch, ambientSettings, ambientBar, ambientPageArtwork, homeSections,
