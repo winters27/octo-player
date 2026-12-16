@@ -47,6 +47,7 @@ data class PlaylistEntryEntity(
     @ColumnInfo(defaultValue = "0") val firstFind: Boolean = false,
     @ColumnInfo(defaultValue = "0") val held: Boolean = false,
     @ColumnInfo(defaultValue = "") val relinkKey: String = "",
+    @ColumnInfo(defaultValue = "") val artistCredits: String = "",
 )
 
 // The song keys a read looks up in the library.

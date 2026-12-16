@@ -1,5 +1,8 @@
 package app.winters.octo.desktop.search
 
+import app.winters.octo.desktop.ui.canOpenArtist
+import app.winters.octo.catalog.linkedArtists
+import app.winters.octo.desktop.ui.openSongArtist
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.SidePanel
 import app.winters.octo.server.serverDownloadsShown
@@ -79,7 +82,10 @@ fun commandsFor(app: AppState): List<Command> = buildList {
         add(Command("Previous song", player, "back") { app.player.previous() })
         add(Command(if (state.stopAfterCurrent) "Keep playing after this song" else "Stop after this song", player, "end") { app.player.setStopAfterCurrent(!state.stopAfterCurrent) })
         song.albumId?.takeIf(String::isNotBlank)?.let { id -> add(Command("Go to the album playing", go, "current song") { app.navigator.go(Page.Album(id)) }) }
-        song.artistId?.takeIf(String::isNotBlank)?.let { id -> add(Command("Go to the artist playing", go, "current song") { app.navigator.go(Page.Artist(id, song.artist.orEmpty())) }) }
+        val artists = song.linkedArtists()
+        if (artists.canOpenArtist()) {
+            add(Command("Go to the artist playing", go, "current song") { app.openSongArtist(artists) })
+        }
         add(Command("Open the player", player, "full now playing") { app.fullPlayer = true })
     }
     add(Command(if (state.shuffle) "Turn shuffle off" else "Turn shuffle on", player, "random") { app.player.setShuffle(!state.shuffle) })

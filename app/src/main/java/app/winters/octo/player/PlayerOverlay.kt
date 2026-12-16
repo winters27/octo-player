@@ -134,7 +134,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import coil3.compose.AsyncImage
 import app.winters.octo.catalog.isFind
 import app.winters.octo.ui.nav.AlbumRoute
-import app.winters.octo.ui.nav.ArtistRoute
+import app.winters.octo.ui.menu.songArtistAction
 import app.winters.octo.ui.nav.OnlineSongLinks
 import app.winters.octo.design.AccentFill
 import app.winters.octo.design.artworkRim
@@ -1214,11 +1214,7 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, 
         transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
         label = "song title",
     ) { song ->
-        val artist: NavKey? = if (song.trackId?.let(::isFind) == true) {
-            links?.takeIf { it.trackId == song.trackId }?.artist
-        } else {
-            song.artistId?.takeIf(String::isNotEmpty)?.let(::ArtistRoute)
-        }
+        val openArtist = songArtistAction(song.trackId, links, onOpen = onOpen)
         Column(Modifier.fillMaxWidth()) {
             // A long title scrolls; the "E" stays put after it.
             SongTitle(
@@ -1241,11 +1237,11 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, 
                 softWrap = false,
                 overflow = TextOverflow.Clip,
                 modifier = Modifier.raised(ArtistRaise).fadingMarquee(song.trackId, scroll = false).clickable(
-                    enabled = artist != null,
+                    enabled = song.starting == null && openArtist != null,
                     interactionSource = null,
                     indication = null,
                     role = Role.Button,
-                ) { artist?.let(onOpen) },
+                ) { openArtist?.invoke() },
             )
         }
     }

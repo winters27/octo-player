@@ -1,5 +1,8 @@
 package app.winters.octo.server
 
+import app.winters.octo.catalog.artistCredits
+import app.winters.octo.catalog.creditsFor
+import app.winters.octo.catalog.readCredits
 import app.winters.octo.catalog.SourceAlbumEntity
 import app.winters.octo.catalog.SourceArtistEntity
 import app.winters.octo.catalog.SourceTrackEntity
@@ -138,8 +141,40 @@ class ServerCatalogTest {
     )
 
     @Test
+    fun onlyCreditsTheRowCannotReproduceNeedStorage() {
+        val plain = song.copy(displayArtist = null)
+        val primary = ArtistRef("ar1", "Kavinsky")
+        fun stored(track: Song) = buildServerCatalog(source, Library(listOf(track), listOf(album), artists))
+            .tracks.single().artistCredits
+
+        assertEquals("", plain.artistCredits())
+        assertEquals("", stored(plain))
+        assertEquals("", stored(plain.copy(artists = listOf(primary))))
+        assertEquals(listOf(primary), stored(song.copy(artists = listOf(primary))).readCredits())
+        val guest = ArtistRef("ar2", "Guest")
+        val solo = plain.copy(artistId = guest.id, artist = guest.name)
+        assertEquals("", solo.artistCredits())
+        assertEquals(listOf(guest), stored(solo).readCredits())
+        val unlinked = ArtistRef(name = "Guest")
+        assertEquals(listOf(unlinked), stored(plain.copy(artists = listOf(unlinked))).readCredits())
+        assertEquals(listOf(guest, primary), stored(plain.copy(artists = listOf(guest, primary))).readCredits())
+    }
+
+    @Test
+    fun aMergedSongUsesOneActiveServersFullestCredit() {
+        val row = buildServerCatalog(source, Library(listOf(rich), listOf(richAlbum), artists)).tracks.single()
+        val single = buildServerCatalog(source, Library(listOf(song), listOf(album), artists)).tracks.single()
+        val other = rich.copy(artists = rich.artists.reversed())
+        val copies = listOf(single, row, row.copy(sourceId = "server:other", artistCredits = other.artistCredits()))
+        assertEquals(rich.artists, copies.creditsFor(source))
+        assertEquals(rich.artists.reversed(), copies.creditsFor("server:other"))
+        assertEquals(emptyList<ArtistRef>(), copies.creditsFor("server:gone"))
+    }
+
+    @Test
     fun theOpenSubsonicDetailsAreKept() {
         val row = buildServerCatalog(source, Library(listOf(rich), listOf(richAlbum), artists)).tracks.single()
+        assertEquals(rich.artists, row.artistCredits.readCredits())
         assertEquals("Disco", row.genre)
         assertEquals("Disco\nFunk", row.genres)
         assertEquals("Kavinsky\nAngèle", row.artists)

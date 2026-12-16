@@ -1,5 +1,8 @@
 package app.winters.octo.desktop.ui
 
+import app.winters.octo.catalog.linkedArtists
+import app.winters.octo.subsonic.ArtistRef
+import app.winters.octo.subsonic.Song
 import app.winters.octo.server.OutsideAdd
 import app.winters.octo.server.STREAM_ONLY_NOTE
 import app.winters.octo.ui.upgrade.findHigherQualityLabel
@@ -42,6 +45,17 @@ class MenuActionsTest {
         assertEquals(false, SongAction.GoToArtist in linked.flatten())
         assertEquals(false, SongAction.GoToAlbum in songMenuActions(1, SongPlace.Library, outside = true).flatten())
         assertEquals(false, SongAction.GoToAlbum in songMenuActions(2, SongPlace.Library, outside = true, canOpenOutsideAlbum = true).flatten())
+    }
+
+    @Test
+    fun aSongWithoutACombinedArtistIdCanStillOpenItsArtists() {
+        val guest = ArtistRef(name = "Guest")
+        val song = Song("song", artists = listOf(ArtistRef("a", "A"), guest))
+        val artists = song.linkedArtists()
+        assertTrue(artists.canOpenArtist())
+        assertFalse(listOf(guest).canOpenArtist())
+        val actions = songMenuActions(1, SongPlace.Library, outside = true, canOpenOutsideArtist = artists.canOpenArtist())
+        assertTrue(SongAction.GoToArtist in actions.flatten())
     }
 
     @Test

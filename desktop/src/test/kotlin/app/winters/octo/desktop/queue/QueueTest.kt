@@ -1,5 +1,7 @@
 package app.winters.octo.desktop.queue
 
+import app.winters.octo.desktop.listening.logged
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.desktop.FakeServer
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.QueueEntry
@@ -59,6 +61,19 @@ class QueueTest {
         assertEquals(1, saved.index)
         assertEquals(1, saved.order.first())
         assertTrue(saved.shuffle)
+    }
+
+    @Test
+    fun creditsSurviveTheQueueFileAndTheListeningLog() = runBlocking {
+        val folder = File(temp.root, "credits")
+        val song = songs.first().copy(artists = listOf(ArtistRef("a", "A"), ArtistRef("b", "B")))
+        val first = SilentPlayer(clock = { now })
+        first.play(listOf(song), 0)
+        QueueKeeper(first, scope, Dispatchers.Unconfined).apply { this.folder = folder }.saveNow()
+        val second = SilentPlayer(clock = { now })
+        QueueKeeper(second, scope, Dispatchers.Unconfined).apply { this.folder = folder }.restore()
+        assertEquals(song.artists, second.state.value.current?.song?.artists)
+        assertEquals(song.artists, song.logged().toSong().artists)
     }
 
     @Test

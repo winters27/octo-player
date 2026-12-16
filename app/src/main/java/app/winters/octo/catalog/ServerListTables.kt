@@ -41,6 +41,7 @@ data class ServerEntryEntity(
     @ColumnInfo(defaultValue = "0") val firstFind: Boolean = false,
     @ColumnInfo(defaultValue = "0") val held: Boolean = false,
     @ColumnInfo(defaultValue = "") val relinkKey: String = "",
+    @ColumnInfo(defaultValue = "") val artistCredits: String = "",
 )
 
 @Entity(tableName = "server_key", primaryKeys = ["owner", "key"])
