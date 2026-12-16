@@ -79,6 +79,43 @@ class OctoI18nTest {
     }
 
     @Test
+    fun russianConnectNamesSitAtTheStartAfterAColonOrInGuillemets() {
+        val ru = OctoStrings.forLocale(OctoLocale.Ru)
+        val values = ru.stringKeys.filter { it.startsWith("connect.") }.map { it to requireNotNull(ru.rawString(it)) } +
+            ru.pluralKeys.filter { it.startsWith("connect.") }.flatMap { key ->
+                requireNotNull(ru.rawPlurals(key)).map { (form, value) -> "plurals.$key.$form" to value }
+            }
+        assertTrue("the rule reads the Connect words", values.size > 60)
+        val failing = values.filter { (_, value) -> !russianNamesPlaced(value) }
+        assertEquals("names in Russian Connect words", emptyList<Pair<String, String>>(), failing)
+    }
+
+    @Test
+    fun theRussianNameRuleCatchesEachWayANameCanBreakTheSentence() {
+        assertTrue(russianNamesPlaced("{device}: без звука"))
+        assertTrue(russianNamesPlaced("Играет: {device}"))
+        assertTrue(russianNamesPlaced("Эта музыка уже на устройстве «{device}». Готово."))
+        assertTrue(russianNamesPlaced("{song} · с {place}"))
+        assertFalse("after a preposition", russianNamesPlaced("Играет на {device}"))
+        assertFalse("the subject of a past-tense verb", russianNamesPlaced("Устройство {from} не в сети."))
+        assertFalse("half quoted", russianNamesPlaced("на устройстве «{device} сейчас"))
+        assertFalse("straight quotes", russianNamesPlaced("Выберите \"Управлять\""))
+        assertFalse("curly quotes", russianNamesPlaced("Выберите “Управлять”"))
+        assertFalse("yo", russianNamesPlaced("Попробуйте ещё раз."))
+    }
+
+    private val namePlaceholder = Regex("""\{(device|from|name|owner|person)\}""")
+
+    private fun russianNamesPlaced(value: String): Boolean {
+        if (listOf('"', '“', '”', 'ё', 'Ё').any { it in value }) return false
+        return namePlaceholder.findAll(value).all { match ->
+            val before = value.substring(0, match.range.first)
+            val after = value.substring(match.range.last + 1)
+            before.isEmpty() || before.endsWith(": ") || (before.endsWith("«") && after.startsWith("»"))
+        }
+    }
+
+    @Test
     fun russianFourFormPluralizationMatchesCldr() {
         val ru = OctoStrings.forLocale(OctoLocale.Ru)
         val expected = mapOf(
