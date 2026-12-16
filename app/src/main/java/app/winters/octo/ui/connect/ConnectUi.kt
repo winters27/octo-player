@@ -42,6 +42,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,6 +51,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -339,17 +341,13 @@ fun RemoteStrip(haze: HazeState?, modifier: Modifier = Modifier, model: ConnectV
     val name = now?.device?.name?.ifBlank { null } ?: strings["connect.devices"]
     val line = if (now?.reconnecting == true) strings["connect.controlling_reconnecting", "device" to name] else strings["connect.controlling_device", "device" to name]
     FloatingGlaze(haze, modifier.fillMaxWidth(), shape = StripShape, film = PopupFilm, frost = PopupFrost, halo = true) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        StripLayout(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), gap = 12.dp) {
             Icon(painterResource(platformIcon(now?.device?.platform.orEmpty())), contentDescription = null, tint = OctoColors.AccentWords, modifier = Modifier.size(20.dp))
             Text(
                 line,
                 style = OctoType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                 color = OctoColors.TextPrimary,
-                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             GlazeButton(strings["connect.move_here"], connect::moveHere, size = ButtonSize.Small)
             Box(
@@ -361,6 +359,46 @@ fun RemoteStrip(haze: HazeState?, modifier: Modifier = Modifier, model: ConnectV
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(painterResource(OctoIcons.Close), contentDescription = null, tint = OctoColors.TextSecondary, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/**
+ * The strip's icon, words, action and close in one row while the words fit beside the action (or
+ * keep at least half the row), otherwise the action drops under the words so no word is broken.
+ */
+@Composable
+internal fun StripLayout(modifier: Modifier, gap: Dp, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val (iconM, wordsM, actionM, closeM) = measurables
+        val gapPx = gap.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val icon = iconM.measure(loose)
+        val close = closeM.measure(loose)
+        val action = actionM.measure(loose)
+        val width = constraints.maxWidth
+        val besideAction = width - icon.width - action.width - close.width - gapPx * 3
+        val stacked = besideAction < wordsM.maxIntrinsicWidth(Constraints.Infinity) && besideAction < (width - icon.width - close.width - gapPx * 2) / 2
+        val wordsWidth = (if (stacked) width - icon.width - close.width - gapPx * 2 else besideAction).coerceAtLeast(0)
+        val words = wordsM.measure(Constraints(maxWidth = wordsWidth))
+        val wordsX = icon.width + gapPx
+        if (!stacked) {
+            val height = maxOf(icon.height, words.height, action.height, close.height, constraints.minHeight)
+            layout(width, height) {
+                icon.place(0, (height - icon.height) / 2)
+                words.place(wordsX, (height - words.height) / 2)
+                action.place(wordsX + wordsWidth + gapPx, (height - action.height) / 2)
+                close.place(width - close.width, (height - close.height) / 2)
+            }
+        } else {
+            val top = maxOf(words.height, close.height)
+            val height = maxOf(top + action.height, constraints.minHeight)
+            layout(width, height) {
+                icon.place(0, (top - icon.height) / 2)
+                words.place(wordsX, (top - words.height) / 2)
+                close.place(width - close.width, (top - close.height) / 2)
+                action.place(wordsX, top)
             }
         }
     }

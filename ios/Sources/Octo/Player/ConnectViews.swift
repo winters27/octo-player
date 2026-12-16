@@ -296,44 +296,64 @@ struct ControllingStrip: View {
 
     var body: some View {
         let words = OctoStrings.shared.forLocale(language.locale)
-        let name = remote.device.name
-        HStack(spacing: 10) {
-            Button(action: openDevices) {
-                HStack(alignment: .top, spacing: 8) {
-                    IconView(.castConnected, size: 15, color: OctoColor.accent)
-                    Text(words.get(remote.reconnecting ? "connect.controlling_reconnecting" : "connect.controlling_device", ["device": name]))
-                        .font(.octoCaption.weight(.semibold))
-                        .foregroundStyle(OctoColor.textPrimary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                heading(words, wraps: false)
+                moveHere(words)
+                close(words)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    heading(words, wraps: true)
+                    moveHere(words).padding(.leading, 23)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                close(words)
             }
-            .buttonStyle(NoHighlight())
-            Button { connect.state.moveHere() } label: {
-                Text(words.get("connect.move_here"))
-                    .font(.octoCaption.weight(.semibold))
-                    .foregroundStyle(OctoColor.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(.white.opacity(0.12)))
-            }
-            .buttonStyle(PressScale())
-            Button { connect.state.stopControlling() } label: {
-                IconView(.close, size: 13, color: OctoColor.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressScale())
-            .accessibilityLabel(words.get("connect.stop_controlling"))
-            .help(words.get("connect.stop_controlling"))
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
         .octoGlass(RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+    }
+
+    private func heading(_ words: OctoCatalog, wraps: Bool) -> some View {
+        Button(action: openDevices) {
+            HStack(alignment: .top, spacing: 8) {
+                IconView(.castConnected, size: 15, color: OctoColor.accent)
+                Text(words.get(remote.reconnecting ? "connect.controlling_reconnecting" : "connect.controlling_device", ["device": remote.device.name]))
+                    .font(.octoCaption.weight(.semibold))
+                    .foregroundStyle(OctoColor.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: !wraps, vertical: true)
+            }
+            .frame(maxWidth: wraps ? .infinity : nil, alignment: .leading)
+        }
+        .buttonStyle(NoHighlight())
+    }
+
+    private func moveHere(_ words: OctoCatalog) -> some View {
+        Button { connect.state.moveHere() } label: {
+            Text(words.get("connect.move_here"))
+                .font(.octoCaption.weight(.semibold))
+                .foregroundStyle(OctoColor.textPrimary)
+                .fixedSize()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(.white.opacity(0.12)))
+        }
+        .buttonStyle(PressScale())
+    }
+
+    private func close(_ words: OctoCatalog) -> some View {
+        Button { connect.state.stopControlling() } label: {
+            IconView(.close, size: 13, color: OctoColor.textSecondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel(words.get("connect.stop_controlling"))
+        .help(words.get("connect.stop_controlling"))
     }
 }
 
