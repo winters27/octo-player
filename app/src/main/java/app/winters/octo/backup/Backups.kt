@@ -16,6 +16,7 @@ import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.catalog.followAll
 import app.winters.octo.catalog.marks
 import app.winters.octo.catalog.read
+import app.winters.octo.connect.ConnectSettings
 import app.winters.octo.data.Exports
 import app.winters.octo.data.SessionStore
 import app.winters.octo.data.copyExport
@@ -116,8 +117,10 @@ class Backups @Inject constructor(
     exports: Exports,
     freeSpace: FreeSpace,
     liveRadioStore: LiveRadioStore,
+    connectSettings: ConnectSettings,
 ) {
     private val liveRadio = LiveRadioBackup(liveRadioStore)
+    private val remoteControl = RemoteControlSettingsBackup(connectSettings)
     private val songs = BackupSongs(db, merge, sets, owners, jobs, exports, freeSpace)
 
     // Everything but the songs as it is now: the backup's own small values,
@@ -170,6 +173,7 @@ class Backups @Inject constructor(
             homeSections = encodeHomeSections(home.homeSections.first()),
             sortOrders = sorts.saved(),
             keptStations = liveRadio.saved(),
+            remoteControl = remoteControl.saved(),
         )
     }
 
@@ -246,6 +250,7 @@ class Backups @Inject constructor(
         backup.homeSections?.let { home.setHomeSections(homeSectionOrder(it)) }
         sorts.restore(backup.sortOrders)
         liveRadio.restore(backup)
+        remoteControl.restore(backup)
         backup.lyrics?.let { lyrics.setKeepScreenOn(it.keepScreenOn) }
         backup.lyrics?.look?.let { lyricsLook.restore(it) }
         // Each song's timing under the song it is now.

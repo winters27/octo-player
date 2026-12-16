@@ -312,7 +312,11 @@ data class Backup(
     val sortOrders: Map<String, String> = emptyMap(),
     // The live radio stations kept on the phone, newest first.
     val keptStations: List<LiveStation> = emptyList(),
+    val remoteControl: RemoteControlBackup? = null,
 )
+
+@Serializable
+data class RemoteControlBackup(val enabled: Boolean = true, val pauseWhenElsewhere: Boolean = true)
 
 internal val BackupJson = Json {
     prettyPrint = true

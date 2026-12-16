@@ -1,7 +1,7 @@
 // Settings > Playback > Remote control on this phone: whether Octo Connect is on, whether music
 // here stops when another device starts playing, and the name this phone shows to the others.
-// Kept in a store of its own, out of backups: a backup restored onto another phone must not
-// bring this phone's name with it.
+// Kept in a store of its own that Android's backups leave out: a backup restored onto another
+// phone must not bring this phone's name with it. Octo's own backup carries the two switches.
 package app.winters.octo.connect
 
 import android.content.Context
