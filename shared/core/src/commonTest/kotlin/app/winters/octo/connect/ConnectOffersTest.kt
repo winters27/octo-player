@@ -435,11 +435,17 @@ class ConnectOffersTest {
         val r = rig()
         online(r, pc(live = false, playing = false, playedAt = base - 60_000))
         r.server.reply = { ConnectResumeReply(ok = true, mode = ConnectResumeReply.LOCAL, action = ConnectLoadTransfer(queueTrackIds = listOf("s1"), positionMs = 134_000)) }
+        val sounding = CompletableDeferred<Unit>()
+        r.startLocal = {
+            sounding.await()
+            ConnectResult.Ok
+        }
         r.offers.tap()
         runCurrent()
         assertEquals(listOf("s1"), r.started.single().queueTrackIds)
         assertEquals(ConnectOffer.Moving(null), r.offers.offer.value)
         r.offers.soundStarted()
+        sounding.complete(Unit)
         assertFalse(r.offers.offer.value is ConnectOffer.Moving)
         advanceTimeBy(OfferRules.MOVING_GIVE_UP_MS + 1)
         runCurrent()
