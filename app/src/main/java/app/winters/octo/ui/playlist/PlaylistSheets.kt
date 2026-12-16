@@ -52,6 +52,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.design.PopupPager
 import app.winters.octo.design.PopupPages
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.livelists.LiveListSongs
 import app.winters.octo.livelists.LiveListStore
 import app.winters.octo.offline.OfflineDownloads
@@ -354,7 +355,11 @@ class PlaylistSheetsViewModel @Inject constructor(
 
 // The playlist pop-up, beside what opened it.
 @Composable
-fun PlaylistSheetsHost(sheets: PlaylistSheets, vm: PlaylistSheetsViewModel = hiltViewModel()) {
+fun PlaylistSheetsHost(
+    sheets: PlaylistSheets,
+    vm: PlaylistSheetsViewModel = hiltViewModel(),
+    keep: KeepDownloadedViewModel = hiltViewModel(),
+) {
     // Closing puts the keyboard away with it.
     val focus = LocalFocusManager.current
     LaunchedEffect(sheets.open) { if (sheets.open == null) focus.clearFocus() }
@@ -401,12 +406,21 @@ fun PlaylistSheetsHost(sheets: PlaylistSheets, vm: PlaylistSheetsViewModel = hil
                         })
                     }
                     if (sheet.canDownload) {
-                        GlassMenuAction(OctoIcons.Download, "Download", onClick = {
+                        GlassMenuAction(OctoIcons.Download, OctoStrings.t("action.download"), onClick = {
                             vm.download(sheet.id)
+                            keep.retryPlaylistFailed(sheet.id)
                             sheets.close()
                         })
                     }
-                    if (sheet.keep) keepPlaylistItem(sheet.id)?.let { GlassMenuSwitch(it) }
+                    if (sheet.keep) {
+                        keepPlaylistItem(sheet.id, keep)?.let { GlassMenuSwitch(it) }
+                        keepPlaylistRetryItem(sheet.id, keep)?.let { retry ->
+                            GlassMenuAction(retry.icon, retry.label, onClick = {
+                                retry.onClick()
+                                sheets.close()
+                            })
+                        }
+                    }
                     sheet.placeKey?.let { key ->
                         GlassMenuAction(OctoIcons.PlaylistFolder, PlaylistFolderWords.MOVE_TO_FOLDER, opensPage = true, onClick = {
                             sheets.show(PlaylistSheet.MoveToFolder(FolderMoveTarget.Playlists(listOf(key), sheet.name)))

@@ -184,6 +184,36 @@ import Testing
         #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 0, total: 14))
             == "2 of 14 already on this phone. Turn on to download the rest and keep them in step")
         #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 12)) == "All 12 already on this phone. Turn on to keep them here")
+        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 1, done: 1)) == "Its 1 song is already on this phone. Turn on to keep it here")
+    }
+
+    @Test func songsThatCouldNotDownloadAreCountedSaidAndOfferedAgain() {
+        let counts = KeepCounts(
+            tracks: [
+                (id: "ok", onPhone: false, isFound: false),
+                (id: "bad", onPhone: false, isFound: false),
+                (id: "bad", onPhone: false, isFound: false),
+                (id: "wait", onPhone: false, isFound: false),
+            ],
+            isDone: { $0 == "ok" },
+            isFailed: { $0 == "bad" }
+        )
+        #expect(counts == KeepCounts(serverOnly: 3, done: 1, total: 3, failed: 1))
+        #expect(counts.onTheirWay == 1)
+        #expect(keptSummary(counts) == "1 of 3 on this phone. 1 couldn't download")
+        let stuck = KeepCounts(serverOnly: 40, done: 38, failed: 2)
+        #expect(keepingNote(stuck) == "38 of 40 on this phone. 2 couldn't download")
+        #expect(keepRetryLabel(stuck) == "Try 2 songs again")
+        #expect(keepRetryLabel(KeepCounts(serverOnly: 3, done: 3)) == nil)
+        #expect(keptSummary(KeepCounts(serverOnly: 1, done: 1)) == "Its 1 song is on this phone")
+        #expect(keptSummary(KeepCounts(serverOnly: 0, done: 0, total: 0)) == "No songs yet")
+    }
+
+    @Test func downloadIsOfferedOnlyWhileSomethingIsLeftAndTheListIsNotKept() {
+        #expect(!offersDownload(kept: false, KeepCounts(serverOnly: 12, done: 12)))
+        #expect(!offersDownload(kept: true, KeepCounts(serverOnly: 12, done: 3)))
+        #expect(offersDownload(kept: false, KeepCounts(serverOnly: 12, done: 3)))
+        #expect(offersDownload(kept: false, KeepCounts(serverOnly: 12, done: 11, failed: 1)))
     }
 
     @Test func playlistLinesAndNotes() {

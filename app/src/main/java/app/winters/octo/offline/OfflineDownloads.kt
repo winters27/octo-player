@@ -347,11 +347,17 @@ class OfflineDownloads @Inject constructor(
     }
 
     // Tries a failed download again.
-    fun retry(trackId: String) {
+    fun retry(trackId: String) = retry(listOf(trackId))
+
+    // Tries these songs' failed downloads again.
+    fun retry(trackIds: List<String>) {
+        if (trackIds.isEmpty()) return
         scope.launch {
-            dao.forTrack(trackId).filter { it.state == DownloadStatus.Failed }.forEach {
-                tries.forget(key(it))
-                book.setState(it.sourceId, it.serverId, DownloadStatus.Queued)
+            trackIds.forEach { trackId ->
+                dao.forTrack(trackId).filter { it.state == DownloadStatus.Failed }.forEach {
+                    tries.forget(key(it))
+                    book.setState(it.sourceId, it.serverId, DownloadStatus.Queued)
+                }
             }
             poke()
         }

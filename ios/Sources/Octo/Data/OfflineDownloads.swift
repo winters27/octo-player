@@ -161,6 +161,8 @@ final class OfflineDownloads {
             }
             let refused = (try? await store.queueDownloads(plan.add, now: epochNowMs(), refusedSource: await refusedSource())) ?? 0
             if refused > 0 { announce(offlineCopiesOffWords) }
+            let failed = distinct(trackIds).filter { byTrack[$0]?.state == .failed }
+            if !failed.isEmpty { retry(failed) }
             await pump()
         }
     }
@@ -311,12 +313,18 @@ final class OfflineDownloads {
     }
 
     /// Tries a failed download again.
-    func retry(_ trackId: String) {
+    func retry(_ trackId: String) { retry([trackId]) }
+
+    /// Tries these songs' failed downloads again.
+    func retry(_ trackIds: [String]) {
+        guard !trackIds.isEmpty else { return }
         Task {
             let store = library.store
-            for row in (try? await store.downloads(forTrack: trackId)) ?? [] where row.state == .failed {
-                tries[downloadKey(row.sourceId, row.serverId)] = nil
-                try? await store.setDownloadState(row.sourceId, row.serverId, state: .queued, progress: 0)
+            for trackId in trackIds {
+                for row in (try? await store.downloads(forTrack: trackId)) ?? [] where row.state == .failed {
+                    tries[downloadKey(row.sourceId, row.serverId)] = nil
+                    try? await store.setDownloadState(row.sourceId, row.serverId, state: .queued, progress: 0)
+                }
             }
             await pump()
         }

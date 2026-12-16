@@ -242,75 +242,110 @@ public func keptBy(_ reasons: Set<String>, playlistNames: [String: String]) -> S
     let named = playlists.compactMap { playlistNames[$0] }
         .sorted { $0.caseInsensitiveCompare($1) == .orderedAscending }
     let unnamed = playlists.count - named.count
-    let labels = (liked ? ["Liked songs"] : []) + named
+    let labels = (liked ? [OctoStrings.t("library.liked_songs")] : []) + named
     guard let first = labels.first else {
         if unnamed == 0 { return nil }
-        return unnamed == 1 ? "Kept with a playlist" : "Kept with \(unnamed) playlists"
+        return unnamed == 1 ? OctoStrings.t("downloads.kept_with_a_playlist") : OctoStrings.p("downloads.kept_with_playlists", count: unnamed)
     }
     let rest = labels.count + unnamed - 1
-    if rest == 0 { return "Kept with \(first)" }
-    if rest == 1 && labels.count == 2 && labels[0] != labels[1] { return "Kept with \(first) and \(labels[1])" }
-    if rest == 1 { return liked ? "Kept with \(first) and a playlist" : "Kept with \(first) and 1 other playlist" }
-    return "Kept with \(first) and \(rest) \(liked ? "" : "other ")playlists"
+    if rest == 0 { return OctoStrings.t("downloads.kept_with", ["name": first]) }
+    if rest == 1 && labels.count == 2 && labels[0] != labels[1] {
+        return OctoStrings.t("downloads.kept_with_two", ["first": first, "second": labels[1]])
+    }
+    if rest == 1 && liked { return OctoStrings.t("downloads.kept_with_and_a_playlist", ["name": first]) }
+    return OctoStrings.p(liked ? "downloads.kept_with_more" : "downloads.kept_with_more_other", count: rest, ["name": first])
 }
 
 /// The line under a download: where it is, or why it is kept.
 public func downloadDetail(_ state: DownloadStatus, progress: Double, sizeBytes: Int64, reasons: Set<String>,
                            playlistNames: [String: String]) -> String {
     switch state {
-    case .queued: return "Waiting"
-    case .downloading: return "Downloading, \(Int((progress * 100).rounded()))%"
-    case .failed: return "Could not download. Tap to try again"
+    case .queued: return OctoStrings.t("downloads.waiting")
+    case .downloading: return OctoStrings.t("downloads.progress", ["percent": String(Int((progress * 100).rounded()))])
+    case .failed: return OctoStrings.t("downloads.failed_retry")
     case .done: return [sizeLabel(sizeBytes), keptBy(reasons, playlistNames: playlistNames)].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
 /// How many distinct songs a list has that can be on the phone (`total`), how many of those are
-/// only on a server, and how many of those have a finished download. A song twice counts once.
+/// only on a server, how many of those have a finished download, and how many have only a download
+/// that gave up (`failed`). A song twice counts once.
 public struct KeepCounts: Equatable, Sendable {
     public let serverOnly: Int
     public let done: Int
     public let total: Int
+    public let failed: Int
     public var onPhone: Int { total - serverOnly + done }
+    public var onTheirWay: Int { max(0, serverOnly - done - failed) }
 
-    public init(serverOnly: Int, done: Int, total: Int? = nil) {
+    public init(serverOnly: Int, done: Int, total: Int? = nil, failed: Int = 0) {
         self.serverOnly = serverOnly
         self.done = done
         self.total = total ?? serverOnly
+        self.failed = failed
     }
 
     /// Counts a list's songs, found-online ones left out.
-    public init(tracks: [(id: String, onPhone: Bool, isFound: Bool)], isDone: (String) -> Bool) {
+    public init(tracks: [(id: String, onPhone: Bool, isFound: Bool)], isDone: (String) -> Bool,
+                isFailed: (String) -> Bool = { _ in false }) {
         var seen = Set<String>()
         var serverOnly = 0
         var done = 0
+        var failed = 0
         for track in tracks where !track.isFound && seen.insert(track.id).inserted {
             guard !track.onPhone else { continue }
             serverOnly += 1
-            if isDone(track.id) { done += 1 }
+            if isDone(track.id) {
+                done += 1
+            } else if isFailed(track.id) {
+                failed += 1
+            }
         }
-        self.init(serverOnly: serverOnly, done: done, total: seen.count)
+        self.init(serverOnly: serverOnly, done: done, total: seen.count, failed: failed)
     }
 }
 
 /// The line under a switched-on keep rule: how many of its songs are on the phone, local files and
-/// downloads alike, out of every song it can keep there.
+/// downloads alike, out of every song it can keep there, and how many could not download, so a
+/// count that stops short says why.
 public func keptSummary(_ counts: KeepCounts) -> String {
-    if counts.serverOnly == 0 { return "Every song is already on this phone" }
-    if counts.done >= counts.serverOnly { return "All \(counts.total) on this phone" }
-    return "\(counts.onPhone) of \(counts.total) on this phone"
+    if counts.total == 0 { return OctoStrings.t("keep.no_songs") }
+    if counts.serverOnly == 0 { return OctoStrings.t("keep.all_local") }
+    if counts.done >= counts.serverOnly { return OctoStrings.p("keep.all_on_phone", count: counts.total) }
+    let some = OctoStrings.t("keep.some_on_phone", ["on": String(counts.onPhone), "total": String(counts.total)])
+    return [some, keepFailedNote(counts)].compactMap { $0 }.joined(separator: ". ")
 }
+
+/// How many songs could not download, or nil.
+public func keepFailedNote(_ counts: KeepCounts) -> String? {
+    counts.failed > 0 ? OctoStrings.p("keep.failed", count: counts.failed) : nil
+}
+
+/// The Keep downloaded switch's name.
+public var keepDownloadedTitle: String { OctoStrings.t("playlist.keep_downloaded") }
 
 /// What an off Keep downloaded switch does, with how many songs are already on the phone (downloaded
 /// through another playlist, say) when any are.
-public let keepDownloadedOff = "Download the songs only on your server, and keep them in step"
+public var keepDownloadedOff: String { OctoStrings.t("keep.off_help") }
 
 /// The line under a Keep downloaded switch.
 public func keepDetail(checked: Bool, _ counts: KeepCounts) -> String {
     if checked { return keptSummary(counts) }
     if counts.serverOnly == 0 || counts.onPhone == 0 { return keepDownloadedOff }
-    if counts.done >= counts.serverOnly { return "All \(counts.total) already on this phone. Turn on to keep them here" }
-    return "\(counts.onPhone) of \(counts.total) already on this phone. Turn on to download the rest and keep them in step"
+    if counts.done >= counts.serverOnly { return OctoStrings.p("keep.off_all_there", count: counts.total) }
+    return OctoStrings.t("keep.off_some_there", ["on": String(counts.onPhone), "total": String(counts.total)])
+}
+
+/// Whether a playlist's More menu offers a plain Download: only while it is not kept (Keep
+/// downloaded already fetches everything) and some of its songs are not on the phone yet. One that
+/// only failed is offered too, and Download tries it again.
+public func offersDownload(kept: Bool, _ counts: KeepCounts) -> Bool {
+    !kept && counts.done < counts.serverOnly
+}
+
+/// The More menu's way to try again the songs a kept list could not download, while there are any.
+public func keepRetryLabel(_ counts: KeepCounts) -> String? {
+    counts.failed > 0 ? OctoStrings.p("keep.retry", count: counts.failed) : nil
 }
 
 /// The details-line note while a kept list's songs are still on their way, or nil.

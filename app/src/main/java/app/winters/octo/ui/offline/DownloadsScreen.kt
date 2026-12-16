@@ -44,6 +44,7 @@ import app.winters.octo.ui.common.SongTitle
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.offline.DownloadRow
 import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.offline.OfflineDownloads
@@ -179,9 +180,9 @@ fun sizeLabel(bytes: Long): String = when {
 
 // The line under a download: where it is, or why it is kept.
 fun downloadDetail(row: DownloadRow, playlistNames: Map<String, String>): String = when (row.state) {
-    DownloadStatus.Queued -> "Waiting"
-    DownloadStatus.Downloading -> "Downloading, ${Math.round(row.progress * 100)}%"
-    DownloadStatus.Failed -> "Could not download. Tap to try again"
+    DownloadStatus.Queued -> OctoStrings.t("downloads.waiting")
+    DownloadStatus.Downloading -> OctoStrings.t("downloads.progress", "percent" to Math.round(row.progress * 100))
+    DownloadStatus.Failed -> OctoStrings.t("downloads.failed_retry")
     DownloadStatus.Done -> listOfNotNull(sizeLabel(row.sizeBytes), keptBy(Reasons.parse(row.reason), playlistNames)).joinToString(" · ")
 }
 
@@ -192,20 +193,24 @@ fun keptBy(reasons: Set<String>, playlistNames: Map<String, String>): String? {
     val playlists = reasons.mapNotNull { Reasons.playlistOf(it) }.distinct()
     val named = playlists.mapNotNull { playlistNames[it] }.sortedWith(String.CASE_INSENSITIVE_ORDER)
     val unnamed = playlists.size - named.size
-    val labels = (if (liked) listOf(LIKED_SONGS) else emptyList()) + named
-    if (labels.isEmpty()) return if (unnamed == 0) null else if (unnamed == 1) "Kept with a playlist" else "Kept with $unnamed playlists"
+    val labels = (if (liked) listOf(OctoStrings.t("library.liked_songs")) else emptyList()) + named
+    if (labels.isEmpty()) {
+        return when (unnamed) {
+            0 -> null
+            1 -> OctoStrings.t("downloads.kept_with_a_playlist")
+            else -> OctoStrings.p("downloads.kept_with_playlists", unnamed)
+        }
+    }
     val first = labels[0]
     val rest = labels.size + unnamed - 1
-    val other = if (liked) "" else "other "
     return when {
-        rest == 0 -> "Kept with $first"
-        rest == 1 && labels.size == 2 && labels[0] != labels[1] -> "Kept with $first and ${labels[1]}"
-        rest == 1 -> if (liked) "Kept with $first and a playlist" else "Kept with $first and 1 other playlist"
-        else -> "Kept with $first and $rest ${other}playlists"
+        rest == 0 -> OctoStrings.t("downloads.kept_with", "name" to first)
+        rest == 1 && labels.size == 2 && labels[0] != labels[1] -> OctoStrings.t("downloads.kept_with_two", "first" to first, "second" to labels[1])
+        rest == 1 && liked -> OctoStrings.t("downloads.kept_with_and_a_playlist", "name" to first)
+        liked -> OctoStrings.p("downloads.kept_with_more", rest, "name" to first)
+        else -> OctoStrings.p("downloads.kept_with_more_other", rest, "name" to first)
     }
 }
-
-private const val LIKED_SONGS = "Liked songs"
 
 private val RowShape = RoundedCornerShape(12.dp)
 

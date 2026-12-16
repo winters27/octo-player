@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import app.winters.octo.catalog.CatalogDatabase
 import app.winters.octo.catalog.rawQuery
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.common.MoreItem
 import app.winters.octo.offline.OfflineDownloads
 import app.winters.octo.offline.OfflinePrefs
@@ -26,25 +27,35 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 // How many distinct songs a list has that can be on the phone (`total`),
-// how many of those are only on a server, and how many of those have a
-// finished download: counts, never the songs. A song twice counts once.
-data class KeepCounts(val serverOnly: Int, val done: Int, val total: Int = serverOnly) {
+// how many of those are only on a server, how many of those have a finished
+// download, and how many have only a download that gave up (`failed`):
+// counts, never the songs. A song twice counts once.
+data class KeepCounts(val serverOnly: Int, val done: Int, val total: Int = serverOnly, val failed: Int = 0) {
     val onPhone: Int get() = total - serverOnly + done
+    val onTheirWay: Int get() = (serverOnly - done - failed).coerceAtLeast(0)
 }
 
-internal data class KeepCountsSql(val serverOnly: String, val done: String, val total: String)
+internal data class KeepCountsSql(val serverOnly: String, val done: String, val total: String, val failed: String, val failedIds: String)
 
-// Distinct songs not found online, those of them only on a server, and those
-// of them with a finished download, over the rows `from` names (`t` the song).
+private const val HAS_DONE = "EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id AND d.state = 'Done')"
+private const val HAS_FAILED = "EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id AND d.state = 'Failed')"
+
+// Distinct songs not found online, those of them only on a server, those of
+// them with a finished download, and those whose download gave up with no
+// finished copy, over the rows `from` names (`t` the song).
 internal fun keepCountsSql(from: String, where: String): KeepCountsSql {
     val songs = "SELECT COUNT(DISTINCT t.id) FROM $from WHERE $where AND t.id NOT LIKE 'find:%'"
+    val failedOnly = "t.onPhone = 0 AND $HAS_FAILED AND NOT $HAS_DONE"
     return KeepCountsSql(
         serverOnly = "$songs AND t.onPhone = 0",
-        done = "$songs AND t.onPhone = 0 AND EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id AND d.state = 'Done')",
+        done = "$songs AND t.onPhone = 0 AND $HAS_DONE",
         total = songs,
+        failed = "$songs AND $failedOnly",
+        failedIds = "SELECT DISTINCT t.id FROM $from WHERE $where AND t.id NOT LIKE 'find:%' AND $failedOnly",
     )
 }
 
@@ -69,15 +80,16 @@ class KeepDownloadedViewModel @Inject constructor(
     fun setPlaylistKept(id: String, on: Boolean) = offline.setPlaylistKept(id, on)
     fun setLikedKept(on: Boolean) = offline.setKeepLiked(on)
 
-    // Read again when a download finishes or goes, and when the list's own
-    // rows change.
+    // Read again when a download finishes, gives up or goes, and when the
+    // list's own rows change.
     private fun counts(tables: Array<String>, sql: KeepCountsSql, args: List<SqlValue>): Flow<KeepCounts> =
-        combine(offline.doneVersion, db.tableChanges(tables).onStart { emit(Unit) }) { _, _ -> }.conflate().map {
+        combine(offline.version, db.tableChanges(tables).onStart { emit(Unit) }) { _, _ -> }.conflate().map {
             val dao = db.listsDao()
             KeepCounts(
                 serverOnly = dao.count(rawQuery(sql.serverOnly, args)),
                 done = dao.count(rawQuery(sql.done, args)),
                 total = dao.count(rawQuery(sql.total, args)),
+                failed = dao.count(rawQuery(sql.failed, args)),
             )
         }
 
@@ -86,28 +98,57 @@ class KeepDownloadedViewModel @Inject constructor(
 
     fun playlistCounts(id: String): Flow<KeepCounts> =
         counts(arrayOf("playlist", "playlist_item", "track"), playlistKeepCountsSql(), listOf(SqlValue.Text(id)))
+
+    private fun retryFailed(sql: KeepCountsSql, args: List<SqlValue>) {
+        viewModelScope.launch { offline.retry(db.listsDao().ids(rawQuery(sql.failedIds, args))) }
+    }
+
+    fun retryLikedFailed() = retryFailed(likedKeepCountsSql(), emptyList())
+
+    fun retryPlaylistFailed(id: String) = retryFailed(playlistKeepCountsSql(), listOf(SqlValue.Text(id)))
 }
 
 // The line under a switched-on rule: how many of its songs are on the phone,
-// local files and downloads alike, out of every song it can keep there.
+// local files and downloads alike, out of every song it can keep there, and
+// how many could not download, so a count that stops short says why.
 fun keptSummary(counts: KeepCounts): String = when {
-    counts.serverOnly == 0 -> "Every song is already on this phone"
-    counts.done >= counts.serverOnly -> "All ${counts.total} on this phone"
-    else -> "${counts.onPhone} of ${counts.total} on this phone"
+    counts.total == 0 -> OctoStrings.t("keep.no_songs")
+    counts.serverOnly == 0 -> OctoStrings.t("keep.all_local")
+    counts.done >= counts.serverOnly -> OctoStrings.p("keep.all_on_phone", counts.total)
+    else -> listOfNotNull(
+        OctoStrings.t("keep.some_on_phone", "on" to counts.onPhone, "total" to counts.total),
+        keepFailedNote(counts),
+    ).joinToString(". ")
 }
+
+// How many songs could not download, or nothing.
+fun keepFailedNote(counts: KeepCounts): String? =
+    if (counts.failed > 0) OctoStrings.p("keep.failed", counts.failed) else null
 
 // The words of a Keep downloaded switch: its quiet line, how many are on
 // the phone while it is on, and what it does while it is off, with how many
 // are already there (downloaded through another playlist, say) when any are.
-const val KEEP_DOWNLOADED = "Keep downloaded"
-const val KEEP_DOWNLOADED_OFF = "Download the songs only on your server, and keep them in step"
+val keepDownloadedTitle: String get() = OctoStrings.t("playlist.keep_downloaded")
+val keepDownloadedOff: String get() = OctoStrings.t("keep.off_help")
 
 fun keepDetail(checked: Boolean, counts: KeepCounts): String = when {
     checked -> keptSummary(counts)
-    counts.serverOnly == 0 || counts.onPhone == 0 -> KEEP_DOWNLOADED_OFF
-    counts.done >= counts.serverOnly -> "All ${counts.total} already on this phone. Turn on to keep them here"
-    else -> "${counts.onPhone} of ${counts.total} already on this phone. Turn on to download the rest and keep them in step"
+    counts.serverOnly == 0 || counts.onPhone == 0 -> keepDownloadedOff
+    counts.done >= counts.serverOnly -> OctoStrings.p("keep.off_all_there", counts.total)
+    else -> OctoStrings.t("keep.off_some_there", "on" to counts.onPhone, "total" to counts.total)
 }
+
+// Whether a playlist's More menu offers a plain Download: only while it is
+// not kept (Keep downloaded already fetches everything) and some of its
+// songs are not on the phone yet. One that only failed is offered too, and
+// Download tries it again.
+fun offersDownload(kept: Boolean, counts: KeepCounts?): Boolean =
+    !kept && counts != null && counts.done < counts.serverOnly
+
+// The More menu's way to try again the songs a kept list could not
+// download, while there are any.
+fun keepRetryLabel(counts: KeepCounts): String? =
+    if (counts.failed > 0) OctoStrings.p("keep.retry", counts.failed) else null
 
 // "Keep downloaded" for a playlist, as a switch in its More menu: its
 // songs only on a server are downloaded to the phone, and the downloads
@@ -131,7 +172,28 @@ fun keepLikedItem(vm: KeepDownloadedViewModel = hiltViewModel()): MoreItem? {
 private fun keepItem(checked: Boolean, counts: KeepCounts?, onChange: (Boolean) -> Unit): MoreItem? {
     val known = counts ?: return null
     if (known.serverOnly == 0 && !checked) return null
-    return MoreItem(KEEP_DOWNLOADED, OctoIcons.Download, detail = keepDetail(checked, known), checked = checked) { onChange(!checked) }
+    return MoreItem(keepDownloadedTitle, OctoIcons.Download, detail = keepDetail(checked, known), checked = checked) { onChange(!checked) }
+}
+
+// "Try 2 songs again" in a kept playlist's More menu while some could not
+// download.
+@Composable
+fun keepPlaylistRetryItem(playlistId: String, vm: KeepDownloadedViewModel = hiltViewModel()): MoreItem? {
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val counts by remember(playlistId) { vm.playlistCounts(playlistId) }.collectAsStateWithLifecycle(null)
+    if (playlistId !in prefs.keptPlaylists) return null
+    val label = counts?.let(::keepRetryLabel) ?: return null
+    return MoreItem(label, OctoIcons.Download) { vm.retryPlaylistFailed(playlistId) }
+}
+
+// The same for Liked songs.
+@Composable
+fun keepLikedRetryItem(vm: KeepDownloadedViewModel = hiltViewModel()): MoreItem? {
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val counts by remember { vm.likedCounts() }.collectAsStateWithLifecycle(null)
+    if (!prefs.keepLiked) return null
+    val label = counts?.let(::keepRetryLabel) ?: return null
+    return MoreItem(label, OctoIcons.Download) { vm.retryLikedFailed() }
 }
 
 // While Keep downloaded is on and songs are still coming, how far it has

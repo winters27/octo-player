@@ -45,6 +45,7 @@ class KeepDownloadedCountsTest {
             serverOnly = dao.count(rawQuery(sql.serverOnly, args)),
             done = dao.count(rawQuery(sql.done, args)),
             total = dao.count(rawQuery(sql.total, args)),
+            failed = dao.count(rawQuery(sql.failed, args)),
         )
     }
 
@@ -71,13 +72,30 @@ class KeepDownloadedCountsTest {
         assertEquals(KeepCounts(serverOnly = 2, done = 2, total = 2), queryKeepCounts("pA"))
 
         val bCounts = queryKeepCounts("pB")
-        assertEquals(KeepCounts(serverOnly = 4, done = 2, total = 5), bCounts)
+        assertEquals(KeepCounts(serverOnly = 4, done = 2, total = 5, failed = 1), bCounts)
         assertEquals(3, bCounts.onPhone)
-        assertEquals("3 of 5 on this phone", keepDetail(checked = true, counts = bCounts))
+        assertEquals(1, bCounts.onTheirWay)
+        assertEquals("3 of 5 on this phone. 1 couldn't download", keepDetail(checked = true, counts = bCounts))
         assertEquals(
             "3 of 5 already on this phone. Turn on to download the rest and keep them in step",
             keepDetail(checked = false, counts = bCounts),
         )
+        assertEquals(listOf(s4), db.listsDao().ids(rawQuery(playlistKeepCountsSql().failedIds, listOf(SqlValue.Text("pB")))))
+    }
+
+    @Test
+    fun aSongWithAFinishedCopyOnAnotherServerIsNotCountedAsFailed() = runBlocking {
+        val song = "$IN_USE:twice"
+        db.putServerSongs(listOf(song))
+        db.putPlaylist("p", listOf(song))
+        db.putKept(
+            listOf(
+                keptRow(song, "n0", setOf(Reasons.playlist("p")), state = DownloadStatus.Done, path = "/m/twice.flac"),
+                keptRow(song, "n1", setOf(Reasons.playlist("p")), state = DownloadStatus.Failed),
+            ),
+        )
+        assertEquals(KeepCounts(serverOnly = 1, done = 1, total = 1, failed = 0), queryKeepCounts("p"))
+        assertTrue(db.listsDao().ids(rawQuery(playlistKeepCountsSql().failedIds, listOf(SqlValue.Text("p")))).isEmpty())
     }
 
     @Test
@@ -126,7 +144,7 @@ class KeepDownloadedCountsTest {
 
         val bad = mutableListOf<String>()
         for ((name, pair) in listOf("playlist" to (playlistKeepCountsSql() to listOf("p1")), "liked" to (likedSql to emptyList<String?>()))) {
-            for (sql in listOf(pair.first.serverOnly, pair.first.done, pair.first.total)) {
+            for (sql in listOf(pair.first.serverOnly, pair.first.done, pair.first.total, pair.first.failed, pair.first.failedIds)) {
                 val lines = OldSqlite.open().use { conn -> OldSqlite.plan(conn, sql, pair.second) } + CurrentSqlite.plan(sql, pair.second)
                 for (line in lines) {
                     val wholeScan = line.startsWith("SCAN") && "USING" !in line && Regex("""\b(playlist_item|track|download)\b""").containsMatchIn(line)

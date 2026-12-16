@@ -2,6 +2,7 @@ package app.winters.octo.ui.playlist
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaylistsLeadTest {
@@ -38,7 +39,10 @@ class PlaylistsLeadTest {
 
     @Test
     fun anOffKeepSwitchSaysWhatItDoesAndWhatIsAlreadyThere() {
-        assertEquals(KEEP_DOWNLOADED_OFF, keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 0)))
+        assertEquals(
+            "Download the songs only on your server, and keep them in step",
+            keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 0)),
+        )
         assertEquals(
             "4 of 12 already on this phone. Turn on to download the rest and keep them in step",
             keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 4)),
@@ -51,5 +55,35 @@ class PlaylistsLeadTest {
             "All 12 already on this phone. Turn on to keep them here",
             keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 12)),
         )
+        assertEquals(
+            "Its 1 song is already on this phone. Turn on to keep it here",
+            keepDetail(checked = false, counts = KeepCounts(serverOnly = 1, done = 1)),
+        )
+    }
+
+    @Test
+    fun songsThatCouldNotDownloadAreSaidAndNeverLeftAsProgress() {
+        val stuck = KeepCounts(serverOnly = 40, done = 38, failed = 2)
+        assertEquals("38 of 40 on this phone. 2 couldn't download", keepingNote(stuck))
+        assertEquals("38 of 40 on this phone. 2 couldn't download", keepDetail(checked = true, counts = stuck))
+        assertEquals(0, stuck.onTheirWay)
+        assertEquals("Try 2 songs again", keepRetryLabel(stuck))
+        assertEquals("Try 1 song again", keepRetryLabel(KeepCounts(serverOnly = 3, done = 2, failed = 1)))
+        assertEquals(null, keepRetryLabel(KeepCounts(serverOnly = 3, done = 3)))
+    }
+
+    @Test
+    fun aKeptListWithOneSongOrNoneSaysSoInWords() {
+        assertEquals("Its 1 song is on this phone", keptSummary(KeepCounts(serverOnly = 1, done = 1)))
+        assertEquals("No songs yet", keptSummary(KeepCounts(serverOnly = 0, done = 0, total = 0)))
+    }
+
+    @Test
+    fun downloadIsOfferedOnlyWhileSomethingIsLeftAndTheListIsNotKept() {
+        assertFalse(offersDownload(kept = false, counts = KeepCounts(serverOnly = 12, done = 12)))
+        assertFalse(offersDownload(kept = true, counts = KeepCounts(serverOnly = 12, done = 3)))
+        assertFalse(offersDownload(kept = false, counts = null))
+        assertTrue(offersDownload(kept = false, counts = KeepCounts(serverOnly = 12, done = 3)))
+        assertTrue(offersDownload(kept = false, counts = KeepCounts(serverOnly = 12, done = 11, failed = 1)))
     }
 }

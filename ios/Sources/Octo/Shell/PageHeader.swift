@@ -337,10 +337,17 @@ struct KeepDownloadedToggle: View {
                 if let playlistId { offline.setPlaylistKept(playlistId, on) } else { offline.setKeepLiked(on) }
             })) {
                 Label {
-                    Text("Keep downloaded")
+                    Text(keepDownloadedTitle)
                     Text(keepDetail(checked: checked, keepCounts(offline, tracks: tracks)))
                 } icon: {
                     Image(systemName: OctoIcon.download.symbol)
+                }
+            }
+            if checked, let retry = keepRetryLabel(keepCounts(offline, tracks: tracks)) {
+                Button {
+                    offline.retry(failedTrackIds(offline, tracks: tracks))
+                } label: {
+                    Label(retry, systemImage: OctoIcon.download.symbol)
                 }
             }
         }
@@ -351,7 +358,19 @@ struct KeepDownloadedToggle: View {
 @MainActor
 func keepCounts(_ offline: OfflineDownloads, tracks: [LibraryTrack]) -> KeepCounts {
     KeepCounts(tracks: tracks.map { (id: $0.id, onPhone: $0.onPhone, isFound: $0.isFound) },
-               isDone: { offline.byTrack[$0]?.state == .done })
+               isDone: { offline.byTrack[$0]?.state == .done },
+               isFailed: { offline.byTrack[$0]?.state == .failed })
+}
+
+/// The songs of a list whose download gave up, to try again.
+@MainActor
+func failedTrackIds(_ offline: OfflineDownloads, tracks: [LibraryTrack]) -> [String] {
+    var seen = Set<String>()
+    return tracks.compactMap { track in
+        guard !track.onPhone, !track.isFound, offline.byTrack[track.id]?.state == .failed,
+              seen.insert(track.id).inserted else { return nil }
+        return track.id
+    }
 }
 
 /// While a list is kept downloaded and songs are still on their way, how far they are, for its

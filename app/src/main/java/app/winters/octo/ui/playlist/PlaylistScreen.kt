@@ -174,6 +174,7 @@ fun PlaylistScreen(
     keep: KeepDownloadedViewModel = hiltViewModel(),
 ) {
     val counts by remember(id) { keep.playlistCounts(id) }.collectAsStateWithLifecycle(null)
+    val keepPrefs by keep.prefs.collectAsStateWithLifecycle()
     val loaded by vm.playlist.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
     val phoneOnly by vm.phoneOnly.collectAsStateWithLifecycle()
@@ -253,7 +254,7 @@ fun PlaylistScreen(
                                         playlist.name,
                                         onServer,
                                         canSave = serverAvailable && !onServer,
-                                        canDownload = (counts?.serverOnly ?: 0) > 0,
+                                        canDownload = offersDownload(playlist.id in keepPrefs.keptPlaylists, counts),
                                         keep = true,
                                         family = playlist.family,
                                         canRename = playlist.renamesHere,
