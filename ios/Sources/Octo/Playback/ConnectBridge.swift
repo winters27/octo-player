@@ -27,6 +27,7 @@ final class ConnectBridge {
     @ObservationIgnored private var followedPlaces: Bool?
     @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var backgroundEnd: Task<Void, Never>?
+    @ObservationIgnored private var startTask: UIBackgroundTaskIdentifier = .invalid
     /// When the car last connected, on the monotonic clock, for the Play it sends right after.
     @ObservationIgnored private var carConnectedAt: Int64?
     @ObservationIgnored private let time: SystemConnectTime
@@ -47,7 +48,9 @@ final class ConnectBridge {
                                 leaving: { ConnectBridge.shared?.coverLeave() },
                                 stripShown: { !(ConnectBridge.shared?.stripCovered ?? true) },
                                 takeSaved: { saved in await player.takeSavedQueue(saved) },
-                                log: { line in playbackLog.info("\(line, privacy: .public)") }),
+                                log: { line in playbackLog.info("\(line, privacy: .public)") },
+                                startBegan: { _ in ConnectBridge.shared?.coverStart() },
+                                startEnded: { _ in ConnectBridge.shared?.endStartTask() }),
             appVersion: Session.appVersion, time: time)
         volume.onChange = { [weak self] in self?.state.volumeChanged() }
         phone.onChange = { [weak self] in self?.state.localChanged() }
@@ -124,8 +127,10 @@ final class ConnectBridge {
 
     /// With nothing loaded here, a route chosen without the strip (Resume from Siri or a widget)
     /// takes a place that is not playing anywhere through take-here; `.none` to resume here.
+    /// Siri waits on it at most 10 s: past that it is taken, the start going on and the strip
+    /// carrying any later failure.
     static func systemResume() async -> SystemResume {
-        await shared?.state.systemResume() ?? SystemResume.none
+        await shared?.state.systemResume(waitingAtMost: OfferRules.systemWaitCapMs) ?? SystemResume.none
     }
 
     /// The strip's cache and dismissals of a server taken off the list go with it.
@@ -199,6 +204,21 @@ final class ConnectBridge {
             try? await Task.sleep(for: .seconds(5))
             self?.endBackgroundTask()
         }
+    }
+
+    /// A start here is under way (a move to this phone, or its own take-here): a background task
+    /// keeps the app running while the music loads, ended when the start ends.
+    func coverStart() {
+        guard startTask == .invalid else { return }
+        startTask = UIApplication.shared.beginBackgroundTask(withName: "octo-connect-start") { [weak self] in
+            MainActor.assumeIsolated { self?.endStartTask() }
+        }
+    }
+
+    func endStartTask() {
+        guard startTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(startTask)
+        startTask = .invalid
     }
 
     private func endBackgroundTask() {

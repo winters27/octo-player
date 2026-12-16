@@ -27,6 +27,47 @@ public struct SystemConnectTime: ConnectTime {
     }
 }
 
+/// Waits for `work` at most `capMs`; past that answers `whenLong` and leaves `work` running.
+@MainActor
+public func waitAtMost<T: Sendable>(_ capMs: Int64, on time: ConnectTime, whenLong: T, _ work: @escaping @MainActor () async -> T) async -> T {
+    let answer = FirstAnswer<T>()
+    Task { @MainActor in answer.finish(await work()) }
+    let timer = Task { @MainActor in
+        do {
+            try await time.sleep(ms: capMs)
+            answer.finish(whenLong)
+        } catch {}
+    }
+    let got = await answer.result()
+    timer.cancel()
+    return got
+}
+
+/// The first of several answers, handed over once.
+@MainActor
+private final class FirstAnswer<T: Sendable> {
+    private var got: [T] = []
+    private var waiter: CheckedContinuation<T, Never>?
+
+    func finish(_ value: T) {
+        guard got.isEmpty else { return }
+        got = [value]
+        waiter?.resume(returning: value)
+        waiter = nil
+    }
+
+    func result() async -> T {
+        if let first = got.first { return first }
+        return await withCheckedContinuation { continuation in
+            if let first = got.first {
+                continuation.resume(returning: first)
+            } else {
+                waiter = continuation
+            }
+        }
+    }
+}
+
 public struct ConnectAnchor: Sendable, Equatable {
     public var positionMs: Int64
     public var monoMs: Int64

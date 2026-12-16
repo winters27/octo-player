@@ -26,7 +26,8 @@ struct DevicesPill: View {
         if connect.state.supported {
             let words = OctoStrings.shared.forLocale(language.locale)
             let controlled = connect.shown?.device
-            let look = ConnectStripWords.pill(connect.state.view, controlled: controlled?.name, movingTo: connect.state.moving, words)
+            let look = ConnectStripWords.pill(connect.state.view, controlled: controlled?.name, movingTo: connect.state.moving,
+                                              starting: connect.state.offers.starting, words)
             Button(action: open) {
                 HStack(spacing: 5) {
                     Image(systemName: (look.lit ? OctoIcon.castConnected : OctoIcon.cast).symbol)
@@ -58,7 +59,8 @@ struct DevicesButton: View {
     var body: some View {
         if connect.state.supported {
             let words = OctoStrings.shared.forLocale(language.locale)
-            let look = ConnectStripWords.pill(connect.state.view, controlled: connect.shown?.device.name, movingTo: connect.state.moving, words)
+            let look = ConnectStripWords.pill(connect.state.view, controlled: connect.shown?.device.name, movingTo: connect.state.moving,
+                                              starting: connect.state.offers.starting, words)
             Button { open = true } label: {
                 IconView(look.lit ? .castConnected : .cast, size: 18, color: look.lit ? OctoColor.accent : OctoColor.textPrimary)
                     .frame(width: 40, height: 40)
@@ -103,7 +105,7 @@ struct ConnectOfferStrip: View {
     }
 
     private func strip(_ words: OctoCatalog) -> some View {
-        let lines = ConnectStripWords.lines(offer, words, savedAgeMs: savedAgeMs())
+        let lines = ConnectStripWords.lines(offer, words, savedAgeMs: savedAgeMs(), starting: offers.starting)
         let notice = offers.notice.map { ConnectStripWords.notice($0, words) }
         return HStack(alignment: .top, spacing: 12) {
             leading
@@ -195,6 +197,11 @@ struct ConnectOfferStrip: View {
                 }
                 .padding(.top, 6)
             }
+        case .moving(nil):
+            FlowRow(spacing: 8) {
+                chip(words.get("action.cancel"), strong: false) { offers.cancel() }
+            }
+            .padding(.top, 6)
         case .moving, .none:
             EmptyView()
         }

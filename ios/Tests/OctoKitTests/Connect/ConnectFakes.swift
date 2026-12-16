@@ -170,6 +170,18 @@ final class FakeConnect: ConnectTransport {
         return ackAnswer
     }
 
+    var progresses: [(id: String, from: String?, atMs: Int64)] = []
+    var progressAnswer = ConnectAckReply(ok: true)
+    /// Holds a progress reply until the test opens it.
+    var progressGate: ConnectGate?
+    var clock: VirtualTime?
+
+    func progress(commandId: String, fromDeviceId: String?) async throws -> ConnectAckReply {
+        progresses.append((commandId, fromDeviceId, clock?.monoMs() ?? 0))
+        if let progressGate { await progressGate.wait() }
+        return progressAnswer
+    }
+
     /// Holds a move's answer until the test opens it.
     var transferGate: ConnectGate?
 
@@ -217,6 +229,8 @@ final class FakeConnectPlayer: ConnectPlayer {
     var clock: VirtualTime?
     /// Whether playing makes sound; false holds every start silent, as a stalled stream would.
     var sounds = true
+    /// Whether a song given to play sits idle instead: not loading, not playing, no error.
+    var idles = false
     var stops = 0
     private var markedAt: Int64 = 0
     private var markedMs: Int64 = 0
@@ -317,7 +331,7 @@ final class FakeConnectPlayer: ConnectPlayer {
         now.loaded = true
         now.positionMs = request.positionMs
         now.current = ConnectNowPlaying(trackId: request.ids.indices.contains(request.start) ? request.ids[request.start] : nil)
-        now.playing = request.play
+        now.playing = request.play && !idles
         now.queue = request.ids.map { LocalQueueItem($0) }
         now.index = request.start
         changed()

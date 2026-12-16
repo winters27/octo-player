@@ -232,6 +232,11 @@ public struct ConnectHooks {
     public var takeSaved: @MainActor (SavedQueueOffer) async -> Void
     /// One `connect-timing` line, for reading real timings from a device's log.
     public var log: @MainActor (String) -> Void
+    /// A start here began, for the move `commandId` or this device's own take-here (nil): the app
+    /// keeps itself running until it ends.
+    public var startBegan: @MainActor (String?) -> Void
+    /// The start here ended, with its answer.
+    public var startEnded: @MainActor (ConnectResult) -> Void
 
     public init(say: @escaping @MainActor (String, String?, (@MainActor () -> Void)?) -> Void = { _, _, _ in },
                 defaultName: @escaping @MainActor () -> String = { "iPhone" },
@@ -239,7 +244,9 @@ public struct ConnectHooks {
                 leaving: @escaping @MainActor () -> Void = {},
                 stripShown: @escaping @MainActor () -> Bool = { false },
                 takeSaved: @escaping @MainActor (SavedQueueOffer) async -> Void = { _ in },
-                log: @escaping @MainActor (String) -> Void = { _ in }) {
+                log: @escaping @MainActor (String) -> Void = { _ in },
+                startBegan: @escaping @MainActor (String?) -> Void = { _ in },
+                startEnded: @escaping @MainActor (ConnectResult) -> Void = { _ in }) {
         self.say = say
         self.defaultName = defaultName
         self.canPlayOutside = canPlayOutside
@@ -247,6 +254,8 @@ public struct ConnectHooks {
         self.stripShown = stripShown
         self.takeSaved = takeSaved
         self.log = log
+        self.startBegan = startBegan
+        self.startEnded = startEnded
     }
 }
 
@@ -260,7 +269,8 @@ public enum StartOrigin: Sendable {
 /// How a start that waits for sound ended.
 enum StartEnd: Equatable {
     case sounding
-    case notPlayable(String)
+    /// The player failed it, with its words, or sat idle with the song for 2 s (no words).
+    case notPlayable(String?)
     case notFound
     /// The start's own time ran out; it stopped what it started.
     case targetSlow
@@ -268,6 +278,8 @@ enum StartEnd: Equatable {
     case superseded
     /// The strip gave up on it, or the server ended the move; it was stopped.
     case abandoned
+    /// The person pressed Cancel; it was stopped and answers as a newer play would.
+    case cancelled
 }
 
 /// Where the app is: in front, briefly covered (Control Center, the app switcher), or away.
@@ -290,14 +302,23 @@ public final class ConnectState {
     public static let startWaitMs: Int64 = 1_500
     /// The longest a move waits for sound here, inside the server's own wait.
     public static let startWaitLoadMs: Int64 = 6_000
-    /// Kept back from a move's expiry, so the answer reaches the server in time.
+    /// Kept back from a move's expiry and its give-up time, so the answer reaches the server in time.
     public static let expirySlackMs: Int64 = 300
+    /// The longest this device's own take-here waits for sound while its start makes progress.
+    public static let localStartGiveUpMs: Int64 = 30_000
+    /// A start whose player sits idle with the song (not loading, not playing, no error) this long fails.
+    public static let idleFailMs: Int64 = 2_000
+    /// How often a move here that is still starting tells the server so.
+    public static let progressEveryMs: Int64 = 2_000
     /// A place this far off after sound starts is set right with one seek.
     public static let leftoverSeekMs: Int64 = 750
     public static let reasonExpired = "transfer_expired"
     public static let reasonElsewhere = "playing_elsewhere"
     public static let reasonTransferred = "transferred"
     static let stale = "stale_revision"
+    /// A move that ended for these said nothing: a newer play or a Cancel took over, or the music
+    /// at the source changed by choice.
+    static let quietMoveEnds: Set<String> = [ConnectErrorCode.superseded, ConnectErrorCode.changed]
 
     /// The controlled device as this one shows it, refreshed each second while controlling.
     public private(set) var remoteNow: RemotePlayback?
@@ -338,10 +359,15 @@ public final class ConnectState {
     @ObservationIgnored private var listGen = 0
     /// The generation of a start the strip or the server gave up on: it is stopped, not just left.
     @ObservationIgnored private var abandonedGen = -1
-    /// The start in flight or last made, and the move command it came from.
+    /// The generation of a start the person cancelled: it is stopped and answers as superseded.
+    @ObservationIgnored private var cancelledGen = -1
+    /// The start in flight (-1 when none), the move command it came from, and whether this device
+    /// asked for it (its own take-here, or a move here it requested).
     @ObservationIgnored private var startingGen = -1
     @ObservationIgnored private var startingCommandId: String?
     @ObservationIgnored private var startLoaded = false
+    @ObservationIgnored private var startingOwn = false
+    @ObservationIgnored private var startWait: (gen: Int, wait: StartWait)?
 
     public init(player: ConnectPlayer, volume: ConnectVolume, prefs: @escaping @MainActor () -> ConnectPrefs, hooks: ConnectHooks = ConnectHooks(),
                 appVersion: String, time: ConnectTime = SystemConnectTime(), leaveGraceMs: Int64 = 2_000,
@@ -371,11 +397,12 @@ public final class ConnectState {
         let offers = ConnectOffers(controller: controller, capabilities: { [weak self] in self?.capabilities() ?? ConnectCapabilities() })
         self.offers = offers
         offers.startLocal = { [weak self] load in
-            guard let self else { return false }
-            return await self.startLoad(load, .local) == StartEnd.sounding
+            guard let self else { return .failed("failed") }
+            return self.answer(await self.startLoad(load, .local), load)
         }
         offers.takeSaved = { [weak self] saved in await self?.hooks.takeSaved(saved) }
-        offers.abandonStart = { [weak self] in self?.abandonStart() }
+        offers.abandonStart = { [weak self] in self?.abandonOwnStart() }
+        offers.cancelStart = { [weak self] in self?.cancelStart() }
         controller.onCommand = { [weak self] command in await self?.run(command) ?? .failed("failed") }
         controller.transport = { [weak self] in self?.transportNow() }
         controller.addViewListener { [weak self] _ in self?.viewMono = time.monoMs() }
@@ -434,6 +461,7 @@ public final class ConnectState {
     /// screen, the lock screen or a key): a start for another device or the strip gives way, and
     /// a new list starts a new listening session.
     public func personPlayed(newList: Bool) {
+        publisher.clearRemoteStart()
         startGen += 1
         offers.personPlayed()
         if newList {
@@ -458,6 +486,12 @@ public final class ConnectState {
     /// not live through take-here once online. `.none` to fall back to resuming here.
     public func systemResume() async -> SystemResume {
         await offers.systemResume()
+    }
+
+    /// `systemResume` for a voice request, which cannot wait long: past `capMs` (10 s) it answers
+    /// taken with the start still going on here.
+    public func systemResume(waitingAtMost capMs: Int64) async -> SystemResume {
+        await offers.systemResume(waitingAtMost: capMs)
     }
 
     /// Only the background is away: covered for a moment, the app is still here.
@@ -559,7 +593,8 @@ public final class ConnectState {
         }
     }
 
-    private var alive: Bool { inFront || car || player.now.playing }
+    /// A start in flight here keeps Connect on too, so its answer and its progress reach the server.
+    private var alive: Bool { inFront || car || player.now.playing || startingGen >= 0 }
 
     private func syncLocked() async {
         let wanted = account?.supported == true && prefs().enabled
@@ -859,7 +894,12 @@ public final class ConnectState {
 
     private func takeOver(_ command: ConnectCommand, _ load: ConnectLoadTransfer) async -> ConnectResult {
         if let expires = load.expiresAtServerMs, max(command.serverNowMs, serverNow()) > expires { return .failed(Self.reasonExpired) }
-        switch await startLoad(load, .command(command)) {
+        return answer(await startLoad(load, .command(command)), load)
+    }
+
+    /// The answer a start that ended as `end` gives.
+    private func answer(_ end: StartEnd, _ load: ConnectLoadTransfer) -> ConnectResult {
+        switch end {
         case .sounding: return .done
         case .notPlayable(let problem): return .failed("not_playable", problem)
         case .notFound:
@@ -867,28 +907,40 @@ public final class ConnectState {
             return load.queueTrackIds.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
                 ? notOnServer() : .failed("nothing_to_play")
         case .targetSlow, .abandoned: return .failed(ConnectErrorCode.targetSlow)
-        case .superseded: return .failed(ConnectErrorCode.superseded)
+        case .superseded, .cancelled: return .failed(ConnectErrorCode.superseded)
         }
     }
 
-    /// Starts a move's music here and, when it is to play, waits for sound: within the move's
-    /// time (6 s at most, and 300 ms before it expires, counted from now, the song lookup
-    /// included) for a command, 6 s for this device's own take-here. A command is answered as a
-    /// remote start; this device's own start claims the music. The place is carried on from when
-    /// the source read it, and set right with one seek once sound starts if it is off by more than
-    /// 750 ms.
+    /// Starts a move's music here and, when it is to play, waits for sound. A move whose server
+    /// gives a give-up time waits while the start makes progress until 300 ms before it, telling
+    /// the server every 2 s that it is still starting; this device's own take-here waits the same
+    /// way for 30 s; both fail when the player sits idle with the song for 2 s. A move from a
+    /// server without one keeps the move's time (6 s at most, and 300 ms before it expires,
+    /// counted from now, the song lookup included). A command is answered as a remote start;
+    /// this device's own start claims the music. The place is carried on from when the source
+    /// read it, and set right with one seek once sound starts if it is off by more than 750 ms.
     func startLoad(_ load: ConnectLoadTransfer, _ origin: StartOrigin) async -> StartEnd {
         let p = player
-        let isCommand: Bool
+        var command: ConnectCommand?
         var waitMs = Self.startWaitLoadMs
+        var progressing = true
         switch origin {
-        case .command(let command):
-            isCommand = true
-            if let expires = load.expiresAtServerMs { waitMs = min(waitMs, expires - max(command.serverNowMs, serverNow()) - Self.expirySlackMs) }
-            startingCommandId = command.commandId
+        case .command(let sent):
+            command = sent
+            let serverAt = max(sent.serverNowMs, serverNow())
+            if let giveUpAt = load.giveUpAtServerMs {
+                waitMs = giveUpAt - Self.expirySlackMs - serverAt
+            } else {
+                progressing = false
+                if let expires = load.expiresAtServerMs { waitMs = min(waitMs, expires - serverAt - Self.expirySlackMs) }
+            }
+            startingCommandId = sent.commandId
+            let me = controller.view.selfDeviceId
+            startingOwn = !me.isEmpty && sent.fromDeviceId == me
         case .local:
-            isCommand = false
+            waitMs = Self.localStartGiveUpMs
             startingCommandId = nil
+            startingOwn = true
         }
         startGen += 1
         listGen += 1
@@ -898,37 +950,42 @@ public final class ConnectState {
         startLoaded = false
         let wanted: @MainActor () -> Bool = { [weak self] in self?.startGen == gen }
         let listWanted: @MainActor () -> Bool = { [weak self] in self?.listGen == list }
-        if load.play && isCommand { publisher.markRemoteStart() }
+        if load.play && command != nil { publisher.markRemoteStart(windowMs: ConnectPublisher.remoteStartCapMs) }
+        began(command)
+        let ticker = progressing ? command.map { progressTicker($0) } : nil
         let ends = time.monoMs() + max(0, waitMs)
         let place = { [weak self] () -> Int64 in self?.carriedPlace(load) ?? max(0, load.positionMs) }
-        let start: @MainActor () async -> Bool
+        var start: (@MainActor () async -> Bool)?
         if let current = load.current, current.kind == ConnectTrackKind.radio {
             start = { await p.playStation(id: current.stationId, uuid: current.stationUuid, stillWanted: wanted) }
         } else {
             let ids = load.queueTrackIds.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            guard !ids.isEmpty else { return .notFound }
-            var rows: [Int: ConnectQueueRow] = [:]
-            for row in load.queueTracks { rows[row.index] = row }
-            let base = ServerPlay(ids: ids, start: min(max(load.startIndex, 0), ids.count - 1), positionMs: max(0, load.positionMs),
-                                  play: load.play, shuffle: load.shuffle, repeatMode: load.repeatMode, rows: rows, current: load.current)
-            start = { [weak self] in
-                guard let self else { return false }
-                var request = base
-                request.positionMs = place()
-                return await self.playHere(request, saving: true, stillWanted: wanted, listWanted: listWanted)
+            if !ids.isEmpty {
+                var rows: [Int: ConnectQueueRow] = [:]
+                for row in load.queueTracks { rows[row.index] = row }
+                let base = ServerPlay(ids: ids, start: min(max(load.startIndex, 0), ids.count - 1), positionMs: max(0, load.positionMs),
+                                      play: load.play, shuffle: load.shuffle, repeatMode: load.repeatMode, rows: rows, current: load.current)
+                start = { [weak self] in
+                    guard let self else { return false }
+                    var request = base
+                    request.positionMs = place()
+                    return await self.playHere(request, saving: true, stillWanted: wanted, listWanted: listWanted)
+                }
             }
         }
-        let end = await startAndWait(gen: gen, play: load.play, endsAtMono: ends, start: start)
-        if end != .sounding && load.play { publisher.clearRemoteStart() }
-        switch end {
-        case .sounding:
+        var end = StartEnd.notFound
+        if let start { end = await startAndWait(gen: gen, play: load.play, endsAtMono: ends, failsWhenIdle: progressing, start: start) }
+        ticker?.cancel()
+        if case .notPlayable = end { p.pauseQuietly() }
+        if end != .sounding && load.play && startingGen == gen { publisher.clearRemoteStart() }
+        if end == .sounding {
             if !load.play, load.current?.kind == ConnectTrackKind.radio { p.pause() }
             if load.play {
                 settlePlace(load)
                 let heard = p.sounding
                 log("sound-start", trackId: heard.trackId, positionMs: heard.positionMs)
             }
-            if isCommand {
+            if command != nil {
                 carrySleep(load.sleepTimer)
                 if load.skippedLocalCount > 0 {
                     let from = (load.fromDeviceName ?? "").isEmpty ? otherDevice() : load.fromDeviceName ?? ""
@@ -937,17 +994,45 @@ public final class ConnectState {
             } else {
                 publisher.claimPlayback()
             }
-            offers.soundStarted()
-        case .notPlayable(let problem):
-            offers.startProblem(problem)
-        case .notFound:
-            offers.startProblem("not_found")
-        case .targetSlow, .abandoned:
-            offers.startProblem(ConnectErrorCode.targetSlow)
-        case .superseded:
-            break
         }
+        ended(gen, answer(end, load))
         return end
+    }
+
+    /// A start here began: the strip shows it, and the app keeps running until it ends.
+    private func began(_ command: ConnectCommand?) {
+        offers.startBegan(from: command?.fromDeviceId)
+        hooks.startBegan(command?.commandId)
+        sync()
+    }
+
+    /// The start `gen` ended; nothing when a newer start has taken its place.
+    private func ended(_ gen: Int, _ result: ConnectResult) {
+        guard startingGen == gen else { return }
+        startingGen = -1
+        startingCommandId = nil
+        startLoaded = false
+        startingOwn = false
+        offers.startEnded(result)
+        hooks.startEnded(result)
+        sync()
+    }
+
+    /// Tells the server the move `command` is still starting here, at once and then every 2 s,
+    /// outside the commands carried out one after another. A reply that the move is over stops
+    /// the start while it is still in flight; any other reply changes nothing.
+    private func progressTicker(_ command: ConnectCommand) -> Task<Void, Never> {
+        let clock = time
+        let controller = controller
+        return Task { [weak self] in
+            while !Task.isCancelled {
+                let reply = await controller.progress(commandId: command.commandId, fromDeviceId: command.fromDeviceId)
+                if reply?.errorCode == ConnectErrorCode.transferExpired, let self {
+                    _ = await self.pauseSystem(Self.reasonExpired, by: nil, moveId: command.commandId)
+                }
+                do { try await clock.sleep(ms: Self.progressEveryMs) } catch { return }
+            }
+        }
     }
 
     /// Where the move's song is now: its place carried on from the server time it was read for
@@ -967,14 +1052,18 @@ public final class ConnectState {
     }
 
     /// Runs a start, then waits until it sounds (or not, when it is not to play), its time runs
-    /// out, or a newer start takes over. At the end of its time it stops what it started.
-    private func startAndWait(gen: Int, play: Bool, endsAtMono: Int64, start: @escaping @MainActor () async -> Bool) async -> StartEnd {
+    /// out, or a newer start takes over; with `failsWhenIdle`, a player that sits idle with the
+    /// song for 2 s fails it. At the end of its time it stops what it started.
+    private func startAndWait(gen: Int, play: Bool, endsAtMono: Int64, failsWhenIdle: Bool,
+                              start: @escaping @MainActor () async -> Bool) async -> StartEnd {
         let wait = StartWait()
+        startWait = (gen, wait)
+        defer { if startWait?.gen == gen { startWait = nil } }
         let clock = time
         let timer = Task { @MainActor [weak self] in
             do { try await clock.sleep(ms: endsAtMono - clock.monoMs()) } catch { return }
             guard let self else { return }
-            guard self.startGen == gen else { return wait.finish(self.abandonedGen == gen ? .abandoned : .superseded) }
+            guard self.startGen == gen else { return wait.finish(self.stoppedEnd(gen)) }
             self.startGen += 1
             if self.startLoaded { self.stopLoadedStart() }
             wait.finish(.targetSlow)
@@ -983,16 +1072,25 @@ public final class ConnectState {
             guard let self else { return }
             let began = await start()
             guard !wait.done else { return }
-            guard self.startGen == gen else { return wait.finish(self.abandonedGen == gen ? .abandoned : .superseded) }
+            guard self.startGen == gen else { return wait.finish(self.stoppedEnd(gen)) }
             guard began else { return wait.finish(.notFound) }
             self.startLoaded = true
             guard play else { return wait.finish(.sounding) }
             var watch = SoundWatch()
+            var idleSince: Int64?
             while !wait.done {
-                guard self.startGen == gen else { return wait.finish(self.abandonedGen == gen ? .abandoned : .superseded) }
+                guard self.startGen == gen else { return wait.finish(self.stoppedEnd(gen)) }
                 let heard = self.player.sounding
-                if watch.heard(heard, nowMs: clock.monoMs()) { return wait.finish(.sounding) }
+                let now = clock.monoMs()
+                if watch.heard(heard, nowMs: now) { return wait.finish(.sounding) }
                 if !heard.playing, let problem = heard.problem { return wait.finish(.notPlayable(problem)) }
+                if failsWhenIdle && !heard.playing && !heard.waiting {
+                    let since = idleSince ?? now
+                    idleSince = since
+                    if now - since >= Self.idleFailMs { return wait.finish(.notPlayable(nil)) }
+                } else {
+                    idleSince = nil
+                }
                 do { try await clock.sleep(ms: SoundWatch.pollMs) } catch { return }
             }
         }
@@ -1002,14 +1100,41 @@ public final class ConnectState {
         return end
     }
 
+    /// How a start that a newer play, a give-up or a Cancel moved past ended.
+    private func stoppedEnd(_ gen: Int) -> StartEnd {
+        if cancelledGen == gen { return .cancelled }
+        return abandonedGen == gen ? .abandoned : .superseded
+    }
+
+    /// The strip gave up on its own take-here: the start it began here stops; another device's
+    /// move here is left to its own time.
+    private func abandonOwnStart() {
+        guard startingOwn else { return }
+        abandonStart()
+    }
+
     /// The strip gave up on a start here, or the server ended the move it came from: it stops,
     /// even while it buffers.
     private func abandonStart() {
         guard startingGen == startGen else { return }
         abandonedGen = startGen
+        stopInFlight()
+    }
+
+    /// The person pressed Cancel on a start here, whoever asked for it: it stops, quietly.
+    private func cancelStart() {
+        guard startingGen == startGen else { return }
+        cancelledGen = startGen
+        stopInFlight()
+    }
+
+    /// Stops the start in flight and ends its wait at once, even with its lookup still out.
+    private func stopInFlight() {
+        let gen = startGen
         startGen += 1
         if startLoaded { stopLoadedStart() }
         publisher.clearRemoteStart()
+        if let current = startWait, current.gen == gen { current.wait.finish(stoppedEnd(gen)) }
     }
 
     /// The queue a start was loading goes, and with it the rest of that list still to come in.
@@ -1101,6 +1226,7 @@ public final class ConnectState {
     }
 
     private func remoteFailed(_ failure: RemoteFailure) {
+        if failure.result.errorCode == ConnectErrorCode.superseded { return }
         let words = ConnectWords.commandFailed(strings(), failure.result.errorCode, device: failure.device.name.isEmpty ? otherDevice() : failure.device.name)
         guard let retry = failure.retry else { return say(words) }
         say(words, strings().get("connect.retry")) { Task { _ = await retry() } }
@@ -1150,7 +1276,10 @@ public final class ConnectState {
             self.moving = nil
             if !toHere { self.offers.movingTo(nil) }
             guard result.ok else {
-                let words = ConnectWords.moveFailed(self.strings(), result.errorCode, to: to, from: fromName)
+                if Self.quietMoveEnds.contains(result.errorCode ?? "") { return }
+                let words = toHere && result.errorCode == ConnectErrorCode.targetSlow
+                    ? self.strings().get("connect.err_target_slow_here")
+                    : ConnectWords.moveFailed(self.strings(), result.errorCode, to: to, from: fromName)
                 if ConnectWords.moveRetries(result.errorCode) {
                     self.say(words, self.strings().get("connect.retry")) { [weak self] in self?.moveTo(toId, from: from) }
                 } else {

@@ -172,10 +172,13 @@ public enum ConnectOffer: Sendable, Equatable {
 public struct OfferNotice: Sendable, Equatable {
     public var code: String
     public var device: String?
+    /// The words the start here gave for a code the strip has none of its own for.
+    public var message: String?
 
-    public init(_ code: String, device: String?) {
+    public init(_ code: String, device: String?, message: String? = nil) {
         self.code = code
         self.device = device
+        self.message = message
     }
 }
 
@@ -213,6 +216,9 @@ public enum OfferRules {
     public static let savedWaitMs: Int64 = 3_000
     public static let tapWaitMs: Int64 = 5_000
     public static let movingGiveUpMs: Int64 = 8_000
+    public static let startingWordsMs: Int64 = 3_000
+    /// The longest a voice request or a car's row waits on a take-here before it answers, the start going on.
+    public static let systemWaitCapMs: Int64 = 10_000
     public static let lostClearMs: Int64 = 10 * 60 * 1_000
     public static let freshElsewhereMs: Int64 = 60_000
     public static let dismissalsKept = 32
@@ -299,9 +305,9 @@ public func musicPlaysElsewhere(_ input: OfferInput) -> Bool {
 }
 
 /// The strip's state on one device. The app tells it whether Connect is on for this account
-/// (`setConnect`), what plays here, the saved queue, and each play the person starts here; it
-/// starts a stored place's plan with `startLocal` and stops a start the strip gave up on with
-/// `abandonStart`.
+/// (`setConnect`), what plays here, the saved queue, each play the person starts here, and when
+/// a start here begins and ends; it starts a stored place's plan with `startLocal`, stops a start
+/// its own take-here began with `abandonStart`, and any start here on Cancel with `cancelStart`.
 @MainActor
 @Observable
 public final class ConnectOffers {
@@ -312,12 +318,19 @@ public final class ConnectOffers {
     public private(set) var offer: ConnectOffer = .none
     public private(set) var notice: OfferNotice?
     public private(set) var earlier: [ConnectPlace] = []
+    /// A move shown on the strip has taken 3 s or more: it says it is still starting.
+    public private(set) var starting = false
 
     @ObservationIgnored private let controller: ConnectController
     @ObservationIgnored private let capabilities: @MainActor () -> ConnectCapabilities
-    @ObservationIgnored public var startLocal: @MainActor (ConnectLoadTransfer) async -> Bool = { _ in false }
+    @ObservationIgnored public var startLocal: @MainActor (ConnectLoadTransfer) async -> ConnectResult = { _ in .failed("failed") }
     @ObservationIgnored public var takeSaved: @MainActor (SavedQueueOffer) async -> Void = { _ in }
     @ObservationIgnored public var abandonStart: @MainActor () -> Void = {}
+    @ObservationIgnored public var cancelStart: @MainActor () -> Void = {}
+    @ObservationIgnored private var startInFlight = false
+    /// A start for this strip's own take-here in flight has begun here.
+    @ObservationIgnored private var takeStarted = false
+    @ObservationIgnored private var startingWords: Task<Void, Never>?
     @ObservationIgnored private var connect = false
     @ObservationIgnored private var hasPlaces = false
     @ObservationIgnored private var status: OfferStatus = .offline
@@ -353,6 +366,7 @@ public final class ConnectOffers {
 
     deinit {
         ticker?.cancel()
+        startingWords?.cancel()
     }
 
     private var time: ConnectTime { controller.time }
@@ -383,8 +397,8 @@ public final class ConnectOffers {
         let now = time.wallMs()
         return OfferInput(connect: connect, hasPlaces: hasPlaces, status: status, nowMs: now, serverNowMs: serverOffsetMs.map { now + $0 },
                           notOnlineSinceMs: notOnlineSince, selfBase: selfBase, live: live, held: held, cached: cached,
-                          selfPlaying: selfPlaying, controlling: controlling, moving: moving, lost: lost, saved: saved,
-                          dismissed: Set(dismissed))
+                          selfPlaying: selfPlaying || startInFlight, controlling: controlling,
+                          moving: moving ?? (startInFlight ? Self.here : nil), lost: lost, saved: saved, dismissed: Set(dismissed))
     }
 
     /// Connect is on for this account (the setting is on, the server lists octoConnect and the
@@ -478,19 +492,39 @@ public final class ConnectOffers {
         refresh()
     }
 
-    /// Sound started here: a move here in flight is done.
-    public func soundStarted() {
-        guard moving == Self.here else { return }
-        pending = nil
-        finishMove()
+    /// A start here began (a move to this device sent by `fromDeviceId`, or a take-here's plan
+    /// with nil): the strip shows it starting here, offers no Move here meanwhile, and its own
+    /// take-here no longer gives up.
+    public func startBegan(from fromDeviceId: String?) {
+        let me = controller.view.selfDeviceId
+        if moving == Self.here && (fromDeviceId == nil || (!me.isEmpty && fromDeviceId == me)) { takeStarted = true }
+        startInFlight = true
+        giveUp?.cancel()
+        giveUp = nil
+        refresh()
     }
 
-    /// Starting here failed: a move here in flight ends and the strip says why.
-    public func startProblem(_ code: String) {
-        guard moving == Self.here else { return }
-        pending = nil
-        finishMove()
-        notice = OfferNotice(code, device: nil)
+    /// A start here ended: a take-here of this strip's in flight ends with it, and says why when
+    /// it did not play (nothing for a newer play or a Cancel).
+    public func startEnded(_ result: ConnectResult) {
+        startInFlight = false
+        if moving == Self.here {
+            pending = nil
+            ended(result)
+        } else {
+            refresh()
+        }
+    }
+
+    /// Cancel on a start here: it stops, the music stays where it was, and nothing is said.
+    public func cancel() {
+        guard offer == .moving(nil) else { return }
+        cancelPending()
+        controller.cancelSelfMoves()
+        cancelStart()
+        startInFlight = false
+        notice = nil
+        refresh()
     }
 
     /// The person started a play here: a take-here in flight is dropped, and a lost device is let go.
@@ -534,6 +568,13 @@ public final class ConnectOffers {
         }
     }
 
+    /// The strip's tap for a list that cannot wait long (a car's row): waits for it at most
+    /// `capMs`, the take going on past that.
+    public func tap(waitingAtMost capMs: Int64) async {
+        guard let job = tap() else { return }
+        await waitAtMost(capMs, on: time, whenLong: ()) { await job.value }
+    }
+
     /// Takes an Earlier row's music here.
     @discardableResult
     public func takeEarlier(_ place: ConnectPlace) -> Task<Void, Never> {
@@ -555,6 +596,12 @@ public final class ConnectOffers {
             return .taken
         }
         return gen == generation ? .none : .superseded
+    }
+
+    /// `systemResume` for a voice request: past `capMs` it answers taken, the start going on and
+    /// the strip carrying any later failure.
+    public func systemResume(waitingAtMost capMs: Int64) async -> SystemResume {
+        await waitAtMost(capMs, on: time, whenLong: SystemResume.taken) { [weak self] in await self?.systemResume() ?? SystemResume.none }
     }
 
     /// Whether music plays on another install as far as this device knows.
@@ -603,7 +650,7 @@ public final class ConnectOffers {
         let clock = time
         giveUp = Task { [weak self] in
             do { try await clock.sleep(ms: OfferRules.movingGiveUpMs) } catch { return }
-            guard let self, gen == self.generation, self.moving == Self.here else { return }
+            guard let self, gen == self.generation, self.moving == Self.here, !self.startInFlight else { return }
             self.giveUpMove()
         }
         if !hasPlaces {
@@ -618,7 +665,7 @@ public final class ConnectOffers {
                 finishMove()
                 return true
             }
-            refuse(moved.errorCode ?? "failed", name: name)
+            refuse(moved.errorCode ?? "failed", name: name, message: moved.message)
             return false
         }
         let reply = await controller.takeHere(base, expectTrackId: trackId, capabilities: capabilities())
@@ -628,27 +675,40 @@ public final class ConnectOffers {
             return true
         }
         if reply.ok && reply.mode == ConnectResumeReply.local, let plan = reply.action {
-            let started = await startLocal(plan)
+            giveUp?.cancel()
+            giveUp = nil
+            let result = await startLocal(plan)
             guard gen == generation else { return false }
-            if !started { startProblem("failed") }
-            return started
+            ended(result)
+            return result.ok
         }
         if reply.errorCode == ConnectErrorCode.changed {
             finishMove()
             return false
         }
-        refuse(reply.errorCode ?? "failed", name: name)
+        refuse(reply.errorCode ?? "failed", name: name, message: reply.message)
         return false
     }
 
-    private func refuse(_ code: String, name: String) {
+    /// The take-here was refused or failed: a start it began here stops, and the strip says why.
+    private func refuse(_ code: String, name: String, message: String?) {
+        let began = takeStarted
         finishMove()
-        notice = OfferNotice(code, device: name)
+        if began { abandonStart() }
+        if code != ConnectErrorCode.superseded { notice = OfferNotice(code, device: name, message: message) }
+    }
+
+    /// This strip's take-here ended with the start it began here.
+    private func ended(_ result: ConnectResult) {
+        finishMove()
+        guard !result.ok, let code = result.errorCode, code != ConnectErrorCode.superseded else { return }
+        notice = OfferNotice(code, device: nil, message: result.message)
     }
 
     private func finishMove() {
         giveUp?.cancel()
         giveUp = nil
+        takeStarted = false
         moving = nil
         refresh()
     }
@@ -657,9 +717,8 @@ public final class ConnectOffers {
         giveUp = nil
         cancelPending()
         controller.cancelSelfMoves()
-        abandonStart()
         refresh()
-        notice = OfferNotice(ConnectErrorCode.targetSlow, device: nil)
+        notice = OfferNotice(offerCantReach, device: nil)
     }
 
     private func cancelPending() {
@@ -668,6 +727,7 @@ public final class ConnectOffers {
         pending = nil
         giveUp?.cancel()
         giveUp = nil
+        takeStarted = false
         if moving == Self.here { moving = nil }
     }
 
@@ -749,7 +809,26 @@ public final class ConnectOffers {
             if notice != nil { notice = nil }
         }
         if next != offer { offer = next }
+        syncStartingWords(moving: next.kind == "moving")
         let rows = earlierPlaces(now)
         if rows != earlier { earlier = rows }
+    }
+
+    /// A move on the strip says it is still starting once it has shown for 3 s.
+    private func syncStartingWords(moving: Bool) {
+        guard moving else {
+            startingWords?.cancel()
+            startingWords = nil
+            if starting { starting = false }
+            return
+        }
+        guard startingWords == nil, !starting else { return }
+        let clock = time
+        startingWords = Task { [weak self] in
+            do { try await clock.sleep(ms: OfferRules.startingWordsMs) } catch { return }
+            guard let self else { return }
+            self.startingWords = nil
+            self.starting = true
+        }
     }
 }

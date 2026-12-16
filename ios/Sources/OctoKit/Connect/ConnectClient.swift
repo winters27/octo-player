@@ -16,6 +16,8 @@ public protocol ConnectTransport: AnyObject {
     func report(_ report: ConnectReport) async throws -> ConnectStateReply
     func command(target: String, commandId: String, action: ConnectAction) async throws -> ConnectCommandReply
     func ack(commandId: String, fromDeviceId: String?, ok: Bool, errorCode: String?, message: String?) async throws -> ConnectAckReply
+    /// Tells the server a move here is still starting, so it keeps waiting for it.
+    func progress(commandId: String, fromDeviceId: String?) async throws -> ConnectAckReply
     func transfer(to: String, from: String?, play: Bool) async throws -> ConnectTransferResult
     /// Takes the music of the install `fromBaseDeviceId` here (octoConnect 2 only).
     func resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities) async throws -> ConnectResumeReply
@@ -34,7 +36,16 @@ public typealias ConnectTrust = @Sendable (URLAuthenticationChallenge) -> (URLSe
 public final class ConnectClient: ConnectTransport {
     public static let idleSeconds: TimeInterval = 45
     public static let callSeconds: TimeInterval = 30
+    /// A move and a take-here are answered only once the device taking the music sounds, up to 32 s.
+    public static let moveCallSeconds: TimeInterval = 40
     static let eventsEndpoint = "octoConnectEvents"
+    static let transferEndpoint = "octoConnectTransfer"
+    static let resumeEndpoint = "octoConnectResume"
+
+    /// How long a call to `endpoint` may take.
+    public static func callTimeout(_ endpoint: String) -> TimeInterval {
+        endpoint == transferEndpoint || endpoint == resumeEndpoint ? moveCallSeconds : callSeconds
+    }
 
     private let current: @MainActor () -> SubsonicClient
     private let deviceName: @MainActor () -> String?
@@ -125,13 +136,17 @@ public final class ConnectClient: ConnectTransport {
         return try await post("octoConnectAck", try JSONEncoder().encode(body))
     }
 
+    public func progress(commandId: String, fromDeviceId: String?) async throws -> ConnectAckReply {
+        try await post("octoConnectAck", try JSONEncoder().encode(ProgressBody(commandId: commandId, fromDeviceId: fromDeviceId)))
+    }
+
     public func transfer(to: String, from: String?, play: Bool) async throws -> ConnectTransferResult {
-        try await post("octoConnectTransfer", try JSONEncoder().encode(TransferBody(fromDeviceId: from, toDeviceId: to, play: play)))
+        try await post(Self.transferEndpoint, try JSONEncoder().encode(TransferBody(fromDeviceId: from, toDeviceId: to, play: play)))
     }
 
     public func resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities) async throws -> ConnectResumeReply {
         let body = ResumeBody(fromBaseDeviceId: fromBaseDeviceId, expectTrackId: expectTrackId, capabilities: capabilities)
-        return try await post("octoConnectResume", try JSONEncoder().encode(body))
+        return try await post(Self.resumeEndpoint, try JSONEncoder().encode(body))
     }
 
     public func leave() async throws {
@@ -140,7 +155,7 @@ public final class ConnectClient: ConnectTransport {
 
     private func post<T: Decodable>(_ endpoint: String, _ body: Data) async throws -> T {
         let client = client
-        var request = client.request(client.url(endpoint), timeout: Self.callSeconds)
+        var request = client.request(client.url(endpoint), timeout: Self.callTimeout(endpoint))
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
@@ -177,6 +192,21 @@ private struct AckBody: Encodable {
     let ok: Bool
     let errorCode: String?
     let message: String?
+}
+
+private struct ProgressBody: Encodable {
+    let commandId: String
+    let fromDeviceId: String?
+    let progress = true
+
+    enum CodingKeys: String, CodingKey { case commandId, fromDeviceId, progress }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(commandId, forKey: .commandId)
+        try c.encodeIfPresent(fromDeviceId, forKey: .fromDeviceId)
+        try c.encode(progress, forKey: .progress)
+    }
 }
 
 private struct TransferBody: Encodable {

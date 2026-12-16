@@ -75,6 +75,8 @@ public final class ConnectPublisher {
     public static let pausedHeartbeatMs: Int64 = 60_000
     public static let seekJumpMs: Int64 = 2_500
     public static let remoteStartWindowMs: Int64 = 8_000
+    /// The longest a move's start here stays another device's start: it is cleared when the start ends.
+    public static let remoteStartCapMs: Int64 = 32_000
 
     private let controller: ConnectController
     private let heartbeatMs: Int64
@@ -126,12 +128,13 @@ public final class ConnectPublisher {
 
     /// A start here that is not a press of play: a command from another device, or a start the
     /// system made (a car connecting, earbuds coming back). It never takes the music from another device.
-    public func markRemoteStart() {
+    /// It holds for `windowMs` at most.
+    public func markRemoteStart(windowMs: Int64 = ConnectPublisher.remoteStartWindowMs) {
         remoteStart = true
         remoteStartJob?.cancel()
         let clock = time
         remoteStartJob = Task { [weak self] in
-            do { try await clock.sleep(ms: Self.remoteStartWindowMs) } catch { return }
+            do { try await clock.sleep(ms: windowMs) } catch { return }
             self?.remoteStart = false
         }
     }

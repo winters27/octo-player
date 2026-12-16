@@ -629,12 +629,16 @@ public struct ConnectLoadTransfer: Codable, Sendable, Equatable {
     public var expiresAtServerMs: Int64?
     /// The server time `positionMs` was read for; nil when the music was paused there.
     public var positionAtServerMs: Int64?
+    /// The server time a start still making progress here is given up at; nil from a server
+    /// that does not wait on progress.
+    public var giveUpAtServerMs: Int64?
 
     public init(queueTrackIds: [String] = [], queueTracks: [ConnectQueueRow] = [], current: ConnectNowPlaying? = nil, startIndex: Int = 0,
                 positionMs: Int64 = 0, play: Bool = true, shuffle: Bool = false, repeatMode: String = ConnectRepeat.off,
                 sleepTimer: ConnectSleepTimer? = nil, fromDeviceName: String? = nil, skippedLocalCount: Int = 0,
-                expiresAtServerMs: Int64? = nil, positionAtServerMs: Int64? = nil) {
+                expiresAtServerMs: Int64? = nil, positionAtServerMs: Int64? = nil, giveUpAtServerMs: Int64? = nil) {
         self.positionAtServerMs = positionAtServerMs
+        self.giveUpAtServerMs = giveUpAtServerMs
         self.queueTrackIds = queueTrackIds
         self.queueTracks = queueTracks
         self.current = current
@@ -651,7 +655,7 @@ public struct ConnectLoadTransfer: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case queueTrackIds, queueTracks, current, startIndex, positionMs, play, shuffle, sleepTimer, radioSeedId, fromDeviceName,
-             skippedLocalCount, skippedCurrentTitle, expiresAtServerMs, positionAtServerMs
+             skippedLocalCount, skippedCurrentTitle, expiresAtServerMs, positionAtServerMs, giveUpAtServerMs
         case repeatMode = "repeat"
     }
 
@@ -672,6 +676,7 @@ public struct ConnectLoadTransfer: Codable, Sendable, Equatable {
         skippedCurrentTitle = c.text("skippedCurrentTitle")
         expiresAtServerMs = c.whole("expiresAtServerMs")
         positionAtServerMs = c.whole("positionAtServerMs")
+        giveUpAtServerMs = c.whole("giveUpAtServerMs")
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -691,6 +696,7 @@ public struct ConnectLoadTransfer: Codable, Sendable, Equatable {
         try c.encodeIfPresent(skippedCurrentTitle, forKey: .skippedCurrentTitle)
         try c.encodeIfPresent(expiresAtServerMs, forKey: .expiresAtServerMs)
         try c.encodeIfPresent(positionAtServerMs, forKey: .positionAtServerMs)
+        try c.encodeIfPresent(giveUpAtServerMs, forKey: .giveUpAtServerMs)
     }
 }
 

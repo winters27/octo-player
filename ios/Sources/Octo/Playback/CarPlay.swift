@@ -510,11 +510,13 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
 
     /// The Connect strip's offer as the car's lead row: the song, with "Continue from {device}"
     /// under it. A tap takes the music here and opens Now Playing once it plays; a refusal says why.
+    /// The row waits on the take at most 10 s; a start still loading then goes on, and the strip
+    /// carries any later failure.
     private func connectRow() -> CPListItem? {
         guard let offers = ConnectBridge.shared?.state.offers,
               let model = CarPlayConnectRow.of(offers.offer, words: OctoStrings.shared.current) else { return nil }
         return item(model.title, model.detail.isEmpty ? nil : model.detail, model.coverArtId, symbol: "play.circle.fill") { [weak self] in
-            await offers.tap()?.value
+            await offers.tap(waitingAtMost: OfferRules.systemWaitCapMs)
             guard let self, !Task.isCancelled, !self.stopped else { return }
             if let notice = offers.notice {
                 self.showAlert(ConnectStripWords.notice(notice, OctoStrings.shared.current))

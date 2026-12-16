@@ -65,13 +65,20 @@ public enum ConnectStripWords {
         return words.get("connect.song_at", ["song": song, "place": place(placeMs)])
     }
 
-    /// The strip's two lines for `offer`. `savedAgeMs` is how old a saved queue is on the server's clock.
-    public static func lines(_ offer: ConnectOffer, _ words: OctoCatalog, savedAgeMs: Int64? = nil) -> StripLines? {
+    /// The words of a move on its way: to `name`, or here when nil; once it has taken 3 s
+    /// (`starting`), that it is still starting there.
+    public static func moving(_ name: String?, starting: Bool, _ words: OctoCatalog) -> String {
+        if let name { return words.get(starting ? "connect.starting_on" : "connect.moving_to", ["device": named(name, words)]) }
+        return words.get(starting ? "connect.starting_here" : "connect.moving_here")
+    }
+
+    /// The strip's two lines for `offer`. `savedAgeMs` is how old a saved queue is on the server's
+    /// clock; `starting` says a move has shown for 3 s.
+    public static func lines(_ offer: ConnectOffer, _ words: OctoCatalog, savedAgeMs: Int64? = nil, starting: Bool = false) -> StripLines? {
         switch offer {
         case .none: return nil
         case .moving(let name):
-            return StripLines(title: name.map { words.get("connect.moving_to", ["device": named($0, words)]) } ?? words.get("connect.moving_here"),
-                              detail: nil)
+            return StripLines(title: moving(name, starting: starting, words), detail: nil)
         case .lost(let lost):
             return StripLines(title: words.get("connect.device_offline", ["device": named(lost.name, words)]),
                               detail: songAt(lost.title, lost.positionMs, words))
@@ -93,6 +100,7 @@ public enum ConnectStripWords {
     /// The words a refused or failed tap shows on the strip.
     public static func notice(_ notice: OfferNotice, _ words: OctoCatalog) -> String {
         if let key = offerNoticeKey(notice.code) { return words.get(key, ["device": named(notice.device, words)]) }
+        if let message = notice.message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty { return message }
         return ConnectWords.moveFailed(words, notice.code, to: named(notice.device, words), from: named(notice.device, words))
     }
 
@@ -105,9 +113,10 @@ public enum ConnectStripWords {
 
     /// The Devices pill: the controlled device; a move on its way; lit "Playing on" while another
     /// live device plays; "Paused on" while another device holds the music paused; else this device.
-    public static func pill(_ view: ConnectView, controlled: String?, movingTo: String?, _ words: OctoCatalog) -> PillLook {
+    /// `starting` says the move has taken 3 s.
+    public static func pill(_ view: ConnectView, controlled: String?, movingTo: String?, starting: Bool = false, _ words: OctoCatalog) -> PillLook {
         if let controlled { return PillLook(text: named(controlled, words), lit: true) }
-        if let movingTo { return PillLook(text: words.get("connect.moving_to", ["device": named(movingTo, words)]), lit: false) }
+        if let movingTo { return PillLook(text: moving(movingTo, starting: starting, words), lit: false) }
         if let active = view.active, active.deviceId != view.selfDeviceId, active.online {
             if active.playing { return PillLook(text: words.get("connect.playing_on", ["device": named(active.name, words)]), lit: true) }
             if active.current != nil { return PillLook(text: words.get("connect.paused_on", ["device": named(active.name, words)]), lit: false) }

@@ -230,6 +230,27 @@ import Testing
         #expect(report?["queueTrackIds"] == nil)
     }
 
+    @Test func aProgressAckCarriesNoOkAndMovesWait40s() async throws {
+        let server = FakeServer()
+        server.ok(#""octoConnect":{"ok":false,"errorCode":"transfer_expired"}"#)
+        let reply = try await ConnectClient(server.client()).progress(commandId: "m1", fromDeviceId: "pc")
+        #expect(reply.errorCode == ConnectErrorCode.transferExpired)
+        let sent = try #require(server.requests.first)
+        #expect(sent.endpoint == "octoConnectAck")
+        let body = try JSONSerialization.jsonObject(with: sent.body) as? [String: Any]
+        #expect(body?["commandId"] as? String == "m1")
+        #expect(body?["fromDeviceId"] as? String == "pc")
+        #expect(body?["progress"] as? Bool == true)
+        #expect(body?["ok"] == nil)
+        #expect(ConnectClient.callTimeout("octoConnectTransfer") == 40)
+        #expect(ConnectClient.callTimeout("octoConnectResume") == 40)
+        #expect(ConnectClient.callTimeout("octoConnectAck") == 30)
+        #expect(ConnectClient.callTimeout("octoConnectCommand") == 30)
+        let load = try JSONDecoder().decode(ConnectLoadTransfer.self, from: Data(#"{"queueTrackIds":["a"],"giveUpAtServerMs":80000}"#.utf8))
+        #expect(load.giveUpAtServerMs == 80_000)
+        #expect(try JSONDecoder().decode(ConnectLoadTransfer.self, from: Data(#"{"queueTrackIds":["a"]}"#.utf8)).giveUpAtServerMs == nil)
+    }
+
     @Test func aRefusedCommandSaysWhyWithoutThrowing() async throws {
         let server = FakeServer()
         server.ok(#""octoConnect":{"ok":false,"errorCode":"rate_limited","message":"Too many"}"#)
@@ -246,7 +267,7 @@ import Testing
             .playNext(["b"]), .addToQueue(["c", "d"]), .moveQueueItem(fromIndex: 4, toIndex: 2, expectedQueueRevision: 9),
             .removeQueueItem(index: 1, trackId: "x", expectedQueueRevision: 9), .clearUpcoming, .playRadio(stationId: "st1", stationUuid: nil),
             .cancelSleepTimer, .pauseSystem(reason: "transfer_expired", byDeviceName: "PC"),
-            .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["a", "b"], startIndex: 1, positionMs: 3_000, expiresAtServerMs: 99)),
+            .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["a", "b"], startIndex: 1, positionMs: 3_000, expiresAtServerMs: 99, giveUpAtServerMs: 120)),
         ]
         for action in actions {
             let back = try JSONDecoder().decode(ConnectAction.self, from: try JSONEncoder().encode(action))

@@ -97,6 +97,29 @@ import Testing
         #expect(player.contains("serverQueue.isPlaying = { [weak self] in self?.engine.isPlaying ?? false }"))
     }
 
+    @Test func siriAndTheCarWaitOnASlowStartAtMost10sAndAStartKeepsTheAppRunning() throws {
+        let bridge = try Self.code("Octo/Playback/ConnectBridge.swift")
+        let resume = try SourceText.slice(bridge, from: "    static func systemResume() async -> SystemResume {", to: "\n    }\n")
+        #expect(resume.contains("state.systemResume(waitingAtMost: OfferRules.systemWaitCapMs)"))
+        #expect(bridge.contains("startBegan: { _ in ConnectBridge.shared?.coverStart() }"))
+        #expect(bridge.contains("startEnded: { _ in ConnectBridge.shared?.endStartTask() }"))
+        let cover = try SourceText.slice(bridge, from: "    func coverStart() {", to: "\n    }\n")
+        #expect(cover.contains("beginBackgroundTask(withName: \"octo-connect-start\")"))
+        let car = try Self.code("Octo/Playback/CarPlay.swift")
+        let row = try SourceText.slice(car, from: "    private func connectRow() -> CPListItem? {", to: "\n    }\n")
+        #expect(row.contains("await offers.tap(waitingAtMost: OfferRules.systemWaitCapMs)"))
+        #expect(!car.contains("offers.tap()?.value"))
+        let player = try Self.code("Octo/Player/Player.swift")
+        #expect(player.contains("return await ConnectBridge.systemResume() != SystemResume.none"))
+    }
+
+    @Test func theStripShowsAStartWithCancelAndItsStartingWords() throws {
+        let views = SourceText.squashed(try Self.code("Octo/Player/ConnectViews.swift"))
+        #expect(views.contains("case .moving(nil): FlowRow(spacing: 8) { chip(words.get(\"action.cancel\"), strong: false) { offers.cancel() } }"))
+        #expect(views.contains("ConnectStripWords.lines(offer, words, savedAgeMs: savedAgeMs(), starting: offers.starting)"))
+        #expect(views.components(separatedBy: "starting: connect.state.offers.starting").count == 3)
+    }
+
     @Test func aStriplessResumeTakenOverStartsNothingElse() throws {
         let actions = SourceText.squashed(try Self.code("Octo/System/SystemActions.swift"))
         #expect(actions.contains("switch await ConnectBridge.systemResume() { case .taken: player.noteExternalPlayStarted() return nil case .superseded: return nil case .none: break }"))

@@ -262,6 +262,13 @@ public final class ConnectController {
         }
     }
 
+    /// Tells the server the move `commandId` is still starting here, outside the commands carried
+    /// out one after another; nil when it could not be sent.
+    public func progress(commandId: String, fromDeviceId: String?) async -> ConnectAckReply? {
+        guard let t = transport() else { return nil }
+        return try? await t.progress(commandId: commandId, fromDeviceId: fromDeviceId)
+    }
+
     /// Sends this device's report; nothing while the stream is not online.
     @discardableResult
     public func publish(_ report: ConnectReport) async -> ConnectStateReply? {

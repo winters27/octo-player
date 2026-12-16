@@ -206,7 +206,7 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         var started: [ConnectLoadTransfer] = []
         var taken: [SavedQueueOffer] = []
         var abandoned = 0
-        var startsWith = true
+        var startsWith = ConnectResult.done
 
         init() {
             time.wallBase = ConnectOffersTests.base
@@ -215,7 +215,7 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
             offers = ConnectOffers(controller: controller, capabilities: { ConnectCapabilities(canReceivePlayback: true) })
             offers.startLocal = { [weak self] load in
                 self?.started.append(load)
-                return self?.startsWith ?? false
+                return self?.startsWith ?? .failed("failed")
             }
             offers.takeSaved = { [weak self] saved in self?.taken.append(saved) }
             offers.abandonStart = { [weak self] in self?.abandoned += 1 }
@@ -386,7 +386,7 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         #expect(r.started.isEmpty)
     }
 
-    @Test func aMoveHereThatNeverSoundsGivesUpAfterEightSecondsAndStopsItsStart() async {
+    @Test func nothingStartedIn8sSaysCantReach() async {
         let r = Rig()
         await r.online([Self.pc(live: false, playing: false)])
         let gate = ConnectGate()
@@ -394,9 +394,105 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         r.offers.tap()
         #expect(await r.until { r.transport.resumes.count == 1 })
         await r.time.advance(OfferRules.movingGiveUpMs + 100)
-        #expect(r.abandoned == 1)
-        #expect(r.offers.notice?.code == ConnectErrorCode.targetSlow)
+        #expect(r.offers.notice?.code == offerCantReach)
+        #expect(ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en)) == "Can't reach your server. Try again in a moment.")
+        #expect(!r.controller.selfMoveInFlight, "a late move from the take-here is refused")
+        #expect(r.offers.offer != .moving(nil))
         gate.open()
+    }
+
+    @Test func startingWordsShowAfter3s() async {
+        let r = Rig()
+        let en = OctoStrings.shared.forLocale(.en)
+        await r.online([Self.pc(live: false, playing: false)])
+        let gate = ConnectGate()
+        r.transport.resumeGate = gate
+        r.offers.tap()
+        #expect(await r.until { r.offers.offer == .moving(nil) })
+        await r.time.advance(OfferRules.startingWordsMs - 100)
+        #expect(!r.offers.starting)
+        #expect(ConnectStripWords.lines(r.offers.offer, en, starting: r.offers.starting)?.title == "Moving playback here...")
+        await r.time.advance(150)
+        #expect(r.offers.starting)
+        #expect(ConnectStripWords.lines(r.offers.offer, en, starting: r.offers.starting)?.title == "Still starting here...")
+        gate.open()
+        #expect(await r.until { r.offers.offer != .moving(nil) })
+        #expect(!r.offers.starting)
+
+        r.offers.movingTo("Kitchen")
+        await r.time.advance(OfferRules.startingWordsMs - 100)
+        #expect(ConnectStripWords.lines(r.offers.offer, en, starting: r.offers.starting)?.title == "Moving playback to Kitchen...")
+        await r.time.advance(150)
+        #expect(ConnectStripWords.lines(r.offers.offer, en, starting: r.offers.starting)?.title == "Still starting on Kitchen...")
+        #expect(ConnectStripWords.pill(ConnectView(), controlled: nil, movingTo: "Kitchen", starting: r.offers.starting, en)
+            == PillLook(text: "Still starting on Kitchen...", lit: false))
+        r.offers.movingTo(nil)
+        #expect(!r.offers.starting)
+    }
+
+    @Test func stripGiveUpCancelledOnceALocalStartBegins() async {
+        let r = Rig()
+        await r.online([Self.pc(live: false, playing: false)])
+        r.transport.resumeAnswer = ConnectResumeReply(ok: true, mode: ConnectResumeReply.local, action: ConnectLoadTransfer(queueTrackIds: ["s1"]))
+        let gate = ConnectGate()
+        let offers = r.offers!
+        r.offers.startLocal = { _ in
+            offers.startBegan(from: nil)
+            await gate.wait()
+            offers.startEnded(.done)
+            return .done
+        }
+        r.offers.tap()
+        #expect(await r.until { r.offers.offer == .moving(nil) && r.transport.resumes.count == 1 })
+        await r.time.advance(OfferRules.movingGiveUpMs + 4_000)
+        #expect(r.offers.notice == nil)
+        #expect(r.offers.offer == .moving(nil), "a start that began is never given up by the strip")
+        gate.open()
+        #expect(await r.until { r.offers.offer != .moving(nil) })
+        #expect(r.offers.notice == nil)
+    }
+
+    @Test func aFailedTakeHereStopsItsStartAndAStartAnswerSaysItsWords() async {
+        let r = Rig()
+        await r.online([Self.pc(live: false, playing: false)])
+        r.transport.resumeAnswer = ConnectResumeReply(errorCode: ConnectErrorCode.noPlace)
+        r.offers.tap()
+        #expect(await r.until { r.offers.notice != nil })
+        #expect(r.abandoned == 0, "nothing began here, so nothing is stopped")
+        let gate = ConnectGate()
+        r.transport.resumeGate = gate
+        r.transport.resumeAnswer = ConnectResumeReply(errorCode: ConnectErrorCode.targetSlow)
+        r.offers.tap()
+        #expect(await r.until { r.transport.resumes.count == 2 })
+        r.offers.startBegan(from: "c_tv")
+        gate.open()
+        #expect(await r.until { r.offers.notice != nil })
+        #expect(r.abandoned == 0, "another device's move here is not this take-here's start")
+        r.offers.startEnded(.failed(ConnectErrorCode.superseded))
+        r.transport.resumeGate = nil
+        r.offers.clearNotice()
+        r.transport.resumeAnswer = ConnectResumeReply(errorCode: ConnectErrorCode.targetSlow)
+        let held = ConnectGate()
+        r.transport.resumeGate = held
+        r.offers.tap()
+        #expect(await r.until { r.transport.resumes.count == 3 })
+        r.offers.startBegan(from: "c_me")
+        held.open()
+        #expect(await r.until { r.offers.notice != nil })
+        #expect(r.abandoned == 1, "a failure reply stops the start its take-here began")
+        #expect(ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en))
+            == "This device took too long to start, so the music stayed where it was.")
+        r.offers.startEnded(.failed(ConnectErrorCode.targetSlow))
+        r.transport.resumeGate = nil
+        r.transport.resumeAnswer = ConnectResumeReply(ok: true, mode: ConnectResumeReply.local, action: ConnectLoadTransfer(queueTrackIds: ["s1"]))
+        r.startsWith = .failed("not_playable", "This song can't play.")
+        r.offers.tap()
+        #expect(await r.until { r.offers.notice?.code == "not_playable" })
+        #expect(ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en)) == "This song can't play.")
+        r.startsWith = .failed(ConnectErrorCode.superseded)
+        r.offers.tap()
+        #expect(await r.until { r.started.count == 2 && r.offers.offer != .moving(nil) })
+        #expect(r.offers.notice == nil, "a newer play says nothing")
     }
 
     @Test func notNowHidesTheListeningSessionThroughSongChangesUntilANewSession() async {
