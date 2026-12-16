@@ -64,7 +64,7 @@ class DesktopConnectTest {
         val commands = CopyOnWriteArrayList<Pair<String, ConnectAction>>()
         val acks = CopyOnWriteArrayList<List<Any?>>()
         val reports = CopyOnWriteArrayList<ConnectReport>()
-        var left = 0
+        @Volatile var left = 0
 
         override suspend fun events(onEvent: suspend (ConnectEvent) -> Unit) {
             for (frame in frames) onEvent(frame)
@@ -120,10 +120,11 @@ class DesktopConnectTest {
 
     @Volatile private var clock = 0L
 
-    private fun rig(enabled: Boolean = true): Rig {
+    private fun rig(enabled: Boolean = true, songDelayMs: Long = 0): Rig {
         server.answer("savePlayQueue")
         server.answer("getPlayQueue")
         server.answerBy("getSong") { request ->
+            if (songDelayMs > 0) Thread.sleep(songDelayMs)
             val id = request.url.queryParameter("id").orEmpty()
             server.ok(""""song":${songJson(id, "Song " + id.removePrefix("s"))}""")
         }
@@ -321,6 +322,29 @@ class DesktopConnectTest {
         val refused = runBlocking { off.connect.executor.run(ConnectCommand("x", "phone", "Pixel", 1_000, ConnectAction.Play)) }
         assertEquals("remote_off", refused.errorCode)
         assertFalse(off.player.state.value.playing)
+    }
+
+    @Test
+    fun fourHundredSongsPutInTheQueueAreAnsweredBeforeEachIsLookedUp() {
+        val r = rig(songDelayMs = 100)
+        r.player.play(songs, 0)
+        val ids = (1..400).map { "n$it" }
+        val started = System.nanoTime()
+        val id = r.send(ConnectAction.PlayNext(ids))
+        waitFor { r.transport.acks.any { it[0] == id } }
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertEquals(true, r.transport.acks.first { it[0] == id }[2])
+        assertTrue("answered in $ms ms, well inside the server's 4 s", ms < 2_000)
+        assertEquals(ids, r.player.state.value.upcoming.take(400).map { it.song.id })
+        assertEquals("Song n1", r.player.state.value.upcoming.first().song.title)
+    }
+
+    @Test
+    fun turningRemoteControlOffSignsThisComputerOffAtOnce() {
+        val r = rig()
+        r.settings.update { it.copy(playback = it.playback.copy(connect = it.playback.connect.copy(enabled = false))) }
+        waitFor { r.transport.left == 1 }
+        assertFalse(r.connect.controller.isOnline)
     }
 
     @Test

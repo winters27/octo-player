@@ -161,9 +161,14 @@ class ConnectExecutor(
     }
 
     private suspend fun putIn(ids: List<String>, add: (List<Song>) -> Unit): ConnectResult {
-        val found = resolveAll(ids.filter { it.isNotBlank() })
-        if (found.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
-        return done { add(found) }
+        val wanted = ids.filter { it.isNotBlank() }
+        if (wanted.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
+        val first = song(wanted.first())
+        val songs = if (first != null) listOf(first) + wanted.drop(1).map(::placeholder) else resolveAll(wanted)
+        if (songs.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
+        add(songs)
+        fillLater(songs)
+        return ConnectResult.Ok
     }
 
     private suspend fun playTracks(action: ConnectAction.PlayTracks): ConnectResult {
