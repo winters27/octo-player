@@ -180,11 +180,11 @@ import Testing
         #expect(keepDetail(checked: true, KeepCounts(serverOnly: 12, done: 12)) == "All 12 on this phone")
         #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 0)) == keepDownloadedOff)
         #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 4))
-            == "4 of 12 already on this phone. Turn on to download the rest and keep them in step")
+            == "4 of 12 on this phone. Turn on for the rest")
         #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 0, total: 14))
-            == "2 of 14 already on this phone. Turn on to download the rest and keep them in step")
-        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 12)) == "All 12 already on this phone. Turn on to keep them here")
-        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 1, done: 1)) == "Its 1 song is already on this phone. Turn on to keep it here")
+            == "2 of 14 on this phone. Turn on for the rest")
+        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 12)) == "All 12 on this phone. Turn on to keep them")
+        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 1, done: 1)) == "Its 1 song is on this phone. Turn on to keep it")
     }
 
     @Test func songsThatCouldNotDownloadAreCountedSaidAndOfferedAgain() {

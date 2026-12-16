@@ -40,23 +40,23 @@ class PlaylistsLeadTest {
     @Test
     fun anOffKeepSwitchSaysWhatItDoesAndWhatIsAlreadyThere() {
         assertEquals(
-            "Download the songs only on your server, and keep them in step",
+            "Download its songs, and new ones as they come",
             keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 0)),
         )
         assertEquals(
-            "4 of 12 already on this phone. Turn on to download the rest and keep them in step",
+            "4 of 12 on this phone. Turn on for the rest",
             keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 4)),
         )
         assertEquals(
-            "2 of 14 already on this phone. Turn on to download the rest and keep them in step",
+            "2 of 14 on this phone. Turn on for the rest",
             keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 0, total = 14)),
         )
         assertEquals(
-            "All 12 already on this phone. Turn on to keep them here",
+            "All 12 on this phone. Turn on to keep them",
             keepDetail(checked = false, counts = KeepCounts(serverOnly = 12, done = 12)),
         )
         assertEquals(
-            "Its 1 song is already on this phone. Turn on to keep it here",
+            "Its 1 song is on this phone. Turn on to keep it",
             keepDetail(checked = false, counts = KeepCounts(serverOnly = 1, done = 1)),
         )
     }

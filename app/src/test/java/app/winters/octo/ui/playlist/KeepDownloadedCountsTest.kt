@@ -77,7 +77,7 @@ class KeepDownloadedCountsTest {
         assertEquals(1, bCounts.onTheirWay)
         assertEquals("3 of 5 on this phone. 1 couldn't download", keepDetail(checked = true, counts = bCounts))
         assertEquals(
-            "3 of 5 already on this phone. Turn on to download the rest and keep them in step",
+            "3 of 5 on this phone. Turn on for the rest",
             keepDetail(checked = false, counts = bCounts),
         )
         assertEquals(listOf(s4), db.listsDao().ids(rawQuery(playlistKeepCountsSql().failedIds, listOf(SqlValue.Text("pB")))))
@@ -128,7 +128,7 @@ class KeepDownloadedCountsTest {
         assertEquals(KeepCounts(serverOnly = 2, done = 1, total = 2), aCounts)
         assertEquals(KeepCounts(serverOnly = 2, done = 2, total = 2), queryKeepCounts("pB"))
         assertEquals(
-            "1 of 2 already on this phone. Turn on to download the rest and keep them in step",
+            "1 of 2 on this phone. Turn on for the rest",
             keepDetail(checked = false, counts = aCounts),
         )
     }
