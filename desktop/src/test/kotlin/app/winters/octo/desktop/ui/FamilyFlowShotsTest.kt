@@ -22,6 +22,8 @@ import app.winters.octo.subsonic.FamilyPreset
 import app.winters.octo.ui.family.ADD_SOMEONE
 import app.winters.octo.ui.family.FAMILY
 import app.winters.octo.ui.family.LinkReach
+import app.winters.octo.ui.family.SEE_ALL
+import app.winters.octo.ui.family.inviteReachLabel
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import org.junit.Assume.assumeTrue
@@ -109,7 +111,7 @@ class FamilyFlowShotsTest {
                         rig.shot(scene, "$at/member-plan", 1_500)
                         open("plan")
                         rig.shot(scene, null, 600)
-                        scene.press(app.winters.octo.ui.family.SEE_ALL)
+                        scene.press(SEE_ALL)
                         rig.shot(scene, "$at/member-plan-all", 1_000)
                         open(LEAVE)
                         rig.shot(scene, "$at/leave", 1_500)
@@ -145,7 +147,7 @@ class FamilyFlowShotsTest {
 
                         open("members") { app.family.addMember("sam", "Sam", FamilyPreset.Kid) }
                         rig.shot(scene, "$at/invite", 2_500)
-                        scene.press(app.winters.octo.ui.family.inviteReachLabel(LinkReach.Home))
+                        scene.press(inviteReachLabel(LinkReach.Home))
                         rig.shot(scene, "$at/invite-at-home", 1_200)
                         SwingUtilities.invokeAndWait {
                             app.popups.close()
