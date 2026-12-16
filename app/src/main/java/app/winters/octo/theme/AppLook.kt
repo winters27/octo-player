@@ -14,8 +14,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import app.winters.octo.design.material.MaterialKit
+import app.winters.octo.i18n.OctoStrings
 
-const val MATERIAL_LOOK = "Material You"
+val MATERIAL_LOOK: String get() = OctoStrings.t("theme.material")
 
 enum class AppLook {
     Octo,

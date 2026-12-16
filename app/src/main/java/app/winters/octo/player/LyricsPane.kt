@@ -81,6 +81,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.winters.octo.design.OctoType
 import app.winters.octo.design.Spinner
+import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.lyrics.LyricLine
 import app.winters.octo.lyrics.LyricWord
 import app.winters.octo.lyrics.Lyrics
@@ -259,6 +260,7 @@ fun LyricsPane(
         timing.reduceMotion.collectAsStateWithLifecycle().value ||
         rememberSystemReduceMotion()
     val seekSync = LocalSeekSync.current
+    val strings = LocalOctoStrings.current
     Crossfade(
         targetState = state,
         animationSpec = if (calm) snap() else tween(300),
@@ -275,7 +277,7 @@ fun LyricsPane(
                     val chosen = look
                     val flowingKey = remember { Any() }
                     when {
-                        lyrics.instrumental -> Quiet("Instrumental")
+                        lyrics.instrumental -> Quiet(strings["lyrics.instrumental"])
                         // The style is not known yet: nothing, for a moment.
                         lyrics.synced && chosen == null -> Unit
                         lyrics.synced && chosen != null && flowing -> FlowingLyrics(
@@ -309,18 +311,18 @@ fun LyricsPane(
                     }
                 }
             }
-            LyricsState.None -> Quiet("No lyrics for this song")
+            LyricsState.None -> Quiet(strings["lyrics.none"])
             // Not "no lyrics": the lookup could not finish. It is tried again
             // on its own when the network comes back, or here with a tap.
             is LyricsState.Failed -> {
                 val retry: LyricsRetryViewModel = hiltViewModel()
-                Quiet("Couldn't load lyrics, tap to retry", onTap = { retry.retry(shown.trackId) })
+                Quiet(strings["lyrics.failed_retry"], onTap = { retry.retry(shown.trackId) })
             }
-            LyricsState.HiddenForSong -> Quiet("Lyrics are hidden for this song")
+            LyricsState.HiddenForSong -> Quiet(strings["lyrics.hidden_for_song"])
             LyricsState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (!calm) Spinner(size = 24.dp, color = LocalContentColor.current.copy(alpha = 0.72f))
-                    Text("Loading lyrics", style = OctoType.body, color = quietColor(), textAlign = TextAlign.Center)
+                    Text(strings["lyrics.loading"], style = OctoType.body, color = quietColor(), textAlign = TextAlign.Center)
                 }
             }
             LyricsState.Hidden -> Box(Modifier.fillMaxSize())

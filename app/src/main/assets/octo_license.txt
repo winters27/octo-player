@@ -12,7 +12,7 @@ Versions up to and including 1.16.0 were released under the GNU General Public
 License, version 3, and stay available under it.
 
 Third-party components in Octo Player are licensed separately by their own
-authors. "Octo" and the octopus logo are trademarks; see TRADEMARK.md.
+authors. "Octo" and the octopus logo are trademarks; see Trademarks below.
 
 For a commercial license, open an issue at
 https://github.com/winters27/octo-player/issues.
@@ -42,7 +42,7 @@ PolyForm Noncommercial License 1.0.0 gives you.
 
    You may fork Octo Player, modify it, publish your fork, and distribute
    builds of it, provided you do not charge for it and you keep this LICENSE
-   file with it. The name and logo have rules of their own in TRADEMARK.md.
+   file with it. The name and logo have rules of their own under Trademarks below.
 
 4. DONATIONS AND SPONSORSHIP FOR A FORK ARE PERMITTED.
 

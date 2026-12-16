@@ -48,9 +48,9 @@ struct LyricsMenuItems: View {
     private func sourceLine(_ state: LyricsState) -> String {
         switch state {
         case .found(_, let lyrics): lyrics.sourceLine()
-        case .hiddenForSong: "Lyrics are hidden for this song"
+        case .hiddenForSong: OctoStrings.t("lyrics.hidden_for_song")
         case .none: "No lyrics found for this song"
-        case .failed: "Couldn't load lyrics"
+        case .failed: OctoStrings.t("lyrics.failed")
         case .loading, .hidden: "Looking for lyrics"
         }
     }

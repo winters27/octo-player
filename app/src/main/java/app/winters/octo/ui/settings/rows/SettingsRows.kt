@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import app.winters.octo.design.LineSlider
 import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
+import app.winters.octo.ui.material.MaterialChevron
 import app.winters.octo.ui.material.MaterialGroup
 import app.winters.octo.ui.material.MaterialIconTile
 import app.winters.octo.design.OctoIcons
@@ -516,10 +518,17 @@ fun CategoryRow(@DrawableRes icon: Int, title: String, summary: String, mark: St
     }
 }
 
+/** Test tag on the chevron that marks a row opening a page or a sheet, in either look. */
+const val ROW_CHEVRON_TAG = "row-chevron"
+
 @Composable
 fun RowChevron(size: Dp = 20.dp, enabled: Boolean = true) {
-    if (LocalLookKit.current != null) return
-    Icon(octoIcon(OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(size).alpha(if (enabled) 1f else 0.5f))
+    val mark = Modifier.size(size).testTag(ROW_CHEVRON_TAG)
+    if (LocalLookKit.current != null) {
+        MaterialChevron(mark, enabled)
+        return
+    }
+    Icon(octoIcon(OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = mark.alpha(if (enabled) 1f else 0.5f))
 }
 
 // A row's icon on a small tinted tile, so a list of pages reads at a glance.

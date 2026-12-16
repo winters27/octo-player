@@ -51,6 +51,7 @@ import app.winters.octo.design.PopupPadding
 import app.winters.octo.design.Separator
 import app.winters.octo.design.Spinner
 import app.winters.octo.design.TextAction
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.design.Txt
 import app.winters.octo.design.hoverLift
 import app.winters.octo.lyrics.Lyrics
@@ -84,7 +85,7 @@ fun LyricsView(app: AppState, modifier: Modifier = Modifier, textColor: Color = 
                 val outputOffset = outputTimingOf(device?.let { settings.lyrics.outputOffsets[it] }, bluetooth).ms + screenLead
                 val offset = settings.lyrics.offsets[song.id] ?: 0L
                 when {
-                    lyrics.instrumental -> Quiet("Instrumental", textColor)
+                    lyrics.instrumental -> Quiet(OctoStrings.t("lyrics.instrumental"), textColor)
                     lyrics.synced -> FlowingLyrics(
                         lyrics,
                         playing = player.playing,
@@ -101,9 +102,9 @@ fun LyricsView(app: AppState, modifier: Modifier = Modifier, textColor: Color = 
                     else -> PlainLyrics(lyrics.lines.map { it.text }, textColor)
                 }
             }
-            answer == LyricsAnswer.None -> Quiet("No lyrics for this song", textColor)
-            answer == LyricsAnswer.Hidden -> Quiet("Lyrics are hidden for this song", textColor)
-            else -> Quiet("Couldn't load lyrics. Click to try again.", textColor) { model.sources.refresh(song.id) }
+            answer == LyricsAnswer.None -> Quiet(OctoStrings.t("lyrics.none"), textColor)
+            answer == LyricsAnswer.Hidden -> Quiet(OctoStrings.t("lyrics.hidden_for_song"), textColor)
+            else -> Quiet(OctoStrings.t("lyrics.failed_retry_click"), textColor) { model.sources.refresh(song.id) }
         }
     }
 }
@@ -155,9 +156,9 @@ fun openLyricsMenu(app: AppState, song: Song, anchor: IntRect) {
         Txt(
             when (answer) {
                 is LyricsAnswer.Found -> sourceLine(answer.lyrics)
-                LyricsAnswer.Hidden -> "Lyrics are hidden for this song"
+                LyricsAnswer.Hidden -> OctoStrings.t("lyrics.hidden_for_song")
                 LyricsAnswer.None -> "No lyrics found for this song"
-                LyricsAnswer.Failed -> "Couldn't load lyrics"
+                LyricsAnswer.Failed -> OctoStrings.t("lyrics.failed")
                 null -> "Looking for lyrics"
             },
             OctoType.caption,
@@ -379,7 +380,7 @@ private fun OptionRow(option: LyricsOption, showing: Boolean, onClick: () -> Uni
         }
         val about = listOf(option.detail, option.kind.label).filter(String::isNotBlank).joinToString(" · ")
         if (about.isNotEmpty()) Txt(about, OctoType.caption, OctoColors.TextMuted, maxLines = 2)
-        val preview = if (option.kind == LyricsKind.Instrumental) listOf("Instrumental") else option.preview
+        val preview = if (option.kind == LyricsKind.Instrumental) listOf(OctoStrings.t("lyrics.instrumental")) else option.preview
         preview.forEach { Txt(it, OctoType.caption, OctoColors.TextSecondary) }
     }
 }

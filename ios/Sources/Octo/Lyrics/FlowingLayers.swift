@@ -274,7 +274,7 @@ final class FlowingLayerView: UIView {
             let element = LineElement(accessibilityContainer: self)
             element.index = index
             element.view = self
-            element.accessibilityLabel = line.isInterlude ? "Instrumental"
+            element.accessibilityLabel = line.isInterlude ? OctoStrings.t("lyrics.instrumental")
                 : [line.text, line.translation].compactMap { $0 }.joined(separator: ". ")
             let state = engine.states[index]
             let box = layout.lines[index]

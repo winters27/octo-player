@@ -79,7 +79,7 @@ struct LyricsPane: View {
             FadedEdges {
                 Group {
                     if lyrics.instrumental {
-                        QuietLyrics(text: "Instrumental", ink: ink)
+                        QuietLyrics(text: OctoStrings.t("lyrics.instrumental"), ink: ink)
                     } else if lyrics.synced && flowing {
                         FlowingHost(lyrics: lyrics, songOffsetMs: songOffset, outputOffsetMs: outputOffset, ink: ink,
                                     calm: calm)
@@ -92,18 +92,18 @@ struct LyricsPane: View {
             }
             .padding(.horizontal, flowing ? -edgeBleed : 0)
         case .none:
-            QuietLyrics(text: "No lyrics for this song", ink: ink)
+            QuietLyrics(text: OctoStrings.t("lyrics.none"), ink: ink)
         case .failed(let trackId):
             // Not "no lyrics": the lookup could not finish. It is tried again on its own when the
             // network comes back, or here with a tap.
-            QuietLyrics(text: "Couldn't load lyrics, tap to retry", ink: ink) { store.retry(trackId) }
+            QuietLyrics(text: OctoStrings.t("lyrics.failed_retry"), ink: ink) { store.retry(trackId) }
         case .hiddenForSong:
-            QuietLyrics(text: "Lyrics are hidden for this song", ink: ink)
+            QuietLyrics(text: OctoStrings.t("lyrics.hidden_for_song"), ink: ink)
         case .loading:
             ProgressView()
                 .tint(ink.opacity(0.6))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel("Loading lyrics")
+                .accessibilityLabel(OctoStrings.t("lyrics.loading"))
         case .hidden:
             Color.clear
         }
@@ -652,7 +652,7 @@ private struct GapDots: View {
         .padding(.vertical, 10)
         .contentShape(Rectangle())
         .onTapGesture(perform: tap)
-        .accessibilityLabel("Instrumental")
+        .accessibilityLabel(OctoStrings.t("lyrics.instrumental"))
         .accessibilityAddTraits(.isButton)
     }
 }

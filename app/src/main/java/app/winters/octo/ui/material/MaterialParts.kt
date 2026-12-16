@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -116,6 +117,20 @@ fun MaterialGroup(
         footer?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) }
     }
 }
+
+/** A link row's trailing chevron in the Material look, in the scheme's quiet ink, dimmed as Material dims a disabled row. */
+@Composable
+fun MaterialChevron(modifier: Modifier, enabled: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Icon(
+        octoIcon(OctoIcons.Chevron),
+        contentDescription = null,
+        tint = colors.onSurfaceVariant,
+        modifier = modifier.alpha(if (enabled) 1f else DisabledContentAlpha),
+    )
+}
+
+private const val DisabledContentAlpha = 0.38f
 
 @Composable
 fun MaterialIconTile(@DrawableRes icon: Int) {

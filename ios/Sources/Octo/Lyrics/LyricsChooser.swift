@@ -260,7 +260,7 @@ private struct CandidateRow: View {
                     if !detail.isEmpty {
                         Text(detail).font(.octoCaption).foregroundStyle(OctoColor.textMuted).lineLimit(2)
                     }
-                    let preview = candidate.kind == .instrumental ? ["Instrumental"] : candidate.preview
+                    let preview = candidate.kind == .instrumental ? [OctoStrings.t("lyrics.instrumental")] : candidate.preview
                     if !preview.isEmpty {
                         Text(preview.joined(separator: "\n")).font(.octoCaption).foregroundStyle(OctoColor.textSecondary).lineLimit(2)
                             .padding(.top, 4)

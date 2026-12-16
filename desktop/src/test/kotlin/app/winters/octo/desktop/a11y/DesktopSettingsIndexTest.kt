@@ -1,9 +1,14 @@
 package app.winters.octo.desktop.a11y
 
+import app.winters.octo.design.DesktopType
+import app.winters.octo.design.MonoFontFamily
 import app.winters.octo.desktop.nav.SettingsKey
 import app.winters.octo.desktop.pages.DesktopSettingsIndex
 import app.winters.octo.desktop.pages.SettingsHere
+import app.winters.octo.desktop.pages.legalFace
 import app.winters.octo.desktop.pages.readOctoLicenseText
+import app.winters.octo.desktop.pages.readOctoTrademarkText
+import app.winters.octo.legal.LegalText
 import app.winters.octo.desktop.pages.searchDesktopSettings
 import app.winters.octo.desktop.pages.settingsCardOf
 import app.winters.octo.desktop.pages.settingsIndexFor
@@ -195,11 +200,34 @@ class DesktopSettingsIndexTest {
 
     @Test
     fun theBundledOctoLicenseMatchesTheRepoRootLicense() {
-        val canonical = File("../LICENSE").readText().replace("\r\n", "\n").replace("\r", "\n")
+        val canonical = LegalText.lines(File("../LICENSE").readText())
         val bundled = readOctoLicenseText()
         assertTrue(bundled.isNotBlank())
         assertTrue(bundled.contains("PolyForm Noncommercial License 1.0.0"))
-        assertEquals(canonical, bundled)
+        assertTrue("the repo LICENSE still points at TRADEMARK.md", canonical.contains("TRADEMARK.md"))
+        assertFalse("the app's copy points at the sheet's Trademarks section instead", bundled.contains("TRADEMARK.md"))
+        assertEquals(
+            canonical
+                .replace("; see TRADEMARK.md.", "; see Trademarks below.")
+                .replace("of their own in TRADEMARK.md.", "of their own under Trademarks below."),
+            bundled,
+        )
+    }
+
+    @Test
+    fun theBundledTrademarkNoticeMatchesTheRepoTrademarkFile() {
+        val canonical = File("../TRADEMARK.md").readText()
+        assertEquals(LegalText.trademark(canonical), readOctoTrademarkText())
+        assertTrue(readOctoTrademarkText().contains("trademarks of Brandon Winters"))
+        assertFalse("links read as their words", readOctoTrademarkText().contains("]("))
+    }
+
+    @Test
+    fun theLicenseReadsInMonospaceUpToThirtyPercentLargerTextThenInTheBodyFace() {
+        assertEquals(MonoFontFamily, legalFace(1.0f).fontFamily)
+        assertEquals(MonoFontFamily, legalFace(1.3f).fontFamily)
+        assertEquals(DesktopType.meta.fontFamily, legalFace(1.5f).fontFamily)
+        assertEquals(legalFace(1.0f).fontSize, legalFace(1.5f).fontSize)
     }
 
     private companion object {

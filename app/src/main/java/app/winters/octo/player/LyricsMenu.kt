@@ -58,6 +58,7 @@ import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.design.SelectedFill
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.lyrics.CandidateOrigin
 import app.winters.octo.lyrics.CandidateSearch
 import app.winters.octo.lyrics.LyricsCandidate
@@ -294,9 +295,9 @@ fun LyricsMenu(
 // Where the lyrics came from, in plain words, at the top of the menu.
 private fun sourceLine(state: LyricsState): String = when (state) {
     is LyricsState.Found -> state.lyrics.sourceLine()
-    LyricsState.HiddenForSong -> "Lyrics are hidden for this song"
+    LyricsState.HiddenForSong -> OctoStrings.t("lyrics.hidden_for_song")
     LyricsState.None -> "No lyrics found for this song"
-    is LyricsState.Failed -> "Couldn't load lyrics"
+    is LyricsState.Failed -> OctoStrings.t("lyrics.failed")
     LyricsState.Loading, LyricsState.Hidden -> "Looking for lyrics"
 }
 
@@ -608,7 +609,7 @@ private fun CandidateRow(
                     if (detail.isNotEmpty()) {
                         Text(detail, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    val preview = if (candidate.kind == LyricsKind.Instrumental) listOf("Instrumental") else candidate.preview
+                    val preview = if (candidate.kind == LyricsKind.Instrumental) listOf(OctoStrings.t("lyrics.instrumental")) else candidate.preview
                     if (preview.isNotEmpty()) {
                         Text(
                             preview.joinToString("\n"),

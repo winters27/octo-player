@@ -690,7 +690,7 @@ object SettingsIndex {
     val OctoLicense = add(
         "octo_license", SettingsPage.About, "Octo license", "PolyForm Noncommercial 1.0.0 and trademark notice",
         listOf("license", "polyform", "noncommercial", "trademark", "legal", "terms", "лицензия"),
-        section = "Licenses", titleKey = "about.octo_license", sectionKey = "about.licenses",
+        section = "Licenses", titleKey = "about.octo_license", summaryKey = "about.octo_license_summary", sectionKey = "about.licenses",
     )
 
     val all: List<SettingEntry> get() = registered

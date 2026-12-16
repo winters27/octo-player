@@ -7,8 +7,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import app.winters.octo.design.POPUP_TAG
 import app.winters.octo.desktop.nav.SettingsKey
+import app.winters.octo.desktop.pages.octoLegalCopyText
 import app.winters.octo.desktop.pages.openOctoLicense
 import app.winters.octo.desktop.pages.readOctoLicenseText
+import app.winters.octo.desktop.pages.readOctoTrademarkText
 import app.winters.octo.desktop.system.DesktopServices
 import app.winters.octo.desktop.system.TextClipboard
 import org.junit.Assert.assertEquals
@@ -88,7 +90,9 @@ class OctoLicenseDialogTest {
                 val copyButton = s.nodes(merged = true).last { it.name() == "Copy" && it.clickable }
                 s.onUi { copyButton.config[SemanticsActions.OnClick].action?.invoke() }
                 s.render(4)
-                assertEquals(readOctoLicenseText(), copiedText)
+                assertEquals(octoLegalCopyText(), copiedText)
+                assertTrue("the copy starts with the license", copiedText!!.startsWith(readOctoLicenseText().trimEnd()))
+                assertTrue("the copy ends with the trademark notice", copiedText!!.trimEnd().endsWith(readOctoTrademarkText().trimEnd()))
                 assertEquals("Copied the license.", s.app.notice)
 
                 val closeButton = s.nodes(merged = true).last { it.name() == "Close" && it.clickable }

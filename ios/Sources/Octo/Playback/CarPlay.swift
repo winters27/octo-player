@@ -619,7 +619,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
                     if loaded > 0 {
                         await self.presentNowPlaying()
                     } else {
-                        self.showAlert("No songs to play")
+                        self.showAlert(OctoStrings.t("carplay.no_songs_to_play"))
                     }
                 })
                 quickItems.append(item(OctoStrings.t("carplay.recently_added"), OctoStrings.t("carplay.play_newest"), nil, symbol: "clock.arrow.circlepath") { [weak self] in
@@ -1012,11 +1012,11 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         let ids = tracks.map(\.id)
         var actionRows: [CPListTemplateItem] = []
         if !ids.isEmpty {
-            actionRows.append(item("Play", songCount(tracks.count), nil, symbol: "play.fill") { [weak self] in
+            actionRows.append(item(OctoStrings.t("action.play"), songCount(tracks.count), nil, symbol: "play.fill") { [weak self] in
                 await self?.play(ids, from: 0, name: title, shuffled: false)
             })
             if ids.count > 1 {
-                actionRows.append(item("Shuffle", songCount(tracks.count), nil, symbol: "shuffle") { [weak self] in
+                actionRows.append(item(OctoStrings.t("action.shuffle"), songCount(tracks.count), nil, symbol: "shuffle") { [weak self] in
                     await self?.play(ids, from: 0, name: title, shuffled: true)
                 })
             }
@@ -1034,11 +1034,11 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
 
         let sections = boundedSections([
             (nil, actionRows),
-            (tracks.isEmpty ? nil : "Songs", songRows),
+            (tracks.isEmpty ? nil : OctoStrings.t("carplay.songs"), songRows),
         ])
         let page = CPListTemplate(title: title, sections: sections)
         if tracks.isEmpty {
-            page.emptyViewTitleVariants = ["No songs"]
+            page.emptyViewTitleVariants = [OctoStrings.t("library.empty_songs")]
         }
         registerTrackedRows(tracked, for: page)
         activeDetailId = detailId
@@ -1076,11 +1076,11 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         var actionRows: [CPListTemplateItem] = []
         if !allIds.isEmpty {
             let count = songCount(allIds.count)
-            actionRows.append(item("Play all", count, nil, symbol: "play.fill") { [weak self] in
+            actionRows.append(item(OctoStrings.t("action.play_all"), count, nil, symbol: "play.fill") { [weak self] in
                 await self?.play(allIds, from: 0, name: artist.name, shuffled: false)
             })
             if allIds.count > 1 {
-                actionRows.append(item("Shuffle", count, nil, symbol: "shuffle") { [weak self] in
+                actionRows.append(item(OctoStrings.t("action.shuffle"), count, nil, symbol: "shuffle") { [weak self] in
                     await self?.play(allIds, from: 0, name: artist.name, shuffled: true)
                 })
             }
@@ -1090,11 +1090,11 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         let albumRows: [CPListTemplateItem] = CarPlayLimits.clamp(albumsOf, limit: albumBudget).map(albumItem)
         let sections = boundedSections([
             (nil, actionRows),
-            (albumRows.isEmpty ? nil : "Albums", albumRows),
+            (albumRows.isEmpty ? nil : OctoStrings.t("carplay.albums"), albumRows),
         ])
         let page = CPListTemplate(title: artist.name, sections: sections)
         if actionRows.isEmpty && albumRows.isEmpty {
-            page.emptyViewTitleVariants = ["No albums yet"]
+            page.emptyViewTitleVariants = [OctoStrings.t("carplay.empty_albums")]
         }
         activeDetailId = detailId
         activeDetailTemplate = page
@@ -1108,7 +1108,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         let rows: [CPListTemplateItem] = CarPlayLimits.clamp(list, limit: maxItems).map(albumItem)
         let page = CPListTemplate(title: title, sections: boundedSections([(nil, rows)]))
         if rows.isEmpty {
-            page.emptyViewTitleVariants = ["No albums"]
+            page.emptyViewTitleVariants = [OctoStrings.t("carplay.empty_albums")]
         }
         activeDetailId = detailId
         activeDetailTemplate = page
@@ -1137,14 +1137,15 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         }
 
         let ids = tracks.map(\.id)
+        let downloaded = OctoStrings.t("carplay.downloaded")
         var actionRows: [CPListTemplateItem] = []
         if !ids.isEmpty {
-            actionRows.append(item("Play all", songCount(tracks.count), nil, symbol: "play.fill") { [weak self] in
-                await self?.play(ids, from: 0, name: "Downloaded", shuffled: false)
+            actionRows.append(item(OctoStrings.t("action.play_all"), songCount(tracks.count), nil, symbol: "play.fill") { [weak self] in
+                await self?.play(ids, from: 0, name: downloaded, shuffled: false)
             })
             if ids.count > 1 {
-                actionRows.append(item("Shuffle", songCount(tracks.count), nil, symbol: "shuffle") { [weak self] in
-                    await self?.play(ids, from: 0, name: "Downloaded", shuffled: true)
+                actionRows.append(item(OctoStrings.t("action.shuffle"), songCount(tracks.count), nil, symbol: "shuffle") { [weak self] in
+                    await self?.play(ids, from: 0, name: downloaded, shuffled: true)
                 })
             }
         }
@@ -1162,7 +1163,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         var albumRows: [CPListTemplateItem] = []
         for albumId in visibleAlbumKeys {
             guard let albumTracks = grouped[albumId], let first = albumTracks.first else { continue }
-            let title = first.album.isEmpty ? "Unknown album" : first.album
+            let title = first.album.isEmpty ? OctoStrings.t("common.unknown_album") : first.album
             let subtitle = first.artist.isEmpty ? songCount(albumTracks.count) : "\(first.artist) \u{00B7} \(songCount(albumTracks.count))"
             albumRows.append(item(title, subtitle, first.artwork, symbol: "square.stack") { [weak self] in
                 await self?.pushTrackList(title: title, detailId: "downloaded-album:\(albumId)", tracks: albumTracks)
@@ -1174,7 +1175,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         let visibleTracks = CarPlayLimits.clamp(tracks, limit: remaining)
         let songRows: [CPListTemplateItem] = visibleTracks.enumerated().map { index, track in
             let row = trackItem(track) { [weak self] in
-                await self?.play(ids, from: index, name: "Downloaded")
+                await self?.play(ids, from: index, name: downloaded)
             }
             tracked.append((track.id, row))
             return row
@@ -1182,13 +1183,13 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
 
         var specs: [(header: String?, items: [CPListTemplateItem])] = []
         if !actionRows.isEmpty { specs.append((nil, actionRows)) }
-        if !albumRows.isEmpty { specs.append(("Albums", albumRows)) }
-        if !songRows.isEmpty { specs.append(("Songs", songRows)) }
+        if !albumRows.isEmpty { specs.append((OctoStrings.t("carplay.albums"), albumRows)) }
+        if !songRows.isEmpty { specs.append((OctoStrings.t("carplay.songs"), songRows)) }
 
-        let page = CPListTemplate(title: "Downloaded", sections: boundedSections(specs))
+        let page = CPListTemplate(title: downloaded, sections: boundedSections(specs))
         if tracks.isEmpty {
-            page.emptyViewTitleVariants = ["No downloaded music"]
-            page.emptyViewSubtitleVariants = ["Download albums or songs on your iPhone for offline listening."]
+            page.emptyViewTitleVariants = [OctoStrings.t("carplay.empty_downloaded")]
+            page.emptyViewSubtitleVariants = [OctoStrings.t("carplay.empty_downloaded_help")]
         }
         registerTrackedRows(tracked, for: page)
         activeDetailId = detailId
@@ -1224,7 +1225,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
 
         let template = CPNowPlayingTemplate.shared
         template.isUpNextButtonEnabled = state.isUpNextEnabled
-        template.upNextTitle = "Up Next"
+        template.upNextTitle = OctoStrings.t("carplay.up_next")
         template.isAlbumArtistButtonEnabled = state.isAlbumArtistEnabled
 
         let isRadioActive = player.activeRadio?.kind == .explicitRadio
@@ -1283,7 +1284,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         let trackId = item.trackId
         guard !askingDownloadTrackIds.contains(trackId) else { return }
         if data?.connectivity.online == false {
-            showAlert("Cannot add song while offline")
+            showAlert(OctoStrings.t("carplay.add_offline"))
             return
         }
         askingDownloadTrackIds.insert(trackId)
@@ -1295,7 +1296,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             guard !self.stopped else { return }
             self.updateNowPlaying()
             if let result, !result.asked {
-                self.showAlert(result.refusal ?? result.error ?? "Could not add song")
+                self.showAlert(result.refusal ?? result.error ?? OctoStrings.t("carplay.add_failed"))
             }
         }
     }
@@ -1303,7 +1304,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     private func startRadioFromCurrent() {
         guard !stopped, !player.radioBusy, let current = player.current else { return }
         if data?.connectivity.online == false {
-            showAlert("Radio needs an internet connection")
+            showAlert(OctoStrings.t("carplay.radio_offline"))
             return
         }
         Task { @MainActor [weak self] in
@@ -1312,7 +1313,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             await self.player.startRadio(from: current)
             guard !self.stopped else { return }
             if self.player.activeRadio?.id == beforeSession {
-                self.showAlert("Could not start radio for \(current.title)")
+                self.showAlert(OctoStrings.t("carplay.radio_failed", ["title": current.title]))
             }
         }
     }
@@ -1339,8 +1340,8 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             fillUpNext(existing)
             return
         }
-        let list = CPListTemplate(title: "Up Next", sections: [])
-        list.emptyViewTitleVariants = ["Up Next is empty"]
+        let list = CPListTemplate(title: OctoStrings.t("carplay.up_next"), sections: [])
+        list.emptyViewTitleVariants = [OctoStrings.t("carplay.empty_queue")]
         fillUpNext(list)
         upNextTemplate = list
         await push(list, animated: true)
@@ -1594,7 +1595,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
 
     private func play(_ ids: [String], from index: Int, name: String? = nil, shuffled: Bool = false) async {
         guard !ids.isEmpty else {
-            showAlert("Nothing to play")
+            showAlert(OctoStrings.t("carplay.nothing_to_play"))
             return
         }
         let loaded = await player.playNow(ids: ids, from: index, name: name, shuffled: shuffled)
@@ -1602,14 +1603,14 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         if loaded > 0 {
             await presentNowPlaying()
         } else {
-            showAlert("Nothing to play")
+            showAlert(OctoStrings.t("carplay.nothing_to_play"))
         }
     }
 
     private func playStation(_ station: Station) async {
         guard !stopped, let data else { return }
         if !data.connectivity.online {
-            showAlert("Cannot start \(station.name) while offline")
+            showAlert(OctoStrings.t("carplay.station_offline", ["name": station.name]))
             return
         }
         if case .playStream = stationTap(station) {
@@ -1638,7 +1639,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             if loaded > 0 {
                 await presentNowPlaying()
             } else {
-                showAlert("Could not start \(station.name)")
+                showAlert(OctoStrings.t("carplay.station_failed", ["name": station.name]))
             }
             return
         }
@@ -1646,7 +1647,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             let tracks = try await data.discovery.stationSongs(station.id)
             guard !Task.isCancelled, !stopped else { return }
             guard !tracks.isEmpty else {
-                showAlert("Nothing is playing on \(station.name) right now")
+                showAlert(OctoStrings.t("carplay.station_silent", ["name": station.name]))
                 return
             }
             let loaded = await player.playServerListNow(tracks.map(\.asSong), id: station.id, name: station.name, octoGroup: station.octoGroup)
@@ -1654,18 +1655,18 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             if loaded > 0 {
                 await presentNowPlaying()
             } else {
-                showAlert("Could not start \(station.name)")
+                showAlert(OctoStrings.t("carplay.station_failed", ["name": station.name]))
             }
         } catch {
             guard !Task.isCancelled, !stopped else { return }
-            showAlert("Could not start \(station.name)")
+            showAlert(OctoStrings.t("carplay.station_failed", ["name": station.name]))
         }
     }
 
     /// Shows a brief dismissible alert directly on CarPlay instead of phone-only toasts.
     private func showAlert(_ title: String) {
         guard !stopped, let interface else { return }
-        let ok = CPAlertAction(title: "OK", style: .default) { [weak interface] _ in
+        let ok = CPAlertAction(title: OctoStrings.t("common.ok"), style: .default) { [weak interface] _ in
             MainActor.assumeIsolated {
                 interface?.dismissTemplate(animated: true, completion: { _, _ in })
             }

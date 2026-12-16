@@ -1,6 +1,8 @@
 package app.winters.octo.ui.settings
 
+import androidx.compose.ui.text.font.FontFamily
 import app.winters.octo.diagnostics.BugDetailsFiles
+import app.winters.octo.legal.LegalText
 import java.io.File
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -12,6 +14,12 @@ import org.junit.Test
 
 // The long dash, which the app's words never use.
 private val EM_DASH = Char(0x2014)
+
+// The repo's LICENSE as the apps bundle it: its pointers to TRADEMARK.md, a
+// file the app cannot open, name the sheet's Trademarks section below.
+private fun licenseAsBundled(license: String) = license
+    .replace("; see TRADEMARK.md.", "; see Trademarks below.")
+    .replace("of their own in TRADEMARK.md.", "of their own under Trademarks below.")
 
 class SettingsIndexTest {
     private fun titles(query: String, entries: List<SettingEntry> = SettingsIndex.all) = searchSettings(query, entries).map { it.title }
@@ -225,22 +233,50 @@ class SettingsIndexTest {
         assertTrue(entry in SettingsIndex.searchable(octoServer = false))
     }
 
+    private fun bundledAsset(name: String): File {
+        val mainSources = System.getProperty("octo.mainSources")?.let(::File)
+        return if (mainSources != null) File(mainSources.parentFile, "assets/$name") else File("src/main/assets/$name")
+    }
+
+    private fun repoFile(bundled: File, name: String) =
+        File(bundled.canonicalFile.parentFile.parentFile.parentFile.parentFile.parentFile, name)
+
+    private fun File.plainText() = LegalText.lines(readText())
+
     @Test
     fun theBundledOctoLicenseMatchesTheRepoRootLicense() {
-        val mainSources = System.getProperty("octo.mainSources")?.let(::File)
-        val bundledFile = if (mainSources != null) {
-            File(mainSources.parentFile, "assets/$OCTO_LICENSE_ASSET")
-        } else {
-            File("src/main/assets/$OCTO_LICENSE_ASSET")
-        }
-        val repoLicense = File(bundledFile.canonicalFile.parentFile.parentFile.parentFile.parentFile.parentFile, "LICENSE")
+        val bundledFile = bundledAsset(OCTO_LICENSE_ASSET)
+        val repoLicense = repoFile(bundledFile, "LICENSE")
         assertTrue("bundled asset exists at $bundledFile", bundledFile.isFile)
         assertTrue("repo LICENSE exists at $repoLicense", repoLicense.isFile)
-        val bundled = bundledFile.readText().replace("\r\n", "\n").replace("\r", "\n")
-        val canonical = repoLicense.readText().replace("\r\n", "\n").replace("\r", "\n")
+        val bundled = bundledFile.plainText()
+        val canonical = repoLicense.plainText()
         assertTrue(bundled.isNotBlank())
         assertTrue(bundled.contains("PolyForm Noncommercial License 1.0.0"))
-        assertEquals(canonical, bundled)
+        assertTrue("the repo LICENSE still points at TRADEMARK.md", canonical.contains("TRADEMARK.md"))
+        assertFalse("the app's copy points at the sheet's Trademarks section instead", bundled.contains("TRADEMARK.md"))
+        assertEquals(licenseAsBundled(canonical), bundled)
+    }
+
+    @Test
+    fun theBundledTrademarkNoticeMatchesTheRepoTrademarkFile() {
+        val bundledFile = bundledAsset(OCTO_TRADEMARK_ASSET)
+        val repoTrademark = repoFile(bundledFile, "TRADEMARK.md")
+        assertTrue("bundled asset exists at $bundledFile", bundledFile.isFile)
+        assertTrue("repo TRADEMARK.md exists at $repoTrademark", repoTrademark.isFile)
+        assertEquals(repoTrademark.plainText(), bundledFile.plainText())
+        val shown = LegalText.trademark(bundledFile.plainText())
+        assertTrue(shown.contains("trademarks of Brandon Winters"))
+        assertFalse("links read as their words", shown.contains("]("))
+    }
+
+    @Test
+    fun theLicenseReadsInMonospaceUpToThirtyPercentLargerTextThenInTheBodyFace() {
+        assertEquals(FontFamily.Monospace, legalFace(1.0f).fontFamily)
+        assertEquals(FontFamily.Monospace, legalFace(1.3f).fontFamily)
+        assertEquals(null, legalFace(1.5f).fontFamily)
+        assertEquals(null, legalFace(2.0f).fontFamily)
+        assertEquals(legalFace(1.0f).fontSize, legalFace(2.0f).fontSize)
     }
 
     @Test

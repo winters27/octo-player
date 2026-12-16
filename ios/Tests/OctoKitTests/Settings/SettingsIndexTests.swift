@@ -177,31 +177,71 @@ private let longDashes: [Character] = ["\u{2014}", "\u{2013}"]
         #expect(SettingsIndex.searchable(updaterOn: false, octoServer: false).contains(entry))
     }
 
-    @Test func theBundledOctoLicenseMatchesTheRepoRootLicense() throws {
-        let bundled = try SourceText.read("Octo/Licenses/OCTO-LICENSE.txt")
+    /// The repo-root file with this name, found by walking up from this test.
+    private func repoFile(_ name: String) throws -> String {
         var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        var rootLicense: URL?
         while dir.path != "/" && !dir.path.isEmpty {
-            let candidate = dir.appendingPathComponent("LICENSE")
+            let candidate = dir.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: candidate.path) {
-                rootLicense = candidate
-                break
+                return LegalText.lines(try String(contentsOf: candidate, encoding: .utf8))
             }
             dir = dir.deletingLastPathComponent()
         }
-        let licenseUrl = try #require(rootLicense, "repo-root LICENSE not found")
-        let canonical = try String(contentsOf: licenseUrl, encoding: .utf8)
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
+        throw SourceText.Missing(what: "repo-root \(name)")
+    }
+
+    @Test func theBundledOctoLicenseMatchesTheRepoRootLicense() throws {
+        let bundled = LegalText.lines(try SourceText.read("Octo/Licenses/OCTO-LICENSE.txt"))
+        let canonical = try repoFile("LICENSE")
         #expect(!bundled.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         #expect(bundled.contains("PolyForm Noncommercial License 1.0.0"))
-        #expect(bundled == canonical)
+        #expect(canonical.contains("TRADEMARK.md"), "the repo LICENSE still points at TRADEMARK.md")
+        #expect(!bundled.contains("TRADEMARK.md"), "the app's copy points at the sheet's Trademarks section instead")
+        let asBundled = canonical
+            .replacingOccurrences(of: "; see TRADEMARK.md.", with: "; see Trademarks below.")
+            .replacingOccurrences(of: "of their own in TRADEMARK.md.", with: "of their own under Trademarks below.")
+        #expect(bundled == asBundled)
 
         let about = try SourceText.read("Octo/Settings/AboutSettingsPage.swift")
         let licensesGroup = try SourceText.at("SettingsGroup(title: \"Licenses\", icon: SettingsIcon.info)", in: about)
         let octoRow = try SourceText.at("ActionRow(SettingsIndex.octoLicense", in: about)
         let opusRow = try SourceText.at("title: \"Opus audio decoder\"", in: about)
         #expect(licensesGroup < octoRow && octoRow < opusRow)
-        #expect(about.contains("LicenseSheet(title: \"Octo license\", text: Self.octoLicense)"))
+        #expect(about.contains("LicenseSheet(title: language.t(\"about.octo_license\"), text: Self.octoLicense, trademark: Self.octoTrademark)"))
+    }
+
+    @Test func theBundledTrademarkNoticeMatchesTheRepoTrademarkFile() throws {
+        let bundled = LegalText.lines(try SourceText.read("Octo/Licenses/OCTO-TRADEMARK.txt"))
+        let canonical = try repoFile("TRADEMARK.md")
+        #expect(bundled == canonical)
+        let shown = LegalText.trademark(bundled)
+        #expect(shown.contains("trademarks of Brandon Winters"))
+        #expect(!shown.contains("]("), "links read as their words")
+
+        let about = try SourceText.read("Octo/Settings/AboutSettingsPage.swift")
+        #expect(about.contains("forResource: \"OCTO-TRADEMARK\", withExtension: \"txt\", subdirectory: \"Licenses\""))
+    }
+
+    @Test func licenseCopySitsBesideDoneNotWhereCancelGoes() throws {
+        let about = try SourceText.read("Octo/Settings/AboutSettingsPage.swift")
+        let sheet = try SourceText.slice(about, from: "private struct LicenseSheet", to: ".sensoryFeedback")
+        #expect(!sheet.contains(".cancellationAction"))
+        #expect(sheet.contains("ToolbarItem(placement: .primaryAction)"))
+        #expect(sheet.contains("ToolbarItem(placement: .confirmationAction)"))
+        #expect(sheet.contains("LegalText.monospaced(textScale:"))
+    }
+
+    @Test func theLicenseReadsInMonospaceUpToThirtyPercentLargerText() {
+        #expect(LegalText.monospaced(textScale: 1.0))
+        #expect(LegalText.monospaced(textScale: 1.3))
+        #expect(!LegalText.monospaced(textScale: 1.35))
+        #expect(!LegalText.monospaced(textScale: 2.0))
+    }
+
+    @Test func trademarkLinksReadAsTheirWords() {
+        let raw = "The license in [LICENSE](LICENSE) covers the code.\r\nAsk at <https://github.com/winters27/octo/issues>.\r\n"
+        #expect(LegalText.trademark(raw) == "The license in LICENSE covers the code.\nAsk at https://github.com/winters27/octo/issues.")
+        #expect(LegalText.copyText(license: "License.\n\n", heading: "Trademarks", trademark: "\nNotice.")
+            == "License.\n\n\nTrademarks\n\nNotice.\n")
     }
 }

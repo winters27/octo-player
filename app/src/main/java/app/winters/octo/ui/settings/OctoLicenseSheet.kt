@@ -24,8 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.AccentButton
@@ -35,6 +37,9 @@ import app.winters.octo.design.GlazeButton
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
 import app.winters.octo.design.raisedPanel
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.legal.LegalText
 import app.winters.octo.ui.common.softScrollEdges
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -42,29 +47,35 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 internal const val OCTO_LICENSE_ASSET = "octo_license.txt"
-internal const val OCTO_LICENSE_TITLE = "Octo license"
-internal const val OCTO_LICENSE_HELPER =
-    "PolyForm Noncommercial 1.0.0. Free to use and share, not for commercial resale. \"Octo\" and the octopus logo are trademarks of Brandon Winters."
+internal const val OCTO_TRADEMARK_ASSET = "octo_trademark.txt"
 
 private val LicensePanelShape = RoundedCornerShape(20.dp)
 private val LicenseFade = 28.dp
 
-@Volatile
-private var cachedOctoLicense: String? = null
+/** Octo's license and its trademark notice, as the sheet shows them. */
+internal class OctoLegal(val license: String, val trademark: String)
 
-// Octo Player's full license text, scrollable and selectable inside a glass
-// sheet matching BugDetailsSheet, with Copy and Done actions pinned below.
+@Volatile
+private var cachedOctoLegal: OctoLegal? = null
+
+// Octo Player's full license with its trademark notice under it, scrollable
+// and selectable inside a glass sheet matching BugDetailsSheet, with Copy and
+// Done pinned below. Until the text is read a quiet line says it is loading.
 @Composable
 fun OctoLicenseSheet(visible: Boolean, onDismiss: () -> Unit) {
     GlassSheet(visible = visible, onDismiss = onDismiss, scrolls = false) {
         val context = LocalContext.current
-        val text by produceState(initialValue = cachedOctoLicense, context) {
+        val strings = LocalOctoStrings.current
+        val legal by produceState(initialValue = cachedOctoLegal, context) {
             if (value == null) {
-                val loaded = withContext(Dispatchers.IO) { readOctoLicense(context.applicationContext) }
-                cachedOctoLicense = loaded
+                val loaded = withContext(Dispatchers.IO) { readOctoLegal(context.applicationContext) }
+                cachedOctoLegal = loaded
                 value = loaded
             }
         }
+        val title = strings["about.octo_license"]
+        val trademarkHeading = strings["about.trademarks"]
+        val face = legalFace(LocalDensity.current.fontScale)
         val scroll = rememberScrollState()
         var copied by remember { mutableStateOf(false) }
         LaunchedEffect(copied) {
@@ -78,7 +89,7 @@ fun OctoLicenseSheet(visible: Boolean, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                OCTO_LICENSE_TITLE,
+                title,
                 style = OctoType.headline,
                 color = OctoColors.TextPrimary,
                 modifier = Modifier.semantics { heading() },
@@ -93,41 +104,59 @@ fun OctoLicenseSheet(visible: Boolean, onDismiss: () -> Unit) {
                             .verticalScroll(scroll)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                     ) {
-                        Text(
-                            text.orEmpty(),
-                            style = OctoType.caption.copy(fontFamily = FontFamily.Monospace),
-                            color = OctoColors.TextSecondary,
-                        )
+                        val shown = legal
+                        if (shown == null) {
+                            Text(strings["common.loading"], style = OctoType.caption, color = OctoColors.TextMuted)
+                        } else {
+                            Text(shown.license, style = face, color = OctoColors.TextSecondary)
+                            Text(
+                                trademarkHeading,
+                                style = OctoType.label,
+                                color = OctoColors.TextPrimary,
+                                modifier = Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() },
+                            )
+                            Text(shown.trademark, style = face, color = OctoColors.TextSecondary)
+                        }
                     }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlazeButton(
-                    if (copied) "Copied" else "Copy",
+                    if (copied) strings["action.copied"] else strings["action.copy"],
                     {
-                        val licenseText = text ?: return@GlazeButton
+                        val shown = legal ?: return@GlazeButton
                         val ok = runCatching {
                             val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return@runCatching false
-                            clipboard.setPrimaryClip(ClipData.newPlainText(OCTO_LICENSE_TITLE, licenseText))
+                            val text = LegalText.copyText(shown.license, trademarkHeading, shown.trademark)
+                            clipboard.setPrimaryClip(ClipData.newPlainText(title, text))
                             true
                         }.getOrDefault(false)
                         if (ok) copied = true
                     },
                     Modifier.weight(1f),
-                    enabled = text != null,
+                    enabled = legal != null,
                     size = ButtonSize.Medium,
                 )
-                AccentButton("Done", onDismiss, Modifier.weight(1f), size = ButtonSize.Medium)
+                AccentButton(strings["action.done"], onDismiss, Modifier.weight(1f), size = ButtonSize.Medium)
             }
         }
     }
 }
 
-internal fun readOctoLicense(context: Context): String = try {
-    context.assets.open(OCTO_LICENSE_ASSET).bufferedReader().use { it.readText() }
-        .replace("\r\n", "\n")
-        .replace("\r", "\n")
+/** The license's face: monospace at ordinary text sizes, the body face once text is set more than 30% larger. */
+internal fun legalFace(fontScale: Float): TextStyle =
+    if (LegalText.monospaced(fontScale)) OctoType.caption.copy(fontFamily = FontFamily.Monospace) else OctoType.caption
+
+internal fun readOctoLegal(context: Context): OctoLegal = OctoLegal(
+    license = readLegalAsset(context, OCTO_LICENSE_ASSET)
+        ?: OctoStrings.t("about.license_fallback", "url" to LegalText.POLYFORM_URL),
+    trademark = readLegalAsset(context, OCTO_TRADEMARK_ASSET)?.let(LegalText::trademark)
+        ?: OctoStrings.t("about.trademark_fallback"),
+)
+
+private fun readLegalAsset(context: Context, name: String): String? = try {
+    LegalText.lines(context.assets.open(name).bufferedReader().use { it.readText() }).takeIf(String::isNotBlank)
 } catch (e: IOException) {
-    Log.w("Octo", "license: could not read the license text: ${e.javaClass.simpleName}")
-    "Octo Player is licensed under PolyForm Noncommercial License 1.0.0: https://polyformproject.org/licenses/noncommercial/1.0.0"
+    Log.w("Octo", "license: could not read $name: ${e.javaClass.simpleName}")
+    null
 }

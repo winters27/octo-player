@@ -19,6 +19,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -32,11 +33,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.winters.octo.design.OctoColors
@@ -57,13 +62,17 @@ import app.winters.octo.theme.resolvePalette
 import app.winters.octo.ui.settings.rows.RowFrame
 import app.winters.octo.ui.settings.rows.SwitchRow
 
-// How many theme cards sit in a row.
-private const val CARDS_PER_ROW = 3
+private const val ROOMY_TEXT_SCALE = 1.3f
+
+/** Three theme cards to a row, or two once text is set more than 30% larger, so each name keeps room for its longest word. */
+internal fun themeCardsPerRow(fontScale: Float): Int = if (fontScale > ROOMY_TEXT_SCALE) 2 else 3
 
 private val CardShape = RoundedCornerShape(12.dp)
 private val MiniPageHeight = 56.dp
+private val SmallestName = 9.sp
+private val NameStep = 0.5.sp
 
-// Appearance's theme card: a small page for each theme, three to a row, the
+// Appearance's theme card: a small page for each theme, three to a row (two with large text), the
 // one showing ringed in the accent with its name on an accent strip and a
 // check, and under them the switch that follows the phone's light and dark.
 // `onNameLayout` hears how each name was laid out.
@@ -78,6 +87,7 @@ fun ThemePicker(
     val look by store.look.collectAsState()
     val material = look == AppLook.Material
     val active = activeTheme(settings, deviceDark).takeIf { !material }
+    val perRow = themeCardsPerRow(LocalDensity.current.fontScale)
     Column {
         RowFrame(SettingsIndex.Theme) {
             Column(Modifier.weight(1f)) {
@@ -86,7 +96,7 @@ fun ThemePicker(
                     Modifier.fillMaxWidth().padding(top = 12.dp).selectableGroup(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ThemeChoice.entries.chunked(CARDS_PER_ROW).forEach { row ->
+                    ThemeChoice.entries.chunked(perRow).forEach { row ->
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { theme ->
                                 ThemeCard(
@@ -114,7 +124,7 @@ fun ThemePicker(
                                     modifier = Modifier.weight(1f).fillMaxHeight(),
                                 )
                             }
-                            repeat(CARDS_PER_ROW - row.size - (if (offered) 1 else 0)) { Spacer(Modifier.weight(1f)) }
+                            repeat(perRow - row.size - (if (offered) 1 else 0)) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -141,9 +151,6 @@ private fun CheckMark(color: Color, modifier: Modifier = Modifier) {
         drawPath(check, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
-
-private const val MATERIAL_HELP =
-    "Colors from your wallpaper, with Android's own buttons, switches and navigation bar. It follows the phone's light and dark. Your Octo accent color and ambient glow stay saved if you switch back."
 
 @Composable
 private fun MaterialCard(
@@ -221,6 +228,7 @@ private fun PreviewCard(
         Row(
             Modifier
                 .fillMaxWidth()
+                .weight(1f)
                 .background(if (selected) OctoColors.Accent else OctoColors.SurfaceRaised)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -232,12 +240,37 @@ private fun PreviewCard(
                 name,
                 style = labelStyle,
                 color = if (selected) OctoColors.OnAccent else OctoColors.TextPrimary,
-                maxLines = 1,
-                softWrap = false,
-                autoSize = TextAutoSize.StepBased(minFontSize = 5.sp, maxFontSize = OctoType.caption.fontSize, stepSize = 0.5.sp),
+                maxLines = 2,
+                autoSize = WholeWordsAutoSize(smallest = SmallestName, largest = OctoType.caption.fontSize, step = NameStep),
                 onTextLayout = onNameLayout,
                 modifier = Modifier.weight(1f),
             )
         }
+    }
+}
+
+/**
+ * A name's size: the largest from [largest] down to [smallest], in [step]s, at which it fits its
+ * lines with no word split across two, so a long name wraps at a space instead of shrinking or
+ * breaking mid-word. [smallest] when no size does.
+ */
+internal data class WholeWordsAutoSize(val smallest: TextUnit, val largest: TextUnit, val step: TextUnit) : TextAutoSize {
+    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit {
+        var size = largest.value
+        while (size > smallest.value) {
+            if (performLayout(constraints, text, size.sp).keepsWordsWhole()) return size.sp
+            size -= step.value
+        }
+        return smallest
+    }
+}
+
+/** Whether the text fits its width and lines with every line ending at a space or a hyphen. */
+internal fun TextLayoutResult.keepsWordsWhole(): Boolean {
+    if (didOverflowWidth || didOverflowHeight) return false
+    val words = layoutInput.text.text
+    return (0 until lineCount - 1).all { line ->
+        val end = getLineEnd(line)
+        end <= 0 || end >= words.length || words[end - 1].isWhitespace() || words[end - 1] == '-' || words[end].isWhitespace()
     }
 }

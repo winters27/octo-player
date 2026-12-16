@@ -64,9 +64,19 @@ val shareIcon by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/appIcon"))
 }
 
-// The repo's LICENSE text, bundled as a classpath resource for About > Licenses.
+// The repo's LICENSE and TRADEMARK.md, bundled as classpath resources for
+// About > Licenses. The license's pointers to TRADEMARK.md, a file the app
+// cannot open, point at the Trademarks section the sheet shows below it,
+// as in the phone apps' copies.
 val shareLicense by tasks.registering(Sync::class) {
-    from(rootProject.file("LICENSE")) { rename { "OCTO-LICENSE.txt" } }
+    from(rootProject.file("LICENSE")) {
+        rename { "OCTO-LICENSE.txt" }
+        filter { line: String ->
+            line.replace("; see TRADEMARK.md.", "; see Trademarks below.")
+                .replace("of their own in TRADEMARK.md.", "of their own under Trademarks below.")
+        }
+    }
+    from(rootProject.file("TRADEMARK.md")) { rename { "OCTO-TRADEMARK.txt" } }
     into(layout.buildDirectory.dir("generated/license"))
 }
 

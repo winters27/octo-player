@@ -94,7 +94,9 @@ struct AboutSettingsPage: View {
             credit
         }
         .whatsNewPanel(isPresented: $whatsNewOpen)
-        .sheet(isPresented: $octoLicenseOpen) { LicenseSheet(title: "Octo license", text: Self.octoLicense) }
+        .sheet(isPresented: $octoLicenseOpen) {
+            LicenseSheet(title: language.t("about.octo_license"), text: Self.octoLicense, trademark: Self.octoTrademark)
+        }
         .sheet(isPresented: $opusLicenseOpen) { LicenseSheet(title: "Opus license", text: Self.opusLicense) }
         .sheet(isPresented: detailsOpen) {
             if let details { BugDetailsSheet(model: details) }
@@ -146,10 +148,19 @@ struct AboutSettingsPage: View {
     /// Octo Player's own license, bundled beside the app's other resources.
     private static let octoLicense: String = {
         guard let url = Bundle.module.url(forResource: "OCTO-LICENSE", withExtension: "txt", subdirectory: "Licenses"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return "Octo Player is licensed under PolyForm Noncommercial License 1.0.0: https://polyformproject.org/licenses/noncommercial/1.0.0"
+              let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty else {
+            return OctoStrings.t("about.license_fallback", ["url": LegalText.polyformURL])
         }
-        return text
+        return LegalText.lines(text)
+    }()
+
+    /// The repo's TRADEMARK.md, bundled beside the license and shown under it.
+    private static let octoTrademark: String = {
+        guard let url = Bundle.module.url(forResource: "OCTO-TRADEMARK", withExtension: "txt", subdirectory: "Licenses"),
+              let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty else {
+            return OctoStrings.t("about.trademark_fallback")
+        }
+        return LegalText.trademark(text)
     }()
 
     /// libopus's own notice, bundled beside the app's other resources.
@@ -162,28 +173,43 @@ struct AboutSettingsPage: View {
     }()
 }
 
-/// A license's full text, to read and copy.
+/// A license's full text, to read and copy, with its trademark notice under it when it has one. Copy
+/// sits beside Done, never in the top-left place where a sheet keeps Cancel.
 private struct LicenseSheet: View {
     let title: String
     let text: String
+    var trademark: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
+    /// The phone's text size as a share of the standard size.
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
     var body: some View {
+        let face: Font = LegalText.monospaced(textScale: Double(textScale)) ? .footnote.monospaced() : .footnote
+        let heading = OctoStrings.t("about.trademarks")
         NavigationStack {
             ScrollView {
-                Text(text)
-                    .font(.footnote.monospaced())
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(text).font(face)
+                    if let trademark {
+                        Text(heading)
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.top, 24)
+                            .padding(.bottom, 8)
+                        Text(trademark).font(face)
+                    }
+                }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
             }
-            .navigationTitle(title == "Octo license" ? OctoStrings.t("about.octo_license") : title)
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .primaryAction) {
                     Button(copied ? OctoStrings.t("action.copied") : OctoStrings.t("action.copy")) {
-                        UIPasteboard.general.string = text
+                        UIPasteboard.general.string = trademark.map { LegalText.copyText(license: text, heading: heading, trademark: $0) } ?? text
                         copied = true
                     }
                 }

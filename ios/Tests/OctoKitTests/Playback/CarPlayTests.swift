@@ -245,6 +245,35 @@ import Testing
         #expect(!ProvisioningProfile.hasCarPlay)
     }
 
+    @Test func carPlayWordsComeFromTheCatalogInEveryLanguage() throws {
+        let carPlay = try SourceText.read("Octo/Playback/CarPlay.swift")
+        let english = ["\"Play\"", "\"Shuffle\"", "\"Play all\"", "\"Songs\"", "\"Albums\"", "\"Downloaded\"", "\"Unknown album\"",
+                       "\"No songs\"", "\"No albums yet\"", "\"No albums\"", "\"No downloaded music\"", "\"Download albums or songs",
+                       "\"No songs to play\"", "\"Nothing to play\"", "\"Up Next\"", "\"Up Next is empty\"", "\"OK\"",
+                       "\"Could not add song\"", "\"Cannot add song", "\"Radio needs", "\"Could not start", "\"Cannot start",
+                       "\"Nothing is playing"]
+        for literal in english {
+            #expect(!carPlay.contains(literal), "CarPlay shows \(literal) in English whatever the language")
+        }
+        let en = OctoStrings.shared.forLocale(.en)
+        let ru = OctoStrings.shared.forLocale(.ru)
+        let keys = ["carplay.downloaded", "carplay.empty_downloaded", "carplay.empty_downloaded_help", "carplay.no_songs_to_play",
+                    "carplay.nothing_to_play", "carplay.add_failed", "carplay.add_offline", "carplay.radio_offline",
+                    "carplay.up_next", "carplay.songs", "carplay.albums", "carplay.empty_albums", "carplay.empty_queue",
+                    "action.play", "action.play_all", "action.shuffle", "common.unknown_album", "library.empty_songs", "common.ok"]
+        for key in keys {
+            #expect(carPlay.contains("OctoStrings.t(\"\(key)\""), "CarPlay uses \(key)")
+            #expect(en.rawString(key) != nil, "\(key) is in the English catalog")
+            #expect(ru.rawString(key) != nil, "\(key) is in the Russian catalog")
+        }
+        for key in ["carplay.downloaded", "carplay.empty_downloaded", "carplay.empty_downloaded_help", "carplay.nothing_to_play"] {
+            #expect(ru.get(key) != en.get(key), "\(key) is said in Russian")
+        }
+        #expect(en.get("carplay.station_failed", ["name": "Radio Paradise"]) == "Could not start Radio Paradise")
+        #expect(ru.get("carplay.station_failed", ["name": "Radio Paradise"]) == "Не удалось запустить «Radio Paradise»")
+        #expect(en.get("carplay.radio_failed", ["title": "Song"]) == "Could not start radio for Song")
+    }
+
     @Test func carPlaySourcesObeySafetyAndProvisioningGuardrails() throws {
         let sources = try LaunchSourceTests.sources()
         let carPlay = try LaunchSourceTests.code(at: "Octo/Playback/CarPlay.swift", in: sources)

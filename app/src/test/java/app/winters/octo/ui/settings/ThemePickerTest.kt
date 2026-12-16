@@ -64,6 +64,20 @@ class ThemePickerTest {
         return LaidOutNames(names, materialLayout)
     }
 
+    // A name on at most two lines, none overflowing, every letter drawn, no
+    // word split across the lines, and never under the 9 sp floor.
+    private fun assertDrawnWhole(name: String, layout: TextLayoutResult, label: String) {
+        assertTrue("$label takes one or two lines", layout.lineCount in 1..2)
+        assertFalse("$label overflows its height", layout.didOverflowHeight)
+        assertFalse("$label overflows its width", layout.didOverflowWidth)
+        assertEquals("$label is drawn whole", name.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = false))
+        assertTrue("$label breaks only between words", layout.keepsWordsWhole())
+        assertTrue("$label stays at 9 sp or more", layout.layoutInput.style.fontSize.value >= 9f)
+    }
+
+    // How tall a name's letters are drawn, in pixels.
+    private fun drawnSize(layout: TextLayoutResult): Float = with(layout.layoutInput.density) { layout.layoutInput.style.fontSize.toPx() }
+
     private fun assertEveryNameFullyDrawn(fontScale: Float) {
         try {
             val cases = ThemeChoice.entries.map { it to false } +
@@ -73,24 +87,44 @@ class ThemePickerTest {
                 val stateLabel = if (materialSelected) MATERIAL_LOOK else showing.label
                 assertEquals("every theme has a card", ThemeChoice.entries.toSet(), names.keys)
                 for ((theme, layout) in names) {
-                    val label = "${theme.label} at $fontScale showing $stateLabel"
-                    assertEquals("$label fits on one line", 1, layout.lineCount)
-                    assertFalse("$label overflows its height", layout.didOverflowHeight)
-                    assertFalse("$label overflows its width", layout.didOverflowWidth)
-                    assertEquals("$label is drawn whole", theme.label.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = false))
+                    assertDrawnWhole(theme.label, layout, "${theme.label} at $fontScale showing $stateLabel")
                 }
                 if (AppLook.materialOffered) {
                     val layout = requireNotNull(material) { "Material You card laid out" }
-                    val label = "$MATERIAL_LOOK at $fontScale showing $stateLabel"
-                    assertEquals("$label fits on one line", 1, layout.lineCount)
-                    assertFalse("$label overflows its height", layout.didOverflowHeight)
-                    assertFalse("$label overflows its width", layout.didOverflowWidth)
-                    assertEquals("$label is drawn whole", MATERIAL_LOOK.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = false))
+                    assertDrawnWhole(MATERIAL_LOOK, layout, "$MATERIAL_LOOK at $fontScale showing $stateLabel")
                 }
             }
         } finally {
             RuntimeEnvironment.setFontScale(1.0f)
         }
+    }
+
+    @Test
+    fun largerTextNeverDrawsANameSmallerThanNormalText() {
+        try {
+            val normal = laidOut(1.0f, ThemeChoice.Octo)
+            val large = laidOut(2.0f, ThemeChoice.Octo)
+            for (theme in ThemeChoice.entries) {
+                val at100 = drawnSize(normal.themes.getValue(theme))
+                val at200 = drawnSize(large.themes.getValue(theme))
+                assertTrue("${theme.label}: $at200 px at 200% against $at100 px at 100%", at200 >= at100)
+            }
+            if (AppLook.materialOffered) {
+                val at100 = drawnSize(requireNotNull(normal.material))
+                val at200 = drawnSize(requireNotNull(large.material))
+                assertTrue("$MATERIAL_LOOK: $at200 px at 200% against $at100 px at 100%", at200 >= at100)
+            }
+        } finally {
+            RuntimeEnvironment.setFontScale(1.0f)
+        }
+    }
+
+    @Test
+    fun cardsGoTwoToARowOnceTextIsMoreThanThirtyPercentLarger() {
+        assertEquals(3, themeCardsPerRow(1.0f))
+        assertEquals(3, themeCardsPerRow(1.3f))
+        assertEquals(2, themeCardsPerRow(1.5f))
+        assertEquals(2, themeCardsPerRow(2.0f))
     }
 
     @Test
