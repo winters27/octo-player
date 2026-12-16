@@ -8,12 +8,21 @@ public enum AppLanguage: String, CaseIterable, Sendable, Equatable, Hashable, Co
 
     public var code: String { rawValue }
 
-    public func resolve(systemLanguageTag: String? = AppLanguage.defaultSystemLanguageTag()) -> OctoLocale {
-        switch self {
+    /// The languages the apps show. A language joins only once every screen has it; until then a
+    /// stored choice or a phone set to it falls back to English, and no app offers a language choice.
+    public static let offeredLocales: Set<OctoLocale> = [.en]
+
+    /// Whether the apps offer a language choice at all.
+    public static var choiceOffered: Bool { offeredLocales.count > 1 }
+
+    public func resolve(systemLanguageTag: String? = AppLanguage.defaultSystemLanguageTag(),
+                        offered: Set<OctoLocale> = AppLanguage.offeredLocales) -> OctoLocale {
+        let wanted: OctoLocale = switch self {
         case .system: OctoLocale.resolve(systemLanguageTag)
         case .en: .en
         case .ru: .ru
         }
+        return offered.contains(wanted) ? wanted : .en
     }
 
     public static func fromCode(_ raw: String?) -> AppLanguage {

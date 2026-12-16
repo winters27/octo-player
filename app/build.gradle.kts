@@ -10,6 +10,10 @@ android {
     namespace = "app.winters.octo"
     compileSdk = 37
 
+    androidResources {
+        localeFilters += setOf("en")
+    }
+
     defaultConfig {
         applicationId = "app.winters.octo"
         minSdk = 29

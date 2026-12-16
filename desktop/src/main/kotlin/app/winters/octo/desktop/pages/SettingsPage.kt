@@ -62,6 +62,7 @@ import app.winters.octo.desktop.ui.LocalSoftwareDrawing
 import app.winters.octo.discovery.LIBRARY_ONLY_HELP
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.i18n.AppLanguage
+import app.winters.octo.i18n.LANGUAGE_CHOICE_OFFERED
 import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.i18n.OctoLocale
 import app.winters.octo.i18n.OctoStrings
@@ -171,17 +172,19 @@ private fun AppearanceCards(app: AppState, settings: AppSettings) {
     val selectedLanguage = AppLanguage.fromCode(look.language)
     val systemLocale = OctoLocale.resolve(AppLanguage.defaultSystemLanguageTag())
     SettingsCard(strings["settings.theme"], OctoIcons.Switches, id = "theme") { ThemeRows(app, settings) }
-    SettingsCard(strings["lang.title"], OctoIcons.Globe, id = "language") {
-        ChoiceRow(
-            strings["lang.row_title"],
-            strings["lang.helper"],
-            AppLanguage.entries,
-            selectedLanguage,
-            { strings.choiceLabel(it, systemLocale) },
-            stable = "Language",
-        ) { lang ->
-            OctoStrings.setLanguage(lang)
-            appearance { it.copy(language = lang.code) }
+    if (LANGUAGE_CHOICE_OFFERED) {
+        SettingsCard(strings["lang.title"], OctoIcons.Globe, id = "language") {
+            ChoiceRow(
+                strings["lang.row_title"],
+                strings["lang.helper"],
+                AppLanguage.entries,
+                selectedLanguage,
+                { strings.choiceLabel(it, systemLocale) },
+                stable = "Language",
+            ) { lang ->
+                OctoStrings.setLanguage(lang)
+                appearance { it.copy(language = lang.code) }
+            }
         }
     }
     SettingsCard(strings["settings.accent_and_text"], OctoIcons.Appearance, id = "accent-and-text") {

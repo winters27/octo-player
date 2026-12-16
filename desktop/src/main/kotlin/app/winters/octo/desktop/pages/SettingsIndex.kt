@@ -10,6 +10,7 @@ import app.winters.octo.desktop.nav.settingsPages
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.home.HOME_SECTIONS_TITLE
+import app.winters.octo.i18n.LANGUAGE_CHOICE_OFFERED
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.START_AFTER_SETTING
 import app.winters.octo.playback.DOWNLOAD_FORMAT_HELP
@@ -413,10 +414,14 @@ private fun pageEntries(pages: List<SettingsPageInfo>): List<SettingsIndexEntry>
 
 // What Settings' search can find in this window: every page it lists, and
 // every setting there that this window shows.
+private const val LANGUAGE_ROW = "language.language"
+
 fun settingsIndexFor(here: SettingsHere): List<SettingsIndexEntry> {
     val pages = settingsPages(here.os == DesktopOs.Windows, here.discord)
     val listed = pages.map { it.key }.toSet()
-    return pageEntries(pages) + DesktopSettingsIndex.filter { it.page in listed && it.shows(here) }
+    return pageEntries(pages) + DesktopSettingsIndex.filter {
+        it.page in listed && it.shows(here) && (LANGUAGE_CHOICE_OFFERED || it.row != LANGUAGE_ROW)
+    }
 }
 
 // The settings matching what was typed in this window, best first: a title

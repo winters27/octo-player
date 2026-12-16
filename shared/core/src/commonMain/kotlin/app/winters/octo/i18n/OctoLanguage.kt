@@ -3,6 +3,15 @@ package app.winters.octo.i18n
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
 
+/**
+ * The languages the apps show. A language joins only once every screen has it; until then a
+ * stored choice or a phone set to it falls back to English, and no app offers a language choice.
+ */
+val OFFERED_LOCALES: Set<OctoLocale> = setOf(OctoLocale.En)
+
+/** Whether the apps offer a language choice at all. */
+val LANGUAGE_CHOICE_OFFERED: Boolean get() = OFFERED_LOCALES.size > 1
+
 // Persisted app language choice. Unknown or corrupted values degrade to System.
 @Serializable
 enum class AppLanguage(val code: String) {
@@ -11,10 +20,13 @@ enum class AppLanguage(val code: String) {
     Ru("ru"),
     ;
 
-    fun resolve(systemLanguageTag: String? = defaultSystemLanguageTag()): OctoLocale = when (this) {
-        System -> OctoLocale.resolve(systemLanguageTag)
-        En -> OctoLocale.En
-        Ru -> OctoLocale.Ru
+    fun resolve(systemLanguageTag: String? = defaultSystemLanguageTag(), offered: Set<OctoLocale> = OFFERED_LOCALES): OctoLocale {
+        val wanted = when (this) {
+            System -> OctoLocale.resolve(systemLanguageTag)
+            En -> OctoLocale.En
+            Ru -> OctoLocale.Ru
+        }
+        return if (wanted in offered) wanted else OctoLocale.En
     }
 
     companion object {

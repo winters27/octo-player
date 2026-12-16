@@ -461,9 +461,13 @@ public enum SettingsIndex {
     public static let updaterRows: Set<String> = [checkUpdates.id, earlyVersions.id, checkNow.id]
 
     /// What Settings search looks through: every setting, less the updater's rows while the
-    /// updater is off and the crash switch while the server in use is not Octo.
+    /// updater is off, the crash switch while the server in use is not Octo, and Language while
+    /// the apps offer no choice.
     public static func searchable(updaterOn: Bool, octoServer: Bool) -> [SettingEntry] {
-        all.filter { (updaterOn || !updaterRows.contains($0.id)) && (octoServer || $0.id != crashSend.id) }
+        all.filter {
+            (updaterOn || !updaterRows.contains($0.id)) && (octoServer || $0.id != crashSend.id)
+                && (AppLanguage.choiceOffered || $0.id != language.id)
+        }
     }
 }
 

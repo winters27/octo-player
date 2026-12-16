@@ -15,6 +15,7 @@ import app.winters.octo.i18n.OctoLocale
 import app.winters.octo.i18n.OctoStrings
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -48,13 +49,9 @@ class DesktopI18nTest {
         OctoStrings.setLocale(OctoLocale.Ru)
         val here = SettingsHere(DesktopOs.Windows, tray = true, notifications = true, discord = true, engine = true, family = true)
 
-        val byRussian = searchDesktopSettings("язык", here)
-        assertTrue("finds language by Russian query: $byRussian", byRussian.any { it.entry.page == SettingsKey.Look && it.entry.row == "language.language" })
-        assertEquals("Язык интерфейса", byRussian.first().entry.title)
-
-        assertTrue("finds language by Russian word", searchDesktopSettings("русский", here).any { it.entry.row == "language.language" })
-        assertTrue("finds language by English query", searchDesktopSettings("language", here).any { it.entry.row == "language.language" })
-        assertTrue("finds language by russian keyword", searchDesktopSettings("russian", here).any { it.entry.row == "language.language" })
+        for (query in listOf("язык", "русский", "language", "russian")) {
+            assertFalse("no language choice is offered, so $query finds no Language row", searchDesktopSettings(query, here).any { it.entry.row == "language.language" })
+        }
         assertTrue("finds sound by Russian query", searchDesktopSettings("звук", here).any { it.entry.page == SettingsKey.Sound })
         assertTrue("finds appearance by Russian query", searchDesktopSettings("оформление", here).any { it.entry.page == SettingsKey.Look })
         assertTrue("finds equalizer by English keyword", searchDesktopSettings("eq", here).any { it.entry.page == SettingsKey.Sound })

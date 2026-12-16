@@ -20,14 +20,16 @@ struct AppearanceSettingsPage: View {
                 ThemePickerRow()
                 ThemeMatchRow()
             }
-            SettingsGroup(title: language.t("lang.title"), icon: SettingsIcon.globe) {
-                ChoiceRow(SettingsIndex.language, value: language.choiceLabel(currentLanguage), helper: language.t("lang.helper"), question: SettingsQuestion(
-                    SettingsIndex.language.title, AppLanguage.allCases, current: currentLanguage,
-                    answer: { SettingsAnswer(language.choiceLabel($0)) },
-                    pick: { picked in
-                        settings.update { $0.language = picked.code }
-                        language.apply(picked)
-                    }))
+            if AppLanguage.choiceOffered {
+                SettingsGroup(title: language.t("lang.title"), icon: SettingsIcon.globe) {
+                    ChoiceRow(SettingsIndex.language, value: language.choiceLabel(currentLanguage), helper: language.t("lang.helper"), question: SettingsQuestion(
+                        SettingsIndex.language.title, AppLanguage.allCases, current: currentLanguage,
+                        answer: { SettingsAnswer(language.choiceLabel($0)) },
+                        pick: { picked in
+                            settings.update { $0.language = picked.code }
+                            language.apply(picked)
+                        }))
+                }
             }
             SettingsGroup {
                 AccentPickerRow()

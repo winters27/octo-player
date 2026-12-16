@@ -9,6 +9,7 @@ import app.winters.octo.radio.SONG_RADIO
 import app.winters.octo.covers.PLAYLIST_COVERS_SETTING
 import app.winters.octo.animated.AnimatedArtSetting
 import app.winters.octo.diagnostics.BugDetailsWords
+import app.winters.octo.i18n.LANGUAGE_CHOICE_OFFERED
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.search.rankSettings
 import kotlinx.serialization.Serializable
@@ -713,10 +714,12 @@ object SettingsIndex {
     }
 
     // What search may find: everything, minus the crash switch when the server
-    // does not take reports, and minus Octo-only appearance rows while Material
-    // You is active.
+    // does not take reports, minus Octo-only appearance rows while Material
+    // You is active, and minus Language while the apps offer no choice.
     fun searchable(octoServer: Boolean, material: Boolean = false): List<SettingEntry> =
-        registered.filter { (octoServer || it !== SendCrashReports) && (!material || it !in octoOnlyAppearance) }
+        registered.filter {
+            (octoServer || it !== SendCrashReports) && (!material || it !in octoOnlyAppearance) && (LANGUAGE_CHOICE_OFFERED || it !== Language)
+        }
 
     fun byId(id: String): SettingEntry? = registered.firstOrNull { it.id == id }
 }

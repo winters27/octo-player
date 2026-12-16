@@ -40,6 +40,7 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(listener)
+        dropUnofferedPlatformLocale()
         syncFromPlatformLocale()
         OctoStrings.setLanguage(state.value, systemLanguageTag())
     }
@@ -131,6 +132,21 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
     }
 
     private fun readLanguage(): AppLanguage = AppLanguage.fromCode(prefs.getString(LANGUAGE, null))
+
+    // A per-app language an earlier build set, or one picked in Android's own
+    // settings, that the app no longer offers goes back to the phone's own,
+    // so dates and system text match the English the app shows.
+    private fun dropUnofferedPlatformLocale() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        runCatching {
+            val manager = context.getSystemService(LocaleManager::class.java) ?: return
+            val locales = manager.applicationLocales
+            if (locales.isEmpty) return
+            if (OctoLocale.resolve(locales[0]?.toLanguageTag()) !in OFFERED_LOCALES) {
+                manager.applicationLocales = LocaleList.getEmptyLocaleList()
+            }
+        }
+    }
 
     private fun syncPlatformLocale(next: AppLanguage): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false

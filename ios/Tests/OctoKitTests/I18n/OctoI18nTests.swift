@@ -121,6 +121,18 @@ struct OctoI18nTests {
         }
     }
 
+    @Test func aStoredOrSystemRussianShowsEnglishWhileOnlyEnglishIsOffered() {
+        #expect(AppLanguage.offeredLocales == [.en])
+        #expect(!AppLanguage.choiceOffered)
+        #expect(AppLanguage.ru.resolve(systemLanguageTag: "en-US") == .en)
+        #expect(AppLanguage.system.resolve(systemLanguageTag: "ru-RU") == .en)
+        #expect(!SettingsIndex.searchable(updaterOn: true, octoServer: true).contains { $0.id == SettingsIndex.language.id })
+
+        let both = Set(OctoLocale.allCases)
+        #expect(AppLanguage.ru.resolve(systemLanguageTag: "en-US", offered: both) == .ru)
+        #expect(AppLanguage.system.resolve(systemLanguageTag: "ru-RU", offered: both) == .ru)
+    }
+
     @Test func settingsIndexSearchesRussianAndEnglishInRussianLocale() {
         defer { OctoStrings.shared.setLocale(.en) }
         OctoStrings.shared.setLocale(.ru)
