@@ -56,13 +56,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** The signed-in server as Connect needs it: who, whether it speaks Connect, and how to reach it. */
+/**
+ * The signed-in server as Connect needs it: who, whether it speaks Connect, and how to reach it.
+ * [signIn] is the sign-in itself (the client): a new one for the same [key] is the same person
+ * signed in again.
+ */
 class ConnectAccount(
     val key: String,
     val supported: Boolean,
     val transport: ConnectTransport,
     val art: (coverArtId: String?) -> String? = { null },
     val stations: suspend () -> List<RadioStation> = { emptyList() },
+    val signIn: Any? = null,
 )
 
 /** The remote volume as the volume keys just left it, for the in-app pill. */
@@ -110,7 +115,7 @@ class AndroidConnect internal constructor(
         settings = settings,
         volume = AudioVolume(context, deviceVolume),
         sleep = sleep,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = CoroutineScope(SupervisorJob() + ENGINE),
         main = Dispatchers.Main.immediate,
         hooks = ConnectHooks(
             say = { line, action, onAction -> feedback.get().show(line, action, onAction, wraps = true) },
@@ -136,6 +141,7 @@ class AndroidConnect internal constructor(
                                 transport = ConnectApi(s.client),
                                 art = { id -> serverArt(s.sourceId, id) },
                                 stations = { s.client.radioStations() },
+                                signIn = s.client,
                             ),
                         )
                     }
@@ -144,12 +150,15 @@ class AndroidConnect internal constructor(
                 }
             }
         }
+        scope.launch { sessions.passwordChanges.drop(1).collect { signInRenewed() } }
     }
 
     var strings: () -> OctoCatalog = { OctoStrings.current }
 
     @Volatile private var account: ConnectAccount? = null
     private val following = Mutex()
+    @Volatile private var renewals = 0L
+    @Volatile private var openedUnder = 0L
     @Volatile private var inFront = false
     private var leaveJob: Job? = null
     private var ticker: Job? = null
@@ -249,6 +258,7 @@ class AndroidConnect internal constructor(
         scope.launch {
             controller.status.collect { now ->
                 if (now == ConnectStatus.Online) publisher.connected()
+                if (now == ConnectStatus.Stopped) scope.launch { following.withLock { restartLocked() } }
                 syncTicker()
                 refreshRemote()
             }
@@ -305,11 +315,27 @@ class AndroidConnect internal constructor(
                     stationIds = emptyMap()
                     stationIdsFor = null
                 }
+                val renewed = before != null && next != null && next.key == before.key && next.signIn !== before.signIn
                 account = next
                 _supported.value = next?.supported == true
+                if (renewed) renewals += 1
                 syncLocked()
+                if (renewed) restartLocked()
             }
         }
+    }
+
+    /** The same person signed in again or changed their password here: Connect stopped by the old sign-in starts again. */
+    fun signInRenewed() {
+        renewals += 1
+        scope.launch { following.withLock { restartLocked() } }
+    }
+
+    private suspend fun restartLocked() {
+        if (controller.status.value != ConnectStatus.Stopped || controller.stopReason !in ConnectController.SIGN_IN_STOPS) return
+        if (openedUnder == renewals) return
+        controller.forgetStop()
+        syncLocked()
     }
 
     /** Octo came to the front, or left it. */
@@ -358,20 +384,20 @@ class AndroidConnect internal constructor(
             wanted && alive() -> {
                 val s = controller.status.value
                 val final = controller.stopReason == ConnectStopReason.SignedOut || controller.stopReason == ConnectStopReason.Revoked
-                if (s != ConnectStatus.Online && s != ConnectStatus.Connecting && s != ConnectStatus.Offline && !(s == ConnectStatus.Stopped && final)) controller.start()
+                if (s != ConnectStatus.Online && s != ConnectStatus.Connecting && s != ConnectStatus.Offline && !(s == ConnectStatus.Stopped && final)) {
+                    openedUnder = renewals
+                    controller.start()
+                }
             }
             wanted -> leaveJob = scope.launch {
                 delay(leaveGraceMs)
                 following.withLock {
-                    if (!alive()) {
-                        release()
-                        controller.leave()
-                    }
+                    if (!alive()) controller.leave()
                 }
             }
             controller.status.value != ConnectStatus.Off -> {
                 release()
-                if (a != null && !prefs.enabled) controller.leave() else controller.stop(ConnectStopReason.TurnedOff)
+                if (a != null && !prefs.enabled) controller.leave(via = a.transport) else controller.stop(ConnectStopReason.TurnedOff)
             }
         }
     }
@@ -619,6 +645,9 @@ class AndroidConnect internal constructor(
         const val RENAME_SETTLE_MS = 600L
         const val ATTACH_WAIT_MS = 4_000L
         const val LEAVE_GRACE_MS = 8_000L
+
+        /** Connect's own thread: its engine is not made for two threads at once, so its work runs one piece at a time. */
+        val ENGINE: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1)
 
         /** Connect with nothing behind it, for screenshots and previews. */
         fun standIn(settings: ConnectSettings = ConnectSettings.inMemory()): AndroidConnect =

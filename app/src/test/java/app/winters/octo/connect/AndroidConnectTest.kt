@@ -27,12 +27,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 class AndroidConnectTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -328,6 +332,73 @@ class AndroidConnectTest {
         assertFalse(idle.connect.anotherDevicePlays())
         val busy = rig(active = "pc")
         assertTrue(busy.connect.anotherDevicePlays())
+    }
+
+    @Test
+    fun goingIdleSignsOffButKeepsTheDeviceControlledForWhenThePhoneIsBack() {
+        val rig = rig(active = "pc")
+        rig.connect.control("pc")
+        rig.connect.detach(rig.phone)
+        rig.connect.foreground(false)
+        eventually { rig.transport.left == 1 }
+        Thread.sleep(50)
+        assertEquals("pc", rig.connect.target.value)
+        assertTrue("reads as reconnecting", rig.connect.remoteNow.value?.reconnecting == true)
+        assertTrue("no line saying it went offline", rig.notices.isEmpty())
+
+        rig.connect.foreground(true)
+        rig.transport.frames.trySend(ConnectEvent.Snapshot(ConnectDevices(serverNowMs = 11_000, selfDeviceId = "me", activeDeviceId = "pc", devices = listOf(me, pc))))
+        eventually { rig.connect.status.value == ConnectStatus.Online }
+        assertEquals("pc", rig.connect.target.value)
+        eventually { rig.connect.remoteNow.value?.reconnecting == false }
+    }
+
+    @Test
+    fun turningRemoteControlOffSignsThisPhoneOffAtOnce() {
+        val rig = rig()
+        rig.connect.settings.setEnabled(false)
+        eventually { rig.transport.left == 1 }
+        eventually { rig.connect.status.value == ConnectStatus.Off }
+    }
+
+    @Test
+    fun aSignInTheServerEndedStartsAgainOnceThePersonSignsInAnew() {
+        val rig = rig()
+        rig.transport.frames.trySend(ConnectEvent.Revoked("session_revoked"))
+        eventually { rig.connect.status.value == ConnectStatus.Stopped }
+        rig.connect.follow(ConnectAccount("a", supported = true, transport = rig.transport))
+        Thread.sleep(100)
+        assertEquals("the same sign-in stays stopped", ConnectStatus.Stopped, rig.connect.status.value)
+
+        rig.connect.signInRenewed()
+        rig.transport.frames.trySend(ConnectEvent.Snapshot(ConnectDevices(serverNowMs = 11_000, selfDeviceId = "me", devices = listOf(me, pc))))
+        eventually { rig.connect.status.value == ConnectStatus.Online }
+
+        rig.connect.signInRenewed()
+        Thread.sleep(50)
+        rig.transport.frames.trySend(ConnectEvent.Revoked("session_revoked"))
+        rig.transport.frames.trySend(ConnectEvent.Snapshot(ConnectDevices(serverNowMs = 12_000, selfDeviceId = "me", devices = listOf(me, pc))))
+        eventually { rig.connect.status.value == ConnectStatus.Online && rig.connect.controller.stopReason == ConnectStopReason.None }
+
+        rig.transport.frames.trySend(ConnectEvent.Revoked("session_revoked"))
+        eventually { rig.connect.status.value == ConnectStatus.Stopped }
+        rig.connect.follow(ConnectAccount("a", supported = true, transport = rig.transport, signIn = Any()))
+        rig.transport.frames.trySend(ConnectEvent.Snapshot(ConnectDevices(serverNowMs = 13_000, selfDeviceId = "me", devices = listOf(me, pc))))
+        eventually { rig.connect.status.value == ConnectStatus.Online }
+    }
+
+    @Test
+    fun theEngineRunsOnePieceOfWorkAtATime() = runBlocking {
+        val inside = AtomicInteger()
+        val most = AtomicInteger()
+        List(8) {
+            launch(AndroidConnect.ENGINE) {
+                most.accumulateAndGet(inside.incrementAndGet(), ::maxOf)
+                Thread.sleep(20)
+                inside.decrementAndGet()
+            }
+        }.joinAll()
+        assertEquals(1, most.get())
     }
 
     @Test

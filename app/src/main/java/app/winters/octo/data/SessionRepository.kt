@@ -332,6 +332,11 @@ class SessionRepository @Inject constructor(
     // The sign-in in use, kept for rebuilding the client when a setting changes.
     @Volatile private var credentials: Credentials? = null
 
+    private val passwordChanged = MutableStateFlow(0L)
+
+    /** Counts the password changes made here: the client signs in with the new one from then on. */
+    val passwordChanges: StateFlow<Long> get() = passwordChanged
+
     // When the server's extensions were last read on coming back to the
     // app, and the clock that says when now is.
     private val returnReads = ReturnReads()
@@ -653,6 +658,7 @@ class SessionRepository @Inject constructor(
             }
             if (this.current?.id == session.id) credentials = credentials?.let { Credentials(it.username, new, it.mode) }
         }
+        passwordChanged.value += 1
         return result
     }
 
