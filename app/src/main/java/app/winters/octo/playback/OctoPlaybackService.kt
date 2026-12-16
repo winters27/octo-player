@@ -32,10 +32,13 @@ import app.winters.octo.catalog.OnlineDao
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.UpgradeGuard
 import app.winters.octo.catalog.UpgradeState
+import app.winters.octo.catalog.findId
 import app.winters.octo.catalog.isFind
+import app.winters.octo.catalog.readCredits
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.data.accountId
+import app.winters.octo.data.runsOcto
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.FindLengths
@@ -300,6 +303,7 @@ class OctoPlaybackService : MediaLibraryService() {
     private val repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     private val queueChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var positionSaver: Job? = null
+    private var artistLookup: Job? = null
     // Done once last session's queue is back, or there was none.
     private val restored = CompletableDeferred<Unit>()
     // Set by Close, until something plays again.
@@ -348,6 +352,15 @@ class OctoPlaybackService : MediaLibraryService() {
         scope.launch {
             drops.events.collect { event ->
                 profiles.forget(event.ids)
+                val active = (sessions.state.value as? SessionState.SignedIn)?.session
+                if (active != null && active.sourceId == event.sourceId) {
+                    val ids = event.ids
+                    if (ids == null) active.playingArtists.forgetAll() else ids.forEach(active.playingArtists::forget)
+                    if (ids == null || ids.any { findId(it) == currentId.value }) {
+                        endArtistPlay()
+                        learnArtists()
+                    }
+                }
                 if (!event.now) handleFeedDrop(event)
             }
         }
@@ -407,7 +420,15 @@ class OctoPlaybackService : MediaLibraryService() {
         // Stop active playback reports whenever the user signs out or switches servers.
         scope.launch {
             var previousAccount: String? = sessions.state.value.accountId
+            var previousSession = (sessions.state.value as? SessionState.SignedIn)?.session
             sessions.state.collect { state ->
+                val active = (state as? SessionState.SignedIn)?.session
+                if (active !== previousSession) {
+                    previousSession?.playingArtists?.endPlay()
+                    previousSession = active
+                    endArtistPlay()
+                    learnArtists()
+                }
                 val account = state.accountId
                 if (account != previousAccount) {
                     previousAccount = account
@@ -608,6 +629,7 @@ class OctoPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        endArtistPlay()
         switcher.detach(side)
         drops.nowPlaying(emptySet())
         saveQueue()
@@ -883,6 +905,35 @@ class OctoPlaybackService : MediaLibraryService() {
         player.pause()
         player.stop()
         pauseAllPlayersAndStopSelf()
+    }
+
+    private fun endArtistPlay() {
+        artistLookup?.cancel()
+        artistLookup = null
+        (sessions.state.value as? SessionState.SignedIn)?.session?.playingArtists?.endPlay()
+    }
+
+    // A transition can keep the player running. A resume of the same play
+    // keeps its lookup, even when the server could not answer.
+    private fun learnArtists() {
+        if (artistLookup != null || !player.isPlaying || player.isRemote) return
+        val item = player.currentMediaItem ?: return
+        val id = item.mediaId
+        if (!isFind(id) || id in owned || !streams.online()) return
+        val active = (sessions.state.value as? SessionState.SignedIn)?.session ?: return
+        val ref = item.localConfiguration?.uri?.toString()?.let(::parseStreamUri) ?: return
+        if (!active.runsOcto || streams.fromAnotherServer(ref, active.sourceId)) return
+        artistLookup = scope.launch {
+            try {
+                val row = finds[id]?.takeIf { it.sourceId == active.sourceId } ?: online.song(id) ?: return@launch
+                if (row.sourceId != active.sourceId || row.nativeId != ref.serverId) return@launch
+                active.playingArtists.learn(row.nativeId, row.artistCredits.readCredits())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Octo", "could not read a song's artists: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
     // A song can come with no length (many found online do), or with one
@@ -1191,6 +1242,8 @@ class OctoPlaybackService : MediaLibraryService() {
         private var lastIndex = C.INDEX_UNSET
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            endArtistPlay()
+            learnArtists()
             reopened = null
             waitingForConnection = false
             if (failedArtworkUri != mediaItem?.mediaMetadata?.artworkUri) {
@@ -1298,6 +1351,7 @@ class OctoPlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) endArtistPlay()
             updateStationOnAir()
             if (playbackState == Player.STATE_READY) {
                 failedInARow = 0
@@ -1336,6 +1390,7 @@ class OctoPlaybackService : MediaLibraryService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) learnArtists()
             playingNow = isPlaying
             positionSaver?.cancel()
             widgets.show(player)

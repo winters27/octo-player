@@ -31,6 +31,11 @@ class PlayingArtists(private val fetch: suspend (String) -> Song) {
         if (id in _learned.value) _learned.value = _learned.value - id
     }
 
+    fun forgetAll() {
+        endPlay()
+        _learned.value = emptyMap()
+    }
+
     suspend fun learn(id: String, listed: List<ArtistRef>): List<ArtistRef>? {
         if (id.isBlank() || current?.id == id) return null
         val play = Play(id)

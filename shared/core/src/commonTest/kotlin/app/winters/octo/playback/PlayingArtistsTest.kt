@@ -79,6 +79,19 @@ class PlayingArtistsTest {
     }
 
     @Test
+    fun droppingAllVersionsClearsKnownArtistsAndDiscardsPendingAnswers() = runTest {
+        val pending = CompletableDeferred<Song>()
+        val artists = PlayingArtists { if (it == song.id) song else pending.await() }
+        assertEquals(credits, artists.learn(song.id, emptyList()))
+        val next = async(start = CoroutineStart.UNDISPATCHED) { artists.learn("two", emptyList()) }
+        artists.forgetAll()
+        pending.complete(song.copy(id = "two"))
+        assertNull(next.await())
+        assertTrue(artists.learned.value.isEmpty())
+        assertEquals(credits, artists.learn(song.id, emptyList()))
+    }
+
+    @Test
     fun ignoresAnotherSongALibraryCopyAndIncompleteAnswers() = runTest {
         for (answer in listOf(
             song.copy(id = "other"),

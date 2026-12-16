@@ -66,6 +66,24 @@ class SongActionsTest {
     }
 
     @Test
+    fun playbackFillsMissingLinksOnItsServerAndKeepsTheListedCreditsIntact() {
+        val song = Song("song", artist = "A", artistId = "a", albumId = "album")
+        val single = song.toFind("one", 1)
+        val learned = listOf(ArtistRef("a", "A"), ArtistRef("b", "B"))
+        val links = onlineSongLinks("one", single, null, learned)!!
+        assertEquals(learned, links.artists)
+        assertEquals(OnlineAlbumRoute("album"), links.album)
+        assertEquals(links, onlineSongLinks("one", null, single, learned))
+        assertNull(onlineSongLinks("two", single, single, learned))
+        assertEquals(learned.take(1), onlineSongLinks("one", null, single)!!.artists)
+
+        val listed = learned + ArtistRef("c", "C")
+        val full = song.copy(artists = listed).toFind("one", 2)
+        assertEquals(listed, onlineSongLinks("one", full, single, learned)!!.artists)
+        assertEquals(listed, onlineSongLinks("one", null, full, learned)!!.artists)
+    }
+
+    @Test
     fun aGuestCanBeOpenedFromTheFirstArtistsPage() {
         val page = MenuPlace(onArtistPage = true)
         assertTrue(GoToArtist in songActions(find = false, radio = false, place = page, canOpenArtist = true))
