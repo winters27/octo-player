@@ -589,20 +589,21 @@ struct RemoteMiniPill: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(prefix + title)
             if !live {
-                transport(.previous, "Previous") { connect.state.previous() }
+                transport(.previous, words.get("player.previous")) { connect.state.previous() }
             }
-            transport(device.playing ? (live ? .stop : .pause) : .play, device.playing ? (live ? "Stop" : "Pause") : "Play", prefix: prefix) {
+            transport(device.playing ? (live ? .stop : .pause) : .play,
+                      words.get(device.playing ? (live ? "player.stop" : "player.pause") : "player.play"), prefix: prefix) {
                 connect.state.togglePlay()
             }
             if !live {
-                transport(.next, "Next") { connect.state.next() }
+                transport(.next, words.get("player.next")) { connect.state.next() }
             }
         }
         .padding(.leading, MiniPillInsets.leading)
         .padding(.trailing, MiniPillInsets.trailing)
         .contentShape(Capsule())
         .onTapGesture(perform: open)
-        .accessibilityAction(named: "Open player", open)
+        .accessibilityAction(named: words.get("player.open"), open)
     }
 
     private func transport(_ icon: OctoIcon, _ label: String, prefix: String = "", action: @escaping () -> Void) -> some View {
@@ -671,8 +672,8 @@ struct RemotePlayerView: View {
                         .padding(.top, 18)
                     if !live {
                         HStack(spacing: 20) {
-                            PlayerSwitch(icon: .shuffle, label: "Shuffle", lit: device.shuffle, ink: ink) { connect.state.setShuffle(!device.shuffle) }
-                            PlayerSwitch(icon: device.repeatMode == ConnectRepeat.one ? .repeatOne : .repeatAll, label: "Repeat",
+                            PlayerSwitch(icon: .shuffle, label: words.get("player.shuffle"), lit: device.shuffle, ink: ink) { connect.state.setShuffle(!device.shuffle) }
+                            PlayerSwitch(icon: device.repeatMode == ConnectRepeat.one ? .repeatOne : .repeatAll, label: words.get("player.repeat"),
                                          lit: device.repeatMode != ConnectRepeat.off, ink: ink) { connect.state.cycleRepeat() }
                         }
                         .padding(.top, 8)
@@ -707,7 +708,7 @@ struct RemotePlayerView: View {
                     scrub = nil
                 })
                 .disabled(!place.seekable)
-                .accessibilityLabel("Position")
+                .accessibilityLabel(OctoStrings.shared.forLocale(language.locale).get("player.position"))
             HStack {
                 Text(clock(place.elapsedMs(scrubbing: scrub))).monospacedDigit()
                 Spacer()

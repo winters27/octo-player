@@ -194,6 +194,7 @@ class DesktopConnect(
             sounded = { offers.soundStarted() },
             startWaitMs = startWaitMs,
             soundWaitMs = soundWaitMs,
+            strings = { strings() },
         )
         player.personStarts.listener = ::personPlayed
         controller.addViewListener { viewMono = monoNow() }

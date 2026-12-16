@@ -14,6 +14,8 @@ import app.winters.octo.desktop.player.RepeatMode
 import app.winters.octo.desktop.player.SavedQueue
 import app.winters.octo.desktop.player.SleepTimer
 import app.winters.octo.desktop.queue.ServerQueueSync
+import app.winters.octo.i18n.OctoCatalog
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.isRadio
 import app.winters.octo.subsonic.ConnectAction
 import app.winters.octo.subsonic.ConnectCommand
@@ -68,6 +70,7 @@ class ConnectExecutor(
     private val startWaitMs: Long = COMMAND_WAIT_MS,
     private val soundWaitMs: Long = START_WAIT_MS,
     private val monoNow: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val strings: () -> OctoCatalog = { OctoStrings.current },
 ) {
     @Volatile private var generation = 0L
     @Volatile private var ended = StartEnd.Superseded
@@ -77,7 +80,7 @@ class ConnectExecutor(
     suspend fun run(command: ConnectCommand): ConnectResult {
         val action = command.action
         if (action is ConnectAction.PauseSystem) return pauseSystem(action)
-        if (!enabled()) return ConnectResult.failed("remote_off", "Remote control is off on this computer.")
+        if (!enabled()) return ConnectResult.failed("remote_off", strings()["connect.err_remote_off_this_computer"])
         val now = player.state.value
         if (startsOrReplaces(action, now)) supersede()
         return when (action) {
@@ -101,7 +104,7 @@ class ConnectExecutor(
             ConnectAction.ClearUpcoming -> done { player.clearUpcoming() }
             is ConnectAction.PlayRadio -> playRadio(action.stationId, action.stationUuid)
             ConnectAction.CancelSleepTimer -> done { sleep.cancel() }
-            is ConnectAction.Unknown -> ConnectResult.failed("unsupported", "This computer can't do that yet.")
+            is ConnectAction.Unknown -> ConnectResult.failed("unsupported", strings()["connect.err_unsupported_this_computer"])
             is ConnectAction.PauseSystem -> ConnectResult.Ok
         }
     }
@@ -215,7 +218,7 @@ class ConnectExecutor(
         val first = now.played.size + 1
         val from = action.fromIndex - first
         val to = action.toIndex - first
-        if (from !in now.upcoming.indices || to !in now.upcoming.indices) return ConnectResult.failed("unsupported", "Only songs still to come can move.")
+        if (from !in now.upcoming.indices || to !in now.upcoming.indices) return ConnectResult.failed("unsupported", strings()["connect.err_only_upcoming"])
         return done { player.moveUpcoming(from, to) }
     }
 
@@ -228,10 +231,10 @@ class ConnectExecutor(
 
     private suspend fun putIn(ids: List<String>, add: (List<Song>) -> Unit): ConnectResult {
         val wanted = ids.filter { it.isNotBlank() }
-        if (wanted.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
+        if (wanted.isEmpty()) return notOnServer()
         val first = song(wanted.first())
         val songs = if (first != null) listOf(first) + wanted.drop(1).map(::placeholder) else resolveAll(wanted)
-        if (songs.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
+        if (songs.isEmpty()) return notOnServer()
         add(songs)
         fillLater(songs)
         return ConnectResult.Ok
@@ -239,7 +242,7 @@ class ConnectExecutor(
 
     private suspend fun playTracks(action: ConnectAction.PlayTracks): ConnectResult {
         val ids = action.trackIds.filter { it.isNotBlank() }
-        if (ids.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
+        if (ids.isEmpty()) return notOnServer()
         val wanted = action.startIndex.coerceIn(ids.indices)
         val first = song(ids[wanted])
         val songs: List<Song>
@@ -251,7 +254,7 @@ class ConnectExecutor(
             songs = resolveAll(ids.drop(wanted))
             start = 0
         }
-        if (songs.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
+        if (songs.isEmpty()) return notOnServer()
         val result = starting {
             player.play(songs, start, shuffle = action.shuffle == true)
             action.positionMs?.takeIf { it > 0 }?.let(player::seekTo)
@@ -261,9 +264,13 @@ class ConnectExecutor(
     }
 
     private suspend fun playRadio(stationId: String?, stationUuid: String?): ConnectResult {
-        val found = station(stationId, stationUuid) ?: return ConnectResult.failed("station_not_found", "This station isn't saved on the server.")
+        val found = station(stationId, stationUuid) ?: return stationNotSaved()
         return starting { player.play(listOf(found), 0) }
     }
+
+    private fun notOnServer(): ConnectResult = ConnectResult.failed("not_found", strings()["connect.err_songs_not_on_server"])
+
+    private fun stationNotSaved(): ConnectResult = ConnectResult.failed("station_not_found", strings()["connect.err_station_not_saved"])
 
     private suspend fun takeOver(command: ConnectCommand, load: ConnectLoadTransfer): ConnectResult {
         val expires = load.expiresAtServerMs
@@ -319,7 +326,7 @@ class ConnectExecutor(
         fun stillWanted() = generation == gen
         val current = load.current
         if (current?.kind == ConnectTrackKind.RADIO) {
-            val found = station(current.stationId, current.stationUuid) ?: return ConnectResult.failed("station_not_found", "This station isn't saved on the server.")
+            val found = station(current.stationId, current.stationUuid) ?: return stationNotSaved()
             if (!stillWanted()) return endedEarly()
             inFlightGeneration = gen
             player.personStarts.unprompted { player.play(listOf(found), 0) }

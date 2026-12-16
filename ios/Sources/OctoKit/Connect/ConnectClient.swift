@@ -292,7 +292,7 @@ final class SseReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         } else {
             do {
                 let _: Empty = try SubsonicClient.decode(body, key: nil)
-                continuation.finish(throwing: OctoError.server(code: 0, message: "The server ended Octo Connect's stream"))
+                continuation.finish(throwing: OctoError.server(code: 0, message: OctoStrings.t("connect.err_stream_ended")))
             } catch {
                 continuation.finish(throwing: error)
             }

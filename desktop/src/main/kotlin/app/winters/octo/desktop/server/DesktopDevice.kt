@@ -3,6 +3,8 @@ package app.winters.octo.desktop.server
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.SettingsStore
 import app.winters.octo.desktop.settings.currentOs
+import app.winters.octo.i18n.OctoCatalog
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.DeviceIdentity
 import app.winters.octo.subsonic.FamilyPlatform
 import okhttp3.Interceptor
@@ -34,14 +36,15 @@ fun computerName(
     env: (String) -> String? = System::getenv,
     ask: (List<String>) -> String? = ::firstLineOf,
     read: (String) -> String? = ::textOf,
+    strings: OctoCatalog = OctoStrings.currentNonReactive(),
 ): String = when (os) {
-    DesktopOs.Windows -> windowsName(env("COMPUTERNAME"))
+    DesktopOs.Windows -> windowsName(env("COMPUTERNAME"), strings)
     DesktopOs.Mac -> ask(listOf("scutil", "--get", "ComputerName")).plain()
         ?: runCatching { InetAddress.getLocalHost().hostName }.getOrNull().plain()?.removeSuffix(".local")
         ?: "Mac"
     DesktopOs.Linux -> read(MACHINE_INFO)?.let(::prettyHostName).plain()
         ?: ask(listOf("hostnamectl", "--pretty")).plain()
-        ?: "Linux PC"
+        ?: strings["connect.name_linux_pc"]
 }
 
 private val WINDOWS_DESKTOP = Regex("^DESKTOP-(?=[A-Z]*[0-9])[A-Z0-9]{7}$")
@@ -49,11 +52,11 @@ private val WINDOWS_LAPTOP = Regex("^LAPTOP-(?=[A-Z]*[0-9])[A-Z0-9]{8}$")
 private const val MACHINE_INFO = "/etc/machine-info"
 
 // A name Windows setup made up says what the computer is; one a person chose stays.
-fun windowsName(raw: String?): String {
-    val name = raw.plain() ?: return "Windows PC"
+fun windowsName(raw: String?, strings: OctoCatalog = OctoStrings.currentNonReactive()): String {
+    val name = raw.plain() ?: return strings["connect.name_windows_pc"]
     return when {
-        WINDOWS_DESKTOP.matches(name) -> "Windows PC"
-        WINDOWS_LAPTOP.matches(name) -> "Windows laptop"
+        WINDOWS_DESKTOP.matches(name) -> strings["connect.name_windows_pc"]
+        WINDOWS_LAPTOP.matches(name) -> strings["connect.name_windows_laptop"]
         else -> name
     }
 }

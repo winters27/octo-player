@@ -705,7 +705,7 @@ private fun VolumeButton(app: AppState, volume: Float, muted: Boolean) {
     ) {
         IconAction(
             if (silent) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
-            if (silent) "Volume muted" else "Volume ${(volume * 100).roundToInt()}%",
+            if (silent) LocalOctoStrings.current["player.volume_muted"] else "Volume ${(volume * 100).roundToInt()}%",
             { app.popups.showUnder(anchor.clearOfBar(app.barBlock), width = FrameSize.Menu, gap = BarPopupGap) { _ -> VolumeMenu(app) } },
             size = ControlHeight.M,
             iconSize = IconSize.Toolbar,
@@ -717,7 +717,7 @@ private fun VolumeButton(app: AppState, volume: Float, muted: Boolean) {
 private fun ColumnScope.VolumeMenu(app: AppState) {
     val now by app.player.state.collectAsState()
     val silent = now.muted || now.volume <= 0f
-    MenuTitle(if (silent) "Muted" else "Volume ${(now.volume * 100).roundToInt()}%")
+    MenuTitle(if (silent) LocalOctoStrings.current["player.muted"] else "Volume ${(now.volume * 100).roundToInt()}%")
     LineSlider(
         fraction = { app.player.state.value.let { if (it.muted) 0f else it.volume } },
         onSeek = app::setVolume,

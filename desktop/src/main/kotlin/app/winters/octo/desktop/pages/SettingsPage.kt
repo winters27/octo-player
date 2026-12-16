@@ -170,12 +170,12 @@ private fun RemoteControlCard(app: AppState, settings: AppSettings) {
     val prefs = settings.playback.connect
     fun change(edit: (ConnectPrefs) -> ConnectPrefs) = app.settings.update { it.copy(playback = it.playback.copy(connect = edit(it.playback.connect))) }
     SettingsCard(strings["connect.setting_group"], OctoIcons.Devices, id = REMOTE_CONTROL_CARD) {
-        SwitchRow(strings["connect.setting_title"], strings["connect.setting_note"], prefs.enabled, stable = REMOTE_CONTROL_TITLE) { on -> change { it.copy(enabled = on) } }
+        SwitchRow(strings["connect.setting_title"], strings["connect.setting_note"], prefs.enabled, id = REMOTE_CONTROL_ROW) { on -> change { it.copy(enabled = on) } }
         if (prefs.enabled) {
-            SwitchRow(strings["connect.setting_pause"], strings["connect.setting_pause_note"], prefs.pauseWhenElsewhere, stable = PAUSE_ELSEWHERE_TITLE) { on ->
+            SwitchRow(strings["connect.setting_pause"], strings["connect.setting_pause_note"], prefs.pauseWhenElsewhere, id = PAUSE_ELSEWHERE_ROW) { on ->
                 change { it.copy(pauseWhenElsewhere = on) }
             }
-            SettingRow(strings["connect.setting_name"], strings["connect.setting_name_note_computer"], stable = DEVICE_NAME_TITLE) {
+            SettingRow(strings["connect.setting_name"], strings["connect.setting_name_note_computer"], id = DEVICE_NAME_ROW) {
                 GlassField(
                     prefs.deviceName,
                     { typed -> change { it.copy(deviceName = typed.take(DEVICE_NAME_MAX)) } },
@@ -188,9 +188,9 @@ private fun RemoteControlCard(app: AppState, settings: AppSettings) {
 }
 
 internal const val REMOTE_CONTROL_CARD = "devices"
-internal const val REMOTE_CONTROL_TITLE = "Remote control"
-internal const val PAUSE_ELSEWHERE_TITLE = "Pause when another device plays"
-internal const val DEVICE_NAME_TITLE = "Device name"
+internal const val REMOTE_CONTROL_ROW = "remote-control"
+internal const val PAUSE_ELSEWHERE_ROW = "pause-when-another-device-plays"
+internal const val DEVICE_NAME_ROW = "device-name"
 private const val DEVICE_NAME_MAX = 64
 
 // The accent and the text size, the window's background, the full player,

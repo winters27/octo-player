@@ -676,7 +676,7 @@ public final class ConnectState {
             return await pauseSystem(reason, by: by, toId: command.fromDeviceId, moveId: moveId)
         }
         await filling?.value
-        guard prefs().enabled else { return .failed("remote_off", "Remote control is off on this device.") }
+        guard prefs().enabled else { return .failed("remote_off", strings().get("connect.err_remote_off_this_device")) }
         switch action {
         case .setVolume, .stepVolume: return applyVolume(action)
         case .cancelSleepTimer:
@@ -725,7 +725,7 @@ public final class ConnectState {
             return p.jumpTo(index: index, trackId: trackId) ? await started() : .failed(Self.stale)
         case .playTracks(let trackIds, let startIndex, let positionMs, let shuffle, _):
             let ids = trackIds.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            guard !ids.isEmpty else { return .failed("not_found", "Those songs aren't on this server.") }
+            guard !ids.isEmpty else { return notOnServer() }
             publisher.markRemoteStart()
             let request = ServerPlay(ids: ids, start: min(max(startIndex, 0), ids.count - 1), positionMs: max(0, positionMs ?? 0), play: true,
                                      shuffle: shuffle)
@@ -733,14 +733,14 @@ public final class ConnectState {
             let list = listGen
             guard await playHere(request, saving: false, stillWanted: { [weak self] in self?.startGen == gen },
                                  listWanted: { [weak self] in self?.listGen == list }) else {
-                return .failed("not_found", "Those songs aren't on this server.")
+                return notOnServer()
             }
             return await started()
         case .playNext(let ids): return added(await p.addServerSongs(ids.filter { !$0.isEmpty }, next: true))
         case .addToQueue(let ids): return added(await p.addServerSongs(ids.filter { !$0.isEmpty }, next: false))
         case .moveQueueItem(let from, let to, let revision):
             if revision != publisher.currentQueueRevision { return .failed(Self.stale) }
-            return p.moveUpcoming(from: from, to: to) ? .done : .failed("unsupported", "Only songs still to come can move.")
+            return p.moveUpcoming(from: from, to: to) ? .done : .failed("unsupported", strings().get("connect.err_only_upcoming"))
         case .removeQueueItem(let index, let trackId, let revision):
             if revision != publisher.currentQueueRevision { return .failed(Self.stale) }
             return p.remove(index: index, trackId: trackId) ? .done : .failed(Self.stale)
@@ -751,10 +751,10 @@ public final class ConnectState {
             publisher.markRemoteStart()
             let gen = startGen
             guard await p.playStation(id: stationId, uuid: stationUuid, stillWanted: { [weak self] in self?.startGen == gen }) else {
-                return .failed("station_not_found", "This station isn't saved on the server.")
+                return stationNotSaved()
             }
             return await started()
-        case .unknown: return .failed("unsupported", "This device can't do that yet.")
+        case .unknown: return .failed("unsupported", strings().get("connect.err_unsupported_this_device"))
         case .setVolume, .stepVolume, .cancelSleepTimer, .pauseSystem: return .done
         }
     }
@@ -798,7 +798,7 @@ public final class ConnectState {
     }
 
     private func applyVolume(_ action: ConnectAction) -> ConnectResult {
-        guard volume.controllable else { return .failed("unsupported", "This device's volume is fixed.") }
+        guard volume.controllable else { return .failed("unsupported", strings().get("connect.err_volume_fixed_this_device")) }
         let now = VolumeLevel(volume.level, muted: volume.muted)
         let next: VolumeLevel
         switch action {
@@ -819,7 +819,11 @@ public final class ConnectState {
         return .done
     }
 
-    private func added(_ ok: Bool) -> ConnectResult { ok ? .done : .failed("not_found", "Those songs aren't on this server.") }
+    private func added(_ ok: Bool) -> ConnectResult { ok ? .done : notOnServer() }
+
+    private func notOnServer() -> ConnectResult { .failed("not_found", strings().get("connect.err_songs_not_on_server")) }
+
+    private func stationNotSaved() -> ConnectResult { .failed("station_not_found", strings().get("connect.err_station_not_saved")) }
 
     private func starting(_ start: () -> Void) async -> ConnectResult {
         startGen += 1
@@ -859,9 +863,9 @@ public final class ConnectState {
         case .sounding: return .done
         case .notPlayable(let problem): return .failed("not_playable", problem)
         case .notFound:
-            if load.current?.kind == ConnectTrackKind.radio { return .failed("station_not_found", "This station isn't saved on the server.") }
+            if load.current?.kind == ConnectTrackKind.radio { return stationNotSaved() }
             return load.queueTrackIds.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
-                ? .failed("not_found", "Those songs aren't on this server.") : .failed("nothing_to_play")
+                ? notOnServer() : .failed("nothing_to_play")
         case .targetSlow, .abandoned: return .failed(ConnectErrorCode.targetSlow)
         case .superseded: return .failed(ConnectErrorCode.superseded)
         }

@@ -7,6 +7,8 @@
 // same way and claims the music for this phone.
 package app.winters.octo.connect
 
+import app.winters.octo.i18n.OctoCatalog
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.SleepState
 import app.winters.octo.playback.SleepTimer
 import app.winters.octo.subsonic.ConnectAction
@@ -45,6 +47,7 @@ class PhoneExecutor(
     private val sounded: () -> Unit = {},
     private val okWaitMs: Long = OK_WAIT_MS,
     private val monoNow: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val strings: () -> OctoCatalog = { OctoStrings.current },
 ) {
     private enum class Ended { Superseded, Abandoned, Expired }
 
@@ -84,10 +87,10 @@ class PhoneExecutor(
     suspend fun run(command: ConnectCommand): ConnectResult {
         val action = command.action
         if (action is ConnectAction.PauseSystem) return pauseSystem(action)
-        if (!enabled()) return ConnectResult.failed("remote_off", "Remote control is off on this phone.")
+        if (!enabled()) return ConnectResult.failed("remote_off", strings()["connect.err_remote_off_this_phone"])
         if (action is ConnectAction.SetVolume || action is ConnectAction.StepVolume) return withContext(main) { volume(action) }
         if (action == ConnectAction.CancelSleepTimer) return withContext(main) { done { sleep?.cancel() } }
-        val p = phone() ?: return ConnectResult.failed("target_failed", "Octo couldn't start its player on this phone.")
+        val p = phone() ?: return ConnectResult.failed("target_failed", strings()["connect.err_no_player_this_phone"])
         return withContext(main) { carryOut(p, command, action) }
     }
 
@@ -118,7 +121,7 @@ class PhoneExecutor(
             is ConnectAction.AddToQueue -> added(p.addServerSongs(action.trackIds.filter { it.isNotBlank() }, next = false))
             is ConnectAction.MoveQueueItem -> when {
                 stale(action.expectedQueueRevision) -> ConnectResult.failed(STALE)
-                !p.moveUpcoming(action.fromIndex, action.toIndex) -> ConnectResult.failed("unsupported", "Only songs still to come can move.")
+                !p.moveUpcoming(action.fromIndex, action.toIndex) -> ConnectResult.failed("unsupported", strings()["connect.err_only_upcoming"])
                 else -> ConnectResult.Ok
             }
             is ConnectAction.RemoveQueueItem -> when {
@@ -130,9 +133,9 @@ class PhoneExecutor(
             is ConnectAction.PlayRadio -> {
                 end(Ended.Superseded)
                 markRemoteStart()
-                if (!p.playStation(action.stationId, action.stationUuid)) ConnectResult.failed("station_not_found", "This station isn't saved on the server.") else started(p)
+                if (!p.playStation(action.stationId, action.stationUuid)) stationNotSaved() else started(p)
             }
-            is ConnectAction.Unknown -> ConnectResult.failed("unsupported", "This phone can't do that yet.")
+            is ConnectAction.Unknown -> ConnectResult.failed("unsupported", strings()["connect.err_unsupported_this_phone"])
             is ConnectAction.SetVolume, is ConnectAction.StepVolume, ConnectAction.CancelSleepTimer, is ConnectAction.PauseSystem -> ConnectResult.Ok
         }
     }
@@ -176,7 +179,7 @@ class PhoneExecutor(
     suspend fun playingElsewhere(by: String) = pauseSystem(ConnectAction.PauseSystem(REASON_ELSEWHERE, by))
 
     private fun volume(action: ConnectAction): ConnectResult {
-        if (!volume.controllable) return ConnectResult.failed("unsupported", "This phone's volume is fixed.")
+        if (!volume.controllable) return ConnectResult.failed("unsupported", strings()["connect.err_volume_fixed_this_phone"])
         val now = VolumeLevel(volume.level, volume.muted)
         val next = when (action) {
             is ConnectAction.SetVolume -> when (action.muted) {
@@ -197,7 +200,11 @@ class PhoneExecutor(
         return ConnectResult.Ok
     }
 
-    private fun added(ok: Boolean): ConnectResult = if (ok) ConnectResult.Ok else ConnectResult.failed("not_found", "Those songs aren't on this server.")
+    private fun added(ok: Boolean): ConnectResult = if (ok) ConnectResult.Ok else notOnServer()
+
+    private fun notOnServer(): ConnectResult = ConnectResult.failed("not_found", strings()["connect.err_songs_not_on_server"])
+
+    private fun stationNotSaved(): ConnectResult = ConnectResult.failed("station_not_found", strings()["connect.err_station_not_saved"])
 
     private suspend fun starting(p: PhonePlayer, start: () -> Unit): ConnectResult {
         markRemoteStart()
@@ -218,12 +225,12 @@ class PhoneExecutor(
 
     private suspend fun playTracks(p: PhonePlayer, action: ConnectAction.PlayTracks): ConnectResult {
         val ids = action.trackIds.filter { it.isNotBlank() }
-        if (ids.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
+        if (ids.isEmpty()) return notOnServer()
         end(Ended.Superseded)
         markRemoteStart()
         val positionMs = action.positionMs?.coerceAtLeast(0) ?: 0
         val request = ServerPlay(ids, action.startIndex.coerceIn(ids.indices), { positionMs }, play = true, shuffle = action.shuffle)
-        if (!p.playServerSongs(request)) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
+        if (!p.playServerSongs(request)) return notOnServer()
         return started(p)
     }
 
@@ -274,11 +281,7 @@ class PhoneExecutor(
             if (load.play && monoNow() >= deadline && live === start) end(Ended.Abandoned)
             finish(start)
             if (command != null && load.play) clearRemoteStart()
-            return endedWords(start) ?: if (radio) {
-                ConnectResult.failed("station_not_found", "This station isn't saved on the server.")
-            } else {
-                ConnectResult.failed("not_found", "Those songs aren't on this server.")
-            }
+            return endedWords(start) ?: if (radio) stationNotSaved() else notOnServer()
         }
         val result = if (!load.play) {
             ConnectResult.Ok

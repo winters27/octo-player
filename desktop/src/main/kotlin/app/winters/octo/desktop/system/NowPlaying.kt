@@ -4,6 +4,7 @@ import app.winters.octo.connect.RemotePlayback
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.RepeatMode
 import app.winters.octo.discovery.listedLengthMs
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.ConnectRepeat
 import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.Song
@@ -72,7 +73,7 @@ fun nowPlayingOfRemote(remote: RemotePlayback): NowPlaying? {
     return NowPlaying(
         entryKey = -1L - (key.hashCode().toLong() and 0x7FFF_FFFFL),
         songId = song.trackId.orEmpty(),
-        title = song.title.ifBlank { song.stationName.orEmpty() }.ifBlank { "Unknown song" },
+        title = song.title.ifBlank { song.stationName.orEmpty() }.ifBlank { unknownSong() },
         artist = song.artist,
         album = song.album,
         albumArtist = "",
@@ -92,6 +93,8 @@ fun nowPlayingOfRemote(remote: RemotePlayback): NowPlaying? {
     )
 }
 
+private fun unknownSong(): String = OctoStrings.currentNonReactive()["common.unknown_song"]
+
 fun repeatOf(remote: RemotePlayback): RepeatMode = when (remote.device.repeat) {
     ConnectRepeat.ALL -> RepeatMode.All
     ConnectRepeat.ONE -> RepeatMode.One
@@ -108,7 +111,7 @@ fun nowPlayingOf(state: PlayerState): NowPlaying? {
     return NowPlaying(
         entryKey = entry.key,
         songId = song.id,
-        title = song.title.ifBlank { opened?.let { titleFromFileName(it.path) } ?: "Unknown song" },
+        title = song.title.ifBlank { opened?.let { titleFromFileName(it.path) } ?: unknownSong() },
         artist = (song.displayArtist ?: song.artist).orEmpty(),
         album = shownAlbum(song),
         albumArtist = (song.displayAlbumArtist ?: song.albumArtists.joinToString(", ") { it.name }.ifBlank { null }).orEmpty(),

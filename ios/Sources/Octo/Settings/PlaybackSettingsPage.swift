@@ -110,8 +110,8 @@ struct PlaybackSettingsPage: View {
         .alert(words.get("connect.setting_name"), isPresented: $naming) {
             TextField(UIDevice.current.name, text: $nameDraft)
                 .textInputAutocapitalization(.words)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { settings.setConnectDeviceName(nameDraft) }
+            Button(words.get("action.cancel"), role: .cancel) {}
+            Button(words.get("action.save")) { settings.setConnectDeviceName(nameDraft) }
         } message: {
             Text(SettingsIndex.connectDeviceName.summary)
         }

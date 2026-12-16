@@ -88,7 +88,7 @@ data class VolumeHud(val name: String, val percent: Int, val muted: Boolean, val
 /** The hooks the rest of the app gives Connect, each a plain function so tests stand in for them. */
 class ConnectHooks(
     val say: (line: String, action: String?, onAction: (() -> Unit)?) -> Unit = { _, _, _ -> },
-    val phoneName: () -> String = { "Android phone" },
+    val phoneName: () -> String = { OctoStrings.current["connect.name_android_phone"] },
     val renamed: (String) -> Unit = {},
     val wakePlayer: () -> Unit = {},
     val holdOffers: (() -> Boolean) -> Unit = {},
@@ -310,6 +310,7 @@ class AndroidConnect internal constructor(
             clearRemoteStart = publisher::clearRemoteStart,
             claimPlayback = { scope.launch { publisher.claimPlayback() } },
             sounded = { scope.launch { offers.soundStarted() } },
+            strings = { strings() },
         )
         controller.addViewListener {
             viewMono = monoNow()
