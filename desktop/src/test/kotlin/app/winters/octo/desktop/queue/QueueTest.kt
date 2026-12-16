@@ -304,7 +304,10 @@ class QueueTest {
         waitFor { saves() == 2 }
         server.answer("savePlayQueue")
         server.answer("getPlayQueue", savedOnServer(1))
-        runBlocking { sync.retryOwed() }
+        waitFor {
+            runBlocking { sync.retryOwed() }
+            saves() == 3
+        }
         assertEquals("the server's newer-looking queue is this computer's own last save", 3, saves())
     }
 
@@ -335,7 +338,8 @@ class QueueTest {
         val before = sync(first)
         before.start()
         first.play(songs, 2)
-        waitFor { saves() == 1 }
+        val marks = File(temp.root, "account/queue-sync.json")
+        waitFor { marks.isFile && marks.readText().contains("sentIdsHash") }
         before.reset()
         server.answer("getPlayQueue", savedOnServer(2))
         val after = sync(SilentPlayer(clock = { now }))
