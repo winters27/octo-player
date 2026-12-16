@@ -62,7 +62,7 @@ class ConnectMoveTimingTest {
                 scope = rig.scope,
                 queueSync = queueSync,
                 sources = rig.db.sourceDao(),
-                catalog = rig.db.catalogDao(),
+                catalog = rig.db.dao(),
                 online = rig.db.onlineDao(),
                 finds = rig.finds,
                 sourceId = { SERVER_SOURCE },
@@ -71,7 +71,7 @@ class ConnectMoveTimingTest {
                 resolve = { source, list ->
                     resolves.incrementAndGet()
                     delay(RESOLVER_MS)
-                    resolveEachRead(rig.db.sourceDao(), rig.db.catalogDao(), rig.db.onlineDao(), rig.finds, source, list)
+                    resolveEachRead(rig.db.sourceDao(), rig.db.dao(), rig.db.onlineDao(), rig.finds, source, list)
                 },
             ),
         )
