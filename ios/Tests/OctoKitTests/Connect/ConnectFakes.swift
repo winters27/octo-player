@@ -141,7 +141,16 @@ final class FakeConnect: ConnectTransport {
 
     func devices() async throws -> ConnectDevices { ConnectDevices() }
 
+    /// How many reports to come fail as a dropped network would.
+    var reportFailures = 0
+    var failedReports: [ConnectReport] = []
+
     func report(_ report: ConnectReport) async throws -> ConnectStateReply {
+        if reportFailures > 0 {
+            reportFailures -= 1
+            failedReports.append(report)
+            throw URLError(.networkConnectionLost)
+        }
         reports.append(report)
         return ConnectStateReply(ok: true)
     }
@@ -237,8 +246,23 @@ final class FakeConnectPlayer: ConnectPlayer {
 
     func clearUpcoming() { calls.append("clear") }
 
+    /// Songs the library does not know yet, each looked up on the server one at a time.
+    var unresolved: Set<String> = []
+    var resolveMsPerSong: Int64 = 0
+    var time: VirtualTime?
+    var filled: [ServerPlay] = []
+
+    private func resolve(_ ids: [String]) async {
+        guard let time, resolveMsPerSong > 0 else { return }
+        for id in ids where unresolved.contains(id) { try? await time.sleep(ms: resolveMsPerSong) }
+    }
+
+    /// Songs that cannot play here (only on the sender, gone from the library).
+    var unplayable: Set<String> = []
+
     func playServerSongs(_ request: ServerPlay) async -> Bool {
-        guard playable else { return false }
+        guard playable, !request.ids.allSatisfy(unplayable.contains) else { return false }
+        await resolve(request.ids)
         played.append(request)
         now.loaded = true
         now.playing = request.play
@@ -246,6 +270,17 @@ final class FakeConnectPlayer: ConnectPlayer {
         now.index = request.start
         changed()
         return true
+    }
+
+    func fillServerSongs(_ request: ServerPlay) async {
+        var rest = request.ids
+        if rest.indices.contains(request.start) { rest.remove(at: request.start) }
+        await resolve(rest)
+        filled.append(request)
+        now.queue = request.ids.map { LocalQueueItem($0) }
+        now.index = request.start
+        if let shuffle = request.shuffle { now.shuffle = shuffle }
+        changed()
     }
 
     func addServerSongs(_ ids: [String], next: Bool) async -> Bool {

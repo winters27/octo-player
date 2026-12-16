@@ -189,8 +189,11 @@ public final class ConnectPublisher {
         lastPositionMs = snap.positionMs
         lastPositionAt = time.wallMs()
         let report = report(snap, explicit: explicit)
+        let carried = report.queueTrackIds != nil
         let controller = controller
-        Task { await controller.publish(report) }
+        Task { [weak self] in
+            if await controller.publish(report) == nil, carried { self?.carryQueue = true }
+        }
     }
 
     private func syncHeartbeat(_ playing: Bool) {
@@ -267,6 +270,7 @@ public final class ConnectPublisher {
             String(snap.muted),
             snap.sleepTimer?.kind ?? "nil",
             snap.queue.map(\.id).joined(separator: ","),
+            String(describing: capabilities()),
         ].joined(separator: "|")
     }
 

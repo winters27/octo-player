@@ -156,6 +156,13 @@ public final class ConnectController {
         try? await t.leave()
     }
 
+    /// The same person signed in again (a new password, signed in once more): a stop for the old
+    /// sign-in or a removed device no longer holds, so the next start goes ahead.
+    public func signedInAgain() {
+        guard !running, stopReason == .signedOut || stopReason == .revoked else { return }
+        stopReason = .none
+    }
+
     /// A different person signed in: forget this one's devices and commands, and sign off.
     public func switchAccount() async {
         await leave()

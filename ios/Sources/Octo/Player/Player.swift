@@ -1409,6 +1409,22 @@ final class Player {
         return items.count
     }
 
+    /// Puts the songs another device sent around the one at `around`, which `playFromConnect`
+    /// started alone, then its shuffle. Nothing when another song plays by then.
+    func fillFromConnect(_ songs: [Song], around start: Int, shuffle: Bool?) async {
+        let current = { [engine] in engine.currentItem.map { $0.entryId ?? $0.trackId } }
+        guard songs.indices.contains(start), let playing = current() else { return }
+        let before = Array(songs[..<start])
+        let after = Array(songs[(start + 1)...])
+        let found = await playable.items(before + after, source: .played(nil))
+        guard current() == playing else { return }
+        let head = found.prefix(before.count).compactMap { $0 }
+        let tail = found.dropFirst(before.count).compactMap { $0 }
+        if !head.isEmpty { engine.add(head, at: 0) }
+        if !tail.isEmpty { engine.add(tail) }
+        if let shuffle { setShuffle(shuffle) }
+    }
+
     // MARK: What the engine says
 
     private func wireEngine() {

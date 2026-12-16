@@ -92,11 +92,18 @@ public final class ConnectRemote {
     public func release() { control(nil) }
 
     /// Whether this device is away (app in the background, screen off), for the hand-back timer.
+    /// Back from a long time away, the hand-back is checked first, as the timer never ran while away.
     public func setAway(_ away: Bool) {
-        awaySince = away ? time.monoMs() : 0
+        if away {
+            if awaySince == 0 { awaySince = time.monoMs() }
+            return
+        }
+        if awaySince != 0 { checkUnlatch() }
+        awaySince = 0
     }
 
-    private var reconnecting: Bool { controller.status != .online }
+    /// Reconnecting includes this device's own sign-off while away: control waits for its return.
+    private var reconnecting: Bool { controller.status != .online || controller.stopReason == .left }
 
     /// The controlled device: as last heard, or held still while this device reconnects.
     public func device() -> ConnectDevice? {
@@ -140,7 +147,7 @@ public final class ConnectRemote {
         guard let id = target else { return }
         let view = controller.view
         guard let found = view.device(id) else {
-            if reconnecting && controller.stopReason == .none {
+            if reconnecting && (controller.stopReason == .none || controller.stopReason == .left) {
                 onChange(.reconnecting)
                 return
             }

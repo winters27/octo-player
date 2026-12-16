@@ -17,11 +17,13 @@ import Testing
         let volume = FakeConnectVolume()
         var prefs = ConnectPrefs()
         var said: [String] = []
+        var leavings = 0
         var state: ConnectState!
 
         init() {
             state = ConnectState(player: player, volume: volume, prefs: { [weak self] in self?.prefs ?? ConnectPrefs(enabled: false) },
-                                 hooks: ConnectHooks(say: { [weak self] line, _, _ in self?.said.append(line) }, defaultName: { "iPhone" }),
+                                 hooks: ConnectHooks(say: { [weak self] line, _, _ in self?.said.append(line) }, defaultName: { "iPhone" },
+                                                     leaving: { [weak self] in self?.leavings += 1 }),
                                  appVersion: "1.18.0", time: time, leaveGraceMs: 2_000, random: { 0.5 })
             state.strings = { OctoStrings.shared.forLocale(.en) }
             player.state = state
@@ -50,12 +52,61 @@ import Testing
         #expect(await eventually { r.transport.acks.count == 1 })
         #expect(r.transport.acks.first?.ok == true)
         #expect(r.transport.acks.first?.from == "pc")
-        #expect(r.player.played.first?.start == 1)
+        #expect(r.player.played.first?.ids == ["s2"])
         #expect(r.player.played.first?.positionMs == 64_000)
-        #expect(r.player.played.first?.rows[1]?.title == "Two")
-        #expect(r.player.saves == 1)
+        #expect(r.player.played.first?.rows[0]?.title == "Two")
+        #expect(r.player.played.first?.repeatMode == ConnectRepeat.all)
+        #expect(await eventually { r.player.saves == 1 })
+        #expect(r.player.filled.first?.ids == ["s1", "s2", "s3"])
+        #expect(r.player.filled.first?.start == 1)
         #expect(r.player.sleepMs == 600_000)
         #expect(r.said.contains("2 songs stayed on PC."))
+    }
+
+    @Test func aLongMoveOfMostlyUnknownSongsIsAnsweredWithinTheServersWaitAndTheRestFollows() async {
+        let r = Rig()
+        r.player.time = r.time
+        r.player.resolveMsPerSong = 100
+        let ids = (0..<400).map { "s\($0)" }
+        r.player.unresolved = Set(ids[100...])
+        await r.online()
+        let load = ConnectLoadTransfer(queueTrackIds: ids, startIndex: 250, positionMs: 1_000, play: true, shuffle: true,
+                                       expiresAtServerMs: 50_000 + 2_500)
+        r.command("big", .loadTransfer(load))
+        await drainMain()
+        var ackAt: Int64 = 0
+        while r.transport.acks.isEmpty && ackAt < 40_000 {
+            await r.time.advance(50)
+            ackAt += 50
+        }
+        #expect(ackAt <= 2_500, "the answer came after \(ackAt) ms")
+        #expect(r.transport.acks.first?.ok == true)
+        #expect(r.player.played.first?.ids == ["s250"])
+        #expect(r.player.now.playing)
+
+        r.command("after", .next)
+        await r.time.advance(2_000)
+        #expect(!r.player.calls.contains("next"))
+        await r.time.advance(30_000)
+        #expect(await eventually { r.transport.acks.count == 2 })
+        #expect(r.player.filled.first?.ids.count == 400)
+        #expect(r.player.filled.first?.start == 250)
+        #expect(r.player.now.queue.count == 400)
+        #expect(r.player.now.shuffle)
+        #expect(r.player.saves == 1)
+        #expect(r.player.calls.last == "next")
+    }
+
+    @Test func aMoveWhoseChosenSongCannotPlayHereFallsBackToTheWholeList() async {
+        let r = Rig()
+        await r.online()
+        r.player.unplayable = ["b"]
+        r.command("m", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["a", "b", "c"], startIndex: 1, play: true)))
+        #expect(await eventually { r.transport.acks.count == 1 })
+        #expect(r.transport.acks.first?.ok == true)
+        #expect(r.player.played.map(\.ids) == [["a", "b", "c"]])
+        #expect(r.player.filled.isEmpty)
+        #expect(r.player.saves == 1)
     }
 
     @Test func aMoveThatArrivesTooLateNeverStarts() async {
@@ -150,6 +201,17 @@ import Testing
         #expect(!r.state.routesControls)
     }
 
+    @Test func headphonesWaitWhileThisPhoneSteersAPausedDevice() async {
+        let r = Rig()
+        await r.online(Self.pausedPc, active: "pc")
+        #expect(!r.state.anotherDevicePlays())
+        #expect(!r.state.holdsHeadsetResume())
+        r.state.control("pc")
+        #expect(r.state.holdsHeadsetResume())
+        r.state.stopControlling()
+        #expect(!r.state.holdsHeadsetResume())
+    }
+
     @Test func aMoveHereAsksTheServerAndAFailedOneSaysWhyWithRetry() async {
         let r = Rig()
         await r.online(ConnectDevice("pc", name: "PC", playing: true, current: ConnectNowPlaying(trackId: "t", title: "Song")), active: "pc")
@@ -172,6 +234,108 @@ import Testing
         #expect(r.state.status == .off)
         r.state.foreground(true)
         #expect(await eventually { r.transport.opened == 2 })
+    }
+
+    static let pausedPc = ConnectDevice("pc", name: "PC", playing: false, current: ConnectNowPlaying(trackId: "t", title: "Song"))
+
+    @Test func onlyTheBackgroundIsAwayAndThisDevicesOwnLeaveKeepsControlAsReconnecting() async {
+        let r = Rig()
+        await r.online(Self.pausedPc, active: "pc")
+        r.state.control("pc")
+        r.state.scene(.inactive)
+        await r.time.advance(3_000)
+        #expect(r.transport.left == 0)
+        #expect(r.state.status == .online)
+        #expect(r.state.target == "pc")
+
+        r.state.scene(.background)
+        await r.time.advance(2_500)
+        #expect(await eventually { r.transport.left == 1 })
+        #expect(r.state.status == .off)
+        #expect(r.state.target == "pc")
+        #expect(r.state.remoteNow?.reconnecting == true)
+        #expect(r.state.remoteNow?.device.name == "PC")
+        #expect(r.said.isEmpty)
+
+        r.state.scene(.active)
+        #expect(await eventually { r.transport.opened == 2 })
+        r.transport.send(.snapshot(ConnectDevices(serverNowMs: 60_000, selfDeviceId: "me", activeDeviceId: "pc", activeRevision: 1,
+                                                  devices: [ConnectDevice("me", name: "iPhone"), Self.pausedPc])))
+        #expect(await eventually { r.state.status == .online })
+        #expect(r.state.target == "pc")
+        #expect(r.state.remoteNow?.reconnecting == false)
+        #expect(r.said.isEmpty)
+    }
+
+    @Test func comingBackAfterFiveMinutesAwayWithTheControlledDevicePausedHandsControlBackBeforeTheNextCheck() async {
+        let r = Rig()
+        await r.online(Self.pausedPc, active: "pc")
+        r.state.control("pc")
+        await r.time.advance(10_000)
+        r.state.scene(.background)
+        await r.time.advance(4 * 60 * 1_000)
+        #expect(r.state.target == "pc")
+        await r.time.advance(65_000)
+        #expect(r.state.target == "pc")
+        r.state.scene(.active)
+        #expect(r.state.target == nil)
+        #expect(r.said == ["Switched back to this device. PC was paused."])
+    }
+
+    @Test func shortTimesAwayKeepControl() async {
+        let r = Rig()
+        await r.online(Self.pausedPc, active: "pc")
+        r.state.control("pc")
+        for _ in 0..<3 {
+            r.state.scene(.background)
+            await r.time.advance(60_000)
+            r.state.scene(.inactive)
+            r.state.scene(.active)
+        }
+        #expect(r.state.target == "pc")
+        #expect(r.said.isEmpty)
+    }
+
+    @Test func aSignOffScheduledWhileAwayAsksForTimeToFinishItAlsoWhenTheMusicStopsInTheBackground() async {
+        let r = Rig()
+        r.player.now = LocalNow(loaded: true, playing: true)
+        r.state.localChanged()
+        await r.online()
+        r.state.scene(.background)
+        await r.time.advance(3_000)
+        #expect(r.leavings == 0)
+        #expect(r.transport.left == 0)
+        r.player.pause()
+        #expect(await eventually { r.leavings == 1 })
+        await r.time.advance(2_500)
+        #expect(await eventually { r.transport.left == 1 })
+        r.state.scene(.background)
+        await r.time.advance(3_000)
+        #expect(r.leavings == 1)
+    }
+
+    @Test func signingInAgainAfterARefusedSignInOrARemovalStartsAgainAndANewAddressReopensTheStream() async {
+        let r = Rig()
+        await r.online()
+        r.state.signInChanged()
+        #expect(await eventually { r.transport.opened == 2 })
+
+        r.transport.fail(OctoError.wrongCredentials("no"))
+        #expect(await eventually { r.state.status == .stopped })
+        #expect(r.state.stopReason == .signedOut)
+        await r.time.advance(60_000)
+        #expect(r.transport.opened == 2)
+        r.state.signInChanged()
+        #expect(await eventually { r.transport.opened == 3 })
+        #expect(r.state.stopReason == .none)
+
+        r.transport.send(.revoked("password_changed"))
+        #expect(await eventually { r.state.stopReason == .revoked })
+        r.state.foreground(true)
+        await r.time.advance(60_000)
+        #expect(r.transport.opened == 3)
+        r.state.signInChanged()
+        #expect(await eventually { r.transport.opened == 4 })
     }
 
     @Test func signingOutLeavesAtOnceAndForgetsControl() async {

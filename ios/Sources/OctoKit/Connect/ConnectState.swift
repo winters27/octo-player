@@ -90,6 +90,9 @@ public protocol ConnectPlayer: AnyObject {
     func clearUpcoming()
     /// Plays server songs here; false when none of them can play.
     func playServerSongs(_ request: ServerPlay) async -> Bool
+    /// Puts the rest of `request` in around its song at `start`, which plays alone now, and then
+    /// its shuffle; nothing when another song plays by then.
+    func fillServerSongs(_ request: ServerPlay) async
     func addServerSongs(_ ids: [String], next: Bool) async -> Bool
     func playStation(id: String?, uuid: String?) async -> Bool
     /// Saves the queue on the server once, now, as this device's.
@@ -144,14 +147,23 @@ public struct ConnectHooks {
     public var say: @MainActor (_ line: String, _ action: String?, _ onAction: (@MainActor () -> Void)?) -> Void
     public var defaultName: @MainActor () -> String
     public var canPlayOutside: @MainActor () -> Bool
+    /// A sign-off is on its way while the app is away: the app keeps itself awake to send it.
+    public var leaving: @MainActor () -> Void
 
     public init(say: @escaping @MainActor (String, String?, (@MainActor () -> Void)?) -> Void = { _, _, _ in },
                 defaultName: @escaping @MainActor () -> String = { "iPhone" },
-                canPlayOutside: @escaping @MainActor () -> Bool = { true }) {
+                canPlayOutside: @escaping @MainActor () -> Bool = { true },
+                leaving: @escaping @MainActor () -> Void = {}) {
         self.say = say
         self.defaultName = defaultName
         self.canPlayOutside = canPlayOutside
+        self.leaving = leaving
     }
+}
+
+/// Where the app is: in front, briefly covered (Control Center, the app switcher), or away.
+public enum ConnectScene: Sendable {
+    case active, inactive, background
 }
 
 /// Why another device paused this one, for the one line that says so.
@@ -200,6 +212,7 @@ public final class ConnectState {
     @ObservationIgnored private var wasPlaying = false
     @ObservationIgnored private var localWaiters: [LocalWait] = []
     @ObservationIgnored private var lastEnabled: Bool
+    @ObservationIgnored private var filling: Task<Void, Never>?
 
     public init(player: ConnectPlayer, volume: ConnectVolume, prefs: @escaping @MainActor () -> ConnectPrefs, hooks: ConnectHooks = ConnectHooks(),
                 appVersion: String, time: ConnectTime = SystemConnectTime(), leaveGraceMs: Int64 = 2_000,
@@ -265,6 +278,15 @@ public final class ConnectState {
         }
     }
 
+    /// Only the background is away: covered for a moment, the app is still here.
+    public func scene(_ phase: ConnectScene) {
+        switch phase {
+        case .active: foreground(true)
+        case .background: foreground(false)
+        case .inactive: break
+        }
+    }
+
     /// The app came to the front, or left it.
     public func foreground(_ front: Bool) {
         inFront = front
@@ -309,6 +331,18 @@ public final class ConnectState {
         await controller.leave()
     }
 
+    /// The same account's sign-in changed (another address, a new password, signed in again): a
+    /// live stream opens again through it, and a stop for a refused sign-in or a removed device
+    /// starts over.
+    public func signInChanged() {
+        switch controller.status {
+        case .online, .connecting, .offline: controller.reconnect()
+        case .off, .stopped:
+            controller.signedInAgain()
+            sync()
+        }
+    }
+
     public func reconnect() {
         if account?.supported == true && prefs().enabled { controller.reconnect() }
     }
@@ -351,13 +385,15 @@ public final class ConnectState {
             let final = controller.stopReason == .signedOut || controller.stopReason == .revoked
             if s != .online && s != .connecting && s != .offline && !(s == .stopped && final) { controller.start() }
         } else if wanted {
+            let s = controller.status
+            guard s == .online || s == .connecting || s == .offline else { return }
+            hooks.leaving()
             let clock = time
             let grace = leaveGraceMs
             leaveJob = Task { [weak self] in
                 do { try await clock.sleep(ms: grace) } catch { return }
                 await self?.serially { [weak self] in
                     guard let self, !self.alive else { return }
-                    self.release()
                     await self.controller.leave()
                 }
             }
@@ -442,9 +478,16 @@ public final class ConnectState {
         return v.activeDeviceId != nil && v.activeDeviceId != v.selfDeviceId && v.active?.playing == true
     }
 
+    /// Whether headphones connecting leave the music here alone: another device plays, or this
+    /// one steers another, even one that is paused.
+    public func holdsHeadsetResume() -> Bool {
+        routesControls || anotherDevicePlays()
+    }
+
     func run(_ command: ConnectCommand) async -> ConnectResult {
         let action = command.action
         if case .pauseSystem(let reason, let by) = action { return await pauseSystem(reason, by: by) }
+        await filling?.value
         guard prefs().enabled else { return .failed("remote_off", "Remote control is off on this device.") }
         switch action {
         case .setVolume, .stepVolume: return applyVolume(action)
@@ -494,7 +537,7 @@ public final class ConnectState {
             publisher.markRemoteStart()
             let request = ServerPlay(ids: ids, start: min(max(startIndex, 0), ids.count - 1), positionMs: max(0, positionMs ?? 0), play: true,
                                      shuffle: shuffle)
-            guard await p.playServerSongs(request) else { return .failed("not_found", "Those songs aren't on this server.") }
+            guard await playHere(request, saving: false) else { return .failed("not_found", "Those songs aren't on this server.") }
             return await started()
         case .playNext(let ids): return added(await p.addServerSongs(ids.filter { !$0.isEmpty }, next: true))
         case .addToQueue(let ids): return added(await p.addServerSongs(ids.filter { !$0.isEmpty }, next: false))
@@ -617,15 +660,36 @@ public final class ConnectState {
         for row in load.queueTracks { rows[row.index] = row }
         let request = ServerPlay(ids: ids, start: min(max(load.startIndex, 0), ids.count - 1), positionMs: max(0, load.positionMs), play: load.play,
                                  shuffle: load.shuffle, repeatMode: load.repeatMode, rows: rows, current: load.current)
-        guard await p.playServerSongs(request) else { return .failed("not_found", "Those songs aren't on this server.") }
+        guard await playHere(request, saving: true) else { return .failed("not_found", "Those songs aren't on this server.") }
         let result = load.play ? await started() : .done
         carrySleep(load.sleepTimer)
-        p.saveQueueNow()
         if load.skippedLocalCount > 0 {
             let from = (load.fromDeviceName ?? "").isEmpty ? otherDevice() : load.fromDeviceName ?? ""
             say(strings().plural("connect.songs_stayed", count: load.skippedLocalCount, ["device": from]))
         }
         return result
+    }
+
+    /// Plays a list here within the server's wait for the answer, however long the list: the
+    /// chosen song plays alone first and the rest goes in around it after the answer, before
+    /// the next command runs. A chosen song that cannot play falls back to the whole list at once.
+    private func playHere(_ request: ServerPlay, saving: Bool) async -> Bool {
+        let p = player
+        if request.ids.count > 1, request.ids.indices.contains(request.start) {
+            var first = ServerPlay(ids: [request.ids[request.start]], start: 0, positionMs: request.positionMs, play: request.play,
+                                   repeatMode: request.repeatMode, current: request.current)
+            if let row = request.rows[request.start] { first.rows = [0: row] }
+            if await p.playServerSongs(first) {
+                filling = Task { @MainActor in
+                    await p.fillServerSongs(request)
+                    if saving { p.saveQueueNow() }
+                }
+                return true
+            }
+        }
+        guard await p.playServerSongs(request) else { return false }
+        if saving { p.saveQueueNow() }
+        return true
     }
 
     private func carrySleep(_ timer: ConnectSleepTimer?) {

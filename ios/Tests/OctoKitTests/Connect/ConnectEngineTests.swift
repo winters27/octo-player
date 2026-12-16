@@ -69,6 +69,35 @@ import Testing
         #expect(r.controller.view.selfDeviceId == "me")
     }
 
+    @Test func rowsThatArriveUnderAnUnchangedQueueRevisionAreTakenAndKeptThroughLaterUpdates() async {
+        let r = Rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        await drainMain()
+        let remote = r.remote()
+        remote.control("pc")
+        #expect(remote.snapshot()?.rows.map(\.index) == [349, 350, 351])
+
+        var moved = pc
+        moved.queueIndex = 352
+        moved.current = ConnectNowPlaying(trackId: "t352", title: "Later", durationMs: 200_000)
+        moved.queueTracks = [ConnectQueueRow(351, "t351"), ConnectQueueRow(352, "t352"), ConnectQueueRow(353, "t353")]
+        #expect(moved.queueRevision == pc.queueRevision)
+        r.transport.send(.devices(ConnectDevices(serverNowMs: 2_000, activeDeviceId: "pc", activeRevision: 1, devices: [moved])))
+        await drainMain()
+        let taken = remote.snapshot()
+        #expect(taken?.rows.map(\.index) == [351, 352, 353])
+        #expect(taken.map { $0.rows[$0.rowIndex].trackId } == "t352")
+
+        var stripped = moved
+        stripped.queueTrackIds = nil
+        stripped.localTrackOffsets = nil
+        stripped.queueTracks = nil
+        r.transport.send(.devices(ConnectDevices(serverNowMs: 3_000, activeDeviceId: "pc", activeRevision: 1, devices: [stripped])))
+        await drainMain()
+        #expect(remote.snapshot()?.rows.map(\.index) == [351, 352, 353])
+    }
+
     @Test func aDroppedStreamGoesOfflineFirstThenRetriesWithBackoffAndARefusedSignInStopsForGood() async {
         let r = Rig()
         let seen = Box<[(ConnectStatus, Int)]>([])
@@ -90,6 +119,21 @@ import Testing
         controller.resume()
         await r.time.advance(60_000)
         #expect(r.transport.opened == 2)
+    }
+
+    @Test func aGatewayRefusingTheSignInStopsAsSignedOutAndNeverReconnects() async {
+        for status in [401, 403] {
+            let r = Rig()
+            r.controller.start()
+            r.transport.fail(OctoError.http(status))
+            await drainMain()
+            #expect(r.controller.status == .stopped)
+            #expect(r.controller.stopReason == .signedOut)
+            #expect(ConnectChoice.listState(r.controller.view, enabled: true, status: r.controller.status, stopReason: r.controller.stopReason)
+                == .offline(connecting: false, stopReason: .signedOut))
+            await r.time.advance(120_000)
+            #expect(r.transport.opened == 1)
+        }
     }
 
     @Test func aRevokedDeviceStopsAndNeverReconnects() async {
@@ -356,6 +400,56 @@ import Testing
         change()
         await r.time.advance(ConnectPublisher.debounceMs + 1)
         #expect((r.transport.reports.last?.queueRevision ?? 0) >= 5_000)
+    }
+
+    private func publisher(_ r: Rig, _ box: Box<LocalPlayback>, capabilities: Box<ConnectCapabilities> = Box(ConnectCapabilities())) -> ConnectPublisher {
+        ConnectPublisher(
+            controller: r.controller, snapshot: { box.value }, about: { DeviceAbout(name: "Phone", platform: "ios", appVersion: "1.18") },
+            capabilities: { capabilities.value }, enabled: { true }, pauseWhenElsewhere: { true }, onPausedElsewhere: { _ in })
+    }
+
+    @Test func aQueueReportThatFailedToSendIsCarriedAgainByTheNextReport() async {
+        let r = Rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        await drainMain()
+        let box = Box(LocalPlayback(queue: [LocalQueueItem("a0"), LocalQueueItem("a1")], index: 0))
+        let publisher = publisher(r, box)
+        r.transport.reportFailures = 1
+        box.value.playing = true
+        publisher.changed(box.value)
+        await drainMain()
+        #expect(r.transport.failedReports.first?.queueTrackIds == ["a0", "a1"])
+        #expect(r.transport.reports.isEmpty)
+        box.value.volume = 0.3
+        publisher.changed(box.value)
+        await r.time.advance(ConnectPublisher.debounceMs + 1)
+        #expect(r.transport.reports.count == 1)
+        #expect(r.transport.reports.last?.queueTrackIds == ["a0", "a1"])
+        box.value.volume = 0.4
+        publisher.changed(box.value)
+        await r.time.advance(ConnectPublisher.debounceMs + 1)
+        #expect(r.transport.reports.count == 2)
+        #expect(r.transport.reports.last?.queueTrackIds == nil)
+    }
+
+    @Test func aChangeInWhatThisDeviceCanDoIsReported() async {
+        let r = Rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        await drainMain()
+        let box = Box(LocalPlayback())
+        let can = Box(ConnectCapabilities(canReceivePlayback: true, canControlVolume: true))
+        let publisher = publisher(r, box, capabilities: can)
+        publisher.connected()
+        await drainMain()
+        #expect(r.transport.reports.last?.capabilities?.canControlVolume == true)
+        let before = r.transport.reports.count
+        can.value.canControlVolume = false
+        publisher.changed()
+        await r.time.advance(ConnectPublisher.debounceMs + 1)
+        #expect(r.transport.reports.count == before + 1)
+        #expect(r.transport.reports.last?.capabilities?.canControlVolume == false)
     }
 
     @Test func afterADropADeviceThatTookOverPausesThisOneUnlessPlayWasPressedHereOffline() async {

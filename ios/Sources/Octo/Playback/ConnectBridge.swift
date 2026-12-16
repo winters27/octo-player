@@ -21,6 +21,7 @@ final class ConnectBridge {
     @ObservationIgnored private let player: Player
     @ObservationIgnored private let session: Session
     @ObservationIgnored private var followedKey: String?
+    @ObservationIgnored private var followedClient: ObjectIdentifier?
     @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var backgroundEnd: Task<Void, Never>?
 
@@ -35,7 +36,8 @@ final class ConnectBridge {
         state = ConnectState(
             player: phone, volume: volume, prefs: { Self.prefs() },
             hooks: ConnectHooks(say: { line, action, perform in router.show(line, action: action, perform: perform) },
-                                defaultName: { UIDevice.current.name }),
+                                defaultName: { UIDevice.current.name },
+                                leaving: { ConnectBridge.shared?.coverLeave() }),
             appVersion: Session.appVersion, time: time)
         volume.onChange = { [weak self] in self?.state.volumeChanged() }
         phone.onChange = { [weak self] in self?.state.localChanged() }
@@ -58,8 +60,6 @@ final class ConnectBridge {
 
     /// The controlled device as the bar, the player and the lock screen show it.
     var shown: RemotePlayback? { routing ? state.remoteNow : nil }
-
-    func anotherDevicePlays() -> Bool { state.anotherDevicePlays() }
 
     /// A car connected or went: connecting ends control, so the car plays on this phone.
     static func carConnected(_ on: Bool) {
@@ -107,23 +107,30 @@ final class ConnectBridge {
         return true
     }
 
-    /// The app came to the front or left it. Leaving, a short background task covers the sign-off
-    /// when nothing plays, so the other devices stop showing this phone at once.
+    /// The app came to the front, was covered for a moment, or went to the background. Only the
+    /// background is away for Connect; the hidden volume slider works only in front.
     func scene(_ phase: ScenePhase) {
         let front = phase == .active
         volume.inFront = front
-        state.foreground(front)
+        switch phase {
+        case .active: state.scene(.active)
+        case .background: state.scene(.background)
+        default: state.scene(.inactive)
+        }
         state.volumeChanged()
-        if front {
-            endBackgroundTask()
-        } else if phase == .background, backgroundTask == .invalid {
-            backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "octo-connect-leave") { [weak self] in
-                MainActor.assumeIsolated { self?.endBackgroundTask() }
-            }
-            backgroundEnd = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(5))
-                self?.endBackgroundTask()
-            }
+        if front { endBackgroundTask() }
+    }
+
+    /// A sign-off is due while the app is away: a short background task covers it, so the other
+    /// devices stop showing this phone at once, also when the music stops in the background.
+    func coverLeave() {
+        guard backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "octo-connect-leave") { [weak self] in
+            MainActor.assumeIsolated { self?.endBackgroundTask() }
+        }
+        backgroundEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            self?.endBackgroundTask()
         }
     }
 
@@ -140,23 +147,47 @@ final class ConnectBridge {
     }
 
     private func watchServer() {
-        observe({ [session] in session.inUse.map { "\($0.account)|\($0.username)|\($0.extensions.joined(separator: ","))" } }) { [weak self] in
+        observe({ [session] in
+            session.inUse.map { "\($0.account)|\($0.username)|\($0.extensions.joined(separator: ","))|\(ObjectIdentifier($0.client).hashValue)" }
+        }) { [weak self] in
             self?.followServer()
         }
         followServer()
     }
 
+    private static func accountKey(_ server: ServerInUse) -> String { "\(server.account)|\(server.username)" }
+
+    /// The session's client while it is still this account's, else the one the account began with,
+    /// so a sign-off after a switch goes to the server being left.
+    private static func client(of session: Session, key: String, or first: SubsonicClient) -> SubsonicClient {
+        guard let now = session.inUse, accountKey(now) == key else { return first }
+        return now.client
+    }
+
     private func followServer() {
         let server = session.inUse
-        let key = server.map { "\($0.account)|\($0.username)" }
+        let key = server.map(Self.accountKey)
+        let clientId = server.map { ObjectIdentifier($0.client) }
         let supported = server?.extensions.contains { $0 == connectExtension || $0.hasPrefix(connectExtension + ":") } ?? false
-        let account = server.map { inUse in
-            ConnectAccount(key: "\(inUse.account)|\(inUse.username)", supported: supported,
-                           transport: ConnectClient(inUse.client, deviceName: { AppSettings.shared.connectDeviceName },
-                                                    trust: { ServerTrust.shared.answer($0) }))
+        if key == followedKey, server != nil, supported == state.supported {
+            if clientId != followedClient {
+                followedClient = clientId
+                state.signInChanged()
+            }
+            return
         }
-        if key == followedKey, let account, account.supported == state.supported { return }
+        let account = server.map { inUse in
+            let accountKey = Self.accountKey(inUse)
+            let first = inUse.client
+            return ConnectAccount(key: accountKey, supported: supported,
+                                  transport: ConnectClient(client: { [weak session] in
+                                                               session.map { Self.client(of: $0, key: accountKey, or: first) } ?? first
+                                                           },
+                                                           deviceName: { AppSettings.shared.connectDeviceName },
+                                                           trust: { ServerTrust.shared.answer($0) }))
+        }
         followedKey = key
+        followedClient = clientId
         phone.serverChanged()
         Task { await state.follow(account) }
     }
@@ -385,6 +416,10 @@ final class PhonePlayer: ConnectPlayer {
                                                  play: request.play, shuffle: request.shuffle,
                                                  repeatMode: request.repeatMode.map(ConnectRepeat.mode))
         return count > 0
+    }
+
+    func fillServerSongs(_ request: ServerPlay) async {
+        await player.fillFromConnect(songs(request.ids, rows: request.rows), around: request.start, shuffle: request.shuffle)
     }
 
     func addServerSongs(_ ids: [String], next: Bool) async -> Bool {
