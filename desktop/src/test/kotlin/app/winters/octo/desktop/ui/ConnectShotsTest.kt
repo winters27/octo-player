@@ -7,7 +7,9 @@ import androidx.compose.ui.unit.IntRect
 import app.winters.octo.desktop.a11y.A11yScene
 import app.winters.octo.desktop.a11y.name
 import app.winters.octo.desktop.nav.SettingsKey
+import app.winters.octo.design.BarPopupGap
 import app.winters.octo.design.FrameSize
+import app.winters.octo.design.clearOfBar
 import app.winters.octo.i18n.OctoLocale
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.ConnectAction
@@ -94,7 +96,7 @@ class ConnectShotsTest {
         val button = nodes().firstOrNull { it.name() == OctoStrings.current["connect.devices"] || it.name().startsWith(OctoStrings.current["connect.controlling_device", "device" to ""].trim()) }
         val box = button?.boundsInRoot
         val anchor = if (box != null) IntRect(box.left.roundToInt(), box.top.roundToInt(), box.right.roundToInt(), box.bottom.roundToInt()) else IntRect(width - 200, height - 80, width - 160, height - 40)
-        onUi { app.popups.showUnder(anchor, width = FrameSize.DevicesMenu) { close -> DevicesMenu(app, close) } }
+        onUi { app.popups.showUnder(anchor.clearOfBar(app.playerBarBounds), width = FrameSize.DevicesMenu, gap = BarPopupGap) { close -> DevicesMenu(app, close) } }
     }
 
     @Test
