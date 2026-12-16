@@ -57,6 +57,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.rememberUpdatedState
@@ -84,7 +85,9 @@ import app.winters.octo.design.MenuFrost
 import app.winters.octo.design.MenuBack
 import app.winters.octo.design.MenuRow
 import app.winters.octo.design.MenuSeparator
+import app.winters.octo.design.BarPopupGap
 import app.winters.octo.design.MenuShape
+import app.winters.octo.design.clearOfBar
 import app.winters.octo.design.MenuTitle
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
@@ -176,7 +179,8 @@ fun PlayerBar(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier
     // Songs dragged here go to the end of the queue; the player lights
     // while they are held over it.
     val over = isDropOver(PlayerDrop)
-    FloatingGlaze(backdrop, modifier.dropTarget(PlayerDrop, "Add to the queue", layer = 1) { app.addToQueue(it) }, shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
+    DisposableEffect(Unit) { onDispose { app.playerBarBounds = null } }
+    FloatingGlaze(backdrop, modifier.onGloballyPositioned { app.playerBarBounds = it.windowRect() }.dropTarget(PlayerDrop, "Add to the queue", layer = 1) { app.addToQueue(it) }, shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
         if (over) Box(Modifier.matchParentSize().background(DropLit, MenuShape))
         val target by app.connect.target.collectAsState()
         val remote by app.connect.remoteNow.collectAsState()
@@ -447,7 +451,7 @@ private fun MoreButton(app: AppState, state: PlayerState, compact: Boolean) {
     val timing = sleep != SleepState.Off
     Box(Modifier.onGloballyPositioned { anchor = it.windowRect() }) {
         IconAction(OctoIcons.More, if (timing) "More (sleep timer: ${sleepSummary(sleep)})" else "More", {
-            app.popups.showUnder(anchor, width = FrameSize.Menu) { close -> MoreMenu(app, close, compact) }
+            app.popups.showUnder(anchor.clearOfBar(app.playerBarBounds), width = FrameSize.Menu, gap = BarPopupGap) { close -> MoreMenu(app, close, compact) }
         }, size = ControlHeight.M, iconSize = IconSize.Toolbar, active = timing || state.stopAfterCurrent)
     }
 }
@@ -702,7 +706,7 @@ private fun VolumeButton(app: AppState, volume: Float, muted: Boolean) {
         IconAction(
             if (silent) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
             if (silent) "Volume muted" else "Volume ${(volume * 100).roundToInt()}%",
-            { app.popups.showUnder(anchor, width = FrameSize.Menu) { _ -> VolumeMenu(app) } },
+            { app.popups.showUnder(anchor.clearOfBar(app.playerBarBounds), width = FrameSize.Menu, gap = BarPopupGap) { _ -> VolumeMenu(app) } },
             size = ControlHeight.M,
             iconSize = IconSize.Toolbar,
         )

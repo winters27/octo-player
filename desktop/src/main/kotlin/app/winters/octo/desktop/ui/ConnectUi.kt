@@ -58,6 +58,9 @@ import app.winters.octo.connect.ConnectStopReason
 import app.winters.octo.connect.ConnectTap
 import app.winters.octo.connect.RemotePlayback
 import app.winters.octo.design.AccentAction
+import app.winters.octo.design.BarPopupGap
+import app.winters.octo.design.PopupGap
+import app.winters.octo.design.clearOfBar
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.Corner
 import app.winters.octo.design.DesktopType
@@ -78,7 +81,6 @@ import app.winters.octo.design.MenuShape
 import app.winters.octo.design.MenuTitle
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
-import app.winters.octo.design.OctoType
 import app.winters.octo.design.OctoInk
 import app.winters.octo.design.Scrubber
 import app.winters.octo.design.ScrubberState
@@ -101,7 +103,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
-fun DevicesButton(app: AppState, size: Dp = ControlHeight.M, iconSize: Dp = IconSize.Toolbar, tint: Color = OctoColors.TextPrimary) {
+fun DevicesButton(app: AppState, size: Dp = ControlHeight.M, iconSize: Dp = IconSize.Toolbar, tint: Color = OctoColors.TextPrimary, inBar: Boolean = true) {
     val supported by app.connect.supported.collectAsState()
     if (!supported) return
     val target by app.connect.target.collectAsState()
@@ -110,14 +112,18 @@ fun DevicesButton(app: AppState, size: Dp = ControlHeight.M, iconSize: Dp = Icon
     var anchor by remember { mutableStateOf(IntRect.Zero) }
     val controlled = target?.let { view.device(it)?.name }
     val label = controlled?.let { strings["connect.controlling_device", "device" to it] } ?: strings["connect.devices"]
+    val elsewhere = view.activeDeviceId.let { it != null && it != view.selfDeviceId }
     Box(Modifier.onGloballyPositioned { anchor = it.windowRect() }) {
         IconAction(
             OctoIcons.Devices,
             label,
-            { app.popups.showUnder(anchor, width = FrameSize.DevicesMenu) { close -> DevicesMenu(app, close) } },
+            {
+                val from = if (inBar) anchor.clearOfBar(app.playerBarBounds) else anchor
+                app.popups.showUnder(from, width = FrameSize.DevicesMenu, gap = if (inBar) BarPopupGap else PopupGap) { close -> DevicesMenu(app, close) }
+            },
             size = size,
             iconSize = iconSize,
-            active = target != null,
+            active = target != null || elsewhere,
             tint = tint,
         )
     }
@@ -164,10 +170,9 @@ fun ColumnScope.DevicesMenu(app: AppState, close: () -> Unit) {
                 }
                 DevicesHeading(strings["connect.octo_devices"], heading)
                 MenuSeparator()
-                val selfLoaded = local.current != null
                 listOfNotNull(state.self).plus(state.others).forEach { device ->
-                    val choice = ConnectChoice.forRow(device, view.selfDeviceId, view.activeDeviceId, local.playing, selfLoaded, target)
-                    DeviceRow(app, device, device.deviceId == view.selfDeviceId, choice.tap, choice.hint, close)
+                    val choice = ConnectChoice.forRow(device, view.selfDeviceId, view.activeDeviceId, local.playing, target)
+                    DeviceRow(app, device, view.selfDeviceId, choice.tap, choice.hint, close)
                 }
                 if (state.alone) {
                     Txt(strings["connect.alone"], DesktopType.meta, OctoColors.TextMuted, Modifier.padding(horizontal = Space.Xl, vertical = Space.M), maxLines = Int.MAX_VALUE)
@@ -186,7 +191,7 @@ private const val EDGE_STEPS_MAX = 64
 @Composable
 private fun DevicesHeading(title: String, line: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.Xl, vertical = Space.M), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
-        Txt(title, OctoType.label, OctoColors.TextSecondary, Modifier.semantics { heading() })
+        Txt(title, DesktopType.emphasis, OctoColors.TextPrimary, Modifier.semantics { heading() })
         Txt(line, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
     }
 }
@@ -213,7 +218,8 @@ private fun platformIcon(platform: String): ImageVector = when (platform) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeviceRow(app: AppState, device: ConnectDevice, self: Boolean, tap: ConnectTap, hint: ConnectHint, close: () -> Unit) {
+private fun DeviceRow(app: AppState, device: ConnectDevice, selfId: String, tap: ConnectTap, hint: ConnectHint, close: () -> Unit) {
+    val self = device.deviceId == selfId
     val strings = LocalOctoStrings.current
     val connect = app.connect
     val name = device.name.ifBlank { strings["connect.this_device"] }
@@ -233,25 +239,29 @@ private fun DeviceRow(app: AppState, device: ConnectDevice, self: Boolean, tap: 
     }
     val subtitle = ConnectWords.subtitle(strings, device)
     val dim = !device.online && !self
-    val spoken = listOfNotNull(name, strings["connect.this_device"].takeIf { self }, subtitle, hintWords).joinToString(". ")
-    Column(Modifier.fillMaxWidth().padding(horizontal = Space.S)) {
+    val lit = hint == ConnectHint.Controlling || hint == ConnectHint.PlayingHere
+    val sounding = device.online && device.playing
+    val litWords = hintWords?.takeIf { lit }
+    val spoken = listOfNotNull(name, strings["connect.this_device"].takeIf { self }, subtitle, litWords).joinToString(". ")
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.S)
+            .heightIn(min = ControlHeight.L)
+            .padding(horizontal = Space.L, vertical = Space.M),
+        verticalArrangement = Arrangement.spacedBy(Space.S),
+    ) {
         Row(
-            Modifier
-                .fillMaxWidth()
-                .then(
-                    if (act != null) {
-                        Modifier.hoverLift(Corner.RowShape).clickable(interactionSource = null, indication = FocusRing(Corner.RowShape), role = Role.Button, onClick = act)
-                    } else {
-                        Modifier
-                    },
-                )
-                .semantics(mergeDescendants = true) { contentDescription = spoken }
-                .heightIn(min = ControlHeight.L)
-                .padding(horizontal = Space.L, vertical = Space.M),
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = spoken },
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(Space.L),
         ) {
-            Glyph(platformIcon(device.platform), Modifier.padding(top = Space.Xxs), size = IconSize.Toolbar, tint = if (dim) OctoColors.TextMuted else OctoColors.TextPrimary)
+            val iconTint = when {
+                dim -> OctoColors.TextMuted
+                sounding -> OctoColors.AccentWords
+                else -> OctoColors.TextPrimary
+            }
+            Glyph(platformIcon(device.platform), Modifier.padding(top = Space.Xxs), size = IconSize.Toolbar, tint = iconTint)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.S), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
                     Txt(name, DesktopType.tableTitle, if (dim) OctoColors.TextMuted else OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
@@ -259,21 +269,28 @@ private fun DeviceRow(app: AppState, device: ConnectDevice, self: Boolean, tap: 
                 }
                 Txt(subtitle, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
             }
-            if (hintWords != null) {
-                val lit = hint == ConnectHint.Controlling || hint == ConnectHint.PlayingHere
+            if (lit || sounding) {
                 Row(Modifier.padding(top = Space.Xxs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
-                    if (lit) Glyph(OctoIcons.Check, size = IconSize.Inline, tint = OctoColors.AccentWords)
-                    Txt(hintWords, DesktopType.meta, if (lit) OctoColors.AccentWords else OctoColors.TextSecondary)
+                    Glyph(OctoIcons.Check, size = IconSize.Inline, tint = OctoColors.AccentWords)
+                    if (litWords != null) Txt(litWords, DesktopType.meta, OctoColors.AccentWords)
                 }
             }
         }
-        if (tap == ConnectTap.Choose) {
-            Row(
-                Modifier.padding(start = Space.L + IconSize.Toolbar + Space.L, end = Space.L, bottom = Space.M),
+        val chips: List<Pair<String, () -> Unit>> = when (tap) {
+            ConnectTap.Choose -> listOf(
+                strings["connect.control"] to { connect.control(device.deviceId); app.fullPlayer = false; close() },
+                strings["connect.move_there"] to { connect.moveTo(device.deviceId, fromId = selfId); close() },
+            )
+            ConnectTap.None -> emptyList()
+            else -> listOfNotNull(hintWords?.takeUnless { lit }?.let { words -> act?.let { words to it } })
+        }
+        if (chips.isNotEmpty()) {
+            FlowRow(
+                Modifier.padding(start = IconSize.Toolbar + Space.L),
                 horizontalArrangement = Arrangement.spacedBy(Space.S),
+                verticalArrangement = Arrangement.spacedBy(Space.S),
             ) {
-                GlazeChip(strings["connect.control"], selected = false, onClick = { connect.control(device.deviceId); app.fullPlayer = false; close() })
-                GlazeChip(strings["connect.move_there"], selected = false, onClick = { connect.moveTo(device.deviceId); close() })
+                chips.forEach { (words, onClick) -> GlazeChip(words, selected = false, onClick = onClick) }
             }
         }
     }
@@ -303,7 +320,7 @@ fun RemoteBanner(app: AppState, backdrop: HazeState?, modifier: Modifier = Modif
         ) {
             Glyph(OctoIcons.Devices, size = IconSize.Table, tint = OctoColors.AccentWords)
             Txt(line, DesktopType.tableTitle, OctoColors.TextPrimary, Modifier.weight(1f).semantics { contentDescription = line }, maxLines = Int.MAX_VALUE)
-            TextAction(strings["connect.move_here"], { app.connect.moveHere() }, insetY = Space.S)
+            GlazeChip(strings["connect.move_here"], selected = false, onClick = { app.connect.moveHere() })
             IconAction(OctoIcons.Close, strings["connect.stop_controlling"], { app.connect.stopControlling() }, size = ControlHeight.S, iconSize = IconSize.Table)
         }
     }
@@ -346,19 +363,20 @@ private fun RemoteTransport(app: AppState, now: RemotePlayback, radio: Boolean) 
     val connect = app.connect
     val device = now.device
     val loaded = device.current != null && !now.reconnecting
+    val strings = LocalOctoStrings.current
     Row(Modifier.padding(horizontal = Space.M), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
-        if (!radio) IconAction(OctoIcons.Shuffle, "Shuffle", { connect.setShuffle(!device.shuffle) }, size = ControlHeight.M, iconSize = IconSize.Toolbar, toggled = device.shuffle, filledWhenOn = true, enabled = loaded)
-        IconAction(OctoIcons.Previous, "Previous", connect::previous, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = loaded)
+        if (!radio) IconAction(OctoIcons.Shuffle, strings["player.shuffle"], { connect.setShuffle(!device.shuffle) }, size = ControlHeight.M, iconSize = IconSize.Toolbar, toggled = device.shuffle, filledWhenOn = true, enabled = loaded)
+        IconAction(OctoIcons.Previous, strings["player.previous"], connect::previous, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = loaded)
         PlayButton(device.playing, enabled = loaded, size = PlayTarget, glyph = IconSize.Lead, waiting = device.buffering, stop = radio) { connect.togglePlay() }
-        IconAction(OctoIcons.Next, "Next", connect::next, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = loaded)
+        IconAction(OctoIcons.Next, strings["player.next"], connect::next, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = loaded)
         if (!radio) {
             val repeat = device.repeat
             IconAction(
                 if (repeat == ConnectRepeat.ONE) OctoIcons.RepeatOne else OctoIcons.Repeat,
                 when (repeat) {
-                    ConnectRepeat.ALL -> "Repeat all"
-                    ConnectRepeat.ONE -> "Repeat one"
-                    else -> "Repeat"
+                    ConnectRepeat.ALL -> strings["player.repeat_all"]
+                    ConnectRepeat.ONE -> strings["player.repeat_one"]
+                    else -> strings["player.repeat"]
                 },
                 connect::cycleRepeat,
                 size = ControlHeight.M,
@@ -377,7 +395,7 @@ private fun RemoteUtility(app: AppState, now: RemotePlayback) {
     val device = now.device
     val silent = device.muted || (device.volume ?: 0f) <= 0f
     var anchor by remember { mutableStateOf(IntRect.Zero) }
-    val volumeWords = if (silent) "${device.name}: muted" else "${device.name} · ${((device.volume ?: 0f) * 100).roundToInt()}%"
+    val volumeWords = remoteVolumeWords(LocalOctoStrings.current, device)
     Row(horizontalArrangement = Arrangement.spacedBy(Space.Xxs), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
@@ -390,7 +408,7 @@ private fun RemoteUtility(app: AppState, now: RemotePlayback) {
             IconAction(
                 if (silent) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
                 volumeWords,
-                { app.popups.showUnder(anchor, width = FrameSize.Menu) { _ -> RemoteVolumeMenu(app) } },
+                { app.popups.showUnder(anchor.clearOfBar(app.playerBarBounds), width = FrameSize.Menu, gap = BarPopupGap) { _ -> RemoteVolumeMenu(app) } },
                 size = ControlHeight.M,
                 iconSize = IconSize.Toolbar,
                 enabled = device.capabilities.canControlVolume && !now.reconnecting,
@@ -404,16 +422,22 @@ private fun RemoteUtility(app: AppState, now: RemotePlayback) {
 private fun ColumnScope.RemoteVolumeMenu(app: AppState) {
     val now by app.connect.remoteNow.collectAsState()
     val device = now?.device ?: return
+    val strings = LocalOctoStrings.current
     val silent = device.muted || (device.volume ?: 0f) <= 0f
-    MenuTitle(if (silent) "${device.name}: muted" else "${device.name} · ${((device.volume ?: 0f) * 100).roundToInt()}%")
+    MenuTitle(remoteVolumeWords(strings, device))
     LineSlider(
         fraction = { app.connect.remoteNow.value?.device?.let { if (it.muted) 0f else it.volume ?: 0f } ?: 0f },
         onSeek = app::setVolume,
         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.L, vertical = Space.M),
         live = true,
-        label = "${device.name} volume",
+        label = strings["connect.device_volume", "device" to device.name],
     )
-    MenuRow(if (silent) "Unmute" else "Mute", { app.setMuted(!silent) }, if (silent) OctoIcons.VolumeUp else OctoIcons.VolumeDown)
+    MenuRow(strings[if (silent) "connect.unmute" else "connect.mute"], { app.setMuted(!silent) }, if (silent) OctoIcons.VolumeUp else OctoIcons.VolumeDown)
+}
+
+private fun remoteVolumeWords(strings: app.winters.octo.i18n.OctoCatalog, device: ConnectDevice): String {
+    val silent = device.muted || (device.volume ?: 0f) <= 0f
+    return if (silent) strings["connect.device_muted", "device" to device.name] else "${device.name} · ${((device.volume ?: 0f) * 100).roundToInt()}%"
 }
 
 @Composable
@@ -466,7 +490,7 @@ fun RemoteQueueList(app: AppState, now: RemotePlayback, modifier: Modifier = Mod
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.L, vertical = Space.M), verticalAlignment = Alignment.CenterVertically) {
             Txt(strings["connect.playing_on", "device" to now.device.name], DesktopType.tableTitle, OctoColors.TextSecondary, Modifier.weight(1f), maxLines = Int.MAX_VALUE)
-            if (now.rowIndex >= 0 && now.rowIndex < rows.lastIndex) TextAction("Clear", { app.connect.clearUpcoming() }, insetY = Space.Xs)
+            if (now.rowIndex >= 0 && now.rowIndex < rows.lastIndex) TextAction(strings["action.clear"], { app.connect.clearUpcoming() }, insetY = Space.Xs)
         }
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(rows, key = { _, row -> row.index }) { i, row ->
@@ -487,7 +511,7 @@ fun RemoteQueueList(app: AppState, now: RemotePlayback, modifier: Modifier = Mod
                         Txt(row.title.ifEmpty { row.trackId.orEmpty() }, DesktopType.tableTitle, if (playing) OctoColors.AccentWords else OctoColors.TextPrimary, maxLines = 2)
                         if (row.artist.isNotEmpty()) Txt(row.artist, DesktopType.meta, OctoColors.TextMuted)
                     }
-                    if (upcoming) IconAction(OctoIcons.Close, "Remove", { app.connect.removeRow(i) }, size = ControlHeight.S, iconSize = IconSize.Table, tint = OctoColors.TextSecondary)
+                    if (upcoming) IconAction(OctoIcons.Close, strings["action.remove"], { app.connect.removeRow(i) }, size = ControlHeight.S, iconSize = IconSize.Table, tint = OctoColors.TextSecondary)
                 }
             }
         }

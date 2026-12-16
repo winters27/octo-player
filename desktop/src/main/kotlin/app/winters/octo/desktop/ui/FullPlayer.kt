@@ -313,7 +313,7 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
                 IconAction(OctoIcons.Info, "Song details", { app.togglePlayerPanel(SidePanel.Info) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Info, filledWhenOn = true, tint = ink)
                 FullPlayerMoreButton(app, state, ink)
             }
-            DevicesButton(app, size = 36.dp, iconSize = IconSize.Transport, tint = ink)
+            DevicesButton(app, size = 36.dp, iconSize = IconSize.Transport, tint = ink, inBar = false)
             IconAction(OctoIcons.Collapse, "Close the player", { app.fullPlayer = false }, size = 36.dp, iconSize = IconSize.Transport, tint = ink)
         }
     }

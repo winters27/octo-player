@@ -132,8 +132,8 @@ fun OctoDevicesSection(onDone: () -> Unit, model: ConnectViewModel = hiltViewMod
                 }
                 QuietLine(line, Modifier.padding(bottom = 2.dp))
                 listOfNotNull(state.self).plus(state.others).forEach { device ->
-                    val choice = ConnectChoice.forRow(device, view.selfDeviceId, view.activeDeviceId, local.playing, local.loaded, target)
-                    DeviceLine(connect, device, device.deviceId == view.selfDeviceId, choice.tap, choice.hint, onDone)
+                    val choice = ConnectChoice.forRow(device, view.selfDeviceId, view.activeDeviceId, local.playing, target)
+                    DeviceLine(connect, device, view.selfDeviceId, choice.tap, choice.hint, onDone)
                 }
                 if (state.alone) QuietLine(strings["connect.alone"])
                 moving?.let { to ->
@@ -184,7 +184,8 @@ private fun DevicesNote(title: String, detail: String, action: String? = null, w
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeviceLine(connect: AndroidConnect, device: ConnectDevice, self: Boolean, tap: ConnectTap, hint: ConnectHint, onDone: () -> Unit) {
+private fun DeviceLine(connect: AndroidConnect, device: ConnectDevice, selfId: String, tap: ConnectTap, hint: ConnectHint, onDone: () -> Unit) {
+    val self = device.deviceId == selfId
     val strings = LocalOctoStrings.current
     val name = device.name.ifBlank { strings["connect.this_device"] }
     val act: (() -> Unit)? = when (tap) {
@@ -202,53 +203,64 @@ private fun DeviceLine(connect: AndroidConnect, device: ConnectDevice, self: Boo
         ConnectHint.None -> null
     }
     val lit = hint == ConnectHint.Controlling || hint == ConnectHint.PlayingHere
+    val sounding = device.online && device.playing
+    val litWords = hintWords?.takeIf { lit }
     val subtitle = ConnectWords.subtitle(strings, device)
     val dim = !device.online && !self
-    val spoken = listOfNotNull(name, strings["connect.this_device"].takeIf { self }, subtitle, hintWords).joinToString(". ")
-    Column(Modifier.fillMaxWidth()) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .clip(RowShape)
-                .then(if (act != null) Modifier.clickable(role = Role.Button, onClick = act) else Modifier)
-                .semantics(mergeDescendants = true) { contentDescription = spoken },
-            contentAlignment = Alignment.CenterStart,
+    val spoken = listOfNotNull(name, strings["connect.this_device"].takeIf { self }, subtitle, litWords).joinToString(". ")
+    val chips: List<Pair<String, () -> Unit>> = when (tap) {
+        ConnectTap.Choose -> listOf(
+            strings["connect.control"] to { connect.control(device.deviceId); onDone() },
+            strings["connect.move_there"] to { connect.moveTo(device.deviceId, fromId = selfId); onDone() },
+        )
+        ConnectTap.None -> emptyList()
+        else -> listOfNotNull(hintWords?.takeUnless { lit }?.let { words -> act?.let { words to it } })
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RowShape)
+            .then(if (lit) Modifier.background(OctoColors.AccentSelected, RowShape) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = spoken },
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (lit) Box(Modifier.matchParentSize().background(OctoColors.AccentSelected, RowShape))
-            Row(
-                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    painterResource(platformIcon(device.platform)),
-                    contentDescription = null,
-                    tint = if (dim) OctoColors.TextMuted else OctoColors.TextSecondary,
-                    modifier = Modifier.padding(top = 1.dp).size(20.dp),
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(name, style = OctoType.bodySmall, color = if (dim) OctoColors.TextMuted else OctoColors.TextPrimary)
-                        if (self) ThisDeviceBadge(strings["connect.this_device"])
-                    }
-                    Text(subtitle, style = OctoType.caption, color = OctoColors.TextMuted)
+            Icon(
+                painterResource(platformIcon(device.platform)),
+                contentDescription = null,
+                tint = when {
+                    dim -> OctoColors.TextMuted
+                    sounding -> OctoColors.AccentWords
+                    else -> OctoColors.TextSecondary
+                },
+                modifier = Modifier.padding(top = 1.dp).size(20.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(name, style = OctoType.bodySmall, color = if (dim) OctoColors.TextMuted else OctoColors.TextPrimary)
+                    if (self) ThisDeviceBadge(strings["connect.this_device"])
                 }
-                if (hintWords != null) {
-                    Row(Modifier.padding(top = 1.dp).widthIn(max = 132.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (lit) Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = OctoColors.AccentWords, modifier = Modifier.size(14.dp))
-                        Text(hintWords, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = if (lit) OctoColors.AccentWords else OctoColors.TextSecondary)
-                    }
+                Text(subtitle, style = OctoType.caption, color = OctoColors.TextMuted)
+            }
+            if (lit || sounding) {
+                Row(Modifier.padding(top = 1.dp).widthIn(max = 132.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = OctoColors.AccentWords, modifier = Modifier.size(14.dp))
+                    if (litWords != null) Text(litWords, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.AccentWords)
                 }
             }
         }
-        if (tap == ConnectTap.Choose) {
-            Row(
-                Modifier.padding(start = 46.dp, end = 14.dp, bottom = 8.dp),
+        if (chips.isNotEmpty()) {
+            FlowRow(
+                Modifier.padding(start = 32.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                GlazeButton(strings["connect.control"], { connect.control(device.deviceId); onDone() }, size = ButtonSize.Small)
-                GlazeButton(strings["connect.move_there"], { connect.moveTo(device.deviceId); onDone() }, size = ButtonSize.Small)
+                chips.forEach { (words, onClick) -> GlazeButton(words, onClick, size = ButtonSize.Small) }
             }
         }
     }
@@ -333,18 +345,13 @@ fun RemoteStrip(haze: HazeState?, modifier: Modifier = Modifier, model: ConnectV
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(painterResource(platformIcon(now?.device?.platform.orEmpty())), contentDescription = null, tint = OctoColors.AccentWords, modifier = Modifier.size(20.dp))
-            Column(Modifier.weight(1f)) {
-                Text(line, style = OctoType.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                Text(
-                    strings["connect.move_here"],
-                    style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold),
-                    color = OctoColors.AccentWords,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Button, onClick = connect::moveHere)
-                        .padding(vertical = 4.dp),
-                )
-            }
+            Text(
+                line,
+                style = OctoType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = OctoColors.TextPrimary,
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            GlazeButton(strings["connect.move_here"], connect::moveHere, size = ButtonSize.Small)
             Box(
                 Modifier
                     .size(44.dp)

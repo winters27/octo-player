@@ -116,6 +116,9 @@ import app.winters.octo.design.Ambience
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.Corner
 import app.winters.octo.design.FloatingGlaze
+import app.winters.octo.design.IslandFilm
+import app.winters.octo.design.IslandFrost
+import app.winters.octo.design.IslandSaturation
 import app.winters.octo.design.FrameSize
 import app.winters.octo.design.GlassField
 import app.winters.octo.design.HoldLook
@@ -337,6 +340,7 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
             // the full player, sign-in page, and pop-ups, and clear the
             // downloads pill whenever narrow windows stack it above the bar.
             app.notice?.let {
+                val bar = app.playerBarBounds.takeIf { !playerShows && connection != null }
                 OverArt(enabled = playerShows) {
                     Notice(
                         it, app.noticeDetail, app.actionFor(it), activeBackdrop,
@@ -344,7 +348,8 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                         onClose = { app.notice = null; app.noticeDetail = null; app.noticeHovered = false },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(start = PageSide, end = PageSide, bottom = noticeBottom),
+                            .padding(start = PageSide, end = PageSide, bottom = noticeBottom)
+                            .centeredOn(bar),
                     )
                 }
             }
@@ -941,6 +946,24 @@ private fun TitleBar(app: AppState, frame: Frame?, onClose: () -> Unit) {
     }
 }
 
+// A notice placed with its middle on the player bar's, when there is a bar.
+@Composable
+internal fun Modifier.centeredOn(bar: IntRect?): Modifier {
+    if (bar == null || bar.isEmpty) return this
+    val window = LocalWindowInfo.current.containerSize.width
+    return layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val shift = noticeShift(bar.center.x, window, constraints.maxWidth, placeable.width)
+        layout(placeable.width, placeable.height) { placeable.place(shift, 0) }
+    }
+}
+
+// How far a notice centered in the window moves so its middle meets the bar's, never past the room it has.
+internal fun noticeShift(barCenterX: Int, windowWidth: Int, roomWidth: Int, noticeWidth: Int): Int {
+    val slack = ((roomWidth - noticeWidth) / 2).coerceAtLeast(0)
+    return (barCenterX - windowWidth / 2).coerceIn(-slack, slack)
+}
+
 // A message in a glass pill floating over the page, above the player, closed with its cross.
 // When there is more to say (the engine's own words for a failure), Details shows it; an
 // `action` (Undo after a queue edit) sits beside the words as an accent button. While the
@@ -967,6 +990,10 @@ internal fun Notice(
             .onPointerEvent(PointerEventType.Enter) { onHover(true) }
             .onPointerEvent(PointerEventType.Exit) { onHover(false) },
         shape = RoundedCornerShape(Corner.Panel * 2),
+        film = IslandFilm,
+        frost = IslandFrost,
+        saturation = IslandSaturation,
+        halo = true,
     ) {
         // A screen reader that follows live regions reads a new notice out.
         Column(

@@ -494,6 +494,9 @@ class AppState(
 
     var fullPlayer by mutableStateOf(false)
 
+    // Where the player bar is in the window, for its pop-ups to open clear of it and its notices to center on it.
+    var playerBarBounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
+
     // The color the full player draws its words and controls in while it
     // shows, dark over a light loop or wash, for the window's own controls
     // above it; null while it is closed.

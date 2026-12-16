@@ -522,17 +522,16 @@ class ConnectControllerTest {
 
     @Test
     fun eachRowOffersTheRightTap() {
-        fun choice(d: ConnectDevice, selfPlaying: Boolean = false, selfLoaded: Boolean = selfPlaying, target: String? = null, active: String? = null) =
-            ConnectChoice.forRow(d, "me", active, selfPlaying, selfLoaded, target).tap
+        fun choice(d: ConnectDevice, selfPlaying: Boolean = false, target: String? = null, active: String? = null) =
+            ConnectChoice.forRow(d, "me", active, selfPlaying, target).tap
         val paused = pc.copy(playing = false)
         val empty = pc.copy(playing = false, current = null)
-        assertEquals(ConnectTap.Control, choice(pc))
-        assertEquals(ConnectTap.Control, choice(paused))
-        assertEquals("a playing device with this one paused is just controlled", ConnectTap.Control, choice(pc, selfLoaded = true))
+        assertEquals("a playing device with this one paused or empty is just controlled", ConnectTap.Control, choice(pc))
+        assertEquals("both paused, songs loaded on both, is just controlled", ConnectTap.Control, choice(paused))
         assertEquals("both playing asks which is meant", ConnectTap.Choose, choice(pc, selfPlaying = true))
-        assertEquals("this one playing and the other paused asks too", ConnectTap.Choose, choice(paused, selfPlaying = true))
-        assertEquals("both paused with songs loaded asks", ConnectTap.Choose, choice(paused, selfLoaded = true))
-        assertEquals(ConnectTap.MoveThere, choice(empty, selfLoaded = true))
+        assertEquals("this one playing and the other paused is just controlled", ConnectTap.Control, choice(paused, selfPlaying = true))
+        assertEquals(ConnectTap.MoveThere, choice(empty, selfPlaying = true))
+        assertEquals(ConnectTap.MoveThere, choice(empty))
         assertEquals(ConnectTap.None, choice(pc.copy(online = false)))
         assertEquals(ConnectTap.None, choice(pc, target = "pc"))
         assertEquals(ConnectTap.MoveHere, choice(ConnectDevice("me"), active = "pc"))

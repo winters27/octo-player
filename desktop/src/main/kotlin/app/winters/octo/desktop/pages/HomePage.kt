@@ -63,6 +63,7 @@ import app.winters.octo.design.scrollbar
 import app.winters.octo.design.Corner
 import app.winters.octo.design.DesktopType
 import app.winters.octo.design.FrameSize
+import app.winters.octo.design.AccentAction
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.IconSize
 import app.winters.octo.design.OctoColors
@@ -341,6 +342,8 @@ private fun LiveShelfCard(app: AppState, station: ShelfStation, shelf: List<Shel
 @Composable
 private fun ResumeCard(app: AppState, offer: ResumeOffer) {
     val key = LocalKeyColour.current
+    val view by app.connect.view.collectAsState()
+    val from = resumeSourceName(offer.remote.current?.id, offer.device, view.others)
     Row(
         Modifier.padding(start = Space.M).widthIn(max = FrameSize.CardMax).fillMaxWidth().padding(top = Space.M, bottom = Space.Xs)
             .settingsSurface(Corner.PanelShape, key).padding(Space.L),
@@ -349,14 +352,19 @@ private fun ResumeCard(app: AppState, offer: ResumeOffer) {
     ) {
         Cover(offer.remote.current?.coverArt, Modifier.size(FrameSize.PlayerCover), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, side = FrameSize.PlayerCover)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
-            Txt(offer.device?.let { "Pick up where you left off on $it" } ?: "Pick up where you left off", OctoType.caption, OctoColors.TextMuted)
+            Txt(from?.let { "Pick up where you left off on $it" } ?: "Pick up where you left off", OctoType.caption, OctoColors.TextMuted)
             Txt(offer.title, OctoType.label)
             offer.artist?.let { Txt(it, OctoType.bodySmall, OctoColors.TextSecondary) }
         }
-        GlazeCapsule(null, "Not now", { app.queueSync.dismiss(offer) })
-        GlazeCapsule(OctoIcons.Play, "Resume", {
+        TextAction("Not now", { app.queueSync.dismiss(offer) })
+        AccentAction("Resume", {
             app.queueSync.take(offer)
             app.leaveFoundSongs()
-        }, lit = true)
+        })
     }
 }
+
+// The device a saved queue came from, by the name Octo Connect shows for it when one of the
+// person's devices has that song on now, else as the server recorded it.
+internal fun resumeSourceName(songId: String?, recorded: String?, others: List<app.winters.octo.subsonic.ConnectDevice>): String? =
+    others.firstOrNull { songId != null && it.current?.trackId == songId }?.name?.takeIf(String::isNotBlank) ?: recorded

@@ -291,7 +291,10 @@ private fun DeviceNameRow(saved: String, phoneName: String, onChange: (String) -
     val title = SettingsIndex.RemoteDeviceName.title
     RowFrame(SettingsIndex.RemoteDeviceName) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = OctoType.body, color = OctoColors.TextPrimary)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = OctoType.body, color = OctoColors.TextPrimary)
+                Text(SettingsIndex.RemoteDeviceName.summary, style = OctoType.caption, color = OctoColors.TextSecondary)
+            }
             GlassInput(
                 value = typed,
                 onValueChange = { next ->

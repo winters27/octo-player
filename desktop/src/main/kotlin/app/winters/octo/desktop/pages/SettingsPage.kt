@@ -175,7 +175,7 @@ private fun RemoteControlCard(app: AppState, settings: AppSettings) {
             SwitchRow(strings["connect.setting_pause"], strings["connect.setting_pause_note"], prefs.pauseWhenElsewhere, stable = PAUSE_ELSEWHERE_TITLE) { on ->
                 change { it.copy(pauseWhenElsewhere = on) }
             }
-            SettingRow(strings["connect.setting_name"], null, stable = DEVICE_NAME_TITLE) {
+            SettingRow(strings["connect.setting_name"], strings["connect.setting_name_note_computer"], stable = DEVICE_NAME_TITLE) {
                 GlassField(
                     prefs.deviceName,
                     { typed -> change { it.copy(deviceName = typed.take(DEVICE_NAME_MAX)) } },

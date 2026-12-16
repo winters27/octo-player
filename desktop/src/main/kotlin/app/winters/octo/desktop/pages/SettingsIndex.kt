@@ -188,7 +188,7 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         ) {
             row(REMOTE_CONTROL_TITLE, listOf("connect", "remote", "control", "devices", "steer", "handoff", "пульт"), "Control playback across your devices signed into this server.", titleKey = "connect.setting_title", summaryKey = "connect.setting_note")
             row(PAUSE_ELSEWHERE_TITLE, listOf("pause", "another device", "single", "one device", "stop here"), "Music stops here when you press play on another device.", titleKey = "connect.setting_pause", summaryKey = "connect.setting_pause_note")
-            row(DEVICE_NAME_TITLE, listOf("name", "computer name", "rename", "devices", "имя"), "What your other devices call this computer", titleKey = "connect.setting_name")
+            row(DEVICE_NAME_TITLE, listOf("name", "computer name", "rename", "devices", "имя"), "How this computer shows on your other devices.", titleKey = "connect.setting_name", summaryKey = "connect.setting_name_note_computer")
         }
     }
     page(SettingsKey.Sound) {

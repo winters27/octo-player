@@ -172,9 +172,9 @@ object SettingsIndex {
         section = "Devices", titleKey = "connect.setting_pause", summaryKey = "connect.setting_pause_note", sectionKey = "connect.setting_group",
     )
     val RemoteDeviceName = add(
-        "remote_device_name", SettingsPage.Playback, "Device name", "The name your other devices see",
+        "remote_device_name", SettingsPage.Playback, "Device name", "How this phone shows on your other devices.",
         listOf("connect", "devices", "name", "rename", "phone name", "имя"),
-        section = "Devices", titleKey = "connect.setting_name", sectionKey = "connect.setting_group",
+        section = "Devices", titleKey = "connect.setting_name", summaryKey = "connect.setting_name_note_phone", sectionKey = "connect.setting_group",
     )
 
     // Radio: Octo's song radio, made from your music, and live radio, the
