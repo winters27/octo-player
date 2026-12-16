@@ -1,11 +1,32 @@
 // The words Octo Connect says on the desktop, from the shared catalog: why a move or a command
-// did not go through, what a finished move left behind, and how each device's line reads.
+// did not go through, what a finished move left behind, how each device's line reads, and the
+// ages and places the strip shows.
 package app.winters.octo.desktop.connect
 
+import app.winters.octo.connect.ConnectView
+import app.winters.octo.connect.OfferNotice
+import app.winters.octo.connect.offerNoticeKey
+import app.winters.octo.desktop.library.lengthText
 import app.winters.octo.i18n.OctoCatalog
 import app.winters.octo.subsonic.ConnectDevice
 import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.ConnectTransferResult
+
+/** What the Devices button says (catalog [key] with [device]), and whether it is lit. */
+data class DevicesWords(val key: String, val device: String, val lit: Boolean)
+
+/**
+ * The Devices button's words, from facts only: moving to a device, another live device playing
+ * (lit), or the active device paused there; null for the plain "Devices".
+ */
+fun devicesWords(view: ConnectView, moving: String?): DevicesWords? {
+    if (moving != null) return DevicesWords("connect.moving_to", moving, lit = false)
+    val others = view.others.filter { it.online }
+    val playing = others.firstOrNull { it.deviceId == view.activeDeviceId && it.playing } ?: others.firstOrNull { it.playing }
+    if (playing != null) return DevicesWords("connect.playing_on", playing.name, lit = true)
+    val paused = others.firstOrNull { it.deviceId == view.activeDeviceId && !it.playing && it.current != null } ?: return null
+    return DevicesWords("connect.paused_on", paused.name, lit = false)
+}
 
 object ConnectWords {
     fun moveFailed(strings: OctoCatalog, code: String?, to: String, from: String): String = when (code) {
@@ -57,6 +78,27 @@ object ConnectWords {
         PausedBecause.PlayingThere -> strings["connect.paused_elsewhere", "device" to by]
     }
 
+    /** How long ago a place was played, in words: "Just now", "5 min ago", "Yesterday". */
+    fun age(strings: OctoCatalog, ms: Long): String {
+        val gone = ms.coerceAtLeast(0)
+        return when {
+            gone < MINUTE_MS -> strings["time.just_now"]
+            gone < HOUR_MS -> strings["time.min_ago", "count" to gone / MINUTE_MS]
+            gone < DAY_MS -> strings["time.hr_ago", "count" to gone / HOUR_MS]
+            gone < 2 * DAY_MS -> strings["time.yesterday"]
+            else -> strings["time.days_ago", "count" to gone / DAY_MS]
+        }
+    }
+
+    /** A place in a song as the clock shows it: "1:07", "0:00" at the start. */
+    fun place(positionMs: Long): String = lengthText((positionMs / 1_000).toInt()).ifEmpty { "0:00" }
+
+    /** The words a take-here notice shows on the strip: its own catalog words, else a move's. */
+    fun offerNotice(strings: OctoCatalog, notice: OfferNotice, here: String): String {
+        val device = notice.device?.ifBlank { null } ?: strings["connect.devices"]
+        return offerNoticeKey(notice.code)?.let { strings[it, "device" to device] } ?: moveFailed(strings, notice.code, here, device)
+    }
+
     /** What a device is doing, under its name: the song, paused, idle or reconnecting. */
     fun subtitle(strings: OctoCatalog, device: ConnectDevice): String {
         if (!device.online) return strings["connect.reconnecting"]
@@ -68,4 +110,8 @@ object ConnectWords {
         }
         return if (device.playing) label else strings["connect.paused_song", "song" to label]
     }
+
+    private const val MINUTE_MS = 60_000L
+    private const val HOUR_MS = 60 * MINUTE_MS
+    private const val DAY_MS = 24 * HOUR_MS
 }

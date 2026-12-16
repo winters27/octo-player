@@ -1,6 +1,6 @@
 // The transport as every button, key and system control reaches it: on this computer's player,
 // or, while another device is controlled, on that device only. A press while controlling never
-// starts music here.
+// starts music here; a Play here is the person's own play.
 package app.winters.octo.desktop.connect
 
 import app.winters.octo.desktop.player.DesktopPlayer
@@ -9,9 +9,17 @@ import app.winters.octo.desktop.player.RepeatMode
 class PlayerControls(private val player: DesktopPlayer, private val connect: DesktopConnect) {
     val remote: Boolean get() = connect.routesControls
 
-    fun togglePlay() = if (remote) connect.togglePlay() else player.togglePlay()
+    fun togglePlay() {
+        if (remote) return connect.togglePlay()
+        if (!player.state.value.playing) connect.personPlayed(newList = false)
+        player.togglePlay()
+    }
 
-    fun play() = if (remote) connect.play() else player.resume()
+    fun play() {
+        if (remote) return connect.play()
+        connect.personPlayed(newList = false)
+        player.resume()
+    }
 
     fun pause() = if (remote) connect.pause() else player.pause()
 

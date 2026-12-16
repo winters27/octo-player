@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -45,6 +46,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.IntRect
 import app.winters.octo.connect.ConnectChoice
 import app.winters.octo.connect.ConnectHint
 import app.winters.octo.connect.ConnectListState
+import app.winters.octo.connect.ConnectOffer
 import app.winters.octo.connect.ConnectStopReason
 import app.winters.octo.connect.ConnectTap
 import app.winters.octo.connect.RemotePlayback
@@ -93,10 +96,13 @@ import app.winters.octo.design.Txt
 import app.winters.octo.design.hoverLift
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.connect.ConnectWords
+import app.winters.octo.desktop.connect.devicesWords
 import app.winters.octo.desktop.library.Cover
 import app.winters.octo.desktop.library.lengthText
 import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.server.resumeSourceName
 import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.subsonic.ConnectPlace
 import app.winters.octo.subsonic.ConnectRepeat
 import app.winters.octo.subsonic.ConnectTrackKind
 import dev.chrisbanes.haze.HazeState
@@ -109,11 +115,13 @@ fun DevicesButton(app: AppState, size: Dp = ControlHeight.M, iconSize: Dp = Icon
     if (!supported) return
     val target by app.connect.target.collectAsState()
     val view by app.connect.view.collectAsState()
+    val moving by app.connect.moving.collectAsState()
     val strings = LocalOctoStrings.current
     var anchor by remember { mutableStateOf(IntRect.Zero) }
     val controlled = target?.let { view.device(it)?.name }
-    val label = controlled?.let { strings["connect.controlling_device", "device" to it] } ?: strings["connect.devices"]
-    val elsewhere = view.activeDeviceId.let { it != null && it != view.selfDeviceId }
+    val words = devicesWords(view, moving)
+    val label = controlled?.let { strings["connect.controlling_device", "device" to it] } ?: words?.let { strings[it.key, "device" to it.device] } ?: strings["connect.devices"]
+    val elsewhere = words?.lit == true
     Box(Modifier.onGloballyPositioned { anchor = it.windowRect() }) {
         IconAction(
             OctoIcons.Devices,
@@ -138,6 +146,7 @@ fun ColumnScope.DevicesMenu(app: AppState, close: () -> Unit) {
     val target by connect.target.collectAsState()
     val local by app.player.state.collectAsState()
     val settings by app.settings.state.collectAsState()
+    val earlier by connect.earlier.collectAsState()
     val strings = LocalOctoStrings.current
     val focus = LocalFocusManager.current
     val state = ConnectChoice.listState(view, settings.playback.connect.enabled, status, connect.controller.stopReason)
@@ -175,8 +184,13 @@ fun ColumnScope.DevicesMenu(app: AppState, close: () -> Unit) {
                     val choice = ConnectChoice.forRow(device, view.selfDeviceId, view.activeDeviceId, local.playing, target)
                     DeviceRow(app, device, view.selfDeviceId, choice.tap, choice.hint, close)
                 }
-                if (state.alone) {
+                if (state.alone && earlier.isEmpty()) {
                     Txt(strings["connect.alone"], DesktopType.meta, OctoColors.TextMuted, Modifier.padding(horizontal = Space.Xl, vertical = Space.M), maxLines = Int.MAX_VALUE)
+                }
+                if (earlier.isNotEmpty()) {
+                    MenuSeparator()
+                    Txt(strings["connect.earlier"], DesktopType.label, OctoColors.TextMuted, Modifier.padding(horizontal = Space.Xl, vertical = Space.S).semantics { heading() })
+                    earlier.forEach { place -> EarlierRow(app, place, close) }
                 }
                 if (target != null) {
                     MenuSeparator()
@@ -304,17 +318,54 @@ private fun ThisDeviceBadge(words: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EarlierRow(app: AppState, place: ConnectPlace, close: () -> Unit) {
+    val strings = LocalOctoStrings.current
+    val name = place.name.ifBlank { strings["connect.devices"] }
+    val song = place.current?.let { it.stationName ?: it.title }.orEmpty()
+    val age = ConnectWords.age(strings, app.connect.serverNow() - place.playedAtServerMs)
+    val detail = listOf(song, ConnectWords.place(place.positionMs), age).filter { it.isNotBlank() }.joinToString(" · ")
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Space.S).heightIn(min = ControlHeight.L).padding(horizontal = Space.L, vertical = Space.M),
+        verticalArrangement = Arrangement.spacedBy(Space.S),
+    ) {
+        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "$name. $detail" }, verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
+            Glyph(platformIcon(place.platform), Modifier.padding(top = Space.Xxs), size = IconSize.Toolbar, tint = OctoColors.TextMuted)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
+                Txt(name, DesktopType.tableTitle, OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
+                Txt(detail, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+            }
+        }
+        FlowRow(Modifier.padding(start = IconSize.Toolbar + Space.L), horizontalArrangement = Arrangement.spacedBy(Space.S)) {
+            GlazeChip(strings["connect.resume_here"], selected = false, onClick = { app.connect.offers.takeEarlier(place); close() })
+        }
+    }
+}
+
+/** The bar's words with nothing loaded here: "Playing on {device}" while another device plays and the strip does not say so. */
+@Composable
+fun idleBarWords(app: AppState): String? {
+    val view by app.connect.view.collectAsState()
+    val offer by app.connect.offer.collectAsState()
+    if (offer is ConnectOffer.Playing) return null
+    val words = devicesWords(view, null)?.takeIf { it.lit } ?: return null
+    return LocalOctoStrings.current[words.key, "device" to words.device]
+}
+
 @Composable
 fun RemoteBanner(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier) {
     val target by app.connect.target.collectAsState()
+    if (target == null) {
+        OfferStrip(app, backdrop, modifier)
+        return
+    }
     val now by app.connect.remoteNow.collectAsState()
-    if (target == null) return
     val strings = LocalOctoStrings.current
     val device = now?.device
     val name = device?.name?.ifBlank { null } ?: strings["connect.devices"]
     val line = if (now?.reconnecting == true) strings["connect.controlling_reconnecting", "device" to name] else strings["connect.controlling_device", "device" to name]
-    DisposableEffect(Unit) { onDispose { app.remoteBannerBounds = null } }
-    FloatingGlaze(backdrop, modifier.heightIn(min = FrameSize.RemoteBanner).onGloballyPositioned { app.remoteBannerBounds = it.windowRect() }, shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
+    StripGlaze(app, backdrop, modifier) {
         Row(
             Modifier.fillMaxWidth().align(Alignment.Center).padding(start = Space.L, end = Space.Xs, top = Space.Xs, bottom = Space.Xs),
             verticalAlignment = Alignment.CenterVertically,
@@ -327,6 +378,172 @@ fun RemoteBanner(app: AppState, backdrop: HazeState?, modifier: Modifier = Modif
         }
     }
 }
+
+// The strip's glass over the player, measured so the page, notices and pill keep clear of it.
+@Composable
+private fun StripGlaze(app: AppState, backdrop: HazeState?, modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+    val density = LocalDensity.current
+    DisposableEffect(Unit) {
+        onDispose {
+            app.remoteBannerBounds = null
+            app.stripHeight = null
+        }
+    }
+    FloatingGlaze(
+        backdrop,
+        modifier.heightIn(min = FrameSize.RemoteBanner).onGloballyPositioned {
+            app.remoteBannerBounds = it.windowRect()
+            app.stripHeight = with(density) { it.size.height.toDp() }
+        },
+        shape = MenuShape,
+        film = IslandFilm,
+        frost = IslandFrost,
+        saturation = IslandSaturation,
+        halo = true,
+        seesAll = true,
+        content = content,
+    )
+}
+
+/** What the strip shows for an offer: its words, the song line, its picture and its actions. */
+private class StripLook(
+    val title: String,
+    val detail: String?,
+    val cover: String?,
+    val icon: ImageVector?,
+    val waiting: Boolean,
+    val actions: List<Pair<String, () -> Unit>>,
+    val dismiss: (() -> Unit)?,
+)
+
+@Composable
+private fun stripLook(app: AppState, offer: ConnectOffer, serverNow: Long): StripLook? {
+    val strings = LocalOctoStrings.current
+    val view by app.connect.view.collectAsState()
+    val connect = app.connect
+    val offers = connect.offers
+    fun songLine(place: ConnectPlace) = place.current?.let { now ->
+        val song = now.stationName ?: now.title
+        if (place.live && place.playing) listOf(song, now.artist).filter { it.isNotBlank() }.joinToString(" · ")
+        else strings["connect.song_at", "song" to song, "place" to ConnectWords.place(place.positionMs)]
+    }
+    fun withAge(words: String, ageMs: Long?) = if (ageMs == null) words else "$words · ${ConnectWords.age(strings, ageMs)}"
+    val notNow = strings["connect.not_now"]
+    return when (offer) {
+        ConnectOffer.None -> null
+        is ConnectOffer.Moving -> StripLook(
+            title = offer.name?.let { strings["connect.moving_to", "device" to it] } ?: strings["connect.moving_here"],
+            detail = null, cover = null, icon = OctoIcons.Devices, waiting = true, actions = emptyList(), dismiss = null,
+        )
+        is ConnectOffer.Lost -> {
+            val lost = offer.lost
+            val name = lost.name.ifBlank { strings["connect.devices"] }
+            val place = lost.positionMs?.let(ConnectWords::place)
+            StripLook(
+                title = strings["connect.device_offline", "device" to name],
+                detail = lost.title?.let { song -> place?.let { strings["connect.song_at", "song" to song, "place" to it] } ?: song },
+                cover = null,
+                icon = OctoIcons.Devices,
+                waiting = false,
+                actions = if (lost.canPlayHere && place != null) listOf(strings["connect.play_here_from", "place" to place] to { offers.tap(); Unit }) else emptyList(),
+                dismiss = { offers.notNow() },
+            )
+        }
+        is ConnectOffer.Playing -> StripLook(
+            title = strings["connect.playing_on", "device" to offer.place.name],
+            detail = songLine(offer.place),
+            cover = offer.place.current?.coverArtId,
+            icon = null,
+            waiting = false,
+            actions = listOfNotNull(
+                strings["connect.move_here"] to { offers.tap(); Unit },
+                offer.place.deviceId?.let { id -> strings["connect.control"] to { connect.control(id) } },
+            ),
+            dismiss = { offers.notNow() },
+        )
+        is ConnectOffer.Resume -> StripLook(
+            title = withAge(strings[if (offer.live) "connect.paused_on" else "connect.last_played_on", "device" to offer.place.name], offer.ageMs),
+            detail = songLine(offer.place),
+            cover = offer.place.current?.coverArtId,
+            icon = null,
+            waiting = false,
+            actions = listOf(strings["connect.resume"] to { offers.tap(); Unit }, notNow to { offers.notNow() }),
+            dismiss = null,
+        )
+        is ConnectOffer.Saved -> {
+            val saved = offer.saved
+            val from = resumeSourceName(saved.trackId, saved.changedBy, view.others)
+            StripLook(
+                title = withAge(from?.let { strings["connect.last_played_on", "device" to it] } ?: strings["connect.last_played_elsewhere"], serverNow - saved.changedMs),
+                detail = listOf(saved.title, saved.artist).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null },
+                cover = saved.coverArtId,
+                icon = null,
+                waiting = false,
+                actions = listOf(strings["connect.resume"] to { offers.tap(); Unit }, notNow to { offers.notNow() }),
+                dismiss = null,
+            )
+        }
+    }
+}
+
+// The strip over the player while nothing is controlled: where the person's music is or was, with
+// the one tap that takes it here, a move on its way, or a controlled device that went away. The
+// words wrap fully; the actions sit beside them when they fit and under them when they do not.
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OfferStrip(app: AppState, backdrop: HazeState?, modifier: Modifier) {
+    val offer by app.connect.offer.collectAsState()
+    val notice by app.connect.offerNotice.collectAsState()
+    val strings = LocalOctoStrings.current
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(AGE_TICK_MS)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val serverNow = remember(nowMs, offer) { app.connect.serverNow() }
+    val look = stripLook(app, offer, serverNow)
+    val said = notice?.let { ConnectWords.offerNotice(strings, it, app.connect.deviceName()) }
+    if (look == null && said == null) return
+    val spoken = listOfNotNull(look?.title, look?.detail, said).joinToString(". ")
+    StripGlaze(app, backdrop, modifier) {
+        Row(
+            Modifier.fillMaxWidth().align(Alignment.Center).padding(start = Space.M, end = Space.Xs, top = Space.S, bottom = Space.S),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.M),
+        ) {
+            val icon = look?.icon
+            when {
+                look != null && icon == null ->
+                    Cover(look.cover, Modifier.size(FrameSize.RemoteBanner), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs, side = FrameSize.RemoteBanner)
+                look?.waiting == true -> Spinner(size = IconSize.Table, color = OctoColors.AccentWords)
+                else -> Glyph(icon ?: OctoIcons.Devices, size = IconSize.Table, tint = OctoColors.AccentWords)
+            }
+            FlowRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(Space.S),
+            ) {
+                Column(Modifier.semantics(mergeDescendants = true) { contentDescription = spoken }, verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
+                    look?.let { Txt(it.title, DesktopType.tableTitle, OctoColors.TextPrimary, maxLines = Int.MAX_VALUE) }
+                    look?.detail?.let { Txt(it, DesktopType.meta, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE) }
+                    said?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE) }
+                }
+                val actions = look?.actions.orEmpty()
+                if (actions.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.S), verticalAlignment = Alignment.CenterVertically) {
+                        actions.forEach { (words, onClick) -> GlazeChip(words, selected = false, onClick = onClick) }
+                    }
+                }
+            }
+            val dismiss = look?.dismiss ?: if (look == null) app.connect.offers::clearNotice else null
+            if (dismiss != null) IconAction(OctoIcons.Close, strings["connect.not_now"], dismiss, size = ControlHeight.S, iconSize = IconSize.Table)
+        }
+    }
+}
+
+private const val AGE_TICK_MS = 60_000L
 
 @Composable
 internal fun RemoteBarContent(app: AppState, now: RemotePlayback, compact: Boolean) {

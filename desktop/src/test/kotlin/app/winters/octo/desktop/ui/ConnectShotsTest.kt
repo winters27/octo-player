@@ -12,7 +12,9 @@ import app.winters.octo.design.FrameSize
 import app.winters.octo.design.clearOfBar
 import app.winters.octo.i18n.OctoLocale
 import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.subsonic.ConnectAckReply
 import app.winters.octo.subsonic.ConnectAction
+import app.winters.octo.subsonic.ConnectCapabilities
 import app.winters.octo.subsonic.ConnectCommandReply
 import app.winters.octo.subsonic.ConnectDevice
 import app.winters.octo.subsonic.ConnectDevices
@@ -20,6 +22,7 @@ import app.winters.octo.subsonic.ConnectEvent
 import app.winters.octo.subsonic.ConnectNowPlaying
 import app.winters.octo.subsonic.ConnectQueueRow
 import app.winters.octo.subsonic.ConnectReport
+import app.winters.octo.subsonic.ConnectResumeReply
 import app.winters.octo.subsonic.ConnectStateReply
 import app.winters.octo.subsonic.ConnectTransferResult
 import app.winters.octo.subsonic.ConnectTransport
@@ -50,8 +53,9 @@ class ConnectShotsTest {
         override suspend fun devices() = ConnectDevices()
         override suspend fun report(report: ConnectReport) = ConnectStateReply(ok = true)
         override suspend fun command(targetDeviceId: String, commandId: String, action: ConnectAction) = ConnectCommandReply(accepted = true, commandId = commandId)
-        override suspend fun ack(commandId: String, fromDeviceId: String?, ok: Boolean, errorCode: String?, message: String?) = Unit
+        override suspend fun ack(commandId: String, fromDeviceId: String?, ok: Boolean, errorCode: String?, message: String?) = ConnectAckReply(ok = true)
         override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean) = ConnectTransferResult(ok = true)
+        override suspend fun resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities) = ConnectResumeReply(errorCode = "no_place")
         override suspend fun leave() = Unit
     }
 

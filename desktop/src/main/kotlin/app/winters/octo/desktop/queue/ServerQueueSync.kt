@@ -1,8 +1,6 @@
 package app.winters.octo.desktop.queue
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import app.winters.octo.connect.SavedQueueOffer
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.QueueEntry
@@ -10,13 +8,18 @@ import app.winters.octo.desktop.player.SavedQueue
 import app.winters.octo.desktop.server.Connection
 import app.winters.octo.desktop.settings.SettingsStore
 import app.winters.octo.desktop.system.isOpenedFile
-import app.winters.octo.playback.isRadio
 import app.winters.octo.desktop.system.readSaved
 import app.winters.octo.desktop.system.saveWhole
+import app.winters.octo.playback.isRadio
+import app.winters.octo.server.FLOOR_SAVE_COMPUTER_MS
+import app.winters.octo.server.OwedSaveStep
 import app.winters.octo.server.RemoteQueue
 import app.winters.octo.server.ServerQueue
+import app.winters.octo.server.isOwnSaveByContent
+import app.winters.octo.server.owedSaveStep
 import app.winters.octo.server.remoteQueueOf
-import app.winters.octo.server.shouldOfferResume
+import app.winters.octo.server.serverTime
+import app.winters.octo.server.shouldOfferSavedQueue
 import app.winters.octo.server.trimmed
 import app.winters.octo.subsonic.INDEX_BASED_QUEUE
 import app.winters.octo.subsonic.SubsonicException
@@ -25,6 +28,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -59,8 +66,9 @@ fun serverQueueOf(state: PlayerState, positionMs: Long): ServerQueue? {
     return ServerQueue(ids, if (next >= 0) next else kept.lastIndex, 0)
 }
 
-// An offer to carry on from another device: its name, and the song it was on.
-class ResumeOffer(val device: String?, val title: String, val artist: String?, internal val remote: RemoteQueue)
+// A queue saved on the server by another device, as the strip may offer it,
+// and the queue itself to load when it is taken.
+class SavedElsewhere(val offer: SavedQueueOffer, internal val remote: RemoteQueue)
 
 // When this account last saved a queue on the server, the server's own
 // time for that save, and the newest offer answered.
@@ -70,9 +78,12 @@ private data class SyncMarks(val savedAt: Long = 0, val ownStamp: Long? = null, 
 private val json = Json { ignoreUnknownKeys = true }
 
 // Keeps the play queue on the server, as the phone does, so the phone (or
-// another app) can carry on from it, and offers to carry on from a queue
-// saved elsewhere. Saves a short while after the queue or the song
-// changes, and at a pause. On unless switched off in Settings.
+// another app) can carry on from it, and reads a queue saved elsewhere for
+// the strip to offer. Saves a short while after the queue or the song
+// changes, at a pause, every 15 s while playing with Octo Connect not
+// online, and on quitting when something is still owed. A save that could
+// not be sent stays owed and is tried again later. On unless switched off
+// in Settings.
 class ServerQueueSync(
     private val player: DesktopPlayer,
     private val settings: SettingsStore,
@@ -81,23 +92,33 @@ class ServerQueueSync(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val saveAfterMs: Long = SAVE_AFTER_MS,
     private val now: () -> Long = System::currentTimeMillis,
+    private val floorEveryMs: Long = FLOOR_SAVE_COMPUTER_MS,
 ) {
     // The signed-in account's folder, or null while signed out.
     @Volatile var folder: File? = null
 
-    // A queue from another device to offer on Home, if there is one.
-    var offer by mutableStateOf<ResumeOffer?>(null)
-        private set
+    // The server's clock, read through Octo Connect when it is online.
+    @Volatile var serverNow: () -> Long = now
 
-    // While another of the person's devices plays, a queue saved elsewhere
-    // is that device's, live, not one to offer to carry on from.
-    @Volatile var holdOffers: () -> Boolean = { false }
+    // Whether Octo Connect is online now; while it is not, a playing queue
+    // is saved at least every 15 s, so the others can still pick it up.
+    @Volatile var connectOnline: () -> Boolean = { false }
+
+    private val _saved = MutableStateFlow<SavedElsewhere?>(null)
+
+    // A queue saved on another device that the strip may offer.
+    val saved: StateFlow<SavedElsewhere?> = _saved.asStateFlow()
 
     private val saving = Mutex()
     private var pending: Job? = null
     @Volatile private var skipPauseSave = false
     private var lastSent: ServerQueue? = null
     private var lastCheck = 0L
+
+    // Since when (this computer's clock) a save is owed: the queue was
+    // played or edited since the last save reached the server.
+    @Volatile private var owedSince: Long? = null
+    @Volatile private var owedFailed = false
 
     // A queue put back (from disk, or taken from an offer) is not a change,
     // so it is not saved over a newer queue from elsewhere.
@@ -134,6 +155,16 @@ class ServerQueueSync(
         launch {
             player.state.map { it.playing }.distinctUntilChanged().drop(1).collect { playing -> if (!playing) paused() }
         }
+        launch {
+            player.state.map { it.playing }.distinctUntilChanged().collectLatest { playing ->
+                if (!playing) return@collectLatest
+                owe()
+                while (true) {
+                    delay(floorEveryMs)
+                    if (!connectOnline()) save(exact = true, floor = true)
+                }
+            }
+        }
     }
 
     // What was put back is where things stand, not something new to save.
@@ -153,18 +184,21 @@ class ServerQueueSync(
         pending?.cancel()
         lastSent = null
         lastCheck = 0
-        offer = null
+        owedSince = null
+        owedFailed = false
+        _saved.value = null
     }
 
     // The window came forward, or Octo signed in: look for a queue saved
-    // elsewhere. Asks the server at most every half minute.
+    // elsewhere, and send a save still owed. Asks the server at most every
+    // half minute.
     fun check(force: Boolean = false) {
         val at = now()
         if (!force && at - lastCheck < CHECK_EVERY_MS) return
         lastCheck = at
         scope.launch {
-            val found = withContext(io) { runCatching { lookForOffer() }.getOrNull() }
-            offer = found?.takeUnless { holdOffers() }
+            retryOwed()
+            _saved.value = withContext(io) { runCatching { lookForSaved() }.getOrNull() }
         }
     }
 
@@ -180,25 +214,46 @@ class ServerQueueSync(
     // as this computer's.
     fun saveNow() {
         baseline = null
+        owe()
         scope.launch { save(exact = true) }
     }
 
-    // Loads an offered queue, paused where the other device left it.
-    fun take(offer: ResumeOffer) {
+    // Loads a queue saved elsewhere and plays it from where it was left.
+    fun take(offer: SavedElsewhere) {
         val remote = offer.remote
         val saved = SavedQueue(remote.songs, remote.songs.indices.toList(), remote.index, remote.positionMs)
         restored(saved)
         player.restore(saved)
-        answered(offer)
+        player.resume()
+        if (_saved.value === offer) _saved.value = null
+        val at = remote.changedAt ?: return
+        scope.launch(io) { updateMarks { it.copy(answeredAt = maxOf(it.answeredAt, at)) } }
     }
 
-    // Not now: the same queue is not offered again.
-    fun dismiss(offer: ResumeOffer) = answered(offer)
+    // Octo is quitting: a save still owed is sent now.
+    suspend fun leaving() {
+        if (owedSince == null) return
+        save(exact = true)
+    }
 
-    private fun answered(offer: ResumeOffer) {
-        if (this.offer === offer) this.offer = null
-        val at = offer.remote.changedAt ?: return
-        scope.launch(io) { updateMarks { it.copy(answeredAt = maxOf(it.answeredAt, at)) } }
+    // The network came back: a save that could not be sent is sent now,
+    // unless a newer queue was saved meanwhile or it is over an hour old.
+    suspend fun retryOwed() {
+        val since = owedSince ?: return
+        if (!owedFailed) return
+        val server = connection() ?: return
+        val serverChanged = withContext(io) { runCatching { remote(server) }.getOrNull() }?.changedAt
+        when (owedSaveStep(since, now(), serverChanged, readMarks().ownStamp)) {
+            OwedSaveStep.Send -> save(exact = true)
+            OwedSaveStep.Skip, OwedSaveStep.Drop -> {
+                owedSince = null
+                owedFailed = false
+            }
+        }
+    }
+
+    private fun owe() {
+        if (owedSince == null) owedSince = now()
     }
 
     private data class Placing(val ids: List<String>, val index: Int)
@@ -206,6 +261,7 @@ class ServerQueueSync(
     private fun changed(placing: Placing) {
         if (baseline == placing.ids to placing.index) return
         baseline = null
+        owe()
         pending?.cancel()
         pending = scope.launch {
             delay(saveAfterMs)
@@ -218,14 +274,17 @@ class ServerQueueSync(
         pending?.cancel()
         if (skipPauseSave) {
             skipPauseSave = false
+            owedSince = null
             return
         }
         pending = scope.launch { save(exact = true) }
     }
 
     // A save after a change is skipped when only the position moved; a
-    // save at a pause is skipped only when nothing did.
-    private suspend fun save(exact: Boolean) {
+    // save at a pause is skipped only when nothing did. A save made while
+    // Octo Connect is not online asks the server for nothing more when its
+    // answer leaves out the server's time.
+    private suspend fun save(exact: Boolean, floor: Boolean = false) {
         if (!on) return
         val server = connection() ?: return
         val state = player.state.value
@@ -233,24 +292,29 @@ class ServerQueueSync(
         withContext(io) {
             saving.withLock {
                 val sent = lastSent
-                if (sent == queue || (!exact && sent?.ids == queue.ids && sent.index == queue.index)) return@withLock
+                if (sent == queue || (!exact && sent?.ids == queue.ids && sent.index == queue.index)) {
+                    if (sent == queue && !player.state.value.playing) owedSince = null
+                    return@withLock
+                }
                 val byIndex = server.supports(INDEX_BASED_QUEUE)
-                try {
+                val changed = try {
                     if (byIndex) server.client.savePlayQueueByIndex(queue.ids, queue.index, queue.positionMs)
                     else server.client.savePlayQueue(queue.ids, queue.index, queue.positionMs)
                 } catch (e: SubsonicException) {
+                    owe()
+                    owedFailed = true
                     return@withLock
                 }
                 lastSent = queue
-                // The server's time for this save is how this computer knows
-                // its own queue later, whatever the other devices are called.
-                val stamp = runCatching { remote(server) }.getOrNull()?.changedAt
+                owedFailed = false
+                owedSince = if (player.state.value.playing) now() else null
+                val stamp = serverTime(changed) ?: if (floor) null else runCatching { remote(server) }.getOrNull()?.changedAt
                 updateMarks { it.copy(savedAt = now(), ownStamp = stamp ?: it.ownStamp) }
             }
         }
     }
 
-    private suspend fun lookForOffer(): ResumeOffer? {
+    private suspend fun lookForSaved(): SavedElsewhere? {
         if (!on) return null
         val server = connection() ?: return null
         val found = try {
@@ -258,12 +322,21 @@ class ServerQueueSync(
         } catch (e: SubsonicException) {
             return null
         }
-        val marks = readMarks()
         val current = found?.current ?: return null
-        if (!shouldOfferResume(found, marks.savedAt, marks.answeredAt, marks.ownStamp)) return null
-        // Octo on another device calls itself Octo too; that says nothing.
-        val device = found.changedBy?.trim()?.takeIf { it.isNotEmpty() && !it.equals("Octo", ignoreCase = true) }
-        return ResumeOffer(device, current.title, current.displayArtist ?: current.artist, found)
+        val marks = readMarks()
+        if (!shouldOfferSavedQueue(found, marks.ownStamp, marks.answeredAt, serverNow())) return null
+        val sent = lastSent
+        val own = sent != null && isOwnSaveByContent(found, sent.ids, sent.index)
+        val offer = SavedQueueOffer(
+            trackId = current.id,
+            changedMs = found.changedAt ?: return null,
+            changedBy = found.changedBy,
+            own = own,
+            title = current.title,
+            artist = current.displayArtist ?: current.artist.orEmpty(),
+            coverArtId = current.coverArt,
+        )
+        return SavedElsewhere(offer, found)
     }
 
     private suspend fun remote(server: Connection): RemoteQueue? =

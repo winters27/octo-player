@@ -1,12 +1,15 @@
 // The desktop's Octo Connect bridge against a pretend server: commands from other devices carried
-// out on the silent player and answered, a move taken over and saved once, a pause from the
-// server that saves nothing, and every control going to the device controlled, never here.
+// out on the silent player and answered, a move taken over once it sounds and saved once, a start
+// that is too slow or no longer wanted, a pause from the server that saves nothing, the strip's
+// take-here, and every control going to the device controlled, never here.
 package app.winters.octo.desktop.connect
 
+import app.winters.octo.connect.ConnectOffer
 import app.winters.octo.desktop.FakeServer
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.RepeatMode
+import app.winters.octo.desktop.player.SavedQueue
 import app.winters.octo.desktop.player.SilentPlayer
 import app.winters.octo.desktop.player.SleepTimer
 import app.winters.octo.desktop.queue.ServerQueueSync
@@ -15,7 +18,10 @@ import app.winters.octo.desktop.songJson
 import app.winters.octo.i18n.OctoLocale
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.SleepState
+import app.winters.octo.playback.radioId
+import app.winters.octo.subsonic.ConnectAckReply
 import app.winters.octo.subsonic.ConnectAction
+import app.winters.octo.subsonic.ConnectCapabilities
 import app.winters.octo.subsonic.ConnectCommand
 import app.winters.octo.subsonic.ConnectCommandReply
 import app.winters.octo.subsonic.ConnectDevice
@@ -23,18 +29,23 @@ import app.winters.octo.subsonic.ConnectDevices
 import app.winters.octo.subsonic.ConnectEvent
 import app.winters.octo.subsonic.ConnectLoadTransfer
 import app.winters.octo.subsonic.ConnectNowPlaying
+import app.winters.octo.subsonic.ConnectPlace
 import app.winters.octo.subsonic.ConnectQueueRow
 import app.winters.octo.subsonic.ConnectReport
+import app.winters.octo.subsonic.ConnectResumeReply
 import app.winters.octo.subsonic.ConnectSleepTimer
 import app.winters.octo.subsonic.ConnectStateReply
+import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.ConnectTransferResult
 import app.winters.octo.subsonic.ConnectTransport
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,7 +82,12 @@ class DesktopConnectTest {
         val commands = CopyOnWriteArrayList<Pair<String, ConnectAction>>()
         val acks = CopyOnWriteArrayList<List<Any?>>()
         val reports = CopyOnWriteArrayList<ConnectReport>()
+        val transfers = CopyOnWriteArrayList<String>()
+        val resumes = CopyOnWriteArrayList<Pair<String, String?>>()
         @Volatile var left = 0
+        @Volatile var ackError: String? = null
+        @Volatile var resumeReply = ConnectResumeReply(errorCode = "no_place")
+        @Volatile var onTransfer: suspend (String) -> Unit = {}
 
         override suspend fun events(onEvent: suspend (ConnectEvent) -> Unit) {
             for (frame in frames) onEvent(frame)
@@ -89,11 +105,21 @@ class DesktopConnectTest {
             return ConnectCommandReply(accepted = true, commandId = commandId)
         }
 
-        override suspend fun ack(commandId: String, fromDeviceId: String?, ok: Boolean, errorCode: String?, message: String?) {
+        override suspend fun ack(commandId: String, fromDeviceId: String?, ok: Boolean, errorCode: String?, message: String?): ConnectAckReply {
             acks += listOf(commandId, fromDeviceId, ok, errorCode)
+            return ConnectAckReply(ok = ackError == null, errorCode = ackError)
         }
 
-        override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean) = ConnectTransferResult(ok = true)
+        override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean): ConnectTransferResult {
+            transfers += toDeviceId
+            onTransfer(toDeviceId)
+            return ConnectTransferResult(ok = true)
+        }
+
+        override suspend fun resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities): ConnectResumeReply {
+            resumes += fromBaseDeviceId to expectTrackId
+            return resumeReply
+        }
 
         override suspend fun leave() {
             left += 1
@@ -123,11 +149,38 @@ class DesktopConnectTest {
         queueIndex = 0,
         queueCount = 1,
         queueTracks = listOf(ConnectQueueRow(0, "p1", "On the phone")),
+        baseDeviceId = "phone-base",
     )
 
-    @Volatile private var clock = 0L
+    private fun phonePlace(live: Boolean = true, playing: Boolean = true) = ConnectPlace(
+        baseDeviceId = "phone-base",
+        deviceId = "phone".takeIf { live },
+        name = "Pixel",
+        platform = "android",
+        live = live,
+        playing = playing,
+        session = 7,
+        playedAtServerMs = 900,
+        positionMs = 61_000,
+        positionAtServerMs = 900,
+        current = ConnectNowPlaying(trackId = "s2", title = "Song 2", artist = "Artist", durationMs = 200_000),
+        queueCount = 3,
+    )
 
-    private fun rig(enabled: Boolean = true, songDelayMs: Long = 0, wrap: (SilentPlayer) -> DesktopPlayer = { it }): Rig {
+    @Volatile private var clockShift = 0L
+
+    private fun clock(): Long = System.nanoTime() / 1_000_000 + clockShift
+
+    private fun rig(
+        enabled: Boolean = true,
+        songDelayMs: Long = 0,
+        extensions: List<String> = listOf("octoConnect:1"),
+        places: List<ConnectPlace>? = null,
+        soundWaitMs: Long = 3_000,
+        saveAfterMs: Long = 0,
+        station: suspend (String?, String?) -> Song? = { _, _ -> null },
+        wrap: (SilentPlayer) -> DesktopPlayer = { it },
+    ): Rig {
         server.answer("savePlayQueue")
         server.answer("getPlayQueue")
         server.answerBy("getSong") { request ->
@@ -135,11 +188,11 @@ class DesktopConnectTest {
             val id = request.url.queryParameter("id").orEmpty()
             server.ok(""""song":${songJson(id, "Song " + id.removePrefix("s"))}""")
         }
-        val connection = server.connection(listOf("octoConnect:1"))
+        val connection = server.connection(extensions)
         val settings = SettingsStore(File(temp.newFolder(), "settings.json"), 0)
         if (!enabled) settings.update { it.copy(playback = it.playback.copy(connect = it.playback.connect.copy(enabled = false))) }
-        val player = SilentPlayer(clock = { clock })
-        val sync = ServerQueueSync(player, settings, { connection }, scope, Dispatchers.Unconfined, saveAfterMs = 0, now = { 1_000_000 }).apply {
+        val player = SilentPlayer(clock = ::clock)
+        val sync = ServerQueueSync(player, settings, { connection }, scope, Dispatchers.Unconfined, saveAfterMs = saveAfterMs, now = { 1_000_000 }).apply {
             folder = File(temp.root, "account")
         }
         sync.start()
@@ -153,15 +206,18 @@ class DesktopConnectTest {
             sleep = sleep,
             scope = scope,
             transportFor = { transport },
-            station = { _, _ -> null },
+            station = station,
             serverStations = { emptyList() },
             computerName = { "Desk" },
             startWaitMs = 200,
+            soundWaitMs = soundWaitMs,
+            timing = {},
         )
         connect.notices = { notices += it.line }
         connect.start()
         connect.follow(connection)
-        transport.frames.trySend(ConnectEvent.Snapshot(ConnectDevices(1_000, "desk", null, 1, listOf(ConnectDevice("desk", "Desk", platform = "desktop"), phone))))
+        val devices = listOf(ConnectDevice("desk", "Desk", platform = "desktop", baseDeviceId = "desk-base"), phone)
+        transport.frames.trySend(ConnectEvent.Snapshot(ConnectDevices(1_000, "desk", null, 1, devices, selfBaseDeviceId = "desk-base", places = places)))
         if (enabled) waitFor { connect.controller.isOnline }
         return Rig(player, transport, connect, sync, settings, sleep, notices)
     }
@@ -174,9 +230,9 @@ class DesktopConnectTest {
 
     private var next = 0
 
-    private fun Rig.send(action: ConnectAction, serverNow: Long = 1_000): String {
+    private fun Rig.send(action: ConnectAction, serverNow: Long = 1_000, from: String = "phone"): String {
         val id = "c${next++}"
-        transport.frames.trySend(ConnectEvent.Command(ConnectCommand(id, "phone", "Pixel", serverNow, action)))
+        transport.frames.trySend(ConnectEvent.Command(ConnectCommand(id, from, "Pixel", serverNow, action)))
         return id
     }
 
@@ -185,14 +241,43 @@ class DesktopConnectTest {
         return transport.acks.first { it[0] == id }
     }
 
+    private fun Rig.answered(id: String) = transport.acks.any { it[0] == id }
+
     private fun saves() = server.endpoints().count { it == "savePlayQueue" }
+
+    private fun load(ids: List<String>, start: Int = 0, positionMs: Long = 0, positionAtServerMs: Long? = null, expiresAtServerMs: Long? = null) = ConnectLoadTransfer(
+        queueTrackIds = ids,
+        queueTracks = ids.mapIndexed { i, id -> ConnectQueueRow(i, id, "Song ${id.removePrefix("s")}", durationMs = 200_000) },
+        current = ConnectNowPlaying(trackId = ids[start], title = "Song ${ids[start].removePrefix("s")}", durationMs = 200_000),
+        startIndex = start,
+        positionMs = positionMs,
+        positionAtServerMs = positionAtServerMs,
+        expiresAtServerMs = expiresAtServerMs,
+    )
+
+    private class OpeningPlayer(private val inner: SilentPlayer, scope: CoroutineScope) : DesktopPlayer by inner {
+        val sounding = MutableStateFlow(false)
+        override val state: StateFlow<PlayerState> = combine(inner.state, sounding) { s, on -> s.copy(soundPlaying = s.playing && on) }
+            .stateIn(scope, SharingStarted.Eagerly, inner.state.value)
+    }
+
+    private class LaggingPlayer(private val inner: SilentPlayer) : DesktopPlayer by inner {
+        val seeks = CopyOnWriteArrayList<Long>()
+
+        override fun restore(saved: SavedQueue) = inner.restore(saved.copy(positionMs = 0))
+
+        override fun seekTo(positionMs: Long) {
+            seeks += positionMs
+            inner.seekTo(positionMs)
+        }
+    }
 
     @Test
     fun aPauseFromTheServerSavesNoQueueButAPauseHereDoes() {
         val r = rig()
         r.player.play(songs, 1)
         waitFor { saves() == 1 }
-        clock += 20_000
+        clockShift += 20_000
         r.send(ConnectAction.PauseSystem("transferred", "Pixel"))
         waitFor { !r.player.state.value.playing }
         Thread.sleep(300)
@@ -202,7 +287,7 @@ class DesktopConnectTest {
         r.player.resume()
         r.player.next()
         waitFor { saves() == 2 }
-        clock += 30_000
+        clockShift += 30_000
         r.player.pause()
         waitFor { saves() == 3 }
     }
@@ -224,7 +309,7 @@ class DesktopConnectTest {
     @Test
     fun aControlPressWhileControllingNeverPlaysHere() {
         val r = rig()
-        r.player.restore(app.winters.octo.desktop.player.SavedQueue(songs, songs.indices.toList(), 0))
+        r.player.restore(SavedQueue(songs, songs.indices.toList(), 0))
         r.connect.control("phone")
         val controls = PlayerControls(r.player, r.connect)
         assertTrue(controls.remote)
@@ -245,8 +330,8 @@ class DesktopConnectTest {
     }
 
     @Test
-    fun aMoveHereTakesTheQueuePlaceAndModesAndSavesItOnce() {
-        val r = rig()
+    fun aMoveHereTakesTheQueuePlaceAndModesAndSavesItOnceItSounds() {
+        val r = rig(saveAfterMs = 10_000)
         val load = ConnectLoadTransfer(
             queueTrackIds = listOf("s1", "s2", "s3"),
             queueTracks = listOf(ConnectQueueRow(1, "s2", "Song 2", durationMs = 200_000)),
@@ -265,14 +350,14 @@ class DesktopConnectTest {
         val now = r.player.state.value
         assertEquals("s2", now.current?.song?.id)
         assertTrue(now.playing)
-        assertEquals(42_000L, r.player.positionMs())
+        assertEquals(42_000.0, r.player.positionMs().toDouble(), 1_500.0)
         assertTrue(now.shuffle)
         assertEquals(RepeatMode.All, now.repeat)
         assertEquals(listOf("s1"), now.played.map { it.song.id })
         assertEquals(listOf("s3"), now.upcoming.map { it.song.id })
         assertEquals(SleepState.EndOfSong, r.sleep.state.value)
         waitFor { saves() == 1 }
-        waitFor { now.upcoming.isNotEmpty() && r.player.state.value.upcoming.first().song.title == "Song 3" }
+        waitFor { r.player.state.value.upcoming.first().song.title == "Song 3" }
         Thread.sleep(300)
         assertEquals("one save for the queue taken over", 1, saves())
         assertTrue(r.notices.any { it == "2 songs stayed on Pixel." })
@@ -284,6 +369,196 @@ class DesktopConnectTest {
         val id = r.send(ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("s1"), expiresAtServerMs = 900)), serverNow = 1_000)
         assertEquals(listOf(false, "transfer_expired"), r.answer(id).drop(2))
         assertNull(r.player.state.value.current)
+    }
+
+    @Test
+    fun onlyLoadTransferWaitsForSound() {
+        var opening: OpeningPlayer? = null
+        val r = rig(wrap = { OpeningPlayer(it, scope).also { p -> opening = p } })
+        r.player.restore(SavedQueue(songs, songs.indices.toList(), 0))
+        val play = r.send(ConnectAction.Play)
+        assertEquals("a Play is answered after its short wait, sounding or not", true, r.answer(play)[2])
+        r.player.pause()
+        val move = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2"), start = 1)))
+        Thread.sleep(800)
+        assertFalse("a move is not answered before the music sounds", r.answered(move))
+        opening!!.sounding.value = true
+        assertEquals(true, r.answer(move)[2])
+    }
+
+    @Test
+    fun slowStartGoesQuietThenAnswersTargetSlow() {
+        val r = rig(soundWaitMs = 600, wrap = { OpeningPlayer(it, scope) })
+        val id = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2"))))
+        assertEquals(listOf(false, "target_slow"), r.answer(id).drop(2))
+        assertFalse("the start that never sounded is stopped", r.player.state.value.playing)
+        assertNull("its half-loaded queue is dropped", r.player.state.value.current)
+    }
+
+    @Test
+    fun aPersonsPlayDuringTheWaitAnswersSupersededAndStopsNothing() {
+        val r = rig(wrap = { OpeningPlayer(it, scope) })
+        val id = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2", "s3"), start = 1)))
+        waitFor { r.player.state.value.current?.song?.id == "s2" }
+        r.connect.personPlayed(newList = true)
+        r.player.play(songs, 4)
+        assertEquals(listOf(false, "superseded"), r.answer(id).drop(2))
+        Thread.sleep(200)
+        assertTrue("the person's play goes on", r.player.state.value.playing)
+        assertEquals("s5", r.player.state.value.current?.song?.id)
+    }
+
+    @Test
+    fun lateLookupAfterTimeoutNeverStartsSound() {
+        val r = rig(songDelayMs = 1_500, soundWaitMs = 400)
+        val before = saves()
+        val id = r.send(ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("s1", "s2"))))
+        assertEquals(listOf(false, "target_slow"), r.answer(id).drop(2))
+        Thread.sleep(2_000)
+        assertNull("the lookup that came back late loads nothing", r.player.state.value.current)
+        assertFalse(r.player.state.value.playing)
+        assertEquals("and saves nothing", before, saves())
+    }
+
+    @Test
+    fun aSecondStartSupersedesTheFirst() {
+        var opening: OpeningPlayer? = null
+        val r = rig(wrap = { OpeningPlayer(it, scope).also { p -> opening = p } })
+        val first = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2"))))
+        waitFor { r.player.state.value.current?.song?.id == "s1" }
+        val second = scope.async { r.connect.executor.startLocal(load(listOf("s4", "s5"))) }
+        assertEquals(listOf(false, "superseded"), r.answer(first).drop(2))
+        opening!!.sounding.value = true
+        assertTrue(runBlocking { second.await() })
+        assertEquals("s4", r.player.state.value.current?.song?.id)
+    }
+
+    @Test
+    fun transferExpiredForAnotherMoveStopsNothing() {
+        var opening: OpeningPlayer? = null
+        val r = rig(wrap = { OpeningPlayer(it, scope).also { p -> opening = p } })
+        val slow = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2"))))
+        waitFor { r.player.state.value.current?.song?.id == "s1" }
+        r.send(ConnectAction.PauseSystem("transfer_expired", "Pixel", commandId = slow))
+        assertEquals("the backstop for this move stops its start", listOf(false, "target_slow"), r.answer(slow).drop(2))
+        assertNull(r.player.state.value.current)
+        opening!!.sounding.value = true
+        val sounded = r.send(ConnectAction.LoadTransfer(load(listOf("s3", "s4"))))
+        assertEquals(true, r.answer(sounded)[2])
+        r.send(ConnectAction.PauseSystem("transfer_expired", "Pixel", commandId = "another-move"))
+        Thread.sleep(300)
+        assertTrue("another move's backstop stops nothing", r.player.state.value.playing)
+        assertEquals("s3", r.player.state.value.current?.song?.id)
+    }
+
+    @Test
+    fun startsAtInterpolatedPlace() {
+        val r = rig()
+        val id = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2"), positionMs = 30_000, positionAtServerMs = -2_000)))
+        assertEquals(true, r.answer(id)[2])
+        val at = r.player.positionMs()
+        assertTrue("started at $at, where the other device's music has got to", at in 33_000..34_500)
+    }
+
+    @Test
+    fun leftoverOver750msIsSeekedOnce() {
+        var lagging: LaggingPlayer? = null
+        val r = rig(wrap = { LaggingPlayer(it).also { p -> lagging = p } })
+        val id = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2"), positionMs = 60_000, positionAtServerMs = 1_000)))
+        assertEquals(true, r.answer(id)[2])
+        Thread.sleep(300)
+        assertEquals("one seek puts the place right", 1, lagging!!.seeks.size)
+        assertEquals(60_000.0, lagging!!.seeks.single().toDouble(), 1_000.0)
+        assertTrue(r.player.positionMs() >= 60_000)
+    }
+
+    @Test
+    fun radioMoveAnswersOkOnceSounding() {
+        var opening: OpeningPlayer? = null
+        val stream = Song(radioId("http://radio.test/live", "Test FM"), "Test FM")
+        val r = rig(station = { _, _ -> stream }, wrap = { OpeningPlayer(it, scope).also { p -> opening = p } })
+        val load = ConnectLoadTransfer(current = ConnectNowPlaying(title = "Test FM", kind = ConnectTrackKind.RADIO, stationId = "st1", stationName = "Test FM"))
+        val id = r.send(ConnectAction.LoadTransfer(load))
+        Thread.sleep(800)
+        assertFalse("no answer before the station sounds", r.answered(id))
+        opening!!.sounding.value = true
+        assertEquals(true, r.answer(id)[2])
+    }
+
+    @Test
+    fun localStartClaimsPlaybackUntilAPlayingReport() {
+        val r = rig()
+        assertTrue(runBlocking { r.connect.executor.startLocal(load(listOf("s1", "s2"), positionMs = 5_000)) })
+        waitFor { r.transport.reports.any { it.playing } }
+        assertTrue("the first playing report claims the music", r.transport.reports.first { it.playing }.explicitPlay)
+        val seen = r.transport.reports.size
+        r.player.seekTo(120_000)
+        waitFor { r.transport.reports.size > seen && r.transport.reports.last().playing }
+        assertFalse("once claimed, later reports claim nothing", r.transport.reports.last().explicitPlay)
+    }
+
+    @Test
+    fun unknownTransferAnswerClaimsPlayback() {
+        val r = rig()
+        r.transport.ackError = "unknown_command"
+        val id = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2"))))
+        assertEquals(true, r.answer(id)[2])
+        waitFor { r.transport.reports.any { it.playing && it.explicitPlay } }
+    }
+
+    @Test
+    fun moveHereFromTheControllingStripStillMoves() {
+        val r = rig()
+        val move = "self-move"
+        r.transport.onTransfer = { to ->
+            if (to == "desk") {
+                r.transport.frames.send(ConnectEvent.Command(ConnectCommand(move, "desk", "Desk", 1_000, ConnectAction.LoadTransfer(load(listOf("s1", "s2"), start = 1)))))
+                while (!r.answered(move)) delay(10)
+            }
+        }
+        r.connect.control("phone")
+        r.connect.moveHere()
+        assertEquals("a move asked for here is carried out", true, r.answer(move)[2])
+        assertEquals("s2", r.player.state.value.current?.song?.id)
+    }
+
+    @Test
+    fun lateSelfMoveAfterCancelIsRefused() {
+        val r = rig()
+        val late = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2"))), from = "desk")
+        assertEquals(listOf(false, "superseded"), r.answer(late).drop(2))
+        assertNull("nothing plays from a move no one waits for", r.player.state.value.current)
+    }
+
+    @Test
+    fun theStripFollowsTheServersOctoConnectVersion() {
+        val places = listOf(phonePlace())
+        val withPlaces = rig(extensions = listOf("octoConnect:1", "octoConnect:2"), places = places)
+        waitFor { withPlaces.connect.offer.value is ConnectOffer.Playing }
+        val onlyTwo = rig(extensions = listOf("octoConnect:2"), places = places)
+        assertTrue("a server listing only version 2 still has Connect", onlyTwo.connect.supported.value)
+        val onlyOne = rig(extensions = listOf("octoConnect:1"), places = places)
+        Thread.sleep(300)
+        assertEquals("a server without places offers no place", ConnectOffer.None, onlyOne.connect.offer.value)
+    }
+
+    @Test
+    fun aLostPhoneOffersPlayHereAndTakesItsPlaceHere() {
+        val r = rig(extensions = listOf("octoConnect:1", "octoConnect:2"), places = listOf(phonePlace()))
+        r.connect.control("phone")
+        val gone = listOf(ConnectDevice("desk", "Desk", platform = "desktop", baseDeviceId = "desk-base"))
+        r.transport.frames.trySend(ConnectEvent.Devices(ConnectDevices(2_000, "desk", null, 2, gone, selfBaseDeviceId = "desk-base", places = listOf(phonePlace(live = false, playing = false)))))
+        waitFor { r.connect.offer.value is ConnectOffer.Lost }
+        val lost = (r.connect.offer.value as ConnectOffer.Lost).lost
+        assertEquals(61_000L, lost.positionMs)
+        assertTrue(lost.canPlayHere)
+        r.transport.resumeReply = ConnectResumeReply(ok = true, mode = ConnectResumeReply.LOCAL, action = load(listOf("s1", "s2", "s3"), start = 1, positionMs = 61_000))
+        r.connect.offers.tap()
+        waitFor { r.player.state.value.playing }
+        assertEquals(listOf("phone-base" to "s2"), r.transport.resumes.toList())
+        assertEquals("s2", r.player.state.value.current?.song?.id)
+        assertTrue(r.player.positionMs() >= 61_000)
+        waitFor { r.connect.offer.value == ConnectOffer.None }
     }
 
     @Test
@@ -375,18 +650,12 @@ class DesktopConnectTest {
         assertEquals("the next song keeps its listed length", 200_000L, r.transport.reports.last { it.queueTracks != null }.queueTracks!![1].durationMs)
     }
 
-    private class OpeningPlayer(private val inner: SilentPlayer, scope: CoroutineScope) : DesktopPlayer by inner {
-        val sounding = MutableStateFlow(false)
-        override val state: StateFlow<PlayerState> = combine(inner.state, sounding) { s, on -> s.copy(soundPlaying = s.playing && on) }
-            .stateIn(scope, SharingStarted.Eagerly, inner.state.value)
-    }
-
     @Test
     fun aTakenOverSongThatIsStillOpeningIsReportedAsWaitingSoOtherDevicesDoNotRunItsClockOn() {
         var opening: OpeningPlayer? = null
         val r = rig(wrap = { OpeningPlayer(it, scope).also { p -> opening = p } })
         val outside = Song("ext-1", "From Autoplay", artist = "Someone", duration = 0, isExternal = true)
-        val load = ConnectLoadTransfer(queueTrackIds = listOf("ext-1"), positionMs = 14_000, play = true, current = ConnectNowPlaying(trackId = "ext-1", title = outside.title))
+        val load = ConnectLoadTransfer(queueTrackIds = listOf("ext-1"), positionMs = 14_000, play = true, current = ConnectNowPlaying(trackId = "ext-1", title = outside.title, durationMs = 200_000))
         r.send(ConnectAction.LoadTransfer(load))
         waitFor { r.transport.reports.any { it.playing && it.current?.trackId == "ext-1" } }
         val first = r.transport.reports.first { it.playing && it.current?.trackId == "ext-1" }
@@ -409,6 +678,7 @@ class DesktopConnectTest {
         assertEquals("Desk", first.name)
         assertEquals(listOf(5), first.localTrackOffsets)
         assertEquals(6, first.queueCount)
+        assertEquals("a computer beats every 10 s while playing", 10_000, r.transport.reports.first { it.playing }.heartbeatMs)
     }
 
     @Test
@@ -451,5 +721,17 @@ class DesktopConnectTest {
         waitFor { r.connect.target.value == "phone" }
         waitFor { !r.player.state.value.playing }
         assertTrue(r.connect.routesControls)
+    }
+
+    @Test
+    fun theDevicesButtonIsLitOnlyWhileAnotherLiveDevicePlays() {
+        val r = rig()
+        val playing = devicesWords(r.connect.view.value, null)
+        assertEquals(DevicesWords("connect.playing_on", "Pixel", lit = true), playing)
+        val paused = r.connect.view.value.let { v -> v.copy(activeDeviceId = "phone", devices = v.devices.map { if (it.deviceId == "phone") it.copy(playing = false) else it }) }
+        assertEquals(DevicesWords("connect.paused_on", "Pixel", lit = false), devicesWords(paused, null))
+        assertEquals(DevicesWords("connect.moving_to", "Pixel", lit = false), devicesWords(paused, "Pixel"))
+        val offline = r.connect.view.value.let { v -> v.copy(devices = v.devices.map { it.copy(online = false) }) }
+        assertNull(devicesWords(offline, null))
     }
 }

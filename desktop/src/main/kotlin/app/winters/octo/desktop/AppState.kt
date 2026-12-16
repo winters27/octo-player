@@ -498,6 +498,10 @@ class AppState(
     var playerBarBounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
     var remoteBannerBounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
 
+    // How tall the strip over the player is while it shows, for the page, notices and the
+    // downloads pill to keep clear of it; null while it is hidden.
+    var stripHeight by mutableStateOf<androidx.compose.ui.unit.Dp?>(null)
+
     // The bar with the controlling banner over it, as one block a bar pop-up opens clear of.
     val barBlock: androidx.compose.ui.unit.IntRect?
         get() {
@@ -744,6 +748,7 @@ class AppState(
         canPlayOutside = { !libraryOnlyNow },
         computerName = { accounts.security.deviceName() },
         renamed = { accounts.security.deviceRenamed() },
+        offerFolder = { c -> listeningRoot?.let { listeningFolder(it, c.server) } },
     )
     val controls = PlayerControls(player, connect)
 
@@ -914,6 +919,7 @@ class AppState(
             val label = said.actionLabel
             passingNotice(said.line, if (action != null && label != null) NoticeAction(said.line, label) { action(); notice = null } else null)
         }
+        connect.stripHidden = { fullPlayer }
         connect.start()
         watchProblems()
         followLive()
@@ -1635,6 +1641,7 @@ class AppState(
         val listName = { id: String -> playlists.firstOrNull { it.id == id }?.name ?: liveLists.byId(id)?.name }
         val name = source ?: queueNameFor(navigator.current.page, songs, listName)
         clearActiveRadioSession()
+        connect.personPlayed(newList = true)
         player.play(songs, if (shuffle) (songs.indices).random() else start, shuffle, QueueSource.Played(name))
         jumpList?.let { list -> jumpTargetFor(navigator.current.page, songs, listName)?.let(list::played) }
     }
@@ -1646,6 +1653,7 @@ class AppState(
         if (songs.isEmpty()) return
         if (connect.routesControls) return connect.playTracks(songs, start, shuffle)
         clearActiveRadioSession()
+        connect.personPlayed(newList = true)
         val order = if (shuffle) songs.shuffled() else songs
         player.play(order, if (shuffle) 0 else start, false, QueueSource.Station(id, name))
     }
