@@ -262,7 +262,7 @@ sealed class ConnectAction {
     data class LoadTransfer(val load: ConnectLoadTransfer) : ConnectAction()
 
     /** A type this app does not know yet; answered as unsupported. */
-    data class Unknown(val type: String) : ConnectAction()
+    data class Unknown(val name: String) : ConnectAction()
 
     val type: String
         get() = when (this) {
@@ -288,7 +288,7 @@ sealed class ConnectAction {
             CancelSleepTimer -> "cancelSleepTimer"
             is PauseSystem -> "pauseSystem"
             is LoadTransfer -> "loadTransfer"
-            is Unknown -> type
+            is Unknown -> name
         }
 
     /** Whether only the server may send it. */
