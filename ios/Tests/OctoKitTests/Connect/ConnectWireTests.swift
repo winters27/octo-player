@@ -136,6 +136,23 @@ import Testing
         }
     }
 
+    @Test func aSignInPageAnsweringForTheStreamIsTheGatewaysErrorAndIsRetried() async {
+        let server = FakeServer()
+        server.route { _ in FakeServer.Reply(status: 200, body: Data("<html><body>Sign in</body></html>".utf8),
+                                            headers: ["Content-Type": "text/html; charset=utf-8"]) }
+        do {
+            for try await _ in ConnectClient(server.client()).events() {}
+            Issue.record("the stream should end in an error")
+        } catch {
+            guard case OctoError.http(200, let gateway?, _) = error else {
+                Issue.record("expected the sign-in page's error, got \(error)")
+                return
+            }
+            #expect(gateway == .signInPage)
+            #expect(!connectStops(error))
+        }
+    }
+
     @Test func callsPostSignedJsonAndReadTheirAnswers() async throws {
         let server = FakeServer()
         func ok(_ payload: String) { server.ok("\"octoConnect\":\(payload)") }

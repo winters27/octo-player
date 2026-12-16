@@ -69,13 +69,16 @@ public final class ConnectClient: ConnectTransport {
         return client.prepared(request)
     }
 
-    /// The stream's session settings: the app session's own, with the 45 s idle limit and no
-    /// limit on how long the stream lives.
+    /// The stream's session settings: the app session's own, with the 45 s idle limit, no limit
+    /// on how long the stream lives, and no cookie jar of its own (the request carries the
+    /// sign-in page's cookies, and the answer's are kept in the client's store).
     public func streamConfiguration() -> URLSessionConfiguration {
         let configuration = (client.session.configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
         configuration.timeoutIntervalForRequest = Self.idleSeconds
         configuration.timeoutIntervalForResource = SseReader.unlimitedSeconds
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
         return configuration
     }
 
@@ -206,13 +209,19 @@ final class SseReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         session?.invalidateAndCancel()
     }
 
-    /// Reads the answer's status and type once, before its first bytes: an error status ends the
+    /// Reads the answer's status and type once, before its first bytes: its sign-in page cookies
+    /// are kept, a sign-in page answering in the server's place or an error status ends the
     /// stream, and an answer that is not a stream is kept whole to read the server's words.
-    private func decide(_ response: URLResponse?) {
+    private func decide(_ task: URLSessionTask) {
         guard !decided else { return }
         decided = true
-        guard let http = response as? HTTPURLResponse else {
+        guard let http = task.response as? HTTPURLResponse else {
             refused = URLError(.badServerResponse)
+            return
+        }
+        storeCookies(of: http, in: client.cookies, scope: client.scope)
+        if let gateway = signInPageInstead(of: http, sent: task.originalRequest, scope: client.scope) {
+            refused = OctoError.http(http.statusCode, gateway: gateway, loginSent: carriesGatewayLogin(task.originalRequest))
             return
         }
         guard (200..<300).contains(http.statusCode) else {
@@ -223,7 +232,7 @@ final class SseReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        decide(dataTask.response)
+        decide(dataTask)
         if refused != nil {
             dataTask.cancel()
             return
@@ -238,7 +247,7 @@ final class SseReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        decide(task.response)
+        decide(task)
         session.finishTasksAndInvalidate()
         if let refused {
             continuation.finish(throwing: refused)
@@ -269,8 +278,9 @@ final class SseReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
-        redirectHop(policy: .follow, response: response, newRequest: request, first: task.originalRequest?.url, cookies: client.cookies,
-                    scope: client.scope, headers: client.headers(for:))
+        let signed = client
+        return hop(response: response, newRequest: request, first: task.originalRequest?.url, cookies: signed.cookies, scope: signed.scope,
+                   headers: signed.headers(for:))
     }
     #endif
 }
