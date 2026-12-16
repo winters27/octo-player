@@ -34,20 +34,30 @@ public final class ConnectClient: ConnectTransport {
     public static let callSeconds: TimeInterval = 30
     static let eventsEndpoint = "octoConnectEvents"
 
-    public let client: SubsonicClient
+    private let current: @MainActor () -> SubsonicClient
     private let deviceName: @MainActor () -> String?
     private let connectSession: String?
     private let trust: ConnectTrust?
 
-    /// `deviceName` is the name the person gave this device, read for every call; `connectSession`
-    /// separates two Connect devices on one install (the web player's tabs), nil for an app.
-    public init(_ client: SubsonicClient, deviceName: @escaping @MainActor () -> String? = { nil }, connectSession: String? = nil,
-                trust: ConnectTrust? = nil) {
-        self.client = client
+    /// `client` is read for every call and every stream opened, so a new address or password
+    /// is used at once; `deviceName` is the name the person gave this device, read for every
+    /// call; `connectSession` separates two Connect devices on one install (the web player's
+    /// tabs), nil for an app.
+    public init(client: @escaping @MainActor () -> SubsonicClient, deviceName: @escaping @MainActor () -> String? = { nil },
+                connectSession: String? = nil, trust: ConnectTrust? = nil) {
+        current = client
         self.deviceName = deviceName
         self.connectSession = connectSession
         self.trust = trust
     }
+
+    public convenience init(_ client: SubsonicClient, deviceName: @escaping @MainActor () -> String? = { nil }, connectSession: String? = nil,
+                            trust: ConnectTrust? = nil) {
+        self.init(client: { client }, deviceName: deviceName, connectSession: connectSession, trust: trust)
+    }
+
+    /// The server's client as it is now.
+    public var client: SubsonicClient { current() }
 
     /// This device's Connect headers: its id, its name percent-encoded and cut to 64, and the
     /// Connect session when there is one.
@@ -61,6 +71,7 @@ public final class ConnectClient: ConnectTransport {
 
     /// The event stream's request: signed, f=json, asking for events, and 45 s at most between bytes.
     public func streamRequest() -> URLRequest {
+        let client = client
         var request = client.request(client.url(Self.eventsEndpoint), timeout: Self.idleSeconds)
         request.timeoutInterval = Self.idleSeconds
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -121,6 +132,7 @@ public final class ConnectClient: ConnectTransport {
     }
 
     private func post<T: Decodable>(_ endpoint: String, _ body: Data) async throws -> T {
+        let client = client
         var request = client.request(client.url(endpoint), timeout: Self.callSeconds)
         request.httpMethod = "POST"
         request.httpBody = body

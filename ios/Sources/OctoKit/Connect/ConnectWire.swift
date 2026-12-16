@@ -11,11 +11,15 @@ public let connectQueueRowsMax = 40
 /// Server error codes after which reconnecting cannot help: the sign-in is wrong or gone.
 public let connectStopCodes: Set<Int> = [40, 41, 43, 44, 50]
 
+/// HTTP answers after which reconnecting cannot help: a gateway in front of the server refused the sign-in.
+public let connectStopStatuses: Set<Int> = [401, 403]
+
 /// Whether this error means the sign-in is wrong or gone, so reconnecting cannot help.
 public func connectStops(_ error: Error) -> Bool {
     switch error as? OctoError {
     case .wrongCredentials?, .authUnsupported?: true
     case .server(let code, _)?: connectStopCodes.contains(code)
+    case .http(let status, _, _)?: connectStopStatuses.contains(status)
     default: false
     }
 }

@@ -117,6 +117,45 @@ import Testing
         #expect(!connectStops(OctoError.http(502)))
     }
 
+    @Test func aGatewayRefusingTheStreamsSignInStopsReconnectingAndOtherStatusesRetry() async {
+        for (status, stops) in [(401, true), (403, true), (502, false), (404, false)] {
+            let server = FakeServer()
+            server.route { _ in FakeServer.Reply(status: status, body: Data("no".utf8), headers: ["Content-Type": "text/plain"]) }
+            do {
+                for try await _ in ConnectClient(server.client()).events() { Issue.record("no events for \(status)") }
+                Issue.record("the stream should refuse \(status)")
+            } catch {
+                #expect(connectStops(error) == stops, "status \(status)")
+            }
+        }
+    }
+
+    @MainActor
+    final class ClientBox {
+        var client: SubsonicClient
+        init(_ client: SubsonicClient) { self.client = client }
+    }
+
+    @Test func theNextStreamAndCallGoThroughTheClientTheSessionHasNow() async throws {
+        let home = FakeServer()
+        let away = FakeServer()
+        stream(home, "event: devices\ndata: {\"devices\":[]}\n\n")
+        stream(away, "event: devices\ndata: {\"devices\":[]}\n\n")
+        let now = ClientBox(home.client(password: "old"))
+        let connect = ConnectClient(client: { now.client })
+        for try await _ in connect.events() {}
+        #expect(home.requests.count == 1)
+
+        now.client = away.client(password: "new")
+        for try await _ in connect.events() {}
+        let request = try #require(away.requests.first)
+        #expect(request.url.host == away.host)
+        #expect(request.endpoint == "octoConnectEvents")
+        #expect(home.requests.count == 1)
+        #expect(connect.streamRequest().url?.host == away.host)
+        #expect(connect.client === now.client)
+    }
+
     @Test func aStreamThatEndsReturnsSoTheCallerReconnects() async throws {
         let server = FakeServer()
         stream(server, "event: devices\ndata: {\"devices\":[]}\n\n")
