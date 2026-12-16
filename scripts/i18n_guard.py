@@ -55,11 +55,15 @@ LEADING_TEMPLATE = re.compile(r"^(?:\$\{[^}]*\}|\$[A-Za-z_]|\\\()")
 UI_CALL = re.compile(
     r"(?:\b(?:Text|Button|Label|Toggle|Link|Section|MoreItem|SettingRow|SettingsRow|ChoiceRow|SwitchRow|"
     r"GlassMenuAction|QuietButton|QuietLyrics|EmptyNote|FailedLine|BarButton|PageHeader|SheetBar|"
-    r"IntentDialog|CPListItem|CPListTemplate|CPAlertAction|CPGridButton|LocalizedStringResource|item)\s*\(\s*"
-    r"|\.(?:navigationTitle|accessibilityLabel|accessibilityHint|alert|confirmationDialog|help|badge)\s*\(\s*"
-    r"|\b(?:text|title|label|contentDescription|placeholder|detail|summary|helper|message|subtitle|caption|"
-    r"hint|description|accessibilityLabel|dialog|prompt|header|footer|emptyText|buttonText)\s*[:=]\s*)$"
+    r"IntentDialog|IntentDescription|CPListItem|CPListTemplate|CPAlertAction|CPGridButton|LocalizedStringResource|"
+    r"item)\s*\(\s*"
+    r"|\.(?:navigationTitle|accessibilityLabel|accessibilityHint|alert|confirmationDialog|help|badge|"
+    r"configurationDisplayName|description)\s*\(\s*"
+    r"|\b(?:text|title|shortTitle|label|contentDescription|placeholder|detail|summary|helper|message|subtitle|caption|"
+    r"hint|description|accessibilityLabel|dialog|prompt|header|footer|emptyText|buttonText)\s*[:=]\s*"
+    r"|:\s*LocalizedStringResource\s*=\s*)$"
 )
+PLIST_USAGE = re.compile(r"<key>(NS\w+UsageDescription)</key>\s*<string>([^<]*)</string>")
 NOT_UI_LINE = re.compile(
     r"\b(?:Log\.[a-z]|log[A-Z(]|logger|Logger|println|print\(|NSLog|os_log|debugPrint|assert|precondition|"
     r"require\(|check\(|error\(|fatalError|throw\b|Exception\(|Error\(|Regex\(|NSRegularExpression|"
@@ -179,6 +183,15 @@ def scan_file(path: Path, scan: Scan, rel: str | None = None) -> None:
                 scan.literals.setdefault(rel, []).append(Hit("literal", rel, lineno, match.group(1)))
 
 
+def scan_plist(path: Path, scan: Scan, rel: str | None = None) -> None:
+    rel = rel or path.relative_to(ROOT).as_posix()
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for match in PLIST_USAGE.finditer(text):
+        if reads_as_ui_text(match.group(2), False):
+            lineno = text.count("\n", 0, match.start(2)) + 1
+            scan.literals.setdefault(rel, []).append(Hit("literal", rel, lineno, match.group(2)))
+
+
 def scan_tree() -> Scan:
     scan = Scan()
     for root in SOURCE_ROOTS.values():
@@ -187,6 +200,8 @@ def scan_tree() -> Scan:
         for ext in ("*.kt", "*.swift"):
             for path in sorted(root.rglob(ext)):
                 scan_file(path, scan)
+    for path in sorted((ROOT / "ios").glob("*.plist")):
+        scan_plist(path, scan)
     return scan
 
 
@@ -278,6 +293,11 @@ SELF_TEST_CASES = (
     ("B.swift", 'let line = count == 1 ? "song" : "songs"', 0, 1),
     ("B.swift", '.navigationTitle("Siri and Shortcuts")', 1, 0),
     ("B.swift", 'return IntentDialog("Nothing is playing right now.")', 1, 0),
+    ("B.swift", 'static var title: LocalizedStringResource = "Play a song"', 1, 0),
+    ("B.swift", 'static let description = IntentDescription("Plays a song from your library.")', 1, 0),
+    ("B.swift", '.configurationDisplayName("Now playing")', 1, 0),
+    ("B.swift", 'AppShortcut(intent: PlaySong(), phrases: [], shortTitle: "Play song", systemImageName: "play")', 1, 0),
+    ("B.swift", 'static var title: LocalizedStringResource = "siri.play_song"', 0, 0),
     ("C.swift", 'static let a = SettingEntry("a", .playback, "Siri and Shortcuts", "What to say",\n'
                 '    titleKey: "siri.t", summaryKey: "siri.s")', 0, 0),
     ("C.swift", 'static let b = SettingEntry("b", .playback, "Skip silence", "Quiet stretches are skipped",\n'
