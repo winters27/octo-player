@@ -29,7 +29,7 @@ fun screenPadding(extraTop: Dp = 0.dp): PaddingValues {
 }
 
 @Composable
-fun barRoom(): Dp = if (LocalLookKit.current != null) materialDockHeight() + 24.dp else 120.dp
+fun barRoom(): Dp = (if (LocalLookKit.current != null) materialDockHeight() + 24.dp else 120.dp) + app.winters.octo.ui.connect.LocalRemoteStripSpace.current
 
 // A tab's big title, on the same line and baseline as every page header's.
 @Composable

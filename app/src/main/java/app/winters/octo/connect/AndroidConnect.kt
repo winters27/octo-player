@@ -35,7 +35,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -159,6 +161,9 @@ class AndroidConnect internal constructor(
     private var hudSerial = 0L
 
     private val phone = MutableStateFlow<PhonePlayer?>(null)
+
+    /** This phone's own playback, whatever the session shows. */
+    val local: StateFlow<PhoneNow> = phone.flatMapLatest { it?.now ?: flowOf(PhoneNow()) }.stateIn(scope, SharingStarted.Eagerly, PhoneNow())
 
     private val _supported = MutableStateFlow(false)
     val supported: StateFlow<Boolean> = _supported.asStateFlow()
@@ -619,12 +624,18 @@ class AndroidConnect internal constructor(
 }
 
 /** A volume that never changes, for tests and previews. */
-class FixedVolume(override var level: Float = 0.5f, override var muted: Boolean = false, override val controllable: Boolean = true) : PhoneVolume {
+class FixedVolume(start: Float = 0.5f, startMuted: Boolean = false, override val controllable: Boolean = true) : PhoneVolume {
+    private var heldLevel = start
+    private var heldMuted = startMuted
+
+    override val level: Float get() = heldLevel
+    override val muted: Boolean get() = heldMuted
+
     override fun set(level: Float) {
-        this.level = level
+        heldLevel = level
     }
 
     override fun setMuted(muted: Boolean) {
-        this.muted = muted
+        heldMuted = muted
     }
 }

@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -321,8 +322,16 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     // A live list's options can open its editor.
     playlistSheets.editLiveList = remember(openFromMenu) { { id -> openFromMenu(LiveListEditRoute(id)) } }
     val nowMark = remember(now.trackId, now.isPlaying) { NowMark(now.trackId, now.isPlaying) }
+    // Octo Connect: the strip above the bar while another device is
+    // controlled, and the room it takes.
+    val connectModel = hiltViewModel<app.winters.octo.ui.connect.ConnectViewModel>()
+    val controlling by connectModel.connect.target.collectAsStateWithLifecycle()
+    var stripHeight by remember { mutableStateOf(0.dp) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val stripSpace = if (controlling != null) app.winters.octo.ui.connect.stripSpace(stripHeight) else 0.dp
 
     CompositionLocalProvider(
+        app.winters.octo.ui.connect.LocalRemoteStripSpace provides stripSpace,
         LocalHaze provides haze,
         LocalPressSpot provides pressSpot,
         LocalSongMenu provides songMenu,
@@ -402,6 +411,13 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                         artShape = RoundedCornerShape(percent = corner),
                         film = barFilm.value,
                         marks = if (serverUpdateWaits) updateMarks else emptyMarks,
+                        strip = if (controlling == null) null else { place ->
+                            app.winters.octo.ui.connect.RemoteStrip(
+                                haze,
+                                place.onSizeChanged { stripHeight = with(density) { it.height.toDp() } },
+                                connectModel,
+                            )
+                        },
                     )
                 }
                 // Songs on their way: a small pill above the bar, on the
@@ -448,6 +464,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     app.winters.octo.ui.downloads.ServerDownloadsHost()
                     app.winters.octo.player.SongFixHost(songMenu)
                     app.winters.octo.ui.signin.CertificateChangeHost()
+                    app.winters.octo.ui.connect.RemoteVolumeHud(haze, connectModel)
                     // Above the sheets, so an undo stays reachable while one is open.
                     FeedbackHost(
                         feedback,

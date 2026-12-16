@@ -42,6 +42,8 @@ import app.winters.octo.output.OutputFamily
 import app.winters.octo.output.Outputs
 import app.winters.octo.output.openSystemOutputs
 import app.winters.octo.player.PlayerSettings
+import app.winters.octo.connect.AndroidConnect
+import app.winters.octo.ui.connect.OctoDevicesSection
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,7 +52,7 @@ import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
 @HiltViewModel
-class OutputsViewModel @Inject constructor(private val outputs: Outputs, settings: PlayerSettings) : ViewModel() {
+class OutputsViewModel @Inject constructor(private val outputs: Outputs, settings: PlayerSettings, private val connect: AndroidConnect) : ViewModel() {
     val devices: StateFlow<List<OutputDevice>> = outputs.devices
     val current: StateFlow<OutputChoice> = outputs.current
     val searching: StateFlow<Boolean> = outputs.searching
@@ -58,16 +60,27 @@ class OutputsViewModel @Inject constructor(private val outputs: Outputs, setting
         settings.prefs.map { it.castRenderers }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
     val families: Set<OutputFamily> get() = outputs.families
 
+    // Steering another device (Octo Connect) and casting never go together.
+    val controlling: StateFlow<String?> = connect.target
+
     fun startLooking() = outputs.startLooking()
     fun stopLooking() = outputs.stopLooking()
-    fun choose(device: OutputDevice) = outputs.choose(device)
-    fun choosePhone() = outputs.choosePhone()
+    fun choose(device: OutputDevice) {
+        connect.stopControlling()
+        outputs.choose(device)
+    }
+
+    fun choosePhone() {
+        connect.stopControlling()
+        outputs.choosePhone()
+    }
 }
 
-// The list of places music can play: this phone and its other outputs,
-// Cast devices, then TVs and speakers found as media renderers. The one
-// playing is the darker pill. It looks for devices only while it is shown.
-// Choosing a place calls `onDone`.
+// The list of places music can play: the person's other Octo devices
+// (Octo Connect), this phone and its other outputs, Cast devices, then TVs
+// and speakers found as media renderers. The one playing is the darker
+// pill. It looks for devices only while it is shown. Choosing a place calls
+// `onDone`.
 @Composable
 fun OutputList(onDone: () -> Unit, model: OutputsViewModel = hiltViewModel()) {
     DisposableEffect(model) {
@@ -78,13 +91,15 @@ fun OutputList(onDone: () -> Unit, model: OutputsViewModel = hiltViewModel()) {
     val current by model.current.collectAsStateWithLifecycle()
     val searching by model.searching.collectAsStateWithLifecycle()
     val renderersOn by model.renderersOn.collectAsStateWithLifecycle()
+    val controlling by model.controlling.collectAsStateWithLifecycle()
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth()) {
+        OctoDevicesSection(onDone)
         GroupTitle("This phone")
         DeviceRow(
             icon = OctoIcons.Phone,
             label = "This phone",
-            selected = current is OutputChoice.Phone,
+            selected = current is OutputChoice.Phone && controlling == null,
         ) {
             model.choosePhone()
             onDone()
@@ -117,6 +132,7 @@ fun OutputList(onDone: () -> Unit, model: OutputsViewModel = hiltViewModel()) {
             QuietLine("Looking for more devices")
         }
         if (current !is OutputChoice.Phone) QuietLine("Sound settings apply on this phone only")
+        if (controlling != null) QuietLine(app.winters.octo.i18n.LocalOctoStrings.current["connect.sound_here_only"])
     }
 }
 
