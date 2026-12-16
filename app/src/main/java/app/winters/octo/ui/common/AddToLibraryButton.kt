@@ -78,6 +78,9 @@ class DownloadsViewModel @Inject constructor(
 
     // Why a download failed, asked for with a long press.
     fun explain(reason: String) = feedback.show("Could not download: $reason")
+
+    // Where a song already on its way stands, for a second tap on its add.
+    fun tell(phase: DownloadPhase) = feedback.show(downloadStateText(phase))
 }
 
 // What TalkBack says the button is called, before what it is doing.
@@ -177,20 +180,28 @@ fun AddToLibraryButton(
     }
     val failed = phase as? DownloadPhase.Failed
     val canFollow by vm.canFollow.collectAsStateWithLifecycle()
-    // On its way, a tap follows it in the server downloads sheet.
+    // On its way, a tap follows it in the server downloads sheet. With
+    // nothing to do, a tap says where the song stands: the button always
+    // takes its own tap, so a second tap never falls through and plays the row.
     val follows = canFollow && phase != DownloadPhase.None && phase != DownloadPhase.Done && failed == null
+    val asks = phase == DownloadPhase.None || failed != null
     Box(
         modifier
             .size(size)
             .combinedClickable(
                 interactionSource = null,
                 indication = null,
-                enabled = phase == DownloadPhase.None || failed != null || follows,
                 role = Role.Button,
                 onClickLabel = if (failed != null) "Try again" else if (follows) "Follow it" else null,
                 onLongClickLabel = if (failed != null) "Why" else null,
                 onLongClick = failed?.let { { vm.explain(it.reason) } },
-            ) { if (follows) vm.follow(track.id) else vm.request(track) }
+            ) {
+                when {
+                    follows -> vm.follow(track.id)
+                    asks -> vm.request(track)
+                    else -> vm.tell(phase)
+                }
+            }
             .semantics {
                 contentDescription = AddToLibraryText
                 stateDescription = downloadStateText(phase)

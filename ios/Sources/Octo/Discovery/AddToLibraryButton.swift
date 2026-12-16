@@ -86,12 +86,14 @@ private struct AddButton: View {
         let onItsWay = phase.state == .requested
         let follows = onItsWay && downloads.keepsLog
         let failed = isFailed(phase)
-        let enabled = phase == .none || failed || follows
+        let asks = phase == .none || failed
         Button {
             if follows {
                 router.showServerDownloads(songId: serverId)
-            } else {
+            } else if asks {
                 ask()
+            } else {
+                router.show(phase.spoken)
             }
         } label: {
             ZStack {
@@ -110,7 +112,6 @@ private struct AddButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(NoPress())
-        .disabled(!enabled)
         .id(serverId)
         // Only a failed one has a long press: it says why, in place of the tap.
         .highPriorityGesture(LongPressGesture().onEnded { _ in explain() }, including: failed ? .all : .subviews)

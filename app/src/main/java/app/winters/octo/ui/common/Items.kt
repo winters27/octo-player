@@ -65,7 +65,6 @@ import app.winters.octo.health.stackedSubtitle
 import app.winters.octo.design.OverArt
 import app.winters.octo.design.SelectedFill
 import app.winters.octo.design.SelectedRow
-import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.design.rememberPressSqueeze
 import app.winters.octo.discovery.OnlineAlbum
 import app.winters.octo.discovery.OnlineArtist
@@ -527,8 +526,9 @@ private fun SongFace(
 
 // SongRow's places for a list whose songs are not library rows, such as the
 // queue or downloads: the cover, the words, the length (none for a list
-// that does not know it), the status place (`status`, empty when it has
-// nothing to say) and the list's own end.
+// that does not know it), the status place (`status`; a list whose songs
+// have no library status, such as the queue, passes none and has no place)
+// and the list's own end.
 @Composable
 fun SongRowPlaces(
     artwork: String?,
@@ -539,7 +539,7 @@ fun SongRowPlaces(
     modifier: Modifier = Modifier,
     outside: Boolean = false,
     subtitleColor: Color = OctoColors.TextMuted,
-    status: @Composable () -> Unit = {},
+    status: (@Composable () -> Unit)? = null,
     end: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -551,7 +551,7 @@ fun SongRowPlaces(
         SongRowWords(title, explicit, subtitle, subtitleColor)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SongRowStatusGap)) {
             if (lengthMs != null) LengthSlot(lengthMs)
-            Box(Modifier.width(SongRowStatusWidth), contentAlignment = Alignment.Center) { status() }
+            if (status != null) Box(Modifier.width(SongRowStatusWidth), contentAlignment = Alignment.Center) { status() }
         }
         end?.invoke()
     }
@@ -578,7 +578,7 @@ fun SongRowDownloadedMark() = DownloadedMark(StatusDiscSize)
 fun SongRowFailedMark() {
     Icon(
         painterResource(OctoIcons.Error),
-        contentDescription = OctoStrings.t("downloads.failed_retry"),
+        contentDescription = null,
         tint = OctoColors.Error,
         modifier = Modifier.size(StatusDiscSize),
     )
