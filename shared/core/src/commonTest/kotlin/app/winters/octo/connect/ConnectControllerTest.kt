@@ -5,16 +5,22 @@ package app.winters.octo.connect
 
 import app.winters.octo.i18n.OctoLocale
 import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.subsonic.ConnectAckReply
 import app.winters.octo.subsonic.ConnectAction
+import app.winters.octo.subsonic.ConnectCapabilities
 import app.winters.octo.subsonic.ConnectCommand
 import app.winters.octo.subsonic.ConnectCommandAck
 import app.winters.octo.subsonic.ConnectCommandReply
 import app.winters.octo.subsonic.ConnectDevice
 import app.winters.octo.subsonic.ConnectDevices
+import app.winters.octo.subsonic.ConnectErrorCode
 import app.winters.octo.subsonic.ConnectEvent
+import app.winters.octo.subsonic.ConnectLoadTransfer
 import app.winters.octo.subsonic.ConnectNowPlaying
+import app.winters.octo.subsonic.ConnectPlace
 import app.winters.octo.subsonic.ConnectQueueRow
 import app.winters.octo.subsonic.ConnectReport
+import app.winters.octo.subsonic.ConnectResumeReply
 import app.winters.octo.subsonic.ConnectStateReply
 import app.winters.octo.subsonic.ConnectTransferResult
 import app.winters.octo.subsonic.ConnectTransport
@@ -49,6 +55,9 @@ class ConnectControllerTest {
         var left = 0
         var hold: CompletableDeferred<Unit>? = null
         var failReports = 0
+        var ackReply = ConnectAckReply(ok = true)
+        var transferHold: CompletableDeferred<Unit>? = null
+        val transfers = mutableListOf<Pair<String, String?>>()
 
         override suspend fun events(onEvent: suspend (ConnectEvent) -> Unit) {
             opened += 1
@@ -78,11 +87,19 @@ class ConnectControllerTest {
             return if (accept) ConnectCommandReply(accepted = true, commandId = commandId) else ConnectCommandReply(errorCode = "target_offline")
         }
 
-        override suspend fun ack(commandId: String, fromDeviceId: String?, ok: Boolean, errorCode: String?, message: String?) {
+        override suspend fun ack(commandId: String, fromDeviceId: String?, ok: Boolean, errorCode: String?, message: String?): ConnectAckReply {
             acks += listOf(commandId, fromDeviceId, ok, errorCode)
+            return ackReply
         }
 
-        override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean) = ConnectTransferResult(ok = true)
+        override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean): ConnectTransferResult {
+            transfers += toDeviceId to fromDeviceId
+            transferHold?.await()
+            return ConnectTransferResult(ok = true)
+        }
+
+        override suspend fun resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities) =
+            ConnectResumeReply(ok = true, mode = ConnectResumeReply.MOVED)
 
         override suspend fun leave() {
             left += 1
@@ -435,8 +452,11 @@ class ConnectControllerTest {
         assertEquals(frozen.positionMs, remote.snapshot()?.positionMs ?: frozen.positionMs)
         r.transport.send(snapshot())
         runCurrent()
+        assertEquals("the first snapshot after reconnecting starts a fresh wait", "pc", remote.targetId)
+        advanceTimeBy(ConnectRemote.LOST_AFTER_MS + 1)
+        runCurrent()
         assertNull(remote.targetId)
-        assertEquals(RemoteChange.Lost("PC"), changes.last())
+        assertEquals(RemoteChange.Lost(null, "pc", "PC", null, null, null), changes.last())
     }
 
     @Test
@@ -553,7 +573,8 @@ class ConnectControllerTest {
         val paused = mutableListOf<String>()
         val publisher = ConnectPublisher(
             r.controller, backgroundScope, { snap }, { DeviceAbout("Phone", "android", "1.18") },
-            { app.winters.octo.subsonic.ConnectCapabilities(canReceivePlayback = true) }, { true }, { true }, { paused += it }, { wall },
+            { app.winters.octo.subsonic.ConnectCapabilities(canReceivePlayback = true) }, { true }, { true }, { paused += it },
+            heartbeatMs = ConnectPublisher.HEARTBEAT_PHONE_MS, wallNow = { wall },
         )
         snap = snap.copy(playing = true)
         publisher.changed(snap)
@@ -592,7 +613,7 @@ class ConnectControllerTest {
         var snap = LocalPlayback(current = ConnectNowPlaying(trackId = "x1", title = "Outside"), queue = listOf(LocalQueueItem("x1")), index = 0)
         val publisher = ConnectPublisher(
             r.controller, backgroundScope, { snap }, { DeviceAbout("PC", "desktop", "1") },
-            { app.winters.octo.subsonic.ConnectCapabilities() }, { true }, { true }, { },
+            { app.winters.octo.subsonic.ConnectCapabilities() }, { true }, { true }, { }, ConnectPublisher.HEARTBEAT_DESKTOP_MS,
         )
         publisher.connected()
         runCurrent()
@@ -627,7 +648,7 @@ class ConnectControllerTest {
         var snap = LocalPlayback(queue = (0 until 3).map { LocalQueueItem("a$it") }, index = 0)
         val publisher = ConnectPublisher(
             r.controller, backgroundScope, { snap }, { DeviceAbout("Phone", "android", "1") },
-            { app.winters.octo.subsonic.ConnectCapabilities() }, { true }, { true }, { },
+            { app.winters.octo.subsonic.ConnectCapabilities() }, { true }, { true }, { }, ConnectPublisher.HEARTBEAT_PHONE_MS,
         )
         r.transport.failReports = 1
         snap = snap.copy(playing = true)
@@ -649,7 +670,7 @@ class ConnectControllerTest {
         val paused = mutableListOf<String>()
         ConnectPublisher(
             r.controller, backgroundScope, { snap }, { DeviceAbout("Phone", "android", "1") },
-            { app.winters.octo.subsonic.ConnectCapabilities() }, { true }, { true }, { paused += it },
+            { app.winters.octo.subsonic.ConnectCapabilities() }, { true }, { true }, { paused += it }, ConnectPublisher.HEARTBEAT_PHONE_MS,
         )
         r.transport.send(snapshot(pc, active = "me", revision = 4))
         r.transport.send(ConnectEvent.Devices(ConnectDevices(0, null, "pc", 5, listOf(pc))))
@@ -660,16 +681,352 @@ class ConnectControllerTest {
         assertEquals(listOf("PC"), paused)
     }
 
+    private fun phonePublisher(r: Rig, snap: () -> LocalPlayback, heartbeat: Long = ConnectPublisher.HEARTBEAT_PHONE_MS, wall: () -> Long = { 0L }) =
+        ConnectPublisher(
+            r.controller, r.scope.backgroundScope, snap, { DeviceAbout("Phone", "android", "1") },
+            { ConnectCapabilities(canReceivePlayback = true) }, { true }, { true }, { },
+            heartbeatMs = heartbeat, wallNow = wall,
+        )
+
+    private fun move(id: String, from: String) =
+        ConnectEvent.Command(ConnectCommand(id, from, "PC", 0, ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("t1")))))
+
+    private val pcPlace = ConnectPlace(
+        baseDeviceId = "x_pc",
+        deviceId = "pc",
+        name = "PC",
+        platform = "windows",
+        live = true,
+        playing = true,
+        session = 7,
+        playedAtServerMs = 1_000,
+        positionMs = 10_000,
+        positionAtServerMs = 1_000,
+        current = pc.current,
+        queueCount = 600,
+    )
+
+    private fun withPlaces(devices: List<ConnectDevice>, places: List<ConnectPlace>?, full: Boolean = true): ConnectEvent {
+        val payload = ConnectDevices(1_000, "me", "pc", 1, listOf(ConnectDevice("me", "This", baseDeviceId = "x_me")) + devices, "x_me", places)
+        return if (full) ConnectEvent.Snapshot(payload) else ConnectEvent.Devices(payload)
+    }
+
+    @Test
+    fun staleFrameReconnectsWithin300ms() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        assertEquals(1, r.transport.opened)
+        r.transport.send(ConnectEvent.Stale("stale"))
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals("the stream opens again at once, not after the backoff", 2, r.transport.opened)
+        assertEquals(ConnectStatus.Connecting, r.controller.status.value)
+        assertEquals(ConnectStopReason.None, r.controller.stopReason)
+    }
+
+    @Test
+    fun placesStayWhenAnUpdateLeavesThemOutAndTheSelfBaseIsKept() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(withPlaces(listOf(pc.copy(baseDeviceId = "x_pc")), listOf(pcPlace)))
+        runCurrent()
+        assertEquals("x_me", r.controller.view.value.selfBaseDeviceId)
+        assertEquals(listOf(pcPlace), r.controller.view.value.places)
+        r.transport.send(ConnectEvent.Devices(ConnectDevices(2_000, null, "pc", 1, listOf(pc), placesUnavailable = true)))
+        runCurrent()
+        assertEquals("a failed read keeps the places held", listOf(pcPlace), r.controller.view.value.places)
+        assertTrue(r.controller.view.value.placesUnavailable)
+        assertEquals("x_me", r.controller.view.value.selfBaseDeviceId)
+        r.transport.send(ConnectEvent.Devices(ConnectDevices(3_000, null, "pc", 1, listOf(pc), places = emptyList())))
+        runCurrent()
+        assertEquals(emptyList<ConnectPlace>(), r.controller.view.value.places)
+    }
+
+    @Test
+    fun moveHereFromTheControllingStripStillMoves() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        r.transport.transferHold = held
+        backgroundScope.launch { r.controller.transfer("me", "pc") }
+        runCurrent()
+        assertTrue(r.controller.selfMoveInFlight)
+        r.transport.send(move("t1", "me"))
+        runCurrent()
+        assertEquals("the move this device asked for plays here", listOf("loadTransfer"), r.handled.map { it.action.type })
+        assertEquals(listOf<Any?>("t1", "me", true, null), r.transport.acks.single())
+        held.complete(Unit)
+        runCurrent()
+        assertFalse(r.controller.selfMoveInFlight)
+    }
+
+    @Test
+    fun lateSelfMoveAfterCancelIsRefused() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        r.transport.transferHold = CompletableDeferred()
+        backgroundScope.launch { r.controller.transfer("me", "pc") }
+        runCurrent()
+        r.controller.cancelSelfMoves()
+        r.transport.send(move("t2", "me"))
+        r.transport.send(move("t3", "pc"))
+        runCurrent()
+        assertEquals("only the move another device sent plays", listOf("t3"), r.handled.map { it.commandId })
+        assertEquals(listOf<Any?>("t2", "me", false, ConnectErrorCode.SUPERSEDED), r.transport.acks.first())
+    }
+
+    @Test
+    fun unknownTransferAnswerClaimsPlayback() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        var snap = LocalPlayback(queue = listOf(LocalQueueItem("t1")), index = 0)
+        val publisher = phonePublisher(r, { snap })
+        publisher.markRemoteStart()
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertFalse(r.transport.reports.last().explicitPlay)
+        r.transport.send(move("m1", "pc"))
+        runCurrent()
+        assertFalse("a move the server knew claims nothing", r.transport.reports.last().explicitPlay)
+        val before = r.transport.reports.size
+        r.transport.ackReply = ConnectAckReply(ok = false, errorCode = ConnectErrorCode.UNKNOWN_COMMAND)
+        r.transport.send(move("m2", "pc"))
+        runCurrent()
+        assertEquals(before + 1, r.transport.reports.size)
+        assertTrue("an answer the server no longer knew claims the music here", r.transport.reports.last().explicitPlay)
+        snap = snap.copy(volume = 0.5f)
+        publisher.changed(snap)
+        advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
+        runCurrent()
+        assertFalse("the claim ends with an accepted playing report", r.transport.reports.last().explicitPlay)
+    }
+
+    @Test
+    fun localStartClaimsPlaybackUntilAPlayingReport() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        var snap = LocalPlayback(queue = listOf(LocalQueueItem("t1")), index = 0)
+        val publisher = phonePublisher(r, { snap })
+        publisher.markRemoteStart()
+        publisher.claimPlayback()
+        runCurrent()
+        assertTrue("nothing is sent while paused", r.transport.reports.isEmpty())
+        r.transport.failReports = 1
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        snap = snap.copy(volume = 0.4f)
+        publisher.changed(snap)
+        advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
+        runCurrent()
+        assertTrue("the claim outlasts a report that did not arrive", r.transport.reports.single().explicitPlay)
+        snap = snap.copy(volume = 0.6f)
+        publisher.changed(snap)
+        advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
+        runCurrent()
+        assertFalse(r.transport.reports.last().explicitPlay)
+    }
+
+    @Test
+    fun playedOfflineIsReportedWithItsTime() = runTest {
+        val r = rig()
+        var wall = 100_000L
+        var snap = LocalPlayback(queue = listOf(LocalQueueItem("t1")), index = 0, playing = true)
+        val publisher = phonePublisher(r, { snap }, wall = { wall })
+        r.controller.start()
+        r.transport.send(snapshot(pc, serverNow = 500_000))
+        runCurrent()
+        publisher.connected()
+        runCurrent()
+        assertFalse(r.transport.reports.last().playedOffline)
+        r.transport.frames.trySend(End)
+        runCurrent()
+        assertEquals(ConnectStatus.Offline, r.controller.status.value)
+        wall = 130_000
+        publisher.ticked(snap)
+        wall = 160_000
+        snap = snap.copy(playing = false)
+        publisher.changed(snap)
+        wall = 200_000
+        publisher.ticked(snap)
+        advanceTimeBy(1_300)
+        runCurrent()
+        r.transport.send(snapshot(pc, serverNow = 600_000))
+        runCurrent()
+        publisher.connected()
+        runCurrent()
+        val back = r.transport.reports.last()
+        assertTrue(back.playedOffline)
+        assertEquals("when it last played, on the server's clock", 160_000L + 400_000L, back.playedOfflineAtServerMs)
+        snap = snap.copy(volume = 0.2f)
+        publisher.changed(snap)
+        advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
+        runCurrent()
+        assertFalse("said once", r.transport.reports.last().playedOffline)
+    }
+
+    @Test
+    fun heartbeatsFollowTheAppsPaceWhilePlayingAndAMinuteWhilePausedAndAListSerialOnlyAfterAListStarts() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        var wall = 1_000L
+        var snap = LocalPlayback(queue = listOf(LocalQueueItem("t1")), index = 0)
+        val publisher = phonePublisher(r, { snap }, heartbeat = ConnectPublisher.HEARTBEAT_DESKTOP_MS, wall = { wall })
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertEquals(10_000, r.transport.reports.last().heartbeatMs)
+        assertNull(r.transport.reports.last().listSerial)
+        val playing = r.transport.reports.size
+        advanceTimeBy(ConnectPublisher.HEARTBEAT_DESKTOP_MS + 1)
+        runCurrent()
+        assertEquals(playing + 1, r.transport.reports.size)
+        snap = snap.copy(playing = false)
+        publisher.changed(snap)
+        runCurrent()
+        assertEquals(60_000, r.transport.reports.last().heartbeatMs)
+        val paused = r.transport.reports.size
+        advanceTimeBy(ConnectPublisher.PAUSED_HEARTBEAT_MS - 1_000)
+        runCurrent()
+        assertEquals(paused, r.transport.reports.size)
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(paused + 1, r.transport.reports.size)
+        wall = 5_000
+        publisher.listStarted()
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertEquals(5_000L, r.transport.reports.last().listSerial)
+        assertEquals(8_000L, ConnectPublisher.REMOTE_START_WINDOW_MS)
+        assertEquals(20_000L, ConnectPublisher.HEARTBEAT_PHONE_MS)
+    }
+
+    @Test
+    fun losingATargetOffersPlayHereAtItsRowPlace() = runTest {
+        val r = rig()
+        r.controller.start()
+        val target = pc.copy(baseDeviceId = "x_pc")
+        r.transport.send(withPlaces(listOf(target), listOf(pcPlace)))
+        runCurrent()
+        val changes = mutableListOf<RemoteChange>()
+        val remote = remote(r.controller, changes, mutableListOf())
+        remote.control("pc")
+        remote.snapshot()
+        r.transport.send(withPlaces(listOf(target.copy(online = false)), listOf(pcPlace), full = false))
+        runCurrent()
+        assertEquals("a blip is not a loss", "pc", remote.targetId)
+        val kept = pcPlace.copy(deviceId = null, live = false, playing = false, positionMs = 61_000)
+        r.transport.send(withPlaces(listOf(target.copy(online = false)), listOf(kept), full = false))
+        runCurrent()
+        assertNull(remote.targetId)
+        val lost = changes.last() as RemoteChange.Lost
+        assertEquals(RemoteChange.Lost("x_pc", "pc", "PC", "t350", "Now", 61_000), lost)
+        assertTrue(lost.canPlayHere)
+    }
+
+    @Test
+    fun aTargetGoneFromBothListsIsLostAfterFiveOnlineSecondsWithoutAPlace() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(withPlaces(listOf(pc.copy(baseDeviceId = "x_pc")), emptyList()))
+        runCurrent()
+        val changes = mutableListOf<RemoteChange>()
+        val remote = remote(r.controller, changes, mutableListOf())
+        remote.control("pc")
+        remote.snapshot()
+        r.transport.send(withPlaces(emptyList(), emptyList(), full = false))
+        runCurrent()
+        advanceTimeBy(ConnectRemote.LOST_AFTER_MS - 500)
+        runCurrent()
+        assertEquals("pc", remote.targetId)
+        advanceTimeBy(1_000)
+        runCurrent()
+        val lost = changes.last() as RemoteChange.Lost
+        assertEquals("x_pc", lost.base)
+        assertFalse("a device that kept no place offers no Play here", lost.canPlayHere)
+    }
+
+    @Test
+    fun ownDropIsNotLost() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(withPlaces(listOf(pc.copy(baseDeviceId = "x_pc")), listOf(pcPlace)))
+        runCurrent()
+        val changes = mutableListOf<RemoteChange>()
+        val remote = remote(r.controller, changes, mutableListOf())
+        remote.control("pc")
+        remote.snapshot()
+        r.transport.frames.trySend(End)
+        runCurrent()
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals("pc", remote.targetId)
+        assertTrue(changes.none { it is RemoteChange.Lost })
+        r.transport.send(withPlaces(listOf(pc.copy(baseDeviceId = "x_pc")), listOf(pcPlace)))
+        runCurrent()
+        assertEquals("pc", remote.targetId)
+        assertFalse(remote.snapshot()!!.reconnecting)
+    }
+
+    @Test
+    fun ownRevocationIsNotLost() = runTest {
+        for (ending in listOf<Any>(ConnectEvent.Revoked("session_revoked"), SubsonicException.NotSubsonic("gateway", 401))) {
+            val r = rig()
+            r.controller.start()
+            r.transport.send(snapshot(pc))
+            runCurrent()
+            val changes = mutableListOf<RemoteChange>()
+            val remote = remote(r.controller, changes, mutableListOf())
+            remote.control("pc")
+            remote.snapshot()
+            r.transport.frames.trySend(ending)
+            runCurrent()
+            advanceTimeBy(30_000)
+            runCurrent()
+            assertEquals(ConnectStatus.Stopped, r.controller.status.value)
+            assertNull("control ends with the sign-in", remote.targetId)
+            assertTrue("$ending is never a lost device", changes.none { it is RemoteChange.Lost })
+        }
+    }
+
+    @Test
+    fun liveControlledPositionKeepsMovingWithoutEvents() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val remote = remote(r.controller, mutableListOf(), mutableListOf())
+        remote.control("pc")
+        val first = remote.snapshot()!!.positionMs
+        advanceTimeBy(25_000)
+        runCurrent()
+        assertEquals("no cap on a live device's clock", first + 25_000, remote.snapshot()!!.positionMs)
+    }
+
     @Test
     fun songsLeftBehindReadRightInEnglishAndRussian() {
         val en = OctoStrings.forLocale(OctoLocale.En)
         val ru = OctoStrings.forLocale(OctoLocale.Ru)
         assertEquals("1 song stayed on PC.", en.plural("connect.songs_stayed", 1, "device" to "PC"))
         assertEquals("3 songs stayed on PC.", en.plural("connect.songs_stayed", 3, "device" to "PC"))
-        assertEquals("1 песня осталась на PC.", ru.plural("connect.songs_stayed", 1, "device" to "PC"))
-        assertEquals("3 песни остались на PC.", ru.plural("connect.songs_stayed", 3, "device" to "PC"))
-        assertEquals("5 песен остались на PC.", ru.plural("connect.songs_stayed", 5, "device" to "PC"))
-        assertEquals("21 песня осталась на PC.", ru.plural("connect.songs_stayed", 21, "device" to "PC"))
+        assertEquals("1 песня осталась на устройстве «PC».", ru.plural("connect.songs_stayed", 1, "device" to "PC"))
+        assertEquals("3 песни остались на устройстве «PC».", ru.plural("connect.songs_stayed", 3, "device" to "PC"))
+        assertEquals("5 песен остались на устройстве «PC».", ru.plural("connect.songs_stayed", 5, "device" to "PC"))
+        assertEquals("21 песня осталась на устройстве «PC».", ru.plural("connect.songs_stayed", 21, "device" to "PC"))
         assertEquals("Controlling PC", en["connect.controlling_device", "device" to "PC"])
     }
 

@@ -1,15 +1,20 @@
 // Octo Connect on this device: the live event stream to the server (reconnecting with backoff,
-// halting for good on a refused sign-in or a removed device), the view of every device of the
-// person, commands sent to another device and their answers, and commands from other devices
-// carried out here one after another and answered.
+// at once after the server forgets a quiet device, halting for good on a refused sign-in or a
+// removed device), the view of every device and place of the person, commands sent to another
+// device and their answers, take-here, and commands from other devices carried out here one
+// after another and answered.
 package app.winters.octo.connect
 
 import app.winters.octo.subsonic.ConnectAction
+import app.winters.octo.subsonic.ConnectCapabilities
 import app.winters.octo.subsonic.ConnectCommand
 import app.winters.octo.subsonic.ConnectDevice
 import app.winters.octo.subsonic.ConnectDevices
+import app.winters.octo.subsonic.ConnectErrorCode
 import app.winters.octo.subsonic.ConnectEvent
+import app.winters.octo.subsonic.ConnectPlace
 import app.winters.octo.subsonic.ConnectReport
+import app.winters.octo.subsonic.ConnectResumeReply
 import app.winters.octo.subsonic.ConnectStateReply
 import app.winters.octo.subsonic.ConnectTransferResult
 import app.winters.octo.subsonic.ConnectTransport
@@ -32,7 +37,11 @@ enum class ConnectStatus { Off, Connecting, Online, Offline, Stopped }
 
 enum class ConnectStopReason { None, SignedOut, Revoked, TurnedOff, Left }
 
-/** Every device of the person as this device last heard, with each one's clock anchor. */
+/**
+ * Every device of the person as this device last heard, with each one's clock anchor, and every
+ * install's place ([places] null when the server sent none yet; kept from the last event when
+ * one comes without them).
+ */
 data class ConnectView(
     val selfDeviceId: String = "",
     val activeDeviceId: String? = null,
@@ -41,6 +50,9 @@ data class ConnectView(
     val devices: List<ConnectDevice> = emptyList(),
     val anchors: Map<String, ConnectAnchor> = emptyMap(),
     val full: Boolean = false,
+    val selfBaseDeviceId: String = "",
+    val places: List<ConnectPlace>? = null,
+    val placesUnavailable: Boolean = false,
 ) {
     fun device(id: String?): ConnectDevice? = id?.let { wanted -> devices.firstOrNull { it.deviceId == wanted } }
     val self: ConnectDevice? get() = device(selfDeviceId)
@@ -74,6 +86,11 @@ class ConnectController(
     private val _view = MutableStateFlow(ConnectView())
     val view: StateFlow<ConnectView> = _view.asStateFlow()
 
+    private val _drops = MutableStateFlow(0L)
+
+    /** How many times the stream has ended or stopped; it rises when an attempt to connect fails. */
+    val drops: StateFlow<Long> = _drops.asStateFlow()
+
     @Volatile var stopReason: ConnectStopReason = ConnectStopReason.None
         private set
 
@@ -87,8 +104,14 @@ class ConnectController(
     private var commandCount = 0L
     private val viewListeners = ArrayList<(ConnectView) -> Unit>()
     private val movedAwayListeners = ArrayList<(toDeviceId: String) -> Unit>()
+    private val unknownTransferListeners = ArrayList<() -> Unit>()
+    private val selfMoves = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    private var selfMoveCount = 0L
 
     val isOnline: Boolean get() = _status.value == ConnectStatus.Online
+
+    /** Whether a request that moves music to this device is waiting for its reply. */
+    val selfMoveInFlight: Boolean get() = selfMoves.isNotEmpty()
 
     fun addViewListener(listener: (ConnectView) -> Unit) {
         viewListeners += listener
@@ -97,6 +120,29 @@ class ConnectController(
     /** Hears each time the server moves this device's music to another device, with that device's id. */
     fun addMovedAwayListener(listener: (toDeviceId: String) -> Unit) {
         movedAwayListeners += listener
+    }
+
+    /**
+     * Hears when a move this device started sounding for was answered and the server no longer
+     * knew it (it restarted mid-move), so nothing paused the device the music came from.
+     */
+    fun addUnknownTransferListener(listener: () -> Unit) {
+        unknownTransferListeners += listener
+    }
+
+    /**
+     * Forgets every move to this device still waiting for its reply (a play started here, another
+     * strip tap, an account switch): a move command for one of them that arrives later is refused.
+     */
+    fun cancelSelfMoves() {
+        selfMoves.clear()
+    }
+
+    private fun beginSelfMove(): Long {
+        selfMoveCount += 1
+        val token = selfMoveCount
+        selfMoves += token
+        return token
     }
 
     fun start() {
@@ -158,6 +204,7 @@ class ConnectController(
     suspend fun switchAccount() {
         leave()
         seen.clear()
+        cancelSelfMoves()
         stopReason = ConnectStopReason.None
     }
 
@@ -181,12 +228,32 @@ class ConnectController(
     }
 
     suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean = true): ConnectTransferResult {
-        val t = transport() ?: return ConnectTransferResult(ok = false, errorCode = "not_connected")
+        val t = transport() ?: return ConnectTransferResult(ok = false, errorCode = ConnectErrorCode.NOT_CONNECTED)
+        val token = if (toDeviceId == _view.value.selfDeviceId) beginSelfMove() else null
         return try {
             t.transfer(toDeviceId, fromDeviceId, play)
         } catch (e: SubsonicException) {
             if (e.stopsConnect()) halt(ConnectStatus.Stopped, ConnectStopReason.SignedOut)
-            ConnectTransferResult(ok = false, errorCode = "unreachable")
+            ConnectTransferResult(ok = false, errorCode = ConnectErrorCode.UNREACHABLE)
+        } finally {
+            token?.let(selfMoves::remove)
+        }
+    }
+
+    /**
+     * Takes the music of the install [fromBaseDeviceId] here: moved as a move is, or a stored
+     * place answered as a plan to start here. [expectTrackId] is the song shown for it.
+     */
+    suspend fun takeHere(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities): ConnectResumeReply {
+        val t = transport() ?: return ConnectResumeReply(errorCode = ConnectErrorCode.NOT_CONNECTED)
+        val token = beginSelfMove()
+        return try {
+            t.resume(fromBaseDeviceId, expectTrackId, capabilities)
+        } catch (e: SubsonicException) {
+            if (e.stopsConnect()) halt(ConnectStatus.Stopped, ConnectStopReason.SignedOut)
+            ConnectResumeReply(errorCode = ConnectErrorCode.UNREACHABLE)
+        } finally {
+            selfMoves.remove(token)
         }
     }
 
@@ -221,6 +288,7 @@ class ConnectController(
                 return
             }
             if (_status.value != ConnectStatus.Online) setStatus(ConnectStatus.Connecting)
+            var forgotten = false
             try {
                 t.events { event -> handle(event) }
             } catch (e: CancellationException) {
@@ -228,6 +296,8 @@ class ConnectController(
             } catch (e: Revoked) {
                 halt(ConnectStatus.Stopped, ConnectStopReason.Revoked)
                 return
+            } catch (e: Forgotten) {
+                forgotten = true
             } catch (e: SubsonicException) {
                 if (e.stopsConnect()) {
                     halt(ConnectStatus.Stopped, ConnectStopReason.SignedOut)
@@ -236,6 +306,10 @@ class ConnectController(
             }
             if (!running) return
             dropped()
+            if (forgotten) {
+                attempt = 0
+                continue
+            }
             val base = BACKOFF_MS[attempt.coerceAtMost(BACKOFF_MS.size - 1)]
             attempt += 1
             delay((base * (0.8 + random.nextDouble() * 0.4)).toLong())
@@ -255,6 +329,7 @@ class ConnectController(
             )
             is ConnectEvent.Command -> received(event.command)
             is ConnectEvent.Revoked -> throw Revoked()
+            is ConnectEvent.Stale -> throw Forgotten()
         }
     }
 
@@ -270,6 +345,9 @@ class ConnectController(
             devices = devices,
             anchors = devices.associate { it.deviceId to ConnectClock.anchorFor(it, payload.serverNowMs, now) },
             full = full,
+            selfBaseDeviceId = payload.selfBaseDeviceId ?: before.selfBaseDeviceId,
+            places = payload.places ?: before.places,
+            placesUnavailable = payload.placesUnavailable,
         )
         publishView(next)
     }
@@ -300,23 +378,31 @@ class ConnectController(
         worker = scope.launch {
             for (command in queue) {
                 val result = try {
-                    onCommand(command)
+                    if (lateSelfMove(command)) ConnectResult.failed(ConnectErrorCode.SUPERSEDED) else onCommand(command)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     ConnectResult.failed("failed", e.message)
                 }
                 val t = transport() ?: continue
-                try {
+                val reply = try {
                     t.ack(command.commandId, command.fromDeviceId, result.ok, result.errorCode, result.message)
                 } catch (e: SubsonicException) {
-                    Unit
+                    null
                 }
+                val unknown = reply?.errorCode == ConnectErrorCode.UNKNOWN_COMMAND
+                if (unknown && result.ok && command.action is ConnectAction.LoadTransfer) unknownTransferListeners.toList().forEach { it() }
             }
         }
     }
 
+    private fun lateSelfMove(command: ConnectCommand): Boolean {
+        val self = _view.value.selfDeviceId
+        return command.action is ConnectAction.LoadTransfer && self.isNotEmpty() && command.fromDeviceId == self && selfMoves.isEmpty()
+    }
+
     private fun dropped() {
+        _drops.value += 1
         setStatus(ConnectStatus.Offline)
         if (_view.value.devices.isNotEmpty()) publishView(ConnectView(selfDeviceId = _view.value.selfDeviceId))
     }
@@ -331,6 +417,7 @@ class ConnectController(
         inbox.close()
         waiting.values.forEach { it.complete(ConnectResult(false, "not_connected")) }
         waiting.clear()
+        _drops.value += 1
         setStatus(next)
         publishView(ConnectView())
     }
@@ -340,6 +427,8 @@ class ConnectController(
     }
 
     private class Revoked : Exception()
+
+    private class Forgotten : Exception()
 
     companion object {
         const val ACK_TIMEOUT_MS = 4_000L

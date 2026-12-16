@@ -1,7 +1,9 @@
 // What this device tells the server about its own playback: a report when play starts or stops
-// (saying when a person pressed play here), a short wait to gather other changes, a jump in
-// position at once, a heartbeat while playing, and the queue only when it changed. After a
-// drop it also settles which device plays, so two never keep playing.
+// (saying when a person pressed play here, or that a start here claims the music), a short wait
+// to gather other changes, a jump in position at once, a heartbeat while playing and a slower
+// one while paused, when the person started the list, music played while not connected, and
+// the queue only when it changed. After a drop it also settles which device plays, so two never
+// keep playing.
 package app.winters.octo.connect
 
 import app.winters.octo.subsonic.ConnectCapabilities
@@ -59,6 +61,7 @@ class ConnectPublisher(
     private val enabled: () -> Boolean,
     private val pauseWhenElsewhere: () -> Boolean,
     private val onPausedElsewhere: (byDeviceName: String) -> Unit,
+    private val heartbeatMs: Long,
     private val wallNow: () -> Long = { System.currentTimeMillis() },
 ) {
     private var lastPlaying = snapshot().playing
@@ -70,14 +73,21 @@ class ConnectPublisher(
     private var remoteStart = false
     private var remoteStartJob: Job? = null
     private var pendingExplicit = false
+    private var claim = false
+    private var listSerial: Long? = null
+    private var playedOffline = false
+    private var playedOfflineAtWall = 0L
+    private var serverOffsetMs = 0L
     private var selfActiveRevision = 0L
     private var debounce: Job? = null
     private var heartbeat: Job? = null
+    private var heartbeatPlaying: Boolean? = null
     private var lastPositionMs = 0L
     private var lastPositionAt = 0L
 
     init {
         controller.addViewListener(::viewed)
+        controller.addUnknownTransferListener(::claimPlayback)
     }
 
     /** A command from another device is about to start playback here: that is not a press of play. */
@@ -90,7 +100,30 @@ class ConnectPublisher(
         }
     }
 
+    /** A start another device asked for ended without sound: a later start here is the person's again. */
+    fun clearRemoteStart() {
+        remoteStart = false
+        remoteStartJob?.cancel()
+        remoteStartJob = null
+    }
+
+    /**
+     * A start here takes the music for this device (a take-here planned here, or a move whose
+     * answer the server no longer knew): reports say so until one saying playing is accepted.
+     */
+    fun claimPlayback() {
+        claim = true
+        val snap = snapshot()
+        if (snap.playing) send(snap, false)
+    }
+
+    /** The person started a new list here (an album, a playlist, a station, a queue replaced by hand). */
+    fun listStarted() {
+        listSerial = maxOf(wallNow(), (listSerial ?: 0L) + 1)
+    }
+
     fun changed(snap: LocalPlayback = snapshot()) {
+        notePlayedOffline(snap)
         if (snap.playing != lastPlaying) {
             val explicit = snap.playing && !remoteStart
             lastPlaying = snap.playing
@@ -116,13 +149,17 @@ class ConnectPublisher(
 
     /** Called with each progress tick: a jump in position (a seek, a skip back) goes out at once. */
     fun ticked(snap: LocalPlayback = snapshot()) {
+        notePlayedOffline(snap)
         if (!controller.isOnline || !enabled()) return
         val rate = snap.playbackRate.takeIf { it.isFinite() && it > 0f } ?: 1f
         val expected = lastPositionMs + if (snap.playing) ((wallNow() - lastPositionAt) * rate).toLong() else 0L
         if (abs(snap.positionMs - expected) > SEEK_JUMP_MS) send(snap, false)
     }
 
-    /** The stream is online again: report everything, the queue too, and a press of play made offline. */
+    /**
+     * The stream is online again: report everything, the queue too, a press of play made
+     * offline, and music played while not connected with when it last played.
+     */
     fun connected() {
         carryQueue = true
         lastKey = ""
@@ -133,7 +170,15 @@ class ConnectPublisher(
         syncHeartbeat(snap.playing)
     }
 
+    private fun notePlayedOffline(snap: LocalPlayback) {
+        if (controller.isOnline || !enabled()) return
+        if (!snap.playing && !lastPlaying) return
+        playedOffline = true
+        playedOfflineAtWall = wallNow()
+    }
+
     private fun viewed(view: ConnectView) {
+        if (view.serverNowMs > 0) serverOffsetMs = view.serverNowMs - wallNow()
         if (view.selfDeviceId.isEmpty()) return
         if (view.activeDeviceId == view.selfDeviceId) {
             selfActiveRevision = maxOf(selfActiveRevision, view.activeRevision)
@@ -152,20 +197,29 @@ class ConnectPublisher(
         if (!enabled() || !controller.isOnline) return
         lastPositionMs = snap.positionMs
         lastPositionAt = wallNow()
-        val report = report(snap, explicit)
+        val claimed = claim
+        val offline = playedOffline
+        val offlineWall = playedOfflineAtWall
+        val report = report(snap, explicit || claimed).let {
+            if (offline) it.copy(playedOffline = true, playedOfflineAtServerMs = offlineWall + serverOffsetMs) else it
+        }
         scope.launch {
             val reply = controller.publish(report)
-            if (reply?.ok != true && report.queueTrackIds != null) carryQueue = true
+            val accepted = reply?.ok == true
+            if (!accepted && report.queueTrackIds != null) carryQueue = true
+            if (accepted && claimed && report.playing) claim = false
+            if (accepted && offline && playedOfflineAtWall == offlineWall) playedOffline = false
         }
     }
 
     private fun syncHeartbeat(playing: Boolean) {
+        if (heartbeat?.isActive == true && heartbeatPlaying == playing) return
         heartbeat?.cancel()
-        heartbeat = null
-        if (!playing) return
+        heartbeatPlaying = playing
+        val every = if (playing) heartbeatMs else PAUSED_HEARTBEAT_MS
         heartbeat = scope.launch {
             while (isActive) {
-                delay(HEARTBEAT_MS)
+                delay(every)
                 send(snapshot(), false)
             }
         }
@@ -174,6 +228,8 @@ class ConnectPublisher(
     fun stop() {
         debounce?.cancel()
         heartbeat?.cancel()
+        heartbeat = null
+        heartbeatPlaying = null
         remoteStartJob?.cancel()
     }
 
@@ -202,6 +258,8 @@ class ConnectPublisher(
             radioSeedId = snap.radioSeedId,
             capabilities = capabilities(),
             explicitPlay = explicit,
+            heartbeatMs = (if (snap.playing) heartbeatMs else PAUSED_HEARTBEAT_MS).toInt(),
+            listSerial = listSerial,
         )
         if (sig != queueSig || carryQueue) {
             if (idsSig != queueIdsSig) queueRevision = maxOf(queueRevision + 1, wallNow())
@@ -252,8 +310,14 @@ class ConnectPublisher(
 
     companion object {
         const val DEBOUNCE_MS = 250L
-        const val HEARTBEAT_MS = 30_000L
+
+        /** The heartbeat while playing on a computer. */
+        const val HEARTBEAT_DESKTOP_MS = 10_000L
+
+        /** The heartbeat while playing on a phone, slower so a song from storage does not keep its radio awake. */
+        const val HEARTBEAT_PHONE_MS = 20_000L
+        const val PAUSED_HEARTBEAT_MS = 60_000L
         const val SEEK_JUMP_MS = 2_500L
-        const val REMOTE_START_WINDOW_MS = 3_000L
+        const val REMOTE_START_WINDOW_MS = 8_000L
     }
 }

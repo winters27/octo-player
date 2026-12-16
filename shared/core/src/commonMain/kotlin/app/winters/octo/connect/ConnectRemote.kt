@@ -1,12 +1,14 @@
 // Steering another of the person's devices from this one: what it plays shown here with its
 // progress on this clock, every control sent there with the change shown at once and undone if
 // it fails, seeks and volume batched to one command per 80 ms, control kept through this
-// device's own reconnect, taken up at once when this device's music moves to another one, and
-// handed back after a long pause or a long time away.
+// device's own reconnect, taken up at once when this device's music moves to another one,
+// handed back after a long pause or a long time away, and given up (with the place it stopped
+// at, when the server kept one) when the device goes away while this one is online.
 package app.winters.octo.connect
 
 import app.winters.octo.subsonic.ConnectAction
 import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.subsonic.ConnectPlace
 import app.winters.octo.subsonic.ConnectQueueRow
 import app.winters.octo.subsonic.ConnectRepeat
 import kotlinx.coroutines.CoroutineScope
@@ -39,7 +41,22 @@ data class RemoteFailure(
 sealed class RemoteChange {
     data object Updated : RemoteChange()
     data object Reconnecting : RemoteChange()
-    data class Lost(val name: String) : RemoteChange()
+
+    /**
+     * The controlled device went away. [trackId] and [positionMs] are the place the server kept
+     * for its install [base] (the place Play here starts from); null when it kept none.
+     */
+    data class Lost(
+        val base: String?,
+        val deviceId: String,
+        val name: String,
+        val trackId: String?,
+        val title: String?,
+        val positionMs: Long?,
+    ) : RemoteChange() {
+        val canPlayHere: Boolean get() = base != null && trackId != null
+    }
+
     data class HandedBack(val deviceId: String, val name: String) : RemoteChange()
 }
 
@@ -63,6 +80,8 @@ class ConnectRemote(
     private var unlatchJob: Job? = null
     private var pausedSince = 0L
     private var awaySince = 0L
+    private var absentSince = 0L
+    private var absentJob: Job? = null
 
     private data class Optimistic(
         val revision: Long,
@@ -88,6 +107,7 @@ class ConnectRemote(
         seekHold = null
         held = null
         pausedSince = 0
+        stopAbsence()
         syncUnlatch()
         onChange(RemoteChange.Updated)
     }
@@ -111,7 +131,7 @@ class ConnectRemote(
             held = Held(found, view.anchors[id])
             return found
         }
-        if (!reconnecting()) return null
+        if (!reconnecting() && absentSince == 0L) return null
         val last = held ?: return null
         if (last.device.online) {
             val now = monoNow()
@@ -154,23 +174,61 @@ class ConnectRemote(
     private fun viewChanged() {
         val id = _target.value ?: return
         val view = controller.view.value
-        if (view.device(id) == null) {
-            if (reconnecting() && controller.stopReason in OWN_PAUSES) {
-                onChange(RemoteChange.Reconnecting)
+        val found = view.device(id)
+        if (reconnecting()) {
+            stopAbsence()
+            if (found == null) {
+                if (controller.stopReason in OWN_PAUSES) onChange(RemoteChange.Reconnecting) else release()
                 return
             }
-            val name = held?.device?.name.orEmpty()
-            _target.value = null
-            optimistic = null
-            seekHold = null
-            held = null
-            syncUnlatch()
-            onChange(RemoteChange.Lost(name))
-            return
+        } else {
+            val base = found?.baseDeviceId ?: held?.device?.baseDeviceId
+            val row = base?.let { b -> view.places?.firstOrNull { it.baseDeviceId == b } }
+            if (row != null && !row.live) {
+                lose(id, base, row)
+                return
+            }
+            if (found == null) {
+                startAbsence(id)
+                onChange(RemoteChange.Updated)
+                return
+            }
+            stopAbsence()
         }
         val o = optimistic
-        if (o != null && view.device(id)?.revision != o.revision) optimistic = null
+        if (o != null && found?.revision != o.revision) optimistic = null
         onChange(RemoteChange.Updated)
+    }
+
+    private fun startAbsence(id: String) {
+        if (absentSince != 0L) return
+        absentSince = monoNow()
+        absentJob = scope.launch {
+            delay(LOST_AFTER_MS)
+            absentJob = null
+            val view = controller.view.value
+            if (_target.value != id || reconnecting() || view.device(id) != null) return@launch
+            val base = held?.device?.baseDeviceId
+            lose(id, base, base?.let { b -> view.places?.firstOrNull { it.baseDeviceId == b } })
+        }
+    }
+
+    private fun stopAbsence() {
+        absentSince = 0
+        absentJob?.cancel()
+        absentJob = null
+    }
+
+    private fun lose(id: String, base: String?, row: ConnectPlace?) {
+        val name = held?.device?.name?.takeIf(String::isNotBlank) ?: row?.name.orEmpty()
+        val place = row?.takeIf { !it.live }
+        _target.value = null
+        optimistic = null
+        seekHold = null
+        held = null
+        stopAbsence()
+        syncUnlatch()
+        onChange(RemoteChange.Lost(base, id, name, place?.trackId, place?.current?.title, place?.positionMs))
     }
 
     private suspend fun send(action: ConnectAction, commandId: String = "", guess: ((Optimistic) -> Optimistic)? = null): ConnectResult {
@@ -359,6 +417,9 @@ class ConnectRemote(
         const val IDLE_UNLATCH_MS = 10 * 60 * 1000L
         const val AWAY_UNLATCH_MS = 5 * 60 * 1000L
         const val UNLATCH_CHECK_MS = 30_000L
+
+        /** How long the controlled device may be missing, counted while this one is online, before it is lost. */
+        const val LOST_AFTER_MS = 5_000L
 
         /** Stops of this device's own that it comes back from (a drop, going idle): control is kept through them. */
         val OWN_PAUSES = setOf(ConnectStopReason.None, ConnectStopReason.Left)
