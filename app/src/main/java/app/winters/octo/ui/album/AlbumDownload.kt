@@ -6,6 +6,9 @@ import androidx.compose.runtime.remember
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import app.winters.octo.i18n.OctoStrings
+import kotlinx.coroutines.launch
 import app.winters.octo.catalog.CatalogDatabase
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.rawQuery
@@ -35,9 +38,11 @@ class AlbumDownloadViewModel @Inject constructor(
 
     fun download(trackIds: List<String>) = offline.download(trackIds)
 
+    fun retry(trackIds: List<String>) = offline.retry(trackIds)
+
     // A big album's download counts, by counts on its songs: those only on a
     // server, those with a download row (following every download write, so
-    // a tap shows at once) and those downloaded.
+    // a tap shows at once), those downloaded and those that could not be.
     fun counts(albumId: String): Flow<AlbumKeepCounts> =
         combine(offline.version, offline.doneVersion, db.tableChanges(arrayOf("track")).onStart { emit(Unit) }) { _, _, _ -> }
             .conflate()
@@ -49,20 +54,36 @@ class AlbumDownloadViewModel @Inject constructor(
                     serverOnly = lists.count(rawQuery(base, args)),
                     held = lists.count(rawQuery("$base AND EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id)", args)),
                     done = lists.count(rawQuery("$base AND EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id AND d.state = 'Done')", args)),
+                    failed = lists.count(rawQuery("$base AND EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id AND d.state = 'Failed')", args)),
                 )
             }
 
     // Downloads a big album's songs only on a server, a page at a time.
     fun downloadAlbum(albumId: String) = offline.downloadAlbum(albumId)
+
+    // Tries a big album's failed downloads again.
+    fun retryAlbum(albumId: String) {
+        viewModelScope.launch {
+            val ids = db.listsDao().ids(rawQuery("SELECT d.trackId FROM download d JOIN track t ON t.id = d.trackId WHERE t.albumId = ? AND d.state = 'Failed'", listOf(SqlValue.Text(albumId))))
+            offline.retry(ids)
+        }
+    }
 }
 
-data class AlbumKeepCounts(val serverOnly: Int, val held: Int, val done: Int)
+data class AlbumKeepCounts(val serverOnly: Int, val held: Int, val done: Int, val failed: Int = 0)
+
+// Whether every download the album asked for has ended, some of them
+// without the song: the button then offers those again.
+fun albumDownloadRetries(counts: AlbumKeepCounts): Boolean =
+    counts.failed > 0 && counts.held >= counts.serverOnly && counts.done + counts.failed >= counts.held
 
 // What the album's download button says: what is left to do, if anything.
 // On a page that also lists songs outside the library (`outside`), it
 // counts the songs it saves, so it never says the whole album is on the
-// phone.
-fun albumDownloadLabel(songs: Int, held: Int, done: Int, outside: Int = 0): String = when {
+// phone. Once the rest is done, songs that could not download are offered
+// again (`failed`), never left as "Downloading".
+fun albumDownloadLabel(songs: Int, held: Int, done: Int, outside: Int = 0, failed: Int = 0): String = when {
+    albumDownloadRetries(AlbumKeepCounts(songs, held, done, failed)) -> OctoStrings.p("keep.retry", failed)
     outside <= 0 && held < songs -> "Download album"
     outside <= 0 && done < songs -> "Downloading"
     outside <= 0 -> "Downloaded"
@@ -88,7 +109,10 @@ fun albumDownloadItem(
     if (serverOnly.isEmpty()) return null
     val held = serverOnly.count { it.id in kept }
     val done = serverOnly.count { kept[it.id]?.state == DownloadStatus.Done }
-    return albumDownloadMore(AlbumKeepCounts(serverOnly.size, held, done), outside) { vm.download(serverOnly.map { it.id }) }
+    val failed = serverOnly.filter { kept[it.id]?.state == DownloadStatus.Failed }.map { it.id }
+    return albumDownloadMore(AlbumKeepCounts(serverOnly.size, held, done, failed.size), outside, retry = { vm.retry(failed) }) {
+        vm.download(serverOnly.map { it.id })
+    }
 }
 
 // The same for an album too big to hold: its counts by counts on its
@@ -102,16 +126,19 @@ fun bigAlbumDownloadItem(
     val counts by remember(albumId) { vm.counts(albumId) }.collectAsStateWithLifecycle(null)
     val known = counts ?: return null
     if (known.serverOnly == 0) return null
-    return albumDownloadMore(known, outside) { vm.downloadAlbum(albumId) }
+    return albumDownloadMore(known, outside, retry = { vm.retryAlbum(albumId) }) { vm.downloadAlbum(albumId) }
 }
 
-private fun albumDownloadMore(counts: AlbumKeepCounts, outside: Int, download: () -> Unit): MoreItem = MoreItem(
-    albumDownloadLabel(counts.serverOnly, counts.held, counts.done, outside),
-    when {
-        counts.held < counts.serverOnly -> OctoIcons.Download
-        counts.done < counts.serverOnly -> OctoIcons.Downloading
-        else -> OctoIcons.Downloaded
-    },
-    enabled = counts.held < counts.serverOnly,
-    onClick = download,
-)
+private fun albumDownloadMore(counts: AlbumKeepCounts, outside: Int, retry: () -> Unit, download: () -> Unit): MoreItem {
+    val retries = albumDownloadRetries(counts)
+    return MoreItem(
+        albumDownloadLabel(counts.serverOnly, counts.held, counts.done, outside, counts.failed),
+        when {
+            retries || counts.held < counts.serverOnly -> OctoIcons.Download
+            counts.done < counts.serverOnly -> OctoIcons.Downloading
+            else -> OctoIcons.Downloaded
+        },
+        enabled = retries || counts.held < counts.serverOnly,
+        onClick = if (retries) retry else download,
+    )
+}

@@ -178,8 +178,12 @@ public func averageRatingSpoken(_ average: Double) -> String {
 
 /// What the album's download button says: what is left to do, if anything. On a page that also
 /// lists songs outside the library (`outside`), it counts the songs it saves, so it never says the
-/// whole album is on the phone.
-public func albumDownloadLabel(songs: Int, held: Int, done: Int, outside: Int = 0) -> String {
+/// whole album is on the phone. Once the rest is done, songs that could not download (`failed`) are
+/// offered again, never left as "Downloading".
+public func albumDownloadLabel(songs: Int, held: Int, done: Int, outside: Int = 0, failed: Int = 0) -> String {
+    if albumDownloadRetries(songs: songs, held: held, done: done, failed: failed) {
+        return OctoStrings.p("keep.retry", count: failed)
+    }
     let count = songs == 1 ? "1 song" : "\(songs) songs"
     if outside <= 0 {
         if held < songs { return "Download album" }
@@ -189,6 +193,12 @@ public func albumDownloadLabel(songs: Int, held: Int, done: Int, outside: Int = 
     if held < songs { return "Download \(count) to this phone" }
     if done < songs { return "Downloading" }
     return "\(count) downloaded"
+}
+
+/// Whether every download the album asked for has ended, some of them without the song: its button
+/// then offers those again.
+public func albumDownloadRetries(songs: Int, held: Int, done: Int, failed: Int) -> Bool {
+    failed > 0 && held >= songs && done + failed >= held
 }
 
 /// "<in library> of <songs> in your library", when some but not all songs are in it.

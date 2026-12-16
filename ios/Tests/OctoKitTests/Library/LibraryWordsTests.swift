@@ -117,6 +117,10 @@ import Testing
         #expect(albumDownloadLabel(songs: 3, held: 3, done: 1, outside: 9) == "Downloading")
         #expect(albumDownloadLabel(songs: 1, held: 1, done: 1, outside: 29) == "1 song downloaded")
         #expect(albumDownloadLabel(songs: 3, held: 3, done: 3, outside: 9) == "3 songs downloaded")
+        // A song the server could not send is offered again once the rest is done.
+        #expect(albumDownloadLabel(songs: 3, held: 3, done: 2, failed: 1) == "Try 1 song again")
+        #expect(albumDownloadLabel(songs: 3, held: 3, done: 1, outside: 9, failed: 2) == "Try 2 songs again")
+        #expect(albumDownloadLabel(songs: 10, held: 10, done: 7, failed: 1) == "Downloading")
         #expect(albumLibraryNote(inLibrary: 3, songs: 10) == "3 of 10 in your library")
         #expect(albumLibraryNote(inLibrary: 10, songs: 10) == nil)
         #expect(addMissingLabel(missing: 1) == "Add the missing song")

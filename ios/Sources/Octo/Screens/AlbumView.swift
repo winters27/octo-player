@@ -352,15 +352,17 @@ struct AlbumView: View {
         if !serverOnly.isEmpty {
             let held = serverOnly.filter { state.kept($0.id) != nil }.count
             let done = serverOnly.filter { state.kept($0.id)?.status == .done }.count
+            let failed = serverOnly.filter { state.kept($0.id)?.status == .failed }.map(\.id)
+            let retries = albumDownloadRetries(songs: serverOnly.count, held: held, done: done, failed: failed.count)
             // The page's songs outside the library, as its library note counts them.
             let outside = finds.isEmpty ? 0 : max(0, (whole ?? tracks).count - tracks.count)
             Button {
-                state.offline.download(serverOnly.map(\.id))
+                if retries { state.offline.retry(failed) } else { state.offline.download(serverOnly.map(\.id)) }
             } label: {
-                Label(albumDownloadLabel(songs: serverOnly.count, held: held, done: done, outside: outside),
-                      systemImage: (held < serverOnly.count ? OctoIcon.download : (done < serverOnly.count ? .downloading : .downloaded)).symbol)
+                Label(albumDownloadLabel(songs: serverOnly.count, held: held, done: done, outside: outside, failed: failed.count),
+                      systemImage: (retries || held < serverOnly.count ? OctoIcon.download : (done < serverOnly.count ? .downloading : .downloaded)).symbol)
             }
-            .disabled(held >= serverOnly.count)
+            .disabled(!retries && held >= serverOnly.count)
         }
         if !finds.isEmpty {
             addMissing

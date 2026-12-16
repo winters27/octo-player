@@ -3,11 +3,15 @@ package app.winters.octo.ui.offline
 import app.winters.octo.offline.DownloadRow
 import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.offline.Reasons
+import app.winters.octo.ui.album.AlbumKeepCounts
 import app.winters.octo.ui.album.albumDownloadLabel
+import app.winters.octo.ui.album.albumDownloadRetries
 import app.winters.octo.ui.playlist.KeepCounts
 import app.winters.octo.ui.playlist.keptSummary
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfflineWordsTest {
@@ -50,6 +54,18 @@ class OfflineWordsTest {
         assertEquals("Download album", albumDownloadLabel(songs = 10, held = 4, done = 4))
         assertEquals("Downloading", albumDownloadLabel(songs = 10, held = 10, done = 7))
         assertEquals("Downloaded", albumDownloadLabel(songs = 10, held = 10, done = 10))
+    }
+
+    // A song the server could not send ends the album's download without
+    // it: the button offers it again, never "Downloading" for ever.
+    @Test
+    fun anAlbumWithSongsThatCouldNotDownloadOffersThemAgain() {
+        assertEquals("Try 1 song again", albumDownloadLabel(songs = 3, held = 3, done = 2, failed = 1))
+        assertEquals("Try 2 songs again", albumDownloadLabel(songs = 3, held = 3, done = 1, failed = 2, outside = 9))
+        // Still on its way: it says so until the rest is done.
+        assertEquals("Downloading", albumDownloadLabel(songs = 10, held = 10, done = 7, failed = 1))
+        assertTrue(albumDownloadRetries(AlbumKeepCounts(serverOnly = 3, held = 3, done = 2, failed = 1)))
+        assertFalse(albumDownloadRetries(AlbumKeepCounts(serverOnly = 3, held = 3, done = 3)))
     }
 
     @Test
