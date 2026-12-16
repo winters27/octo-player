@@ -909,7 +909,10 @@ class AppState(
         followRadioSession()
         // Songs queued at one of the server's addresses are asked for again
         // at the other once it moves between them.
-        accounts.onRouteMoved = player::reconnect
+        accounts.onRouteMoved = {
+            player.reconnect()
+            connect.reconnect()
+        }
         // The server in use when Octo closed that could not be signed in to
         // as kept fills the sign-in page, saying why.
         if (restored != null) {
