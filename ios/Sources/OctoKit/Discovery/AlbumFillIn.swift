@@ -195,7 +195,10 @@ public func stillPlayingFromAlbum(shown: [String], queued: [String], current: St
 ///
 /// In order, each new song goes right after the album song before it, in album order, as long as
 /// that one is still to come or on now; songs whose place is in the part already heard are left
-/// out. Shuffled, each new song goes right after the song on now or one still to come, picked by
+/// out. Songs that open the album, before any song the queue holds, were never heard while the song
+/// on now is the first of the album the queue holds: then they go right after it, ahead of any
+/// others placed there. Shuffled, each
+/// new song goes right after the song on now or one still to come, picked by
 /// `pick` (given how many there are to pick from).
 public func albumQueueTopUp<Item>(
     _ album: [Item],
@@ -214,6 +217,8 @@ public func albumQueueTopUp<Item>(
     }
     let live = Set(spots)
     var runs: [QueueTopUp<Item>] = []
+    var opening: [Item] = []
+    var firstQueued: String?
     var anchor: String?
     var run: [Item] = []
     func close() {
@@ -224,11 +229,19 @@ public func albumQueueTopUp<Item>(
         let songId = id(song)
         if queued.contains(songId) {
             close()
+            if firstQueued == nil { firstQueued = songId }
             anchor = live.contains(songId) ? songId : nil
+        } else if firstQueued == nil {
+            opening.append(song)
         } else if anchor != nil {
             run.append(song)
         }
     }
     close()
+    guard !opening.isEmpty, firstQueued == current else { return runs }
+    guard let onNow = runs.firstIndex(where: { $0.after == current }) else {
+        return [QueueTopUp(after: current, songs: opening)] + runs
+    }
+    runs[onNow] = QueueTopUp(after: current, songs: opening + runs[onNow].songs)
     return runs
 }

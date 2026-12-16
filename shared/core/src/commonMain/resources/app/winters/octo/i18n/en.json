@@ -334,8 +334,8 @@
     "home.sections_title": "Home sections",
     "keep.all_local": "Every song is already on this phone",
     "keep.no_songs": "No songs yet",
-    "keep.off_help": "Download the songs only on your server, and keep them in step",
-    "keep.off_some_there": "{on} of {total} already on this phone. Turn on to download the rest and keep them in step",
+    "keep.off_help": "Download its songs, and new ones as they come",
+    "keep.off_some_there": "{on} of {total} on this phone. Turn on for the rest",
     "keep.some_on_phone": "{on} of {total} on this phone",
     "lang.en": "English",
     "lang.helper": "Changes immediately without restarting.",
@@ -993,6 +993,10 @@
       "one": "{count} track",
       "other": "{count} tracks"
     },
+    "downloads.already_coming": {
+      "one": "The {count} song left is already downloading",
+      "other": "The {count} songs left are already downloading"
+    },
     "downloads.kept_with_more": {
       "one": "Kept with {name} and {count} playlist",
       "other": "Kept with {name} and {count} playlists"
@@ -1014,8 +1018,8 @@
       "other": "{count} couldn't download"
     },
     "keep.off_all_there": {
-      "one": "Its {count} song is already on this phone. Turn on to keep it here",
-      "other": "All {count} already on this phone. Turn on to keep them here"
+      "one": "Its {count} song is on this phone. Turn on to keep it",
+      "other": "All {count} on this phone. Turn on to keep them"
     },
     "keep.retry": {
       "one": "Try {count} song again",

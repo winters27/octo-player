@@ -190,7 +190,9 @@ fun stillPlayingFromAlbum(shown: Collection<String>, queued: Collection<String>,
  *
  * In order, each new song goes right after the album song before it, in album order, as long as
  * that one is still to come or on now; songs whose place is in the part already heard are left
- * out. Shuffled, each new song goes right after the song on now or one still to come, picked by
+ * out. Songs that open the album, before any song the queue holds, were never heard while the song
+ * on now is the first of the album the queue holds: then they go right after it, ahead of any
+ * others placed there. Shuffled, each new song goes right after the song on now or one still to come, picked by
  * `pick` (given how many there are to pick from).
  */
 fun <S> albumQueueTopUp(
@@ -208,6 +210,8 @@ fun <S> albumQueueTopUp(
     }
     val live = spots.toHashSet()
     val runs = ArrayList<QueueTopUp<S>>()
+    val opening = ArrayList<S>()
+    var firstQueued: String? = null
     var anchor: String? = null
     var run = ArrayList<S>()
     fun close() {
@@ -219,11 +223,17 @@ fun <S> albumQueueTopUp(
         val songId = id(song)
         if (songId in queued) {
             close()
+            if (firstQueued == null) firstQueued = songId
             anchor = songId.takeIf { it in live }
+        } else if (firstQueued == null) {
+            opening.add(song)
         } else if (anchor != null) {
             run.add(song)
         }
     }
     close()
-    return runs
+    if (opening.isEmpty() || firstQueued != current) return runs
+    val onNow = runs.indexOfFirst { it.after == current }
+    if (onNow < 0) return listOf(QueueTopUp(current, opening)) + runs
+    return runs.mapIndexed { at, placed -> if (at == onNow) QueueTopUp(current, opening + placed.songs) else placed }
 }

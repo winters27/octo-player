@@ -289,6 +289,18 @@ import Testing
         #expect(runs == [QueueTopUp(after: "b", songs: ["c"]), QueueTopUp(after: "d", songs: ["e"])])
     }
 
+    @Test func topUpInOrderPlaysTheAlbumsOpeningSongsNextWhenNoneOfItWasHeard() {
+        let album = ["t1", "t2", "t7", "t8", "t9", "t10"]
+        let runs = albumQueueTopUp(album, id: { $0 }, queued: ["t7", "t9"], current: "t7", upcoming: ["t9"], shuffled: false)
+        #expect(runs == [QueueTopUp(after: "t7", songs: ["t1", "t2", "t8"]), QueueTopUp(after: "t9", songs: ["t10"])])
+    }
+
+    @Test func topUpInOrderPlaysOpeningSongsNextWithNoOtherSongPlacedAfterTheOneOnNow() {
+        let album = ["t1", "t2", "t7", "t9", "t10"]
+        let runs = albumQueueTopUp(album, id: { $0 }, queued: ["t7", "t9"], current: "t7", upcoming: ["t9"], shuffled: false)
+        #expect(runs == [QueueTopUp(after: "t7", songs: ["t1", "t2"]), QueueTopUp(after: "t9", songs: ["t10"])])
+    }
+
     @Test func topUpInOrderAddsNothingWhenNothingIsNew() {
         #expect(albumQueueTopUp(["a", "b"], id: { $0 }, queued: ["a", "b"], current: "a", upcoming: ["b"], shuffled: false).isEmpty)
     }

@@ -65,7 +65,7 @@ public enum LegalText {
     }
 
     private nonisolated(unsafe) static let inlineCode = #/`([^`\n]+)`/#
-    private nonisolated(unsafe) static let ruler =#/[=\-_*]{3,}/#
+    private nonisolated(unsafe) static let ruler = #/[=\-_*]{3,}/#
     private nonisolated(unsafe) static let headingMark = #/#{1,6}\s+/#
     private nonisolated(unsafe) static let listItem = #/\s*(?:[-*\u{2022}]\s|\d+[.)]\s|\([a-z0-9]+\)\s)/#
 

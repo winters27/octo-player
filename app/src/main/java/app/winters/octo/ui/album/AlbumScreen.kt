@@ -914,12 +914,11 @@ internal fun FillInSlotRow(track: Int) {
 private fun FillInLine(line: String?) {
     Text(
         line ?: " ",
-        style = OctoType.caption,
+        style = OctoType.bodySmall,
         color = OctoColors.TextMuted,
         textAlign = TextAlign.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp)
             .alpha(if (line == null) 0f else 1f)
             .then(if (line == null) Modifier.clearAndSetSemantics {} else Modifier.semantics { liveRegion = LiveRegionMode.Polite }),
     )

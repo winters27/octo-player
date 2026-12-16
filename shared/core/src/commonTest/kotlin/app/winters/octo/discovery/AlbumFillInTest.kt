@@ -385,6 +385,20 @@ class AlbumFillInTest {
     }
 
     @Test
+    fun topUpInOrderPlaysTheAlbumsOpeningSongsNextWhenNoneOfItWasHeard() {
+        val album = listOf("t1", "t2", "t7", "t8", "t9", "t10")
+        val runs = albumQueueTopUp(album, { it }, queued = setOf("t7", "t9"), current = "t7", upcoming = listOf("t9"), shuffled = false)
+        assertEquals(listOf(QueueTopUp("t7", listOf("t1", "t2", "t8")), QueueTopUp("t9", listOf("t10"))), runs)
+    }
+
+    @Test
+    fun topUpInOrderPlaysOpeningSongsNextWithNoOtherSongPlacedAfterTheOneOnNow() {
+        val album = listOf("t1", "t2", "t7", "t9", "t10")
+        val runs = albumQueueTopUp(album, { it }, queued = setOf("t7", "t9"), current = "t7", upcoming = listOf("t9"), shuffled = false)
+        assertEquals(listOf(QueueTopUp("t7", listOf("t1", "t2")), QueueTopUp("t9", listOf("t10"))), runs)
+    }
+
+    @Test
     fun topUpInOrderAddsNothingWhenNothingIsNew() {
         val album = listOf("a", "b")
         assertTrue(albumQueueTopUp(album, { it }, setOf("a", "b"), "a", listOf("b"), shuffled = false).isEmpty())
