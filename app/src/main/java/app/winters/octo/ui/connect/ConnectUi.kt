@@ -100,8 +100,6 @@ fun platformIcon(platform: String): Int = when (platform) {
     else -> OctoIcons.SpeakerGroup
 }
 
-// ---- The "Octo devices" part of the places-to-play list ----
-
 @Composable
 fun OctoDevicesSection(onDone: () -> Unit, model: ConnectViewModel = hiltViewModel()) {
     val connect = model.connect
@@ -283,8 +281,6 @@ private fun PlainRow(@DrawableRes icon: Int, label: String, onClick: () -> Unit)
     }
 }
 
-// ---- The Devices pop-up, from the player's pill ----
-
 @Composable
 fun DevicesPopup(visible: Boolean, onDismiss: () -> Unit, backdrop: HazeState = LocalHaze.current) {
     val strings = LocalOctoStrings.current
@@ -320,8 +316,6 @@ fun devicesPillWords(model: ConnectViewModel = hiltViewModel()): DevicesPillWord
 }
 
 data class DevicesPillWords(val label: String, val spoken: String, val remote: Boolean, val platform: String?)
-
-// ---- The strip docked above the bar while another device is controlled ----
 
 @Composable
 fun RemoteStrip(haze: HazeState?, modifier: Modifier = Modifier, model: ConnectViewModel = hiltViewModel()) {
@@ -369,8 +363,6 @@ fun RemoteStrip(haze: HazeState?, modifier: Modifier = Modifier, model: ConnectV
 fun stripSpace(heightDp: Dp): Dp = if (heightDp > 0.dp) heightDp + StripGap else 0.dp
 
 val StripGap = 8.dp
-
-// ---- The volume pill the volume keys show while another device is controlled ----
 
 @Composable
 fun RemoteVolumeHud(haze: HazeState?, model: ConnectViewModel = hiltViewModel()) {

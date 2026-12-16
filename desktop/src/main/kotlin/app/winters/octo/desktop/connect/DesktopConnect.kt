@@ -236,11 +236,9 @@ class DesktopConnect(
         if (c != null && wanted(c)) {
             if (controller.status.value != ConnectStatus.Online && controller.status.value != ConnectStatus.Connecting) controller.start()
         } else if (controller.status.value != ConnectStatus.Off) {
-            if (c != null && !prefs.enabled) controller.leave() else controller.stop(ConnectStopReason.TurnedOff)
+            if (c != null && !prefs.enabled) controller.leave(via = transportFor(c)) else controller.stop(ConnectStopReason.TurnedOff)
         }
     }
-
-    // ---- What this computer reports ----
 
     fun deviceName(): String = prefs.deviceName.trim().ifEmpty { computerName() }
 
@@ -349,8 +347,6 @@ class DesktopConnect(
         is SleepState.Songs -> ConnectSleepTimer(ConnectSleepTimer.AFTER_SONGS, remainingSongs = s.left)
         else -> null
     }
-
-    // ---- Steering another device ----
 
     fun anotherDevicePlays(): Boolean {
         val v = controller.view.value

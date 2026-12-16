@@ -96,8 +96,6 @@ import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-// ---- The Devices button and its pop-up ----
-
 @Composable
 fun DevicesButton(app: AppState, size: Dp = ControlHeight.M, iconSize: Dp = IconSize.Toolbar, tint: Color = OctoColors.TextPrimary) {
     val supported by app.connect.supported.collectAsState()
@@ -284,8 +282,6 @@ private fun ThisDeviceBadge(words: String) {
     }
 }
 
-// ---- The strip above the player while another device is controlled ----
-
 @Composable
 fun RemoteBanner(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier) {
     val target by app.connect.target.collectAsState()
@@ -308,8 +304,6 @@ fun RemoteBanner(app: AppState, backdrop: HazeState?, modifier: Modifier = Modif
         }
     }
 }
-
-// ---- The player bar while another device is controlled ----
 
 @Composable
 internal fun RemoteBarContent(app: AppState, now: RemotePlayback, compact: Boolean) {
@@ -447,8 +441,6 @@ private fun RemoteProgress(app: AppState, now: RemotePlayback) {
 private const val REMOTE_TICK_MS = 250L
 private val RemoteTimeStyle = DesktopType.meta.copy(fontFeatureSettings = "tnum")
 private val RemoteTimeWidth = Space.Wide + Space.S
-
-// ---- The queue of the device controlled, in the side panel ----
 
 @Composable
 fun RemoteQueueList(app: AppState, now: RemotePlayback, modifier: Modifier = Modifier) {
