@@ -151,7 +151,7 @@ fun SettingsScreen(onOpen: (NavKey) -> Unit, vm: SettingsViewModel = hiltViewMod
             .padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        ScreenTitle(strings["settings.title"])
+        ScreenTitle(strings["settings.title"], trailing = { app.winters.octo.ui.connect.DevicesButton() })
         AccountCard(onOpen, vm)
         SearchField(query, onChange = { query = it })
         if (query.isNotBlank()) {

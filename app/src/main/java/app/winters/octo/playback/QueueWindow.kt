@@ -71,6 +71,9 @@ data class PlayRequest(
     // The queue's heading word in full, where a route has its own (a
     // station's, so its refill goes on).
     val word: String? = null,
+    // False once nothing waits for this play any more (a move given up
+    // on): it is then never handed to the player.
+    val stillWanted: () -> Boolean = { true },
 )
 
 // What a play came to: whether it started, and the words it was refused
@@ -190,6 +193,10 @@ class QueueWindow(
     // the app.
     internal var handing: (Long) -> Unit = {}
 
+    // Told of each list a person starts here (every play but one another
+    // device or the server asked for), before it is read.
+    var personPlayed: () -> Unit = {}
+
     // The generation in use, 0 for none, and its floors.
     @Volatile var queueId = 0L
         private set(value) {
@@ -279,6 +286,7 @@ class QueueWindow(
     // player set from reads, then the worker writes. Answers once it plays,
     // or was refused with the queue as it was.
     suspend fun play(request: PlayRequest, explicit: Boolean = true): PlayAnswer {
+        if (explicit) personPlayed()
         val mark = guard.mark()
         val listId = request.token ?: store.claimList()
         val newQueue = store.claimQueue()
@@ -366,7 +374,7 @@ class QueueWindow(
 
     private suspend fun playWhole(request: PlayRequest, read: StartRead.Whole, listId: Long, queueId: Long, mark: PlayMark, stopped: List<Pair<Long, Job>>): PlayAnswer {
         val whole = readWhole(request, read, listId, queueId)
-        if (whole == null || !guard.stillWanted(mark)) {
+        if (whole == null || !guard.stillWanted(mark) || !request.stillWanted()) {
             resume(stopped)
             return PlayAnswer(false, refusal = if (whole == null) NOTHING_TO_PLAY else null)
         }
@@ -408,7 +416,7 @@ class QueueWindow(
             hold(listId, first)
             if (first is StartRead.Big && first.trackId != read.trackId) readBig(request, first, listId, queueId) else null
         }
-        if (big == null || !guard.stillWanted(mark)) {
+        if (big == null || !guard.stillWanted(mark) || !request.stillWanted()) {
             resume(stopped)
             return PlayAnswer(false, refusal = if (big == null) NOTHING_TO_PLAY else null)
         }

@@ -58,6 +58,41 @@ object ConnectWords {
         PausedBecause.PlayingThere -> strings["connect.paused_elsewhere", "device" to by]
     }
 
+    /** A place in a song as the strip writes it: m:ss, or h:mm:ss past an hour. */
+    fun place(ms: Long): String {
+        val total = (ms.coerceAtLeast(0) / 1_000)
+        val hours = total / 3_600
+        val minutes = (total % 3_600) / 60
+        val seconds = total % 60
+        return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%d:%02d".format(minutes, seconds)
+    }
+
+    /** How long ago, in the words the rest of the app uses. */
+    fun age(strings: OctoCatalog, ageMs: Long): String {
+        val minutes = ageMs.coerceAtLeast(0) / 60_000
+        val hours = minutes / 60
+        val days = hours / 24
+        return when {
+            minutes < 1 -> strings["time.just_now"]
+            hours < 1 -> strings["time.min_ago", "count" to minutes]
+            days < 1 -> strings["time.hr_ago", "count" to hours]
+            days < 2 -> strings["time.yesterday"]
+            else -> strings["time.days_ago", "count" to days]
+        }
+    }
+
+    /** A first line with its age after it, when there is one. */
+    fun withAge(strings: OctoCatalog, line: String, ageMs: Long?): String = if (ageMs == null) line else "$line · ${age(strings, ageMs)}"
+
+    /** A song and its artist, or the song alone. */
+    fun songLine(title: String, artist: String?): String = listOf(title, artist.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
+
+    /** The words for a notice the strip shows after a tap: its own when it has them, else a move's. */
+    fun notice(strings: OctoCatalog, notice: OfferNotice, device: String): String {
+        val key = offerNoticeKey(notice.code) ?: return moveFailed(strings, notice.code, device, device)
+        return strings[key, "device" to device]
+    }
+
     /** What a device is doing, under its name: the song, paused, idle or reconnecting. */
     fun subtitle(strings: OctoCatalog, device: ConnectDevice): String {
         if (!device.online) return strings["connect.reconnecting"]

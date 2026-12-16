@@ -15,13 +15,19 @@ import app.winters.octo.data.outsideMusic
 import app.winters.octo.i18n.OctoCatalog
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.DeviceVolume
+import app.winters.octo.playback.ListSpec
 import app.winters.octo.playback.PlaybackConnection
+import app.winters.octo.playback.Shown
 import app.winters.octo.playback.SleepTimer
 import app.winters.octo.server.QueueSync
+import app.winters.octo.server.resumeSourceName
+import app.winters.octo.server.savedOfferOf
 import app.winters.octo.server.serverArt
 import app.winters.octo.subsonic.CONNECT_EXTENSION
+import app.winters.octo.subsonic.CONNECT_PLACES_VERSION
 import app.winters.octo.subsonic.ConnectApi
 import app.winters.octo.subsonic.ConnectCapabilities
+import app.winters.octo.subsonic.ConnectPlace
 import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.ConnectTransport
 import app.winters.octo.subsonic.RadioStation
@@ -33,10 +39,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -55,6 +64,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The signed-in server as Connect needs it: who, whether it speaks Connect, and how to reach it.
@@ -68,6 +78,8 @@ class ConnectAccount(
     val art: (coverArtId: String?) -> String? = { null },
     val stations: suspend () -> List<RadioStation> = { emptyList() },
     val signIn: Any? = null,
+    val hasPlaces: Boolean = false,
+    val files: ConnectOfferStore? = null,
 )
 
 /** The remote volume as the volume keys just left it, for the in-app pill. */
@@ -83,6 +95,11 @@ class ConnectHooks(
     val canPlayOutside: () -> Boolean = { true },
     val stopCasting: () -> Unit = {},
     val casting: () -> Boolean = { false },
+    val log: (String) -> Unit = {},
+    val savedOffers: Flow<SavedQueueOffer?> = flowOf(null),
+    val takeSaved: suspend (SavedQueueOffer) -> Unit = {},
+    val foregrounded: () -> Unit = {},
+    val lendClock: (serverNow: () -> Long, online: () -> Boolean) -> Unit = { _, _ -> },
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -99,6 +116,8 @@ class AndroidConnect internal constructor(
     startWaitMs: Long = PhoneExecutor.START_WAIT_MS,
     private val attachWaitMs: Long = ATTACH_WAIT_MS,
     private val leaveGraceMs: Long = LEAVE_GRACE_MS,
+    private val io: CoroutineContext = Dispatchers.IO,
+    private val wallNow: () -> Long = { System.currentTimeMillis() },
 ) {
     @Inject constructor(
         @ApplicationContext context: Context,
@@ -126,6 +145,24 @@ class AndroidConnect internal constructor(
             canPlayOutside = { sessions.state.value.outsideMusic.showsOutside },
             stopCasting = { outputs.get().stopCasting() },
             casting = { outputs.get().current.value !is app.winters.octo.output.OutputChoice.Phone },
+            log = { line -> android.util.Log.i("Octo", line) },
+            savedOffers = queueSync.offer.map { it?.let(::savedOfferOf) },
+            takeSaved = { saved ->
+                queueSync.offer.value?.takeIf { savedOfferOf(it).changedMs == saved.changedMs }?.let { queueSync.taken(it) }
+                withContext(Dispatchers.Main) {
+                    playback.get().playList(
+                        ListSpec.ServerQueue,
+                        playWhenReady = true,
+                        handlesRefusal = true,
+                        shown = Shown(saved.title, saved.artist.ifBlank { null }),
+                    )
+                }
+            },
+            foregrounded = { queueSync.retryOwed() },
+            lendClock = { serverNow, online ->
+                queueSync.serverNow = serverNow
+                queueSync.connectOnline = online
+            },
         ),
     ) {
         devices.chosenName = settings.prefs.value.deviceName
@@ -142,6 +179,8 @@ class AndroidConnect internal constructor(
                                 art = { id -> serverArt(s.sourceId, id) },
                                 stations = { s.client.radioStations() },
                                 signIn = s.client,
+                                hasPlaces = "$CONNECT_EXTENSION:$CONNECT_PLACES_VERSION" in s.extensions,
+                                files = ConnectOfferFiles(context.filesDir, sessions.servers.value.find(s.id)?.serverUrl ?: s.client.primaryUrl.toString(), s.client.username),
                             ),
                         )
                     }
@@ -151,6 +190,14 @@ class AndroidConnect internal constructor(
             }
         }
         scope.launch { sessions.passwordChanges.drop(1).collect { signInRenewed() } }
+        scope.launch {
+            var kept = sessions.servers.value.servers
+            sessions.servers.drop(1).collect { now ->
+                val gone = kept.filter { old -> now.servers.none { it.id == old.id } }
+                kept = now.servers
+                gone.forEach { server -> offers.forget(ConnectOfferFiles(context.filesDir, server.serverUrl, server.username)) }
+            }
+        }
     }
 
     var strings: () -> OctoCatalog = { OctoStrings.current }
@@ -211,9 +258,30 @@ class AndroidConnect internal constructor(
         enabled = { prefs.enabled },
         pauseWhenElsewhere = { prefs.pauseWhenElsewhere },
         onPausedElsewhere = { by -> scope.launch { executor.playingElsewhere(by) } },
+        heartbeatMs = ConnectPublisher.HEARTBEAT_PHONE_MS,
     )
 
     val remote = ConnectRemote(controller, scope, monoNow, ::remoteChanged, ::remoteFailed)
+
+    /** The strip's offer: where the person's music is or was, and the tap that takes it here. */
+    val offers = ConnectOffers(
+        controller = controller,
+        scope = scope,
+        capabilities = ::capabilities,
+        startLocal = { plan -> executor.startLocal(plan) },
+        takeSaved = { saved -> hooks.takeSaved(saved) },
+        abandonStart = { executor.abandon() },
+        io = io,
+    )
+
+    val offer: StateFlow<ConnectOffer> get() = offers.offer
+    val earlier: StateFlow<List<ConnectPlace>> get() = offers.earlier
+    val notice: StateFlow<OfferNotice?> get() = offers.notice
+
+    @Volatile private var offerInput: OfferInput? = null
+
+    /** Whether the strip above the bar can be seen now; where it cannot, a lost device is said in a line instead. */
+    @Volatile var stripShown: Boolean = false
 
     val status: StateFlow<ConnectStatus> get() = controller.status
     val view: StateFlow<ConnectView> get() = controller.view
@@ -239,19 +307,41 @@ class AndroidConnect internal constructor(
             },
             songsStayed = { count, from -> say(strings().plural("connect.songs_stayed", count, "device" to from.ifEmpty { otherDevice() })) },
             startWaitMs = startWaitMs,
+            clearRemoteStart = publisher::clearRemoteStart,
+            claimPlayback = { scope.launch { publisher.claimPlayback() } },
+            sounded = { scope.launch { offers.soundStarted() } },
         )
-        controller.addViewListener { viewMono = monoNow() }
+        controller.addViewListener {
+            viewMono = monoNow()
+            offerInput = offers.input()
+        }
         hooks.holdOffers { anotherDevicePlays() }
+        hooks.lendClock(::serverNow) { controller.isOnline }
         start()
     }
 
     private fun start() {
         scope.launch {
+            var sounding = false
             phone.flatMapLatest { it?.now ?: flowOf(PhoneNow()) }.collect { now ->
                 publisher.changed(snapshot(now))
                 phonePlaying = now.playing
                 syncTicker()
+                offers.setSelfPlaying(now.playing)
+                val heard = now.playing && !now.buffering
+                if (heard != sounding) {
+                    sounding = heard
+                    timing(if (heard) "sound-start" else "sound-stop", now.current?.trackId, now.positionAt(monoNow()))
+                }
             }
+        }
+        scope.launch {
+            combine(hooks.savedOffers, controller.view) { saved, view ->
+                saved?.copy(changedBy = resumeSourceName(saved.trackId, saved.changedBy, view.others))
+            }.distinctUntilChanged().collect { offers.setSaved(it) }
+        }
+        scope.launch {
+            combine(offers.offer, offers.earlier, controller.status) { _, _, _ -> Unit }.collect { offerInput = offers.input() }
         }
         scope.launch { volume.changes().collect { publisher.changed() } }
         sleep?.let { timer -> scope.launch { timer.state.drop(1).collect { publisher.changed() } } }
@@ -278,6 +368,7 @@ class AndroidConnect internal constructor(
         }
         scope.launch {
             target.collect { id ->
+                offers.setControlling(id != null)
                 refreshRemote()
                 remoteTicker?.cancel()
                 remoteTicker = if (id == null) null else scope.launch {
@@ -317,6 +408,7 @@ class AndroidConnect internal constructor(
                 }
                 val renewed = before != null && next != null && next.key == before.key && next.signIn !== before.signIn
                 account = next
+                if (next?.key != before?.key) offers.setAccount(next?.files)
                 _supported.value = next?.supported == true
                 if (renewed) renewals += 1
                 syncLocked()
@@ -344,6 +436,7 @@ class AndroidConnect internal constructor(
         remote.setAway(!front)
         sync()
         if (front && controller.status.value == ConnectStatus.Offline) controller.reconnect()
+        if (front) hooks.foregrounded()
     }
 
     /** The player service started: commands play here, and this phone stays reachable while it runs. */
@@ -378,6 +471,7 @@ class AndroidConnect internal constructor(
     private suspend fun syncLocked() {
         val a = account
         val wanted = a != null && a.supported && prefs.enabled
+        offers.setConnect(wanted, a?.hasPlaces == true)
         leaveJob?.cancel()
         leaveJob = null
         when {
@@ -487,7 +581,11 @@ class AndroidConnect internal constructor(
     private fun remoteChanged(change: RemoteChange) {
         refreshRemote()
         when (change) {
-            is RemoteChange.Lost -> say(strings()["connect.went_offline", "device" to change.name.ifEmpty { otherDevice() }])
+            is RemoteChange.Lost -> {
+                timing("lost", change.trackId, change.positionMs ?: 0)
+                scope.launch { offers.lost(change) }
+                if (!stripShown) say(strings()["connect.went_offline", "device" to change.name.ifEmpty { otherDevice() }])
+            }
             is RemoteChange.HandedBack -> say(strings()["connect.handed_back", "device" to change.name.ifEmpty { otherDevice() }])
             else -> Unit
         }
@@ -533,16 +631,19 @@ class AndroidConnect internal constructor(
         _moving.value = to
         val fromHere = from == v.selfDeviceId
         if (fromHere) movedFromHereUntil = monoNow() + OWN_MOVE_QUIET_MS
+        val there = toId != v.selfDeviceId
         scope.launch {
+            if (there) offers.movingTo(to)
             val slow = scope.launch {
                 delay(SLOW_MOVE_MS)
-                say(strings()["connect.moving_to", "device" to to])
+                if (!stripShown || !there) say(strings()["connect.moving_to", "device" to to])
             }
             val result = try {
                 controller.transfer(toId, from)
             } finally {
                 slow.cancel()
                 _moving.value = null
+                if (there) offers.movingTo(null)
             }
             if (!result.ok) {
                 val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName)
@@ -636,6 +737,81 @@ class AndroidConnect internal constructor(
 
     fun remoteName(): String = remote.snapshot()?.device?.name?.ifEmpty { null } ?: otherDevice()
 
+    /**
+     * A person started a play here (any list, Play on the notification, the lock screen, a media
+     * key or the app): a start another device asked for is let go untouched, a take-here waiting
+     * is dropped, and a new list starts a new listening session.
+     */
+    fun personPlayed(newList: Boolean) {
+        executor.supersede()
+        scope.launch {
+            if (newList) publisher.listStarted()
+            offers.personPlayed()
+        }
+    }
+
+    /**
+     * Whether a start nobody asked for here (a car connecting, earbuds going in) waits: music
+     * plays on another install as this phone last heard (live, or held or cached under a minute
+     * old), or another device is controlled. Answered at once, never waiting for Connect.
+     */
+    fun holdsSystemStart(): Boolean {
+        if (routesControls) return true
+        val input = offerInput ?: return false
+        return musicPlaysElsewhere(input.copy(nowMs = wallNow()))
+    }
+
+    /** A start nobody asked for that goes ahead: it never counts as a press of play, so it pauses no other device. */
+    fun systemStarted() = publisher.markRemoteStart()
+
+    /**
+     * A route the person chose without a strip (the widget's Play) with nothing loaded here: takes
+     * a place that is not live through take-here once Connect is online. False when there is none,
+     * so the caller resumes here as before.
+     */
+    suspend fun systemResume(): Boolean = scope.async { offers.systemResume() }.await()
+
+    /** The strip's main tap: Move here, Resume, or Play here from a lost device's place. */
+    fun stripTap() {
+        scope.launch { offers.tap() }
+    }
+
+    /**
+     * The strip's main tap from a place with no strip (a car's lead row), awaited: null once the
+     * music plays here, else the words the strip would show for why it did not.
+     */
+    suspend fun takeShownHere(): String? {
+        val job = scope.async { offers.tap() }.await() ?: return strings()["connect.cant_reach"]
+        withTimeoutOrNull(OfferRules.MOVING_GIVE_UP_MS + TAKE_SETTLE_MS) { job.join() }
+        offers.notice.value?.let { return ConnectWords.notice(strings(), it, it.device ?: otherDevice()) }
+        return if (local.value.playing) null else ConnectWords.moveFailed(strings(), null, deviceName(), deviceName())
+    }
+
+    fun stripNotNow() {
+        scope.launch { offers.notNow() }
+    }
+
+    fun stripNoticeSeen() {
+        scope.launch { offers.clearNotice() }
+    }
+
+    /** The strip's Control: steers the device that plays, and the strip makes room for the controlling one. */
+    fun stripControl(place: ConnectPlace) {
+        place.deviceId?.let(::control)
+    }
+
+    /** Resume here on an Earlier row. */
+    fun takeEarlier(place: ConnectPlace) {
+        scope.launch { offers.takeEarlier(place) }
+    }
+
+    /** The strip's first frame for an offer of this kind, for the device steps' timing. */
+    fun stripShownFor(kind: String) = timing("strip-shown $kind", null, 0)
+
+    private fun timing(event: String, trackId: String?, positionMs: Long) {
+        hooks.log("connect-timing $event ${serverNow()} ${trackId ?: "-"} $positionMs")
+    }
+
     companion object {
         const val PLATFORM = "android"
         const val TICK_MS = 1_000L
@@ -645,6 +821,7 @@ class AndroidConnect internal constructor(
         const val RENAME_SETTLE_MS = 600L
         const val ATTACH_WAIT_MS = 4_000L
         const val LEAVE_GRACE_MS = 8_000L
+        const val TAKE_SETTLE_MS = 1_000L
 
         /** Connect's own thread: its engine is not made for two threads at once, so its work runs one piece at a time. */
         val ENGINE: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1)

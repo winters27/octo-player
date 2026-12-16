@@ -1,8 +1,12 @@
 package app.winters.octo.playback
 
+import app.winters.octo.connect.ConnectOffer
 import app.winters.octo.server.RemoteQueue
 import app.winters.octo.server.ResumeOffer
+import app.winters.octo.subsonic.ConnectNowPlaying
+import app.winters.octo.subsonic.ConnectPlace
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -47,5 +51,23 @@ class CarInputsTest {
         assertEquals(resumeOfferKey(offer(5)), resumeOfferKey(offer(5)))
         assertNotEquals(resumeOfferKey(offer(5)), resumeOfferKey(offer(6)))
         assertNull(resumeOfferKey(null))
+    }
+
+    private fun playing(session: Long, song: String) = ConnectOffer.Playing(
+        ConnectPlace(baseDeviceId = "home", deviceId = "home-1", name = "Home PC", live = true, playing = true, session = session, current = ConnectNowPlaying(trackId = song, title = song)),
+    )
+
+    @Test
+    fun aNewSessionReloadsAndSongChangesDoNot() = runTest {
+        val offer = MutableStateFlow<ConnectOffer>(playing(5, "a"))
+        val heard = mutableListOf<CarInput>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { carInputs(listOf(CarInput.Offer to offer.map(::carOfferKey))).collect { heard += it } }
+        offer.value = playing(6, "a")
+        assertEquals("a new listening session there shows again", listOf(CarInput.Offer), heard)
+        offer.value = playing(6, "b")
+        offer.value = playing(6, "c")
+        assertEquals("its songs moving on do not reload Home", listOf(CarInput.Offer), heard)
+        offer.value = ConnectOffer.None
+        assertEquals(listOf(CarInput.Offer, CarInput.Offer), heard)
     }
 }

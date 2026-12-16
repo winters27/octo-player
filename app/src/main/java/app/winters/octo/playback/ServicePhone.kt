@@ -15,6 +15,7 @@ import app.winters.octo.connect.LocalQueueItem
 import app.winters.octo.connect.PhoneNow
 import app.winters.octo.connect.PhonePlayer
 import app.winters.octo.connect.ServerPlay
+import app.winters.octo.connect.SoundRead
 import app.winters.octo.discovery.Resolved
 import app.winters.octo.discovery.id
 import app.winters.octo.discovery.resolveEachRead
@@ -200,6 +201,18 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
         player.pause()
     }
 
+    override fun sounding(): SoundRead = SoundRead(
+        playing = player.isPlaying,
+        buffering = player.playbackState == Player.STATE_BUFFERING,
+        positionMs = player.currentPosition.coerceAtLeast(0),
+        durationMs = player.duration.coerceAtLeast(0),
+    )
+
+    override fun abandonStart() {
+        pauseQuietly()
+        player.stop()
+    }
+
     override fun next() = player.seekToNext()
 
     override fun previous() = player.seekToPrevious()
@@ -257,22 +270,23 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
     }
 
     override suspend fun playServerSongs(request: ServerPlay): Boolean {
-        val local = localIds(request.ids, request.rows, request.current, request.start)
+        val local = localIds(request.ids, request.rows, request.current, request.start, request.stillWanted) ?: return false
         val kept = local.withIndex().filter { it.value != null }
-        if (kept.isEmpty()) return false
+        if (kept.isEmpty() || !request.stillWanted()) return false
         val start = kept.indexOfFirst { it.index >= request.start }.takeIf { it >= 0 } ?: 0
         val ids = kept.map { it.value!! }
-        val answer = window.play(PlayRequest(ListSpec.Ids(ids), ListStart.At(start, request.positionMs), shuffle = false, playWhenReady = request.play), explicit = false)
+        val asked = PlayRequest(ListSpec.Ids(ids), ListStart.At(start, request.positionMs), shuffle = false, playWhenReady = request.play, stillWanted = request.stillWanted)
+        val answer = window.play(asked, explicit = false)
         if (!answer.started) return false
         request.shuffle?.let { player.shuffleModeEnabled = it }
         request.repeat?.let(::setRepeat)
         if (request.play) play() else player.pause()
-        fillLater(request.ids, request.rows)
+        fillLater(request.ids, request.rows, request.stillWanted)
         return true
     }
 
     override suspend fun addServerSongs(ids: List<String>, next: Boolean): Boolean {
-        val local = localIds(ids, emptyMap(), null, 0).filterNotNull()
+        val local = localIds(ids, emptyMap(), null, 0).orEmpty().filterNotNull()
         if (local.isEmpty()) return false
         window.addList(ListSpec.Ids(local), next, null)
         fillLater(ids, emptyMap())
@@ -293,13 +307,21 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
         parts.scope.launch { parts.queueSync.saveNow(window.serverView()) }
     }
 
-    private suspend fun localIds(ids: List<String>, rows: Map<Int, app.winters.octo.subsonic.ConnectQueueRow>, current: ConnectNowPlaying?, start: Int): List<String?> =
+    private suspend fun localIds(
+        ids: List<String>,
+        rows: Map<Int, app.winters.octo.subsonic.ConnectQueueRow>,
+        current: ConnectNowPlaying?,
+        start: Int,
+        stillWanted: () -> Boolean = { true },
+    ): List<String?>? =
         withContext(Dispatchers.IO) {
             val source = parts.sourceId() ?: return@withContext ids.map { null }
             val links = ids.distinct().chunked(LINK_CHUNK).flatMap { parts.sources.libraryLinks(source, it) }.associate { it.serverId to it.trackId }
+            if (!stillWanted()) return@withContext null
             val unlinked = ids.withIndex().filter { links[it.value] == null }
             val songs = unlinked.map { (i, id) -> songOf(id, rows[i], current?.takeIf { i == start && it.trackId == id }) }
             val resolved = if (songs.isEmpty()) emptyList() else runCatching { parts.resolve(source, songs) }.getOrNull().orEmpty()
+            if (!stillWanted()) return@withContext null
             val byIndex = unlinked.map { it.index }.zip(resolved.map(Resolved::id)).toMap()
             ids.mapIndexed { i, id -> links[id] ?: byIndex[i] }
         }
@@ -310,16 +332,16 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
         else -> Song(id)
     }
 
-    private fun fillLater(ids: List<String>, rows: Map<Int, app.winters.octo.subsonic.ConnectQueueRow>) {
+    private fun fillLater(ids: List<String>, rows: Map<Int, app.winters.octo.subsonic.ConnectQueueRow>, stillWanted: () -> Boolean = { true }) {
         val source = parts.sourceId() ?: return
         val client = parts.client() ?: return
         parts.scope.launch(Dispatchers.IO) {
             val links = ids.distinct().chunked(LINK_CHUNK).flatMap { parts.sources.libraryLinks(source, it) }.mapTo(HashSet()) { it.serverId }
             val waiting = ids.withIndex().filter { (i, id) -> id !in links && rows[i]?.title.isNullOrEmpty() }.map { it.value }.distinct()
-            if (waiting.isEmpty()) return@launch
+            if (waiting.isEmpty() || !stillWanted()) return@launch
             val gate = Semaphore(RESOLVE_AT_ONCE)
             val songs = waiting.map { id -> async { gate.withPermit { runCatching { client.song(id) }.getOrNull() } } }.awaitAll().filterNotNull()
-            if (songs.isNotEmpty()) runCatching { parts.resolve(source, songs) }
+            if (songs.isNotEmpty() && stillWanted()) runCatching { parts.resolve(source, songs) }
         }
     }
 

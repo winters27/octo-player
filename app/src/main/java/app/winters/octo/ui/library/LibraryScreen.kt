@@ -158,7 +158,7 @@ fun LibraryScreen(
     val outsideMusic by server.downloads.outsideMusic.collectAsStateWithLifecycle()
     Refreshable {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding()) {
-            item { ScreenTitle(OctoStrings.t("nav.library")) }
+            item { ScreenTitle(OctoStrings.t("nav.library"), trailing = { app.winters.octo.ui.connect.DevicesButton() }) }
             sections.forEachIndexed { index, section ->
                 item(key = section.labelKey) {
                     Column {

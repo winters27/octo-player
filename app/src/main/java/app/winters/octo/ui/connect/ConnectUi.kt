@@ -49,6 +49,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
@@ -61,9 +63,13 @@ import app.winters.octo.connect.AndroidConnect
 import app.winters.octo.connect.ConnectChoice
 import app.winters.octo.connect.ConnectHint
 import app.winters.octo.connect.ConnectListState
+import app.winters.octo.connect.ConnectOffer
+import app.winters.octo.connect.ConnectStatus
 import app.winters.octo.connect.ConnectStopReason
 import app.winters.octo.connect.ConnectTap
 import app.winters.octo.connect.ConnectWords
+import app.winters.octo.connect.OfferWords
+import app.winters.octo.connect.PillWords
 import app.winters.octo.design.AccentButton
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.FloatingGlaze
@@ -77,7 +83,9 @@ import app.winters.octo.design.PopupFrost
 import app.winters.octo.design.Spinner
 import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.LocalHaze
+import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.output.OutputList
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -138,6 +146,7 @@ fun OctoDevicesSection(onDone: () -> Unit, model: ConnectViewModel = hiltViewMod
                     DeviceLine(connect, device, view.selfDeviceId, choice.tap, choice.hint, onDone)
                 }
                 if (state.alone) QuietLine(strings["connect.alone"])
+                EarlierGroup(connect, onDone)
                 moving?.let { to ->
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Spinner(size = 14.dp, color = OctoColors.TextSecondary)
@@ -321,10 +330,11 @@ fun devicesPillWords(model: ConnectViewModel = hiltViewModel()): DevicesPillWord
     val view by connect.view.collectAsStateWithLifecycle()
     val strings = LocalOctoStrings.current
     val controlled = target?.let { id -> view.device(id)?.name?.ifBlank { null } ?: connect.remoteName() }
+    val facts = devicesPill(model).takeIf { controlled == null }
     return DevicesPillWords(
-        label = controlled ?: strings["connect.this_device"],
-        spoken = strings["connect.devices"] + ", " + (controlled?.let { strings["connect.controlling_device", "device" to it] } ?: strings["connect.this_device"]),
-        remote = controlled != null,
+        label = controlled ?: facts?.words ?: strings["connect.this_device"],
+        spoken = strings["connect.devices"] + ", " + (controlled?.let { strings["connect.controlling_device", "device" to it] } ?: facts?.words ?: strings["connect.this_device"]),
+        remote = controlled != null || facts?.lit == true,
         platform = target?.let { view.device(it)?.platform },
     )
 }
@@ -400,6 +410,152 @@ internal fun StripLayout(modifier: Modifier, gap: Dp, content: @Composable () ->
                 words.place(wordsX, (line - words.height) / 2)
                 close.place(width - close.width, (line - close.height) / 2)
                 action.place(wordsX, top)
+            }
+        }
+    }
+}
+
+/** Whether the offer strip has something to show now (it shows only while no other device is controlled). */
+@Composable
+fun offerShows(model: ConnectViewModel = hiltViewModel()): Boolean {
+    val offer by model.connect.offer.collectAsStateWithLifecycle()
+    val notice by model.connect.notice.collectAsStateWithLifecycle()
+    return offer != ConnectOffer.None || notice != null
+}
+
+/**
+ * The strip above the bar that says where the person's music is or was: playing on another
+ * device (Move here, Control), paused or last played there (Resume), a controlled device gone
+ * (Play here from its place), a move under way, or the queue the server keeps. Not now hides one
+ * listening session. Titles wrap in full; the actions drop under the words when they do not fit.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun OfferStrip(haze: HazeState?, modifier: Modifier = Modifier, model: ConnectViewModel = hiltViewModel()) {
+    val connect = model.connect
+    val offer by connect.offer.collectAsStateWithLifecycle()
+    val notice by connect.notice.collectAsStateWithLifecycle()
+    val strings = LocalOctoStrings.current
+    val unnamed = strings["connect.devices"]
+    val words = OfferWords.of(strings, offer, unnamed)
+    val noticeWords = notice?.let { ConnectWords.notice(strings, it, it.device ?: unnamed) }
+    LaunchedEffect(words?.kind) { words?.kind?.let(connect::stripShownFor) }
+    if (words == null && noticeWords == null) return
+    val cover = when (val shown = offer) {
+        is ConnectOffer.Playing -> shown.place.current?.coverArtId
+        is ConnectOffer.Resume -> shown.place.current?.coverArtId
+        is ConnectOffer.Saved -> shown.saved.coverArtId
+        else -> null
+    }
+    val platform = when (val shown = offer) {
+        is ConnectOffer.Playing -> shown.place.platform
+        is ConnectOffer.Resume -> shown.place.platform
+        else -> ""
+    }
+    FloatingGlaze(haze, modifier.fillMaxWidth().semantics { stripNode = true }, shape = StripShape, film = PopupFilm, frost = PopupFrost, halo = true) {
+        StripLayout(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), gap = 12.dp) {
+            if (cover != null) {
+                Artwork(connect.art(cover), 40.dp, shape = RoundedCornerShape(8.dp), rim = false)
+            } else {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    when (offer) {
+                        is ConnectOffer.Moving -> Spinner(size = 18.dp, color = OctoColors.AccentWords)
+                        else -> Icon(octoIcon(platformIcon(platform)), contentDescription = null, tint = OctoColors.AccentWords, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+            Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                words?.let {
+                    Text(it.title, style = OctoType.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
+                    it.detail?.let { detail -> Text(detail, style = OctoType.caption, color = OctoColors.TextSecondary) }
+                }
+                noticeWords?.let { Text(it, style = OctoType.caption, color = OctoColors.TextSecondary) }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                words?.action?.let { GlazeButton(it, connect::stripTap, size = ButtonSize.Small) }
+                val place = (offer as? ConnectOffer.Playing)?.place
+                if (place != null && words?.second != null) GlazeButton(words.second, { connect.stripControl(place) }, size = ButtonSize.Small)
+            }
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = { if (words == null || offer is ConnectOffer.Moving) connect.stripNoticeSeen() else connect.stripNotNow() })
+                    .semantics { contentDescription = words?.close ?: strings["connect.not_now"] },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(octoIcon(OctoIcons.Close), contentDescription = null, tint = OctoColors.TextSecondary, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/** Marks the offer strip's node, so tests find it on every page. */
+val StripNodeKey = SemanticsPropertyKey<Boolean>("OfferStrip")
+private var SemanticsPropertyReceiver.stripNode by StripNodeKey
+
+/** The Devices button a tab's title row carries, so where music plays is one tap away from every tab. */
+@Composable
+fun DevicesButton(compact: Boolean = false, model: ConnectViewModel = hiltViewModel()) {
+    val connect = model.connect
+    val supported by connect.supported.collectAsStateWithLifecycle()
+    if (!supported) return
+    var open by remember { mutableStateOf(false) }
+    val strings = LocalOctoStrings.current
+    val pill = devicesPill(model)
+    DevicesPopup(open, onDismiss = { open = false })
+    Row(
+        Modifier
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button) { open = true }
+            .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(strings["connect.devices"], pill?.words).joinToString(", ") }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val ink = if (pill?.lit == true) OctoColors.AccentWords else OctoColors.TextSecondary
+        Icon(octoIcon(OctoIcons.SpeakerGroup), contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
+        if (!compact) pill?.let { Text(it.words, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = ink, modifier = Modifier.widthIn(max = 160.dp)) }
+    }
+}
+
+/** The lit words the Devices pill and button show, from the facts only. */
+@Composable
+fun devicesPill(model: ConnectViewModel = hiltViewModel()): PillWords? {
+    val connect = model.connect
+    val view by connect.view.collectAsStateWithLifecycle()
+    val moving by connect.moving.collectAsStateWithLifecycle()
+    val strings = LocalOctoStrings.current
+    val status by connect.status.collectAsStateWithLifecycle()
+    if (status != ConnectStatus.Online) return null
+    return OfferWords.pill(strings, moving, view.places, view.selfBaseDeviceId.ifEmpty { null }, view.activeDeviceId, strings["connect.devices"])
+}
+
+/** The Earlier group in Devices: every other install's place that is not live, with Resume here. */
+@Composable
+private fun EarlierGroup(connect: AndroidConnect, onDone: () -> Unit) {
+    val earlier by connect.earlier.collectAsStateWithLifecycle()
+    if (earlier.isEmpty()) return
+    val strings = LocalOctoStrings.current
+    val now = connect.serverNow()
+    SectionTitle(strings["connect.earlier"])
+    earlier.forEach { place ->
+        val song = place.current?.title.orEmpty()
+        val line = listOf(song, ConnectWords.place(place.positionMs), ConnectWords.age(strings, now - place.playedAtServerMs)).filter { it.isNotBlank() }.joinToString(" · ")
+        Column(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(octoIcon(platformIcon(place.platform)), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.padding(top = 1.dp).size(20.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(place.name.ifBlank { strings["connect.devices"] }, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
+                    Text(line, style = OctoType.caption, color = OctoColors.TextMuted)
+                }
+            }
+            Box(Modifier.padding(start = 32.dp)) {
+                GlazeButton(strings["connect.resume_here"], { connect.takeEarlier(place); onDone() }, size = ButtonSize.Small)
             }
         }
     }

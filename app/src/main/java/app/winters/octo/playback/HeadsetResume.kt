@@ -14,6 +14,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSessionService
+import app.winters.octo.connect.HeadsetCue
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.player.PlayerPrefs
 
@@ -95,6 +96,7 @@ class HeadsetResume(
     private val prefs: () -> PlayerPrefs,
     private val playingElsewhere: () -> Boolean = { false },
     private val passiveStart: () -> Unit = {},
+    private val cue: HeadsetCue? = null,
 ) : Player.Listener {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -148,6 +150,7 @@ class HeadsetResume(
     }
 
     private fun connected(kind: HeadsetKind) {
+        cue?.earbudsIn(playingHere = player.playWhenReady)
         val resume = shouldResumeOnConnect(
             kind = kind,
             prefs = prefs(),

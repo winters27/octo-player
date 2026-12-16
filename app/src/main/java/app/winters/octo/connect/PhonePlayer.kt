@@ -31,7 +31,11 @@ data class PhoneNow(
         if (playing && !buffering && !radio) positionMs + ((nowMs - readAtMs).coerceAtLeast(0) * speed).toLong() else positionMs
 }
 
-/** A list of server songs to play here, as a move or a command carries it. */
+/**
+ * A list of server songs to play here, as a move or a command carries it. [stillWanted] turns
+ * false once nothing waits for the start any more; the player checks it after each lookup and
+ * before setting the queue, so a start given up on never sounds.
+ */
 data class ServerPlay(
     val ids: List<String>,
     val start: Int = 0,
@@ -41,7 +45,11 @@ data class ServerPlay(
     val repeat: String? = null,
     val rows: Map<Int, ConnectQueueRow> = emptyMap(),
     val current: ConnectNowPlaying? = null,
+    val stillWanted: () -> Boolean = { true },
 )
+
+/** What the player is doing this instant, read raw: whether it sounds, is loading, and where it is. */
+data class SoundRead(val playing: Boolean, val buffering: Boolean, val positionMs: Long, val durationMs: Long = 0)
 
 interface PhonePlayer {
     val now: StateFlow<PhoneNow>
@@ -52,6 +60,12 @@ interface PhonePlayer {
 
     /** A pause the server asked for: it saves no queue (another device has the music now). */
     fun pauseQuietly()
+
+    /** The player as it is this instant, on the main thread, never the last report. */
+    fun sounding(): SoundRead
+
+    /** Stops a start that did not sound in time: paused quietly and its loading let go. */
+    fun abandonStart()
 
     fun next()
 

@@ -63,6 +63,8 @@ import app.winters.octo.playlists.PlaylistFolderWords
 import app.winters.octo.ui.playlist.placeKey
 import app.winters.octo.server.QueueSync
 import app.winters.octo.server.ResumeOffer
+import app.winters.octo.connect.AndroidConnect
+import app.winters.octo.connect.ConnectOffer
 import app.winters.octo.server.ServerSync
 import app.winters.octo.server.serverSourceId
 import app.winters.octo.sort.SongScope
@@ -159,6 +161,8 @@ class CarLibrary @Inject constructor(
     private val owned: OwnedFinds,
     // Where a list fetched behind another says it changed.
     private val listChanges: CarListChanges,
+    // Where the person's music is on their other devices, for the lead row.
+    private val connect: AndroidConnect,
 ) {
     // The cover style the listener chose for playlists, as the phone draws them.
     @Volatile private var coverStyle = PlaylistCoverStyle.Designed
@@ -217,7 +221,7 @@ class CarLibrary @Inject constructor(
             CarInput.Adopted to combine(downloads.phases, owned.ids) { phases, mine -> adoptedFinds(phases) + mine },
             CarInput.Downloads to offline.doneVersion,
             CarInput.LibraryOnly to combine(player.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) },
-            CarInput.Offer to serverQueue.offer.map(::resumeOfferKey),
+            CarInput.Offer to connect.offer.map(::carOfferKey),
             CarInput.CoverStyle to artSettings.style,
             CarInput.Copy to combine(serverSync.copyWait, serverSync.copyRun, ::carCopyKey),
             CarInput.Totals to totals.failed,
@@ -567,9 +571,18 @@ class CarLibrary @Inject constructor(
         val order = homePrefs.homeSections.first()
         val empty = catalog.libraryTrackCount().first() == 0
         val shelvesNow = homeShelves(carHomeWanted(order, empty))
-        // A first copy on its way leads Home, as on the phone.
-        val lead = copyStatus() ?: serverQueue.offer.value?.let(look::resume)
+        // A first copy on its way leads Home, as on the phone; else the
+        // music on another device, as the strip offers it.
+        val lead = copyStatus() ?: carLeadOf(connect.offer.value)?.let { look.resume(it.title, it.device) }
         return carHomeAnswer(lead, carHomeShelves(order, shelvesNow, empty), homeParts)
+    }
+
+    // The lead row chosen: music on another device is taken here as the
+    // strip takes it (Played once it plays here, else Refused with the
+    // strip's words); the saved queue plays as a list (Saved).
+    suspend fun takeLead(): CarTake = when (connect.offer.value) {
+        is ConnectOffer.Playing, is ConnectOffer.Resume -> connect.takeShownHere()?.let(CarTake::Refused) ?: CarTake.Played
+        else -> CarTake.Saved
     }
 
     private val homeParts = CarHomeParts(
@@ -831,6 +844,34 @@ internal fun carLibraryInput(ready: Flow<Any?>, lastCopy: Flow<Any?>, songs: Flo
 // and found the same changes nothing.
 internal fun resumeOfferKey(offer: ResumeOffer?): List<Any?>? =
     offer?.let { listOf(it.device, it.title, it.artist, it.remote.changedAt) }
+
+// The lead row's offer by its listening session, so a new session there
+// shows again in the car and its song changes do not reload Home.
+internal fun carOfferKey(offer: ConnectOffer): List<Any?>? = when (offer) {
+    is ConnectOffer.Playing -> listOf("playing", offer.place.baseDeviceId, offer.place.session)
+    is ConnectOffer.Resume -> listOf("resume", offer.place.baseDeviceId, offer.place.session)
+    is ConnectOffer.Saved -> listOf("saved", offer.saved.changedMs)
+    else -> null
+}
+
+// What leads the car's Home for an offer: the song and the device it
+// continues from.
+internal data class CarLead(val title: String, val device: String?)
+
+internal fun carLeadOf(offer: ConnectOffer): CarLead? = when (offer) {
+    is ConnectOffer.Playing -> CarLead(offer.place.current?.title.orEmpty(), offer.place.name.ifBlank { null })
+    is ConnectOffer.Resume -> CarLead(offer.place.current?.title.orEmpty(), offer.place.name.ifBlank { null })
+    is ConnectOffer.Saved -> CarLead(offer.saved.title, offer.saved.changedBy?.ifBlank { null })
+    else -> null
+}
+
+// A car's lead row taken: playing here now, refused with words, or the
+// saved queue to play as a list.
+sealed interface CarTake {
+    data object Played : CarTake
+    data class Refused(val words: String) : CarTake
+    data object Saved : CarTake
+}
 
 // Octo's stations (those with no stream), each with the song count the
 // server's lists give it, so a station reads alike on Home, Radio and

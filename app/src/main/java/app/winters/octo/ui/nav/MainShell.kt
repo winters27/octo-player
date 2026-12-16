@@ -326,7 +326,9 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     val controlling by connectModel.connect.target.collectAsStateWithLifecycle()
     var stripHeight by remember { mutableStateOf(0.dp) }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val stripSpace = if (controlling != null) app.winters.octo.ui.connect.stripSpace(stripHeight) else 0.dp
+    val offering = app.winters.octo.ui.connect.offerShows(connectModel)
+    val stripShows = controlling != null || offering
+    val stripSpace = if (stripShows) app.winters.octo.ui.connect.stripSpace(stripHeight) else 0.dp
 
     CompositionLocalProvider(
         app.winters.octo.ui.connect.LocalRemoteStripSpace provides stripSpace,
@@ -387,6 +389,8 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 // flies between the two), while a page's sheet is, and while
                 // multi-select shows its own bar in the same spot.
                 val selecting = songMenu.selectionBar.selecting != null
+                val barUp = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting)
+                SideEffect { connectModel.connect.stripShown = barUp && stripShows }
                 AnimatedVisibility(
                     visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting),
                     enter = fadeIn(tween(300)),
@@ -409,12 +413,22 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                         artShape = RoundedCornerShape(percent = corner),
                         film = barFilm.value,
                         marks = if (serverUpdateWaits) updateMarks else emptyMarks,
-                        strip = if (controlling == null) null else { place ->
-                            app.winters.octo.ui.connect.RemoteStrip(
-                                haze,
-                                place.onSizeChanged { stripHeight = with(density) { it.height.toDp() } },
-                                connectModel,
-                            )
+                        strip = when {
+                            controlling != null -> { place ->
+                                app.winters.octo.ui.connect.RemoteStrip(
+                                    haze,
+                                    place.onSizeChanged { stripHeight = with(density) { it.height.toDp() } },
+                                    connectModel,
+                                )
+                            }
+                            offering -> { place ->
+                                app.winters.octo.ui.connect.OfferStrip(
+                                    haze,
+                                    place.onSizeChanged { stripHeight = with(density) { it.height.toDp() } },
+                                    connectModel,
+                                )
+                            }
+                            else -> null
                         },
                     )
                 }

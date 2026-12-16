@@ -164,7 +164,7 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
         )
         val sheet = LocalChoiceSheet.current
         Row(
-            Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -172,6 +172,8 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
                 showDropdown(sheet, OctoStrings.t("search.show"), SearchFilter.entries.map { it.label }, filter.ordinal) { pick(SearchFilter.entries[it]) }
             }, clickLabel = OctoStrings.t("search.choose_show"))
             if (signedIn && LocalOutsideMusic.current.showsOutside) FilterChip(OctoStrings.t("library.only_setting"), libraryOnly) { setLibraryOnly(!libraryOnly) }
+            Spacer(Modifier.weight(1f))
+            app.winters.octo.ui.connect.DevicesButton(compact = true)
         }
         val found = results
         // What the server found, of the kinds the filter shows, less any

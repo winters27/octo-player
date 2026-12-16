@@ -33,8 +33,8 @@ fun barRoom(): Dp = (if (LocalLookKit.current != null) materialDockHeight() + 24
 
 // A tab's big title, on the same line and baseline as every page header's.
 @Composable
-fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
-    PageHeader(text, onBack = null, modifier = modifier)
+fun ScreenTitle(text: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+    PageHeader(text, onBack = null, modifier = modifier, trailing = trailing)
 }
 
 @Composable
