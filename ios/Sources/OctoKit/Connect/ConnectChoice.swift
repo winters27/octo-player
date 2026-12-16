@@ -95,16 +95,16 @@ public enum ConnectWords {
 
     /// The line a finished move shows: where it plays, this device by no name of its own, and what stayed behind.
     public static func moved(_ strings: OctoCatalog, _ result: ConnectTransferResult, to: String, from: String, here: Bool = false) -> String {
-        let playing = here ? strings.get("connect.playing_here") : strings.get("connect.playing_on", ["device": to])
+        let playing = here ? strings.get("connect.playing_on_this_iphone") : strings.get("connect.playing_on", ["device": to])
         var notes = [playing + "."]
         if result.skippedLocalCount > 0 { notes.append(strings.plural("connect.songs_stayed", count: result.skippedLocalCount, ["device": from])) }
         if result.sleepTimerDropped { notes.append(strings.get("connect.sleep_not_moved", ["device": to])) }
         return notes.count == 1 ? playing : notes.joined(separator: " ")
     }
 
-    /// The line on a device another one paused: the music moved only when it did; otherwise the other device simply plays now.
+    /// The line on a device another one paused: the music moved only when it did; otherwise the other device started its own.
     public static func pausedBy(_ strings: OctoCatalog, device: String, moved: Bool) -> String {
-        strings.get(moved ? "connect.moved_to" : "connect.playing_on", ["device": device])
+        strings.get(moved ? "connect.moved_to" : "connect.paused_elsewhere", ["device": device])
     }
 
     /// What a device is doing, under its name: the song, paused, idle or reconnecting.

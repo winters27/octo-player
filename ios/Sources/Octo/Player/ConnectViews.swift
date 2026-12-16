@@ -73,7 +73,8 @@ struct DevicesSheet: View {
                 }
                 section("AirPlay") {
                     Button { airPlay.open() } label: {
-                        row(icon: .cast, name: "AirPlay", detail: route.elsewhere.map { "Playing on \($0)" } ?? "Playing on this iPhone",
+                        row(icon: .cast, name: "AirPlay", detail: route.elsewhere.map { words.get("connect.playing_on", ["device": $0]) }
+                                ?? words.get("connect.playing_on_this_iphone"),
                             badge: nil)
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
                     }

@@ -26,7 +26,7 @@ struct PlaybackSettingsPage: View {
                 ToggleRow(SettingsIndex.remotePauseElsewhere, title: words.get("connect.setting_pause"), isOn: prefs.remotePauseElsewhere,
                           helper: words.get("connect.setting_pause_note"), onChange: settings.setRemotePauseElsewhere)
                 ActionRow(SettingsIndex.connectDeviceName, title: words.get("connect.setting_name"),
-                          trailing: settings.connectDeviceName.isEmpty ? UIDevice.current.name : settings.connectDeviceName) {
+                          helper: words.get("connect.setting_name_note_iphone"), trailing: settings.connectDeviceName.isEmpty ? UIDevice.current.name : settings.connectDeviceName) {
                     nameDraft = settings.connectDeviceName.isEmpty ? UIDevice.current.name : settings.connectDeviceName
                     naming = true
                 }

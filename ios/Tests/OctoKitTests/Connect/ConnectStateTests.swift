@@ -174,7 +174,7 @@ import Testing
         r.command("p2", .pauseSystem(reason: ConnectState.reasonElsewhere, byDeviceName: "PC"))
         #expect(await eventually { r.player.quietPauses == 2 })
         #expect(r.state.target == nil)
-        #expect(r.said == ["Playing on PC"])
+        #expect(r.said == ["Paused here. PC started playing"])
     }
 
     @Test func musicMovedAwayWithRemoteControlOffPausesWithoutControlling() async {
@@ -193,7 +193,7 @@ import Testing
         r.state.moveHere()
         #expect(await eventually { r.state.moving == nil && !r.said.isEmpty })
         #expect(r.transport.transfers.first?.to == "me")
-        #expect(r.said == ["Playing here"])
+        #expect(r.said == ["Playing on this iPhone"])
     }
 
     @Test func theRemotePlayerNeverSeeksOrShowsATotalForAnUnknownLength() {
