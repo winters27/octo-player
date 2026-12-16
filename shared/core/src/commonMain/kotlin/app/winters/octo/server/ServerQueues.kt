@@ -125,11 +125,21 @@ fun resumeSourceName(songId: String?, recorded: String?, others: List<ConnectDev
 enum class OwedSaveStep { Send, Skip, Drop }
 
 // A save owed since `owedAtMs` (this device's clock): dropped after an hour,
-// skipped when the server's saved queue is newer than this device's own last
-// save (both server times), else sent.
-fun owedSaveStep(owedAtMs: Long, nowMs: Long, serverChangedMs: Long?, ownStampMs: Long?): OwedSaveStep {
+// sent when the server's saved queue is this device's own last save by its
+// content (`ownByContent`), skipped when the server's saved queue is newer
+// than the owed time in server time (`owedAtServerMs`, or this device's own
+// last save when that is unknown), else sent.
+fun owedSaveStep(
+    owedAtMs: Long,
+    nowMs: Long,
+    serverChangedMs: Long?,
+    ownStampMs: Long?,
+    ownByContent: Boolean = false,
+    owedAtServerMs: Long? = null,
+): OwedSaveStep {
     if (nowMs - owedAtMs > OWED_SAVE_MAX_AGE_MS) return OwedSaveStep.Drop
-    if (serverChangedMs != null && serverChangedMs > (ownStampMs ?: Long.MIN_VALUE)) return OwedSaveStep.Skip
+    if (ownByContent) return OwedSaveStep.Send
+    if (serverChangedMs != null && serverChangedMs > (owedAtServerMs ?: ownStampMs ?: Long.MIN_VALUE)) return OwedSaveStep.Skip
     return OwedSaveStep.Send
 }
 

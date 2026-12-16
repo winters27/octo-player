@@ -112,6 +112,7 @@ class DesktopConnect(
     private var stationIdsFor: String? = null
     private var viewMono = 0L
     @Volatile private var movedFromHereUntil = 0L
+    @Volatile private var moveInFlight = false
     private var ticker: Job? = null
 
     private val _remoteNow = MutableStateFlow<RemotePlayback?>(null)
@@ -270,8 +271,8 @@ class DesktopConnect(
                 accountKey = key
                 connection = next
                 _supported.value = next?.listsConnect() == true
-                tellOffers()
                 if (switched) offers.setAccount(next?.let { c -> offerFolder(c)?.let { ConnectOfferFiles(it, c.server.address, c.server.username) } })
+                tellOffers()
                 sync()
             }
         }
@@ -497,14 +498,15 @@ class DesktopConnect(
 
     /** Moves the music to [toId], from the device it plays on now; on success, steers it there. */
     fun moveTo(toId: String, fromId: String? = null) {
-        if (_moving.value != null) return
+        if (moveInFlight) return
         val v = controller.view.value
         val s = player.state.value
         val from = ConnectChoice.moveSource(v, remote.targetId, s.playing, s.current != null, fromId)
         val to = v.device(toId)?.name?.ifEmpty { null } ?: otherDevice()
         val fromName = v.device(from)?.name?.ifEmpty { null } ?: otherDevice()
         val here = toId == v.selfDeviceId
-        _moving.value = to
+        moveInFlight = true
+        _moving.value = to.takeUnless { here }
         if (!here) offers.movingTo(to)
         if (from == v.selfDeviceId) movedFromHereUntil = monoNow() + OWN_MOVE_QUIET_MS
         scope.launch {
@@ -517,6 +519,7 @@ class DesktopConnect(
             } finally {
                 slow.cancel()
                 _moving.value = null
+                moveInFlight = false
                 if (!here) offers.movingTo(null)
             }
             if (!result.ok) {

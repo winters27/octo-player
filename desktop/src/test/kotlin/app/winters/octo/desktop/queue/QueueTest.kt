@@ -286,6 +286,64 @@ class QueueTest {
         assertEquals("a queue saved elsewhere since is never overwritten", 3, saves())
     }
 
+    private fun savedOnServer(index: Int, changed: String = "2026-09-28T10:00:00Z") =
+        """"playQueue":{"entry":[${songs.joinToString(",") { songJson(it.id, it.title) }}],"current":"${songs[index].id}","changed":"$changed","changedBy":"Octo"}"""
+
+    @Test
+    fun owedSaveIsSentWhenTheServerHoldsThisComputersOwnLastSave() {
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue")
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player)
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 }
+        server.fail("savePlayQueue", 0, "down")
+        now += 5_000
+        player.pause()
+        waitFor { saves() == 2 }
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue", savedOnServer(1))
+        runBlocking { sync.retryOwed() }
+        assertEquals("the server's newer-looking queue is this computer's own last save", 3, saves())
+    }
+
+    @Test
+    fun owedSaveIsJudgedAgainstWhenItWasOwedInServerTime() {
+        server.fail("savePlayQueue", 0, "down")
+        server.answer("getPlayQueue")
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player)
+        sync.serverNow = { 1_900_000_000_000L }
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 }
+        server.answer("savePlayQueue")
+        server.answer(
+            "getPlayQueue",
+            """"playQueue":{"entry":[${songJson("p1", "One")}],"current":"p1","changed":"2026-09-28T10:00:00Z","changedBy":"Pixel"}""",
+        )
+        runBlocking { sync.retryOwed() }
+        assertEquals("a queue saved elsewhere before the owed change is older, so the owed save goes", 2, saves())
+    }
+
+    @Test
+    fun ownSaveIsKnownAfterARestartWhenTheServerGivesNoTime() {
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue")
+        val first = SilentPlayer(clock = { now })
+        val before = sync(first)
+        before.start()
+        first.play(songs, 2)
+        waitFor { saves() == 1 }
+        before.reset()
+        server.answer("getPlayQueue", savedOnServer(2))
+        val after = sync(SilentPlayer(clock = { now }))
+        after.check(force = true)
+        waitFor { after.saved.value != null }
+        assertTrue("the queue this account saved before it was closed is its own", after.saved.value!!.offer.own)
+    }
+
     @Test
     fun owedSaveDroppedAfterAnHour() {
         var wall = 1_000_000L

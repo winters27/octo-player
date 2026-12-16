@@ -207,6 +207,7 @@ class SilentPlayer(
     }
 
     override fun skipTo(key: Long) {
+        state.value.let { if (it.current != null && !it.playing) personStarts.started(newList = false) }
         synchronized(lock) {
             if (queue.jumpTo(key)) restartAt(0, play = true)
         }

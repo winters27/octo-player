@@ -232,7 +232,7 @@ class ConnectOffersTest {
     private val base = 1_800_000_000_000L
     private val session = 1_799_990_000_000L
 
-    private fun TestScope.rig(startLocal: Boolean = true): Rig {
+    private fun TestScope.rig(startLocal: Boolean = true, clockReads: IntArray = IntArray(1)): Rig {
         val server = Server()
         val controller = ConnectController(backgroundScope, { server }, { ConnectResult.Ok }, { testScheduler.currentTime }, Random(1))
         val started = mutableListOf<ConnectLoadTransfer>()
@@ -245,7 +245,10 @@ class ConnectOffersTest {
             startLocal = { started += it; startLocal },
             takeSaved = { taken += it },
             abandonStart = { abandoned += Unit },
-            wallNow = { base + testScheduler.currentTime },
+            wallNow = {
+                clockReads[0] += 1
+                base + testScheduler.currentTime
+            },
             io = EmptyCoroutineContext,
         )
         return Rig(server, controller, offers, started, taken, abandoned)
@@ -623,6 +626,31 @@ class ConnectOffersTest {
         runCurrent()
         assertEquals(true, took)
         assertEquals(listOf("x_pc" to "s1"), r.server.resumes)
+    }
+
+    @Test
+    fun nothingTicksWhileOnlineAndIdle() = runTest {
+        val clockReads = IntArray(1)
+        val r = rig(clockReads = clockReads)
+        online(r, pc())
+        runCurrent()
+        val before = clockReads[0]
+        advanceTimeBy(5 * 60_000L)
+        runCurrent()
+        assertEquals(ConnectStatus.Online, r.controller.status.value)
+        assertEquals("no loop runs while nothing can change by time alone", before, clockReads[0])
+    }
+
+    @Test
+    fun heldPlacesStopShowingLiveWithinATickOfTheBlip() = runTest {
+        val r = rig()
+        online(r, pc())
+        r.server.frames.trySend(End)
+        runCurrent()
+        assertTrue("just after the drop the held place still plays", r.offers.offer.value is ConnectOffer.Playing)
+        advanceTimeBy(OfferRules.BLIP_MS + ConnectOffers.TICK_MS + 1)
+        runCurrent()
+        assertFalse("past the blip it reads as not live", (r.offers.offer.value as ConnectOffer.Resume).live)
     }
 
     @Test

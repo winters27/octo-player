@@ -83,6 +83,32 @@ class ServerQueuesTest {
     }
 
     @Test
+    fun anOwedSaveIsSentWhenTheServerHoldsThisDevicesOwnLastSave() {
+        val owed = now - 10_000
+        assertEquals(
+            "the server's queue is this device's own last save, whatever its time",
+            OwedSaveStep.Send,
+            owedSaveStep(owed, now, serverChangedMs = now - 5_000, ownStampMs = null, ownByContent = true),
+        )
+        assertEquals(OwedSaveStep.Drop, owedSaveStep(now - OWED_SAVE_MAX_AGE_MS - 1, now, now - 5_000, null, ownByContent = true))
+    }
+
+    @Test
+    fun anOwedSaveIsJudgedAgainstTheOwedTimeInServerTime() {
+        val owed = now - 10_000
+        assertEquals(
+            "a save elsewhere before the owed change is older than it",
+            OwedSaveStep.Send,
+            owedSaveStep(owed, now, serverChangedMs = now - 20_000, ownStampMs = now - 50_000, owedAtServerMs = owed),
+        )
+        assertEquals(
+            "a save elsewhere after the owed change is newer",
+            OwedSaveStep.Skip,
+            owedSaveStep(owed, now, serverChangedMs = now - 5_000, ownStampMs = now - 1_000, owedAtServerMs = owed),
+        )
+    }
+
+    @Test
     fun aSaveIsKnownAsThisDevicesOwnByItsSongsAndPlaceWhenTheServerGivesNoTime() {
         assertTrue(isOwnSaveByContent(saved(null, ids = listOf("a", "b"), index = 1), listOf("a", "b"), 1))
         assertFalse(isOwnSaveByContent(saved(null, ids = listOf("a", "b"), index = 0), listOf("a", "b"), 1))

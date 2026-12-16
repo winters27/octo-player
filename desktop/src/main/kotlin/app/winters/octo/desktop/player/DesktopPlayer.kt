@@ -127,8 +127,8 @@ interface DesktopPlayer : AutoCloseable {
     // them, for every row that shows a song's length.
     val lengths: RealLengths
 
-    // Told by play (a new list) and by resume and togglePlay (when they
-    // start what is loaded), whoever called them.
+    // Told by play (a new list) and by resume, togglePlay and skipTo (when
+    // they start what is loaded), whoever called them.
     val personStarts: PersonStarts
 
     // Where the song is, in milliseconds, right now.

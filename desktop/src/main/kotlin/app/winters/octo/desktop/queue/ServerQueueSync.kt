@@ -71,9 +71,17 @@ fun serverQueueOf(state: PlayerState, positionMs: Long): ServerQueue? {
 class SavedElsewhere(val offer: SavedQueueOffer, internal val remote: RemoteQueue)
 
 // When this account last saved a queue on the server, the server's own
-// time for that save, and the newest offer answered.
+// time for that save, the newest offer answered, and the songs (as a hash)
+// and place of that save, so a server whose answers carry no time still
+// shows its own save as this account's after a restart.
 @Serializable
-private data class SyncMarks(val savedAt: Long = 0, val ownStamp: Long? = null, val answeredAt: Long = 0)
+private data class SyncMarks(
+    val savedAt: Long = 0,
+    val ownStamp: Long? = null,
+    val answeredAt: Long = 0,
+    val sentIdsHash: Int? = null,
+    val sentIndex: Int? = null,
+)
 
 private val json = Json { ignoreUnknownKeys = true }
 
@@ -242,8 +250,9 @@ class ServerQueueSync(
         val since = owedSince ?: return
         if (!owedFailed) return
         val server = connection() ?: return
-        val serverChanged = withContext(io) { runCatching { remote(server) }.getOrNull() }?.changedAt
-        when (owedSaveStep(since, now(), serverChanged, readMarks().ownStamp)) {
+        val found = withContext(io) { runCatching { remote(server) }.getOrNull() }
+        val owedAtServer = since + (serverNow() - now())
+        when (owedSaveStep(since, now(), found?.changedAt, readMarks().ownStamp, isOwnSave(found), owedAtServer)) {
             OwedSaveStep.Send -> save(exact = true)
             OwedSaveStep.Skip, OwedSaveStep.Drop -> {
                 owedSince = null
@@ -309,7 +318,7 @@ class ServerQueueSync(
                 owedFailed = false
                 owedSince = if (player.state.value.playing) now() else null
                 val stamp = serverTime(changed) ?: if (floor) null else runCatching { remote(server) }.getOrNull()?.changedAt
-                updateMarks { it.copy(savedAt = now(), ownStamp = stamp ?: it.ownStamp) }
+                updateMarks { it.copy(savedAt = now(), ownStamp = stamp ?: it.ownStamp, sentIdsHash = queue.ids.hashCode(), sentIndex = queue.index) }
             }
         }
     }
@@ -325,8 +334,7 @@ class ServerQueueSync(
         val current = found?.current ?: return null
         val marks = readMarks()
         if (!shouldOfferSavedQueue(found, marks.ownStamp, marks.answeredAt, serverNow())) return null
-        val sent = lastSent
-        val own = sent != null && isOwnSaveByContent(found, sent.ids, sent.index)
+        val own = isOwnSave(found, marks)
         val offer = SavedQueueOffer(
             trackId = current.id,
             changedMs = found.changedAt ?: return null,
@@ -337,6 +345,16 @@ class ServerQueueSync(
             coverArtId = current.coverArt,
         )
         return SavedElsewhere(offer, found)
+    }
+
+    // Whether the server's saved queue is the one this account sent last, by
+    // its songs and place: the save made since Octo started, else the one
+    // recorded before it was closed.
+    private fun isOwnSave(found: RemoteQueue?, marks: SyncMarks = readMarks()): Boolean {
+        val sent = lastSent
+        if (sent != null) return isOwnSaveByContent(found, sent.ids, sent.index)
+        val hash = marks.sentIdsHash ?: return false
+        return found != null && found.index == marks.sentIndex && found.songs.map { it.id }.hashCode() == hash
     }
 
     private suspend fun remote(server: Connection): RemoteQueue? =

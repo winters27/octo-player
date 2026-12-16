@@ -387,6 +387,7 @@ class EnginePlayer(
     }
 
     override fun skipTo(key: Long) {
+        state.value.let { if (it.current != null && !it.playing) personStarts.started(newList = false) }
         synchronized(lock) {
             val prevPos = if (queue.currentEntry != null && queue.currentEntry?.key != key) positionLocked(engine.heard()) else null
             if (!queue.jumpTo(key)) return

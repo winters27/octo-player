@@ -72,7 +72,7 @@ class ConnectExecutor(
     @Volatile private var generation = 0L
     @Volatile private var ended = StartEnd.Superseded
     @Volatile private var startCommandId: String? = null
-    @Volatile private var loadedGeneration = -1L
+    @Volatile private var inFlightGeneration = -1L
 
     suspend fun run(command: ConnectCommand): ConnectResult {
         val action = command.action
@@ -154,7 +154,7 @@ class ConnectExecutor(
         ended = StartEnd.GivenUp
         startCommandId = null
         generation += 1
-        if (loadedGeneration == gen) stopStart()
+        if (inFlightGeneration == gen) stopStart()
     }
 
     private fun soundingOrWaiting(): Boolean = player.state.value.let { it.playing || it.buffering }
@@ -165,7 +165,7 @@ class ConnectExecutor(
     }
 
     private fun stopStart() {
-        loadedGeneration = -1L
+        inFlightGeneration = -1L
         queueSync.skipNextPauseSave()
         player.pause()
         player.clear()
@@ -233,7 +233,7 @@ class ConnectExecutor(
         val songs = if (first != null) listOf(first) + wanted.drop(1).map(::placeholder) else resolveAll(wanted)
         if (songs.isEmpty()) return ConnectResult.failed("not_found", "Those songs aren't on this server.")
         add(songs)
-        fillLater(songs) { true }
+        fillLater(songs)
         return ConnectResult.Ok
     }
 
@@ -256,7 +256,7 @@ class ConnectExecutor(
             player.play(songs, start, shuffle = action.shuffle == true)
             action.positionMs?.takeIf { it > 0 }?.let(player::seekTo)
         }
-        fillLater(songs) { true }
+        fillLater(songs)
         return result
     }
 
@@ -284,19 +284,24 @@ class ConnectExecutor(
         val command = (origin as? StartOrigin.Command)?.command
         supersede()
         val gen = generation
-        startCommandId = command?.commandId
-        if (command != null) markRemoteStart() else claimPlayback()
-        val wait = load.expiresAtServerMs?.takeIf { command != null }?.let { minOf(soundWaitMs, it - serverNow() - EXPIRY_MARGIN_MS) } ?: soundWaitMs
-        val outcome = CompletableDeferred<ConnectResult>()
-        val job = scope.launch { outcome.complete(load(load, gen, command)) }
-        val left = (wait - (monoNow() - arrived)).coerceAtLeast(0)
-        val result = withTimeoutOrNull(left) { outcome.await() } ?: timedOut(gen)
-        if (!result.ok) {
-            job.cancel()
-            clearRemoteStart()
+        inFlightGeneration = gen
+        try {
+            startCommandId = command?.commandId
+            if (command != null) markRemoteStart() else claimPlayback()
+            val wait = load.expiresAtServerMs?.takeIf { command != null }?.let { minOf(soundWaitMs, it - serverNow() - EXPIRY_MARGIN_MS) } ?: soundWaitMs
+            val outcome = CompletableDeferred<ConnectResult>()
+            val job = scope.launch { outcome.complete(load(load, gen, command)) }
+            val left = (wait - (monoNow() - arrived)).coerceAtLeast(0)
+            val result = withTimeoutOrNull(left) { outcome.await() } ?: timedOut(gen)
+            if (!result.ok) {
+                job.cancel()
+                clearRemoteStart()
+            }
+            if (generation == gen) startCommandId = null
+            return result
+        } finally {
+            if (inFlightGeneration == gen) inFlightGeneration = -1L
         }
-        if (generation == gen) startCommandId = null
-        return result
     }
 
     private fun timedOut(gen: Long): ConnectResult {
@@ -304,7 +309,7 @@ class ConnectExecutor(
         ended = StartEnd.GivenUp
         startCommandId = null
         generation += 1
-        if (loadedGeneration == gen) stopStart()
+        if (inFlightGeneration == gen) stopStart()
         return ConnectResult.failed(ConnectErrorCode.TARGET_SLOW)
     }
 
@@ -317,7 +322,6 @@ class ConnectExecutor(
         if (current?.kind == ConnectTrackKind.RADIO) {
             val found = station(current.stationId, current.stationUuid) ?: return ConnectResult.failed("station_not_found", "This station isn't saved on the server.")
             if (!stillWanted()) return endedEarly()
-            loadedGeneration = gen
             player.personStarts.unprompted { player.play(listOf(found), 0) }
             if (!load.play) {
                 player.pause()
@@ -337,11 +341,10 @@ class ConnectExecutor(
         if (songs[start].duration <= 0) song(ids[start])?.let { songs[start] = it }
         if (!stillWanted()) return endedEarly()
         val saved = SavedQueue(songs, songs.indices.toList(), start, placeNow(load), load.shuffle, repeatOf(load.repeat))
-        loadedGeneration = gen
         if (!load.play) {
             player.restore(saved)
             queueSync.saveNow()
-            fillLater(songs, ::stillWanted)
+            fillLater(songs)
             return ConnectResult.Ok
         }
         player.restore(saved)
@@ -350,7 +353,7 @@ class ConnectExecutor(
         if (!result.ok || !stillWanted()) return result
         if (command != null) carrySleepTimer(load.sleepTimer)
         queueSync.saveNow()
-        fillLater(songs, ::stillWanted)
+        fillLater(songs)
         if (command != null && load.skippedLocalCount > 0) songsStayed(load.skippedLocalCount, load.fromDeviceName.orEmpty())
         return result
     }
@@ -418,12 +421,12 @@ class ConnectExecutor(
         }
     }
 
-    private fun fillLater(songs: List<Song>, wanted: () -> Boolean) {
+    private fun fillLater(songs: List<Song>) {
         val waiting = songs.filter { it.title.isEmpty() }.map { it.id }.distinct()
         if (waiting.isEmpty()) return
         scope.launch {
             val found = resolveAll(waiting)
-            if (found.isNotEmpty() && wanted()) player.fillSongs(found)
+            if (found.isNotEmpty()) player.fillSongs(found)
         }
     }
 

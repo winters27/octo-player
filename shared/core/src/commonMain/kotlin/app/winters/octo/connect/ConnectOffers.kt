@@ -254,16 +254,11 @@ class ConnectOffers(
     private var pending: Job? = null
     private var giveUp: Job? = null
     private var lostClear: Job? = null
+    private var ticker: Job? = null
 
     init {
         controller.addViewListener { viewed(it) }
         scope.launch { controller.status.collect { statusChanged(it) } }
-        scope.launch {
-            while (isActive) {
-                delay(if (status != OfferStatus.Online || moving != null || pending?.isActive == true) TICK_MS else TICK_IDLE_MS)
-                refresh()
-            }
-        }
     }
 
     /** The inputs as they are now. */
@@ -632,14 +627,41 @@ class ConnectOffers(
     }
 
     private fun refresh() {
+        show()
+        keepTicking()
+    }
+
+    private fun show() {
         val input = input()
         _offer.value = deriveOffer(input)
         _earlier.value = earlierPlaces(input)
     }
 
+    /**
+     * Whether the strip can change by time alone within seconds: a move or a tap in flight, held
+     * or cached places under 30 s old, or the short wait before a saved queue shows.
+     */
+    private fun shortWindowOpen(): Boolean {
+        if (!connect) return false
+        if (moving != null || pending?.isActive == true) return true
+        val now = wallNow()
+        fun recent(atMs: Long) = now - atMs <= OfferRules.HELD_OLD_MS
+        if (held?.let { recent(it.atMs) } == true || cached?.let { recent(it.deviceWallMs) } == true) return true
+        return saved != null && status != OfferStatus.Online && notOnlineSince?.let { now - it < OfferRules.SAVED_WAIT_MS } == true
+    }
+
+    private fun keepTicking() {
+        if (ticker?.isActive == true || !shortWindowOpen()) return
+        ticker = scope.launch {
+            while (isActive && shortWindowOpen()) {
+                delay(TICK_MS)
+                show()
+            }
+        }
+    }
+
     companion object {
         const val TICK_MS = 1_000L
-        const val TICK_IDLE_MS = 60_000L
         private val HERE = MovingTo(null)
     }
 }
