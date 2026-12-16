@@ -25,10 +25,14 @@ unsigned_commit() { # WORK
   [ -f "$1/unsigned.from" ] && awk '{print $1}' "$1/unsigned.from" || true
 }
 
-# The ios folder and the store assets workflow of one commit, with Linux line endings.
+# The ios folder, the store assets workflow and the English-text guard with its baseline and catalogs (which
+# release_table_check runs) of one commit, with Linux line endings. A path the commit does not have is left out.
+release_paths=(ios .github/workflows/ios-store-assets.yml scripts/i18n_guard.py scripts/i18n-baseline.json fixtures/i18n)
 export_tree() { # REPO SHA DEST
   mkdir -p "$3"
-  git -c safe.directory='*' -C "$1" archive "$2" ios .github/workflows/ios-store-assets.yml | tar -x -C "$3"
+  local present
+  mapfile -t present < <(git -c safe.directory='*' -C "$1" ls-tree --name-only "$2" -- "${release_paths[@]}")
+  git -c safe.directory='*' -C "$1" archive "$2" "${present[@]}" | tar -x -C "$3"
 }
 
 # Text files with carriage returns, outside the store assets (whose bytes are the Mac's).
@@ -76,6 +80,7 @@ release_symbol_check_ipa() {
 release_table_check() {
   local bin=$1 tree=$2
   [ -f "$bin" ] || { echo "release check: no binary at $bin for the table build" >&2; return 1; }
+  [ -f "$tree/../scripts/i18n_guard.py" ] || { echo "release check: the exported tree has no scripts/i18n_guard.py" >&2; return 1; }
   python3 -I "$tree/../scripts/i18n_guard.py" || { echo "release check: new English text outside the catalog" >&2; return 1; }
   ( cd "$tree" && export PATH=/root/.local/share/swiftly/bin:$PATH && OCTO_KIT_ONLY=1 OCTO_RELEASE_BINARY="$bin" swift test --filter ReleaseBinaryTests ) \
     || { echo "release check: the table build over $bin failed" >&2; return 1; }
