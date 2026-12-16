@@ -157,11 +157,11 @@ private fun WaitingCard(model: ImportModel, service: ImportServiceLink?, pickFil
             }
             Txt(service?.let(::waitingLine) ?: WAITING_ANY_LINE, DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
             Txt(OctoStrings.t("imports.desktop.drop_here"), DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
-            Buttons {
+            ImportButtons {
                 GlazeCapsule(OctoIcons.Download, USE_DOWNLOADED_FILE, pickFile, lit = true)
                 GlazeCapsule(null, PASTE_A_LIST, paste)
             }
-            Buttons {
+            ImportButtons {
                 if (service != null) {
                     RowAction(SHOW_THE_STEPS, model::showSteps, icon = OctoIcons.Info)
                     RowAction(OPEN_TUNEMYMUSIC_AGAIN, { model.openExport(service) }, icon = OctoIcons.Globe)
@@ -191,7 +191,7 @@ private fun SentCard(app: AppState, model: ImportModel, step: ImportStep.Sent) {
                 Txt(step.message, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
             }
             notice?.let { Txt(it, DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE) }
-            Buttons {
+            ImportButtons {
                 if (playable != null) {
                     GlazeCapsule(OctoIcons.Play, ROW_PLAY, { app.playImportList(playable, null) }, lit = true)
                     GlazeCapsule(null, OPEN_THE_LIST, { app.openImportList(playable) })
@@ -207,7 +207,7 @@ private fun SentCard(app: AppState, model: ImportModel, step: ImportStep.Sent) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Buttons(content: @Composable () -> Unit) {
+internal fun ImportButtons(content: @Composable () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.M), verticalArrangement = Arrangement.spacedBy(Space.M)) { content() }
 }
 

@@ -188,7 +188,7 @@ fun GlazeCapsule(
 }
 
 const val CapsuleLines = 2
-val CapsuleLineInset = 4.dp
+val CapsuleLineInset = 10.dp
 
 // A round glass button with a white icon, like Play and Shuffle at the end
 // of a page's control line. A lit one catches a little more light, as any

@@ -53,14 +53,14 @@ internal fun KeepCopiesCard(model: ImportModel, card: KeepCard, pickLists: (() -
             }
             Txt(card.line(), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
             when (card) {
-                is KeepCard.Ready -> Buttons {
+                is KeepCard.Ready -> ImportButtons {
                     GlazeCapsule(OctoIcons.Downloaded, card.keepAllLabel(), model::keepAll, lit = true, enabled = !model.working)
                     pickLists?.let { RowAction(KEEP_PICK_LISTS, it) }
                 }
-                is KeepCard.Approval -> Buttons {
+                is KeepCard.Approval -> ImportButtons {
                     GlazeCapsule(null, card.askLabel(), model::keepAll, lit = true, enabled = !model.working)
                 }
-                is KeepCard.Progress -> Buttons {
+                is KeepCard.Progress -> ImportButtons {
                     GlazeCapsule(null, if (card.paused) KEEP_RESUME else KEEP_PAUSE, if (card.paused) model::resume else model::pause, enabled = !model.working)
                     RowAction(KEEP_STOP, model::stopKeeping, enabled = !model.working)
                 }
