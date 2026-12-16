@@ -1,0 +1,390 @@
+// Octo Connect on this device: the live event stream to the server (reconnecting with backoff,
+// halting for good on a refused sign-in or a removed device), the view of every device of the
+// person, commands sent to another device and their answers, and commands from other devices
+// carried out here one after another and answered. The same rules as the other apps' engine.
+import Foundation
+import Observation
+
+public enum ConnectStatus: Sendable, Equatable {
+    case off, connecting, online, offline, stopped
+}
+
+public enum ConnectStopReason: Sendable, Equatable {
+    case none, signedOut, revoked, turnedOff, left
+}
+
+/// Every device of the person as this device last heard, with each one's clock anchor.
+public struct ConnectView: Sendable, Equatable {
+    public var selfDeviceId = ""
+    public var activeDeviceId: String?
+    public var activeRevision: Int64 = 0
+    public var serverNowMs: Int64 = 0
+    public var devices: [ConnectDevice] = []
+    public var anchors: [String: ConnectAnchor] = [:]
+    public var full = false
+
+    public init(selfDeviceId: String = "", activeDeviceId: String? = nil, activeRevision: Int64 = 0, serverNowMs: Int64 = 0,
+                devices: [ConnectDevice] = [], anchors: [String: ConnectAnchor] = [:], full: Bool = false) {
+        self.selfDeviceId = selfDeviceId
+        self.activeDeviceId = activeDeviceId
+        self.activeRevision = activeRevision
+        self.serverNowMs = serverNowMs
+        self.devices = devices
+        self.anchors = anchors
+        self.full = full
+    }
+
+    public func device(_ id: String?) -> ConnectDevice? {
+        guard let id else { return nil }
+        return devices.first { $0.deviceId == id }
+    }
+
+    public var me: ConnectDevice? { device(selfDeviceId) }
+    public var others: [ConnectDevice] { devices.filter { $0.deviceId != selfDeviceId } }
+    public var active: ConnectDevice? { device(activeDeviceId) }
+}
+
+/// How a command, sent or carried out, went.
+public struct ConnectResult: Sendable, Equatable {
+    public var ok: Bool
+    public var errorCode: String?
+    public var message: String?
+    public var commandId = ""
+
+    public init(ok: Bool, errorCode: String? = nil, message: String? = nil, commandId: String = "") {
+        self.ok = ok
+        self.errorCode = errorCode
+        self.message = message
+        self.commandId = commandId
+    }
+
+    public static let done = ConnectResult(ok: true)
+
+    public static func failed(_ code: String, _ message: String? = nil) -> ConnectResult {
+        ConnectResult(ok: false, errorCode: code, message: message)
+    }
+}
+
+@MainActor
+@Observable
+public final class ConnectController {
+    public static let ackTimeoutMs: Int64 = 4_000
+    public static let seenMax = 64
+    public static let backoffMs: [Int64] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
+    private static let finalStops: Set<ConnectStopReason> = [.signedOut, .revoked, .turnedOff]
+
+    public private(set) var status: ConnectStatus = .off
+    public private(set) var view = ConnectView()
+    public private(set) var stopReason: ConnectStopReason = .none
+
+    @ObservationIgnored public let time: ConnectTime
+    /// Where the controller reaches the server now; nil while signed out or turned off.
+    @ObservationIgnored public var transport: @MainActor () -> ConnectTransport?
+    /// What this device does with a command from another device or the server.
+    @ObservationIgnored public var onCommand: @MainActor (ConnectCommand) async -> ConnectResult
+    @ObservationIgnored private let random: @MainActor () -> Double
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var running = false
+    @ObservationIgnored private var attempt = 0
+    @ObservationIgnored private var waiting: [String: AckWait] = [:]
+    @ObservationIgnored private var seen: [String] = []
+    @ObservationIgnored private var inbox: AsyncStream<ConnectCommand>.Continuation?
+    @ObservationIgnored private var worker: Task<Void, Never>?
+    @ObservationIgnored private var commandCount = 0
+    @ObservationIgnored private var viewListeners: [@MainActor (ConnectView) -> Void] = []
+    @ObservationIgnored private var statusListeners: [@MainActor (ConnectStatus) -> Void] = []
+
+    public init(transport: @escaping @MainActor () -> ConnectTransport?, onCommand: @escaping @MainActor (ConnectCommand) async -> ConnectResult,
+                time: ConnectTime = SystemConnectTime(), random: @escaping @MainActor () -> Double = { Double.random(in: 0..<1) }) {
+        self.transport = transport
+        self.onCommand = onCommand
+        self.time = time
+        self.random = random
+    }
+
+    public var isOnline: Bool { status == .online }
+
+    public func addViewListener(_ listener: @escaping @MainActor (ConnectView) -> Void) {
+        viewListeners.append(listener)
+    }
+
+    public func addStatusListener(_ listener: @escaping @MainActor (ConnectStatus) -> Void) {
+        statusListeners.append(listener)
+    }
+
+    public func start() {
+        if running { return }
+        running = true
+        stopReason = .none
+        attempt = 0
+        startWorker()
+        open()
+    }
+
+    /// Opens the stream again at once, as after coming online or waking from sleep.
+    public func reconnect() {
+        guard running else {
+            resume()
+            return
+        }
+        attempt = 0
+        open()
+    }
+
+    /// Starts again after a stop that was not final (a network drop or the app away).
+    public func resume() {
+        if running {
+            if status != .online { reconnect() }
+            return
+        }
+        if Self.finalStops.contains(stopReason) { return }
+        start()
+    }
+
+    /// Stops the stream; a later `resume` starts it again unless the reason is final.
+    public func stop(_ reason: ConnectStopReason = .turnedOff) {
+        halt(reason == .turnedOff || reason == .left ? .off : .stopped, reason)
+    }
+
+    /// Signs this device off at once, so the others stop showing it. `via` is the server to sign
+    /// off from when the transport already reads as off (Remote control just turned off).
+    public func leave(via: ConnectTransport? = nil) async {
+        let wasOn = running || status == .online
+        let t = via ?? transport()
+        halt(.off, .left)
+        guard wasOn, let t else { return }
+        try? await t.leave()
+    }
+
+    /// A different person signed in: forget this one's devices and commands, and sign off.
+    public func switchAccount() async {
+        await leave()
+        seen.removeAll()
+        stopReason = .none
+    }
+
+    public func command(_ target: String, _ action: ConnectAction, commandId: String = "") async -> ConnectResult {
+        let id = commandId.isEmpty ? newCommandId() : commandId
+        guard status == .online, let t = transport() else { return ConnectResult(ok: false, errorCode: "not_connected", commandId: id) }
+        let wait = AckWait()
+        waiting[id] = wait
+        defer { if waiting[id] === wait { waiting[id] = nil } }
+        do {
+            let reply = try await t.command(target: target, commandId: id, action: action)
+            guard reply.accepted else {
+                return ConnectResult(ok: false, errorCode: reply.errorCode ?? "failed", message: reply.message, commandId: id)
+            }
+            let clock = time
+            let timer = Task { @MainActor in
+                do {
+                    try await clock.sleep(ms: Self.ackTimeoutMs)
+                    wait.finish(.failed("timeout"))
+                } catch {}
+            }
+            var result = await wait.result()
+            timer.cancel()
+            result.commandId = id
+            return result
+        } catch {
+            let stops = connectStops(error)
+            if stops { halt(.stopped, .signedOut) }
+            return ConnectResult(ok: false, errorCode: stops ? "signed_out" : "unreachable", commandId: id)
+        }
+    }
+
+    public func transfer(to: String, from: String?, play: Bool = true) async -> ConnectTransferResult {
+        guard let t = transport() else { return ConnectTransferResult(ok: false, errorCode: "not_connected") }
+        do {
+            return try await t.transfer(to: to, from: from, play: play)
+        } catch {
+            if connectStops(error) { halt(.stopped, .signedOut) }
+            return ConnectTransferResult(ok: false, errorCode: "unreachable")
+        }
+    }
+
+    /// Sends this device's report; nothing while the stream is not online.
+    @discardableResult
+    public func publish(_ report: ConnectReport) async -> ConnectStateReply? {
+        guard status == .online, let t = transport() else { return nil }
+        do {
+            return try await t.report(report)
+        } catch {
+            if connectStops(error) { halt(.stopped, .signedOut) }
+            return nil
+        }
+    }
+
+    private func newCommandId() -> String {
+        commandCount += 1
+        let salt = String(0x1000 + Int(random() * Double(0xFFFF - 0x1000)), radix: 16)
+        return "k\(String(time.wallMs(), radix: 36))-\(commandCount)-\(salt)"
+    }
+
+    private func open() {
+        loop?.cancel()
+        loop = Task { [weak self] in await self?.stream() }
+    }
+
+    private func stream() async {
+        while running && !Task.isCancelled {
+            guard let t = transport() else {
+                halt(.stopped, .signedOut)
+                return
+            }
+            if status != .online { setStatus(.connecting) }
+            do {
+                for try await event in t.events() {
+                    if Task.isCancelled { return }
+                    try handle(event)
+                }
+            } catch is RevokedStream {
+                halt(.stopped, .revoked)
+                return
+            } catch {
+                if Task.isCancelled { return }
+                if connectStops(error) {
+                    halt(.stopped, .signedOut)
+                    return
+                }
+            }
+            if !running || Task.isCancelled { return }
+            dropped()
+            let base = Self.backoffMs[min(attempt, Self.backoffMs.count - 1)]
+            attempt += 1
+            do {
+                try await time.sleep(ms: Int64(Double(base) * (0.8 + random() * 0.4)))
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func handle(_ event: ConnectEvent) throws {
+        switch event {
+        case .snapshot(let devices):
+            attempt = 0
+            setStatus(.online)
+            apply(devices, full: true)
+        case .devices(let devices):
+            apply(devices, full: false)
+        case .commandAck(let ack):
+            waiting[ack.commandId]?.finish(ConnectResult(ok: ack.ok, errorCode: ack.errorCode, message: ack.message, commandId: ack.commandId))
+        case .command(let command):
+            received(command)
+        case .revoked:
+            throw RevokedStream()
+        }
+    }
+
+    private func apply(_ payload: ConnectDevices, full: Bool) {
+        let before = view
+        let devices = full ? payload.devices : Self.mergeDevices(before.devices, payload.devices)
+        let now = time.monoMs()
+        var anchors: [String: ConnectAnchor] = [:]
+        for device in devices { anchors[device.deviceId] = ConnectClock.anchor(device, serverNowMs: payload.serverNowMs, monoMs: now) }
+        publishView(ConnectView(selfDeviceId: payload.selfDeviceId ?? before.selfDeviceId, activeDeviceId: payload.activeDeviceId,
+                                activeRevision: payload.activeRevision, serverNowMs: payload.serverNowMs, devices: devices, anchors: anchors,
+                                full: full))
+    }
+
+    private func publishView(_ next: ConnectView) {
+        view = next
+        for listener in viewListeners { listener(next) }
+    }
+
+    private func received(_ command: ConnectCommand) {
+        if seen.contains(command.commandId) { return }
+        seen.append(command.commandId)
+        if seen.count > Self.seenMax { seen.removeFirst(seen.count - Self.seenMax) }
+        if case .pauseSystem = command.action {
+            let run = onCommand
+            Task { @MainActor in _ = await run(command) }
+            return
+        }
+        inbox?.yield(command)
+    }
+
+    private func startWorker() {
+        if worker != nil { return }
+        let (commands, continuation) = AsyncStream<ConnectCommand>.makeStream()
+        inbox = continuation
+        worker = Task { [weak self] in
+            for await command in commands {
+                guard let self else { return }
+                let result = await self.onCommand(command)
+                guard !Task.isCancelled, let t = self.transport() else { continue }
+                try? await t.ack(commandId: command.commandId, fromDeviceId: command.fromDeviceId, ok: result.ok, errorCode: result.errorCode,
+                                 message: result.message)
+            }
+        }
+    }
+
+    /// The stream dropped: offline first, then the view empties, so nothing reads an empty list as everyone gone.
+    private func dropped() {
+        setStatus(.offline)
+        if !view.devices.isEmpty { publishView(ConnectView(selfDeviceId: view.selfDeviceId)) }
+    }
+
+    private func halt(_ next: ConnectStatus, _ reason: ConnectStopReason) {
+        running = false
+        stopReason = reason
+        loop?.cancel()
+        loop = nil
+        worker?.cancel()
+        worker = nil
+        inbox?.finish()
+        inbox = nil
+        let pending = waiting.values
+        waiting = [:]
+        for wait in pending { wait.finish(.failed("not_connected")) }
+        publishView(ConnectView())
+        setStatus(next)
+    }
+
+    private func setStatus(_ next: ConnectStatus) {
+        guard status != next else { return }
+        status = next
+        for listener in statusListeners { listener(next) }
+    }
+
+    /// A devices update leaves a device's queue out when it did not change: keep the one already held.
+    public static func mergeDevices(_ previous: [ConnectDevice], _ incoming: [ConnectDevice]) -> [ConnectDevice] {
+        var before: [String: ConnectDevice] = [:]
+        for device in previous { before[device.deviceId] = device }
+        return incoming.map { device in
+            guard let old = before[device.deviceId], device.queueTrackIds == nil, old.queueRevision == device.queueRevision else { return device }
+            var kept = device
+            kept.queueTrackIds = old.queueTrackIds
+            kept.localTrackOffsets = old.localTrackOffsets
+            kept.queueTracks = old.queueTracks
+            return kept
+        }
+    }
+}
+
+private struct RevokedStream: Error {}
+
+/// One sent command's answer: kept if it comes before anyone waits, handed over once.
+@MainActor
+private final class AckWait {
+    private var answer: ConnectResult?
+    private var waiter: CheckedContinuation<ConnectResult, Never>?
+
+    func finish(_ result: ConnectResult) {
+        guard answer == nil else { return }
+        answer = result
+        waiter?.resume(returning: result)
+        waiter = nil
+    }
+
+    func result() async -> ConnectResult {
+        if let answer { return answer }
+        return await withCheckedContinuation { continuation in
+            if let answer {
+                continuation.resume(returning: answer)
+            } else {
+                waiter = continuation
+            }
+        }
+    }
+}

@@ -89,8 +89,13 @@ public final class SleepTimer {
 
     /// Replaces any timer that is already set.
     public func start(minutes: Int) {
+        start(forMs: minutes * 60_000)
+    }
+
+    /// Replaces any timer with one that ends `ms` from now, as a timer moved from another device carries it.
+    public func start(forMs ms: Int) {
         stopTicker()
-        endsAt = clock.now() + minutes * 60_000
+        endsAt = clock.now() + max(0, ms)
         let first = tick()
         if first > 0 { schedule(after: first) }
     }

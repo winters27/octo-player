@@ -1,0 +1,276 @@
+// Stand-ins for Octo Connect's tests: virtual time that only moves when a test moves it, a
+// pretend server whose event stream the test feeds, and a pretend player.
+import Foundation
+@testable import OctoKit
+
+/// Time that stands still until `advance`: each sleeper due on the way wakes at its own moment,
+/// and what it does then runs before time moves on.
+final class VirtualTime: ConnectTime, @unchecked Sendable {
+    private struct Sleeper {
+        let id: Int
+        let at: Int64
+        let wake: CheckedContinuation<Void, Error>
+    }
+
+    private let lock = NSLock()
+    private var now: Int64 = 0
+    var wallBase: Int64 = 1_000
+    private var sleepers: [Sleeper] = []
+    private var cancelled: Set<Int> = []
+    private var nextId = 0
+
+    func monoMs() -> Int64 { lock.withLock { now } }
+
+    func wallMs() -> Int64 { lock.withLock { wallBase + now } }
+
+    func sleep(ms: Int64) async throws {
+        let (id, at) = lock.withLock { () -> (Int, Int64) in
+            nextId += 1
+            return (nextId, now + max(0, ms))
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (wake: CheckedContinuation<Void, Error>) in
+                let early: Bool = lock.withLock {
+                    if cancelled.remove(id) != nil { return true }
+                    sleepers.append(Sleeper(id: id, at: at, wake: wake))
+                    return false
+                }
+                if early { wake.resume(throwing: CancellationError()) }
+            }
+        } onCancel: {
+            let found: CheckedContinuation<Void, Error>? = lock.withLock {
+                if let index = sleepers.firstIndex(where: { $0.id == id }) { return sleepers.remove(at: index).wake }
+                cancelled.insert(id)
+                return nil
+            }
+            found?.resume(throwing: CancellationError())
+        }
+    }
+
+    var waiting: Int { lock.withLock { sleepers.count } }
+
+    @MainActor
+    func advance(_ ms: Int64) async {
+        let target = lock.withLock { now + ms }
+        await drainMain()
+        while true {
+            let due: Sleeper? = lock.withLock {
+                guard let next = sleepers.filter({ $0.at <= target }).min(by: { ($0.at, $0.id) < ($1.at, $1.id) }) else { return nil }
+                sleepers.removeAll { $0.id == next.id }
+                now = max(now, next.at)
+                return next
+            }
+            guard let due else { break }
+            due.wake.resume()
+            await drainMain()
+        }
+        lock.withLock { now = target }
+        await drainMain()
+    }
+}
+
+/// Lets the main actor's waiting work run.
+@MainActor
+func drainMain() async {
+    for _ in 0..<60 { await Task.yield() }
+}
+
+/// Waits a little real time for a check to hold, for work that leaves the main actor.
+@MainActor
+func eventually(_ check: @MainActor () -> Bool) async -> Bool {
+    for _ in 0..<300 {
+        if check() { return true }
+        await drainMain()
+        try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    return check()
+}
+
+/// A pretend Octo server. Frames sent while no stream is open wait for the next one, as a real
+/// server's would be read once the app connects.
+@MainActor
+final class FakeConnect: ConnectTransport {
+    enum Frame {
+        case event(ConnectEvent)
+        case end
+        case fail(Error)
+    }
+
+    var opened = 0
+    var commands: [(target: String, id: String, action: ConnectAction)] = []
+    var acks: [(id: String, from: String?, ok: Bool, code: String?)] = []
+    var reports: [ConnectReport] = []
+    var transfers: [(to: String, from: String?)] = []
+    var transferAnswer = ConnectTransferResult(ok: true)
+    var accept = true
+    var left = 0
+    private var open: AsyncThrowingStream<ConnectEvent, Error>.Continuation?
+    private var pending: [Frame] = []
+
+    func events() -> AsyncThrowingStream<ConnectEvent, Error> {
+        opened += 1
+        let (stream, continuation) = AsyncThrowingStream<ConnectEvent, Error>.makeStream()
+        open = continuation
+        let waiting = pending
+        pending = []
+        for frame in waiting { deliver(frame) }
+        return stream
+    }
+
+    func send(_ event: ConnectEvent) { deliver(.event(event)) }
+
+    func end() { deliver(.end) }
+
+    func fail(_ error: Error) { deliver(.fail(error)) }
+
+    private func deliver(_ frame: Frame) {
+        guard let open else {
+            pending.append(frame)
+            return
+        }
+        switch frame {
+        case .event(let event): open.yield(event)
+        case .end:
+            open.finish()
+            self.open = nil
+        case .fail(let error):
+            open.finish(throwing: error)
+            self.open = nil
+        }
+    }
+
+    func devices() async throws -> ConnectDevices { ConnectDevices() }
+
+    func report(_ report: ConnectReport) async throws -> ConnectStateReply {
+        reports.append(report)
+        return ConnectStateReply(ok: true)
+    }
+
+    func command(target: String, commandId: String, action: ConnectAction) async throws -> ConnectCommandReply {
+        commands.append((target, commandId, action))
+        return accept ? ConnectCommandReply(accepted: true, commandId: commandId) : ConnectCommandReply(errorCode: "target_offline")
+    }
+
+    func ack(commandId: String, fromDeviceId: String?, ok: Bool, errorCode: String?, message: String?) async throws {
+        acks.append((commandId, fromDeviceId, ok, errorCode))
+    }
+
+    func transfer(to: String, from: String?, play: Bool) async throws -> ConnectTransferResult {
+        transfers.append((to, from))
+        return transferAnswer
+    }
+
+    func leave() async throws { left += 1 }
+}
+
+/// A door a command waits at until the test opens it.
+@MainActor
+final class ConnectGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        for waiter in waiters { waiter.resume() }
+        waiters = []
+    }
+}
+
+/// A pretend player: what another device asks of it is written down, and it plays at once.
+@MainActor
+final class FakeConnectPlayer: ConnectPlayer {
+    var now = LocalNow()
+    var calls: [String] = []
+    var played: [ServerPlay] = []
+    var saves = 0
+    var quietPauses = 0
+    var sleepMs: Int?
+    var playable = true
+    weak var state: ConnectState?
+
+    private func changed() { state?.localChanged() }
+
+    func play() {
+        calls.append("play")
+        now.playing = true
+        changed()
+    }
+
+    func pause() {
+        calls.append("pause")
+        now.playing = false
+        changed()
+    }
+
+    func pauseQuietly() {
+        calls.append("pauseQuietly")
+        quietPauses += 1
+        now.playing = false
+        changed()
+    }
+
+    func next() { calls.append("next") }
+    func previous() { calls.append("previous") }
+    func seek(toMs: Int64) { calls.append("seek \(toMs)") }
+    func setShuffle(_ on: Bool) { calls.append("shuffle \(on)") }
+    func setRepeat(_ wire: String) { calls.append("repeat \(wire)") }
+
+    func jumpTo(index: Int, trackId: String?) -> Bool {
+        calls.append("jump \(index)")
+        return now.queue.indices.contains(index)
+    }
+
+    func moveUpcoming(from: Int, to: Int) -> Bool {
+        calls.append("move \(from) \(to)")
+        return true
+    }
+
+    func remove(index: Int, trackId: String?) -> Bool {
+        calls.append("remove \(index)")
+        return true
+    }
+
+    func clearUpcoming() { calls.append("clear") }
+
+    func playServerSongs(_ request: ServerPlay) async -> Bool {
+        guard playable else { return false }
+        played.append(request)
+        now.loaded = true
+        now.playing = request.play
+        now.queue = request.ids.map { LocalQueueItem($0) }
+        now.index = request.start
+        changed()
+        return true
+    }
+
+    func addServerSongs(_ ids: [String], next: Bool) async -> Bool {
+        calls.append(next ? "playNext \(ids)" : "add \(ids)")
+        return !ids.isEmpty
+    }
+
+    func playStation(id: String?, uuid: String?) async -> Bool {
+        calls.append("station \(id ?? uuid ?? "")")
+        return id != nil
+    }
+
+    func saveQueueNow() { saves += 1 }
+    func cancelSleep() { calls.append("cancelSleep") }
+    func startSleep(forMs: Int) { sleepMs = forMs }
+    func sleepAtEndOfSong() { calls.append("sleepEnd") }
+    func sleepAfterSongs(_ count: Int) { calls.append("sleepSongs \(count)") }
+}
+
+@MainActor
+final class FakeConnectVolume: ConnectVolume {
+    var level = 0.5
+    var muted = false
+    var controllable = true
+
+    func set(_ level: Double) { self.level = level }
+    func setMuted(_ muted: Bool) { self.muted = muted }
+}
