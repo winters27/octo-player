@@ -121,6 +121,10 @@ class LookStage(private val rule: ComposeTestRule, private val softwareOverlays:
         settle()
     }
 
+    // Whether a control named `name` can be pressed on screen now.
+    fun shows(name: String): Boolean =
+        rule.onAllNodes((hasContentDescription(name) or hasText(name)) and hasClickAction()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
     // Presses the control TalkBack reads as starting with `words`.
     fun press(words: String) {
         val described = SemanticsMatcher("described as $words") { node ->

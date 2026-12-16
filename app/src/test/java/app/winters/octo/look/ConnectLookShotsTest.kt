@@ -134,6 +134,7 @@ class ConnectLookShotsTest {
                 isPlaying = true, playWhenReady = true, durationMs = 214_000, controlling = pc.name,
             ),
         )
+        if (!stage.shows(OctoStrings.t("nav.home"))) stage.back()
         stage.tab(OctoStrings.t("nav.home"))
         stage.shoot(folder, "5-bar-controlling")
         stage.openPlayer()
@@ -141,6 +142,7 @@ class ConnectLookShotsTest {
         stage.press(OctoStrings.t("connect.devices") + ",")
         stage.shoot(folder, "7-devices-controlling")
         stage.back()
+        if (!stage.shows(OctoStrings.t("nav.settings"))) stage.back()
 
         stage.tab(OctoStrings.t("nav.settings"))
         stage.tab(OctoStrings.t("nav.settings"))
