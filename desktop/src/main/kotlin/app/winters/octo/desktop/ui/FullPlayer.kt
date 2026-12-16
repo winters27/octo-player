@@ -409,7 +409,7 @@ private fun PlayerColumn(
             Column(Modifier.weight(1f)) {
                 MarkedTitle(song, OctoType.headline, markColor = muted) { Txt(song.title, OctoType.headline, ink, it, maxLines = 2) }
                 val artists = app.artistLinks(song)
-                val artist = song.displayArtist ?: song.artist.orEmpty()
+                val artist = app.artistLine(song)
                 Txt(
                     artist,
                     OctoType.body,

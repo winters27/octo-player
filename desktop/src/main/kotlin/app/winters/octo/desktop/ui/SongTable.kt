@@ -801,7 +801,7 @@ private fun SongRow(
             // One line for a screen reader: the song and its state. The
             // table's keys and the song menu do what the row's links do.
             .clearAndSetSemantics {
-                contentDescription = rowSpeech(row.song, playing, sounding, picked, outside, app.failedSongs[row.song.id], app.realSeconds(row.song))
+                contentDescription = rowSpeech(row.song, playing, sounding, picked, outside, app.failedSongs[row.song.id], app.realSeconds(row.song), app.artistLine(row.song))
                 awtRole = AccessibleRole.LIST_ITEM
                 selected = picked
                 this.focused = focused
@@ -849,10 +849,19 @@ private fun SongRow(
 // What a screen reader says for a row: title (and "explicit" when the
 // small "E" shows after it), artist, album and length, then whether it
 // plays, is picked, is outside the library, or failed.
-internal fun rowSpeech(song: Song, playing: Boolean, sounding: Boolean, picked: Boolean, outside: Boolean, failed: String?, realSeconds: Int? = null): String = buildString {
+internal fun rowSpeech(
+    song: Song,
+    playing: Boolean,
+    sounding: Boolean,
+    picked: Boolean,
+    outside: Boolean,
+    failed: String?,
+    realSeconds: Int? = null,
+    artist: String? = song.displayArtist ?: song.artist,
+): String = buildString {
     append(song.title)
     if (song.isExplicit) append(", explicit")
-    (song.displayArtist ?: song.artist)?.takeIf(String::isNotBlank)?.let { append(", ").append(it) }
+    artist?.takeIf(String::isNotBlank)?.let { append(", ").append(it) }
     song.album?.takeIf(String::isNotBlank)?.let { append(", ").append(it) }
     lengthText(realSeconds ?: song.duration).takeIf(String::isNotBlank)?.let { append(", ").append(it) }
     if (playing) append(if (sounding) ", playing" else ", paused")
@@ -991,7 +1000,7 @@ private fun PickedBar(
 }
 
 @Composable
-internal fun SongArtistLink(app: AppState, song: Song, text: String = song.displayArtist ?: song.artist.orEmpty(), queue: Boolean = false) {
+internal fun SongArtistLink(app: AppState, song: Song, text: String = app.artistLine(song), queue: Boolean = false) {
     val artists = app.artistLinks(song, remember(song) { song.linkedArtists() })
     val link = if (artists.canOpenArtist()) {
         Modifier.pointerHoverIcon(PointerIcon.Hand).tabStop(LocalTabStops.current).clickable(role = Role.Button) { app.openSongArtist(artists) }

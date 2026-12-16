@@ -10,6 +10,13 @@ class ArtistLinksTest {
     private val song = Song("song", artist = band.name, artistId = band.id, albumArtists = listOf(ArtistRef("album", "Other")))
 
     @Test
+    fun theArtistLineUsesWholeNamesInCreditOrder() {
+        assertEquals("As listed", emptyList<ArtistRef>().artistLine("As listed"))
+        assertEquals("As listed", listOf(band).artistLine("As listed"))
+        assertEquals("A, B & C, Guest", listOf(band, ArtistRef(name = "Guest")).artistLine("A"))
+    }
+
+    @Test
     fun aCombinedNameStaysOneLinkEvenOnAnOlderServer() {
         assertEquals(listOf(band), song.linkedArtists())
         assertEquals(listOf(band), song.copy(artists = listOf(band)).linkedArtists())

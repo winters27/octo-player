@@ -535,6 +535,7 @@ private fun QueueRow(
     onRemove: () -> Unit,
 ) {
     val song = entry.song
+    val artist = app.artistLine(song)
     val playing = kind == SectionKind.NowPlaying
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -553,7 +554,7 @@ private fun QueueRow(
                 }
             }
             .clearAndSetSemantics {
-                contentDescription = queueSpeech(song.title, song.displayArtist ?: song.artist, lengthText(song.duration), kind, picked, failed, song.isExplicit)
+                contentDescription = queueSpeech(song.title, artist, lengthText(song.duration), kind, picked, failed, song.isExplicit)
                 selected = picked
                 this.focused = focused
             },
@@ -594,7 +595,6 @@ private fun QueueRow(
                         )
                     }
                 }
-                val artist = song.displayArtist ?: song.artist.orEmpty()
                 val suggested = song.octoSuggestedBy?.trim()?.takeIf(String::isNotEmpty)
                 val meta = if (suggested != null) listOfNotNull(artist.takeIf(String::isNotEmpty), "Suggested by $suggested").joinToString(" · ") else artist
                 SongArtistLink(app, song, meta, queue = true)

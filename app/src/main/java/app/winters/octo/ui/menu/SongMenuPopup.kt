@@ -46,6 +46,7 @@ import app.winters.octo.offline.Reasons
 import app.winters.octo.offline.reasons
 import app.winters.octo.output.OutputChoice
 import app.winters.octo.ui.common.Artwork
+import app.winters.octo.ui.nav.shownArtist
 import app.winters.octo.ui.common.LocalAdoptions
 import app.winters.octo.ui.common.LocalOwnedFinds
 import app.winters.octo.ui.common.GlassMenuAction
@@ -451,7 +452,9 @@ private fun starsLabel(rating: Int): String? = when {
 // The song a menu is about: small artwork, its title and artist.
 @Composable
 internal fun SongHeader(song: TrackEntity) {
-    GlassMenuHeader(song.title, song.artist) { Artwork(song.artwork, 40.dp, shape = RoundedCornerShape(6.dp)) }
+    GlassMenuHeader(song.title, shownArtist(song.id, song.artist, song.sourceId)) {
+        Artwork(song.artwork, 40.dp, shape = RoundedCornerShape(6.dp))
+    }
 }
 
 // Five stars for rating a song. A tap sets the rating; tapping the star it

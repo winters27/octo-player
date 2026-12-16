@@ -96,6 +96,8 @@ class SongActionsTest {
         play(4, two.copy(isExternal = true), audible = false)
         play(5, song)
         waitFor { app.artistLinks(song) == credits }
+        assertEquals("A, B", app.artistLine(song))
+        assertEquals("Radiohead", app.artistLine(one))
         playback.value = playback.value.copy(playing = false, soundPlaying = false)
         play(5, song)
         assertEquals(listOf(song.id), callsTo("getSong").map { it.url.queryParameter("id") })
@@ -104,6 +106,7 @@ class SongActionsTest {
         playback.value = PlayerState()
         app.forgetArtists(setOf(song.id))
         assertEquals(listOf(lead), app.artistLinks(song))
+        assertEquals("Radiohead", app.artistLine(song))
     }
 
     @Test

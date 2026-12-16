@@ -62,6 +62,7 @@ import app.winters.octo.desktop.search.COMMAND_MARK
 import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.playback.PlayingArtists
 import app.winters.octo.catalog.linkedArtists
+import app.winters.octo.catalog.artistLine
 import app.winters.octo.desktop.system.isOpenedFile
 import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.playback.QueueSource
@@ -864,6 +865,11 @@ class AppState(
     internal fun artistLinks(song: Song, listed: List<ArtistRef> = song.linkedArtists()): List<ArtistRef> {
         if (!song.isExternal || listed.size > 1) return listed
         return learnedArtists[song.id] ?: listed
+    }
+
+    internal fun artistLine(song: Song): String {
+        val listed = song.displayArtist ?: song.artist.orEmpty()
+        return if (song.isExternal) artistLinks(song).artistLine(listed) else listed
     }
 
     private fun startArtists(connection: Connection) {

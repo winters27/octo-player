@@ -74,6 +74,7 @@ import app.winters.octo.playback.QueueEntry
 import app.winters.octo.playback.queueSourceTitle
 import app.winters.octo.playback.sourceRuns
 import app.winters.octo.ui.common.Artwork
+import app.winters.octo.ui.nav.LocalLearnedArtists
 import app.winters.octo.ui.common.DragHandle
 import app.winters.octo.ui.common.RemoveBackground
 import app.winters.octo.ui.common.asLength
@@ -539,7 +540,7 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (N
     val openArtist = songArtistAction(entry.trackId, online, onOpen = onOpen)
     GlassMenuPage(
         header = {
-            GlassMenuHeader(entry.title, entry.artist) {
+            GlassMenuHeader(entry.title, LocalLearnedArtists.current.line(entry.trackId, entry.artist)) {
                 Artwork(entry.artwork, 40.dp, shape = RoundedCornerShape(6.dp), outside = isOutsideLibrary(entry.trackId))
             }
             GlassMenuSeparator()
@@ -581,7 +582,8 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (N
 @Composable
 private fun SongLine(entry: QueueEntry, modifier: Modifier = Modifier, handle: Modifier? = null, suggestedBy: String? = null) {
     val by = suggestedBy?.trim()?.takeIf(String::isNotEmpty)
-    val subtitle = if (by != null) listOfNotNull(entry.artist.takeIf(String::isNotBlank), "Suggested by $by").joinToString(" · ") else entry.artist
+    val artist = LocalLearnedArtists.current.line(entry.trackId, entry.artist)
+    val subtitle = if (by != null) listOfNotNull(artist.takeIf(String::isNotBlank), "Suggested by $by").joinToString(" · ") else artist
     Row(
         modifier.fillMaxWidth().height(56.dp),
         verticalAlignment = Alignment.CenterVertically,

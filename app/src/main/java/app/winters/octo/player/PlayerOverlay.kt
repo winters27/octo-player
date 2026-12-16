@@ -136,6 +136,8 @@ import app.winters.octo.catalog.isFind
 import app.winters.octo.ui.nav.AlbumRoute
 import app.winters.octo.ui.menu.songArtistAction
 import app.winters.octo.ui.nav.OnlineSongLinks
+import app.winters.octo.catalog.artistLine
+import app.winters.octo.ui.nav.withShownArtist
 import app.winters.octo.design.AccentFill
 import app.winters.octo.design.artworkRim
 import app.winters.octo.design.GlassPopup
@@ -504,7 +506,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
     val controls: @Composable (Boolean) -> Unit = { roomy ->
         with(player) { Controls(now, model, calm, lyricsOpen, onClose, onOpen, onOpenQueue, onOpenRadioMix, onOpenSleep, onOpenSpeed, roomy) }
     }
-    val lyricsBar: @Composable () -> Unit = { LyricsBar(now, model, onChooseLyrics, onClose, Modifier.bleed(LyricsBarBleed)) }
+    val lyricsBar: @Composable () -> Unit = { LyricsBar(now.withShownArtist(), model, onChooseLyrics, onClose, Modifier.bleed(LyricsBarBleed)) }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -1215,6 +1217,7 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, 
         label = "song title",
     ) { song ->
         val openArtist = songArtistAction(song.trackId, links, onOpen = onOpen)
+        val artists = links?.takeIf { it.trackId == song.trackId }?.artists.orEmpty()
         Column(Modifier.fillMaxWidth()) {
             // A long title scrolls; the "E" stays put after it.
             SongTitle(
@@ -1228,7 +1231,7 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, 
             )
             Text(
                 // While a play starts, the words say so in the artist's place.
-                song.starting ?: song.artist.orEmpty(),
+                song.starting ?: artists.artistLine(song.artist.orEmpty()),
                 style = OctoType.body,
                 // The title's white a step back, which reads at 4.5:1 or
                 // better on the player's colors, where the accent ink did not.

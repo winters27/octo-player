@@ -1,6 +1,9 @@
 package app.winters.octo.ui.nav
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import app.winters.octo.catalog.FIND_PREFIX
+import app.winters.octo.catalog.artistLine
 import app.winters.octo.catalog.OnlineDao
 import app.winters.octo.catalog.OnlineSongEntity
 import app.winters.octo.catalog.isFind
@@ -8,11 +11,32 @@ import app.winters.octo.catalog.readCredits
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.playback.FindMap
+import app.winters.octo.playback.NowPlaying
 import app.winters.octo.subsonic.ArtistRef
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+
+// One subscription for all visible rows. Looking at a list never reads a song.
+internal data class LearnedArtists(val sourceId: String?, val credits: Map<String, List<ArtistRef>>) {
+    fun line(id: String?, artist: String, source: String? = sourceId): String {
+        if (source != sourceId || id == null || !isFind(id)) return artist
+        return credits[id.removePrefix(FIND_PREFIX)]?.artistLine(artist) ?: artist
+    }
+}
+
+internal val LocalLearnedArtists = compositionLocalOf { LearnedArtists(null, emptyMap()) }
+
+@Composable
+internal fun shownArtist(id: String, artist: String, source: String): String =
+    if (isFind(id)) LocalLearnedArtists.current.line(id, artist, source) else artist
+
+@Composable
+internal fun NowPlaying.withShownArtist(): NowPlaying {
+    val line = LocalLearnedArtists.current.line(trackId, artist.orEmpty())
+    return if (line == artist.orEmpty()) this else copy(artist = line)
+}
 
 internal data class OnlineSongLinks(
     val trackId: String,

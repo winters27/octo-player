@@ -4,6 +4,7 @@ import app.winters.octo.discovery.toFind
 import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.subsonic.Song
 import app.winters.octo.ui.nav.OnlineAlbumRoute
+import app.winters.octo.ui.nav.LearnedArtists
 import app.winters.octo.ui.nav.onlineSongLinks
 import app.winters.octo.ui.nav.ArtistRoute
 import app.winters.octo.ui.nav.OnlineArtistRoute
@@ -63,6 +64,17 @@ class SongActionsTest {
         assertEquals(listOf(ArtistRef("band", "A, B")), onlineSongLinks("one", pending, saved)!!.artists)
         assertNull(onlineSongLinks("other", pending, saved))
         assertNull(onlineSongLinks(null, pending, saved))
+    }
+
+    @Test
+    fun artistLinesChangeOnlyForTheMatchingFindOnItsOwnServer() {
+        val credits = listOf(ArtistRef("a", "A"), ArtistRef("b", "B"))
+        val learned = LearnedArtists("one", mapOf("song" to credits))
+        assertEquals("A, B", learned.line("find:song", "A", "one"))
+        assertEquals("A, B", learned.line("find:song", "A"))
+        assertEquals("A", learned.line("find:song", "A", "two"))
+        assertEquals("A", learned.line("find:other", "A"))
+        assertEquals("A", learned.line("song", "A"))
     }
 
     @Test
