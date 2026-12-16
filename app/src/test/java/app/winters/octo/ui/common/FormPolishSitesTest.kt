@@ -1,5 +1,7 @@
 package app.winters.octo.ui.common
 
+import app.winters.octo.i18n.OctoStrings
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -149,16 +151,18 @@ class FormPolishSitesTest {
         }
         assertTrue(server, server.contains("placeholder = SignInWords.REQUIRED,"))
         assertTrue(family, family.contains("placeholder: String = SignInWords.REQUIRED,"))
-        assertTrue(sheets, sheets.contains("PasswordField(draft.new, \"New password\", placeholder = \"At least \$MIN_PASSWORD characters\")"))
-        val footer = between(sheets, "    // The main answer first and Cancel second", "\n    }\n")
-        assertTrue(footer, footer.indexOf("AccentButton(CHANGE_PASSWORD") in 0 until footer.indexOf("GlazeButton(\"Cancel\""))
+        assertTrue(sheets, sheets.contains("PasswordField(draft.new, OctoStrings.t(\"family.page.new_password\"), placeholder = OctoStrings.pGrouped(\"family.page.at_least\", MIN_PASSWORD))"))
+        val footer = between(sheets, "    // The main answer first and Cancel second", "\n    )\n")
+        assertTrue(footer, footer.indexOf("AccentButton(CHANGE_PASSWORD") in 0 until footer.indexOf("GlazeButton(CANCEL"))
     }
 
     // Red when the join note stumbles again ("on another device on your other
     // phone"), or its last word can wrap alone.
     @Test
     fun theJoinNoteReadsInOneGo() {
-        assertTrue(screen.contains("\"Your invite shows a QR code. So does Sign in on another device, in Octo on your other phone or computer. Scan it, or open its link on this${Char(0xA0)}phone.\""))
-        assertFalse(screen.contains("on another device on your other phone"))
+        assertTrue(screen.contains("FormNote(OctoStrings.t(\"signin.page.join_note\"), JoinedNote, gap = JoinedNoteGap)"))
+        val note = OctoStrings.t("signin.page.join_note")
+        assertEquals("Your invite shows a QR code. So does Sign in on another device, in Octo on your other phone or computer. Scan it, or open its link on this${Char(0xA0)}phone.", note)
+        assertFalse(note.contains("on another device on your other phone"))
     }
 }

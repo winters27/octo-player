@@ -113,7 +113,7 @@ class SignInSitesTest {
         val view = code(scanner)
         listOf(
             "fun QrScanner(onFound: (FamilyLink) -> Unit, onClose: () -> Unit, cancelFocus: FocusRequester)",
-            "GlazeButton(\"Cancel\", onClose, Modifier.focusRequester(cancelFocus), size = ButtonSize.Medium)",
+            "GlazeButton(CANCEL, onClose, Modifier.focusRequester(cancelFocus), size = ButtonSize.Medium, wrap = true)",
             ".pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { if (it.changedToDown()) it.consume() } } }",
             ".focusProperties { onExit = { if (requestedFocusDirection != FocusDirection.Enter && requestedFocusDirection != FocusDirection.Exit) cancelFocusChange() } } .focusGroup()",
             "val LocalQrScanner = staticCompositionLocalOf",
