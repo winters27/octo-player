@@ -461,6 +461,27 @@ class ConnectControllerTest {
     }
 
     @Test
+    fun comingBackAfterFiveMinutesAwayHandsControlBackEvenIfNoCheckRanMeanwhile() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc.copy(playing = false)))
+        runCurrent()
+        var clock = 0L
+        val changes = mutableListOf<RemoteChange>()
+        val remote = ConnectRemote(r.controller, backgroundScope, { clock }, { changes += it })
+        remote.control("pc")
+        remote.setAway(true)
+        clock += 60_000
+        remote.setAway(false)
+        assertEquals("a minute away keeps control", "pc", remote.targetId)
+        remote.setAway(true)
+        clock += ConnectRemote.AWAY_UNLATCH_MS + 1_000
+        remote.setAway(false)
+        assertNull(remote.targetId)
+        assertEquals(RemoteChange.HandedBack("pc", "PC"), changes.last())
+    }
+
+    @Test
     fun aLongListPlaysOnTheOtherDeviceFromTheTappedSong() = runTest {
         val r = rig()
         r.controller.start()

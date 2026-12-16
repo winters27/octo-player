@@ -94,6 +94,7 @@ class ConnectRemote(
 
     /** Whether this device is away (app in the background, screen off), for the hand-back timer. */
     fun setAway(away: Boolean) {
+        if (!away && awaySince != 0L) checkUnlatch()
         awaySince = if (away) monoNow() else 0L
     }
 
