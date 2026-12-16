@@ -169,11 +169,12 @@ internal fun SectionedPage(
     title: String,
     sections: List<PageSection>,
     detail: String? = null,
+    key: String = title,
 ) {
-    val index = shownSection(sections.map { it.key }, shownSections[title])
+    val index = shownSection(sections.map { it.key }, shownSections[key])
     val section = sections.getOrNull(index) ?: return
     fun pick(at: Int) {
-        shownSections[title] = sections[at].key
+        shownSections[key] = sections[at].key
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val withList = maxWidth >= PageSide * 2 + SettingsSize.Nav + Space.Wide + SettingsSize.ColumnMin

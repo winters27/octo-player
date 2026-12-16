@@ -138,6 +138,14 @@ import app.winters.octo.subsonic.access
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.ui.family.FamilyModel
+import app.winters.octo.ui.family.Left
+import app.winters.octo.desktop.player.PlayProblem
+import app.winters.octo.desktop.player.PlayProblemKind
+import app.winters.octo.desktop.player.WebWaits
+import app.winters.octo.ui.imports.webRateLimitWords
+import app.winters.octo.ui.imports.webSkipWords
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.filterNotNull
 import app.winters.octo.ui.imports.ImportModel
 import app.winters.octo.ui.search.withRecent
 import app.winters.octo.desktop.library.PlaylistArtStore
@@ -375,7 +383,9 @@ class AppState(
 
     // Family, on an Octo server with it on: the account's abilities, which song actions and
     // the Family page follow.
-    val family = FamilyModel({ connection?.client }, { connection?.family == true }, scope)
+    val family = FamilyModel({ connection?.client }, { connection?.family == true }, scope, account = { connection?.server?.id })
+
+    var familyStartOpened = false
 
     // The server's Outside music, as the connection in use reports it; an
     // older server, or none, streams and saves.
@@ -869,6 +879,8 @@ class AppState(
         }
         queueSync.start()
         watchProblems()
+        followWebPlays()
+        followFamilyLeft()
         followLive()
         followAnimatedArt()
         followRadioSession()
@@ -927,6 +939,10 @@ class AppState(
         scope.launch {
             player.state.map { it.problem }.distinctUntilChanged().collect { problem ->
                 if (problem == null) return@collect
+                if (problem.kind == PlayProblemKind.WebBusy) {
+                    webBusy(problem)
+                    return@collect
+                }
                 val song = problem.song
                 if (song != null) {
                     failedSongs[song.id] = problem.words
@@ -938,11 +954,34 @@ class AppState(
                 notice = when {
                     song == null -> problem.words
                     isRadio(song.id) -> stoppedLine(song.title, problem.words)
+                    problem.kind == PlayProblemKind.WebGone -> webSkipWords(song.title)
                     else -> skippedLine(song.title, problem.words)
                 }
                 noticeDetail = problem.detail
                 if (song != null && problem.words == PlayFailure.Unreachable.words) askServerAfterFailure()
             }
+        }
+    }
+
+    val webWaits = WebWaits()
+    private var webRetry: Job? = null
+
+    private fun webBusy(problem: PlayProblem) {
+        val song = problem.song ?: return
+        val seconds = webWaits.next()
+        notice = webRateLimitWords(seconds)
+        noticeDetail = problem.detail
+        webRetry?.cancel()
+        webRetry = scope.launch {
+            delay(seconds * 1_000L)
+            val now = player.state.value
+            if (now.problem === problem && now.current?.song?.id == song.id && !now.playing) player.resume()
+        }
+    }
+
+    private fun followWebPlays() {
+        scope.launch {
+            player.state.map { it.soundPlaying && it.current?.song?.isExternal == true }.distinctUntilChanged().collect { heard -> if (heard) webWaits.reset() }
         }
     }
 
@@ -1462,6 +1501,19 @@ class AppState(
     fun signOutOf(id: String) {
         if (id == connection?.server?.id) return signOut()
         scope.launch(start = CoroutineStart.UNDISPATCHED) { accounts.signOut(id) }
+    }
+
+    private fun followFamilyLeft() {
+        scope.launch { snapshotFlow { family.left }.filterNotNull().collect(::familyLeft) }
+    }
+
+    fun familyLeft(left: Left) {
+        family.leftHandled()
+        val shown = connection?.server?.id
+        val id = left.accountId ?: shown
+        val onScreen = id != null && id == shown && switching == null
+        if (id != null) removeServer(id, forgetHere = true)
+        if (onScreen) signInForm = SignInForm(null).also { it.result = true to left.line } else passingNotice(left.line)
     }
 
     // Takes a server off the list. Its songs and playlists stay on the

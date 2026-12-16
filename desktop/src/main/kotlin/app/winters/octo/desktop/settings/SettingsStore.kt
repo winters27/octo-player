@@ -289,6 +289,7 @@ data class SavedServer(
     // The person's own client certificate file, read each time Octo
     // connects; its password is in the system's store, beside its path.
     val certificate: CertFile? = null,
+    val startHidden: Boolean = false,
 )
 
 // A client certificate file where the person keeps it: its full path, and

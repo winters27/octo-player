@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +49,7 @@ import androidx.compose.ui.semantics.awtRole
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import javax.accessibility.AccessibleRole
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -142,7 +144,7 @@ fun GlazeCapsule(
         val ink = if (held) OctoColors.TextPrimary else OctoColors.TextSecondary
         Row(
             modifier
-                .height(height)
+                .heightIn(min = height)
                 .buttonMotion(look, CircleShape, OctoColors.FocusRing)
                 .alpha(if (enabled) 1f else OctoInk.DisabledAlpha)
                 .clip(CircleShape)
@@ -152,19 +154,19 @@ fun GlazeCapsule(
                 .tabStop(LocalTabStops.current)
                 .clickable(interactionSource = interaction, indication = FocusRing(CircleShape), enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = text }
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 12.dp, vertical = CapsuleLineInset),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (icon != null) Glyph(icon, size = IconSize.Table, tint = ink)
-            Txt(text, OctoType.label, ink, control = true)
+            Txt(text, OctoType.label, ink, maxLines = CapsuleLines, align = TextAlign.Center, control = true)
             Glyph(OctoIcons.Chevron, Modifier.rotate(90f), size = IconSize.Inline - Space.Xxs, tint = OctoColors.TextMuted, exact = true)
         }
         return
     }
     Glaze(
         modifier
-            .height(height)
+            .heightIn(min = height)
             .buttonMotion(look, CircleShape, OctoColors.FocusRing)
             .alpha(if (enabled) 1f else OctoInk.DisabledAlpha)
             .hoverable(interaction)
@@ -175,15 +177,18 @@ fun GlazeCapsule(
         light = if (lit || look.hovered || look.pressed) GlazeLight.Lifted else GlazeLight.Rest,
     ) {
         Row(
-            Modifier.padding(horizontal = 22.dp),
+            Modifier.padding(horizontal = 22.dp, vertical = CapsuleLineInset),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (icon != null) Glyph(icon, size = IconSize.Transport)
-            Txt(text, OctoType.label, control = true)
+            Txt(text, OctoType.label, maxLines = CapsuleLines, align = TextAlign.Center, control = true)
         }
     }
 }
+
+const val CapsuleLines = 2
+val CapsuleLineInset = 4.dp
 
 // A round glass button with a white icon, like Play and Shuffle at the end
 // of a page's control line. A lit one catches a little more light, as any

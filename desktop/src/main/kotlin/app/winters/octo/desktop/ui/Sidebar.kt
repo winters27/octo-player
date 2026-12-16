@@ -189,7 +189,7 @@ fun Sidebar(
                 item(key = "p:live-radio") { NavRow(OctoStrings.t("nav.live_radio"), OctoIcons.Radio, lit == SidebarItem.Top(Page.LiveRadio), rail) { go(Page.LiveRadio) } }
                 // Only an Octo server imports; the page itself says when one is too old to.
                 if (app.connection?.isOcto == true) {
-                    item(key = "p:imports") { NavRow(OctoStrings.t("action.import"), OctoIcons.Download, lit == SidebarItem.Top(Page.Imports), rail) { go(Page.Imports) } }
+                    item(key = "p:imports") { NavRow(OctoStrings.t("nav.bring_music"), OctoIcons.Download, lit == SidebarItem.Top(Page.Imports), rail) { go(Page.Imports) } }
                 }
                 // Only while the server has Family on.
                 if (app.connection?.family == true) {

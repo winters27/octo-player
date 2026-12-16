@@ -75,8 +75,13 @@ data class PlayerState(
 )
 
 // Why a song could not play: in plain words for the listener, the song if
-// it was one song's fault, and the engine's own words for the details.
-data class PlayProblem(val words: String, val song: Song? = null, val detail: String? = null)
+// it was one song's fault, the engine's own words for the details, and what
+// kind of trouble it was. A song from the web the server is too busy to
+// fetch (WebBusy) holds the queue at that song; one it could not find on the
+// web (WebGone) is skipped like any other.
+data class PlayProblem(val words: String, val song: Song? = null, val detail: String? = null, val kind: PlayProblemKind = PlayProblemKind.Failed)
+
+enum class PlayProblemKind { Failed, WebBusy, WebGone }
 
 // A queue put aside to come back to: the songs in queue order, the queue
 // positions in the order they play, which one is current and how far into

@@ -21,6 +21,7 @@ import app.winters.octo.desktop.ui.newPlaylist
 import app.winters.octo.playback.SleepState
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.ui.family.FAMILY
+import app.winters.octo.ui.imports.BRING_YOUR_MUSIC
 import app.winters.octo.ui.imports.IMPORT_SERVICE_WORDS
 import kotlinx.coroutines.launch
 import java.text.Normalizer
@@ -51,7 +52,7 @@ fun commandsFor(app: AppState): List<Command> = buildList {
     page("Library health", Page.LibraryHealth, "duplicates missing tags problems")
     if (app.connection?.isOcto == true) {
         val services = app.imports.services?.services.orEmpty().joinToString(" ") { it.name }
-        page("Import", Page.Imports, "get my music move transfer $IMPORT_SERVICE_WORDS $services tunemymusic playlists liked songs file csv txt paste list missing download")
+        page(BRING_YOUR_MUSIC, Page.Imports, "import bring get my music move transfer $IMPORT_SERVICE_WORDS $services tunemymusic playlists liked songs file csv txt paste list missing download")
     }
     page(LIVE_RADIO_NEAR, Page.LiveRadio, "live radio stations fm am local near me nearby internet stream broadcast")
     if (app.connection?.family == true) page(FAMILY, Page.Family, "family members requests devices plan approve")
