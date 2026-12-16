@@ -161,6 +161,7 @@ fun ColumnScope.DevicesMenu(app: AppState, close: () -> Unit) {
                     strings["connect.ready_here"]
                 }
                 DevicesHeading(strings["connect.octo_devices"], heading)
+                MenuSeparator()
                 val selfLoaded = local.current != null
                 listOfNotNull(state.self).plus(state.others).forEach { device ->
                     val choice = ConnectChoice.forRow(device, view.selfDeviceId, view.activeDeviceId, local.playing, selfLoaded, target)
