@@ -495,7 +495,7 @@ private fun SongFace(
                 artwork()
             }
             is SongLead.Number -> Row(Modifier.width(SongRowNumberLeadWidth), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(StarSlotWidth), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.width(StarSlotWidth), contentAlignment = Alignment.CenterEnd) {
                     if (highlight) {
                         Icon(painterResource(OctoIcons.StarFilled), contentDescription = "Most popular", tint = OctoColors.Star, modifier = Modifier.size(StarSize))
                     }

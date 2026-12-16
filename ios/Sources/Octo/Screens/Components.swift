@@ -383,7 +383,7 @@ struct SongRowNumberLead: View {
                         .accessibilityLabel("Most popular")
                 }
             }
-            .frame(width: SongRowMetrics.starPlace, alignment: .leading)
+            .frame(width: SongRowMetrics.starPlace, alignment: .trailing)
             ZStack(alignment: .trailing) {
                 if picked {
                     IconView(.select, size: 22, color: OctoColor.selectedWords)
