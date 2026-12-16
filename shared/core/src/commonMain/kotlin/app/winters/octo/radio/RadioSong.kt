@@ -29,6 +29,8 @@ data class RadioSong(
     internal val composerKeys: Set<String> by lazy { composers.mapNotNullTo(LinkedHashSet(), ::artistKey) }
     internal val genreKeys: List<String> by lazy { genres.map(::searchKey).filter(String::isNotEmpty).distinct() }
     internal val titleKey: String by lazy { searchKey(SongIdentity.parseTitle(title).core) }
+
+    internal val albumKey: String? by lazy { album?.takeIf(String::isNotBlank) }
 }
 
 // One spelling per artist: the main name of a credit, lowercase, accents gone.

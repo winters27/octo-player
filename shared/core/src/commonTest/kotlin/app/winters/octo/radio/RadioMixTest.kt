@@ -128,12 +128,117 @@ class RadioMixTest {
     private val seedSong = song("seed", "A")
     private val plenty = listOf(seedSong) + (1..60).map { song("lib$it", "L$it") }
     private val found = (1..60).map { song("new$it", "S$it", genre = "", year = null) }
+    private val vouching = found + plenty.drop(1)
 
-    private fun kinds(tuning: RadioTuning = RadioTuning(), runs: Int = 200, count: Int = 30): List<String> =
+    private fun kinds(
+        tuning: RadioTuning = RadioTuning(),
+        runs: Int = 200,
+        count: Int = 30,
+        outside: List<RadioSong> = found,
+    ): List<String> =
         (0 until runs).map { run ->
-            mix(listOf(seedSong), plenty, count, seed = run, suggested = found, tuning = tuning)
+            mix(listOf(seedSong), plenty, count, seed = run, suggested = outside + plenty.drop(1), tuning = tuning)
                 .joinToString("") { if (it.startsWith("new")) "O" else "L" }
         }
+
+    private fun outsideShare(radios: List<String>): Double =
+        radios.sumOf { it.count { kind -> kind == 'O' } } / radios.sumOf { it.length }.toDouble()
+
+    @Test
+    fun outsideSongsWithBlankAlbumsKeepTheirShare() {
+        val blank = found.map { it.copy(album = "") }
+        listOf(25, 50, 75, 85).forEach { pct ->
+            val radios = kinds(RadioTuning(discoveryPercent = pct), runs = 100, outside = blank)
+            val share = outsideShare(radios)
+            assertTrue("$pct% $share", share in pct / 100.0 - 0.04..pct / 100.0 + 0.04)
+            if (pct >= 50) assertTrue("$pct% ${radios.filter { "LLL" in it }}", radios.none { "LLL" in it })
+        }
+    }
+
+    @Test
+    fun theSliderMovesTheOutsideShareInStepsAllTheWay() {
+        val blank = found.map { it.copy(album = "") }
+        val shares = listOf(0, 25, 50, 75, 100).map { pct -> outsideShare(kinds(RadioTuning(discoveryPercent = pct), runs = 60, outside = blank)) }
+        assertEquals(0.0, shares.first(), 0.0)
+        assertEquals(1.0, shares.last(), 0.0)
+        assertTrue(shares.toString(), shares.zipWithNext().all { (a, b) -> b > a + 0.15 })
+    }
+
+    @Test
+    fun aBlankAlbumIsNoAlbum() {
+        assertEquals(null, song("s", "A", album = "").albumKey)
+        assertEquals(null, song("s", "A", album = "  ").albumKey)
+        assertEquals("al", song("s", "A", album = "al").albumKey)
+    }
+
+    @Test
+    fun aLibrarySongNoSourceVouchedForWaitsWhileOutsideSongsLast() {
+        val tagged = (1..40).map { song("tag$it", "T$it") }
+        val vouched = (1..10).map { song("v$it", "V$it", genre = "") }
+        val library = listOf(seedSong) + tagged + vouched
+        repeat(50) { run ->
+            val picks = mix(listOf(seedSong), library, 30, seed = run, suggested = found + vouched)
+            assertEquals(30, picks.size)
+            assertTrue(picks.toString(), picks.none { it.startsWith("tag") })
+            assertTrue(picks.toString(), picks.count { it.startsWith("v") } >= 8)
+        }
+    }
+
+    @Test
+    fun aVouchedLibrarySongPlaysWithoutSharingAGenre() {
+        val library = listOf(seedSong, song("other", "B", genre = "Jazz"), song("tag", "C"))
+        assertEquals(listOf("other"), mix(listOf(seedSong), library, 1, suggested = listOf(song("other", "B", genre = "Jazz"))))
+    }
+
+    @Test
+    fun aRadioKeptToTheLibraryFillsFromSongsThatShareAGenre() {
+        val tagged = (1..40).map { song("tag$it", "T$it") }
+        val vouched = (1..5).map { song("v$it", "V$it") }
+        val library = listOf(seedSong) + tagged + vouched
+        val onlyLibrary = RadioTuning(discoveryPercent = 0)
+        repeat(50) { run ->
+            val kept = mix(listOf(seedSong), library, 20, seed = run, suggested = found + vouched, tuning = onlyLibrary)
+            assertEquals(20, kept.size)
+            assertTrue(kept.toString(), kept.none { it.startsWith("new") })
+            assertEquals(kept.toString(), 5, kept.count { it.startsWith("v") })
+            val ownedOnly = mix(listOf(seedSong), library, 20, seed = run, suggested = vouched)
+            assertEquals(20, ownedOnly.size)
+            assertEquals(ownedOnly.toString(), 5, ownedOnly.count { it.startsWith("v") })
+        }
+        val early = (0 until 200).sumOf { run ->
+            mix(listOf(seedSong), library, 20, seed = run, suggested = found + vouched, tuning = onlyLibrary).take(5).count { it.startsWith("v") }
+        }
+        assertTrue(early.toString(), early > 600)
+    }
+
+    @Test
+    fun theLastPlacesFillFromSongsThatShareAGenre() {
+        val tagged = (1..40).map { song("tag$it", "T$it") }
+        val vouched = (1..3).map { song("v$it", "V$it") }
+        val library = listOf(seedSong) + tagged + vouched
+        val picks = mix(listOf(seedSong), library, 30, suggested = found.take(5) + vouched)
+        assertEquals(30, picks.size)
+        assertTrue(picks.take(8).toString(), picks.take(8).none { it.startsWith("tag") })
+    }
+
+    @Test
+    fun songsHeardLatelyWaitBehindFreshFill() {
+        val heard = (1..10).map { song("v$it", "V$it", lastPlayedAt = now - day) }
+        val tagged = (1..40).map { song("tag$it", "T$it") }
+        val library = listOf(seedSong) + heard + tagged
+        repeat(50) { run ->
+            val picks = mix(listOf(seedSong), library, 40, seed = run, suggested = found.take(10) + heard,
+                tuning = RadioTuning(discoveryPercent = 25))
+            assertEquals(40, picks.size)
+            assertTrue(picks.toString(), picks.none { it.startsWith("v") })
+        }
+    }
+
+    @Test
+    fun withoutSuggestionsTheSongsThatShareAGenreMakeTheRadio() {
+        val library = listOf(seedSong) + (1..20).map { song("tag$it", "T$it") }
+        assertEquals(10, mix(listOf(seedSong), library, 10).size)
+    }
 
     @Test
     fun outsideSongsLandAtRandomNotEveryThirdSong() {
@@ -202,7 +307,7 @@ class RadioMixTest {
 
     @Test
     fun aShareTheOutsideSongsCannotReachEndsWithoutABlockOfLibrarySongs() {
-        val few = found.take(35)
+        val few = found.take(35) + plenty.drop(1)
         val radios = (0 until 200).map { run ->
             mix(listOf(seedSong), plenty, 50, seed = run, suggested = few, tuning = RadioTuning(discoveryPercent = 85))
                 .joinToString("") { if (it.startsWith("new")) "O" else "L" }
@@ -237,14 +342,14 @@ class RadioMixTest {
         // last Autoplay batch): the next pick is the library's.
         val before = listOf(song("x1", "X1", genre = "", year = null), song("x2", "X2", genre = "", year = null))
         repeat(200) { run ->
-            val first = mix(listOf(seedSong), plenty, 1, seed = run, suggested = found, before = before).single()
+            val first = mix(listOf(seedSong), plenty, 1, seed = run, suggested = vouching, before = before).single()
             assertTrue(first, first.startsWith("lib"))
         }
         // The phone names the kinds itself, since its `before` holds only
         // library songs.
         repeat(200) { run ->
             val first = radioMix(
-                RadioInput(listOf(seedSong), plenty, found, now = now, beforeOutside = listOf(false, true, true)), 1, Random(run),
+                RadioInput(listOf(seedSong), plenty, vouching, now = now, beforeOutside = listOf(false, true, true)), 1, Random(run),
             ).single().id
             assertTrue(first, first.startsWith("lib"))
         }

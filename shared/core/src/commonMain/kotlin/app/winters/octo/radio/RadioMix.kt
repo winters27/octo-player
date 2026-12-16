@@ -17,9 +17,11 @@ import kotlin.random.Random
 // and who made it. How alike a song is to the seeds is the cosine of the
 // two lists, but only when they share a genre: a shared year or artist
 // lifts a song that already fits and never pulls in one that does not. The
-// server's suggestions add a bonus by their rank. Picks are drawn at random
-// with the better matches favored, then spaced so an album, a title or an
-// artist does not come back too soon. Songs from outside the library land
+// server's suggestions add a bonus by their rank, and when there are any, a
+// library song plays only when a suggestion vouches for it; songs that only
+// share a genre tag fill what is left over. Picks are drawn at random with
+// the better matches favored, then spaced so an album, a title or an artist
+// does not come back too soon. A blank album is no album. Songs from outside the library land
 // at random, at the share the listener chose (see RadioTuning).
 
 // How much each kind of likeness counts. Genre and genre-in-its-era weigh
@@ -166,18 +168,19 @@ fun radioMixPooled(pool: RadioPool, input: RadioInput, count: Int, random: Rando
     val skip = input.exclude + input.seeds.first().id
     val owned = pool.owned
 
-    val fromLibrary = pool.candidates
-    val scored = (input.suggested + fromLibrary).distinctBy { it.id }
-        .filter { it.id !in skip && it.rating != 1 && !isRadioFiller(it.title, it.durationMs, it.genres) }
-        .map { song ->
-            val own = HashMap<String, Double>()
-            features(song, rarity, own)
-            var score = likeness(own, seedFeatures, seedNorm)
-            rank[song.id]?.let { score += SUGGESTED_WEIGHT / (1 + it / RANK_DEPTH) }
-            Scored(song, nudged(song, score, input.now, disliked, input.tuning.favorites))
-        }
-        .filter { it.score > 0 }
-        .sortedByDescending { it.score }
+    val vouched = input.suggested.mapTo(HashSet()) { it.id }
+    val playable = { song: RadioSong -> song.id !in skip && song.rating != 1 && !isRadioFiller(song.title, song.durationMs, song.genres) }
+    val scoreOf = { song: RadioSong ->
+        val own = HashMap<String, Double>()
+        features(song, rarity, own)
+        var score = likeness(own, seedFeatures, seedNorm)
+        rank[song.id]?.let { score += SUGGESTED_WEIGHT / (1 + it / RANK_DEPTH) }
+        Scored(song, nudged(song, score, input.now, disliked, input.tuning.favorites))
+    }
+    fun ranked(songs: List<RadioSong>): List<Scored> =
+        songs.distinctBy { it.id }.filter(playable).map(scoreOf).filter { it.score > 0 }.sortedByDescending { it.score }
+    val tagOnly = if (vouched.isEmpty()) emptyList() else pool.candidates.filter { it.id !in vouched }
+    val scored = ranked(input.suggested + if (vouched.isEmpty()) pool.candidates else emptyList())
     val (fromOwned, found) = scored.partition { it.song.id in owned }
     val discoveryPct = input.tuning.clampedDiscoveryPercent
     val fromNew = if (discoveryPct == 0) emptyList() else found
@@ -196,9 +199,13 @@ fun radioMixPooled(pool: RadioPool, input: RadioInput, count: Int, random: Rando
     }
     val titleGap = radioSpacing(pool.librarySize)
     val gap = (titleGap * input.tuning.variety.scale).roundToInt().coerceAtLeast(2)
+    val spacing = Spacing(gap, titleGap)
+    val reach = input.tuning.adventure.reach
     val beforeOutside = input.beforeOutside ?: input.before.map { it.id !in owned }
-    return pick(known, fromNew.filterNot(heardLately), spare, input.before, count,
-        Spacing(gap, titleGap), input.tuning.discoveryShare, input.tuning.adventure.reach, runOf(beforeOutside), random)
+    val fill = if (discoveryPct == 100) emptyList() else ranked(tagOnly)
+    val (fillFresh, fillLately) = fill.partition { !heardLately(it) }
+    return pick(known, fromNew.filterNot(heardLately), fillFresh.take(keep), spare + fillLately, input.before, count,
+        spacing, input.tuning.discoveryShare, reach, runOf(beforeOutside), random)
 }
 
 // How far apart an album and an artist (`gap`) and a title (`title`) play.
@@ -252,11 +259,13 @@ internal fun outsideDue(share: Double, picked: Int, outside: Int, run: Int, rand
 // Picks in play order from two sorted lists: `known` (the library's) and
 // `discovered` (suggestions the library does not have), keeping about
 // `share` of the picks for the second while it lasts, placed at random
-// (outsideDue). A draw may land as far down a list as `reach` of its
-// total weight.
+// (outsideDue). `fill` (library songs no suggestion vouched for) is drawn,
+// with the same spacing, only when neither list has a song to place. A
+// draw may land as far down a list as `reach` of its total weight.
 private fun pick(
     known: List<Scored>,
     discovered: List<Scored>,
+    fill: List<Scored>,
     spare: List<Scored>,
     before: List<RadioSong>,
     count: Int,
@@ -266,8 +275,8 @@ private fun pick(
     leadRun: Int,
     random: Random,
 ): List<RadioSong> {
-    val all = known + discovered
-    val albums = all.mapNotNullTo(HashSet()) { it.song.album }.size
+    val all = known + discovered + fill
+    val albums = all.mapNotNullTo(HashSet()) { it.song.albumKey }.size
     val artists = all.flatMapTo(HashSet()) { it.song.artistKeys }.size
     val played = before.toMutableList()
     val picked = ArrayList<RadioSong>()
@@ -275,6 +284,7 @@ private fun pick(
     val held = LinkedHashMap<String, Scored>()
     val knownTotal = known.sumOf { it.score }
     val discoveredTotal = discovered.sumOf { it.score }
+    val fillTotal = fill.sumOf { it.score }
     var newPicks = 0
     var run = leadRun
     val share = when {
@@ -309,8 +319,8 @@ private fun pick(
     while (picked.size < count && taken.size < all.size && tries++ < count * 100) {
         val newDue = outsideDue(share, picked.size, newPicks, run, random) && discovered.any { it.song.id !in taken }
         val chosen = (
-            if (newDue) draw(discovered, discoveredTotal) ?: draw(known, knownTotal)
-            else draw(known, knownTotal) ?: draw(discovered, discoveredTotal)
+            if (newDue) draw(discovered, discoveredTotal) ?: draw(known, knownTotal) ?: draw(fill, fillTotal)
+            else draw(known, knownTotal) ?: draw(discovered, discoveredTotal) ?: draw(fill, fillTotal)
             ) ?: continue
         taken += chosen.song.id
         picked += chosen.song
@@ -346,7 +356,8 @@ private fun tooSoon(song: RadioSong, played: List<RadioSong>, spacing: Spacing, 
     val far = minOf(gap + random.nextInt(gap), albums - 1, played.size)
     if (far > 0) {
         val recent = played.subList(played.size - far, played.size)
-        if (recent.any { song.album != null && it.album == song.album }) return true
+        val album = song.albumKey
+        if (album != null && recent.any { it.albumKey == album }) return true
     }
     // The title waits the usual spacing whatever the variety; at Normal it
     // is the album's distance, drawn once.
@@ -370,7 +381,7 @@ private fun genreRarity(songs: List<RadioSong>): Map<String, Double> {
     val albums = HashSet<String>()
     val withGenre = HashMap<String, HashSet<String>>()
     songs.forEach { song ->
-        val album = song.album ?: song.id
+        val album = song.albumKey ?: song.id
         albums += album
         song.genreKeys.forEach { withGenre.getOrPut(it) { HashSet() } += album }
     }

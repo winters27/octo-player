@@ -7,9 +7,11 @@ import Foundation
 // says more), each genre in the song's era, its year, and who made it. How alike a song is to the
 // seeds is the cosine of the two lists, but only when they share a genre: a shared year or artist
 // lifts a song that already fits and never pulls in one that does not. The server's suggestions
-// add a bonus by their rank. Picks are drawn at random with the better matches favored, then
-// spaced so an album, a title or an artist does not come back too soon. Songs from outside the
-// library land at random, at the share the listener chose (see RadioTuning).
+// add a bonus by their rank, and when there are any, a library song plays only when a suggestion
+// vouches for it; songs that only share a genre tag fill what is left over. Picks are drawn at
+// random with the better matches favored, then spaced so an album, a title or an artist does not
+// come back too soon. Songs from outside the library land at random, at the share the listener
+// chose (see RadioTuning).
 
 private let genreWeight = 1.0
 private let eraWeight = 1.0
@@ -109,23 +111,27 @@ public func radioMix(_ input: RadioInput, count: Int, random: inout OctoRandom) 
     let skip = input.exclude.union([firstSeed.id])
     let owned = Set(input.library.map(\.id))
 
-    // Library songs that could fit: sharing a genre or an artist with the seeds.
-    var fromLibrary = input.library.filter { song in
+    var alike = input.library.filter { song in
         song.genreKeys.contains(where: seedGenres.contains) || song.artistKeys.contains(where: seedArtists.contains)
     }
-    if fromLibrary.count > candidateCap { fromLibrary = Array(random.shuffled(fromLibrary).prefix(candidateCap)) }
-    var seen = Set<String>()
-    var candidates: [Scored] = []
-    for song in input.suggested + fromLibrary where seen.insert(song.id).inserted {
-        if skip.contains(song.id) || song.rating == 1 || isRadioFiller(song.title, durationMs: song.durationMs, genres: song.genres) { continue }
-        var own: [String: Double] = [:]
-        features(song, rarity, &own)
-        var score = likeness(own, seedFeatures, seedNorm)
-        if let at = rank[song.id] { score += suggestedWeight / (1 + Double(at) / rankDepth) }
-        let nudgedScore = nudged(song, score, input.now, disliked, input.tuning.favorites)
-        if nudgedScore > 0 { candidates.append(Scored(song, nudgedScore)) }
+    if alike.count > candidateCap { alike = Array(random.shuffled(alike).prefix(candidateCap)) }
+    let vouched = Set(input.suggested.map(\.id))
+    let tagOnly = vouched.isEmpty ? [] : alike.filter { !vouched.contains($0.id) }
+    func ranked(_ songs: [RadioSong]) -> [Scored] {
+        var seen = Set<String>()
+        var candidates: [Scored] = []
+        for song in songs where seen.insert(song.id).inserted {
+            if skip.contains(song.id) || song.rating == 1 || isRadioFiller(song.title, durationMs: song.durationMs, genres: song.genres) { continue }
+            var own: [String: Double] = [:]
+            features(song, rarity, &own)
+            var score = likeness(own, seedFeatures, seedNorm)
+            if let at = rank[song.id] { score += suggestedWeight / (1 + Double(at) / rankDepth) }
+            let nudgedScore = nudged(song, score, input.now, disliked, input.tuning.favorites)
+            if nudgedScore > 0 { candidates.append(Scored(song, nudgedScore)) }
+        }
+        return stableSortedByScore(candidates)
     }
-    let scored = stableSortedByScore(candidates)
+    let scored = ranked(input.suggested + (vouched.isEmpty ? alike : []))
     // Songs the library has and songs it does not are drawn from apart, so the new ones keep
     // their share. Only the library's are trimmed.
     let fromOwned = scored.filter { owned.contains($0.song.id) }
@@ -149,9 +155,12 @@ public func radioMix(_ input: RadioInput, count: Int, random: inout OctoRandom) 
     let titleGap = radioSpacing(input.library.count)
     let gap = max(2, Int((Double(titleGap) * input.tuning.variety.scale).rounded(.toNearestOrAwayFromZero)))
     let beforeOutside = input.beforeOutside ?? input.before.map { !owned.contains($0.id) }
-    return pick(known: known, discovered: fromNew.filter { !heardLately($0) }, spare: spare,
-                before: input.before, count: count, spacing: (gap, titleGap), asked: input.tuning.share,
-                reach: input.tuning.adventure.reach, leadRun: runOf(beforeOutside), random: &random)
+    let fill = discoveryPct == 100 ? [] : ranked(tagOnly)
+    let fillFresh = fill.filter { !heardLately($0) }
+    let fillLately = fill.filter(heardLately)
+    return pick(known: known, discovered: fromNew.filter { !heardLately($0) }, fill: Array(fillFresh.prefix(keep)),
+                spare: spare + fillLately, before: input.before, count: count, spacing: (gap, titleGap),
+                asked: input.tuning.share, reach: input.tuning.adventure.reach, leadRun: runOf(beforeOutside), random: &random)
 }
 
 /// Best score first, keeping the order of equal scores.
@@ -202,12 +211,13 @@ func outsideDue(_ share: Double, picked: Int, outside: Int, run: Int, random: in
 
 /// Picks in play order from two sorted lists: `known` (the library's) and `discovered`
 /// (suggestions the library does not have), keeping about `asked` of the picks for the second
-/// while it lasts, placed at random. A draw may land as far down a list as `reach` of its total
-/// weight.
-private func pick(known: [Scored], discovered: [Scored], spare: [Scored], before: [RadioSong], count: Int,
+/// while it lasts, placed at random. `fill` (library songs no suggestion vouched for) is drawn, with
+/// the same spacing, only when neither list has a song to place. A draw may land as far down a list
+/// as `reach` of its total weight.
+private func pick(known: [Scored], discovered: [Scored], fill: [Scored], spare: [Scored], before: [RadioSong], count: Int,
                   spacing: (gap: Int, title: Int), asked: Double, reach: Double, leadRun: Int,
                   random: inout OctoRandom) -> [RadioSong] {
-    let all = known + discovered
+    let all = known + discovered + fill
     let albums = Set(all.compactMap(\.song.album)).count
     let artists = Set(all.flatMap(\.song.artistKeys)).count
     var played = before
@@ -217,6 +227,7 @@ private func pick(known: [Scored], discovered: [Scored], spare: [Scored], before
     var heldIds = Set<String>()
     let knownTotal = known.reduce(0) { $0 + $1.score }
     let discoveredTotal = discovered.reduce(0) { $0 + $1.score }
+    let fillTotal = fill.reduce(0) { $0 + $1.score }
     let discoveredIds = Set(discovered.map { ObjectIdentifier($0) })
     var newPicks = 0
     var run = leadRun
@@ -248,8 +259,8 @@ private func pick(known: [Scored], discovered: [Scored], spare: [Scored], before
         tries += 1
         let newDue = outsideDue(share, picked: picked.count, outside: newPicks, run: run, random: &random)
             && discovered.contains { !taken.contains($0.song.id) }
-        let chosen = newDue ? (draw(discovered, discoveredTotal) ?? draw(known, knownTotal))
-            : (draw(known, knownTotal) ?? draw(discovered, discoveredTotal))
+        let chosen = newDue ? (draw(discovered, discoveredTotal) ?? draw(known, knownTotal) ?? draw(fill, fillTotal))
+            : (draw(known, knownTotal) ?? draw(discovered, discoveredTotal) ?? draw(fill, fillTotal))
         guard let chosen else { continue }
         taken.insert(chosen.song.id)
         picked.append(chosen.song)

@@ -8,6 +8,7 @@ import app.winters.octo.catalog.OnlineSongEntity
 import app.winters.octo.catalog.PlaylistSets
 import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.data.Drains
+import app.winters.octo.discovery.asTrack
 import app.winters.octo.listening.NOW
 import app.winters.octo.listening.PlayTotals
 import app.winters.octo.listening.TotalsRig
@@ -77,6 +78,30 @@ class AndroidRadioRetuneTest {
         bitrate = null,
         seenAt = 1_000L,
     )
+
+    @Test
+    fun findsFromTheServerKeepTheSlidersShareThoughTheyHaveNoAlbum() = timed(30) {
+        val db = openTestCatalog()
+        try {
+            val library = (0 until 40).map { i ->
+                radioTrack("lib$i", artist = "Band$i", artistId = "ar$i", albumId = "al$i", genre = "Rap")
+            }
+            db.putTracks(library)
+            val finds = (0 until 40).map { i -> onlineSong("find:o$i").copy(artist = "Outside$i").asTrack() }
+            assertTrue(finds.all { it.albumId.isEmpty() })
+            val rig = RadioRig(db = db, prefs = PlayerPrefs(radioDiscoveryPercent = 80)).started()
+            rig.suggestions = finds.take(32) + library.drop(1).take(8)
+            val radios = (0 until 20).map { run ->
+                rig.radio.songsLike(listOf(library[0]), count = 25, random = Random(run))
+                    .joinToString("") { if (it.startsWith("find:")) "O" else "L" }
+            }
+            val share = radios.sumOf { it.count { kind -> kind == 'O' } } / radios.sumOf { it.length }.toDouble()
+            assertTrue("$share $radios", share in 0.72..0.88)
+            assertTrue(radios.toString(), radios.none { "LLL" in it })
+        } finally {
+            db.close()
+        }
+    }
 
     @Test
     fun ownedFindsAreExcludedAt100PercentAndNeverCountAsOutside() = timed(30) {

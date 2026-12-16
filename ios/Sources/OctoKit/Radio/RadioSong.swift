@@ -2,7 +2,7 @@ import Foundation
 
 /// A song as the radio sees it, from either app: what it is, who made it, and how the listener
 /// has treated it. Each app turns its own songs into these. `album` is any id or name that is the
-/// same for every song of one album; `durationMs` is 0 when the length is not known.
+/// same for every song of one album, nil when blank; `durationMs` is 0 when the length is not known.
 public final class RadioSong: @unchecked Sendable {
     public let id: String
     public let title: String
@@ -23,7 +23,7 @@ public final class RadioSong: @unchecked Sendable {
         self.id = id
         self.title = title
         self.artists = artists
-        self.album = album
+        self.album = album.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         self.genres = genres
         self.year = year
         self.durationMs = durationMs
