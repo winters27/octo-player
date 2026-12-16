@@ -27,6 +27,7 @@ import app.winters.octo.desktop.server.Connection
 import app.winters.octo.desktop.settings.ConnectPrefs
 import app.winters.octo.desktop.settings.SettingsStore
 import app.winters.octo.desktop.system.isOpenedFile
+import app.winters.octo.discovery.listedLengthMs
 import app.winters.octo.i18n.OctoCatalog
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.SleepState
@@ -262,6 +263,8 @@ class DesktopConnect(
         val current = state.current?.song
         val radio = current != null && isRadio(current.id)
         val order = state.played + listOfNotNull(state.current) + state.upcoming
+        val currentKey = state.current?.key
+        val playingMs = state.durationMs.takeIf { it > 0 }
         return LocalPlayback(
             playing = state.playing,
             buffering = state.buffering,
@@ -272,8 +275,8 @@ class DesktopConnect(
             shuffle = state.shuffle,
             repeat = ConnectExecutor.wireRepeat(state.repeat),
             sleepTimer = sleepTimer(),
-            current = current?.let { if (radio) stationNow(it) else nowPlaying(it) },
-            queue = if (radio) emptyList() else order.map { item(it.song) },
+            current = current?.let { if (radio) stationNow(it) else nowPlaying(it, playingMs) },
+            queue = if (radio) emptyList() else order.map { entry -> item(entry.song, if (entry.key == currentKey) playingMs else null) },
             index = if (radio) -1 else state.played.size.takeIf { state.current != null } ?: -1,
             radio = radio,
         )
@@ -286,17 +289,20 @@ class DesktopConnect(
         else -> ConnectTrackKind.LIBRARY
     }
 
-    private fun item(song: Song) = LocalQueueItem(
+    private fun lengthMs(song: Song, playingMs: Long?): Long =
+        playingMs ?: player.lengths.lengthMs(song.id, listedLengthMs(song))
+
+    private fun item(song: Song, playingMs: Long?) = LocalQueueItem(
         id = song.id,
         title = song.title,
         artist = song.displayArtist ?: song.artist.orEmpty(),
         album = song.album.orEmpty(),
         coverArtId = song.coverArt,
-        durationMs = song.duration * 1_000L,
+        durationMs = lengthMs(song, playingMs),
         kind = kindOf(song),
     )
 
-    private fun nowPlaying(song: Song): ConnectNowPlaying {
+    private fun nowPlaying(song: Song, playingMs: Long?): ConnectNowPlaying {
         val kind = kindOf(song)
         return ConnectNowPlaying(
             trackId = song.id,
@@ -304,7 +310,7 @@ class DesktopConnect(
             artist = song.displayArtist ?: song.artist.orEmpty(),
             album = song.album.orEmpty(),
             coverArtId = song.coverArt,
-            durationMs = song.duration * 1_000L,
+            durationMs = lengthMs(song, playingMs),
             kind = kind,
             playableRemotely = kind != ConnectTrackKind.LOCAL,
         )

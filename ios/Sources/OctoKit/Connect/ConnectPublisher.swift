@@ -262,6 +262,7 @@ public final class ConnectPublisher {
     private func key(_ snap: LocalPlayback) -> String {
         [
             snap.current?.trackId ?? snap.current?.stationName ?? "",
+            String((snap.current?.durationMs ?? 0) > 0),
             String(snap.index),
             String(snap.buffering),
             String(snap.shuffle),

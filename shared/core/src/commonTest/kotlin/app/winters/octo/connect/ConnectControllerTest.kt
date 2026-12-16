@@ -560,6 +560,33 @@ class ConnectControllerTest {
     }
 
     @Test
+    fun aSongsLengthBecomingKnownIsReportedOnceAndAWobbleInItIsNot() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        var snap = LocalPlayback(current = ConnectNowPlaying(trackId = "x1", title = "Outside"), queue = listOf(LocalQueueItem("x1")), index = 0)
+        val publisher = ConnectPublisher(
+            r.controller, backgroundScope, { snap }, { DeviceAbout("PC", "desktop", "1") },
+            { app.winters.octo.subsonic.ConnectCapabilities() }, { true }, { true }, { },
+        )
+        publisher.connected()
+        runCurrent()
+        assertEquals(0L, r.transport.reports.last().current!!.durationMs)
+        snap = snap.copy(current = snap.current!!.copy(durationMs = 213_000))
+        publisher.changed(snap)
+        advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
+        runCurrent()
+        assertEquals("the length is reported once it is known", 213_000L, r.transport.reports.last().current!!.durationMs)
+        val sent = r.transport.reports.size
+        snap = snap.copy(current = snap.current!!.copy(durationMs = 213_400))
+        publisher.changed(snap)
+        advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
+        runCurrent()
+        assertEquals("a length that only wobbles waits for the next report", sent, r.transport.reports.size)
+    }
+
+    @Test
     fun aQueueWhoseReportFailedGoesWithTheNextReport() = runTest {
         val r = rig()
         r.controller.start()

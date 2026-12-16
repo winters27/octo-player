@@ -452,6 +452,28 @@ import Testing
         #expect(r.transport.reports.last?.capabilities?.canControlVolume == false)
     }
 
+    @Test func aSongsLengthBecomingKnownIsReportedOnceAndAWobbleInItIsNot() async {
+        let r = Rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        await drainMain()
+        let box = Box(LocalPlayback(queue: [LocalQueueItem("x1")], index: 0))
+        box.value.current = ConnectNowPlaying(trackId: "x1", title: "Outside")
+        let publisher = publisher(r, box)
+        publisher.connected()
+        await drainMain()
+        #expect(r.transport.reports.last?.current?.durationMs == 0)
+        box.value.current?.durationMs = 213_000
+        publisher.changed(box.value)
+        await r.time.advance(ConnectPublisher.debounceMs + 1)
+        #expect(r.transport.reports.last?.current?.durationMs == 213_000)
+        let sent = r.transport.reports.count
+        box.value.current?.durationMs = 213_400
+        publisher.changed(box.value)
+        await r.time.advance(ConnectPublisher.debounceMs + 1)
+        #expect(r.transport.reports.count == sent)
+    }
+
     @Test func afterADropADeviceThatTookOverPausesThisOneUnlessPlayWasPressedHereOffline() async {
         let r = Rig()
         r.controller.start()

@@ -144,6 +144,7 @@ final class ConnectBridge {
 
     private func watchPlayer() {
         observe({ [player] in PlayerMark(player) }) { [weak self] in self?.phone.changed() }
+        observe({ [player] in player.duration > 0 }) { [weak self] in self?.phone.changed() }
     }
 
     private func watchServer() {
@@ -303,9 +304,13 @@ final class PhonePlayer: ConnectPlayer {
                 n.radio = true
                 n.current = station(item)
             } else {
-                n.current = nowPlaying(item)
+                let playingMs = heardLengthMs
+                n.current = nowPlaying(item, playingMs: playingMs)
                 let order = slots
-                n.queue = order.compactMap { slot in player.items.indices.contains(slot.index) ? row(player.items[slot.index]) : nil }
+                n.queue = order.compactMap { slot in
+                    player.items.indices.contains(slot.index)
+                        ? row(player.items[slot.index], playingMs: slot.index == player.index ? playingMs : nil) : nil
+                }
                 n.index = player.playedSlots.count
             }
         }
@@ -328,16 +333,25 @@ final class PhonePlayer: ConnectPlayer {
         return ArtworkRef.decode(artwork) == nil ? artwork : nil
     }
 
-    private func nowPlaying(_ item: QueueItem) -> ConnectNowPlaying {
+    private var heardLengthMs: Int64? {
+        let ms = Int64((player.duration * 1_000).rounded())
+        return ms > 0 ? ms : nil
+    }
+
+    private func lengthMs(_ item: QueueItem, playingMs: Int64?) -> Int64 {
+        playingMs ?? Int64(player.lengths.lengthMs(item.trackId, listedMs: item.durationMs))
+    }
+
+    private func nowPlaying(_ item: QueueItem, playingMs: Int64?) -> ConnectNowPlaying {
         let k = kind(item)
         return ConnectNowPlaying(trackId: serverId(item) ?? item.trackId, title: item.title, artist: item.artist, album: item.album,
-                                 coverArtId: coverId(item), durationMs: Int64(item.durationMs), kind: k,
+                                 coverArtId: coverId(item), durationMs: lengthMs(item, playingMs: playingMs), kind: k,
                                  playableRemotely: k != ConnectTrackKind.local)
     }
 
-    private func row(_ item: QueueItem) -> LocalQueueItem {
+    private func row(_ item: QueueItem, playingMs: Int64?) -> LocalQueueItem {
         LocalQueueItem(serverId(item) ?? item.trackId, title: item.title, artist: item.artist, album: item.album, coverArtId: coverId(item),
-                       durationMs: Int64(item.durationMs), kind: kind(item))
+                       durationMs: lengthMs(item, playingMs: playingMs), kind: kind(item))
     }
 
     private func station(_ item: QueueItem) -> ConnectNowPlaying {

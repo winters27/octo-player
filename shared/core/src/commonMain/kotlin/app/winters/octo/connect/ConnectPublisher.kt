@@ -227,6 +227,7 @@ class ConnectPublisher(
 
     private fun keyOf(snap: LocalPlayback): String = listOf(
         snap.current?.trackId ?: snap.current?.stationName.orEmpty(),
+        (snap.current?.durationMs ?: 0L) > 0L,
         snap.index,
         snap.buffering,
         snap.shuffle,

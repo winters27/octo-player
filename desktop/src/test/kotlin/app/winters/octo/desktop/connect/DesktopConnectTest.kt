@@ -4,6 +4,8 @@
 package app.winters.octo.desktop.connect
 
 import app.winters.octo.desktop.FakeServer
+import app.winters.octo.desktop.player.DesktopPlayer
+import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.RepeatMode
 import app.winters.octo.desktop.player.SilentPlayer
 import app.winters.octo.desktop.player.SleepTimer
@@ -33,6 +35,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -120,7 +127,7 @@ class DesktopConnectTest {
 
     @Volatile private var clock = 0L
 
-    private fun rig(enabled: Boolean = true, songDelayMs: Long = 0): Rig {
+    private fun rig(enabled: Boolean = true, songDelayMs: Long = 0, wrap: (SilentPlayer) -> DesktopPlayer = { it }): Rig {
         server.answer("savePlayQueue")
         server.answer("getPlayQueue")
         server.answerBy("getSong") { request ->
@@ -140,7 +147,7 @@ class DesktopConnectTest {
         val transport = FakeTransport()
         val notices = CopyOnWriteArrayList<String>()
         val connect = DesktopConnect(
-            player = player,
+            player = wrap(player),
             settings = settings,
             queueSync = sync,
             sleep = sleep,
@@ -345,6 +352,26 @@ class DesktopConnectTest {
         r.settings.update { it.copy(playback = it.playback.copy(connect = it.playback.connect.copy(enabled = false))) }
         waitFor { r.transport.left == 1 }
         assertFalse(r.connect.controller.isOnline)
+    }
+
+    private class MeasuringPlayer(private val inner: SilentPlayer, scope: CoroutineScope) : DesktopPlayer by inner {
+        val measuredMs = MutableStateFlow(0L)
+        override val state: StateFlow<PlayerState> = combine(inner.state, measuredMs) { s, ms -> if (ms > 0) s.copy(durationMs = ms) else s }
+            .stateIn(scope, SharingStarted.Eagerly, inner.state.value)
+    }
+
+    @Test
+    fun anOutsideSongListedWithNoLengthReportsTheLengthThePlayerMeasures() {
+        var measuring: MeasuringPlayer? = null
+        val r = rig(wrap = { MeasuringPlayer(it, scope).also { p -> measuring = p } })
+        val outside = Song("ext-1", "From Autoplay", artist = "Someone", duration = 0, isExternal = true)
+        r.player.play(listOf(outside, songs[0]), 0)
+        r.player.pause()
+        waitFor { r.transport.reports.any { it.current?.trackId == "ext-1" } }
+        assertEquals("no length is known yet", 0L, r.transport.reports.last { it.current?.trackId == "ext-1" }.current!!.durationMs)
+        measuring!!.measuredMs.value = 213_000
+        waitFor { r.transport.reports.last().current?.durationMs == 213_000L }
+        assertEquals("the next song keeps its listed length", 200_000L, r.transport.reports.last { it.queueTracks != null }.queueTracks!![1].durationMs)
     }
 
     @Test
