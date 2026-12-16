@@ -130,14 +130,83 @@ public func serverTime(_ text: String?) -> Int? {
     return Int((date.timeIntervalSince1970 * 1000).rounded())
 }
 
-/// Whether to offer picking up a queue from the server: it has songs, it is not the one this
-/// device saved last (known by the server's own time stamp for that save, so another device
-/// running Octo still counts as another device), and it was saved after this device last saved
-/// or answered an offer.
-public func shouldOfferResume(_ remote: RemoteQueue?, lastSavedAt: Int, answeredUpTo: Int, ownStamp: Int?) -> Bool {
+/// The oldest saved queue or place a resume offer still names.
+public let resumeOfferMaxAgeMs: Int64 = 7 * 24 * 60 * 60 * 1_000
+
+/// How much later than the newest play of another install a saved queue must be to stand for
+/// listening no place stands for.
+public let savedAfterPlaceMs: Int64 = 60_000
+
+/// While Connect is not online and this device plays, it saves its queue at least this often:
+/// computers, and phones (whose radio costs more).
+public let floorSaveComputerMs: Int64 = 15_000
+public let floorSavePhoneMs: Int64 = 60_000
+
+/// A save that could not be sent is given up after this long.
+public let owedSaveMaxAgeMs: Int64 = 60 * 60 * 1_000
+
+/// The names Octo's own apps save a queue under, which name no device.
+private let clientNames: Set<String> = ["octo", "octoweb"]
+
+/// Whether to offer picking up a queue from the server, judged on the server's clock alone: it
+/// has songs, it is not the one this device saved last (known by the server's own time stamp for
+/// that save, so another device running Octo still counts as another device), it was saved after
+/// this device last saved or answered an offer, and it is at most a week old.
+public func shouldOfferSavedQueue(_ remote: RemoteQueue?, ownStamp: Int?, answeredUpTo: Int, serverNowMs: Int64) -> Bool {
     guard let remote, remote.current != nil, let changedAt = remote.changedAt else { return false }
     if changedAt == ownStamp { return false }
-    return changedAt > max(lastSavedAt, answeredUpTo)
+    if changedAt <= max(ownStamp ?? Int.min, answeredUpTo) { return false }
+    return serverNowMs - Int64(changedAt) <= resumeOfferMaxAgeMs
+}
+
+/// Whether a saved queue stands for listening no place of another install stands for, judged by
+/// its song and its time, never by the name it was saved under: its song is no other install's
+/// song now, and it was saved more than a minute after the newest play of any of them.
+public func savedQueueStandsAlone(trackId: String?, changedMs: Int64, others: [ConnectPlace]) -> Bool {
+    if others.isEmpty { return true }
+    if let trackId, others.contains(where: { $0.trackId == trackId }) { return false }
+    let newest = others.map(\.playedAtServerMs).max() ?? 0
+    return changedMs > newest + savedAfterPlaceMs
+}
+
+/// The device a saved queue came from, by the name Octo Connect shows for it when one of the
+/// person's devices has that song on now, else as the server recorded it; nil when the record is
+/// only an Octo app's own name, which names no device.
+public func resumeSourceName(songId: String?, recorded: String?, others: [ConnectDevice]) -> String? {
+    if let songId, let shown = others.first(where: { $0.current?.trackId == songId })?.name,
+       !shown.trimmingCharacters(in: .whitespaces).isEmpty {
+        return shown
+    }
+    guard let name = recorded?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty, !clientNames.contains(name.lowercased()) else {
+        return nil
+    }
+    return name
+}
+
+/// What to do with a save this device still owes the server.
+public enum OwedSaveStep: Sendable, Equatable {
+    case send, skip, drop
+}
+
+/// A save owed since `owedAtMs` (this device's clock): dropped after an hour, skipped when the
+/// server's saved queue is newer than this device's own last save (both server times), else sent.
+public func owedSaveStep(owedAtMs: Int64, nowMs: Int64, serverChangedMs: Int64?, ownStampMs: Int64?) -> OwedSaveStep {
+    if nowMs - owedAtMs > owedSaveMaxAgeMs { return .drop }
+    if let serverChangedMs, serverChangedMs > (ownStampMs ?? Int64.min) { return .skip }
+    return .send
+}
+
+/// Whether the server's saved queue is the one this device sent last, by its songs and current
+/// place, for servers whose save answer carries no time.
+public func isOwnSaveByContent(_ remote: RemoteQueue?, sentIds: [String], sentIndex: Int) -> Bool {
+    guard let remote else { return false }
+    return remote.index == sentIndex && remote.songs.map(\.id) == sentIds
+}
+
+/// When a phone saves its queue while it plays: the 60 s floor applies only while Connect is not
+/// online, and only once that long has passed since the last save.
+public func floorSaveDue(playing: Bool, connectOnline: Bool, lastSaveMs: Int64, nowMs: Int64, floorMs: Int64 = floorSavePhoneMs) -> Bool {
+    playing && !connectOnline && nowMs - lastSaveMs >= floorMs
 }
 
 /// The phone's queue as a queue for the server. Songs the server does not have are left out.
@@ -163,3 +232,22 @@ public func serverQueueOf(_ snapshot: QueueSnapshot, serverIdOf: (String) -> Str
 /// The name the app gives servers as its client. A queue saved under any other name came from
 /// another app or device.
 public let ourClientName = "Octo"
+
+extension SubsonicClient {
+    /// Saves the queue and answers the server's own time for the save (`octoChanged`, from Octo
+    /// in its own-library mode), or nil when the answer carries none.
+    public func saveQueueReadingChanged(_ ids: [String], currentIndex: Int, positionMs: Int, indexBased: Bool) async throws -> String? {
+        let endpoint = indexBased ? "savePlayQueueByIndex" : "savePlayQueue"
+        let answer: QueueSaveAnswer = try await get(endpoint, queueSaveParams(ids, currentIndex: currentIndex, positionMs: positionMs,
+                                                                               indexBased: indexBased), key: nil)
+        return answer.octoChanged
+    }
+}
+
+private struct QueueSaveAnswer: Decodable {
+    let octoChanged: String?
+
+    init(from decoder: Decoder) throws {
+        octoChanged = (try? decoder.container(keyedBy: AnyKey.self).decodeIfPresent(String.self, forKey: AnyKey("octoChanged"))) ?? nil
+    }
+}

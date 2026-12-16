@@ -104,6 +104,11 @@ final class FakeConnect: ConnectTransport {
     var transferAnswer = ConnectTransferResult(ok: true)
     var accept = true
     var left = 0
+    var ackAnswer = ConnectAckReply(ok: true)
+    var resumes: [(base: String, expect: String?)] = []
+    var resumeAnswer = ConnectResumeReply(ok: true, mode: ConnectResumeReply.moved)
+    /// Holds a take-here's answer until the test opens it.
+    var resumeGate: ConnectGate?
     private var open: AsyncThrowingStream<ConnectEvent, Error>.Continuation?
     private var pending: [Frame] = []
 
@@ -160,13 +165,24 @@ final class FakeConnect: ConnectTransport {
         return accept ? ConnectCommandReply(accepted: true, commandId: commandId) : ConnectCommandReply(errorCode: "target_offline")
     }
 
-    func ack(commandId: String, fromDeviceId: String?, ok: Bool, errorCode: String?, message: String?) async throws {
+    func ack(commandId: String, fromDeviceId: String?, ok: Bool, errorCode: String?, message: String?) async throws -> ConnectAckReply {
         acks.append((commandId, fromDeviceId, ok, errorCode))
+        return ackAnswer
     }
+
+    /// Holds a move's answer until the test opens it.
+    var transferGate: ConnectGate?
 
     func transfer(to: String, from: String?, play: Bool) async throws -> ConnectTransferResult {
         transfers.append((to, from))
+        if let transferGate { await transferGate.wait() }
         return transferAnswer
+    }
+
+    func resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities) async throws -> ConnectResumeReply {
+        resumes.append((fromBaseDeviceId, expectTrackId))
+        if let resumeGate { await resumeGate.wait() }
+        return resumeAnswer
     }
 
     func leave() async throws { left += 1 }
@@ -190,11 +206,40 @@ final class ConnectGate {
     }
 }
 
-/// A pretend player: what another device asks of it is written down, and it plays at once.
+/// A pretend player: what another device asks of it is written down, and it plays at once. With
+/// a clock, its place moves while it plays, so a start that waits for sound hears it.
 @MainActor
 final class FakeConnectPlayer: ConnectPlayer {
-    var now = LocalNow()
+    var now = LocalNow() {
+        didSet { if now.playing != oldValue.playing || now.positionMs != oldValue.positionMs { mark() } }
+    }
     var calls: [String] = []
+    var clock: VirtualTime?
+    /// Whether playing makes sound; false holds every start silent, as a stalled stream would.
+    var sounds = true
+    var stops = 0
+    private var markedAt: Int64 = 0
+    private var markedMs: Int64 = 0
+
+    private func mark() {
+        markedMs = now.positionMs
+        markedAt = clock?.monoMs() ?? 0
+    }
+
+    var sounding: ConnectSound {
+        let elapsed = now.playing && sounds ? max(0, (clock?.monoMs() ?? 0) - markedAt) : 0
+        return ConnectSound(playing: now.playing, waiting: now.buffering, positionMs: markedMs + elapsed, radio: now.radio,
+                            trackId: now.current?.trackId, problem: now.problem)
+    }
+
+    func stopStart() {
+        stops += 1
+        calls.append("stopStart")
+        now.playing = false
+        now.loaded = false
+        now.queue = []
+        changed()
+    }
     var played: [ServerPlay] = []
     var saves = 0
     var quietPauses = 0
@@ -260,11 +305,18 @@ final class FakeConnectPlayer: ConnectPlayer {
     /// Songs that cannot play here (only on the sender, gone from the library).
     var unplayable: Set<String> = []
 
-    func playServerSongs(_ request: ServerPlay) async -> Bool {
+    /// Holds the song lookup until the test opens it.
+    var lookupGate: ConnectGate?
+
+    func playServerSongs(_ request: ServerPlay, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
         guard playable, !request.ids.allSatisfy(unplayable.contains) else { return false }
         await resolve(request.ids)
+        if let lookupGate { await lookupGate.wait() }
+        guard stillWanted() else { return false }
         played.append(request)
         now.loaded = true
+        now.positionMs = request.positionMs
+        now.current = ConnectNowPlaying(trackId: request.ids.indices.contains(request.start) ? request.ids[request.start] : nil)
         now.playing = request.play
         now.queue = request.ids.map { LocalQueueItem($0) }
         now.index = request.start
@@ -272,10 +324,11 @@ final class FakeConnectPlayer: ConnectPlayer {
         return true
     }
 
-    func fillServerSongs(_ request: ServerPlay) async {
+    func fillServerSongs(_ request: ServerPlay, stillWanted: @escaping @MainActor () -> Bool) async {
         var rest = request.ids
         if rest.indices.contains(request.start) { rest.remove(at: request.start) }
         await resolve(rest)
+        guard stillWanted() else { return }
         filled.append(request)
         now.queue = request.ids.map { LocalQueueItem($0) }
         now.index = request.start
@@ -290,7 +343,12 @@ final class FakeConnectPlayer: ConnectPlayer {
 
     func playStation(id: String?, uuid: String?) async -> Bool {
         calls.append("station \(id ?? uuid ?? "")")
-        return id != nil
+        guard id != nil else { return false }
+        now.loaded = true
+        now.radio = true
+        now.playing = true
+        changed()
+        return true
     }
 
     func saveQueueNow() { saves += 1 }

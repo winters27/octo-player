@@ -1,7 +1,9 @@
 // What this device tells the server about its own playback: a report when play starts or stops
-// (saying when a person pressed play here), a short wait to gather other changes, a jump in
-// position at once, a heartbeat while playing, and the queue only when it changed. After a
-// drop it also settles which device plays, so two never keep playing.
+// (saying when a person pressed play here, or that a start here claims the music), a short wait
+// to gather other changes, a jump in position at once, a heartbeat while playing and a slower one
+// while paused, when the person started the list, music played while not connected, and the
+// queue only when it changed. After a drop it also settles which device plays, so two never keep
+// playing.
 import Foundation
 
 /// One song in this device's queue, as a report describes it.
@@ -67,11 +69,15 @@ public struct DeviceAbout: Sendable, Equatable {
 @MainActor
 public final class ConnectPublisher {
     public static let debounceMs: Int64 = 250
-    public static let heartbeatMs: Int64 = 30_000
+    /// The heartbeat while playing on a phone, slower than a computer's so a song from storage
+    /// does not keep the radio awake.
+    public static let heartbeatPhoneMs: Int64 = 20_000
+    public static let pausedHeartbeatMs: Int64 = 60_000
     public static let seekJumpMs: Int64 = 2_500
-    public static let remoteStartWindowMs: Int64 = 3_000
+    public static let remoteStartWindowMs: Int64 = 8_000
 
     private let controller: ConnectController
+    private let heartbeatMs: Int64
     private let snapshot: @MainActor () -> LocalPlayback
     private let about: @MainActor () -> DeviceAbout
     private let capabilities: @MainActor () -> ConnectCapabilities
@@ -87,15 +93,22 @@ public final class ConnectPublisher {
     private var remoteStart = false
     private var remoteStartJob: Task<Void, Never>?
     private var pendingExplicit = false
+    private var claim = false
+    private var listSerial: Int64?
+    private var playedOffline = false
+    private var playedOfflineAtWall: Int64 = 0
+    private var serverOffsetMs: Int64 = 0
     private var selfActiveRevision: Int64 = 0
     private var debounce: Task<Void, Never>?
     private var heartbeat: Task<Void, Never>?
+    private var heartbeatPlaying: Bool?
     private var lastPositionMs: Int64 = 0
     private var lastPositionAt: Int64 = 0
 
     public init(controller: ConnectController, snapshot: @escaping @MainActor () -> LocalPlayback, about: @escaping @MainActor () -> DeviceAbout,
                 capabilities: @escaping @MainActor () -> ConnectCapabilities, enabled: @escaping @MainActor () -> Bool,
-                pauseWhenElsewhere: @escaping @MainActor () -> Bool, onPausedElsewhere: @escaping @MainActor (String) -> Void) {
+                pauseWhenElsewhere: @escaping @MainActor () -> Bool, onPausedElsewhere: @escaping @MainActor (String) -> Void,
+                heartbeatMs: Int64 = ConnectPublisher.heartbeatPhoneMs) {
         self.controller = controller
         self.snapshot = snapshot
         self.about = about
@@ -103,13 +116,16 @@ public final class ConnectPublisher {
         self.enabled = enabled
         self.pauseWhenElsewhere = pauseWhenElsewhere
         self.onPausedElsewhere = onPausedElsewhere
+        self.heartbeatMs = heartbeatMs
         lastPlaying = snapshot().playing
         controller.addViewListener { [weak self] view in self?.viewed(view) }
+        controller.addUnknownTransferListener { [weak self] in self?.claimPlayback() }
     }
 
     private var time: ConnectTime { controller.time }
 
-    /// A command from another device is about to start playback here: that is not a press of play.
+    /// A start here that is not a press of play: a command from another device, or a start the
+    /// system made (a car connecting, earbuds coming back). It never takes the music from another device.
     public func markRemoteStart() {
         remoteStart = true
         remoteStartJob?.cancel()
@@ -120,9 +136,30 @@ public final class ConnectPublisher {
         }
     }
 
+    /// A start another device asked for ended without sound: a later start here is the person's again.
+    public func clearRemoteStart() {
+        remoteStart = false
+        remoteStartJob?.cancel()
+        remoteStartJob = nil
+    }
+
+    /// A start here takes the music for this device (a take-here planned here, or a move whose
+    /// answer the server no longer knew): reports say so until one saying playing is accepted.
+    public func claimPlayback() {
+        claim = true
+        let snap = snapshot()
+        if snap.playing { send(snap, explicit: false) }
+    }
+
+    /// The person started a new list here (an album, a playlist, a station, a queue replaced by hand).
+    public func listStarted() {
+        listSerial = max(time.wallMs(), (listSerial ?? 0) + 1)
+    }
+
     public func changed() { changed(snapshot()) }
 
     public func changed(_ snap: LocalPlayback) {
+        notePlayedOffline(snap)
         if snap.playing != lastPlaying {
             let explicit = snap.playing && !remoteStart
             lastPlaying = snap.playing
@@ -152,13 +189,15 @@ public final class ConnectPublisher {
     public func ticked() { ticked(snapshot()) }
 
     public func ticked(_ snap: LocalPlayback) {
+        notePlayedOffline(snap)
         guard controller.isOnline, enabled() else { return }
         let rate = snap.playbackRate.isFinite && snap.playbackRate > 0 ? snap.playbackRate : 1
         let expected = lastPositionMs + (snap.playing ? Int64(Double(time.wallMs() - lastPositionAt) * rate) : 0)
         if abs(snap.positionMs - expected) > Self.seekJumpMs { send(snap, explicit: false) }
     }
 
-    /// The stream is online again: report everything, the queue too, and a press of play made offline.
+    /// The stream is online again: report everything, the queue too, a press of play made offline,
+    /// and music played while not connected with when it last played.
     public func connected() {
         carryQueue = true
         lastKey = ""
@@ -169,7 +208,16 @@ public final class ConnectPublisher {
         syncHeartbeat(snap.playing)
     }
 
+    /// Whether this device played while not connected, and when it last did, in its own clock.
+    private func notePlayedOffline(_ snap: LocalPlayback) {
+        if controller.isOnline || !enabled() { return }
+        if !snap.playing && !lastPlaying { return }
+        playedOffline = true
+        playedOfflineAtWall = time.wallMs()
+    }
+
     private func viewed(_ view: ConnectView) {
+        if view.serverNowMs > 0 { serverOffsetMs = view.serverNowMs - time.wallMs() }
         if view.selfDeviceId.isEmpty { return }
         if view.activeDeviceId == view.selfDeviceId {
             selfActiveRevision = max(selfActiveRevision, view.activeRevision)
@@ -188,22 +236,36 @@ public final class ConnectPublisher {
         guard enabled(), controller.isOnline else { return }
         lastPositionMs = snap.positionMs
         lastPositionAt = time.wallMs()
-        let report = report(snap, explicit: explicit)
+        let claimed = claim
+        let offline = playedOffline
+        let offlineWall = playedOfflineAtWall
+        var report = report(snap, explicit: explicit || claimed)
+        if offline {
+            report.playedOffline = true
+            report.playedOfflineAtServerMs = offlineWall + serverOffsetMs
+        }
         let carried = report.queueTrackIds != nil
+        let playing = report.playing
         let controller = controller
         Task { [weak self] in
-            if await controller.publish(report) == nil, carried { self?.carryQueue = true }
+            let reply = await controller.publish(report)
+            guard let self else { return }
+            let accepted = reply?.ok == true
+            if !accepted, carried { self.carryQueue = true }
+            if accepted, claimed, playing { self.claim = false }
+            if accepted, offline, self.playedOfflineAtWall == offlineWall { self.playedOffline = false }
         }
     }
 
     private func syncHeartbeat(_ playing: Bool) {
+        if heartbeat != nil, heartbeatPlaying == playing { return }
         heartbeat?.cancel()
-        heartbeat = nil
-        guard playing else { return }
+        heartbeatPlaying = playing
+        let every = playing ? heartbeatMs : Self.pausedHeartbeatMs
         let clock = time
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await clock.sleep(ms: Self.heartbeatMs) } catch { return }
+                do { try await clock.sleep(ms: every) } catch { return }
                 guard let self else { return }
                 self.send(self.snapshot(), explicit: false)
             }
@@ -213,6 +275,8 @@ public final class ConnectPublisher {
     public func stop() {
         debounce?.cancel()
         heartbeat?.cancel()
+        heartbeat = nil
+        heartbeatPlaying = nil
         remoteStartJob?.cancel()
     }
 
@@ -241,6 +305,8 @@ public final class ConnectPublisher {
         report.radioSeedId = snap.radioSeedId
         report.capabilities = capabilities()
         report.explicitPlay = explicit
+        report.heartbeatMs = Int(snap.playing ? heartbeatMs : Self.pausedHeartbeatMs)
+        report.listSerial = listSerial
         if sig != queueSig || carryQueue {
             if idsSig != queueIdsSig { queueRevision = max(queueRevision + 1, time.wallMs()) }
             queueSig = sig

@@ -87,29 +87,74 @@ import Testing
     }
 
     @Test func offersAQueueSavedLaterElsewhere() {
-        #expect(shouldOfferResume(remote(2_000, "Desktop"), lastSavedAt: 1_000, answeredUpTo: 0, ownStamp: 500))
-        #expect(shouldOfferResume(remote(2_000, "Octo"), lastSavedAt: 1_000, answeredUpTo: 0, ownStamp: 500))
-        #expect(shouldOfferResume(remote(2_000, nil), lastSavedAt: 1_000, answeredUpTo: 0, ownStamp: nil))
+        #expect(shouldOfferSavedQueue(remote(2_000, "Desktop"), ownStamp: 500, answeredUpTo: 0, serverNowMs: 3_000))
+        #expect(shouldOfferSavedQueue(remote(2_000, "Octo"), ownStamp: 500, answeredUpTo: 0, serverNowMs: 3_000))
+        #expect(shouldOfferSavedQueue(remote(2_000, nil), ownStamp: nil, answeredUpTo: 0, serverNowMs: 3_000))
     }
 
     @Test func doesNotOfferOurOwnQueue() {
-        #expect(!shouldOfferResume(remote(2_000, "Octo"), lastSavedAt: 1_000, answeredUpTo: 0, ownStamp: 2_000))
+        #expect(!shouldOfferSavedQueue(remote(2_000, "Octo"), ownStamp: 2_000, answeredUpTo: 0, serverNowMs: 3_000))
     }
 
-    @Test func doesNotOfferAQueueOlderThanOurLastSave() {
-        #expect(!shouldOfferResume(remote(1_000, "Desktop"), lastSavedAt: 2_000, answeredUpTo: 0, ownStamp: nil))
-        #expect(!shouldOfferResume(remote(1_000, "Desktop"), lastSavedAt: 1_000, answeredUpTo: 0, ownStamp: nil))
+    @Test func doesNotOfferAQueueOlderThanOurLastSaveOnTheServersClock() {
+        #expect(!shouldOfferSavedQueue(remote(1_000, "Desktop"), ownStamp: 2_000, answeredUpTo: 0, serverNowMs: 3_000))
+        #expect(shouldOfferSavedQueue(remote(3_000, "Desktop"), ownStamp: 2_000, answeredUpTo: 0, serverNowMs: 3_000))
     }
 
     @Test func doesNotOfferAQueueAlreadyAnswered() {
-        #expect(!shouldOfferResume(remote(2_000, "Desktop"), lastSavedAt: 1_000, answeredUpTo: 2_000, ownStamp: nil))
-        #expect(shouldOfferResume(remote(3_000, "Desktop"), lastSavedAt: 1_000, answeredUpTo: 2_000, ownStamp: nil))
+        #expect(!shouldOfferSavedQueue(remote(2_000, "Desktop"), ownStamp: nil, answeredUpTo: 2_000, serverNowMs: 3_000))
+        #expect(shouldOfferSavedQueue(remote(3_000, "Desktop"), ownStamp: nil, answeredUpTo: 2_000, serverNowMs: 3_000))
     }
 
     @Test func doesNotOfferWhatCannotBeToldApart() {
-        #expect(!shouldOfferResume(nil, lastSavedAt: 0, answeredUpTo: 0, ownStamp: nil))
-        #expect(!shouldOfferResume(remote(nil, "Desktop"), lastSavedAt: 0, answeredUpTo: 0, ownStamp: nil))
-        #expect(!shouldOfferResume(remote(2_000, "Desktop", songs: []), lastSavedAt: 0, answeredUpTo: 0, ownStamp: nil))
+        #expect(!shouldOfferSavedQueue(nil, ownStamp: nil, answeredUpTo: 0, serverNowMs: 0))
+        #expect(!shouldOfferSavedQueue(remote(nil, "Desktop"), ownStamp: nil, answeredUpTo: 0, serverNowMs: 0))
+        #expect(!shouldOfferSavedQueue(remote(2_000, "Desktop", songs: []), ownStamp: nil, answeredUpTo: 0, serverNowMs: 3_000))
+    }
+
+    @Test func aQueueOlderThanAWeekOnTheServersClockIsNotOffered() {
+        let week = Int(resumeOfferMaxAgeMs)
+        #expect(shouldOfferSavedQueue(remote(10_000, "Desktop"), ownStamp: nil, answeredUpTo: 0, serverNowMs: Int64(10_000 + week)))
+        #expect(!shouldOfferSavedQueue(remote(10_000, "Desktop"), ownStamp: nil, answeredUpTo: 0, serverNowMs: Int64(10_001 + week)))
+    }
+
+    @Test func resumeSourceNameNeverReturnsAClientName() {
+        #expect(resumeSourceName(songId: "s1", recorded: "Octo", others: []) == nil)
+        #expect(resumeSourceName(songId: "s1", recorded: " OctoWeb ", others: []) == nil)
+        #expect(resumeSourceName(songId: "s1", recorded: "Home PC", others: []) == "Home PC")
+        let pc = ConnectDevice("pc", name: "Office", current: ConnectNowPlaying(trackId: "s1"))
+        #expect(resumeSourceName(songId: "s1", recorded: "Octo", others: [pc]) == "Office")
+        #expect(resumeSourceName(songId: "s2", recorded: "Octo", others: [pc]) == nil)
+    }
+
+    @Test func aSavedQueueStandsAloneOnlyWhenNoPlaceStandsForIt() {
+        let pc = ConnectPlace(baseDeviceId: "x_pc", playedAtServerMs: 100_000, current: ConnectNowPlaying(trackId: "s1"))
+        #expect(savedQueueStandsAlone(trackId: "s1", changedMs: 500_000, others: []))
+        #expect(!savedQueueStandsAlone(trackId: "s1", changedMs: 500_000, others: [pc]))
+        #expect(!savedQueueStandsAlone(trackId: "s9", changedMs: 160_000, others: [pc]))
+        #expect(savedQueueStandsAlone(trackId: "s9", changedMs: 160_001, others: [pc]))
+    }
+
+    @Test func anOwedSaveIsSentUnlessANewerQueueWasSavedAndDroppedAfterAnHour() {
+        #expect(owedSaveStep(owedAtMs: 0, nowMs: 1_000, serverChangedMs: 5_000, ownStampMs: 5_000) == .send)
+        #expect(owedSaveStep(owedAtMs: 0, nowMs: 1_000, serverChangedMs: nil, ownStampMs: nil) == .send)
+        #expect(owedSaveStep(owedAtMs: 0, nowMs: 1_000, serverChangedMs: 6_000, ownStampMs: 5_000) == .skip)
+        #expect(owedSaveStep(owedAtMs: 0, nowMs: owedSaveMaxAgeMs, serverChangedMs: nil, ownStampMs: nil) == .send)
+        #expect(owedSaveStep(owedAtMs: 0, nowMs: owedSaveMaxAgeMs + 1, serverChangedMs: nil, ownStampMs: nil) == .drop)
+    }
+
+    @Test func floorSavesOnlyWhileConnectIsNotOnline() {
+        #expect(floorSaveDue(playing: true, connectOnline: false, lastSaveMs: 0, nowMs: 60_000))
+        #expect(!floorSaveDue(playing: true, connectOnline: false, lastSaveMs: 0, nowMs: 59_999))
+        #expect(!floorSaveDue(playing: true, connectOnline: true, lastSaveMs: 0, nowMs: 600_000))
+        #expect(!floorSaveDue(playing: false, connectOnline: false, lastSaveMs: 0, nowMs: 600_000))
+    }
+
+    @Test func aServerWithoutOctoChangedIsKnownByWhatWasSent() {
+        let saved = RemoteQueue(songs: [Song(id: "a", title: ""), Song(id: "b", title: "")], index: 1, positionMs: 0, changedAt: 9, changedBy: "Octo")
+        #expect(isOwnSaveByContent(saved, sentIds: ["a", "b"], sentIndex: 1))
+        #expect(!isOwnSaveByContent(saved, sentIds: ["a", "b"], sentIndex: 0))
+        #expect(!isOwnSaveByContent(nil, sentIds: ["a"], sentIndex: 0))
     }
 
     @Test func aSaveSendsTheIdsThenWherePlaybackIs() {

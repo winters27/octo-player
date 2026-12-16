@@ -1,7 +1,8 @@
 // Octo Connect on this device: the live event stream to the server (reconnecting with backoff,
-// halting for good on a refused sign-in or a removed device), the view of every device of the
-// person, commands sent to another device and their answers, and commands from other devices
-// carried out here one after another and answered. The same rules as the other apps' engine.
+// at once after the server forgets a quiet device, halting for good on a refused sign-in or a
+// removed device), the view of every device and place of the person, commands sent to another
+// device and their answers, take-here, and commands from other devices carried out here one
+// after another and answered. The same rules as the other apps' engine.
 import Foundation
 import Observation
 
@@ -13,7 +14,9 @@ public enum ConnectStopReason: Sendable, Equatable {
     case none, signedOut, revoked, turnedOff, left
 }
 
-/// Every device of the person as this device last heard, with each one's clock anchor.
+/// Every device of the person as this device last heard, with each one's clock anchor, and every
+/// install's place (`places` nil when the server sent none yet; kept from the last event when one
+/// comes without them).
 public struct ConnectView: Sendable, Equatable {
     public var selfDeviceId = ""
     public var activeDeviceId: String?
@@ -22,9 +25,13 @@ public struct ConnectView: Sendable, Equatable {
     public var devices: [ConnectDevice] = []
     public var anchors: [String: ConnectAnchor] = [:]
     public var full = false
+    public var selfBaseDeviceId = ""
+    public var places: [ConnectPlace]?
+    public var placesUnavailable = false
 
     public init(selfDeviceId: String = "", activeDeviceId: String? = nil, activeRevision: Int64 = 0, serverNowMs: Int64 = 0,
-                devices: [ConnectDevice] = [], anchors: [String: ConnectAnchor] = [:], full: Bool = false) {
+                devices: [ConnectDevice] = [], anchors: [String: ConnectAnchor] = [:], full: Bool = false, selfBaseDeviceId: String = "",
+                places: [ConnectPlace]? = nil, placesUnavailable: Bool = false) {
         self.selfDeviceId = selfDeviceId
         self.activeDeviceId = activeDeviceId
         self.activeRevision = activeRevision
@@ -32,6 +39,9 @@ public struct ConnectView: Sendable, Equatable {
         self.devices = devices
         self.anchors = anchors
         self.full = full
+        self.selfBaseDeviceId = selfBaseDeviceId
+        self.places = places
+        self.placesUnavailable = placesUnavailable
     }
 
     public func device(_ id: String?) -> ConnectDevice? {
@@ -76,6 +86,8 @@ public final class ConnectController {
     public private(set) var status: ConnectStatus = .off
     public private(set) var view = ConnectView()
     public private(set) var stopReason: ConnectStopReason = .none
+    /// How many times the stream has ended or stopped; it rises when an attempt to connect fails.
+    public private(set) var drops = 0
 
     @ObservationIgnored public let time: ConnectTime
     /// Where the controller reaches the server now; nil while signed out or turned off.
@@ -93,6 +105,9 @@ public final class ConnectController {
     @ObservationIgnored private var commandCount = 0
     @ObservationIgnored private var viewListeners: [@MainActor (ConnectView) -> Void] = []
     @ObservationIgnored private var statusListeners: [@MainActor (ConnectStatus) -> Void] = []
+    @ObservationIgnored private var unknownTransferListeners: [@MainActor () -> Void] = []
+    @ObservationIgnored private var selfMoves: Set<Int> = []
+    @ObservationIgnored private var selfMoveCount = 0
 
     public init(transport: @escaping @MainActor () -> ConnectTransport?, onCommand: @escaping @MainActor (ConnectCommand) async -> ConnectResult,
                 time: ConnectTime = SystemConnectTime(), random: @escaping @MainActor () -> Double = { Double.random(in: 0..<1) }) {
@@ -110,6 +125,27 @@ public final class ConnectController {
 
     public func addStatusListener(_ listener: @escaping @MainActor (ConnectStatus) -> Void) {
         statusListeners.append(listener)
+    }
+
+    /// Hears when a move this device started sounding for was answered and the server no longer
+    /// knew it (it restarted mid-move), so nothing paused the device the music came from.
+    public func addUnknownTransferListener(_ listener: @escaping @MainActor () -> Void) {
+        unknownTransferListeners.append(listener)
+    }
+
+    /// Whether a request that moves music to this device is waiting for its reply.
+    public var selfMoveInFlight: Bool { !selfMoves.isEmpty }
+
+    /// Forgets every move to this device still waiting for its reply (a play started here, another
+    /// strip tap, an account switch): a move command for one of them that arrives later is refused.
+    public func cancelSelfMoves() {
+        selfMoves.removeAll()
+    }
+
+    private func beginSelfMove() -> Int {
+        selfMoveCount += 1
+        selfMoves.insert(selfMoveCount)
+        return selfMoveCount
     }
 
     public func start() {
@@ -167,6 +203,7 @@ public final class ConnectController {
     public func switchAccount() async {
         await leave()
         seen.removeAll()
+        cancelSelfMoves()
         stopReason = .none
     }
 
@@ -200,12 +237,28 @@ public final class ConnectController {
     }
 
     public func transfer(to: String, from: String?, play: Bool = true) async -> ConnectTransferResult {
-        guard let t = transport() else { return ConnectTransferResult(ok: false, errorCode: "not_connected") }
+        guard let t = transport() else { return ConnectTransferResult(ok: false, errorCode: ConnectErrorCode.notConnected) }
+        let token = !view.selfDeviceId.isEmpty && to == view.selfDeviceId ? beginSelfMove() : nil
+        defer { if let token { selfMoves.remove(token) } }
         do {
             return try await t.transfer(to: to, from: from, play: play)
         } catch {
             if connectStops(error) { halt(.stopped, .signedOut) }
-            return ConnectTransferResult(ok: false, errorCode: "unreachable")
+            return ConnectTransferResult(ok: false, errorCode: ConnectErrorCode.unreachable)
+        }
+    }
+
+    /// Takes the music of the install `fromBaseDeviceId` here: moved as a move is, or a stored
+    /// place answered as a plan to start here. `expectTrackId` is the song shown for it.
+    public func takeHere(_ fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities) async -> ConnectResumeReply {
+        guard let t = transport() else { return ConnectResumeReply(errorCode: ConnectErrorCode.notConnected) }
+        let token = beginSelfMove()
+        defer { selfMoves.remove(token) }
+        do {
+            return try await t.resume(fromBaseDeviceId: fromBaseDeviceId, expectTrackId: expectTrackId, capabilities: capabilities)
+        } catch {
+            if connectStops(error) { halt(.stopped, .signedOut) }
+            return ConnectResumeReply(errorCode: ConnectErrorCode.unreachable)
         }
     }
 
@@ -239,6 +292,7 @@ public final class ConnectController {
                 return
             }
             if status != .online { setStatus(.connecting) }
+            var forgotten = false
             do {
                 for try await event in t.events() {
                     if Task.isCancelled { return }
@@ -247,6 +301,8 @@ public final class ConnectController {
             } catch is RevokedStream {
                 halt(.stopped, .revoked)
                 return
+            } catch is ForgottenStream {
+                forgotten = true
             } catch {
                 if Task.isCancelled { return }
                 if connectStops(error) {
@@ -256,6 +312,10 @@ public final class ConnectController {
             }
             if !running || Task.isCancelled { return }
             dropped()
+            if forgotten {
+                attempt = 0
+                continue
+            }
             let base = Self.backoffMs[min(attempt, Self.backoffMs.count - 1)]
             attempt += 1
             do {
@@ -280,6 +340,8 @@ public final class ConnectController {
             received(command)
         case .revoked:
             throw RevokedStream()
+        case .stale:
+            throw ForgottenStream()
         }
     }
 
@@ -291,7 +353,8 @@ public final class ConnectController {
         for device in devices { anchors[device.deviceId] = ConnectClock.anchor(device, serverNowMs: payload.serverNowMs, monoMs: now) }
         publishView(ConnectView(selfDeviceId: payload.selfDeviceId ?? before.selfDeviceId, activeDeviceId: payload.activeDeviceId,
                                 activeRevision: payload.activeRevision, serverNowMs: payload.serverNowMs, devices: devices, anchors: anchors,
-                                full: full))
+                                full: full, selfBaseDeviceId: payload.selfBaseDeviceId ?? before.selfBaseDeviceId,
+                                places: payload.places ?? before.places, placesUnavailable: payload.placesUnavailable))
     }
 
     private func publishView(_ next: ConnectView) {
@@ -318,16 +381,27 @@ public final class ConnectController {
         worker = Task { [weak self] in
             for await command in commands {
                 guard let self else { return }
-                let result = await self.onCommand(command)
+                let result = self.lateSelfMove(command) ? ConnectResult.failed(ConnectErrorCode.superseded) : await self.onCommand(command)
                 guard !Task.isCancelled, let t = self.transport() else { continue }
-                try? await t.ack(commandId: command.commandId, fromDeviceId: command.fromDeviceId, ok: result.ok, errorCode: result.errorCode,
-                                 message: result.message)
+                let reply = try? await t.ack(commandId: command.commandId, fromDeviceId: command.fromDeviceId, ok: result.ok,
+                                             errorCode: result.errorCode, message: result.message)
+                guard reply?.errorCode == ConnectErrorCode.unknownCommand, result.ok, case .loadTransfer = command.action else { continue }
+                for listener in self.unknownTransferListeners { listener() }
             }
         }
     }
 
+    /// A move to this device that names this device as its sender (the server names the device
+    /// that asked for it) while no such request waits for its reply: a cancelled move come late.
+    private func lateSelfMove(_ command: ConnectCommand) -> Bool {
+        guard case .loadTransfer = command.action else { return false }
+        let me = view.selfDeviceId
+        return !me.isEmpty && command.fromDeviceId == me && selfMoves.isEmpty
+    }
+
     /// The stream dropped: offline first, then the view empties, so nothing reads an empty list as everyone gone.
     private func dropped() {
+        drops += 1
         setStatus(.offline)
         if !view.devices.isEmpty { publishView(ConnectView(selfDeviceId: view.selfDeviceId)) }
     }
@@ -344,8 +418,9 @@ public final class ConnectController {
         let pending = waiting.values
         waiting = [:]
         for wait in pending { wait.finish(.failed("not_connected")) }
-        publishView(ConnectView())
+        drops += 1
         setStatus(next)
+        publishView(ConnectView())
     }
 
     private func setStatus(_ next: ConnectStatus) {
@@ -370,6 +445,8 @@ public final class ConnectController {
 }
 
 private struct RevokedStream: Error {}
+
+private struct ForgottenStream: Error {}
 
 /// One sent command's answer: kept if it comes before anyone waits, handed over once.
 @MainActor

@@ -4,6 +4,39 @@ import Testing
 @testable import OctoSystem
 
 @Suite struct CarPlayTests {
+    // MARK: The strip's offer in the car
+
+    @Test func connectOfferLeadsQuickPlay() {
+        let en = OctoStrings.shared.forLocale(.en)
+        let pc = ConnectPlace(baseDeviceId: "x_pc", deviceId: "c_pc", name: "Home PC", live: true, playing: true, session: 7,
+                              current: ConnectNowPlaying(trackId: "s1", title: "Nightcall", coverArtId: "al-1"))
+        let row = CarPlayConnectRow.of(.playing(pc), words: en)
+        #expect(row?.title == "Nightcall")
+        #expect(row?.detail == "Continue from Home PC")
+        #expect(row?.coverArtId == "al-1")
+        var nextSong = pc
+        nextSong.current = ConnectNowPlaying(trackId: "s2", title: "Genesis")
+        #expect(CarPlayConnectRow.of(.playing(nextSong), words: en)?.key == row?.key)
+        var newSession = pc
+        newSession.session = 8
+        #expect(CarPlayConnectRow.of(.playing(newSession), words: en)?.key != row?.key)
+        #expect(CarPlayConnectRow.of(.resume(pc, live: false, ageMs: 60_000), words: en)?.key != row?.key)
+        #expect(CarPlayConnectRow.of(.none, words: en) == nil)
+        #expect(CarPlayConnectRow.of(.moving(nil), words: en) == nil)
+        let saved = CarPlayConnectRow.of(.saved(SavedQueueOffer(trackId: "s9", changedMs: 5, changedBy: "Octo", title: "Midnight City")), words: en)
+        #expect(saved?.detail == "Last played on another device")
+        let ru = OctoStrings.shared.forLocale(.ru)
+        #expect(CarPlayConnectRow.of(.playing(pc), words: ru)?.detail == "Продолжить: Home PC")
+    }
+
+    @Test func playCommandRightAfterCarConnectIsHeldWhileMusicPlaysElsewhere() {
+        #expect(carConnectPlayHolds(msSinceCarConnected: 1_000, musicPlaysElsewhere: true))
+        #expect(carConnectPlayHolds(msSinceCarConnected: carConnectPlayHoldMs, musicPlaysElsewhere: true))
+        #expect(!carConnectPlayHolds(msSinceCarConnected: carConnectPlayHoldMs + 1, musicPlaysElsewhere: true))
+        #expect(!carConnectPlayHolds(msSinceCarConnected: 1_000, musicPlaysElsewhere: false))
+        #expect(!carConnectPlayHolds(msSinceCarConnected: nil, musicPlaysElsewhere: true))
+    }
+
     // MARK: CarPlayNowPlayingState
 
     @Test func idleStateDisablesAllNowPlayingActions() {

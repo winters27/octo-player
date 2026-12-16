@@ -451,6 +451,56 @@ public enum CarPlayRecentBudget {
     }
 }
 
+/// The car's lead Quick Play row for the strip's offer: another device's music to continue here,
+/// its song as the title and "Continue from {device}" under it. `key` changes only with the
+/// offer's kind and listening session, so a song change there never rebuilds the car's list.
+public struct CarPlayConnectRow: Sendable, Equatable {
+    public var key: String
+    public var title: String
+    public var detail: String
+    public var coverArtId: String?
+
+    public init(key: String, title: String, detail: String, coverArtId: String? = nil) {
+        self.key = key
+        self.title = title
+        self.detail = detail
+        self.coverArtId = coverArtId
+    }
+
+    /// The row for `offer`, or nil when the offer is not one a car continues from (nothing, a
+    /// move in flight, a lost device).
+    public static func of(_ offer: ConnectOffer, words: OctoCatalog) -> CarPlayConnectRow? {
+        func continueFrom(_ device: String?) -> String {
+            let name = (device ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? words.get("connect.last_played_elsewhere") : words.get("connect.continue_from", ["device": name])
+        }
+        switch offer {
+        case .playing(let place), .resume(let place, _, _):
+            let detail = continueFrom(place.name)
+            let song = (place.current?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return CarPlayConnectRow(key: offer.key, title: song.isEmpty ? detail : song, detail: song.isEmpty ? "" : detail,
+                                     coverArtId: place.current?.coverArtId)
+        case .saved(let saved):
+            let detail = continueFrom(resumeSourceName(songId: saved.trackId, recorded: saved.changedBy, others: []))
+            let song = saved.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return CarPlayConnectRow(key: offer.key, title: song.isEmpty ? detail : song, detail: song.isEmpty ? "" : detail,
+                                     coverArtId: saved.coverArtId)
+        case .none, .moving, .lost:
+            return nil
+        }
+    }
+}
+
+/// How long after a car connects a Play from it counts as the car's own start, not the person's.
+public let carConnectPlayHoldMs: Int64 = 5_000
+
+/// Whether a Play the car sends right after it connects waits: within 5 s of the connection,
+/// while music plays on another install, it starts nothing (the car's list offers to continue it).
+public func carConnectPlayHolds(msSinceCarConnected: Int64?, musicPlaysElsewhere: Bool) -> Bool {
+    guard let since = msSinceCarConnected, since >= 0, since <= carConnectPlayHoldMs else { return false }
+    return musicPlaysElsewhere
+}
+
 /// Offline-playable playlist summary paired with its locally playable track count.
 public struct CarPlayOfflinePlaylist: Sendable, Equatable {
     public var playlist: PlaylistSummary

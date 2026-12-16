@@ -1,7 +1,9 @@
 // Steering another of the person's devices from this one: what it plays shown here with its
 // progress on this clock, every control sent there with the change shown at once and undone if
 // it fails, seeks and volume batched to one command per 80 ms, control kept through this
-// device's own reconnect, and handed back after a long pause or a long time away.
+// device's own reconnect, handed back after a long pause or a long time away, and given up (with
+// the place it stopped at, when the server kept one) when the device goes away while this one is
+// online.
 import Foundation
 import Observation
 
@@ -53,10 +55,32 @@ public struct RemoteFailure {
     public var retry: (@MainActor () async -> ConnectResult)?
 }
 
+/// The controlled device went away. `trackId`, `title` and `positionMs` are the place the server
+/// kept for its install `base` (the place Play here starts from); nil when it kept none.
+public struct RemoteLost: Sendable, Equatable {
+    public var base: String?
+    public var deviceId: String
+    public var name: String
+    public var trackId: String?
+    public var title: String?
+    public var positionMs: Int64?
+
+    public init(base: String?, deviceId: String, name: String, trackId: String? = nil, title: String? = nil, positionMs: Int64? = nil) {
+        self.base = base
+        self.deviceId = deviceId
+        self.name = name
+        self.trackId = trackId
+        self.title = title
+        self.positionMs = positionMs
+    }
+
+    public var canPlayHere: Bool { base != nil && trackId != nil }
+}
+
 public enum RemoteChange: Sendable, Equatable {
     case updated
     case reconnecting
-    case lost(String)
+    case lost(RemoteLost)
     case handedBack(String, String)
 }
 
@@ -68,6 +92,8 @@ public final class ConnectRemote {
     public static let idleUnlatchMs: Int64 = 10 * 60 * 1_000
     public static let awayUnlatchMs: Int64 = 5 * 60 * 1_000
     public static let unlatchCheckMs: Int64 = 30_000
+    /// How long the controlled device may be missing, counted while this one is online, before it is lost.
+    public static let lostAfterMs: Int64 = 5_000
 
     public private(set) var target: String?
 
@@ -84,6 +110,8 @@ public final class ConnectRemote {
     @ObservationIgnored private var unlatchJob: Task<Void, Never>?
     @ObservationIgnored private var pausedSince: Int64 = 0
     @ObservationIgnored private var awaySince: Int64 = 0
+    @ObservationIgnored private var absentSince: Int64 = 0
+    @ObservationIgnored private var absentJob: Task<Void, Never>?
 
     private struct Optimistic {
         var revision: Int64
@@ -115,6 +143,7 @@ public final class ConnectRemote {
         seekHold = nil
         held = nil
         pausedSince = 0
+        stopAbsence()
         syncUnlatch()
         onChange(.updated)
     }
@@ -143,7 +172,7 @@ public final class ConnectRemote {
             held = Held(device: found, anchor: view.anchors[id])
             return found
         }
-        guard reconnecting, let last = held else { return nil }
+        guard reconnecting || absentSince != 0, let last = held else { return nil }
         if last.device.online {
             let now = time.monoMs()
             var frozen = last.device
@@ -176,22 +205,63 @@ public final class ConnectRemote {
     private func viewChanged() {
         guard let id = target else { return }
         let view = controller.view
-        guard let found = view.device(id) else {
-            if reconnecting && (controller.stopReason == .none || controller.stopReason == .left) {
-                onChange(.reconnecting)
+        let found = view.device(id)
+        if reconnecting {
+            stopAbsence()
+            if found == nil {
+                if controller.stopReason == .none || controller.stopReason == .left { onChange(.reconnecting) } else { release() }
                 return
             }
-            let name = held?.device.name ?? ""
-            target = nil
-            optimistic = nil
-            seekHold = nil
-            held = nil
-            syncUnlatch()
-            onChange(.lost(name))
-            return
+        } else {
+            let base = found?.baseDeviceId ?? held?.device.baseDeviceId
+            if let base, let row = view.places?.first(where: { $0.baseDeviceId == base }), !row.live {
+                lose(id, base: base, row: row)
+                return
+            }
+            if found == nil {
+                startAbsence(id)
+                onChange(.updated)
+                return
+            }
+            stopAbsence()
         }
-        if let o = optimistic, found.revision != o.revision { optimistic = nil }
+        if let o = optimistic, found?.revision != o.revision { optimistic = nil }
         onChange(.updated)
+    }
+
+    private func startAbsence(_ id: String) {
+        if absentSince != 0 { return }
+        absentSince = time.monoMs()
+        let clock = time
+        absentJob = Task { [weak self] in
+            do { try await clock.sleep(ms: Self.lostAfterMs) } catch { return }
+            guard let self else { return }
+            self.absentJob = nil
+            let view = self.controller.view
+            guard self.target == id, !self.reconnecting, view.device(id) == nil else { return }
+            let base = self.held?.device.baseDeviceId
+            self.lose(id, base: base, row: base.flatMap { b in view.places?.first { $0.baseDeviceId == b } })
+        }
+    }
+
+    private func stopAbsence() {
+        absentSince = 0
+        absentJob?.cancel()
+        absentJob = nil
+    }
+
+    private func lose(_ id: String, base: String?, row: ConnectPlace?) {
+        let heldName = held?.device.name ?? ""
+        let name = heldName.trimmingCharacters(in: .whitespaces).isEmpty ? row?.name ?? "" : heldName
+        let place = row.flatMap { $0.live ? nil : $0 }
+        target = nil
+        optimistic = nil
+        seekHold = nil
+        held = nil
+        stopAbsence()
+        syncUnlatch()
+        onChange(.lost(RemoteLost(base: base, deviceId: id, name: name, trackId: place?.trackId, title: place?.current?.title,
+                                  positionMs: place?.positionMs)))
     }
 
     @discardableResult

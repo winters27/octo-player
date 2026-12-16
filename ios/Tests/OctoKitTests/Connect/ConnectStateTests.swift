@@ -27,6 +27,18 @@ import Testing
                                  appVersion: "1.18.0", time: time, leaveGraceMs: 2_000, random: { 0.5 })
             state.strings = { OctoStrings.shared.forLocale(.en) }
             player.state = state
+            player.clock = time
+        }
+
+        /// Lets a start here run on virtual time until it is answered, at most `ms`.
+        func untilAnswered(_ count: Int = 1, within ms: Int64 = 7_000) async -> Int64 {
+            var spent: Int64 = 0
+            await drainMain()
+            while transport.acks.count < count && spent < ms {
+                await time.advance(50)
+                spent += 50
+            }
+            return spent
         }
 
         func online(_ others: ConnectDevice..., active: String? = nil, serverNow: Int64 = 50_000) async {
@@ -49,7 +61,8 @@ import Testing
                                        sleepTimer: ConnectSleepTimer(kind: ConnectSleepTimer.time, endsAtServerMs: 50_000 + 600_000),
                                        fromDeviceName: "PC", skippedLocalCount: 2, expiresAtServerMs: 52_500)
         r.command("m1", .loadTransfer(load))
-        #expect(await eventually { r.transport.acks.count == 1 })
+        _ = await r.untilAnswered()
+        #expect(r.transport.acks.count == 1)
         #expect(r.transport.acks.first?.ok == true)
         #expect(r.transport.acks.first?.from == "pc")
         #expect(r.player.played.first?.ids == ["s2"])
@@ -59,7 +72,7 @@ import Testing
         #expect(await eventually { r.player.saves == 1 })
         #expect(r.player.filled.first?.ids == ["s1", "s2", "s3"])
         #expect(r.player.filled.first?.start == 1)
-        #expect(r.player.sleepMs == 600_000)
+        #expect((599_000...600_000).contains(r.player.sleepMs ?? 0))
         #expect(r.said.contains("2 songs stayed on PC."))
     }
 
@@ -102,7 +115,8 @@ import Testing
         await r.online()
         r.player.unplayable = ["b"]
         r.command("m", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["a", "b", "c"], startIndex: 1, play: true)))
-        #expect(await eventually { r.transport.acks.count == 1 })
+        _ = await r.untilAnswered()
+        #expect(r.transport.acks.count == 1)
         #expect(r.transport.acks.first?.ok == true)
         #expect(r.player.played.map(\.ids) == [["a", "b", "c"]])
         #expect(r.player.filled.isEmpty)
@@ -407,6 +421,176 @@ import Testing
         #expect(r.transport.opened == 3)
         r.state.signInChanged()
         #expect(await eventually { r.transport.opened == 4 })
+    }
+
+    // MARK: Moves that mean sound
+
+    @Test func onlyAMoveWaitsForSoundOtherStartsKeepTheirShortWait() async {
+        let r = Rig()
+        r.player.now = LocalNow(loaded: true, queue: [LocalQueueItem("a")], index: 0)
+        r.player.sounds = false
+        await r.online()
+        r.command("p", .play)
+        let played = await r.untilAnswered()
+        #expect(played <= ConnectState.startWaitMs)
+        #expect(r.transport.acks.first?.ok == true)
+
+        r.command("m", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s1"], play: true)))
+        let moved = await r.untilAnswered(2)
+        #expect(moved >= ConnectState.startWaitLoadMs - 100)
+        #expect(r.transport.acks.last?.code == ConnectErrorCode.targetSlow)
+    }
+
+    @Test func aSlowStartGoesQuietThenAnswersTargetSlowAndAStartThatSoundsAnswersOk() async {
+        let r = Rig()
+        r.player.sounds = false
+        await r.online()
+        r.command("m1", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s1", "s2"], startIndex: 1, play: true)))
+        _ = await r.untilAnswered()
+        #expect(r.transport.acks.first?.code == ConnectErrorCode.targetSlow)
+        #expect(r.player.stops == 1)
+        #expect(!r.player.now.playing)
+
+        r.player.sounds = true
+        r.command("m2", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s3"], play: true)))
+        let spent = await r.untilAnswered(2)
+        #expect(r.transport.acks.last?.ok == true)
+        #expect(spent < 500)
+        #expect(r.player.stops == 1)
+    }
+
+    @Test func aPersonsPlayDuringTheWaitAnswersSupersededAndStopsNothing() async {
+        let r = Rig()
+        r.player.sounds = false
+        await r.online()
+        r.command("m", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s1"], play: true)))
+        await drainMain()
+        await r.time.advance(1_000)
+        r.state.personPlayed(newList: true)
+        _ = await r.untilAnswered()
+        #expect(r.transport.acks.first?.code == ConnectErrorCode.superseded)
+        #expect(r.player.stops == 0)
+    }
+
+    @Test func aLookupThatEndsAfterTheMovesTimeNeverStartsSoundOrSaves() async {
+        let r = Rig()
+        let gate = ConnectGate()
+        r.player.lookupGate = gate
+        await r.online()
+        r.command("m", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s1", "s2"], startIndex: 0, play: true, expiresAtServerMs: 52_500)))
+        let spent = await r.untilAnswered()
+        #expect(spent <= 2_250)
+        #expect(r.transport.acks.first?.code == ConnectErrorCode.targetSlow)
+        gate.open()
+        await r.time.advance(2_000)
+        #expect(r.player.played.isEmpty)
+        #expect(r.player.filled.isEmpty)
+        #expect(r.player.saves == 0)
+        #expect(!r.player.now.playing)
+    }
+
+    @Test func aTransferExpiredForAnotherMoveStopsNothingAndForThisOneStopsTheStart() async {
+        let r = Rig()
+        await r.online()
+        r.player.now = LocalNow(loaded: true, playing: true)
+        r.command("x", .pauseSystem(reason: ConnectState.reasonExpired, byDeviceName: nil, commandId: "someone-elses"))
+        await r.time.advance(100)
+        #expect(r.player.quietPauses == 0)
+        #expect(r.player.now.playing)
+
+        r.player.sounds = false
+        r.command("mine", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s1"], play: true)))
+        await drainMain()
+        await r.time.advance(500)
+        r.command("y", .pauseSystem(reason: ConnectState.reasonExpired, byDeviceName: nil, commandId: "mine"))
+        _ = await r.untilAnswered()
+        #expect(r.player.stops == 1)
+        #expect(r.transport.acks.first?.code == ConnectErrorCode.targetSlow)
+    }
+
+    @Test func aMoveStartsAtThePlaceCarriedOnAndALeftoverOver750msIsSeekedOnce() async {
+        let r = Rig()
+        r.player.time = r.time
+        r.player.resolveMsPerSong = 1_000
+        r.player.unresolved = ["s1"]
+        await r.online()
+        r.command("m", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s1"], positionMs: 60_000, play: true, positionAtServerMs: 49_000)))
+        _ = await r.untilAnswered()
+        #expect(r.transport.acks.first?.ok == true)
+        #expect(r.player.played.first?.positionMs == 61_000)
+        let seeks = r.player.calls.filter { $0.hasPrefix("seek ") }
+        #expect(seeks.count == 1)
+        let landed = Int64(seeks.first?.dropFirst(5) ?? "") ?? 0
+        #expect(landed >= 62_000 && landed <= 62_300)
+    }
+
+    @Test func aRadioMoveAnswersOkOnlyOnceItHasSounded() async {
+        let r = Rig()
+        await r.online()
+        let station = ConnectNowPlaying(title: "KEXP", kind: ConnectTrackKind.radio, stationId: "st1")
+        r.command("m", .loadTransfer(ConnectLoadTransfer(current: station, play: true)))
+        await drainMain()
+        await r.time.advance(200)
+        #expect(r.transport.acks.isEmpty)
+        _ = await r.untilAnswered()
+        #expect(r.transport.acks.first?.ok == true)
+        #expect(r.player.calls.contains("station st1"))
+    }
+
+    @Test func aTakeHerePlannedHereClaimsTheMusicAndSkipsTheMovesTimer() async {
+        let r = Rig()
+        await r.online()
+        let state = r.state!
+        let start = Task { @MainActor in
+            await state.startLoad(ConnectLoadTransfer(queueTrackIds: ["s1"], positionMs: 5_000, play: true,
+                                                      sleepTimer: ConnectSleepTimer(kind: ConnectSleepTimer.endOfTrack), expiresAtServerMs: 1), .local)
+        }
+        for _ in 0..<10 { await r.time.advance(50) }
+        #expect(await start.value == .sounding)
+        #expect(r.player.played.first?.positionMs == 5_000)
+        #expect(!r.player.calls.contains("sleepEnd"))
+        #expect(await eventually { r.transport.reports.contains { $0.explicitPlay && $0.playing } })
+        #expect(r.transport.acks.isEmpty)
+    }
+
+    @Test func aSystemStartNeverClaimsPlayback() async {
+        let r = Rig()
+        r.player.now = LocalNow(loaded: true, queue: [LocalQueueItem("a")], index: 0)
+        await r.online()
+        r.state.systemStarted()
+        r.player.play()
+        await drainMain()
+        #expect(r.transport.reports.last?.playing == true)
+        #expect(r.transport.reports.allSatisfy { !$0.explicitPlay })
+    }
+
+    @Test func theStripReadsConnectAsOnOnlyWithTheSettingOnAndAServerThatSpeaksIt() async {
+        let r = Rig()
+        #expect(!r.state.offers.input().connect)
+        await r.state.follow(ConnectAccount(key: "a", supported: true, hasPlaces: true, transport: r.transport))
+        #expect(r.state.offers.input().connect)
+        #expect(r.state.offers.input().hasPlaces)
+        r.prefs.enabled = false
+        r.state.settingsChanged()
+        #expect(!r.state.offers.input().connect)
+        r.prefs.enabled = true
+        r.state.settingsChanged()
+        await r.state.follow(ConnectAccount(key: "b", supported: false, transport: r.transport))
+        #expect(!r.state.offers.input().connect)
+        #expect(!r.state.offers.input().hasPlaces)
+        #expect(r.state.offers.input().status == .offline)
+    }
+
+    @Test func headphonesHoldWhileFreshPlacesShowMusicElsewhere() async {
+        let r = Rig()
+        await r.state.follow(ConnectAccount(key: "a", supported: true, hasPlaces: true, transport: r.transport))
+        let pc = ConnectPlace(baseDeviceId: "x_pc", deviceId: "pc", name: "PC", live: true, playing: true, session: 1, playedAtServerMs: 50_000,
+                              current: ConnectNowPlaying(trackId: "t"))
+        r.transport.send(.snapshot(ConnectDevices(serverNowMs: 50_000, selfDeviceId: "me", devices: [ConnectDevice("me")], selfBaseDeviceId: "x_me",
+                                                  places: [pc])))
+        #expect(await eventually { r.state.status == .online })
+        #expect(r.state.holdsHeadsetResume())
+        #expect(r.state.offers.offer.kind == "playing")
     }
 
     @Test func signingOutLeavesAtOnceAndForgetsControl() async {

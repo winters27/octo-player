@@ -1,4 +1,4 @@
-// Octo Connect over a signed-in server: the seven /rest/octoConnect* calls, each signed with
+// Octo Connect over a signed-in server: the /rest/octoConnect* calls, each signed with
 // f=json and this device's headers, and the event stream read through a data delegate into an
 // async stream (45 s with nothing heard ends it; it never gives up on its own while events
 // come). Foundation only, so the same code runs in the Linux tests.
@@ -15,8 +15,10 @@ public protocol ConnectTransport: AnyObject {
     func devices() async throws -> ConnectDevices
     func report(_ report: ConnectReport) async throws -> ConnectStateReply
     func command(target: String, commandId: String, action: ConnectAction) async throws -> ConnectCommandReply
-    func ack(commandId: String, fromDeviceId: String?, ok: Bool, errorCode: String?, message: String?) async throws
+    func ack(commandId: String, fromDeviceId: String?, ok: Bool, errorCode: String?, message: String?) async throws -> ConnectAckReply
     func transfer(to: String, from: String?, play: Bool) async throws -> ConnectTransferResult
+    /// Takes the music of the install `fromBaseDeviceId` here (octoConnect 2 only).
+    func resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities) async throws -> ConnectResumeReply
     func leave() async throws
 }
 
@@ -118,13 +120,18 @@ public final class ConnectClient: ConnectTransport {
         return try await post("octoConnectCommand", try JSONEncoder().encode(CommandBody(targetDeviceId: target, commandId: commandId, action: action)))
     }
 
-    public func ack(commandId: String, fromDeviceId: String?, ok: Bool, errorCode: String?, message: String?) async throws {
+    public func ack(commandId: String, fromDeviceId: String?, ok: Bool, errorCode: String?, message: String?) async throws -> ConnectAckReply {
         let body = AckBody(commandId: commandId, fromDeviceId: fromDeviceId, ok: ok, errorCode: errorCode, message: message)
-        let _: ConnectStateReply = try await post("octoConnectAck", try JSONEncoder().encode(body))
+        return try await post("octoConnectAck", try JSONEncoder().encode(body))
     }
 
     public func transfer(to: String, from: String?, play: Bool) async throws -> ConnectTransferResult {
         try await post("octoConnectTransfer", try JSONEncoder().encode(TransferBody(fromDeviceId: from, toDeviceId: to, play: play)))
+    }
+
+    public func resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities) async throws -> ConnectResumeReply {
+        let body = ResumeBody(fromBaseDeviceId: fromBaseDeviceId, expectTrackId: expectTrackId, capabilities: capabilities)
+        return try await post("octoConnectResume", try JSONEncoder().encode(body))
     }
 
     public func leave() async throws {
@@ -176,6 +183,21 @@ private struct TransferBody: Encodable {
     let fromDeviceId: String?
     let toDeviceId: String
     let play: Bool
+}
+
+private struct ResumeBody: Encodable {
+    let fromBaseDeviceId: String
+    let expectTrackId: String?
+    let capabilities: ConnectCapabilities
+
+    enum CodingKeys: String, CodingKey { case fromBaseDeviceId, expectTrackId, capabilities }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(fromBaseDeviceId, forKey: .fromBaseDeviceId)
+        try c.encode(expectTrackId, forKey: .expectTrackId)
+        try c.encode(capabilities, forKey: .capabilities)
+    }
 }
 
 /// One event stream: its own session over the app session's settings, bytes read through the

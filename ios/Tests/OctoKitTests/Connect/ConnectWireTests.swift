@@ -204,7 +204,7 @@ import Testing
         let api = ConnectClient(server.client(username: "winters", password: "secret"))
         #expect(try await api.command(target: "pc", commandId: "c1",
                                       action: .playTracks(trackIds: ["a", "b"], startIndex: 1, positionMs: nil, shuffle: nil, radioSeedId: nil)).accepted)
-        try await api.ack(commandId: "c7", fromDeviceId: "phone", ok: false, errorCode: "autoplay_blocked", message: nil)
+        _ = try await api.ack(commandId: "c7", fromDeviceId: "phone", ok: false, errorCode: "autoplay_blocked", message: nil)
         let moved = try await api.transfer(to: "pc", from: nil, play: true)
         #expect(moved.skippedLocalCount == 2)
         #expect(moved.sleepTimerDropped)

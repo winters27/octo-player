@@ -292,8 +292,10 @@ import Testing
         #expect((remote.snapshot()?.positionMs ?? frozen?.positionMs) == frozen?.positionMs)
         r.transport.send(snapshot())
         await drainMain()
+        #expect(remote.target == "pc")
+        await r.time.advance(ConnectRemote.lostAfterMs)
         #expect(remote.target == nil)
-        #expect(changes.value.last == .lost("PC"))
+        #expect(changes.value.last == .lost(RemoteLost(base: nil, deviceId: "pc", name: "PC")))
     }
 
     @Test func controlIsHandedBackAfterTenMinutesPausedOrFiveAwayWhilePaused() async {
@@ -506,10 +508,10 @@ import Testing
         let ru = OctoStrings.shared.forLocale(.ru)
         #expect(en.plural("connect.songs_stayed", count: 1, ["device": "PC"]) == "1 song stayed on PC.")
         #expect(en.plural("connect.songs_stayed", count: 3, ["device": "PC"]) == "3 songs stayed on PC.")
-        #expect(ru.plural("connect.songs_stayed", count: 1, ["device": "PC"]) == "1 песня осталась на PC.")
-        #expect(ru.plural("connect.songs_stayed", count: 3, ["device": "PC"]) == "3 песни остались на PC.")
-        #expect(ru.plural("connect.songs_stayed", count: 5, ["device": "PC"]) == "5 песен остались на PC.")
-        #expect(ru.plural("connect.songs_stayed", count: 21, ["device": "PC"]) == "21 песня осталась на PC.")
+        #expect(ru.plural("connect.songs_stayed", count: 1, ["device": "PC"]) == "1 песня осталась на устройстве «PC».")
+        #expect(ru.plural("connect.songs_stayed", count: 3, ["device": "PC"]) == "3 песни остались на устройстве «PC».")
+        #expect(ru.plural("connect.songs_stayed", count: 5, ["device": "PC"]) == "5 песен остались на устройстве «PC».")
+        #expect(ru.plural("connect.songs_stayed", count: 21, ["device": "PC"]) == "21 песня осталась на устройстве «PC».")
         #expect(en.get("connect.controlling_device", ["device": "PC"]) == "Controlling PC")
     }
 
