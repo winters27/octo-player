@@ -64,8 +64,6 @@ data class NowPlaying(
     // While a play just asked for is starting, what shows in place of the
     // artist ("Starting"); the title and cover are the tapped song's.
     val starting: String? = null,
-    // Steering another of the person's devices (Octo Connect): its name.
-    // What shows and every control is that device's then.
     val controlling: String? = null,
 )
 
@@ -79,7 +77,6 @@ open class PlaybackConnection @Inject constructor(
     private val queue: QueueStore,
     private val startingPlays: StartingPlays,
     private val feedback: dagger.Lazy<Feedback>,
-    // Taps while another device is controlled go there (Octo Connect).
     private val route: dagger.Lazy<app.winters.octo.connect.ConnectRouting>? = null,
 ) {
     private val scope = MainScope()
@@ -212,8 +209,6 @@ open class PlaybackConnection @Inject constructor(
         MediaController.Builder(context, token).setListener(heard).buildAsync()
     }
 
-    // Opens the connection without counting the app as in front, so the
-    // service starts for a command from another device (Octo Connect).
     fun connectQuietly() = open()
 
     // Called when the app comes to the front.

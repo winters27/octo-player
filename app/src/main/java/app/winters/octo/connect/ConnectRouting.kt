@@ -66,7 +66,6 @@ class ConnectRouting @Inject constructor(
         }
     }
 
-    // Each song's server id (null for one only on this phone), and how many stay here.
     private suspend fun serverIds(ids: List<String>): Pair<List<String?>, Int> = withContext(Dispatchers.IO) {
         val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return@withContext ids.map { null } to ids.size
         val found = sources.serverIdsOf(session.sourceId, ids)

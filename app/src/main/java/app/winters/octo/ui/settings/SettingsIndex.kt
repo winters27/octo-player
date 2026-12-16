@@ -161,8 +161,6 @@ object SettingsIndex {
         section = "Casting", titleKey = "settings.cast_keep_playing", sectionKey = "settings.casting",
     )
 
-    // Remote control (Octo Connect): this phone among the person's other
-    // Octo devices on the same server.
     val RemoteControl = add(
         "remote_control", SettingsPage.Playback, "Remote control", "Control playback across your devices signed into this server.",
         listOf("connect", "octo connect", "devices", "remote", "control", "other devices", "computer", "transfer", "move playback", "пульт", "устройства"),

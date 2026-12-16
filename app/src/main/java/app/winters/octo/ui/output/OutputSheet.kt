@@ -60,7 +60,6 @@ class OutputsViewModel @Inject constructor(private val outputs: Outputs, setting
         settings.prefs.map { it.castRenderers }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
     val families: Set<OutputFamily> get() = outputs.families
 
-    // Steering another device (Octo Connect) and casting never go together.
     val controlling: StateFlow<String?> = connect.target
 
     fun startLooking() = outputs.startLooking()

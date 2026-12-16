@@ -322,8 +322,6 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     // A live list's options can open its editor.
     playlistSheets.editLiveList = remember(openFromMenu) { { id -> openFromMenu(LiveListEditRoute(id)) } }
     val nowMark = remember(now.trackId, now.isPlaying) { NowMark(now.trackId, now.isPlaying) }
-    // Octo Connect: the strip above the bar while another device is
-    // controlled, and the room it takes.
     val connectModel = hiltViewModel<app.winters.octo.ui.connect.ConnectViewModel>()
     val controlling by connectModel.connect.target.collectAsStateWithLifecycle()
     var stripHeight by remember { mutableStateOf(0.dp) }

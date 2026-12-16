@@ -252,7 +252,6 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
 class RemoteControlViewModel @Inject constructor(private val settings: ConnectSettings, private val devices: DeviceIds) : ViewModel() {
     val prefs: StateFlow<ConnectPrefs> = settings.prefs
 
-    // The phone's own name, which the field shows while no other is typed.
     val phoneName: String by lazy { devices.phoneName() }
 
     fun setEnabled(on: Boolean) = settings.setEnabled(on)

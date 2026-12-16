@@ -149,8 +149,6 @@ class QueueSync internal constructor(
     private var pending: Job? = null
     @Volatile private var skipPauseSave = false
 
-    // While another of the person's devices plays (Octo Connect), the queue
-    // it saved is not offered here: the live device is the one to follow.
     @Volatile var holdOffers: () -> Boolean = { false }
     // What the server was last sent, by account, so the same queue is not
     // sent twice.
@@ -205,9 +203,7 @@ class QueueSync internal constructor(
         }
     }
 
-    // Playback paused: save now, with the exact position. A pause another
-    // device made by taking the music over saves nothing: this phone's
-    // queue is no longer the one to keep.
+    // Playback paused: save now, with the exact position.
     fun paused(snapshot: QueueSnapshot) {
         val session = inUse()
         synchronized(this) {
@@ -222,15 +218,10 @@ class QueueSync internal constructor(
         }
     }
 
-    // The next pause is one the server asked for (Octo Connect): it saves
-    // no queue. Only a pause of music playing now counts.
     fun skipNextPauseSave() {
         skipPauseSave = true
     }
 
-    // The queue just taken over from another device is saved once, now,
-    // as this phone's, with the server's stamp kept, so it is never
-    // offered back as someone else's.
     fun saveNow(snapshot: QueueSnapshot) {
         val session = inUse() ?: return
         synchronized(this) {
@@ -375,10 +366,8 @@ class QueueSync internal constructor(
     // The server in use right now, if any.
     private fun inUse(): Session? = session()
 
-    // The queue last saved on the server here, for tests.
     internal val lastSaved: ServerQueue? get() = lastSent?.second
 
-    // The pending save, once it is done, for tests.
     internal suspend fun settled() {
         pending?.join()
     }

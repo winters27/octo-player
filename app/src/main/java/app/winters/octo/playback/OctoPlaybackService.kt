@@ -242,7 +242,6 @@ class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var radioSessions: RadioSessionController
     @Inject lateinit var libraryRadio: LibraryRadio
     @Inject lateinit var connect: app.winters.octo.connect.AndroidConnect
-    // The phone's player as Octo Connect sees it, lent to it while the service runs.
     private var phone: ServicePhone? = null
 
     companion object {
@@ -566,8 +565,6 @@ class OctoPlaybackService : MediaLibraryService() {
         // Media3's foreground timeout after a pause (RESUME_WINDOW_MS);
         // Android stops it soon after once nothing else holds it. It is the
         // phone's player that headphones bring back, never a TV.
-        // Not while another of the person's devices plays, or is being
-        // steered from here; and it is never a press of play (Octo Connect).
         headsets = HeadsetResume(
             this,
             local,
@@ -1379,8 +1376,6 @@ class OctoPlaybackService : MediaLibraryService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (playWhenReady) waitingForConnection = false
             if (!playWhenReady) queueChangedForServer(paused = true)
-            // Music starting on this phone (a widget, the voice assistant) ends
-            // steering another device, so the controls show what is heard.
             if (playWhenReady && connect.routesControls) connect.stopControlling()
             updateStationOnAir()
         }
@@ -1645,8 +1640,6 @@ class OctoPlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<ConnectionResult> {
             val remotePackage = controller.packageName.takeIf { it.isNotBlank() && it != packageName }
-            // A car always plays on this phone: opening Android Auto stops
-            // steering another device (Octo Connect).
             if (controller.packageName in connectCarApps || session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)) {
                 connect.stopControlling()
             }

@@ -159,8 +159,6 @@ fun BottomBar(
     film: Color = GlazeTint,
     // The tabs carrying a small dot, by index, each with what it means.
     marks: Map<Int, String> = emptyMap(),
-    // Docked above the bar in either look while another device is
-    // controlled (Octo Connect), whether or not the bar shows the player.
     strip: (@Composable (Modifier) -> Unit)? = null,
 ) {
     if (LocalLookKit.current != null) {

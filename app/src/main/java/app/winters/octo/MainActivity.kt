@@ -88,8 +88,6 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var totals: PlayTotals
     // Songs found online whose version changed on the server, read on return.
     @Inject lateinit var versionFeed: app.winters.octo.playback.StreamVersionFeed
-    // Octo Connect: on while Octo is in front, and the volume keys while
-    // another device is controlled.
     @Inject lateinit var connect: app.winters.octo.connect.AndroidConnect
 
     // Counts up each time a home screen widget asks for the full player.
@@ -221,9 +219,7 @@ class MainActivity : ComponentActivity() {
         playback.playFromSearch(intent.getStringExtra(SearchManager.QUERY).orEmpty(), intent.extras)
     }
 
-    // While another device is controlled (Octo Connect) the volume buttons
-    // step it by 5%, unless a call is on; while casting they turn the TV or
-    // speaker up and down.
+    // While casting, the volume buttons turn the TV or speaker up and down.
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (isVolumeKey(keyCode) && remoteTakesVolume()) {
             connect.volumeKey(up = keyCode == KeyEvent.KEYCODE_VOLUME_UP)

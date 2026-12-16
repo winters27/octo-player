@@ -294,8 +294,6 @@ class AndroidConnect internal constructor(
         }
     }
 
-    // ---- Following the account, the app and the player service ----
-
     /** The signed-in server changed (or none is): a different account signs this phone off its last one first. */
     fun follow(next: ConnectAccount?) {
         scope.launch {
@@ -384,8 +382,6 @@ class AndroidConnect internal constructor(
         return withTimeoutOrNull(attachWaitMs) { phone.filterNotNull().first() }
     }
 
-    // ---- What this phone reports ----
-
     fun deviceName(): String = prefs.deviceName.trim().ifEmpty { hooks.phoneName() }
 
     private fun capabilities() = ConnectCapabilities(
@@ -445,8 +441,6 @@ class AndroidConnect internal constructor(
 
     /** The server's id of a station by its stream address, once known. */
     fun stationIdOf(streamUrl: String): String? = stationIds[streamUrl.trim()]
-
-    // ---- Steering another device ----
 
     fun anotherDevicePlays(): Boolean {
         val v = controller.view.value

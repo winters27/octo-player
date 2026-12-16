@@ -61,8 +61,6 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
     private val _now = MutableStateFlow(PhoneNow())
     override val now: StateFlow<PhoneNow> = _now.asStateFlow()
 
-    // Each library song's id on the server in use, as far as it was looked up; a song looked
-    // up and not there is a phone file (NOT_ON_SERVER).
     private val serverIds = HashMap<String, String>()
     private var idsFor: String? = null
     private var looking = false
@@ -188,8 +186,6 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
         )
     }
 
-    // ---- What other devices ask ----
-
     override fun play() {
         if (player.mediaItemCount == 0) return
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
@@ -296,8 +292,6 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
         parts.scope.launch { parts.queueSync.saveNow(window.serverView()) }
     }
 
-    // Server ids to the ids this phone plays them by, in order: a library song by its own id, any
-    // other the server has as a find held in the find map. Null where none can play here.
     private suspend fun localIds(ids: List<String>, rows: Map<Int, app.winters.octo.subsonic.ConnectQueueRow>, current: ConnectNowPlaying?, start: Int): List<String?> =
         withContext(Dispatchers.IO) {
             val source = parts.sourceId() ?: return@withContext ids.map { null }
@@ -317,8 +311,6 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
         else -> Song(id)
     }
 
-    // Songs that came with no words (past the rows a move carries) are read from the server
-    // afterwards, so their finds get their names.
     private fun fillLater(ids: List<String>, rows: Map<Int, app.winters.octo.subsonic.ConnectQueueRow>) {
         val source = parts.sourceId() ?: return
         val client = parts.client() ?: return
