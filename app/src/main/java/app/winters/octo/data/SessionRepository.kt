@@ -22,6 +22,7 @@ import app.winters.octo.connection.pin
 import app.winters.octo.connection.pinKey
 import app.winters.octo.connection.resolveConnectionHeaders
 import app.winters.octo.connection.sealed
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.server.PasswordChange
 import app.winters.octo.server.ServerCheck
 import app.winters.octo.server.Reach
@@ -434,6 +435,12 @@ class SessionRepository @Inject constructor(
         }
     }
 
+    suspend fun setStartHidden(id: String, hidden: Boolean) = changes.withLock {
+        val kept = _servers.value.find(id) ?: return@withLock
+        if (kept.startHidden == hidden) return@withLock
+        _servers.value = store.update { it.replacing(kept.copy(startHidden = hidden)) }
+    }
+
     private suspend fun keep(request: SignInRequest, formFor: String?, use: Boolean): SignInError? {
         val kept = _servers.value
         val main = normalizeServerUrl(request.address) ?: return SignInError.BadAddress
@@ -526,7 +533,7 @@ class SessionRepository @Inject constructor(
         val secret = vault.open(server.passwordSealed) ?: return@withLock asked(SwitchResult.NeedsPassword(server))
         val settings = openedConnection(server) ?: return@withLock asked(SwitchResult.NeedsPassword(server))
         val main = server.serverUrl.toHttpUrlOrNull()
-            ?: return@withLock SwitchResult.Failed("That server's address can't be read. Edit it and try again.")
+            ?: return@withLock SwitchResult.Failed(OctoStrings.t("signin.page.address_unreadable"))
         val creds = Credentials(server.username, secret, settings.authMode)
         // A sign-in page's password that would cross the internet readable
         // is never sent: its sign-in form opens saying why.
@@ -644,7 +651,7 @@ class SessionRepository @Inject constructor(
     // A family member's password goes through the family's own call, which
     // signs every other app and device out.
     suspend fun changePassword(current: String, new: String, family: Boolean = false): PasswordChange {
-        val session = this.current ?: return PasswordChange.Failed("Connect a server first.")
+        val session = this.current ?: return PasswordChange.Failed(OctoStrings.t("signin.page.connect_first"))
         val result = changeOwnPassword(session.client, current, new, family)
         if (result != PasswordChange.Changed) return result
         changes.withLock {

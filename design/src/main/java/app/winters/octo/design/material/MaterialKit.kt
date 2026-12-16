@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -72,6 +73,7 @@ import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.LookKit
 import app.winters.octo.design.MotionScale
 import app.winters.octo.design.PlateLevel
+import app.winters.octo.design.WRAP_LINES
 import app.winters.octo.design.motionScale
 import app.winters.octo.design.octoScheme
 import kotlinx.coroutines.flow.Flow
@@ -236,6 +238,7 @@ class MaterialKit(val scheme: ColorScheme, val light: Boolean) : LookKit {
         role: ButtonRole,
         icon: Painter?,
         interactionSource: MutableInteractionSource?,
+        wrap: Boolean,
     ) {
         val interaction = interactionSource ?: remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
@@ -243,7 +246,7 @@ class MaterialKit(val scheme: ColorScheme, val light: Boolean) : LookKit {
         val corner by animateDpAsState(
             targetValue = if (pressed && enabled && !loading && !calm) 12.dp else 24.dp,
             animationSpec = ExpressivePressSpring,
-            label = "material button corner",
+            label = "material_button_corner",
         )
         val colors = when (role) {
             ButtonRole.Filled -> ButtonDefaults.buttonColors()
@@ -264,7 +267,13 @@ class MaterialKit(val scheme: ColorScheme, val light: Boolean) : LookKit {
             Box(contentAlignment = Alignment.Center) {
                 Row(Modifier.alpha(if (loading) 0f else 1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = if (wrap) TextAlign.Center else null,
+                        maxLines = if (wrap) WRAP_LINES else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
             }

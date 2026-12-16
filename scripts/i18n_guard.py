@@ -76,6 +76,30 @@ STRICT_FILES = (
     "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/ImportWords.kt",
     "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/KeepCard.kt",
     "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/PlayFromWeb.kt",
+    "app/src/main/java/app/winters/octo/data/SessionRepository.kt",
+    "app/src/main/java/app/winters/octo/data/SessionStore.kt",
+    "app/src/main/java/app/winters/octo/family/FamilyHub.kt",
+    "app/src/main/java/app/winters/octo/family/FamilyNotices.kt",
+    "app/src/main/java/app/winters/octo/i18n/LanguageStore.kt",
+    "app/src/main/java/app/winters/octo/playback/WebWait.kt",
+    "app/src/main/java/app/winters/octo/ui/common/BrandMark.kt",
+    "app/src/main/java/app/winters/octo/ui/family/FamilyQrViews.kt",
+    "app/src/main/java/app/winters/octo/ui/family/FamilyRemoveSheets.kt",
+    "app/src/main/java/app/winters/octo/ui/family/FamilyScreen.kt",
+    "app/src/main/java/app/winters/octo/ui/family/FamilySheets.kt",
+    "app/src/main/java/app/winters/octo/ui/family/GettingStartedCard.kt",
+    "app/src/main/java/app/winters/octo/ui/imports/GetMyMusicItems.kt",
+    "app/src/main/java/app/winters/octo/ui/imports/ImportCards.kt",
+    "app/src/main/java/app/winters/octo/ui/imports/ImportScreen.kt",
+    "app/src/main/java/app/winters/octo/ui/nav/MainShell.kt",
+    "app/src/main/java/app/winters/octo/ui/nav/Routes.kt",
+    "app/src/main/java/app/winters/octo/ui/signin/SignInScreen.kt",
+    "app/src/main/java/app/winters/octo/ui/signin/SignInViewModel.kt",
+    "design/src/main/java/app/winters/octo/design/AccentButton.kt",
+    "design/src/main/java/app/winters/octo/design/Buttons.kt",
+    "design/src/main/java/app/winters/octo/design/GlazeButton.kt",
+    "design/src/main/java/app/winters/octo/design/LookKit.kt",
+    "design/src/main/java/app/winters/octo/design/material/MaterialKit.kt",
 )
 STRICT_NAMES = frozenset({
     "Amperfy", "Feishin", "Navidrome", "Octo", "Substreamer", "Subsonic", "Symfonium", "Tempo", "TuneMyMusic",
@@ -83,6 +107,8 @@ STRICT_NAMES = frozenset({
 STRICT_CODE_LINE = re.compile(r"@SerialName|\bheader\(|addHeader|Regex\(|toMediaType|ofPattern\(|override\s+fun\s+toString|var\s+description:")
 INNER_TEMPLATE = re.compile(r"\$\{[^{}]*\}")
 HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{3,8}$")
+ANDROID_NAME = re.compile(r"^(?:android|androidx|app\.winters\.octo)(?:\.[A-Za-z0-9_]+)+$")
+CODE_PREFIX = re.compile(r"^[a-z0-9_]+[.:/-]$")
 PATH_SHAPED = re.compile(r"^[/#A-Za-z0-9_.:?=&%-]*/[/#A-Za-z0-9_.:?=&%-]*$")
 FORMAT_PATTERN = re.compile(r"^[yMdHhmsSaE:.,/ '-]+$")
 RU_RULE_PREFIXES = ("family.", "imports.", "signin.", "join.", "share.", "gateway.")
@@ -268,7 +294,7 @@ def strict_counts(raw: str, swift: bool) -> bool:
     if not words:
         return False
     shape = (SWIFT_TEMPLATE if swift else KOTLIN_TEMPLATE).sub("x", raw)
-    return not any(rule.match(shape) for rule in (KEY_SHAPED, CODE_SHAPED, HEX_COLOR, FORMAT_PATTERN, PATH_SHAPED))
+    return not any(rule.match(shape) for rule in (KEY_SHAPED, CODE_SHAPED, HEX_COLOR, FORMAT_PATTERN, PATH_SHAPED, ANDROID_NAME, CODE_PREFIX))
 
 
 def scan_strict(path: Path, rel: str | None = None) -> list[Hit]:
@@ -474,6 +500,11 @@ STRICT_SELF_TEST_CASES = (
     ('val path = "members/${encodeComponent(name)}/reset"', 0),
     ('val line = "Sent to ${name.ifBlank { "your device" }}."', 1),
     ('override fun toString() = "Sheet(name=$name)"', 0),
+    ('const val OPEN_FAMILY = "app.winters.octo.OPEN_FAMILY"', 0),
+    ('val outside = id.startsWith("ext-")', 0),
+    ('if (url.startsWith("octo:", ignoreCase = true)) open()', 0),
+    ('val line = "Open the app."', 1),
+    ('val line = "app. winters"', 1),
 )
 RU_RULE_SELF_TEST = (
     ("family.a", "Удалить: {name}", 0),

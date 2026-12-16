@@ -412,16 +412,22 @@ object SettingsIndex {
         listOf("admin", "health", "services", "stations"), section = "Connection",
     )
     val Import = add(
-        "import", SettingsPage.Server, "Import", "Your music from another service, a file or a list, and fetching what is missing",
+        "import", SettingsPage.Server, "Bring your music", "Your music from another service, a file or a list, and keeping copies here",
         listOf(
-            "import", "get my music", "move", "transfer", "spotify", "apple music", "youtube music", "amazon music", "tidal", "deezer",
-            "qobuz", "soundcloud", "pandora", "youtube", "tunemymusic", "playlists", "liked", "file", "csv", "paste", "missing", "download",
+            "import", "bring", "bring my music", "get my music", "move", "transfer", "spotify", "apple music", "youtube music", "amazon music",
+            "tidal", "deezer", "qobuz", "soundcloud", "pandora", "youtube", "yandex", "yandex music", "tunemymusic", "playlists", "liked",
+            "file", "csv", "paste", "missing", "download", "keep", "импорт", "перенести", "яндекс",
         ),
         section = "Connection",
+        titleKey = "action.import",
+        summaryKey = "imports.page.settings_summary",
     )
     val Family = add(
         "family", SettingsPage.Server, "Family", "Your plan, requests and devices, and the family's",
-        listOf("family", "members", "requests", "devices", "approve", "plan", "storage"), section = "Connection",
+        listOf("family", "members", "requests", "devices", "approve", "plan", "storage", "remove", "leave", "invite", "семья"),
+        section = "Connection",
+        titleKey = "nav.family",
+        summaryKey = "family.page.settings_summary",
     )
     val SignInElsewhere = add(
         "sign_in_elsewhere", SettingsPage.Server, "Sign in on another device", "A QR code your phone or computer scans to sign in with your login",

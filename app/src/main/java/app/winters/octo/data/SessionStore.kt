@@ -51,6 +51,7 @@ data class StoredServer(
     // The library sources its address had before edits changed it, so a
     // song kept under an old address still streams from it.
     val formerSourceIds: List<String> = emptyList(),
+    val startHidden: Boolean = false,
 ) {
     val name: String get() = serverName(label, serverUrl)
 

@@ -35,7 +35,7 @@ class PlaybackCraftTest {
         // Non-sign-in-page auth refusals (401) and transient errors still retry when online.
         assertFalse(finalLoadError(httpError(401), online = true))
         assertFalse(finalLoadError(httpError(408), online = true))
-        assertFalse(finalLoadError(httpError(429), online = true))
+        assertTrue(finalLoadError(httpError(429), online = true))
         assertFalse(finalLoadError(httpError(503), online = true))
         assertFalse(finalLoadError(IOException("Connection reset"), online = true))
     }

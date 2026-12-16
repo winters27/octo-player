@@ -1,3 +1,10 @@
+// Bring your music on an Octo server, on the phone: the services to bring music from (each tile
+// opens the heads-up sheet first), a shared file, a pasted list or a public link; the Keep copies
+// here card; the lists with what is on this server and what plays from the web, each list's Play,
+// Open the list and its switches; an opened list's songs; and the copies being kept. The server
+// does the work; this shows what it says. The screen's state is the shared ImportModel, kept as
+// long as the screen is, and a wait for TuneMyMusic's file comes back after the app was closed in
+// the background (kept per server by service id).
 package app.winters.octo.ui.imports
 
 import android.content.Context
@@ -34,7 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,21 +53,37 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.navigation3.runtime.NavKey
+import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.catalog.findId
+import app.winters.octo.catalog.searchKey
+import app.winters.octo.catalog.sortKey
+import app.winters.octo.connection.shown
 import app.winters.octo.data.SessionRepository
+import app.winters.octo.discovery.OutsideMode
 import app.winters.octo.data.SessionState
 import app.winters.octo.data.accountId
-import app.winters.octo.server.OutsideMusic
-import app.winters.octo.server.importGetMissingShown
-import app.winters.octo.server.importMissingNote
-import app.winters.octo.server.importRetryShown
-import kotlinx.coroutines.flow.StateFlow
+import app.winters.octo.design.AccentButton
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.GlassInput
 import app.winters.octo.design.GlassPopup
 import app.winters.octo.design.GlazeButton
-import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoColors
+import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.family.FamilyHub
+import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.playback.ListSpec
+import app.winters.octo.playback.ListStart
+import app.winters.octo.playback.OnlineKind
+import app.winters.octo.playback.PlaybackConnection
+import app.winters.octo.playback.Shown
+import app.winters.octo.server.OutsideMusic
+import app.winters.octo.server.importGetMissingShown
+import app.winters.octo.server.importMissingNote
+import app.winters.octo.server.importRetryShown
+import app.winters.octo.subsonic.AddToLibrary
+import app.winters.octo.subsonic.FamilyMe
 import app.winters.octo.subsonic.ImportListSummary
 import app.winters.octo.subsonic.ImportOverview
 import app.winters.octo.subsonic.ImportTrack
@@ -69,27 +94,30 @@ import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.MoreItem
 import app.winters.octo.ui.common.PageHeader
 import app.winters.octo.ui.common.PopupQuestion
-import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.common.SectionTitle
+import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.common.screenPadding
+import app.winters.octo.ui.nav.ServerListRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.text.NumberFormat
+import java.util.Locale
 import javax.inject.Inject
 
-// The screen's state is the shared ImportModel, kept for as long as the
-// screen is, so a wait for a file TuneMyMusic saves outlives the screen
-// going to the background. Another server in use starts it over, as the
-// desktop's does: nothing of the last server's lists stays.
 @HiltViewModel
 class ImportViewModel @Inject constructor(
     @ApplicationContext context: Context,
-    sessions: SessionRepository,
+    private val sessions: SessionRepository,
     val inbox: ImportInbox,
+    private val playback: PlaybackConnection,
+    private val family: FamilyHub,
+    private val outside: OutsideMode,
 ) : ViewModel() {
     val model = ImportModel(
         { (sessions.state.value as? SessionState.SignedIn)?.session?.client },
@@ -97,10 +125,10 @@ class ImportViewModel @Inject constructor(
         openUrl = { openInBrowser(context, it) },
     )
 
-    // The server's Outside music: getting missing songs fetches them.
     val outsideMusic: StateFlow<OutsideMusic> = sessions.outsideMusic
 
-    // Whether the screen is showing, so the new server is asked at once.
+    val me: StateFlow<FamilyMe?> = family.model.meFlow
+
     private var showing = false
 
     init {
@@ -112,6 +140,8 @@ class ImportViewModel @Inject constructor(
         }
     }
 
+    fun account(): String? = sessions.state.value.accountId
+
     fun show() {
         showing = true
         model.watch()
@@ -122,10 +152,61 @@ class ImportViewModel @Inject constructor(
         model.stop()
     }
 
+    fun play(list: ImportListSummary, at: Int? = null, track: ImportTrack? = null) {
+        val id = list.streamingPlaylistId ?: return
+        playback.playList(
+            ListSpec.Online(OnlineKind.List, id),
+            at?.let { ListStart.At(it, 0L) },
+            source = list.name,
+            shown = Shown(track?.title ?: list.name, track?.artist),
+        )
+    }
+
+    fun keepCopy(track: ImportTrack) {
+        val source = (sessions.state.value as? SessionState.SignedIn)?.session?.sourceId ?: return
+        val find = track.asFind(source) ?: return
+        viewModelScope.launch {
+            if (outside.addOutside(find).asked) model.tell { OctoStrings.t("imports.page.keeping", "title" to track.title) }
+            model.refresh()
+        }
+    }
+
+    fun askCopy(track: ImportTrack) {
+        val songId = track.songId ?: return
+        family.ask(songId, track.title)
+    }
+
     override fun onCleared() = model.forget()
 }
 
-// Opens Import when another app shares a list to Octo.
+fun ImportTrack.asFind(sourceId: String): TrackEntity? {
+    val id = songId?.takeIf(String::isNotEmpty) ?: return null
+    return TrackEntity(
+        id = findId(id),
+        sourceId = sourceId,
+        nativeId = id,
+        title = title,
+        searchKey = searchKey(title),
+        sortKey = sortKey(title),
+        artist = artist,
+        artistId = "",
+        album = album.orEmpty(),
+        albumId = "",
+        trackNo = null,
+        discNo = null,
+        year = null,
+        durationMs = (seconds ?: 0) * MS_PER_SECOND,
+        addedAt = 0,
+        mimeType = null,
+        sizeBytes = null,
+        artwork = null,
+        uri = null,
+        onPhone = false,
+    )
+}
+
+private const val MS_PER_SECOND = 1_000L
+
 @HiltViewModel
 class ImportShellViewModel @Inject constructor(val inbox: ImportInbox) : ViewModel()
 
@@ -133,14 +214,8 @@ internal fun openInBrowser(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
-// Import on an Octo server: get music from another service through a file
-// TuneMyMusic saves, a shared file, a pasted list or a public link; see
-// what the library has of each list, keep one as a playlist, fetch what it
-// is missing, and follow the trickle. The server does the work; this shows
-// what it says. A list opened takes the page over, its name the title and
-// Back the way to the rest.
 @Composable
-fun ImportScreen(onBack: () -> Unit, owner: ImportViewModel = hiltViewModel()) {
+fun ImportScreen(onBack: () -> Unit, open: (NavKey) -> Unit = {}, owner: ImportViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val vm = owner.model
     DisposableEffect(Unit) {
@@ -149,15 +224,27 @@ fun ImportScreen(onBack: () -> Unit, owner: ImportViewModel = hiltViewModel()) {
     }
     val scope = rememberCoroutineScope()
     var pasting by rememberSaveable { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var keptAccount by rememberSaveable { mutableStateOf<String?>(null) }
+    var keptService by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        val id = keptService
+        if (id != null && keptAccount == owner.account()) vm.restoreWaiting(id)
+    }
+    LaunchedEffect(vm.step) {
+        keptService = vm.step.waitingServiceId
+        keptAccount = owner.account()
+    }
     val sendFile: (android.net.Uri, String?) -> Unit = { uri, type -> scope.launch { sendPickedFile(context, vm, uri, type) } }
     val pick = rememberLauncherForActivityResult(OpenInDownloads()) { uri -> uri?.let { sendFile(it, null) } }
     val pickFile = { pick.launch(IMPORT_PICK_TYPES) }
-    // A list shared to Octo is sent once the server is known to answer.
     val shared by owner.inbox.pending.collectAsStateWithLifecycle()
     val mode by owner.outsideMusic.collectAsStateWithLifecycle()
+    val me by owner.me.collectAsStateWithLifecycle()
     val ready = vm.overview != null
     LaunchedEffect(shared, ready) {
         if (shared == null || !ready) return@LaunchedEffect
+        vm.dismissHeadsUp()
         when (val share = owner.inbox.take()) {
             is SharedImport.File -> sendFile(share.file, share.type)
             is SharedImport.Text -> vm.sendText(share.text, share.name ?: PASTED_LIST_NAME)
@@ -166,27 +253,41 @@ fun ImportScreen(onBack: () -> Unit, owner: ImportViewModel = hiltViewModel()) {
     }
     val opened = vm.overview?.lists?.firstOrNull { it.id == vm.openId }
     BackHandler(enabled = opened != null) { vm.close() }
+    val actions = ListActions(
+        play = owner::play,
+        openList = { list -> list.streamingPlaylistId?.let { open(ServerListRoute(it, list.name, null)) } },
+        keepCopy = owner::keepCopy,
+        askCopy = owner::askCopy,
+    )
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding()) {
             val overview = vm.overview
             if (opened != null) {
-                openedList(vm, opened, mode)
+                openedList(vm, opened, mode, me, actions)
             } else {
-                item(key = "title") { PageHeader(IMPORT, onBack) }
+                item(key = "title") { PageHeader(BRING_YOUR_MUSIC, onBack) }
                 if (overview == null) {
-                    item(key = "waiting") { Line(vm.problem ?: "Asking the server about your lists.") }
+                    item(key = "waiting") { Line(vm.problem ?: OctoStrings.t("imports.page.asking")) }
                 } else {
-                    overview.libraryProblem?.let { item(key = "library") { Line(it, OctoColors.SignalOrange) } }
+                    overview.libraryProblem?.let { problem ->
+                        item(key = "library") { Line(shown(problem) { OctoStrings.t("imports.page.library_problem") }, OctoColors.SignalOrange) }
+                    }
+                    vm.keepCard(mode, me)?.let { card ->
+                        item(key = "keep") {
+                            KeepCardView(card, vm::keepAll, { picking = true }, vm::pause, vm::resume, vm::stopKeeping, vm.working)
+                        }
+                    }
+                    kidNote(me, mode)?.let { note -> item(key = "kid") { Line(note, OctoColors.TextSecondary) } }
                     val services = vm.services
                     if (services != null) {
-                        getMyMusic(vm, services, pickFile = pickFile, paste = { pasting = true })
+                        getMyMusic(vm, services, vm.resultCard(mode, me), vm.approvalNotice(mode, me), pickFile = pickFile, paste = { pasting = true })
                         vm.said?.let { item(key = "said") { Line(it, OctoColors.TextSecondary) } }
                         link(vm)
                     } else {
                         link(vm)
                         vm.said?.let { item(key = "said") { Line(it, OctoColors.TextSecondary) } }
                     }
-                    lists(vm, overview, mode)
+                    lists(vm, overview, mode, me, actions)
                     trickle(vm, overview, mode)
                 }
             }
@@ -195,21 +296,29 @@ fun ImportScreen(onBack: () -> Unit, owner: ImportViewModel = hiltViewModel()) {
             pasting = false
             vm.sendText(text, name)
         }
+        HeadsUpSheet(vm.step, onOpen = vm::confirmOpen, onNotNow = vm::dismissHeadsUp)
+        PickListsSheet(picking, vm.overview?.lists.orEmpty(), vm.working, onKeep = { list, on -> vm.getMissing(list.id, on) }, onDone = { picking = false })
     }
 }
 
+class ListActions(
+    val play: (ImportListSummary, Int?, ImportTrack?) -> Unit,
+    val openList: (ImportListSummary) -> Unit,
+    val keepCopy: (ImportTrack) -> Unit,
+    val askCopy: (ImportTrack) -> Unit,
+)
+
 @Composable
-internal fun Line(text: String, color: androidx.compose.ui.graphics.Color = OctoColors.TextMuted) {
+internal fun Line(text: String, color: Color = OctoColors.TextMuted) {
     Text(text, style = OctoType.bodySmall, color = color, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
 }
 
-// A public Spotify playlist or album by its link, which the server reads.
 private fun LazyListScope.link(vm: ImportModel) {
-    item(key = "link:title") { SectionTitle("Public link", Modifier.padding(top = 12.dp)) }
+    item(key = "link:title") { SectionTitle(OctoStrings.t("imports.page.link_title"), Modifier.padding(top = 12.dp)) }
     item(key = "link") {
         var link by rememberSaveable { mutableStateOf("") }
         Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Share, then Copy link, on a Spotify playlist or album. A link shows Octo the first 100 songs.", style = OctoType.caption, color = OctoColors.TextMuted)
+            Text(OctoStrings.t("imports.page.link_line"), style = OctoType.caption, color = OctoColors.TextMuted)
             val add = {
                 if (link.isNotBlank()) {
                     vm.addLink(link)
@@ -220,49 +329,44 @@ private fun LazyListScope.link(vm: ImportModel) {
                 GlassInput(
                     link,
                     { link = it },
-                    placeholder = "https://open.spotify.com/playlist/…",
+                    placeholder = LINK_EXAMPLE,
                     modifier = Modifier.weight(1f),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { add() }),
                 )
-                GlazeButton("Add", add, size = ButtonSize.Medium, enabled = link.isNotBlank() && !vm.working)
+                GlazeButton(OctoStrings.t("action.add"), add, size = ButtonSize.Medium, enabled = link.isNotBlank() && !vm.working)
             }
         }
     }
 }
 
-private fun LazyListScope.lists(vm: ImportModel, overview: ImportOverview, mode: OutsideMusic) {
-    item(key = "lists:title") { SectionTitle("Your lists", Modifier.padding(top = 8.dp)) }
+private const val LINK_EXAMPLE = "https://open.spotify.com/playlist/"
+
+private fun LazyListScope.lists(vm: ImportModel, overview: ImportOverview, mode: OutsideMusic, me: FamilyMe?, actions: ListActions) {
+    item(key = "lists:title") { SectionTitle(OctoStrings.t("imports.page.your_lists"), Modifier.padding(top = 8.dp)) }
     if (overview.lists.isEmpty()) {
         item(key = "lists:none") {
-            Line(
-                if (vm.services != null) "No lists yet. Pick your service under $GET_MY_MUSIC, or add a link."
-                else "No lists yet. Add a public link above.",
-            )
+            Line(if (vm.services != null) OctoStrings.t("imports.page.no_lists") else OctoStrings.t("imports.page.no_lists_link"))
         }
     }
-    items(overview.lists, key = { "list:${it.id}" }) { list -> ListRow(vm, list, mode) }
+    items(overview.lists, key = { "list:${it.id}" }) { list -> ListRow(vm, list, mode, me, actions) }
 }
 
-// One list, compact: its name, how much of it the library has and where it
-// came from, a meter, and any note the server has on it. A tap opens it;
-// its menu holds the rest: keeping it as a playlist, getting what it is
-// missing, reading it again and removing it, which asks first.
 @Composable
-private fun ListRow(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic) {
+private fun ListRow(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic, me: FamilyMe?, actions: ListActions) {
     var confirming by remember(list.id) { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open") { vm.open(list.id) }.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = OctoStrings.t("action.open")) { vm.open(list.id) }.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(list.name, style = OctoType.body, color = OctoColors.TextPrimary, maxLines = 2)
-            Text("${list.countsLine()} · ${list.originLine()}", style = OctoType.caption, color = OctoColors.TextMuted)
+            Text(listOf(list.countsLine(me.cleanOnly()), list.originLine()).filter(String::isNotEmpty).joinToString(OctoStrings.t("imports.count.separator")), style = OctoType.caption, color = OctoColors.TextMuted)
             Meter(list.fraction)
-            list.partial?.let { Text(it, style = OctoType.caption, color = OctoColors.TextMuted) }
-            list.playlistNote?.let { Text(it, style = OctoType.caption, color = OctoColors.TextMuted) }
+            list.partial?.let { Text(shown(it) { OctoStrings.t("imports.page.partial") }, style = OctoType.caption, color = OctoColors.TextMuted) }
+            list.playlistNote?.let { Text(shown(it) { OctoStrings.t("imports.page.playlist_note") }, style = OctoType.caption, color = OctoColors.TextMuted) }
         }
-        HeaderMore(listMenu(vm, list, mode) { confirming = true }, quiet = true, title = "More for ${list.name}")
+        HeaderMore(listMenu(vm, list, mode, me, actions) { confirming = true }, quiet = true, title = OctoStrings.t("imports.page.more_for", "title" to list.name))
     }
     GlassPopup(
         visible = confirming,
@@ -274,7 +378,7 @@ private fun ListRow(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic
         PopupQuestion(
             REMOVE_LIST,
             list.removeLine(),
-            "Remove",
+            OctoStrings.t("action.remove"),
             onConfirm = {
                 confirming = false
                 vm.remove(list.id)
@@ -284,24 +388,36 @@ private fun ListRow(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic
     }
 }
 
-// What a list's menu offers, in order.
-enum class ListMenu { Open, KeepAsPlaylist, GetMissing, ReadAgain, Remove }
+enum class ListMenu { Open, Play, OpenList, PlayFromWeb, KeepCopies, KeepAsPlaylist, ReadAgain, Remove }
 
-fun listMenu(readsAgain: Boolean): List<ListMenu> = ListMenu.entries.filter { it != ListMenu.ReadAgain || readsAgain }
-
-private fun listMenu(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic, onRemove: () -> Unit): List<MoreItem> = listMenu(list.readsAgain).map { entry ->
-    when (entry) {
-        ListMenu.Open -> MoreItem("Open", OctoIcons.Playlists, opensPage = true) { vm.open(list.id) }
-        ListMenu.KeepAsPlaylist -> MoreItem(KEEP_AS_PLAYLIST, OctoIcons.AddToPlaylist, checked = list.keepPlaylist, enabled = !vm.working) { vm.keepPlaylist(list.id, !list.keepPlaylist) }
-        ListMenu.GetMissing -> if (importGetMissingShown(mode)) {
-            MoreItem(GET_MISSING_SONGS, OctoIcons.AddToLibrary, checked = list.getMissing, enabled = !vm.working) { vm.getMissing(list.id, !list.getMissing) }
-        } else {
-            MoreItem(GET_MISSING_SONGS, OctoIcons.Info, detail = importMissingNote(mode), enabled = false) {}
-        }
-        ListMenu.ReadAgain -> MoreItem("Read again", OctoIcons.Sync, enabled = !vm.working) { vm.readList(list.id) }
-        ListMenu.Remove -> MoreItem("Remove", OctoIcons.Delete, destructive = true, opensPage = true, enabled = !vm.working, onClick = onRemove)
+fun listMenu(readsAgain: Boolean, streams: Boolean = false, webSwitch: Boolean = false): List<ListMenu> = ListMenu.entries.filter {
+    when (it) {
+        ListMenu.ReadAgain -> readsAgain
+        ListMenu.Play, ListMenu.OpenList -> streams
+        ListMenu.PlayFromWeb -> webSwitch
+        else -> true
     }
 }
+
+private fun listMenu(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic, me: FamilyMe?, actions: ListActions, onRemove: () -> Unit): List<MoreItem> =
+    listMenu(list.readsAgain, list.streamingPlaylistId != null, list.listStreamSwitchShown(me, mode)).map { entry ->
+        when (entry) {
+            ListMenu.Open -> MoreItem(OctoStrings.t("action.open"), OctoIcons.Playlists, opensPage = true) { vm.open(list.id) }
+            ListMenu.Play -> MoreItem(ROW_PLAY, OctoIcons.Play) { actions.play(list, null, null) }
+            ListMenu.OpenList -> MoreItem(OPEN_THE_LIST, OctoIcons.Playlists, opensPage = true) { actions.openList(list) }
+            ListMenu.PlayFromWeb -> MoreItem(PLAY_FROM_WEB_SWITCH, OctoIcons.Globe, checked = list.playsFromWeb(me, mode), enabled = !vm.working) {
+                vm.stream(list.id, !list.streamWithoutDownloading)
+            }
+            ListMenu.KeepCopies -> if (importGetMissingShown(mode)) {
+                MoreItem(KEEP_COPIES_SWITCH, OctoIcons.AddToLibrary, checked = list.getMissing, enabled = !vm.working) { vm.getMissing(list.id, !list.getMissing) }
+            } else {
+                MoreItem(KEEP_COPIES_SWITCH, OctoIcons.Info, detail = importMissingNote(mode), enabled = false) {}
+            }
+            ListMenu.KeepAsPlaylist -> MoreItem(KEEP_AS_PLAYLIST, OctoIcons.AddToPlaylist, checked = list.keepPlaylist, enabled = !vm.working) { vm.keepPlaylist(list.id, !list.keepPlaylist) }
+            ListMenu.ReadAgain -> MoreItem(OctoStrings.t("imports.page.read_again"), OctoIcons.Sync, enabled = !vm.working) { vm.readList(list.id) }
+            ListMenu.Remove -> MoreItem(OctoStrings.t("action.remove"), OctoIcons.Delete, destructive = true, opensPage = true, enabled = !vm.working, onClick = onRemove)
+        }
+    }
 
 @Composable
 private fun Meter(fraction: Float) {
@@ -310,13 +426,10 @@ private fun Meter(fraction: Float) {
     }
 }
 
-// An opened list, in the page's place: its name as the title, a way to get
-// what it is missing now on the control line, one line on how much the
-// library has of it and where it came from, then its songs, each with where
-// it stands. Back closes it.
-private fun LazyListScope.openedList(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic) {
+private fun LazyListScope.openedList(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic, me: FamilyMe?, actions: ListActions) {
     val detail = vm.detail?.takeIf { it.list.id == list.id }
     val askable = detail?.tracks.orEmpty().filter { it.stage.askable }
+    val streaming = list.playsFromWeb(me, mode)
     item(key = "open:title") {
         PageHeader(
             list.name,
@@ -331,33 +444,66 @@ private fun LazyListScope.openedList(vm: ImportModel, list: ImportListSummary, m
             }),
         )
     }
-    item(key = "open:origin") { Line("${list.countsLine()}. ${list.originLine()}") }
+    item(key = "open:origin") { Line(listOf(list.countsLine(me.cleanOnly()), list.originLine()).filter(String::isNotEmpty).joinToString(OctoStrings.t("imports.count.separator"))) }
+    if (list.streamingPlaylistId != null) {
+        item(key = "open:play") {
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                AccentButton(ROW_PLAY, { actions.play(list, null, null) }, size = ButtonSize.Small, icon = painterResource(OctoIcons.Play), wrap = true)
+                GlazeButton(OPEN_THE_LIST, { actions.openList(list) }, size = ButtonSize.Small, wrap = true)
+            }
+        }
+    }
     importMissingNote(mode)?.let { note -> item(key = "open:outside") { Line(note) } }
+    kidNote(me, mode)?.let { note -> item(key = "open:kid") { Line(note) } }
     vm.said?.let { item(key = "open:said") { Line(it, OctoColors.TextSecondary) } }
     if (detail == null) {
-        item(key = "open:reading") { Line("Reading the list…") }
+        item(key = "open:reading") { Line(OctoStrings.t("imports.page.reading")) }
         return
     }
-    // One song may be on a list twice, so its place is part of its key.
-    itemsIndexed(detail.tracks, key = { at, track -> "track:$at:${track.key}" }) { _, track -> TrackLine(track) }
+    val keepLabel = rowKeepLabel(me, mode, vm.overview?.approval?.by)
+    val cleanOnly = me.cleanOnly()
+    itemsIndexed(detail.tracks, key = { at, track -> "track:$at:${track.key}" }) { at, track ->
+        val playable = list.streamingPlaylistId != null && track.playable(list, me, mode)
+        val offers = buildList {
+            if (playable) add(MoreItem(ROW_PLAY, OctoIcons.Play) { actions.play(list, playlistIndex(detail.tracks, at, cleanOnly), track) })
+            if (keepLabel != null && track.songId != null && track.libraryId == null && track.stage.askable) {
+                add(
+                    MoreItem(keepLabel, OctoIcons.AddToLibrary) {
+                        if (me?.abilities?.addToLibrary == AddToLibrary.Request) actions.askCopy(track) else actions.keepCopy(track)
+                    },
+                )
+            }
+        }
+        TrackLine(track, streaming, onTap = if (playable) ({ actions.play(list, playlistIndex(detail.tracks, at, cleanOnly), track) }) else null) {
+            HeaderMore(offers, quiet = true, title = OctoStrings.t("imports.page.more_for", "title" to track.title))
+        }
+    }
 }
 
+fun playlistIndex(tracks: List<ImportTrack>, at: Int, cleanOnly: Boolean): Int =
+    tracks.take(at).count { it.songId != null && (!cleanOnly || it.libraryId != null) }
+
 @Composable
-private fun TrackLine(track: ImportTrack, action: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun TrackLine(track: ImportTrack, streaming: Boolean, onTap: (() -> Unit)? = null, action: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onTap != null) Modifier.clickable(role = Role.Button, onClickLabel = ROW_PLAY, onClick = onTap) else Modifier)
+            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(track.title, style = OctoType.bodySmall, color = OctoColors.TextPrimary, maxLines = 1)
             Text(track.artist, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1)
-            track.detail?.let { Text(it, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 2) }
+            track.detail?.let { words -> Text(shown(words) { track.stage.label(streaming) }, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 2) }
         }
-        val pct = track.progress?.let { " ${(it * 100).toInt()}%" }.orEmpty()
-        Text(track.stage.label() + pct, style = OctoType.caption, color = stateColor(track.stage), modifier = Modifier.padding(start = 12.dp))
+        val pct = track.progress?.let { NumberFormat.getPercentInstance(Locale.forLanguageTag(OctoStrings.currentLocale.code)).format(it) }
+        Text(listOfNotNull(track.stage.label(streaming), pct).joinToString(" "), style = OctoType.caption, color = stateColor(track.stage), modifier = Modifier.padding(start = 12.dp))
         action?.invoke()
     }
 }
 
-// The button that gets an opened list's missing songs now.
-fun getNowLabel(count: Int): String = if (count == 1) "Get 1 song" else "Get %,d songs".format(count)
+fun getNowLabel(count: Int): String = OctoStrings.pGrouped("imports.page.keep_now", count)
 
 @Composable
 private fun stateColor(state: ImportTrackState) = when (state) {
@@ -369,7 +515,7 @@ private fun stateColor(state: ImportTrackState) = when (state) {
 private fun LazyListScope.trickle(vm: ImportModel, overview: ImportOverview, mode: OutsideMusic) {
     val trickle = overview.trickle
     val fetches = importRetryShown(mode)
-    item(key = "trickle:title") { SectionTitle("Trickle", Modifier.padding(top = 12.dp)) }
+    item(key = "trickle:title") { SectionTitle(OctoStrings.t("imports.page.trickle_title"), Modifier.padding(top = 12.dp)) }
     item(key = "trickle:state") {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(trickle.title(), style = OctoType.body, color = OctoColors.TextPrimary)
@@ -379,22 +525,24 @@ private fun LazyListScope.trickle(vm: ImportModel, overview: ImportOverview, mod
                 if (trickle.stage != TrickleState.Idle || trickle.queued > 0) {
                     val paused = trickle.stage == TrickleState.Paused
                     if (!paused || fetches) {
-                        GlazeButton(if (paused) "Go on" else "Pause", { if (paused) vm.resume() else vm.pause() }, size = ButtonSize.Small, enabled = !vm.working)
+                        GlazeButton(if (paused) KEEP_RESUME else KEEP_PAUSE, { if (paused) vm.resume() else vm.pause() }, size = ButtonSize.Small, enabled = !vm.working, wrap = true)
                     }
                 }
-                if (trickle.notFound > 0 && fetches) GlazeButton("Try not found again", { vm.retry() }, size = ButtonSize.Small, enabled = !vm.working)
-                if (trickle.done + trickle.notFound + trickle.skipped > 0) GlazeButton("Clear finished", { vm.clearFinished() }, size = ButtonSize.Small, enabled = !vm.working)
+                if (trickle.notFound > 0 && fetches) GlazeButton(OctoStrings.t("imports.page.retry_not_found"), { vm.retry() }, size = ButtonSize.Small, enabled = !vm.working, wrap = true)
+                if (trickle.done + trickle.notFound + trickle.skipped > 0) GlazeButton(OctoStrings.t("imports.page.clear_finished"), { vm.clearFinished() }, size = ButtonSize.Small, enabled = !vm.working, wrap = true)
             }
         }
     }
-    trickle.current?.let { current -> item(key = "trickle:now") { TrackLine(current) } }
+    trickle.current?.let { current -> item(key = "trickle:now") { TrackLine(current, streaming = false) } }
     items(trickle.shownNext(), key = { "next:${it.key}" }) { track ->
-        TrackLine(track) { GlazeButton("Skip", { vm.skip(track.key) }, size = ButtonSize.ExtraSmall, enabled = !vm.working, modifier = Modifier.padding(start = 8.dp)) }
+        TrackLine(track, streaming = false) {
+            GlazeButton(OctoStrings.t("imports.page.skip"), { vm.skip(track.key) }, size = ButtonSize.ExtraSmall, enabled = !vm.working, modifier = Modifier.padding(start = 8.dp))
+        }
     }
     items(trickle.recent, key = { "recent:${it.key}" }) { track ->
         val again = fetches && (track.stage == ImportTrackState.NotFound || track.stage == ImportTrackState.Skipped)
-        TrackLine(track, if (again) {
-            { GlazeButton("Try again", { vm.retry(listOf(track.key)) }, size = ButtonSize.ExtraSmall, enabled = !vm.working, modifier = Modifier.padding(start = 8.dp)) }
+        TrackLine(track, streaming = false, action = if (again) {
+            { GlazeButton(OctoStrings.t("imports.page.try_again"), { vm.retry(listOf(track.key)) }, size = ButtonSize.ExtraSmall, enabled = !vm.working, modifier = Modifier.padding(start = 8.dp)) }
         } else null)
     }
 }

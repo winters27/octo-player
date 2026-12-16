@@ -24,6 +24,7 @@ import app.winters.octo.MainActivity
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.ui.family.FAMILY
@@ -60,16 +61,20 @@ object FamilyNotifier {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+    fun channel(): NotificationChannel =
+        NotificationChannel(CHANNEL, FAMILY, NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = OctoStrings.t("family.notice.channel_line")
+        }
+
+    fun refreshChannel(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL) != null) manager.createNotificationChannel(channel())
+    }
+
     fun post(context: Context, notices: List<FamilyNotice>) {
         if (notices.isEmpty() || !canPost(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (manager.getNotificationChannel(CHANNEL) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, FAMILY, NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Requests approved, declined or added, and requests waiting for you"
-                },
-            )
-        }
+        if (manager.getNotificationChannel(CHANNEL) == null) manager.createNotificationChannel(channel())
         val open = PendingIntent.getActivity(
             context,
             0,
