@@ -348,7 +348,11 @@ import Testing
         gone.online = false
         #expect(choice(pc) == .control)
         #expect(choice(paused) == .control)
-        #expect(choice(paused, selfLoaded: true) == .choose)
+        #expect(choice(pc, selfPlaying: true) == .choose)
+        #expect(choice(pc, selfPlaying: false, selfLoaded: true) == .control)
+        #expect(choice(paused, selfPlaying: true) == .control)
+        #expect(choice(paused, selfLoaded: true) == .control)
+        #expect(choice(pc, selfPlaying: true, target: "tv") == .control)
         #expect(choice(empty, selfLoaded: true) == .moveThere)
         #expect(choice(gone) == ConnectTap.none)
         #expect(choice(pc, target: "pc") == ConnectTap.none)

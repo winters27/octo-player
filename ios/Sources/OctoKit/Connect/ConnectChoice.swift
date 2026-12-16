@@ -1,6 +1,6 @@
 // What the Devices list offers for each device, and which of its four states it is in, decided
 // the same way on every app: a device with music loaded is controlled, an empty one takes the
-// music, this device takes it back, and two loaded devices ask which is meant. Also the words
+// music, this device takes it back, and two playing devices ask which is meant. Also the words
 // Connect says, chosen as the other apps choose them, and the volume rules every Octo app keeps.
 import Foundation
 
@@ -33,7 +33,7 @@ public enum ConnectChoice {
         if !device.online { return ConnectRowChoice(tap: .none, hint: .none) }
         if device.deviceId == targetId { return ConnectRowChoice(tap: .none, hint: .controlling) }
         let loaded = device.playing || device.current != nil
-        if loaded && selfLoaded && targetId == nil { return ConnectRowChoice(tap: .choose, hint: .none) }
+        if device.playing && selfPlaying && targetId == nil { return ConnectRowChoice(tap: .choose, hint: .none) }
         if loaded { return ConnectRowChoice(tap: .control, hint: .control) }
         return ConnectRowChoice(tap: .moveThere, hint: .moveTo)
     }
@@ -93,12 +93,18 @@ public enum ConnectWords {
         ["target_unresponsive", "unreachable", "timeout", "not_connected", "transfer_expired"].contains(code ?? "")
     }
 
-    /// The line a finished move shows: where it plays, and what stayed behind.
-    public static func moved(_ strings: OctoCatalog, _ result: ConnectTransferResult, to: String, from: String) -> String {
-        var notes = [strings.get("connect.playing_on", ["device": to]) + "."]
+    /// The line a finished move shows: where it plays, this device by no name of its own, and what stayed behind.
+    public static func moved(_ strings: OctoCatalog, _ result: ConnectTransferResult, to: String, from: String, here: Bool = false) -> String {
+        let playing = here ? strings.get("connect.playing_here") : strings.get("connect.playing_on", ["device": to])
+        var notes = [playing + "."]
         if result.skippedLocalCount > 0 { notes.append(strings.plural("connect.songs_stayed", count: result.skippedLocalCount, ["device": from])) }
         if result.sleepTimerDropped { notes.append(strings.get("connect.sleep_not_moved", ["device": to])) }
-        return notes.count == 1 ? strings.get("connect.playing_on", ["device": to]) : notes.joined(separator: " ")
+        return notes.count == 1 ? playing : notes.joined(separator: " ")
+    }
+
+    /// The line on a device another one paused: the music moved only when it did; otherwise the other device simply plays now.
+    public static func pausedBy(_ strings: OctoCatalog, device: String, moved: Bool) -> String {
+        strings.get(moved ? "connect.moved_to" : "connect.playing_on", ["device": device])
     }
 
     /// What a device is doing, under its name: the song, paused, idle or reconnecting.

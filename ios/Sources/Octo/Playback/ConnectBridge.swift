@@ -35,7 +35,7 @@ final class ConnectBridge {
         self.phone = phone
         state = ConnectState(
             player: phone, volume: volume, prefs: { Self.prefs() },
-            hooks: ConnectHooks(say: { line, action, perform in router.show(line, action: action, perform: perform) },
+            hooks: ConnectHooks(say: { line, action, perform in router.show(line, action: action, icon: .castConnected, perform: perform) },
                                 defaultName: { UIDevice.current.name },
                                 leaving: { ConnectBridge.shared?.coverLeave() }),
             appVersion: Session.appVersion, time: time)

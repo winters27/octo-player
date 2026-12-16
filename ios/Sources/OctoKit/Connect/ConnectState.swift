@@ -486,7 +486,7 @@ public final class ConnectState {
 
     func run(_ command: ConnectCommand) async -> ConnectResult {
         let action = command.action
-        if case .pauseSystem(let reason, let by) = action { return await pauseSystem(reason, by: by) }
+        if case .pauseSystem(let reason, let by) = action { return await pauseSystem(reason, by: by, toId: command.fromDeviceId) }
         await filling?.value
         guard prefs().enabled else { return .failed("remote_off", "Remote control is off on this device.") }
         switch action {
@@ -561,8 +561,10 @@ public final class ConnectState {
         }
     }
 
-    /// The server stops this device: quietly for an expired move, with one line otherwise.
-    func pauseSystem(_ reason: String, by name: String?) async -> ConnectResult {
+    /// The server stops this device: quietly for an expired move, with one line otherwise. Music
+    /// moved away to `toId` is then controlled from here, as the device that starts a move does,
+    /// so play here acts where the music is instead of resuming the copy left behind.
+    func pauseSystem(_ reason: String, by name: String?, toId: String? = nil) async -> ConnectResult {
         let by = (name ?? "").trimmingCharacters(in: .whitespaces)
         let sounding = player.now.playing
         switch reason {
@@ -578,13 +580,19 @@ public final class ConnectState {
                 player.pauseQuietly()
                 pausedBy(by, .movedThere)
             }
+            if reason == Self.reasonTransferred { controlWhereItWent(toId) }
         }
         return .done
     }
 
     private func pausedBy(_ by: String, _ because: PausedBecause) {
         let ownMove = because == .movedThere && time.monoMs() < movedFromHereUntil
-        if !ownMove { say(strings().get("connect.moved_to", ["device": by.isEmpty ? otherDevice() : by])) }
+        if !ownMove { say(ConnectWords.pausedBy(strings(), device: by.isEmpty ? otherDevice() : by, moved: because == .movedThere)) }
+    }
+
+    private func controlWhereItWent(_ toId: String?) {
+        guard let toId, toId != view.selfDeviceId, view.device(toId) != nil, prefs().enabled, remote.target != toId else { return }
+        control(toId)
     }
 
     private func applyVolume(_ action: ConnectAction) -> ConnectResult {
@@ -792,7 +800,7 @@ public final class ConnectState {
                 }
                 return
             }
-            self.say(ConnectWords.moved(self.strings(), result, to: to, from: fromName))
+            self.say(ConnectWords.moved(self.strings(), result, to: to, from: fromName, here: toId == v.selfDeviceId))
             if toId == v.selfDeviceId { self.release() } else { self.remote.control(toId) }
             self.refreshRemote()
         }

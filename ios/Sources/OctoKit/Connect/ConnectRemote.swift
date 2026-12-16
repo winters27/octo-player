@@ -15,6 +15,36 @@ public struct RemotePlayback: Sendable, Equatable {
     public var queueTotal: Int
 }
 
+/// The controlled device's place in its song as the remote player shows it: with a known length
+/// the bar seeks and shows the total; with an unknown one it shows only the time played, shows no
+/// total and a scrub sends nothing, so the song there never starts over.
+public struct RemoteProgress: Sendable, Equatable {
+    public var lengthMs: Int64
+    public var positionMs: Int64
+
+    public init(lengthMs: Int64?, positionMs: Int64) {
+        self.lengthMs = max(0, lengthMs ?? 0)
+        self.positionMs = max(0, positionMs)
+    }
+
+    public var seekable: Bool { lengthMs > 0 }
+
+    public var totalMs: Int64? { seekable ? lengthMs : nil }
+
+    public var fraction: Double { seekable ? min(Double(positionMs) / Double(lengthMs), 1) : 0 }
+
+    /// Where a scrub to `fraction` of the bar lands, or nil when the length is unknown.
+    public func seekTarget(_ fraction: Double) -> Int64? {
+        guard seekable else { return nil }
+        return Int64((min(max(fraction, 0), 1) * Double(lengthMs)).rounded())
+    }
+
+    /// The time shown as played: where a scrub in progress would land, else where the song is.
+    public func elapsedMs(scrubbing fraction: Double?) -> Int64 {
+        fraction.flatMap(seekTarget) ?? positionMs
+    }
+}
+
 /// A command to the controlled device that did not go through, and a way to send it again as meant.
 public struct RemoteFailure {
     public var device: ConnectDevice

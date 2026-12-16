@@ -143,6 +143,77 @@ import Testing
         #expect(r.transport.acks.isEmpty)
     }
 
+    static let playingPc = ConnectDevice("pc", name: "PC", playing: true, current: ConnectNowPlaying(trackId: "t", title: "Song"))
+
+    @Test func musicMovedAwayIsControlledFromHereSoPlayActsWhereItIsAndTheStripShows() async {
+        let r = Rig()
+        await r.online(Self.playingPc, active: "pc")
+        r.player.now = LocalNow(loaded: true, playing: true)
+        r.command("p1", .pauseSystem(reason: ConnectState.reasonTransferred, byDeviceName: "PC"))
+        #expect(await eventually { r.state.target == "pc" })
+        #expect(r.player.quietPauses == 1)
+        #expect(r.state.routesControls)
+        #expect(r.state.remoteNow?.device.name == "PC")
+        #expect(r.said == ["Playback moved to PC"])
+
+        r.state.togglePlay()
+        #expect(await eventually { r.transport.commands.contains { $0.target == "pc" && $0.action == .togglePlay } })
+        #expect(!r.player.calls.contains("play"))
+    }
+
+    @Test func anExpiredMoveStaysAQuietStopAndAnotherDevicesOwnMusicNeitherAttachesNorSaysItMoved() async {
+        let r = Rig()
+        await r.online(Self.playingPc, active: "pc")
+        r.player.now = LocalNow(loaded: true, playing: true)
+        r.command("p1", .pauseSystem(reason: ConnectState.reasonExpired, byDeviceName: "PC"))
+        #expect(await eventually { r.player.quietPauses == 1 })
+        #expect(r.state.target == nil)
+        #expect(r.said.isEmpty)
+
+        r.player.now.playing = true
+        r.command("p2", .pauseSystem(reason: ConnectState.reasonElsewhere, byDeviceName: "PC"))
+        #expect(await eventually { r.player.quietPauses == 2 })
+        #expect(r.state.target == nil)
+        #expect(r.said == ["Playing on PC"])
+    }
+
+    @Test func musicMovedAwayWithRemoteControlOffPausesWithoutControlling() async {
+        let r = Rig()
+        await r.online(Self.playingPc, active: "pc")
+        r.prefs.enabled = false
+        r.player.now = LocalNow(loaded: true, playing: true)
+        _ = await r.state.run(ConnectCommand("p1", from: "pc", name: "PC", .pauseSystem(reason: ConnectState.reasonTransferred, byDeviceName: "PC")))
+        #expect(r.player.quietPauses == 1)
+        #expect(r.state.target == nil)
+    }
+
+    @Test func musicMovedHereSaysItPlaysHereNeverThisDevicesOwnName() async {
+        let r = Rig()
+        await r.online(Self.playingPc, active: "pc")
+        r.state.moveHere()
+        #expect(await eventually { r.state.moving == nil && !r.said.isEmpty })
+        #expect(r.transport.transfers.first?.to == "me")
+        #expect(r.said == ["Playing here"])
+    }
+
+    @Test func theRemotePlayerNeverSeeksOrShowsATotalForAnUnknownLength() {
+        let unknown = RemoteProgress(lengthMs: 0, positionMs: 14_000)
+        #expect(!unknown.seekable)
+        #expect(unknown.totalMs == nil)
+        #expect(unknown.seekTarget(0.5) == nil)
+        #expect(unknown.seekTarget(0) == nil)
+        #expect(unknown.elapsedMs(scrubbing: 0.5) == 14_000)
+        #expect(RemoteProgress(lengthMs: nil, positionMs: 3_000).totalMs == nil)
+
+        let known = RemoteProgress(lengthMs: 200_000, positionMs: 50_000)
+        #expect(known.totalMs == 200_000)
+        #expect(known.fraction == 0.25)
+        #expect(known.seekTarget(0.5) == 100_000)
+        #expect(known.seekTarget(1.4) == 200_000)
+        #expect(known.elapsedMs(scrubbing: nil) == 50_000)
+        #expect(known.elapsedMs(scrubbing: 0.1) == 20_000)
+    }
+
     @Test func commandsRunHereInOrderAndAQueueEditAgainstAnOlderQueueIsRefused() async {
         let r = Rig()
         r.player.now = LocalNow(loaded: true, queue: [LocalQueueItem("a"), LocalQueueItem("b"), LocalQueueItem("c")], index: 0)
