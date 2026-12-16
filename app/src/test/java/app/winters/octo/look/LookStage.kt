@@ -121,6 +121,14 @@ class LookStage(private val rule: ComposeTestRule, private val softwareOverlays:
         settle()
     }
 
+    fun showTabs() {
+        val showTabs = SemanticsMatcher("shows tabs") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(OctoStrings.t("player.show_tabs")) == true }
+        if (rule.onAllNodes(showTabs).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()) {
+            rule.onAllNodes(showTabs).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+        }
+    }
+
     // Whether a control named `name` can be pressed on screen now.
     fun shows(name: String): Boolean =
         rule.onAllNodes((hasContentDescription(name) or hasText(name)) and hasClickAction()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
