@@ -216,6 +216,9 @@ public final class ConnectRemote {
         return await send(.setRepeat(next)) { $0.repeatMode = next }
     }
 
+    @discardableResult
+    public func setRepeat(_ wire: String) async -> ConnectResult { await send(.setRepeat(wire)) { $0.repeatMode = wire } }
+
     /// Shows the new place at once and sends at most one seek per 80 ms, the last one always.
     public func seek(_ positionMs: Int64) {
         guard let d = device() else { return }

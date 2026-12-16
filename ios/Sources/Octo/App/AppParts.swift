@@ -29,6 +29,7 @@ final class AppParts {
     let accounts: Accounts
     /// The ways in from outside the app; kept here so they live as long as it does.
     let entries: SystemEntries
+    let connect: ConnectBridge
 
     /// Makes every part on the opened catalog, then hands the player the button pressed before
     /// it existed.
@@ -96,6 +97,7 @@ final class AppParts {
         let entries = SystemEntries(session: session, player: player, router: router, accounts: accounts)
         SystemEntries.shared = entries
         SystemHooks.start(player: player, router: router)
+        let connect = ConnectBridge(player: player, session: session, router: router)
         FamilyNotices.session = session
         AccountHooks.install(data, session: session, family: accounts.family)
         AnimatedArtStore.shared.attach(session: session, player: player, library: data.library)
@@ -128,6 +130,7 @@ final class AppParts {
         self.artworkColors = artworkColors
         self.accounts = accounts
         self.entries = entries
+        self.connect = connect
         // Each command waits for the saved queue to come back, so it acts on what was kept. A
         // held play or play or pause resumes: nothing played before the parts, and a toggle with
         // an empty queue would shuffle the whole library.

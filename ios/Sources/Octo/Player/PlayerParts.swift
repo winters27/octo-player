@@ -499,35 +499,63 @@ private struct TransportPress: ButtonStyle {
 // MARK: Volume
 
 /// The phone's volume as a line between two speakers. Every step of a drag sets it at once; the
-/// hardware buttons and other apps move it too. A hidden system volume view sets it, so no
-/// system volume panel shows.
+/// hardware buttons and other apps move it too. The app-root hidden system volume view sets it,
+/// so no system volume panel shows. While another device is controlled, the line is that
+/// device's volume, named for it, and still when that device cannot change its volume now.
 struct PlayerVolume: View {
     let ink: Color
     let muted: Color
-    @State private var volume = SystemVolume()
+    @State private var volume = SystemVolume.shared
+    @State private var language = LanguageState.shared
+
+    private var strings: OctoCatalog { OctoStrings.shared.forLocale(language.locale) }
 
     var body: some View {
+        let remote = ConnectBridge.shared?.shown?.device
+        let canSet = remote.map { $0.capabilities.canControlVolume } ?? true
+        let level = remote.map { $0.muted ? 0 : ($0.volume ?? 0) } ?? Double(volume.level)
         HStack(spacing: 0) {
             IconView(.volumeDown, size: 20, color: muted)
-            OctoSlider(value: Double(volume.level), onChange: { volume.set(Float($0)) }, live: true,
-                       color: ink.opacity(0.85), trackColor: ink.opacity(0.24))
+            OctoSlider(value: level, onChange: { value in
+                if let remote = PlayControls.remote { remote.remoteVolume(value) } else { volume.set(Float(value)) }
+            }, live: true, color: ink.opacity(canSet ? 0.85 : 0.35), trackColor: ink.opacity(0.24))
                 .padding(.horizontal, 10)
-                .accessibilityLabel("Volume")
+                .disabled(!canSet)
+                .accessibilityLabel(remote.map { strings.get("connect.device_volume", ["device": $0.name]) } ?? "Volume")
             IconView(.volumeUp, size: 20, color: muted)
         }
-        .background(HiddenVolumeView(volume: volume).frame(width: 1, height: 1).opacity(0.01))
+        .overlay(alignment: .bottom) {
+            if let remote, !canSet {
+                Text(strings.get("connect.volume_unavailable", ["device": remote.name]))
+                    .font(.octo(11, .regular, .caption1))
+                    .foregroundStyle(muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .offset(y: 18)
+            }
+        }
     }
 }
 
+/// The phone's media volume, read and set through one hidden system slider mounted at the app's
+/// root, so it can be set from any screen in front (Octo Connect sets it from other devices).
 @MainActor
 @Observable
 final class SystemVolume {
+    static let shared = SystemVolume()
+
     private(set) var level: Float = AVAudioSession.sharedInstance().outputVolume
     @ObservationIgnored weak var slider: UISlider?
+    @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private var watch: NSKeyValueObservation?
 
-    init() {
-        watch = Self.watch { [weak self] level in Task { @MainActor in self?.level = level } }
+    private init() {
+        watch = Self.watch { [weak self] level in
+            Task { @MainActor in
+                self?.level = level
+                self?.onChange?()
+            }
+        }
     }
 
     nonisolated private static func watch(_ changed: @escaping @Sendable (Float) -> Void) -> NSKeyValueObservation {
@@ -543,8 +571,9 @@ final class SystemVolume {
     }
 }
 
-private struct HiddenVolumeView: UIViewRepresentable {
-    let volume: SystemVolume
+/// The hidden 1x1 system volume view, mounted once at the app's root.
+struct HiddenVolumeView: UIViewRepresentable {
+    var volume = SystemVolume.shared
 
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 100, height: 30))

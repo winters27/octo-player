@@ -22,6 +22,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             // A car connecting is the app's first active even when the app never comes to the
             // front; it is no unlock, so the lists wait for the parts.
             Launch.shared.carPlayConnected()
+            ConnectBridge.carConnected(true)
             generation += 1
             self.interfaceController = interfaceController
             // The car needs a root from the start, whatever there is to say yet.
@@ -65,6 +66,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         MainActor.assumeIsolated {
             Launch.shared.carPlayDisconnected()
+            ConnectBridge.carConnected(false)
             generation += 1
             waitForParts?.cancel()
             waitForParts = nil

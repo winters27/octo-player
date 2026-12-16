@@ -72,6 +72,7 @@ final class HeadsetWatch {
             guard !Task.isCancelled, let self else { return }
             // The output must still be there once the sound has moved.
             guard AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.uid == uid }) else { return }
+            if ConnectBridge.shared?.anotherDevicePlays() == true { return }
             let prefs = AppSettings.shared.player
             let resume = ResumePrefs(resumeWired: prefs.resumeWired, resumeBluetooth: prefs.resumeBluetooth, resumeAlways: prefs.resumeAlways)
             let engine = self.player.engine

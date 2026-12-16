@@ -55,6 +55,7 @@ final class ServerQueueSync {
     @ObservationIgnored private var lastCheck = 0
     /// The restored queue's songs and current place, until something changes.
     @ObservationIgnored private var baseline: (ids: [String], index: Int)?
+    @ObservationIgnored private var skipPauseSave = false
 
     init(session: Session, data: DataServices?) {
         self.session = session
@@ -108,8 +109,27 @@ final class ServerQueueSync {
         }
     }
 
-    /// Playback paused: save now, with the exact position.
+    /// The next pause is one the server asked for (another device has the music now): it saves no queue.
+    func skipNextPauseSave() {
+        skipPauseSave = true
+    }
+
+    /// While this says another device plays, no queue saved elsewhere is offered.
+    @ObservationIgnored var holdOffers: @MainActor () -> Bool = { false }
+
+    /// Playback paused: save now, with the exact position, unless the server asked for the pause.
     func paused(_ snapshot: QueueSnapshot, items: [QueueItem]) {
+        if skipPauseSave {
+            skipPauseSave = false
+            pending?.cancel()
+            pending = nil
+            return
+        }
+        saveNow(snapshot, items: items)
+    }
+
+    /// Saves the queue now, exactly, as this phone's: a queue moved in from another device is saved once.
+    func saveNow(_ snapshot: QueueSnapshot, items: [QueueItem]) {
         let server = session.inUse
         baseline = nil
         pending?.cancel()
@@ -191,7 +211,7 @@ final class ServerQueueSync {
     }
 
     private func lookForOffer() async {
-        guard enabled, let server = session.inUse else {
+        guard enabled, let server = session.inUse, !holdOffers() else {
             offer = nil
             return
         }
@@ -253,7 +273,7 @@ final class ServerQueueSync {
 
     /// The server's id for each song that has one: a song streaming from this server, a library
     /// song's copy on it (the lowest id when several), or a find's own id. Stations have none.
-    private func serverIdsOf(_ sourceId: String, _ items: [QueueItem]) async -> [String: String] {
+    func serverIdsOf(_ sourceId: String, _ items: [QueueItem]) async -> [String: String] {
         var ids: [String: String] = [:]
         for item in items where ids[item.trackId] == nil && !isRadio(item.trackId) {
             if isFind(item.trackId) {

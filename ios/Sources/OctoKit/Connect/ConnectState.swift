@@ -337,7 +337,9 @@ public final class ConnectState {
     }
 
     private func sync() {
-        Task { await serially { [weak self] in await self?.syncLocked() } }
+        Task { [weak self] in
+            await self?.serially { [weak self] in await self?.syncLocked() }
+        }
     }
 
     private var alive: Bool { inFront || player.now.playing }
@@ -757,6 +759,7 @@ public final class ConnectState {
     public func previous() { send { await $0.previous() } }
     public func setShuffle(_ on: Bool) { send { await $0.setShuffle(on) } }
     public func cycleRepeat() { send { await $0.cycleRepeat() } }
+    public func setRepeat(_ wire: String) { send { await $0.setRepeat(wire) } }
     public func jumpTo(row: Int) { send { await $0.jumpTo(row: row) } }
     public func removeRow(_ row: Int) { send { await $0.removeRow(row) } }
     public func moveRow(from: Int, to: Int) { send { await $0.moveRow(from: from, to: to) } }

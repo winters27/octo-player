@@ -1,0 +1,494 @@
+// Octo Connect in the iPhone app: the shared engine (OctoKit ConnectState) over this phone's
+// player, its media volume, its Remote control settings and the signed-in server. It follows the
+// server in use and the app's front and back, keeps the car and Siri on this phone, and is the
+// one place every on-screen control and the lock screen ask whether they act here or on the
+// device being controlled.
+import MediaPlayer
+import OctoKit
+import SwiftUI
+import UIKit
+
+@MainActor
+@Observable
+final class ConnectBridge {
+    private(set) static var shared: ConnectBridge?
+
+    let state: ConnectState
+    /// A car is connected: everything plays and acts on this phone.
+    private(set) var carOn = false
+    @ObservationIgnored let volume: PhoneVolume
+    @ObservationIgnored private let phone: PhonePlayer
+    @ObservationIgnored private let player: Player
+    @ObservationIgnored private let session: Session
+    @ObservationIgnored private var followedKey: String?
+    @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var backgroundEnd: Task<Void, Never>?
+
+    init(player: Player, session: Session, router: Router) {
+        self.player = player
+        self.session = session
+        let time = SystemConnectTime()
+        let volume = PhoneVolume(system: SystemVolume.shared)
+        self.volume = volume
+        let phone = PhonePlayer(player: player, session: session, time: time)
+        self.phone = phone
+        state = ConnectState(
+            player: phone, volume: volume, prefs: { Self.prefs() },
+            hooks: ConnectHooks(say: { line, action, perform in router.show(line, action: action, perform: perform) },
+                                defaultName: { UIDevice.current.name }),
+            appVersion: Session.appVersion, time: time)
+        volume.onChange = { [weak self] in self?.state.volumeChanged() }
+        phone.onChange = { [weak self] in self?.state.localChanged() }
+        player.serverQueue.holdOffers = { [weak self] in self?.state.anotherDevicePlays() ?? false }
+        Self.shared = self
+        watchPlayer()
+        watchServer()
+        watchSettings()
+        watchRemote()
+    }
+
+    static func prefs() -> ConnectPrefs {
+        let settings = AppSettings.shared
+        return ConnectPrefs(enabled: settings.player.remoteControl, pauseWhenElsewhere: settings.player.remotePauseElsewhere,
+                            deviceName: settings.connectDeviceName)
+    }
+
+    /// Whether controls act on another device now: never while a car is connected.
+    var routing: Bool { !carOn && state.routesControls }
+
+    /// The controlled device as the bar, the player and the lock screen show it.
+    var shown: RemotePlayback? { routing ? state.remoteNow : nil }
+
+    func anotherDevicePlays() -> Bool { state.anotherDevicePlays() }
+
+    /// A car connected or went: connecting ends control, so the car plays on this phone.
+    static func carConnected(_ on: Bool) {
+        guard let bridge = shared else { return }
+        bridge.carOn = on
+        if on { bridge.state.stopControlling() }
+        bridge.player.publishNowPlaying()
+    }
+
+    /// Siri, Shortcuts and widgets play here: they end control.
+    static func localStart() {
+        shared?.state.stopControlling()
+    }
+
+    /// Songs picked in the app while another device is controlled play there; songs only on this
+    /// phone stay and are counted. False when nothing is controlled, so they play here.
+    static func playThere(_ songs: [Song], start: Int, shuffled: Bool) -> Bool {
+        guard let remote = PlayControls.remote, let bridge = shared else { return false }
+        Task {
+            let ids = await bridge.player.serverIds(for: songs)
+            let kept = ids.compactMap { $0 }
+            remote.playThere(kept, start: chosenStart(ids, min(max(start, 0), max(0, ids.count - 1))), shuffle: shuffled,
+                             skippedHere: ids.count - kept.count)
+        }
+        return true
+    }
+
+    /// Play next and Add to queue while another device is controlled go to its queue.
+    static func queueThere(_ songs: [Song], next: Bool) -> Bool {
+        guard let remote = PlayControls.remote, let bridge = shared else { return false }
+        Task {
+            let ids = await bridge.player.serverIds(for: songs)
+            remote.queueThere(ids.compactMap { $0 }, next: next)
+        }
+        return true
+    }
+
+    /// A station picked while another device is controlled plays there when the server has it.
+    static func stationThere(_ radioId: String) -> Bool {
+        guard let remote = PlayControls.remote, let bridge = shared else { return false }
+        Task {
+            let saved = await bridge.phone.savedStation(radioId)
+            remote.playStationThere(id: saved.id, uuid: saved.id == nil ? nil : saved.uuid)
+        }
+        return true
+    }
+
+    /// The app came to the front or left it. Leaving, a short background task covers the sign-off
+    /// when nothing plays, so the other devices stop showing this phone at once.
+    func scene(_ phase: ScenePhase) {
+        let front = phase == .active
+        volume.inFront = front
+        state.foreground(front)
+        state.volumeChanged()
+        if front {
+            endBackgroundTask()
+        } else if phase == .background, backgroundTask == .invalid {
+            backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "octo-connect-leave") { [weak self] in
+                MainActor.assumeIsolated { self?.endBackgroundTask() }
+            }
+            backgroundEnd = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                self?.endBackgroundTask()
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        backgroundEnd?.cancel()
+        backgroundEnd = nil
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    // MARK: Following
+
+    private func watchPlayer() {
+        observe({ [player] in PlayerMark(player) }) { [weak self] in self?.phone.changed() }
+    }
+
+    private func watchServer() {
+        observe({ [session] in session.inUse.map { "\($0.account)|\($0.username)|\($0.extensions.joined(separator: ","))" } }) { [weak self] in
+            self?.followServer()
+        }
+        followServer()
+    }
+
+    private func followServer() {
+        let server = session.inUse
+        let key = server.map { "\($0.account)|\($0.username)" }
+        let supported = server?.extensions.contains { $0 == connectExtension || $0.hasPrefix(connectExtension + ":") } ?? false
+        let account = server.map { inUse in
+            ConnectAccount(key: "\(inUse.account)|\(inUse.username)", supported: supported,
+                           transport: ConnectClient(inUse.client, deviceName: { AppSettings.shared.connectDeviceName },
+                                                    trust: { ServerTrust.shared.answer($0) }))
+        }
+        if key == followedKey, let account, account.supported == state.supported { return }
+        followedKey = key
+        phone.serverChanged()
+        Task { await state.follow(account) }
+    }
+
+    private func watchSettings() {
+        observe({ Self.prefs() }) { [weak self] in self?.state.settingsChanged() }
+    }
+
+    private func watchRemote() {
+        observe({ [weak self] in self?.shown }) { [weak self] in self?.player.publishNowPlaying() }
+    }
+
+    private func observe<T: Equatable & Sendable>(_ read: @escaping @MainActor () -> T, _ changed: @escaping @MainActor () -> Void) {
+        let before = read()
+        withObservationTracking { _ = read() } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if read() != before { changed() }
+                self.observe(read, changed)
+            }
+        }
+    }
+}
+
+/// What of the player Connect reports, read together so one change is one report.
+private struct PlayerMark: Equatable {
+    var playing: Bool
+    var waiting: Bool
+    var index: Int
+    var items: [String]
+    var played: [QueueSlot]
+    var upNext: [QueueSlot]
+    var shuffled: Bool
+    var repeatMode: RepeatMode
+    var sleep: SleepState
+    var seeks: Int
+    var speed: Float
+
+    @MainActor
+    init(_ player: Player) {
+        playing = player.isPlaying
+        waiting = player.isWaiting
+        index = player.index
+        items = player.items.map { $0.entryId ?? $0.trackId }
+        played = player.playedSlots
+        upNext = player.upNextSlots
+        shuffled = player.shuffled
+        repeatMode = player.repeatMode
+        sleep = player.sleepState
+        seeks = player.timeEvents
+        speed = player.speed
+    }
+}
+
+// MARK: This phone's player, as Connect sees it
+
+@MainActor
+final class PhonePlayer: ConnectPlayer {
+    private unowned let player: Player
+    private unowned let session: Session
+    private let time: ConnectTime
+    /// Server ids of the queue's songs, by their library ids, for the queue they were read for.
+    private var serverIds: [String: String] = [:]
+    private var idsFor: [String] = []
+    private var resolving: Task<Void, Never>?
+    private var stations: [RadioStation]?
+    var onChange: (() -> Void)?
+
+    init(player: Player, session: Session, time: ConnectTime) {
+        self.player = player
+        self.session = session
+        self.time = time
+    }
+
+    /// The player changed: the queue's server ids are read again first when the songs changed.
+    func changed() {
+        let ids = player.items.map(\.trackId)
+        guard ids != idsFor else {
+            onChange?()
+            return
+        }
+        idsFor = ids
+        resolving?.cancel()
+        guard let server = session.inUse else {
+            serverIds = [:]
+            onChange?()
+            return
+        }
+        let items = player.items
+        resolving = Task { [weak self] in
+            guard let self else { return }
+            let found = await self.player.serverQueue.serverIdsOf(server.sourceId, items)
+            guard !Task.isCancelled else { return }
+            self.serverIds = found
+            self.onChange?()
+        }
+    }
+
+    func serverChanged() {
+        idsFor = []
+        stations = nil
+        changed()
+    }
+
+    var now: LocalNow {
+        var n = LocalNow(loaded: !player.items.isEmpty, playing: player.isPlaying, buffering: player.isWaiting,
+                         positionMs: Int64(player.livePosition * 1_000), readAtMs: time.monoMs())
+        n.speed = Double(player.speed)
+        n.shuffle = player.shuffled
+        n.repeatMode = ConnectRepeat.of(player.repeatMode)
+        n.sleep = player.sleepState
+        if let item = player.currentItem {
+            if item.isRadioStation {
+                n.radio = true
+                n.current = station(item)
+            } else {
+                n.current = nowPlaying(item)
+                let order = slots
+                n.queue = order.compactMap { slot in player.items.indices.contains(slot.index) ? row(player.items[slot.index]) : nil }
+                n.index = player.playedSlots.count
+            }
+        }
+        n.radioSeedId = player.radioSeed.flatMap { serverIds[$0.id] }
+        return n
+    }
+
+    private var slots: [QueueSlot] { player.playedSlots + player.upNextSlots }
+
+    private func serverId(_ item: QueueItem) -> String? { serverIds[item.trackId] }
+
+    private func kind(_ item: QueueItem) -> String {
+        guard serverId(item) != nil else { return ConnectTrackKind.local }
+        return item.isFind ? ConnectTrackKind.outside : ConnectTrackKind.library
+    }
+
+    private func coverId(_ item: QueueItem) -> String? {
+        guard let artwork = item.artwork else { return nil }
+        if case .server(_, let coverId, _, _)? = ArtworkRef.decode(artwork) { return coverId.isEmpty ? nil : coverId }
+        return ArtworkRef.decode(artwork) == nil ? artwork : nil
+    }
+
+    private func nowPlaying(_ item: QueueItem) -> ConnectNowPlaying {
+        let k = kind(item)
+        return ConnectNowPlaying(trackId: serverId(item) ?? item.trackId, title: item.title, artist: item.artist, album: item.album,
+                                 coverArtId: coverId(item), durationMs: Int64(item.durationMs), kind: k,
+                                 playableRemotely: k != ConnectTrackKind.local)
+    }
+
+    private func row(_ item: QueueItem) -> LocalQueueItem {
+        LocalQueueItem(serverId(item) ?? item.trackId, title: item.title, artist: item.artist, album: item.album, coverArtId: coverId(item),
+                       durationMs: Int64(item.durationMs), kind: kind(item))
+    }
+
+    private func station(_ item: QueueItem) -> ConnectNowPlaying {
+        let stream = radioOf(item.trackId)
+        let saved = stations?.first { liveStreamKey($0.streamUrl ?? "") == liveStreamKey(stream?.stream ?? "") }
+        let uuid = radioDetailsOf(item.trackId).uuid
+        let name = saved?.name ?? stream?.name ?? item.title
+        if stations == nil { loadStations() }
+        return ConnectNowPlaying(trackId: nil, title: item.title, artist: item.artist, coverArtId: saved?.coverArt, kind: ConnectTrackKind.radio,
+                                 playableRemotely: saved != nil, stationId: saved?.id, stationUuid: uuid.isEmpty ? nil : uuid,
+                                 stationName: name.isEmpty ? nil : name)
+    }
+
+    private func loadStations() {
+        guard let client = session.client else { return }
+        stations = []
+        Task { [weak self] in
+            let found = (try? await client.stations()) ?? []
+            self?.stations = found
+            self?.onChange?()
+        }
+    }
+
+    func play() { player.resume() }
+    func pause() { player.pause() }
+    func pauseQuietly() { player.pauseQuietly() }
+    func next() { player.next() }
+    func previous() { player.previous() }
+    func seek(toMs: Int64) { player.seek(to: Double(toMs) / 1_000) }
+    func setShuffle(_ on: Bool) { player.setShuffle(on) }
+    func setRepeat(_ wire: String) { player.setRepeat(ConnectRepeat.mode(wire)) }
+
+    private func reportedId(_ slot: QueueSlot) -> String? {
+        guard player.items.indices.contains(slot.index) else { return nil }
+        let item = player.items[slot.index]
+        return serverId(item) ?? item.trackId
+    }
+
+    func jumpTo(index: Int, trackId: String?) -> Bool {
+        let order = slots
+        guard order.indices.contains(index) else { return false }
+        if let trackId, reportedId(order[index]) != trackId { return false }
+        player.jump(toKey: order[index].key)
+        return true
+    }
+
+    func moveUpcoming(from: Int, to: Int) -> Bool {
+        let current = player.playedSlots.count
+        let order = slots
+        guard from > current, to > current, order.indices.contains(from), order.indices.contains(to) else { return false }
+        let start = from - current - 1
+        let end = to - current - 1
+        player.move(from: IndexSet(integer: start), to: end > start ? end + 1 : end)
+        return true
+    }
+
+    func remove(index: Int, trackId: String?) -> Bool {
+        let order = slots
+        guard order.indices.contains(index), index != player.playedSlots.count else { return false }
+        if let trackId, reportedId(order[index]) != trackId { return false }
+        return player.removeEntry(order[index].key) != nil
+    }
+
+    func clearUpcoming() { player.clearUpcoming() }
+
+    private func songs(_ ids: [String], rows: [Int: ConnectQueueRow] = [:]) -> [Song] {
+        ids.enumerated().map { place, id in
+            let row = rows[place]
+            return Song(id: id, title: row?.title ?? "", artist: row?.artist, album: row?.album,
+                        duration: Int((row?.durationMs ?? 0) / 1_000), coverArt: row?.coverArtId)
+        }
+    }
+
+    func playServerSongs(_ request: ServerPlay) async -> Bool {
+        let count = await player.playFromConnect(songs(request.ids, rows: request.rows), start: request.start, startMs: Int(request.positionMs),
+                                                 play: request.play, shuffle: request.shuffle,
+                                                 repeatMode: request.repeatMode.map(ConnectRepeat.mode))
+        return count > 0
+    }
+
+    func addServerSongs(_ ids: [String], next: Bool) async -> Bool {
+        guard !ids.isEmpty else { return false }
+        let added = next ? await player.playNextNow(songs(ids)) : await player.appendNow(songs(ids))
+        return added > 0
+    }
+
+    func playStation(id: String?, uuid: String?) async -> Bool {
+        guard let id, let client = session.client else { return false }
+        if stations?.contains(where: { $0.id == id }) != true { stations = (try? await client.stations()) ?? stations }
+        guard let saved = stations?.first(where: { $0.id == id }), let stream = saved.streamUrl, !stream.isEmpty else { return false }
+        player.playStationsHere([radioId(stream, saved.name, details: RadioDetails(coverArt: saved.coverArt ?? ""))], from: 0)
+        return true
+    }
+
+    /// The server's own station for a station radio id, by its stream.
+    func savedStation(_ radioId: String) async -> (id: String?, uuid: String?) {
+        let uuid = radioDetailsOf(radioId).uuid
+        guard let stream = radioOf(radioId)?.stream, let client = session.client else { return (nil, uuid.isEmpty ? nil : uuid) }
+        if stations?.isEmpty != false { stations = (try? await client.stations()) ?? stations }
+        let saved = stations?.first { liveStreamKey($0.streamUrl ?? "") == liveStreamKey(stream) }
+        return (saved?.id, uuid.isEmpty ? nil : uuid)
+    }
+
+    func saveQueueNow() { player.saveQueueToServerNow() }
+    func cancelSleep() { player.cancelSleep() }
+    func startSleep(forMs ms: Int) { player.startSleep(forMs: ms) }
+    func sleepAtEndOfSong() { player.sleepAtEndOfSong() }
+    func sleepAfterSongs(_ count: Int) { player.sleepAfterSongs(count) }
+}
+
+// MARK: This phone's volume
+
+/// The phone's media volume through the app-root hidden system slider. The phone has no mute of
+/// its own, so mute is the volume at zero, coming back where it was.
+@MainActor
+final class PhoneVolume: ConnectVolume {
+    let system: SystemVolume
+    var inFront = true
+    var onChange: (() -> Void)?
+    private var beforeMute: Double?
+
+    init(system: SystemVolume) {
+        self.system = system
+        system.onChange = { [weak self] in self?.onChange?() }
+    }
+
+    var level: Double { Double(system.level) }
+    var muted: Bool { system.level <= 0 }
+    /// The hidden slider sets the volume only while the app is in front.
+    var controllable: Bool { inFront && system.slider != nil }
+
+    func set(_ level: Double) {
+        beforeMute = nil
+        system.set(Float(min(max(level, 0), 1)))
+    }
+
+    func setMuted(_ muted: Bool) {
+        if muted {
+            if level > 0 { beforeMute = level }
+            system.set(0)
+        } else if level <= 0 {
+            system.set(Float(min(beforeMute ?? VolumeLevel.unmuteFloor, VolumeLevel.unmuteFloor)))
+            beforeMute = nil
+        }
+    }
+}
+
+// MARK: Controls that act on the controlled device
+
+/// Every on-screen transport control and the lock screen go through here: while another device
+/// is controlled they act there, else on this phone.
+@MainActor
+enum PlayControls {
+    static var remote: ConnectState? {
+        guard let bridge = ConnectBridge.shared, bridge.routing else { return nil }
+        return bridge.state
+    }
+
+    static func toggle(_ player: Player) {
+        if let remote { remote.togglePlay() } else { player.toggle() }
+    }
+
+    static func next(_ player: Player) {
+        if let remote { remote.next() } else { player.next() }
+    }
+
+    static func previous(_ player: Player) {
+        if let remote { remote.previous() } else { player.previous() }
+    }
+
+    static func seek(_ player: Player, seconds: TimeInterval) {
+        if let remote { remote.seek(toMs: Int64(max(0, seconds) * 1_000)) } else { player.seek(to: seconds) }
+    }
+
+    static func toggleShuffle(_ player: Player) {
+        if let remote { remote.setShuffle(!(remote.remoteNow?.device.shuffle ?? false)) } else { player.toggleShuffle() }
+    }
+
+    static func cycleRepeat(_ player: Player) {
+        if let remote { remote.cycleRepeat() } else { player.cycleRepeat() }
+    }
+}
