@@ -27,6 +27,7 @@ import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.subsonic.gateway.isHtml
 import app.winters.octo.subsonic.gateway.looksLikeHtmlFile
+import app.winters.octo.subsonic.gateway.looksLikeSubsonicAnswer
 import app.winters.octo.subsonic.markedFor
 import app.winters.octo.ui.family.FamilyModel
 import app.winters.octo.ui.family.OFFLINE_COPIES_OFF
@@ -555,6 +556,9 @@ class DesktopOffline(
                 response.header("Content-Type")
             }
             val head = firstBytes(arrival, HEAD_BYTES)
+            // The server's own error in place of the song (its file is gone,
+            // say) is no song either.
+            if (looksLikeSubsonicAnswer(head)) return@withContext null
             val type = arrivedType(sniffAudio(head, head.size), answered, if (asked != null) format.mimeType else listed)
             val smaller = asked != null || !sameAudioKind(listed, type)
             val rewrap = type == "audio/aac"

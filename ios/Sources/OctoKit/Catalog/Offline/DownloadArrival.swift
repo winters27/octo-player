@@ -53,6 +53,9 @@ public struct DownloadArrival: Sendable, Equatable {
 public func downloadArrival(head: [UInt8], answeredType: String?, listed: String?, askedSmaller: Bool,
                             asked: DownloadFormat, opusInCaf: Bool = true) -> DownloadArrival {
     let sniffed = sniffDownloadAudio(head)
+    if looksLikeSubsonicAnswer(Data(head.prefix(64))) {
+        return DownloadArrival(label: nil, madeSmaller: askedSmaller, playable: false)
+    }
     let answered = answeredType.map { trimmed($0.lowercased().before(";")) }.flatMap { $0.isEmpty || $0 == "application/octet-stream" ? nil : $0 }
     let sameAsListed = sniffed == nil || sameAudioKind(listed, sniffed)
     let madeSmaller = askedSmaller || !sameAsListed

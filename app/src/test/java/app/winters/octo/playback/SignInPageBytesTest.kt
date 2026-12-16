@@ -27,9 +27,11 @@ import app.winters.octo.connection.testSecurity
 import app.winters.octo.offline.dropHtmlCopies
 import app.winters.octo.offline.isHtmlFile
 import app.winters.octo.offline.refuseHtmlStart
+import app.winters.octo.offline.refuseServerErrorStart
 import app.winters.octo.offline.startsLikeHtml
 import app.winters.octo.subsonic.OctoPurpose
 import app.winters.octo.subsonic.gateway.Gateway
+import app.winters.octo.subsonic.gateway.ServerErrorAnswer
 import app.winters.octo.subsonic.gateway.SignInPageAnswer
 import app.winters.octo.subsonic.markedFor
 import mockwebserver3.MockResponse
@@ -259,6 +261,9 @@ class SignInPageBytesTest {
         assertThrows(SignInPageAnswer::class.java) { refuseHtmlStart(page, page.size) }
         val flac = byteArrayOf(0x66, 0x4C, 0x61, 0x43, 0, 0, 0, 34)
         refuseHtmlStart(flac, flac.size)
+        val gone = """{"subsonic-response":{"status":"failed","error":{"code":0}}}""".toByteArray()
+        assertThrows(ServerErrorAnswer::class.java) { refuseServerErrorStart(gone, gone.size) }
+        refuseServerErrorStart(flac, flac.size)
         val kept = File(context.cacheDir, "kept-${System.nanoTime()}.flac")
         kept.writeText("<html><body aria-label=\"authentik\"></body></html>")
         assertTrue(isHtmlFile(kept))

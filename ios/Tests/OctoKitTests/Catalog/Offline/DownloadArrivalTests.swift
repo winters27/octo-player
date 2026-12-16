@@ -35,6 +35,16 @@ import Testing
         #expect(arrival.ext == "flac")
     }
 
+    /// Navidrome's answer, as a 200, for a song whose file left its disk: never kept as the song.
+    @Test func theServersErrorInPlaceOfASongIsNotPlayable() {
+        let gone = Array(#"{"subsonic-response":{"status":"failed","error":{"code":0,"message":"no such file"}}}"#.utf8)
+        #expect(!downloadArrival(head: gone, answeredType: "application/json", listed: "audio/mpeg", askedSmaller: false, asked: .opus).playable)
+        #expect(looksLikeSubsonicAnswer(Data([0xEF, 0xBB, 0xBF] + Array("\n{ \"subsonic-response\": {".utf8))))
+        #expect(!looksLikeSubsonicAnswer(Data("{\"other\":1}".utf8)))
+        #expect(!looksLikeSubsonicAnswer(Data("{\"subsonic".utf8)))
+        #expect(!looksLikeSubsonicAnswer(Data()))
+    }
+
     @Test func aDownloadAskedAsItIsButSentSmallerIsASmallerCopy() {
         // A family limit had the server send an MP3 for a listed FLAC.
         let arrival = downloadArrival(head: [0xFF, 0xFB, 0x90, 0x00], answeredType: "audio/mpeg", listed: "audio/flac",

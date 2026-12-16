@@ -157,6 +157,19 @@ public func looksLikeHtmlFile(_ firstBytes: Data) -> Bool {
     return at < bytes.count && bytes[at] == UInt8(ascii: "<")
 }
 
+/// `{"subsonic-response"` first, after a UTF-8 BOM and any whitespace: a Subsonic answer, never
+/// media, so the server's own error in place of a song (its file gone from its disk, say), which
+/// Navidrome sends as a 200.
+public func looksLikeSubsonicAnswer(_ firstBytes: Data) -> Bool {
+    let bytes = Array(firstBytes)
+    var at = bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0
+    while at < bytes.count && spaceBytes.contains(bytes[at]) { at += 1 }
+    guard at < bytes.count, bytes[at] == UInt8(ascii: "{") else { return false }
+    at += 1
+    while at < bytes.count && spaceBytes.contains(bytes[at]) { at += 1 }
+    return bytes[at...].starts(with: Array("\"subsonic-response\"".utf8))
+}
+
 private let spaceBytes: Set<UInt8> = [0x20, 0x09, 0x0D, 0x0A]
 
 /// The first byte that is neither whitespace nor part of a UTF-8 BOM.

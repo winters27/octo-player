@@ -33,6 +33,7 @@ import app.winters.octo.playback.downloadRequest
 import app.winters.octo.playback.expectedBytes
 import app.winters.octo.playback.signInPageIn
 import app.winters.octo.playback.streamUri
+import app.winters.octo.subsonic.gateway.ServerErrorAnswer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -601,7 +602,7 @@ class OfflineDownloads @Inject constructor(
             part.delete()
             Log.w("Octo", "download failed: ${e.javaClass.simpleName}")
             val offline = e is StreamUnavailable || !streams.online()
-            val refused = e is HttpDataSource.InvalidResponseCodeException
+            val refused = e is HttpDataSource.InvalidResponseCodeException || e is ServerErrorAnswer
             when (tries.brokeOff(key, offline, signInPage = !offline && signInPageIn(e), refused = refused)) {
                 DownloadTries.Next.WaitForConnection -> book.setState(row.sourceId, row.serverId, DownloadStatus.Queued)
                 DownloadTries.Next.SignInPage -> {
@@ -642,7 +643,10 @@ class OfflineDownloads @Inject constructor(
                     if (read == C.RESULT_END_OF_INPUT) break
                     // A sign-in page saved as the song before such answers
                     // were refused is never downloaded as it.
-                    if (written == 0L) refuseHtmlStart(buffer, read)
+                    if (written == 0L) {
+                        refuseHtmlStart(buffer, read)
+                        refuseServerErrorStart(buffer, read)
+                    }
                     if (headCount < HEAD_BYTES) {
                         val take = minOf(read, HEAD_BYTES - headCount)
                         System.arraycopy(buffer, 0, head, headCount, take)

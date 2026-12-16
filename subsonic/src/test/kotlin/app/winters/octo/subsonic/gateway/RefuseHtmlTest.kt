@@ -119,4 +119,16 @@ class RefuseHtmlTest {
         assertFalse(looksLikeHtmlFile("fLaC".toByteArray()))
         assertFalse(looksLikeHtmlFile(ByteArray(0)))
     }
+
+    // Navidrome's answer, as a 200, for a song whose file left its disk.
+    @Test
+    fun aServersErrorAnswerIsToldFromMedia() {
+        val gone = """{"subsonic-response":{"status":"failed","version":"1.16.1","type":"navidrome","error":{"code":0,"message":"Internal Server Error: open /music/03.mp3: no such file or directory"}}}"""
+        assertTrue(looksLikeSubsonicAnswer(gone.toByteArray().copyOf(64)))
+        assertTrue(looksLikeSubsonicAnswer(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "\n{ \"subsonic-response\": {".toByteArray()))
+        assertFalse(looksLikeSubsonicAnswer("ID3\u0004".toByteArray()))
+        assertFalse(looksLikeSubsonicAnswer("{\"other\":1}".toByteArray()))
+        assertFalse(looksLikeSubsonicAnswer("{\"subsonic".toByteArray()))
+        assertFalse(looksLikeSubsonicAnswer(ByteArray(0)))
+    }
 }
