@@ -1,6 +1,5 @@
 package app.winters.octo.desktop.ui
 
-import app.winters.octo.catalog.linkedArtists
 import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.ui.family.offersRemoveOn
 import app.winters.octo.desktop.removeFromMyLibrary
@@ -152,7 +151,7 @@ fun ColumnScope.SongMenu(
     var start by remember { mutableStateOf<Playlist?>(null) }
     if (songs.isEmpty()) return
     val one = songs.singleOrNull()
-    val artists = remember(one) { one?.linkedArtists().orEmpty() }
+    val artists = one?.let { app.artistLinks(it) }.orEmpty()
     val connection = remember { app.connection }
     val openArtist: (ArtistRef) -> Unit = {
         if (connection === app.connection) app.navigator.go(Page.Artist(it.id, it.name))

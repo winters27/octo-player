@@ -1,7 +1,6 @@
 package app.winters.octo.desktop.search
 
 import app.winters.octo.desktop.ui.canOpenArtist
-import app.winters.octo.catalog.linkedArtists
 import app.winters.octo.desktop.ui.openSongArtist
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.SidePanel
@@ -82,7 +81,7 @@ fun commandsFor(app: AppState): List<Command> = buildList {
         add(Command("Previous song", player, "back") { app.player.previous() })
         add(Command(if (state.stopAfterCurrent) "Keep playing after this song" else "Stop after this song", player, "end") { app.player.setStopAfterCurrent(!state.stopAfterCurrent) })
         song.albumId?.takeIf(String::isNotBlank)?.let { id -> add(Command("Go to the album playing", go, "current song") { app.navigator.go(Page.Album(id)) }) }
-        val artists = song.linkedArtists()
+        val artists = app.artistLinks(song)
         if (artists.canOpenArtist()) {
             add(Command("Go to the artist playing", go, "current song") { app.openSongArtist(artists) })
         }

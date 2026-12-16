@@ -992,7 +992,7 @@ private fun PickedBar(
 
 @Composable
 internal fun SongArtistLink(app: AppState, song: Song, text: String = song.displayArtist ?: song.artist.orEmpty(), queue: Boolean = false) {
-    val artists = remember(song) { song.linkedArtists() }
+    val artists = app.artistLinks(song, remember(song) { song.linkedArtists() })
     val link = if (artists.canOpenArtist()) {
         Modifier.pointerHoverIcon(PointerIcon.Hand).tabStop(LocalTabStops.current).clickable(role = Role.Button) { app.openSongArtist(artists) }
     } else Modifier
