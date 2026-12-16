@@ -44,8 +44,8 @@ fun computerName(
         ?: "Linux PC"
 }
 
-private val WINDOWS_DESKTOP = Regex("^DESKTOP-[A-Z0-9]{7}$")
-private val WINDOWS_LAPTOP = Regex("^LAPTOP-[A-Z0-9]{8}$")
+private val WINDOWS_DESKTOP = Regex("^DESKTOP-(?=[A-Z]*[0-9])[A-Z0-9]{7}$")
+private val WINDOWS_LAPTOP = Regex("^LAPTOP-(?=[A-Z]*[0-9])[A-Z0-9]{8}$")
 private const val MACHINE_INFO = "/etc/machine-info"
 
 // A name Windows setup made up says what the computer is; one a person chose stays.
