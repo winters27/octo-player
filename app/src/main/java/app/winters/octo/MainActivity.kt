@@ -88,6 +88,9 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var totals: PlayTotals
     // Songs found online whose version changed on the server, read on return.
     @Inject lateinit var versionFeed: app.winters.octo.playback.StreamVersionFeed
+    // Octo Connect: on while Octo is in front, and the volume keys while
+    // another device is controlled.
+    @Inject lateinit var connect: app.winters.octo.connect.AndroidConnect
 
     // Counts up each time a home screen widget asks for the full player.
     private var openPlayer by mutableIntStateOf(0)
@@ -218,22 +221,34 @@ class MainActivity : ComponentActivity() {
         playback.playFromSearch(intent.getStringExtra(SearchManager.QUERY).orEmpty(), intent.extras)
     }
 
-    // While casting, the volume buttons turn the TV or speaker up and down.
+    // While another device is controlled (Octo Connect) the volume buttons
+    // step it by 5%, unless a call is on; while casting they turn the TV or
+    // speaker up and down.
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (isVolumeKey(keyCode) && remoteTakesVolume()) {
+            connect.volumeKey(up = keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+            return true
+        }
         if (isVolumeKey(keyCode) && playback.stepDeviceVolume(up = keyCode == KeyEvent.KEYCODE_VOLUME_UP)) return true
         return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (isVolumeKey(keyCode) && playback.now.value.casting) return true
+        if (isVolumeKey(keyCode) && (remoteTakesVolume() || playback.now.value.casting)) return true
         return super.onKeyUp(keyCode, event)
     }
 
     private fun isVolumeKey(keyCode: Int) = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
 
+    private fun remoteTakesVolume(): Boolean {
+        val calm = getSystemService(android.media.AudioManager::class.java)?.mode == android.media.AudioManager.MODE_NORMAL
+        return calm && connect.routesControls && connect.takesVolumeKeys()
+    }
+
     override fun onStart() {
         super.onStart()
         playback.connect()
+        connect.foreground(true)
         // A queue left on another device may be waiting on the server.
         queueSync.check()
         sessions.refreshExtensions()
@@ -259,6 +274,7 @@ class MainActivity : ComponentActivity() {
         // unless music is playing.
         if (!isChangingConfigurations) updates.leaving(playing = playback.now.value.isPlaying)
         playback.release()
+        connect.foreground(false)
         super.onStop()
     }
 }

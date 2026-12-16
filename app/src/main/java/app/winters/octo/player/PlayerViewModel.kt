@@ -261,11 +261,15 @@ class PlayerViewModel @Inject constructor(
     fun previous() = playback.previous()
     fun toggleShuffle() = playback.toggleShuffle()
     fun cycleRepeat() = playback.cycleRepeat()
-    // The phone's volume, or while casting the TV or speaker's.
+    // The phone's volume, or while casting the TV or speaker's, or while
+    // steering another device (Octo Connect) that device's.
     val volume: StateFlow<Float> = combine(deviceVolume.level, playback.now) { phone, now -> now.deviceVolume ?: phone }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), deviceVolume.level.value)
 
-    fun setVolume(fraction: Float) = if (playback.now.value.casting) playback.setDeviceVolume(fraction) else deviceVolume.set(fraction)
+    fun setVolume(fraction: Float) {
+        val now = playback.now.value
+        if (now.casting || now.controlling != null) playback.setDeviceVolume(fraction) else deviceVolume.set(fraction)
+    }
     fun moveInQueue(from: Int, to: Int) = playback.moveInQueue(from, to)
     fun playAt(index: Int) = playback.playAt(index)
 

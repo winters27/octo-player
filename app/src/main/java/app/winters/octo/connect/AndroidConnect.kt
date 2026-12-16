@@ -1,0 +1,630 @@
+// Octo Connect on the phone: the shared engine (stream, steering another device, reporting this
+// one) built around the phone's player and the signed-in server. It runs while Octo is in front
+// or its player service is alive (playing, or paused inside Media3's resume window), signs off
+// when the phone goes idle, on sign-out and on an account switch, and is the one place every
+// control asks whether it acts here or on the device being controlled.
+package app.winters.octo.connect
+
+import android.content.Context
+import android.os.SystemClock
+import app.winters.octo.BuildConfig
+import app.winters.octo.connection.DeviceIds
+import app.winters.octo.data.SessionRepository
+import app.winters.octo.data.SessionState
+import app.winters.octo.data.outsideMusic
+import app.winters.octo.i18n.OctoCatalog
+import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.playback.DeviceVolume
+import app.winters.octo.playback.PlaybackConnection
+import app.winters.octo.playback.SleepTimer
+import app.winters.octo.server.QueueSync
+import app.winters.octo.server.serverArt
+import app.winters.octo.subsonic.CONNECT_EXTENSION
+import app.winters.octo.subsonic.ConnectApi
+import app.winters.octo.subsonic.ConnectCapabilities
+import app.winters.octo.subsonic.ConnectTrackKind
+import app.winters.octo.subsonic.ConnectTransport
+import app.winters.octo.subsonic.RadioStation
+import app.winters.octo.ui.common.Feedback
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** The signed-in server as Connect needs it: who, whether it speaks Connect, and how to reach it. */
+class ConnectAccount(
+    val key: String,
+    val supported: Boolean,
+    val transport: ConnectTransport,
+    val art: (coverArtId: String?) -> String? = { null },
+    val stations: suspend () -> List<RadioStation> = { emptyList() },
+)
+
+/** The remote volume as the volume keys just left it, for the in-app pill. */
+data class VolumeHud(val name: String, val percent: Int, val muted: Boolean, val serial: Long)
+
+/** The hooks the rest of the app gives Connect, each a plain function so tests stand in for them. */
+class ConnectHooks(
+    val say: (line: String, action: String?, onAction: (() -> Unit)?) -> Unit = { _, _, _ -> },
+    val phoneName: () -> String = { "Android phone" },
+    val renamed: (String) -> Unit = {},
+    val wakePlayer: () -> Unit = {},
+    val holdOffers: (() -> Boolean) -> Unit = {},
+    val canPlayOutside: () -> Boolean = { true },
+    val stopCasting: () -> Unit = {},
+    val casting: () -> Boolean = { false },
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@Singleton
+class AndroidConnect internal constructor(
+    val settings: ConnectSettings,
+    private val volume: PhoneVolume,
+    private val sleep: SleepTimer?,
+    private val scope: CoroutineScope,
+    private val main: CoroutineDispatcher,
+    private val hooks: ConnectHooks,
+    private val appVersion: String = BuildConfig.VERSION_NAME,
+    private val monoNow: () -> Long = { SystemClock.elapsedRealtime() },
+    startWaitMs: Long = PhoneExecutor.START_WAIT_MS,
+    private val attachWaitMs: Long = ATTACH_WAIT_MS,
+    private val leaveGraceMs: Long = LEAVE_GRACE_MS,
+) {
+    @Inject constructor(
+        @ApplicationContext context: Context,
+        settings: ConnectSettings,
+        devices: DeviceIds,
+        deviceVolume: DeviceVolume,
+        feedback: dagger.Lazy<Feedback>,
+        sleep: SleepTimer,
+        queueSync: QueueSync,
+        sessions: SessionRepository,
+        playback: dagger.Lazy<PlaybackConnection>,
+        outputs: dagger.Lazy<app.winters.octo.output.Outputs>,
+    ) : this(
+        settings = settings,
+        volume = AudioVolume(context, deviceVolume),
+        sleep = sleep,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        main = Dispatchers.Main.immediate,
+        hooks = ConnectHooks(
+            say = { line, action, onAction -> feedback.get().show(line, action, onAction, wraps = true) },
+            phoneName = { devices.phoneName() },
+            renamed = { devices.chosenName = it },
+            wakePlayer = { playback.get().connectQuietly() },
+            holdOffers = { queueSync.holdOffers = it },
+            canPlayOutside = { sessions.state.value.outsideMusic.showsOutside },
+            stopCasting = { outputs.get().stopCasting() },
+            casting = { outputs.get().current.value !is app.winters.octo.output.OutputChoice.Phone },
+        ),
+    ) {
+        devices.chosenName = settings.prefs.value.deviceName
+        scope.launch {
+            sessions.state.collect { state ->
+                when (state) {
+                    is SessionState.SignedIn -> {
+                        val s = state.session
+                        follow(
+                            ConnectAccount(
+                                key = "${s.id}|${s.client.username}|${s.client.primaryUrl}",
+                                supported = s.extensions.any { it.startsWith("$CONNECT_EXTENSION:") },
+                                transport = ConnectApi(s.client),
+                                art = { id -> serverArt(s.sourceId, id) },
+                                stations = { s.client.radioStations() },
+                            ),
+                        )
+                    }
+                    SessionState.SignedOut -> follow(null)
+                    SessionState.Loading -> Unit
+                }
+            }
+        }
+    }
+
+    var strings: () -> OctoCatalog = { OctoStrings.current }
+
+    @Volatile private var account: ConnectAccount? = null
+    private val following = Mutex()
+    @Volatile private var inFront = false
+    private var leaveJob: Job? = null
+    private var ticker: Job? = null
+    private var remoteTicker: Job? = null
+    private var viewMono = 0L
+    @Volatile private var movedFromHereUntil = 0L
+    @Volatile private var stationIds: Map<String, String> = emptyMap()
+    private var stationIdsFor: String? = null
+    private var hudSerial = 0L
+
+    private val phone = MutableStateFlow<PhonePlayer?>(null)
+
+    private val _supported = MutableStateFlow(false)
+    val supported: StateFlow<Boolean> = _supported.asStateFlow()
+
+    private val _remoteNow = MutableStateFlow<RemotePlayback?>(null)
+    val remoteNow: StateFlow<RemotePlayback?> = _remoteNow.asStateFlow()
+
+    private val _moving = MutableStateFlow<String?>(null)
+    val moving: StateFlow<String?> = _moving.asStateFlow()
+
+    private val _hud = MutableStateFlow<VolumeHud?>(null)
+    val hud: StateFlow<VolumeHud?> = _hud.asStateFlow()
+
+    val prefs: ConnectPrefs get() = settings.prefs.value
+
+    lateinit var executor: PhoneExecutor
+        private set
+
+    val controller = ConnectController(
+        scope = scope,
+        transport = { account?.takeIf { it.supported && prefs.enabled }?.transport },
+        onCommand = { executor.run(it) },
+        monoNow = monoNow,
+    )
+
+    val publisher = ConnectPublisher(
+        controller = controller,
+        scope = scope,
+        snapshot = ::snapshot,
+        about = { DeviceAbout(deviceName(), PLATFORM, appVersion) },
+        capabilities = ::capabilities,
+        enabled = { prefs.enabled },
+        pauseWhenElsewhere = { prefs.pauseWhenElsewhere },
+        onPausedElsewhere = { by -> scope.launch { executor.playingElsewhere(by) } },
+    )
+
+    val remote = ConnectRemote(controller, scope, monoNow, ::remoteChanged, ::remoteFailed)
+
+    val status: StateFlow<ConnectStatus> get() = controller.status
+    val view: StateFlow<ConnectView> get() = controller.view
+    val target: StateFlow<String?> get() = remote.target
+
+    /** While another device is being controlled, every control acts there and none plays here. */
+    val routesControls: Boolean get() = remote.targetId != null
+
+    init {
+        executor = PhoneExecutor(
+            phone = ::awaitPhone,
+            volume = volume,
+            sleep = sleep,
+            main = main,
+            queueRevision = { publisher.currentQueueRevision },
+            markRemoteStart = publisher::markRemoteStart,
+            enabled = { prefs.enabled },
+            pauseWhenElsewhere = { prefs.pauseWhenElsewhere },
+            serverNow = ::serverNow,
+            pausedBy = { by, because ->
+                val ownMove = because == PausedBecause.MovedThere && monoNow() < movedFromHereUntil
+                if (!ownMove) say(strings()["connect.moved_to", "device" to by.ifEmpty { otherDevice() }])
+            },
+            songsStayed = { count, from -> say(strings().plural("connect.songs_stayed", count, "device" to from.ifEmpty { otherDevice() })) },
+            startWaitMs = startWaitMs,
+        )
+        controller.addViewListener { viewMono = monoNow() }
+        hooks.holdOffers { anotherDevicePlays() }
+        start()
+    }
+
+    private fun start() {
+        scope.launch {
+            phone.flatMapLatest { it?.now ?: flowOf(PhoneNow()) }.collect { now ->
+                publisher.changed(snapshot(now))
+                syncTicker(now.playing)
+            }
+        }
+        scope.launch { volume.changes().collect { publisher.changed() } }
+        sleep?.let { timer -> scope.launch { timer.state.drop(1).collect { publisher.changed() } } }
+        scope.launch {
+            controller.status.collect { now ->
+                if (now == ConnectStatus.Online) publisher.connected()
+                refreshRemote()
+            }
+        }
+        scope.launch {
+            settings.prefs.map { it.enabled }.distinctUntilChanged().drop(1).collect { on ->
+                if (!on) release()
+                following.withLock { syncLocked() }
+            }
+        }
+        scope.launch {
+            settings.prefs.map { it.deviceName.trim() }.distinctUntilChanged().drop(1).collectLatest { name ->
+                delay(RENAME_SETTLE_MS)
+                hooks.renamed(name)
+                if (controller.isOnline) publisher.connected()
+            }
+        }
+        scope.launch {
+            target.collect { id ->
+                refreshRemote()
+                remoteTicker?.cancel()
+                remoteTicker = if (id == null) null else scope.launch {
+                    while (isActive) {
+                        delay(REMOTE_TICK_MS)
+                        refreshRemote()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun syncTicker(playing: Boolean) {
+        if (playing == (ticker?.isActive == true)) return
+        ticker?.cancel()
+        ticker = if (!playing) null else scope.launch {
+            while (isActive) {
+                delay(TICK_MS)
+                publisher.ticked()
+            }
+        }
+    }
+
+    // ---- Following the account, the app and the player service ----
+
+    /** The signed-in server changed (or none is): a different account signs this phone off its last one first. */
+    fun follow(next: ConnectAccount?) {
+        scope.launch {
+            following.withLock {
+                val before = account
+                if (before != null && next?.key != before.key) {
+                    remote.release()
+                    controller.switchAccount()
+                    stationIds = emptyMap()
+                    stationIdsFor = null
+                }
+                account = next
+                _supported.value = next?.supported == true
+                syncLocked()
+            }
+        }
+    }
+
+    /** Octo came to the front, or left it. */
+    fun foreground(front: Boolean) {
+        inFront = front
+        remote.setAway(!front)
+        sync()
+        if (front && controller.status.value == ConnectStatus.Offline) controller.reconnect()
+    }
+
+    /** The player service started: commands play here, and this phone stays reachable while it runs. */
+    fun attach(player: PhonePlayer) {
+        phone.value = player
+        sync()
+    }
+
+    fun detach(player: PhonePlayer) {
+        if (phone.value === player) phone.value = null
+        sync()
+    }
+
+    /** Signs this phone off now (sign-out), so the others stop showing it at once. */
+    suspend fun leave() {
+        release()
+        controller.leave()
+    }
+
+    fun reconnect() {
+        if (account?.supported == true && prefs.enabled) controller.reconnect()
+    }
+
+    fun turnOn() = settings.setEnabled(true)
+
+    private fun sync() {
+        scope.launch { following.withLock { syncLocked() } }
+    }
+
+    private fun alive(): Boolean = inFront || phone.value != null
+
+    private suspend fun syncLocked() {
+        val a = account
+        val wanted = a != null && a.supported && prefs.enabled
+        leaveJob?.cancel()
+        leaveJob = null
+        when {
+            wanted && alive() -> {
+                val s = controller.status.value
+                val final = controller.stopReason == ConnectStopReason.SignedOut || controller.stopReason == ConnectStopReason.Revoked
+                if (s != ConnectStatus.Online && s != ConnectStatus.Connecting && s != ConnectStatus.Offline && !(s == ConnectStatus.Stopped && final)) controller.start()
+            }
+            wanted -> leaveJob = scope.launch {
+                delay(leaveGraceMs)
+                following.withLock {
+                    if (!alive()) {
+                        release()
+                        controller.leave()
+                    }
+                }
+            }
+            controller.status.value != ConnectStatus.Off -> {
+                release()
+                if (a != null && !prefs.enabled) controller.leave() else controller.stop(ConnectStopReason.TurnedOff)
+            }
+        }
+    }
+
+    private suspend fun awaitPhone(): PhonePlayer? {
+        phone.value?.let { return it }
+        withContext(main) { hooks.wakePlayer() }
+        return withTimeoutOrNull(attachWaitMs) { phone.filterNotNull().first() }
+    }
+
+    // ---- What this phone reports ----
+
+    fun deviceName(): String = prefs.deviceName.trim().ifEmpty { hooks.phoneName() }
+
+    private fun capabilities() = ConnectCapabilities(
+        canReceivePlayback = true,
+        canControlVolume = volume.controllable,
+        canPlayOutside = hooks.canPlayOutside(),
+        canPlayRadio = true,
+        autoplayRestricted = false,
+    )
+
+    fun serverNow(): Long {
+        val v = controller.view.value
+        if (v.serverNowMs <= 0L) return System.currentTimeMillis()
+        return v.serverNowMs + (monoNow() - viewMono)
+    }
+
+    private fun snapshot(): LocalPlayback = snapshot(phone.value?.now?.value ?: PhoneNow())
+
+    private fun snapshot(n: PhoneNow): LocalPlayback = LocalPlayback(
+        playing = n.playing,
+        buffering = n.buffering,
+        positionMs = n.positionAt(monoNow()),
+        playbackRate = n.speed.takeIf { it > 0f } ?: 1f,
+        volume = volume.level,
+        muted = volume.muted,
+        shuffle = n.shuffle,
+        repeat = n.repeat,
+        sleepTimer = sleep?.let { s -> PhoneExecutor.sleepOf(s.state.value) { left -> serverNow() + left } },
+        current = n.current?.let(::withStation),
+        queue = if (n.radio) emptyList() else n.queue,
+        index = if (n.radio) -1 else n.index,
+        radioSeedId = n.radioSeedId,
+        radio = n.radio,
+    )
+
+    private fun withStation(current: app.winters.octo.subsonic.ConnectNowPlaying): app.winters.octo.subsonic.ConnectNowPlaying {
+        if (current.kind != ConnectTrackKind.RADIO) return current
+        val stream = current.stationId?.trim().orEmpty()
+        val id = stationIds[stream]
+        if (id == null) learnStationIds()
+        return current.copy(stationId = id, playableRemotely = id != null || current.stationUuid != null)
+    }
+
+    private fun learnStationIds() {
+        val a = account ?: return
+        if (stationIdsFor == a.key) return
+        stationIdsFor = a.key
+        scope.launch {
+            val found = runCatching { a.stations() }.getOrNull() ?: run {
+                stationIdsFor = null
+                return@launch
+            }
+            stationIds = found.filter { it.streamUrl.isNotBlank() }.associate { it.streamUrl.trim() to it.id }
+            publisher.connected()
+        }
+    }
+
+    /** The server's id of a station by its stream address, once known. */
+    fun stationIdOf(streamUrl: String): String? = stationIds[streamUrl.trim()]
+
+    // ---- Steering another device ----
+
+    fun anotherDevicePlays(): Boolean {
+        val v = controller.view.value
+        if (!controller.isOnline) return false
+        return v.activeDeviceId != null && v.activeDeviceId != v.selfDeviceId && v.active?.playing == true
+    }
+
+    fun refreshRemote() {
+        _remoteNow.value = remote.snapshot()
+    }
+
+    /** Where the controlled device's song is now, on this phone's clock. */
+    fun remotePositionMs(): Long = remote.snapshot()?.positionMs ?: 0L
+
+    /** A cover of the server's, as the app draws it. */
+    fun art(coverArtId: String?): String? = account?.art?.invoke(coverArtId)
+
+    private fun remoteChanged(change: RemoteChange) {
+        refreshRemote()
+        when (change) {
+            is RemoteChange.Lost -> say(strings()["connect.went_offline", "device" to change.name.ifEmpty { otherDevice() }])
+            is RemoteChange.HandedBack -> say(strings()["connect.handed_back", "device" to change.name.ifEmpty { otherDevice() }])
+            else -> Unit
+        }
+    }
+
+    private fun remoteFailed(failure: RemoteFailure) {
+        val words = ConnectWords.commandFailed(strings(), failure.result.errorCode, failure.device.name.ifEmpty { otherDevice() })
+        val retry = failure.retry
+        if (retry == null) say(words) else say(words, strings()["connect.retry"]) { scope.launch { retry() } }
+    }
+
+    private fun otherDevice(): String = strings()["connect.devices"]
+
+    private fun say(line: String, actionLabel: String? = null, action: (() -> Unit)? = null) {
+        scope.launch(main) { hooks.say(line, actionLabel, action) }
+    }
+
+    private fun send(block: suspend ConnectRemote.() -> ConnectResult) {
+        scope.launch { remote.block() }
+    }
+
+    fun control(deviceId: String) {
+        if (hooks.casting()) hooks.stopCasting()
+        remote.control(deviceId)
+        refreshRemote()
+    }
+
+    fun stopControlling() = release()
+
+    private fun release() {
+        remote.release()
+        refreshRemote()
+    }
+
+    /** Moves the music to [toId], from the device it plays on now; on success, steers it there. */
+    fun moveTo(toId: String, fromId: String? = null) {
+        if (_moving.value != null) return
+        val v = controller.view.value
+        val here = phone.value?.now?.value ?: PhoneNow()
+        val from = ConnectChoice.moveSource(v, remote.targetId, here.playing, here.loaded, fromId)
+        val to = v.device(toId)?.name?.ifEmpty { null } ?: otherDevice()
+        val fromName = v.device(from)?.name?.ifEmpty { null } ?: otherDevice()
+        _moving.value = to
+        val fromHere = from == v.selfDeviceId
+        if (fromHere) movedFromHereUntil = monoNow() + OWN_MOVE_QUIET_MS
+        scope.launch {
+            val slow = scope.launch {
+                delay(SLOW_MOVE_MS)
+                say(strings()["connect.moving_to", "device" to to])
+            }
+            val result = try {
+                controller.transfer(toId, from)
+            } finally {
+                slow.cancel()
+                _moving.value = null
+            }
+            if (!result.ok) {
+                val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName)
+                if (ConnectWords.moveRetries(result.errorCode)) say(words, strings()["connect.retry"]) { moveTo(toId, from) } else say(words)
+                return@launch
+            }
+            if (fromHere && toId != v.selfDeviceId && hooks.casting()) withContext(main) { hooks.stopCasting() }
+            say(ConnectWords.moved(strings(), result, to, fromName))
+            if (toId == v.selfDeviceId) release() else remote.control(toId)
+            refreshRemote()
+        }
+    }
+
+    fun moveHere() {
+        val self = controller.view.value.selfDeviceId.takeIf { it.isNotEmpty() } ?: return
+        moveTo(self)
+    }
+
+    fun togglePlay() = send { togglePlay() }
+    fun play() = send { play() }
+    fun pause() = send { pause() }
+    fun next() = send { next() }
+    fun previous() = send { previous() }
+    fun setShuffle(on: Boolean) = send { setShuffle(on) }
+    fun cycleRepeat() = send { cycleRepeat() }
+    fun jumpTo(row: Int) = send { jumpTo(row) }
+    fun moveRow(from: Int, to: Int) = send { moveRow(from, to) }
+    fun removeRow(row: Int) = send { removeRow(row) }
+
+    fun seekTo(positionMs: Long) = remote.seek(positionMs)
+
+    /** Sets the controlled device's repeat to [mode] (a wire word), one step at a time. */
+    fun setRepeat(mode: String) {
+        val now = remote.snapshot()?.device?.repeat ?: return
+        if (now != mode) cycleRepeat()
+    }
+
+    fun remoteVolume(level: Float) = remote.setVolume(level)
+
+    fun remoteMute(muted: Boolean) {
+        val d = remote.snapshot()?.device ?: return
+        if (d.muted != muted) send { toggleMute() }
+    }
+
+    /** Whether the volume keys go to the controlled device now. */
+    fun takesVolumeKeys(): Boolean {
+        val now = remote.snapshot() ?: return false
+        return now.device.capabilities.canControlVolume && !now.reconnecting
+    }
+
+    /** A volume key while controlling: the device steps by 5% and the pill says where it is. Answers whether it was taken. */
+    fun volumeKey(up: Boolean): Boolean {
+        if (!takesVolumeKeys()) return false
+        val d = remote.snapshot()?.device ?: return false
+        val before = VolumeLevel(d.volume ?: VolumeLevel.DEFAULT_LEVEL, d.muted)
+        val next = before.step(if (up) VolumeLevel.KEY_STEP else -VolumeLevel.KEY_STEP)
+        if (next != before) remote.setVolume(if (next.muted) 0f else next.level)
+        hudSerial += 1
+        val name = d.name.ifEmpty { otherDevice() }
+        _hud.value = VolumeHud(name, Math.round((if (next.muted) 0f else next.level) * 100), next.muted, hudSerial)
+        return true
+    }
+
+    /** Songs picked here while steering another device play there (server ids), with a way to bring them back. */
+    fun playThere(serverIds: List<String>, start: Int, shuffle: Boolean, skippedHere: Int = 0) {
+        if (serverIds.isEmpty()) return say(strings()["connect.err_local_only", "from" to deviceName(), "device" to remoteName()])
+        scope.launch {
+            val result = remote.playTracks(serverIds, start.coerceIn(serverIds.indices), shuffle = shuffle.takeIf { it })
+            if (!result.ok) return@launch
+            val line = strings()["connect.playing_on", "device" to remoteName()]
+            val stayed = if (skippedHere > 0) " " + strings().plural("connect.songs_stayed", skippedHere, "device" to deviceName()) else ""
+            say(line + stayed, strings()["connect.move_here"]) { moveHere() }
+        }
+    }
+
+    fun playStationThere(stationId: String?, stationUuid: String?) {
+        if (stationId == null && stationUuid.isNullOrBlank()) return say(strings()["connect.err_radio", "device" to remoteName()])
+        scope.launch {
+            val result = remote.playRadio(stationId, stationUuid)
+            if (result.ok) say(strings()["connect.playing_on", "device" to remoteName()], strings()["connect.move_here"]) { moveHere() }
+        }
+    }
+
+    fun queueThere(serverIds: List<String>, next: Boolean) {
+        if (serverIds.isEmpty()) return say(strings()["connect.err_local_only", "from" to deviceName(), "device" to remoteName()])
+        scope.launch {
+            val result = if (next) remote.playNext(serverIds) else remote.addToQueue(serverIds)
+            if (result.ok) say(strings()[if (next) "connect.playing_next_on" else "connect.added_on", "device" to remoteName()])
+        }
+    }
+
+    fun remoteName(): String = remote.snapshot()?.device?.name?.ifEmpty { null } ?: otherDevice()
+
+    companion object {
+        const val PLATFORM = "android"
+        const val TICK_MS = 1_000L
+        const val REMOTE_TICK_MS = 1_000L
+        const val SLOW_MOVE_MS = 700L
+        const val OWN_MOVE_QUIET_MS = 5_000L
+        const val RENAME_SETTLE_MS = 600L
+        const val ATTACH_WAIT_MS = 4_000L
+        const val LEAVE_GRACE_MS = 8_000L
+
+        /** Connect with nothing behind it, for screenshots and previews. */
+        fun standIn(settings: ConnectSettings = ConnectSettings.inMemory()): AndroidConnect =
+            AndroidConnect(settings, FixedVolume(), null, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined, ConnectHooks())
+    }
+}
+
+/** A volume that never changes, for tests and previews. */
+class FixedVolume(override var level: Float = 0.5f, override var muted: Boolean = false, override val controllable: Boolean = true) : PhoneVolume {
+    override fun set(level: Float) {
+        this.level = level
+    }
+
+    override fun setMuted(muted: Boolean) {
+        this.muted = muted
+    }
+}

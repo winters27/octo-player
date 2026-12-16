@@ -112,9 +112,13 @@ class SleepTimer internal constructor(
     }
 
     // Replaces any timer that is already set.
-    fun start(minutes: Int) {
+    fun start(minutes: Int) = startFor(minutes * 60_000L)
+
+    // A countdown of `ms`, as a timer carried over from another device keeps
+    // the time it had left there.
+    fun startFor(ms: Long) {
         ticker?.cancel()
-        endsAt = clock() + minutes * 60_000L
+        endsAt = clock() + ms.coerceAtLeast(0)
         val first = tick()
         ticker = scope.launch {
             var left = first

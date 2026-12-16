@@ -120,15 +120,37 @@ private val Context.queueData by preferencesDataStore("server_queue")
 // can carry on from it, and offers to carry on from a queue saved elsewhere.
 // Saves a short while after the queue or the song changes, and at a pause.
 @Singleton
-class QueueSync @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val sessions: SessionRepository,
-    private val sources: SourceDao,
+class QueueSync internal constructor(
+    private val context: Context,
+    private val session: () -> Session?,
+    private val signedInSession: suspend () -> Session?,
+    private val serverIdsOf: suspend (sourceId: String, trackIds: List<String>) -> Map<String, String>,
     private val drains: Drains,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Inject constructor(
+        @ApplicationContext context: Context,
+        sessions: SessionRepository,
+        sources: SourceDao,
+        drains: Drains,
+    ) : this(
+        context,
+        { (sessions.state.value as? SessionState.SignedIn)?.session },
+        {
+            val state = withTimeoutOrNull(3_000) { sessions.state.first { it !is SessionState.Loading } }
+            (state as? SessionState.SignedIn)?.session
+        },
+        { sourceId, ids -> sources.serverIdsOf(sourceId, ids) },
+        drains,
+    )
+
     private val saving = Mutex()
     private var pending: Job? = null
+    @Volatile private var skipPauseSave = false
+
+    // While another of the person's devices plays (Octo Connect), the queue
+    // it saved is not offered here: the live device is the one to follow.
+    @Volatile var holdOffers: () -> Boolean = { false }
     // What the server was last sent, by account, so the same queue is not
     // sent twice.
     @Volatile private var lastSent: Pair<String, ServerQueue>? = null
@@ -182,13 +204,38 @@ class QueueSync @Inject constructor(
         }
     }
 
-    // Playback paused: save now, with the exact position.
+    // Playback paused: save now, with the exact position. A pause another
+    // device made by taking the music over saves nothing: this phone's
+    // queue is no longer the one to keep.
     fun paused(snapshot: QueueSnapshot) {
         val session = inUse()
         synchronized(this) {
             baseline = null
             pending?.cancel()
+            pending = null
+            if (skipPauseSave) {
+                skipPauseSave = false
+                return
+            }
             pending = scope.launch { save(session ?: return@launch, snapshot, exact = true) }
+        }
+    }
+
+    // The next pause is one the server asked for (Octo Connect): it saves
+    // no queue. Only a pause of music playing now counts.
+    fun skipNextPauseSave() {
+        skipPauseSave = true
+    }
+
+    // The queue just taken over from another device is saved once, now,
+    // as this phone's, with the server's stamp kept, so it is never
+    // offered back as someone else's.
+    fun saveNow(snapshot: QueueSnapshot) {
+        val session = inUse() ?: return
+        synchronized(this) {
+            baseline = null
+            pending?.cancel()
+            pending = scope.launch { save(session, snapshot, exact = true) }
         }
     }
 
@@ -287,7 +334,7 @@ class QueueSync @Inject constructor(
         val answeredAt = prefs[answeredKey(session.id)] ?: prefs[oldAnsweredKey(session.sourceId)] ?: 0L
         val ownStamp = prefs[stampKey(session.id)] ?: prefs[oldStampKey(session.sourceId)]
         val current = remote?.current
-        _offer.value = if (current != null && shouldOfferResume(remote, savedAt, answeredAt, ownStamp)) {
+        _offer.value = if (current != null && !holdOffers() && shouldOfferResume(remote, savedAt, answeredAt, ownStamp)) {
             ResumeOffer(remote.changedBy.orEmpty().trim().ifEmpty { "another device" }, current.title, current.displayArtist ?: current.artist, remote)
         } else {
             null
@@ -298,7 +345,7 @@ class QueueSync @Inject constructor(
     // save at a pause is skipped only when nothing did.
     private suspend fun save(session: Session, snapshot: QueueSnapshot, exact: Boolean) = saving.withLock {
         if (!enabled.first()) return@withLock
-        val serverIds = sources.serverIdsOf(session.sourceId, snapshot.trackIds)
+        val serverIds = serverIdsOf(session.sourceId, snapshot.trackIds)
         val queue = serverQueueOf(snapshot) { serverIds[it] }?.trimmed() ?: return@withLock
         val sent = lastSent?.takeIf { it.first == session.id }?.second
         if (sent == queue || (!exact && sent?.ids == queue.ids && sent.index == queue.index)) return@withLock
@@ -322,13 +369,18 @@ class QueueSync @Inject constructor(
     }
 
     // The signed-in session, once the saved sign-in is back, or null.
-    private suspend fun signedIn(): Session? {
-        val state = withTimeoutOrNull(3_000) { sessions.state.first { it !is SessionState.Loading } }
-        return (state as? SessionState.SignedIn)?.session
-    }
+    private suspend fun signedIn(): Session? = signedInSession()
 
     // The server in use right now, if any.
-    private fun inUse(): Session? = (sessions.state.value as? SessionState.SignedIn)?.session
+    private fun inUse(): Session? = session()
+
+    // The queue last saved on the server here, for tests.
+    internal val lastSaved: ServerQueue? get() = lastSent?.second
+
+    // The pending save, once it is done, for tests.
+    internal suspend fun settled() {
+        pending?.join()
+    }
 
     private fun Session.hasExtension(name: String) = extensions.any { it.startsWith("$name:") }
 

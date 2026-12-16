@@ -36,10 +36,21 @@ class DeviceIds internal constructor(
 
     @Volatile private var known: DeviceIdentity? = null
 
+    // The name chosen for this phone in Remote control, blank for the
+    // phone's own; requests from then on carry it.
+    @Volatile var chosenName: String = ""
+
     // Never on the main thread: the first call reads the store.
-    fun current(): DeviceIdentity = known ?: synchronized(this) {
-        known ?: DeviceIdentity(runBlocking { id() }, name()).also { known = it }
+    fun current(): DeviceIdentity {
+        val base = known ?: synchronized(this) {
+            known ?: DeviceIdentity(runBlocking { id() }, name()).also { known = it }
+        }
+        val chosen = chosenName.trim()
+        return if (chosen.isEmpty()) base else DeviceIdentity(base.id, chosen)
     }
+
+    // The phone's own name, for the Device name field's placeholder.
+    fun phoneName(): String = name()
 
     // The id, made and kept the first time it is asked for. A store that
     // cannot be written still gives an id for this run.

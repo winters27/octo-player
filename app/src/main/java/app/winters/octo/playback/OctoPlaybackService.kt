@@ -155,6 +155,15 @@ private val carApps = setOf(
 // gives it.
 private val carPackages = carApps + "com.android.bluetooth"
 
+// The car apps that end steering another device as they connect.
+private val connectCarApps = setOf("com.google.android.projection.gearhead", "com.google.android.carassistant")
+
+// What the notification and the app's queue ask of the phone's own queue:
+// while another device is controlled these act on it, or do nothing here.
+private val LOCAL_ONLY_WHILE_CONTROLLING by lazy {
+    setOf(LIKE, DOWNLOAD, STOP, SHUFFLE, REPEAT, CLOSE, PLAY_ENTRY, MOVE_ENTRY, REMOVE_ENTRIES, RESTART_FRESH)
+}
+
 private const val IMMEDIATE_ART_GRANTS = 3
 
 internal fun artworkGrantPackages(
@@ -232,6 +241,9 @@ class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var listChanges: CarListChanges
     @Inject lateinit var radioSessions: RadioSessionController
     @Inject lateinit var libraryRadio: LibraryRadio
+    @Inject lateinit var connect: app.winters.octo.connect.AndroidConnect
+    // The phone's player as Octo Connect sees it, lent to it while the service runs.
+    private var phone: ServicePhone? = null
 
     companion object {
         // Whether music plays now, as the service's own player says. The
@@ -429,6 +441,28 @@ class OctoPlaybackService : MediaLibraryService() {
         // drives the device, and back.
         casting = Casting(this, player, local, deviceMedia, feedback, scope)
         outputs.attach(casting)
+        val signedIn = { (sessions.state.value as? SessionState.SignedIn)?.session }
+        val connectSide = ServicePhone(
+            ServiceParts(
+                player = player,
+                window = window,
+                scope = scope,
+                queueSync = serverQueue,
+                sources = sources,
+                catalog = catalog,
+                online = online,
+                finds = finds,
+                sourceId = { signedIn()?.sourceId },
+                client = { signedIn()?.client },
+                problem = { player.playerError?.let { playFailureWords(it, false) } },
+            ),
+        )
+        phone = connectSide
+        connectSide.start()
+        scope.launch {
+            restored.await()
+            connect.attach(connectSide)
+        }
 
         artLoader = RetryableCacheBitmapLoader(
             OctoArtLoader(this, DataSourceBitmapLoader.Builder(this).build()),
@@ -436,7 +470,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 scope.launch { onArtworkLoadOutcome(uri, ok) }
             },
         )
-        session = MediaLibrarySession.Builder(this, SessionQueuePlayer(player), Callback())
+        session = MediaLibrarySession.Builder(this, ConnectFace(SessionQueuePlayer(player), connect, scope), Callback())
             .setBitmapLoader(artLoader)
             // Periodic 10s position broadcasts push PlaybackStateCompat repeatedly,
             // which causes Android Auto's queue screen to snap scroll back to the top.
@@ -532,7 +566,15 @@ class OctoPlaybackService : MediaLibraryService() {
         // Media3's foreground timeout after a pause (RESUME_WINDOW_MS);
         // Android stops it soon after once nothing else holds it. It is the
         // phone's player that headphones bring back, never a TV.
-        headsets = HeadsetResume(this, local) { prefs.value }.also { it.start() }
+        // Not while another of the person's devices plays, or is being
+        // steered from here; and it is never a press of play (Octo Connect).
+        headsets = HeadsetResume(
+            this,
+            local,
+            prefs = { prefs.value },
+            playingElsewhere = { connect.anotherDevicePlays() || connect.routesControls },
+            passiveStart = connect.publisher::markRemoteStart,
+        ).also { it.start() }
         // Editing the queue saves it once things settle.
         scope.launch { queueChanged.debounce(500).collect { saveQueue() } }
         // A song that waited on a changed server certificate goes on once
@@ -618,6 +660,11 @@ class OctoPlaybackService : MediaLibraryService() {
             playbackReporter.release()
         }
         headsets.stop()
+        phone?.let { side ->
+            connect.detach(side)
+            side.stop()
+        }
+        phone = null
         sleep.detach()
         prefetch.detach()
         coversAhead.detach()
@@ -1332,6 +1379,9 @@ class OctoPlaybackService : MediaLibraryService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (playWhenReady) waitingForConnection = false
             if (!playWhenReady) queueChangedForServer(paused = true)
+            // Music starting on this phone (a widget, the voice assistant) ends
+            // steering another device, so the controls show what is heard.
+            if (playWhenReady && connect.routesControls) connect.stopControlling()
             updateStationOnAir()
         }
 
@@ -1595,6 +1645,11 @@ class OctoPlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<ConnectionResult> {
             val remotePackage = controller.packageName.takeIf { it.isNotBlank() && it != packageName }
+            // A car always plays on this phone: opening Android Auto stops
+            // steering another device (Octo Connect).
+            if (controller.packageName in connectCarApps || session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)) {
+                connect.stopControlling()
+            }
             // Apps we don't trust keep the read-only access Media3 gives them.
             // A car and the voice assistant need to press play too.
             if (!controller.isTrusted && controller.packageName !in carApps) {
@@ -1648,6 +1703,15 @@ class OctoPlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (connect.routesControls && customCommand in LOCAL_ONLY_WHILE_CONTROLLING) {
+                when (customCommand) {
+                    STOP -> connect.pause()
+                    SHUFFLE -> connect.remoteNow.value?.device?.let { connect.setShuffle(!it.shuffle) }
+                    REPEAT -> connect.cycleRepeat()
+                    CLOSE -> connect.stopControlling()
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             when (customCommand) {
                 LIKE -> currentId.value?.let(likes::toggle)
                 DOWNLOAD -> downloadCurrent()
