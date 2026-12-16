@@ -1,0 +1,198 @@
+// Octo Connect's wire contract against a pretend server: the event stream's framing, a refused
+// sign-in on the stream, each call's signed JSON body and answer, and actions read back as sent.
+package app.winters.octo.subsonic
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+class ConnectApiTest {
+    private val server = MockWebServer()
+    private val http = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+
+    @Before
+    fun start() = server.start()
+
+    @After
+    fun stop() = server.close()
+
+    private fun api() = ConnectApi(SubsonicClient(server.url("/"), Credentials("winters", "secret"), http))
+
+    private fun ok(payload: String) = MockResponse.Builder()
+        .addHeader("Content-Type", "application/json")
+        .body("""{"subsonic-response":{"status":"ok","version":"1.16.1","octoConnect":$payload}}""")
+        .build()
+
+    private fun failed(code: Int) = MockResponse.Builder()
+        .addHeader("Content-Type", "application/json")
+        .body("""{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":$code,"message":"Wrong"}}}""")
+        .build()
+
+    private fun stream(text: String) = MockResponse.Builder()
+        .addHeader("Content-Type", "text/event-stream")
+        .body(text)
+        .build()
+
+    @Test
+    fun theStreamJoinsDataLinesSkipsKeepalivesAndReadsEveryEvent() = runBlocking {
+        server.enqueue(
+            stream(
+                ": keepalive\r\n\r\n" +
+                    "event: snapshot\r\n" +
+                    "data: {\"serverNowMs\":10,\"selfDeviceId\":\"me\",\"activeDeviceId\":\"pc\",\"activeRevision\":3,\n" +
+                    "data: \"devices\":[{\"deviceId\":\"pc\",\"name\":\"PC\",\"playing\":true,\"positionMs\":5000,\"brandNew\":1}]}\n\n" +
+                    "event: command\n" +
+                    "data: {\"commandId\":\"c1\",\"fromDeviceId\":\"pc\",\"fromDeviceName\":\"PC\",\"serverNowMs\":11,\"action\":{\"type\":\"seek\",\"positionMs\":42000}}\n\n" +
+                    "event: command\n" +
+                    "data: {\"commandId\":\"c2\",\"action\":{\"type\":\"pauseSystem\",\"reason\":\"transferred\",\"byDeviceName\":\"Phone\"}}\n\n" +
+                    "event: commandAck\n" +
+                    "data: {\"commandId\":\"c9\",\"targetDeviceId\":\"pc\",\"ok\":false,\"errorCode\":\"timeout\"}\n\n" +
+                    "event: mystery\ndata: {}\n\n" +
+                    "event: revoked\ndata: {\"reason\":\"session_revoked\"}\n\n",
+            ),
+        )
+        val seen = mutableListOf<ConnectEvent>()
+        api().events { seen += it }
+        assertEquals(5, seen.size)
+        val snapshot = (seen[0] as ConnectEvent.Snapshot).devices
+        assertEquals("me", snapshot.selfDeviceId)
+        assertEquals(5000L, snapshot.devices.single().positionMs)
+        val seek = (seen[1] as ConnectEvent.Command).command
+        assertEquals(ConnectAction.Seek(42000), seek.action)
+        assertEquals("PC", seek.fromDeviceName)
+        assertEquals(ConnectAction.PauseSystem("transferred", "Phone"), (seen[2] as ConnectEvent.Command).command.action)
+        assertEquals("timeout", (seen[3] as ConnectEvent.CommandAck).ack.errorCode)
+        assertEquals(ConnectEvent.Revoked("session_revoked"), seen[4])
+        val request = server.takeRequest()
+        assertEquals("text/event-stream", request.headers["Accept"])
+        assertEquals("json", request.url.queryParameter("f"))
+        assertEquals("winters", request.url.queryParameter("u"))
+    }
+
+    @Test
+    fun aRefusedSignInOnTheStreamIsTheServersOwnError() = runBlocking {
+        server.enqueue(failed(40))
+        try {
+            api().events { fail("no events") }
+            fail("the stream should refuse")
+        } catch (e: SubsonicException.WrongCredentials) {
+            assertTrue(40 in CONNECT_STOP_CODES)
+        }
+        server.enqueue(failed(41))
+        try {
+            api().events { fail("no events") }
+            fail("the stream should refuse")
+        } catch (e: SubsonicException.AuthNotSupported) {
+            assertTrue(e.stopsConnect())
+        }
+        server.enqueue(failed(50))
+        try {
+            api().events { fail("no events") }
+            fail("the stream should refuse")
+        } catch (e: SubsonicException.Server) {
+            assertTrue(e.stopsConnect())
+        }
+        assertFalse(SubsonicException.Server(0, "busy").stopsConnect())
+        assertFalse(SubsonicException.Unreachable(java.io.IOException("gone")).stopsConnect())
+    }
+
+    @Test
+    fun aStreamThatEndsReturnsSoTheCallerReconnects() = runBlocking {
+        server.enqueue(stream("event: devices\ndata: {\"devices\":[]}\n\n"))
+        var count = 0
+        api().events { count += 1 }
+        assertEquals(1, count)
+    }
+
+    @Test
+    fun callsPostSignedJsonAndReadTheirAnswers() = runBlocking {
+        server.enqueue(ok("""{"accepted":true,"commandId":"c1"}"""))
+        server.enqueue(ok("""{"ok":true}"""))
+        server.enqueue(ok("""{"ok":true,"skippedLocalCount":2,"sleepTimerDropped":true}"""))
+        server.enqueue(ok("""{"ok":true,"revision":7}"""))
+        server.enqueue(ok("""{"ok":true}"""))
+        server.enqueue(ok("""{"serverNowMs":5,"devices":[{"deviceId":"pc"}]}"""))
+        val api = api()
+        assertTrue(api.command("pc", "c1", ConnectAction.PlayTracks(listOf("a", "b"), startIndex = 1)).accepted)
+        api.ack("c7", "phone", ok = false, errorCode = "autoplay_blocked", message = null)
+        val moved = api.transfer("pc", null, play = true)
+        assertEquals(2, moved.skippedLocalCount)
+        assertTrue(moved.sleepTimerDropped)
+        assertEquals(7L, api.report(ConnectReport(name = "Phone", playing = true, queueRevision = 3)).revision)
+        api.leave()
+        assertEquals("pc", api.devices().devices.single().deviceId)
+
+        val bodies = List(6) { server.takeRequest() }
+        assertTrue(bodies.all { it.method == "POST" && it.url.queryParameter("u") == "winters" })
+        assertEquals(
+            listOf("octoConnectCommand", "octoConnectAck", "octoConnectTransfer", "octoConnectState", "octoConnectLeave", "octoConnectDevices"),
+            bodies.map { it.url.pathSegments.last() },
+        )
+        val command = Json.parseToJsonElement(bodies[0].body!!.utf8()).jsonObject
+        assertEquals("pc", command["targetDeviceId"]!!.jsonPrimitive.content)
+        assertEquals("playTracks", command["action"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("1", command["action"]!!.jsonObject["startIndex"]!!.jsonPrimitive.content)
+        val ack = Json.parseToJsonElement(bodies[1].body!!.utf8()).jsonObject
+        assertEquals("phone", ack["fromDeviceId"]!!.jsonPrimitive.content)
+        assertFalse("message" in ack)
+        val report = Json.parseToJsonElement(bodies[3].body!!.utf8()).jsonObject
+        assertEquals("3", report["queueRevision"]!!.jsonPrimitive.content)
+        assertFalse("a queue left out keeps its last value", "queueTrackIds" in report)
+        assertTrue(bodies.all { it.headers["Content-Type"].orEmpty().startsWith("application/json") })
+    }
+
+    @Test
+    fun aRefusedCommandSaysWhyWithoutThrowing() = runBlocking {
+        server.enqueue(ok("""{"ok":false,"errorCode":"rate_limited","message":"Too many"}"""))
+        val reply = api().command("pc", "c1", ConnectAction.Next)
+        assertFalse(reply.accepted)
+        assertEquals("rate_limited", reply.errorCode)
+    }
+
+    @Test
+    fun everyActionReadsBackAsItWasSent() {
+        val actions = listOf(
+            ConnectAction.Play, ConnectAction.Pause, ConnectAction.TogglePlay, ConnectAction.Stop,
+            ConnectAction.Next, ConnectAction.Previous, ConnectAction.Seek(1200),
+            ConnectAction.SetVolume(0.5f, muted = true), ConnectAction.StepVolume(-0.05f),
+            ConnectAction.SetShuffle(true), ConnectAction.SetRepeat(ConnectRepeat.ONE),
+            ConnectAction.JumpTo(3, "t3"), ConnectAction.PlayTracks(listOf("a"), 0, 900, true, "seed"),
+            ConnectAction.PlayNext(listOf("b")), ConnectAction.AddToQueue(listOf("c", "d")),
+            ConnectAction.MoveQueueItem(4, 2, 9), ConnectAction.RemoveQueueItem(1, "x", 9),
+            ConnectAction.ClearUpcoming, ConnectAction.PlayRadio(stationId = "st1"), ConnectAction.CancelSleepTimer,
+            ConnectAction.PauseSystem("transfer_expired", "PC"),
+            ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("a", "b"), startIndex = 1, positionMs = 3000, expiresAtServerMs = 99)),
+        )
+        for (action in actions) assertEquals(action, ConnectAction.fromJson(action.toJson()))
+        assertEquals(ConnectAction.Unknown("teleport"), ConnectAction.fromJson(Json.parseToJsonElement("""{"type":"teleport"}""").jsonObject))
+    }
+
+    @Test
+    fun theServersOwnActionsAreNeverSent() = runBlocking {
+        try {
+            api().command("pc", "c1", ConnectAction.PauseSystem("transferred", null))
+            fail("pauseSystem is the server's")
+        } catch (e: IllegalArgumentException) {
+            assertEquals(0, server.requestCount)
+        }
+    }
+
+    @Test
+    fun theParserHandlesSplitFramesAndDefaultNames() {
+        val frames = mutableListOf<Pair<String, String>>()
+        val parser = SseParser { name, data -> frames += name to data }
+        listOf("data: one", "data:two", "", "event: x", "", "data", "").forEach(parser::line)
+        assertEquals(listOf("message" to "one\ntwo", "message" to ""), frames)
+    }
+}

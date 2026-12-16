@@ -88,6 +88,38 @@ class SubsonicClient(
         this.http.newBuilder().readTimeout(RADIO_FOLLOW_UP_READ_SECONDS, TimeUnit.SECONDS).build()
     }
 
+    internal val connectStreamHttp: OkHttpClient by lazy {
+        this.http.newBuilder()
+            .readTimeout(CONNECT_IDLE_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    internal suspend fun openConnectStream(): Response {
+        val request = Request.Builder().url(url(CONNECT_EVENTS)).header("Accept", "text/event-stream").build()
+        return try {
+            connectStreamHttp.newCall(request).await()
+        } catch (e: IOException) {
+            throw SubsonicException.Unreachable(e)
+        }
+    }
+
+    internal fun checkConnectAnswer(body: String) {
+        decode(body, null, ServerInfo.serializer(), null)
+    }
+
+    internal suspend fun postConnect(endpoint: String, body: String): JsonObject {
+        val request = Request.Builder()
+            .url(url(endpoint))
+            .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val text = exchange(request, endpoint)
+        return withContext(Dispatchers.Default) {
+            decode(text, CONNECT_EXTENSION, JsonObject.serializer(), JsonObject(emptyMap()))
+        }
+    }
+
     // A signed address for an endpoint. Every call gets a fresh salt, so
     // never use one of these as a cache key.
     fun url(endpoint: String, params: Map<String, String> = emptyMap()): HttpUrl =
