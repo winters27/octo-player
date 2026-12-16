@@ -35,6 +35,40 @@ public enum LegalText {
         "\(trimmingEnd(license))\n\n\n\(heading)\n\n\(trademark.trimmingCharacters(in: .whitespacesAndNewlines))\n"
     }
 
+    /// A line at least this long in the bundled texts was broken only to fit a 72 to 80 column file.
+    public static let wrappedAt = 50
+
+    /// The text as a screen shows it: lines broken only to fit the file run on as one paragraph, so a
+    /// narrow phone never shows half lines; short lines, list items, numbered clauses and capital
+    /// headings keep their breaks; ruler lines of = or - go; a markdown heading loses its # marks.
+    /// Copy keeps the file's own text.
+    public static func readable(_ text: String) -> String {
+        var kept: [String] = []
+        var joinsNext = false
+        for raw in lines(text).components(separatedBy: "\n") {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            if trimmed.wholeMatch(of: ruler) != nil {
+                joinsNext = false
+                continue
+            }
+            let heading = raw.prefixMatch(of: headingMark)
+            let line = heading.map { String(raw[$0.range.upperBound...]) } ?? raw
+            let continues = joinsNext && !trimmed.isEmpty && heading == nil && line.prefixMatch(of: listItem) == nil
+            if continues, let last = kept.last {
+                kept[kept.count - 1] = trimmingEnd(last) + " " + trimmed
+            } else {
+                kept.append(trimmingEnd(line))
+            }
+            joinsNext = heading == nil && trimmed.count >= wrappedAt && trimmed != trimmed.uppercased()
+        }
+        return kept.joined(separator: "\n").replacing(inlineCode) { String($0.output.1) }
+    }
+
+    private nonisolated(unsafe) static let inlineCode = #/`([^`\n]+)`/#
+    private nonisolated(unsafe) static let ruler =#/[=\-_*]{3,}/#
+    private nonisolated(unsafe) static let headingMark = #/#{1,6}\s+/#
+    private nonisolated(unsafe) static let listItem = #/\s*(?:[-*\u{2022}]\s|\d+[.)]\s|\([a-z0-9]+\)\s)/#
+
     private static func trimmingEnd(_ text: String) -> String {
         var kept = Substring(text)
         while let last = kept.last, last.isWhitespace { kept.removeLast() }

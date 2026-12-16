@@ -202,8 +202,8 @@ internal fun legalFace(fontScale: Float): TextStyle =
 
 internal fun openOctoLicense(app: AppState) {
     val close = FocusRequester()
-    val text = readOctoLicenseText()
-    val trademark = readOctoTrademarkText()
+    val text = LegalText.readable(readOctoLicenseText())
+    val trademark = LegalText.readable(readOctoTrademarkText())
     app.popups.showCentred(
         width = SettingsSize.Column,
         maxHeight = SettingsSize.SheetMax,

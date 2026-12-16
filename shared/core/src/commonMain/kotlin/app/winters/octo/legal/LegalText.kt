@@ -25,7 +25,38 @@ object LegalText {
     /** What Copy puts on the clipboard: the license, then the trademark notice under its heading. */
     fun copyText(license: String, heading: String, trademark: String): String =
         "${license.trimEnd()}\n\n\n$heading\n\n${trademark.trim()}\n"
+
+    /** A line at least this long in the bundled texts was broken only to fit a 72 to 80 column file. */
+    const val WRAPPED_AT = 50
+
+    /**
+     * The text as a screen shows it: lines broken only to fit the file run on as one paragraph, so a
+     * narrow phone never shows half lines; short lines, list items, numbered clauses and capital
+     * headings keep their breaks; ruler lines of = or - go; a markdown heading loses its # marks.
+     * Copy keeps the file's own text.
+     */
+    fun readable(text: String): String {
+        val kept = mutableListOf<String>()
+        var joinsNext = false
+        for (raw in lines(text).split("\n")) {
+            val trimmed = raw.trim()
+            if (Ruler.matches(trimmed)) {
+                joinsNext = false
+                continue
+            }
+            val heading = HeadingMark.find(raw)
+            val line = heading?.let { raw.substring(it.range.last + 1) } ?: raw
+            val continues = joinsNext && trimmed.isNotEmpty() && heading == null && !ListItem.containsMatchIn(line)
+            if (continues) kept[kept.lastIndex] = kept.last().trimEnd() + " " + trimmed else kept += line.trimEnd()
+            joinsNext = heading == null && trimmed.length >= WRAPPED_AT && trimmed != trimmed.uppercase()
+        }
+        return kept.joinToString("\n").replace(InlineCode) { it.groupValues[1] }
+    }
 }
 
 private val MarkdownLink = Regex("""\[([^\]]+)]\([^)\s]*\)""")
 private val AutoLink = Regex("""<(https?://[^>\s]+)>""")
+private val InlineCode = Regex("""`([^`\n]+)`""")
+private val Ruler = Regex("""^[=\-_*]{3,}$""")
+private val HeadingMark = Regex("""^#{1,6}\s+""")
+private val ListItem = Regex("""^\s*(?:[-*•]\s|\d+[.)]\s|\([a-z0-9]+\)\s)""")

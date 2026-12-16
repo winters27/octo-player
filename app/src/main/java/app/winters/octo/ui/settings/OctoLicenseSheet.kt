@@ -108,14 +108,14 @@ fun OctoLicenseSheet(visible: Boolean, onDismiss: () -> Unit) {
                         if (shown == null) {
                             Text(strings["common.loading"], style = OctoType.caption, color = OctoColors.TextMuted)
                         } else {
-                            Text(shown.license, style = face, color = OctoColors.TextSecondary)
+                            Text(LegalText.readable(shown.license), style = face, color = OctoColors.TextSecondary)
                             Text(
                                 trademarkHeading,
                                 style = OctoType.label,
                                 color = OctoColors.TextPrimary,
                                 modifier = Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() },
                             )
-                            Text(shown.trademark, style = face, color = OctoColors.TextSecondary)
+                            Text(LegalText.readable(shown.trademark), style = face, color = OctoColors.TextSecondary)
                         }
                     }
                 }

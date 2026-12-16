@@ -10,6 +10,28 @@ private let longDashes: [Character] = ["\u{2014}", "\u{2013}"]
         searchSettings(query, in: entries).map(\.title)
     }
 
+    @Test func legalTextRunsFileWrappedLinesOnAndKeepsRealBreaks() {
+        let raw = "Octo Player\nCopyright (c) 2026 Brandon Winters\n\n"
+            + "Octo Player is source-available software licensed under the PolyForm\n"
+            + "Noncommercial License 1.0.0, reproduced in full below, together with the\n"
+            + "additional permissions.\n\n"
+            + "================================================================================\n"
+            + "ADDITIONAL PERMISSIONS GRANTED BY THE LICENSOR, WHICH ARE KEPT ON THEIR OWN LINE\n"
+            + "================================================================================\n\n"
+            + "## You may, without asking\n\n"
+            + "- Say truthfully that your app or service works with Octo, in plain text, for\n"
+            + "  example a Subsonic player.\n"
+            + "- Write about Octo.\n"
+        #expect(LegalText.readable(raw) == "Octo Player\nCopyright (c) 2026 Brandon Winters\n\n"
+            + "Octo Player is source-available software licensed under the PolyForm Noncommercial License 1.0.0, "
+            + "reproduced in full below, together with the additional permissions.\n\n"
+            + "ADDITIONAL PERMISSIONS GRANTED BY THE LICENSOR, WHICH ARE KEPT ON THEIR OWN LINE\n\n"
+            + "You may, without asking\n\n"
+            + "- Say truthfully that your app or service works with Octo, in plain text, for example a Subsonic player.\n"
+            + "- Write about Octo.\n")
+        #expect(LegalText.readable("the Subsonic `c` parameter") == "the Subsonic c parameter")
+    }
+
     @Test func everySettingHasItsOwnIdAndATitle() {
         let ids = SettingsIndex.all.map(\.id)
         #expect(ids.count == Set(ids).count)

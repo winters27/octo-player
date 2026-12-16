@@ -190,14 +190,14 @@ private struct LicenseSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(text).font(face)
+                    Text(LegalText.readable(text)).font(face)
                     if let trademark {
                         Text(heading)
                             .font(.headline)
                             .accessibilityAddTraits(.isHeader)
                             .padding(.top, 24)
                             .padding(.bottom, 8)
-                        Text(trademark).font(face)
+                        Text(LegalText.readable(trademark)).font(face)
                     }
                 }
                 .textSelection(.enabled)
