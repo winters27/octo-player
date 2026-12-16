@@ -1,0 +1,64 @@
+// The words Octo Connect says on the desktop, from the shared catalog: why a move or a command
+// did not go through, what a finished move left behind, and how each device's line reads.
+package app.winters.octo.desktop.connect
+
+import app.winters.octo.i18n.OctoCatalog
+import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.subsonic.ConnectTrackKind
+import app.winters.octo.subsonic.ConnectTransferResult
+
+object ConnectWords {
+    fun moveFailed(strings: OctoCatalog, code: String?, to: String, from: String): String = when (code) {
+        "target_unresponsive", "target_offline", "target_busy", "target_failed", "target_cannot_play", "timeout" -> strings["connect.err_unresponsive", "device" to to]
+        "autoplay_blocked" -> strings["connect.err_autoplay", "device" to to]
+        "all_tracks_local" -> strings["connect.err_local_only", "from" to from, "device" to to]
+        "outside_music_disabled" -> strings["connect.err_outside", "device" to to]
+        "radio_not_transferable", "station_not_found" -> strings["connect.err_radio", "device" to to]
+        "nothing_playing", "nothing_to_play" -> strings["connect.err_nothing_playing"]
+        "already_there" -> strings["connect.err_already_there", "device" to to]
+        "source_offline" -> strings["connect.err_source_offline", "from" to from]
+        "transfer_expired" -> strings["connect.err_too_late", "device" to to]
+        "not_connected", "signed_out" -> strings["connect.err_reconnecting"]
+        "rate_limited" -> strings["connect.err_rate_limited"]
+        "unreachable" -> strings["connect.err_unreachable"]
+        "remote_off" -> strings["connect.err_remote_off", "device" to to]
+        else -> strings["connect.err_move_generic", "device" to to]
+    }
+
+    fun commandFailed(strings: OctoCatalog, code: String?, device: String): String = when (code) {
+        "timeout", "target_offline", "unreachable", "target_unresponsive" -> strings["connect.err_unresponsive", "device" to device]
+        "stale_revision" -> strings["connect.err_stale", "device" to device]
+        "autoplay_blocked" -> strings["connect.err_autoplay", "device" to device]
+        "remote_off" -> strings["connect.err_remote_off", "device" to device]
+        "station_not_found", "radio_not_transferable" -> strings["connect.err_radio", "device" to device]
+        "not_found" -> strings["connect.err_not_found", "device" to device]
+        "rate_limited" -> strings["connect.err_rate_limited"]
+        "not_connected", "signed_out" -> strings["connect.err_reconnecting"]
+        else -> strings["connect.err_generic", "device" to device]
+    }
+
+    /** Whether trying the same move again could help. */
+    fun moveRetries(code: String?): Boolean = code in setOf("target_unresponsive", "unreachable", "timeout", "not_connected", "transfer_expired")
+
+    /** The line a finished move shows: where it plays, and what stayed behind. */
+    fun moved(strings: OctoCatalog, result: ConnectTransferResult, to: String, from: String): String {
+        val notes = buildList {
+            add(strings["connect.playing_on", "device" to to] + ".")
+            if (result.skippedLocalCount > 0) add(strings.plural("connect.songs_stayed", result.skippedLocalCount, "device" to from))
+            if (result.sleepTimerDropped) add(strings["connect.sleep_not_moved", "device" to to])
+        }
+        return if (notes.size == 1) strings["connect.playing_on", "device" to to] else notes.joinToString(" ")
+    }
+
+    /** What a device is doing, under its name: the song, paused, idle or reconnecting. */
+    fun subtitle(strings: OctoCatalog, device: ConnectDevice): String {
+        if (!device.online) return strings["connect.reconnecting"]
+        val current = device.current ?: return strings["connect.idle"]
+        val label = if (current.kind == ConnectTrackKind.RADIO) {
+            current.stationName?.takeIf { it.isNotBlank() } ?: current.title
+        } else {
+            listOf(current.title, current.artist).filter { it.isNotBlank() }.joinToString(" · ")
+        }
+        return if (device.playing) label else strings["connect.paused_song", "song" to label]
+    }
+}

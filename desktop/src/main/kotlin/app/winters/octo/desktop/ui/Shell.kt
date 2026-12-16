@@ -325,11 +325,13 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
             val downloadsDrawer = app.downloads?.takeIf { it.supported == true }
             val downloadRows by (downloadsDrawer?.rows?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
             val downloadsVisible = downloadsDrawer != null && pillShows(app, onTheWayCount(downloadRows))
+            val controlling by app.connect.target.collectAsState()
             val noticeBottom = noticeBottomDp(
                 beside = downloadsBeside,
                 downloadsVisible = downloadsVisible,
                 fullPlayer = playerShows,
                 signedIn = connection != null,
+                banner = controlling != null,
             )
             // Notices live at the top shell layer so they stay visible above
             // the full player, sign-in page, and pop-ups, and clear the
@@ -601,21 +603,28 @@ internal class SlotFocus {
 private fun motionFade() = tween<Float>(motionScale().ms(OctoDuration.Neutral))
 
 // Bottom inset of the floating DownloadsPill relative to the page foot.
-internal fun downloadsPillBottomDp(beside: Boolean): Dp =
+internal fun downloadsPillBottomDp(beside: Boolean, banner: Boolean = false): Dp =
     if (beside) FrameSize.PlayerGap + (FrameSize.Player - DownloadsPillHeight) / 2
-    else FrameSize.PlayerGap + FrameSize.Player + Space.M
+    else FrameSize.PlayerGap + FrameSize.Player + Space.M + bannerRoom(banner)
+
+// The strip above the player while another device is controlled, and the gap over it.
+internal fun bannerRoom(banner: Boolean): Dp = if (banner) FrameSize.RemoteBanner + Space.S else Space.None
+
+// Where the strip above the player sits: just over the player.
+internal val RemoteBannerBottom: Dp get() = FrameSize.PlayerGap + FrameSize.Player + Space.S
 
 // Bottom inset of top-level Notice toasts so they clear PlayerBar and,
-// on narrow windows, a stacked DownloadsPill.
+// on narrow windows, a stacked DownloadsPill, and the remote strip when it shows.
 internal fun noticeBottomDp(
     beside: Boolean,
     downloadsVisible: Boolean,
     fullPlayer: Boolean,
     signedIn: Boolean,
+    banner: Boolean = false,
 ): Dp = when {
     !signedIn || fullPlayer -> Space.Page
-    !beside && downloadsVisible -> downloadsPillBottomDp(beside = false) + DownloadsPillHeight + Space.S
-    else -> FrameSize.Player + FrameSize.PlayerGap + Space.M
+    !beside && downloadsVisible -> downloadsPillBottomDp(beside = false, banner = banner) + DownloadsPillHeight + Space.S
+    else -> FrameSize.Player + FrameSize.PlayerGap + Space.M + bannerRoom(banner)
 }
 
 // The frame and the page inside it.
@@ -837,12 +846,15 @@ private fun SignedInFrame(
             }
             Box(overlayMod) {
                 PlayerBar(app, backdrop, Modifier.align(Alignment.BottomCenter).padding(bottom = FrameSize.PlayerGap).then(playerWidthMod).height(FrameSize.Player).part(parts, parts.player, app), compact = playerIsCompact(ends))
+                RemoteBanner(app, backdrop, Modifier.align(Alignment.BottomCenter).padding(bottom = RemoteBannerBottom).then(playerWidthMod))
+                val controlling by app.connect.target.collectAsState()
+                LaunchedEffect(controlling) { if (controlling != null) app.fullPlayer = false }
                 // Songs on their way: a small pill at the page's foot, level
                 // with the player where there is room beside it, else just
                 // above it, so it never covers the player.
                 val beside = (shown.page - ends) / 2 >= DownloadsPillRoom
                 SideEffect { onDownloadsBeside(beside) }
-                val pillBottom = downloadsPillBottomDp(beside)
+                val pillBottom = downloadsPillBottomDp(beside, banner = controlling != null)
                 DownloadsPill(app, backdrop, Modifier.align(Alignment.BottomEnd).padding(end = Space.Page, bottom = pillBottom))
             }
         }

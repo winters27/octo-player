@@ -188,6 +188,9 @@ class MediaSession(
     // Where display, sleep and wake events are written down; the tests pass
     // their own.
     private val systemLog: SystemEventLog = SystemEventLog.App,
+    // Takes a transport event for another device being controlled; true
+    // when it did, so nothing plays here.
+    private val elsewhere: (SystemEvent) -> Boolean = { false },
 ) : AutoCloseable {
     private var shown: NowPlaying? = null
     private var coverJob: Job? = null
@@ -312,6 +315,7 @@ class MediaSession(
 
     fun handle(event: SystemEvent) {
         logSystemEvent(event, systemLog)
+        if (elsewhere(event)) return
         // A live station plays on from wherever it is: nothing to seek.
         if ((event is SystemEvent.SeekTo || event is SystemEvent.SeekBy) && shown?.live == true) return
         when (event) {

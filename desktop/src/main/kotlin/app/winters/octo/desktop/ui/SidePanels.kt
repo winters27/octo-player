@@ -241,6 +241,10 @@ private fun itemsOf(sections: List<QueueSection>): List<QueueItem> = buildList {
 @Composable
 fun QueueList(app: AppState, modifier: Modifier = Modifier.fillMaxSize(), inPanel: Boolean = false) {
     val state by app.player.state.collectAsState()
+    val target by app.connect.target.collectAsState()
+    val remote by app.connect.remoteNow.collectAsState()
+    val controlled = remote
+    if (target != null && controlled != null) return RemoteQueueList(app, controlled, modifier)
     // A lineup of stations shows its stations, to switch between.
     if (state.live != null && isLineup(state.queue.map { it.song })) return LiveLineupList(app, state, modifier)
     var playedOpen by remember { mutableStateOf(false) }

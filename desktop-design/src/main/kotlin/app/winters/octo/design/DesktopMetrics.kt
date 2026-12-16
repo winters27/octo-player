@@ -133,6 +133,11 @@ object FrameSize {
     val PlayTarget = 40.dp
     // A menu opened from a button.
     val Menu = 280.dp
+    // The Devices pop-up: room for a device's name, what it plays and its
+    // action on one line before they wrap.
+    val DevicesMenu = 340.dp
+    // The strip above the player while another device is controlled.
+    val RemoteBanner = 40.dp
     // A short text field beside a setting, such as a Discord status line.
     val SettingField = 260.dp
     val PlaylistCover = 32.dp

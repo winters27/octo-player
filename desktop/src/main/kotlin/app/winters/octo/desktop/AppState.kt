@@ -162,6 +162,17 @@ import app.winters.octo.radio.effectiveDiscoveryPercent
 import app.winters.octo.subsonic.OCTO_STATIONS
 import app.winters.octo.desktop.liveradio.LiveRadioModel
 import app.winters.octo.liveradio.RadioBrowser
+import app.winters.octo.desktop.connect.DesktopConnect
+import app.winters.octo.desktop.connect.PlayerControls
+import app.winters.octo.desktop.liveradio.liveSong
+import app.winters.octo.liveradio.radioId
+import app.winters.octo.subsonic.ConnectApi
+import app.winters.octo.subsonic.ConnectTransport
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+
+// How long quitting waits for Octo Connect to sign this computer off.
+const val CONNECT_LEAVE_MS = 1_500L
 
 // How long a notice said in passing stays up.
 const val PASSING_NOTICE_MS = 6_000L
@@ -220,6 +231,8 @@ class AppState(
     // opened, and the desktop portal's watcher on Linux.
     deviceDark: MutableStateFlow<Boolean> = MutableStateFlow(true),
     val portal: PortalWatcher? = null,
+    // How Octo Connect reaches the server; tests give a pretend one.
+    connectTransport: (Connection) -> ConnectTransport = { ConnectApi(it.client) },
 ) {
     // Opens a web page in the listener's browser.
     val openUrl: (String) -> Unit = browse
@@ -706,6 +719,22 @@ class AppState(
     val queueKeeper = QueueKeeper(player, scope)
     val queueSync = ServerQueueSync(player, settings, { connection }, scope)
 
+    // Octo Connect: this computer among the person's devices, and the
+    // transport every control goes through (here, or the device controlled).
+    val connect = DesktopConnect(
+        player = player,
+        settings = settings,
+        queueSync = queueSync,
+        sleep = sleep,
+        scope = scope,
+        transportFor = connectTransport,
+        station = ::connectStation,
+        canPlayOutside = { !libraryOnlyNow },
+        computerName = { accounts.security.deviceName() },
+        renamed = { accounts.security.deviceRenamed() },
+    )
+    val controls = PlayerControls(player, connect)
+
     val mac: Boolean get() = os == DesktopOs.Mac
 
     // The filter field of the page on screen, when it has one (the song
@@ -868,6 +897,12 @@ class AppState(
             queueKeeper.start()
         }
         queueSync.start()
+        connect.notices = { said ->
+            val action = said.action
+            val label = said.actionLabel
+            passingNotice(said.line, if (action != null && label != null) NoticeAction(said.line, label) { action(); notice = null } else null)
+        }
+        connect.start()
         watchProblems()
         followLive()
         followAnimatedArt()
@@ -914,6 +949,7 @@ class AppState(
             if (connection !== asked) return@launch
             if (fresh.outsideMusic == asked.outsideMusic) {
                 connection = fresh
+                connect.follow(fresh)
                 return@launch
             }
             useConnection(fresh)
@@ -1026,6 +1062,7 @@ class AppState(
     }
 
     fun beforeQuit() {
+        runBlocking(Dispatchers.IO) { withTimeoutOrNull(CONNECT_LEAVE_MS) { connect.leave() } }
         songFix.cancelAll()
         versions.clearHandled()
         clearActiveRadioSession(cancelJob = true)
@@ -1233,6 +1270,7 @@ class AppState(
         if (connection.family) scope.launch { family.plan() }
         offline.poke()
         versions.refreshSoon()
+        connect.follow(connection)
     }
 
     private fun startReading(views: ServerViews) {
@@ -1325,6 +1363,7 @@ class AppState(
     }
 
     private fun signedOut() {
+        connect.follow(null)
         songFix.cancelAll()
         versions.clearHandled()
         clearActiveRadioSession(cancelJob = true)
@@ -1522,6 +1561,7 @@ class AppState(
     fun windowCameBack(now: Long = System.currentTimeMillis()) {
         refreshPlaylistsIfOld(now)
         versions.refreshSoon()
+        connect.cameBack()
     }
 
     // Home is opened: the lists Octo makes for the listener are made on the
@@ -1570,6 +1610,7 @@ class AppState(
     // the page it was played from names it (queueNameFor).
     fun play(songs: List<Song>, start: Int = 0, shuffle: Boolean = false, source: String? = null) {
         if (songs.isEmpty()) return
+        if (connect.routesControls) return connect.playTracks(songs, start, shuffle)
         // A station's page plays the station, which keeps going.
         val page = navigator.current.page
         if (source == null && page is Page.Playlist && isStationId(page.id)) {
@@ -1588,6 +1629,7 @@ class AppState(
     // order, so the songs added later still come after them.
     fun playStation(songs: List<Song>, start: Int, shuffle: Boolean, id: String, name: String) {
         if (songs.isEmpty()) return
+        if (connect.routesControls) return connect.playTracks(songs, start, shuffle)
         clearActiveRadioSession()
         val order = if (shuffle) songs.shuffled() else songs
         player.play(order, if (shuffle) 0 else start, false, QueueSource.Station(id, name))
@@ -1595,19 +1637,51 @@ class AppState(
 
     fun playNext(songs: List<Song>) {
         if (songs.isEmpty()) return
+        if (connect.routesControls) return connect.playNext(songs)
         player.playNext(songs)
         queueAdded(queueAddWords(songs.size, next = true))
     }
 
     fun addToQueue(songs: List<Song>) {
         if (songs.isEmpty()) return
+        if (connect.routesControls) return connect.addToQueue(songs)
         player.addToQueue(songs)
         queueAdded(queueAddWords(songs.size, next = false))
     }
 
     fun setVolume(volume: Float) {
+        if (connect.routesControls) return connect.remoteVolume(volume)
         player.setVolume(volume)
-        settings.update { it.copy(playback = it.playback.copy(volume = volume.coerceIn(0f, 1f))) }
+        keepVolume()
+    }
+
+    // A station another device asked this computer to play: one of the
+    // server's by its id, or one kept on Live radio by its catalog id.
+    private suspend fun connectStation(stationId: String?, stationUuid: String?): Song? {
+        val client = connection?.client
+        if (stationId != null && client != null) {
+            val found = runCatching { client.radioStations() }.getOrNull()?.firstOrNull { it.id == stationId && it.streamUrl.isNotBlank() }
+            if (found != null) return liveSong(found.radioId())
+        }
+        if (stationUuid.isNullOrBlank()) return null
+        return liveRadio.kept().stations.firstOrNull { it.uuid == stationUuid }?.let { liveSong(it.radioId()) }
+    }
+
+    fun setMuted(muted: Boolean) {
+        if (connect.routesControls) return connect.remoteMute(muted)
+        player.setMuted(muted)
+        keepVolume()
+    }
+
+    fun stepVolume(delta: Float) {
+        if (connect.routesControls) return connect.remoteStepVolume(delta)
+        player.stepVolume(delta)
+        keepVolume()
+    }
+
+    private fun keepVolume() {
+        val level = player.state.value.volume
+        settings.update { it.copy(playback = it.playback.copy(volume = level)) }
     }
 
     // Plays to another output, remembered for the next run.
@@ -1739,12 +1813,11 @@ class AppState(
     // The window's keyboard shortcuts. `typing`: a text field has the keyboard.
     fun perform(shortcut: Shortcut, typing: Boolean = false): Boolean {
         when (shortcut) {
-            Shortcut.PlayPause -> player.togglePlay()
-            // A live station has no place to move to.
-            Shortcut.SeekBack -> if (player.state.value.live == null) player.seekTo(player.positionMs() - SEEK_STEP_MS) else return false
-            Shortcut.SeekForward -> if (player.state.value.live == null) player.seekTo(player.positionMs() + SEEK_STEP_MS) else return false
-            Shortcut.VolumeUp -> setVolume(player.state.value.volume + VOLUME_STEP)
-            Shortcut.VolumeDown -> setVolume(player.state.value.volume - VOLUME_STEP)
+            Shortcut.PlayPause -> controls.togglePlay()
+            Shortcut.SeekBack -> return controls.seekBy(-SEEK_STEP_MS)
+            Shortcut.SeekForward -> return controls.seekBy(SEEK_STEP_MS)
+            Shortcut.VolumeUp -> stepVolume(VOLUME_STEP)
+            Shortcut.VolumeDown -> stepVolume(-VOLUME_STEP)
             Shortcut.Search -> if (connection != null) openSearch() else return false
             // The list's own filter when the page has one, else the search box.
             Shortcut.Filter -> when {

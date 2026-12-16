@@ -1,0 +1,483 @@
+// Octo Connect on the desktop's screen: the Devices button and its pop-up of the person's devices
+// in its four states, the strip above the player while another device is controlled, the player
+// bar showing that device, and its queue in the side panel.
+package app.winters.octo.desktop.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntRect
+import app.winters.octo.connect.ConnectChoice
+import app.winters.octo.connect.ConnectHint
+import app.winters.octo.connect.ConnectListState
+import app.winters.octo.connect.ConnectStopReason
+import app.winters.octo.connect.ConnectTap
+import app.winters.octo.connect.RemotePlayback
+import app.winters.octo.design.AccentAction
+import app.winters.octo.design.ControlHeight
+import app.winters.octo.design.Corner
+import app.winters.octo.design.DesktopType
+import app.winters.octo.design.FloatingGlaze
+import app.winters.octo.design.FocusRing
+import app.winters.octo.design.FrameSize
+import app.winters.octo.design.GlazeChip
+import app.winters.octo.design.Glyph
+import app.winters.octo.design.IconAction
+import app.winters.octo.design.IconSize
+import app.winters.octo.design.IslandFilm
+import app.winters.octo.design.IslandFrost
+import app.winters.octo.design.IslandSaturation
+import app.winters.octo.design.LineSlider
+import app.winters.octo.design.MenuRow
+import app.winters.octo.design.MenuSeparator
+import app.winters.octo.design.MenuShape
+import app.winters.octo.design.MenuTitle
+import app.winters.octo.design.OctoColors
+import app.winters.octo.design.OctoIcons
+import app.winters.octo.design.OctoType
+import app.winters.octo.design.Scrubber
+import app.winters.octo.design.Space
+import app.winters.octo.design.Spinner
+import app.winters.octo.design.TextAction
+import app.winters.octo.design.Txt
+import app.winters.octo.design.hoverLift
+import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.connect.ConnectWords
+import app.winters.octo.desktop.library.Cover
+import app.winters.octo.desktop.library.lengthText
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.subsonic.ConnectRepeat
+import app.winters.octo.subsonic.ConnectTrackKind
+import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+// ---- The Devices button and its pop-up ----
+
+@Composable
+fun DevicesButton(app: AppState, size: Dp = ControlHeight.M, iconSize: Dp = IconSize.Toolbar, tint: Color = OctoColors.TextPrimary) {
+    val supported by app.connect.supported.collectAsState()
+    if (!supported) return
+    val target by app.connect.target.collectAsState()
+    val view by app.connect.view.collectAsState()
+    val strings = LocalOctoStrings.current
+    var anchor by remember { mutableStateOf(IntRect.Zero) }
+    val controlled = target?.let { view.device(it)?.name }
+    val label = controlled?.let { strings["connect.controlling_device", "device" to it] } ?: strings["connect.devices"]
+    Box(Modifier.onGloballyPositioned { anchor = it.windowRect() }) {
+        IconAction(
+            OctoIcons.Devices,
+            label,
+            { app.popups.showUnder(anchor, width = FrameSize.DevicesMenu) { close -> DevicesMenu(app, close) } },
+            size = size,
+            iconSize = iconSize,
+            active = target != null,
+            tint = tint,
+        )
+    }
+}
+
+@Composable
+fun ColumnScope.DevicesMenu(app: AppState, close: () -> Unit) {
+    val connect = app.connect
+    val status by connect.status.collectAsState()
+    val view by connect.view.collectAsState()
+    val target by connect.target.collectAsState()
+    val local by app.player.state.collectAsState()
+    val settings by app.settings.state.collectAsState()
+    val strings = LocalOctoStrings.current
+    val focus = LocalFocusManager.current
+    val state = ConnectChoice.listState(view, settings.playback.connect.enabled, status, connect.controller.stopReason)
+    Column(
+        Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val direction = when (event.key) {
+                Key.MoveHome -> FocusDirection.Previous
+                Key.MoveEnd -> FocusDirection.Next
+                else -> return@onPreviewKeyEvent false
+            }
+            var steps = 0
+            while (steps < EDGE_STEPS_MAX && focus.moveFocus(direction)) steps++
+            true
+        },
+    ) {
+        when (state) {
+            ConnectListState.Disabled -> DevicesNote(strings["connect.off_title"], strings["connect.off_detail"], strings["connect.turn_on"]) { connect.turnOn() }
+            is ConnectListState.Offline -> when {
+                state.stopReason == ConnectStopReason.SignedOut -> DevicesNote(strings["connect.signed_out_title"], strings["connect.signed_out_detail"])
+                state.stopReason == ConnectStopReason.Revoked -> DevicesNote(strings["connect.removed_title"], strings["connect.removed_detail"])
+                state.connecting -> DevicesNote(strings["connect.connecting_title"], strings["connect.connecting_detail"], waiting = true)
+                else -> DevicesNote(strings["connect.offline_title"], strings["connect.offline_detail"], strings["connect.retry"]) { connect.reconnect() }
+            }
+            is ConnectListState.Devices -> {
+                val active = state.active
+                val heading = if (active != null && active.deviceId != view.selfDeviceId) {
+                    strings["connect.playing_on", "device" to active.name]
+                } else {
+                    strings["connect.ready_here"]
+                }
+                DevicesHeading(strings["connect.octo_devices"], heading)
+                val selfLoaded = local.current != null
+                listOfNotNull(state.self).plus(state.others).forEach { device ->
+                    val choice = ConnectChoice.forRow(device, view.selfDeviceId, view.activeDeviceId, local.playing, selfLoaded, target)
+                    DeviceRow(app, device, device.deviceId == view.selfDeviceId, choice.tap, choice.hint, close)
+                }
+                if (state.alone) {
+                    Txt(strings["connect.alone"], DesktopType.meta, OctoColors.TextMuted, Modifier.padding(horizontal = Space.Xl, vertical = Space.M), maxLines = Int.MAX_VALUE)
+                }
+                if (target != null) {
+                    MenuSeparator()
+                    MenuRow(strings["connect.stop_controlling"], { connect.stopControlling(); close() }, OctoIcons.Close)
+                }
+            }
+        }
+    }
+}
+
+private const val EDGE_STEPS_MAX = 64
+
+@Composable
+private fun DevicesHeading(title: String, line: String) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.Xl, vertical = Space.M), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
+        Txt(title, OctoType.label, OctoColors.TextSecondary, Modifier.semantics { heading() })
+        Txt(line, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+    }
+}
+
+// A state with no devices to list: what it is, why, and the one thing to do about it.
+@Composable
+private fun DevicesNote(title: String, detail: String, action: String? = null, waiting: Boolean = false, onAction: () -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.Xl, vertical = Space.L), verticalArrangement = Arrangement.spacedBy(Space.S)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+            if (waiting) Spinner(size = IconSize.Table, color = OctoColors.TextSecondary)
+            Txt(title, DesktopType.emphasis, OctoColors.TextPrimary, Modifier.weight(1f, fill = false).semantics { heading() }, maxLines = Int.MAX_VALUE)
+        }
+        Txt(detail, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+        if (action != null) Box(Modifier.padding(top = Space.Xs)) { AccentAction(action, onAction) }
+    }
+}
+
+private fun platformIcon(platform: String): ImageVector = when (platform) {
+    "android", "ios" -> OctoIcons.Device
+    "web" -> OctoIcons.Globe
+    "desktop" -> OctoIcons.System
+    else -> OctoIcons.Devices
+}
+
+@Composable
+private fun DeviceRow(app: AppState, device: ConnectDevice, self: Boolean, tap: ConnectTap, hint: ConnectHint, close: () -> Unit) {
+    val strings = LocalOctoStrings.current
+    val connect = app.connect
+    val name = device.name.ifBlank { strings["connect.this_device"] }
+    val act: (() -> Unit)? = when (tap) {
+        ConnectTap.Control -> ({ connect.control(device.deviceId); app.fullPlayer = false; close() })
+        ConnectTap.MoveThere -> ({ connect.moveTo(device.deviceId); close() })
+        ConnectTap.MoveHere -> ({ connect.moveHere(); close() })
+        ConnectTap.Choose, ConnectTap.None -> null
+    }
+    val hintWords = when (hint) {
+        ConnectHint.Control -> strings["connect.control"]
+        ConnectHint.Controlling -> strings["connect.controlling"]
+        ConnectHint.MoveHere -> strings["connect.move_here"]
+        ConnectHint.MoveTo -> strings["connect.move_there"]
+        ConnectHint.PlayingHere -> strings["connect.playing_here"]
+        ConnectHint.None -> null
+    }
+    val subtitle = ConnectWords.subtitle(strings, device)
+    val dim = !device.online && !self
+    val spoken = listOfNotNull(name, strings["connect.this_device"].takeIf { self }, subtitle, hintWords).joinToString(". ")
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.S)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .then(
+                    if (act != null) {
+                        Modifier.hoverLift(Corner.RowShape).clickable(interactionSource = null, indication = FocusRing(Corner.RowShape), role = Role.Button, onClick = act)
+                    } else {
+                        Modifier
+                    },
+                )
+                .semantics(mergeDescendants = true) { contentDescription = spoken }
+                .heightIn(min = ControlHeight.L)
+                .padding(horizontal = Space.L, vertical = Space.M),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(Space.L),
+        ) {
+            Glyph(platformIcon(device.platform), Modifier.padding(top = Space.Xxs), size = IconSize.Toolbar, tint = if (dim) OctoColors.TextMuted else OctoColors.TextPrimary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.S), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
+                    Txt(name, DesktopType.tableTitle, if (dim) OctoColors.TextMuted else OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
+                    if (self) ThisDeviceBadge(strings["connect.this_device"])
+                }
+                Txt(subtitle, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+            }
+            if (hintWords != null) {
+                val lit = hint == ConnectHint.Controlling || hint == ConnectHint.PlayingHere
+                Row(Modifier.padding(top = Space.Xxs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
+                    if (lit) Glyph(OctoIcons.Check, size = IconSize.Inline, tint = OctoColors.AccentWords)
+                    Txt(hintWords, DesktopType.meta, if (lit) OctoColors.AccentWords else OctoColors.TextSecondary)
+                }
+            }
+        }
+        if (tap == ConnectTap.Choose) {
+            Row(
+                Modifier.padding(start = Space.L + IconSize.Toolbar + Space.L, end = Space.L, bottom = Space.M),
+                horizontalArrangement = Arrangement.spacedBy(Space.S),
+            ) {
+                GlazeChip(strings["connect.control"], selected = false, onClick = { connect.control(device.deviceId); app.fullPlayer = false; close() })
+                GlazeChip(strings["connect.move_there"], selected = false, onClick = { connect.moveTo(device.deviceId); close() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThisDeviceBadge(words: String) {
+    Box(Modifier.padding(top = Space.Xxs)) {
+        Txt(words, DesktopType.label, OctoColors.TagWords, Modifier.background(OctoColors.TagFill, CircleShape).padding(horizontal = Space.S, vertical = Space.Xxs))
+    }
+}
+
+// ---- The strip above the player while another device is controlled ----
+
+@Composable
+fun RemoteBanner(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier) {
+    val target by app.connect.target.collectAsState()
+    val now by app.connect.remoteNow.collectAsState()
+    if (target == null) return
+    val strings = LocalOctoStrings.current
+    val device = now?.device
+    val name = device?.name?.ifBlank { null } ?: strings["connect.devices"]
+    val line = if (now?.reconnecting == true) strings["connect.controlling_reconnecting", "device" to name] else strings["connect.controlling_device", "device" to name]
+    FloatingGlaze(backdrop, modifier.heightIn(min = FrameSize.RemoteBanner), shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
+        Row(
+            Modifier.fillMaxWidth().align(Alignment.Center).padding(start = Space.L, end = Space.Xs, top = Space.Xs, bottom = Space.Xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.M),
+        ) {
+            Glyph(OctoIcons.Devices, size = IconSize.Table, tint = OctoColors.AccentWords)
+            Txt(line, DesktopType.tableTitle, OctoColors.TextPrimary, Modifier.weight(1f).semantics { contentDescription = line }, maxLines = Int.MAX_VALUE)
+            TextAction(strings["connect.move_here"], { app.connect.moveHere() }, insetY = Space.S)
+            IconAction(OctoIcons.Close, strings["connect.stop_controlling"], { app.connect.stopControlling() }, size = ControlHeight.S, iconSize = IconSize.Table)
+        }
+    }
+}
+
+// ---- The player bar while another device is controlled ----
+
+@Composable
+internal fun RemoteBarContent(app: AppState, now: RemotePlayback, compact: Boolean) {
+    val device = now.device
+    val current = device.current
+    val radio = current?.kind == ConnectTrackKind.RADIO
+    val strings = LocalOctoStrings.current
+    Row(Modifier.fillMaxSize().padding(horizontal = Space.L), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
+        Cover(current?.coverArtId, Modifier.size(FrameSize.PlayerThumb), shape = Corner.ArtMShape, placeholder = if (radio) OctoIcons.Radio else OctoIcons.Songs, retry = true, side = FrameSize.PlayerThumb)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
+                        if (current == null) {
+                            Txt(strings["connect.idle"], DesktopType.emphasis, OctoColors.TextMuted)
+                        } else {
+                            Txt(if (radio) current.stationName ?: current.title else current.title, DesktopType.emphasis, OctoColors.TextPrimary)
+                            Txt(if (radio) strings["connect.playing_on", "device" to device.name] else current.artist, DesktopType.meta, OctoColors.TextSecondary)
+                        }
+                    }
+                }
+                RemoteTransport(app, now, radio)
+                if (compact) {
+                    RemoteUtility(app, now)
+                } else {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { RemoteUtility(app, now) }
+                }
+            }
+            if (!radio) RemoteProgress(app, now)
+        }
+    }
+}
+
+@Composable
+private fun RemoteTransport(app: AppState, now: RemotePlayback, radio: Boolean) {
+    val connect = app.connect
+    val device = now.device
+    val loaded = device.current != null && !now.reconnecting
+    Row(Modifier.padding(horizontal = Space.M), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
+        if (!radio) IconAction(OctoIcons.Shuffle, "Shuffle", { connect.setShuffle(!device.shuffle) }, size = ControlHeight.M, iconSize = IconSize.Toolbar, toggled = device.shuffle, filledWhenOn = true, enabled = loaded)
+        IconAction(OctoIcons.Previous, "Previous", connect::previous, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = loaded)
+        PlayButton(device.playing, enabled = loaded, size = PlayTarget, glyph = IconSize.Lead, waiting = device.buffering, stop = radio) { connect.togglePlay() }
+        IconAction(OctoIcons.Next, "Next", connect::next, size = ControlHeight.L, iconSize = IconSize.Transport, enabled = loaded)
+        if (!radio) {
+            val repeat = device.repeat
+            IconAction(
+                if (repeat == ConnectRepeat.ONE) OctoIcons.RepeatOne else OctoIcons.Repeat,
+                when (repeat) {
+                    ConnectRepeat.ALL -> "Repeat all"
+                    ConnectRepeat.ONE -> "Repeat one"
+                    else -> "Repeat"
+                },
+                connect::cycleRepeat,
+                size = ControlHeight.M,
+                iconSize = IconSize.Toolbar,
+                toggled = repeat != ConnectRepeat.OFF,
+                filledWhenOn = true,
+                enabled = loaded,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun RemoteUtility(app: AppState, now: RemotePlayback) {
+    val device = now.device
+    val silent = device.muted || (device.volume ?: 0f) <= 0f
+    var anchor by remember { mutableStateOf(IntRect.Zero) }
+    val volumeWords = if (silent) "${device.name}: muted" else "${device.name} · ${((device.volume ?: 0f) * 100).roundToInt()}%"
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.Xxs), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .onGloballyPositioned { anchor = it.windowRect() }
+                .onPointerEvent(PointerEventType.Scroll) { event ->
+                    val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                    if (dy != 0f) app.stepVolume(-dy * 0.05f)
+                },
+        ) {
+            IconAction(
+                if (silent) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
+                volumeWords,
+                { app.popups.showUnder(anchor, width = FrameSize.Menu) { _ -> RemoteVolumeMenu(app) } },
+                size = ControlHeight.M,
+                iconSize = IconSize.Toolbar,
+                enabled = device.capabilities.canControlVolume && !now.reconnecting,
+            )
+        }
+        DevicesButton(app)
+    }
+}
+
+@Composable
+private fun ColumnScope.RemoteVolumeMenu(app: AppState) {
+    val now by app.connect.remoteNow.collectAsState()
+    val device = now?.device ?: return
+    val silent = device.muted || (device.volume ?: 0f) <= 0f
+    MenuTitle(if (silent) "${device.name}: muted" else "${device.name} · ${((device.volume ?: 0f) * 100).roundToInt()}%")
+    LineSlider(
+        fraction = { app.connect.remoteNow.value?.device?.let { if (it.muted) 0f else it.volume ?: 0f } ?: 0f },
+        onSeek = app::setVolume,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.L, vertical = Space.M),
+        live = true,
+        label = "${device.name} volume",
+    )
+    MenuRow(if (silent) "Unmute" else "Mute", { app.setMuted(!silent) }, if (silent) OctoIcons.VolumeUp else OctoIcons.VolumeDown)
+}
+
+@Composable
+private fun RemoteProgress(app: AppState, now: RemotePlayback) {
+    val duration = now.device.current?.durationMs ?: 0L
+    val position = remember { mutableLongStateOf(now.positionMs) }
+    LaunchedEffect(now) {
+        position.longValue = now.positionMs
+        while (now.device.playing && !now.reconnecting) {
+            delay(REMOTE_TICK_MS)
+            position.longValue = app.connect.remote.snapshot()?.positionMs ?: position.longValue
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+        Txt(lengthText((position.longValue / 1000).toInt()).ifEmpty { "0:00" }, RemoteTimeStyle, OctoColors.TextMuted, Modifier.width(RemoteTimeWidth))
+        Scrubber(
+            fraction = { if (duration > 0) position.longValue.toFloat() / duration else 0f },
+            onSeek = { fraction ->
+                val target = (fraction.coerceIn(0f, 1f) * duration).toLong()
+                position.longValue = target
+                app.connect.seekTo(target)
+            },
+            modifier = Modifier.weight(1f),
+        )
+        Txt(lengthText((duration / 1000).toInt()).ifEmpty { "0:00" }, RemoteTimeStyle, OctoColors.TextMuted, Modifier.width(RemoteTimeWidth), align = androidx.compose.ui.text.style.TextAlign.End)
+    }
+}
+
+private const val REMOTE_TICK_MS = 250L
+private val RemoteTimeStyle = DesktopType.meta.copy(fontFeatureSettings = "tnum")
+private val RemoteTimeWidth = Space.Wide + Space.S
+
+// ---- The queue of the device controlled, in the side panel ----
+
+@Composable
+fun RemoteQueueList(app: AppState, now: RemotePlayback, modifier: Modifier = Modifier) {
+    val strings = LocalOctoStrings.current
+    val rows = now.rows
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = Space.L, vertical = Space.M), verticalAlignment = Alignment.CenterVertically) {
+            Txt(strings["connect.playing_on", "device" to now.device.name], DesktopType.tableTitle, OctoColors.TextSecondary, Modifier.weight(1f), maxLines = Int.MAX_VALUE)
+            if (now.rowIndex >= 0 && now.rowIndex < rows.lastIndex) TextAction("Clear", { app.connect.clearUpcoming() }, insetY = Space.Xs)
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            itemsIndexed(rows, key = { _, row -> row.index }) { i, row ->
+                val playing = i == now.rowIndex
+                val upcoming = now.rowIndex in 0 until i
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Space.S)
+                        .hoverLift(Corner.RowShape)
+                        .clickable(interactionSource = null, indication = FocusRing(Corner.RowShape), role = Role.Button) { app.connect.jumpTo(i) }
+                        .padding(horizontal = Space.M, vertical = Space.S),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.M),
+                ) {
+                    Cover(row.coverArtId, Modifier.size(FrameSize.PlaylistCover), shape = Corner.ArtSShape, placeholder = OctoIcons.Songs, side = FrameSize.PlaylistCover)
+                    Column(Modifier.weight(1f)) {
+                        Txt(row.title.ifEmpty { row.trackId.orEmpty() }, DesktopType.tableTitle, if (playing) OctoColors.AccentWords else OctoColors.TextPrimary, maxLines = 2)
+                        if (row.artist.isNotEmpty()) Txt(row.artist, DesktopType.meta, OctoColors.TextMuted)
+                    }
+                    if (upcoming) IconAction(OctoIcons.Close, "Remove", { app.connect.removeRow(i) }, size = ControlHeight.S, iconSize = IconSize.Table, tint = OctoColors.TextSecondary)
+                }
+            }
+        }
+    }
+}

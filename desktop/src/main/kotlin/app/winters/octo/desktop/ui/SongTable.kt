@@ -898,7 +898,7 @@ private fun SongCell(
         SongColumn.Number -> when {
             // Under the pointer, the playing row pauses and carries on
             // rather than starting the song again.
-            hovered && playing -> IconAction(if (sounding) OctoIcons.Pause else OctoIcons.Play, if (sounding) "Pause" else "Play", app.player::togglePlay, size = ControlHeight.S, iconSize = IconSize.Table)
+            hovered && playing -> IconAction(if (sounding) OctoIcons.Pause else OctoIcons.Play, if (sounding) "Pause" else "Play", { if (app.controls.remote) onPlay() else app.player.togglePlay() }, size = ControlHeight.S, iconSize = IconSize.Table)
             hovered -> IconAction(OctoIcons.Play, "Play from here", onPlay, size = ControlHeight.S, iconSize = IconSize.Table)
             // The song playing: the bars move while it sounds, rest while paused.
             playing -> NowPlayingBars(sounding, Modifier.size(IconSize.Inline))

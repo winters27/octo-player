@@ -180,6 +180,16 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
             row("Pitch", listOf("semitones", "key", "higher", "lower"), "Higher or lower, at the same speed")
             row("Speed or pitch changed", listOf("normal", "reset", "back to normal"), "Every song plays this way until it is set back")
         }
+        card(
+            "Devices",
+            id = REMOTE_CONTROL_CARD,
+            keywords = listOf("connect", "remote", "control", "devices", "phone", "other devices", "handoff", "move playback", "устройства", "пульт"),
+            summary = "Control playback across your devices",
+        ) {
+            row(REMOTE_CONTROL_TITLE, listOf("connect", "remote", "control", "devices", "steer", "handoff", "пульт"), "Control playback across your devices signed into this server.", titleKey = "connect.setting_title", summaryKey = "connect.setting_note")
+            row(PAUSE_ELSEWHERE_TITLE, listOf("pause", "another device", "single", "one device", "stop here"), "Music stops here when you press play on another device.", titleKey = "connect.setting_pause", summaryKey = "connect.setting_pause_note")
+            row(DEVICE_NAME_TITLE, listOf("name", "computer name", "rename", "devices", "имя"), "What your other devices call this computer", titleKey = "connect.setting_name")
+        }
     }
     page(SettingsKey.Sound) {
         row("Nothing to shape", listOf("sound engine", "equalizer", "eq"), "The sound engine couldn't start", needs = setOf(SettingsNeed.NoEngine))
