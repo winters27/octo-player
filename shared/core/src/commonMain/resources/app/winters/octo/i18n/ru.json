@@ -368,6 +368,8 @@
     "connect.sleep_not_moved": "Таймер сна не перенесен на устройство «{device}».",
     "connect.song_at": "{song} · с {place}",
     "connect.sound_here_only": "Скорость и звук настраиваются только на этом устройстве.",
+    "connect.starting_here": "Еще идет запуск здесь...",
+    "connect.starting_on": "Еще идет запуск на устройстве «{device}»...",
     "connect.stop_controlling": "Прекратить управление",
     "connect.this_device": "Это устройство",
     "connect.turn_on": "Включить",

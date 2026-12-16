@@ -24,9 +24,12 @@ object OfferWords {
             ConnectOffer.None -> null
             is ConnectOffer.Moving -> StripWords(
                 kind = "moving",
-                title = offer.name?.let { strings["connect.moving_to", "device" to it.ifBlank { unnamed }] } ?: strings["connect.moving_here"],
+                title = when {
+                    offer.slow -> ConnectWords.stillStarting(strings, offer.name?.ifBlank { unnamed })
+                    else -> offer.name?.let { strings["connect.moving_to", "device" to it.ifBlank { unnamed }] } ?: strings["connect.moving_here"]
+                },
                 detail = null,
-                action = null,
+                action = strings["action.cancel"].takeIf { offer.name == null },
                 close = notNow,
             )
             is ConnectOffer.Lost -> {

@@ -53,9 +53,9 @@ data class SavedQueueOffer(
     val coverArtId: String? = null,
 )
 
-/** A move in flight: to this device ([name] null) or to the device [name]. */
+/** A move in flight: to this device ([name] null) or to the device [name], since [sinceMs] on this device's clock. */
 @Serializable
-data class MovingTo(val name: String? = null)
+data class MovingTo(val name: String? = null, val sinceMs: Long? = null)
 
 /** Everything the strip is decided from, the same on every app. Times are milliseconds. */
 data class OfferInput(
@@ -81,8 +81,12 @@ data class OfferInput(
 sealed class ConnectOffer {
     data object None : ConnectOffer()
 
-    /** A move in flight: "Moving playback here..." when [name] is null, else to [name]. */
-    data class Moving(val name: String?) : ConnectOffer()
+    /**
+     * A move in flight: "Moving playback here..." when [name] is null, else to [name]; [slow] once
+     * it has been starting for [StartWait.STARTING_WORDS_MS], when the strip says it is still
+     * starting.
+     */
+    data class Moving(val name: String?, val slow: Boolean = false) : ConnectOffer()
 
     /** The controlled device went away; Play here only when [lost] kept a place. */
     data class Lost(val lost: RemoteChange.Lost) : ConnectOffer()
@@ -114,8 +118,11 @@ val ConnectOffer.key: String
         is ConnectOffer.Saved -> savedKey(saved.changedMs)
     }
 
-/** Words the strip shows after a tap: a catalog key ([offerNoticeKey]) or the app's own words for [code]. */
-data class OfferNotice(val code: String, val device: String?)
+/**
+ * Words the strip shows after a tap: the player's own [message] when it has one, else a catalog
+ * key ([offerNoticeKey]) or the app's own words for [code].
+ */
+data class OfferNotice(val code: String, val device: String?, val message: String? = null)
 
 /** The catalog key for the take-here notices the strip has words of its own for, else null. */
 fun offerNoticeKey(code: String): String? = when (code) {
@@ -166,7 +173,10 @@ private fun selfBaseOf(input: OfferInput): String? = input.selfBase?.takeIf(Stri
 
 /** The strip's offer; the first rule that matches wins. */
 fun deriveOffer(input: OfferInput): ConnectOffer {
-    input.moving?.let { return ConnectOffer.Moving(it.name) }
+    input.moving?.let { m ->
+        val slow = m.sinceMs?.let { input.nowMs - it >= StartWait.STARTING_WORDS_MS } == true
+        return ConnectOffer.Moving(m.name, slow)
+    }
     input.lost?.let { return ConnectOffer.Lost(it) }
     if (input.controlling) return ConnectOffer.None
     val source = sourceOf(input)
@@ -225,17 +235,19 @@ fun musicPlaysElsewhere(input: OfferInput): Boolean {
 
 /**
  * The strip's state on one device. The app tells it whether Connect is on for this account
- * ([setConnect]), what plays here, the saved queue, and each play the person starts here; it
- * starts a stored place's plan with [startLocal] and stops a start the strip gave up on with
- * [abandonStart].
+ * ([setConnect]), what plays here, the saved queue, each play the person starts here, and each
+ * start the executor begins and ends here ([startBegan], [startEnded]); it starts a stored
+ * place's plan with [startLocal], stops a take-here that failed with [abandonStart], and stops
+ * any start here the person cancels with [cancelStartHere].
  */
 class ConnectOffers(
     private val controller: ConnectController,
     private val scope: CoroutineScope,
     private val capabilities: () -> ConnectCapabilities,
-    private val startLocal: suspend (ConnectLoadTransfer) -> Boolean,
+    private val startLocal: suspend (ConnectLoadTransfer) -> ConnectResult,
     private val takeSaved: suspend (SavedQueueOffer) -> Unit,
     private val abandonStart: () -> Unit,
+    private val cancelStartHere: () -> Unit,
     private val wallNow: () -> Long = { System.currentTimeMillis() },
     private val io: CoroutineContext = Dispatchers.IO,
 ) {
@@ -244,6 +256,11 @@ class ConnectOffers(
 
     private val _notice = MutableStateFlow<OfferNotice?>(null)
     val notice: StateFlow<OfferNotice?> = _notice.asStateFlow()
+
+    private val _began = MutableStateFlow(0L)
+
+    /** How many starts have begun here, so a caller can wait for the next one. */
+    val began: StateFlow<Long> = _began.asStateFlow()
 
     private val _earlier = MutableStateFlow<List<ConnectPlace>>(emptyList())
     val earlier: StateFlow<List<ConnectPlace>> = _earlier.asStateFlow()
@@ -260,6 +277,10 @@ class ConnectOffers(
     private var selfPlaying = false
     private var controlling = false
     private var moving: MovingTo? = null
+    private var startsInFlight = 0
+    private var startSince = 0L
+    private var startHidden = false
+    private var takeStarted = false
     private var lost: RemoteChange.Lost? = null
     private var saved: SavedQueueOffer? = null
     private val dismissed = LinkedHashSet<String>()
@@ -277,9 +298,17 @@ class ConnectOffers(
         scope.launch { controller.status.collect { statusChanged(it) } }
     }
 
-    /** The inputs as they are now. */
+    private val startShown: Boolean get() = startsInFlight > 0 && !startHidden
+
+    private val movingHere: Boolean get() = moving?.let { it.name == null } == true
+
+    /**
+     * The inputs as they are now. A start in flight here, whoever asked for it, counts as playing
+     * here and shows as a move here.
+     */
     fun input(): OfferInput {
         val now = wallNow()
+        val shownMoving = moving?.takeIf { it.name == null } ?: MovingTo(null, startSince).takeIf { startShown } ?: moving
         return OfferInput(
             connect = connect,
             hasPlaces = hasPlaces,
@@ -291,9 +320,9 @@ class ConnectOffers(
             live = live,
             held = held,
             cached = cached,
-            selfPlaying = selfPlaying,
+            selfPlaying = selfPlaying || startShown,
             controlling = controlling,
-            moving = moving,
+            moving = shownMoving,
             lost = lost,
             saved = saved,
             dismissed = dismissed.toSet(),
@@ -388,23 +417,68 @@ class ConnectOffers(
 
     /** A move of this device's music to the device [name] began, or ended with null. */
     fun movingTo(name: String?) {
-        moving = name?.let { MovingTo(it) }
+        moving = name?.let { MovingTo(it, wallNow()) }
+        moving?.sinceMs?.let(::wordsAt)
         refresh()
+    }
+
+    /** Shows the still-starting words the moment a move or a start that began at [sinceMs] has run for 3 s. */
+    private fun wordsAt(sinceMs: Long) {
+        val left = (sinceMs + StartWait.STARTING_WORDS_MS - wallNow()).coerceAtLeast(0)
+        scope.launch {
+            delay(left)
+            show()
+        }
     }
 
     /** Sound started here: a move here in flight is done. */
     fun soundStarted() {
-        if (moving != HERE) return
+        if (!movingHere) return
         pending = null
         finishMove()
     }
 
-    /** Starting here failed: a move here in flight ends and the strip says why. */
-    fun startProblem(code: String) {
-        if (moving != HERE) return
-        pending = null
-        finishMove()
-        _notice.value = OfferNotice(code, null)
+    /**
+     * The executor began a start here, sent by the device [fromDeviceId] (null for a take-here
+     * planned here): the strip shows it as a move here. When it is this strip's take-here
+     * (planned here, or a move this device asked for), the take-here no longer gives up for want
+     * of a start.
+     */
+    fun startBegan(fromDeviceId: String?) {
+        startsInFlight += 1
+        startSince = moving?.takeIf { it.name == null }?.sinceMs ?: wallNow()
+        startHidden = false
+        _began.value += 1
+        wordsAt(startSince)
+        val own = fromDeviceId == null || fromDeviceId == controller.view.value.selfDeviceId
+        if (movingHere && own) {
+            takeStarted = true
+            giveUp?.cancel()
+            giveUp = null
+        }
+        refresh()
+    }
+
+    /**
+     * A start here ended. One that sounded ends a move here; the words for one that did not come
+     * with the take-here's own answer, or from the device that asked for it.
+     */
+    fun startEnded(result: ConnectResult) {
+        startsInFlight = (startsInFlight - 1).coerceAtLeast(0)
+        if (result.ok && movingHere) soundStarted() else refresh()
+    }
+
+    /**
+     * Cancel on a move here: a take-here this strip sent is let go, a late move it asked for is
+     * refused, and any start here is stopped, all without words. The music stays where it was.
+     */
+    fun cancelStart() {
+        cancelStartHere()
+        cancelPending()
+        controller.cancelSelfMoves()
+        startHidden = true
+        _notice.value = null
+        refresh()
     }
 
     /** The person started a play here: a take-here in flight is dropped, and a lost device is let go. */
@@ -478,9 +552,10 @@ class ConnectOffers(
     private suspend fun take(gen: Long, base: String, session: Long?, shownTrackId: String?, liveDeviceId: String?, name: String): Boolean {
         var trackId = shownTrackId
         var deviceId = liveDeviceId
+        val since = wallNow()
         if (status != OfferStatus.Online) {
             if (!connect) return false
-            moving = HERE
+            moving = MovingTo(null, since)
             refresh()
             val online = awaitOnline()
             if (gen != generation) return false
@@ -502,16 +577,23 @@ class ConnectOffers(
                 deviceId = fresh.deviceId.takeIf { fresh.live }
             }
         }
-        return send(gen, base, trackId, deviceId, name)
+        return send(gen, base, trackId, deviceId, name, since)
     }
 
-    private suspend fun send(gen: Long, base: String, trackId: String?, liveDeviceId: String?, name: String): Boolean {
-        moving = HERE
+    /**
+     * Sends the take-here. It gives up after [OfferRules.MOVING_GIVE_UP_MS] only while nothing
+     * has started here for it (the server or the stream did not answer); once a start for it
+     * begins, the start's own end decides.
+     */
+    private suspend fun send(gen: Long, base: String, trackId: String?, liveDeviceId: String?, name: String, since: Long): Boolean {
+        moving = MovingTo(null, since)
+        takeStarted = false
+        wordsAt(since)
         refresh()
         giveUp?.cancel()
         giveUp = scope.launch {
             delay(OfferRules.MOVING_GIVE_UP_MS)
-            if (gen == generation && moving == HERE) giveUpMove()
+            if (gen == generation && movingHere) giveUpMove()
         }
         if (!hasPlaces) {
             val self = controller.view.value.selfDeviceId
@@ -537,14 +619,10 @@ class ConnectOffers(
                 true
             }
             reply.ok && reply.mode == ConnectResumeReply.LOCAL && plan != null -> {
-                val started = startLocal(plan)
+                val result = startLocal(plan)
                 if (gen != generation) return false
-                if (!started) startProblem("failed")
-                started
-            }
-            reply.errorCode == ConnectErrorCode.CHANGED -> {
-                finishMove()
-                false
+                if (result.ok) finishMove() else startFailed(result)
+                result.ok
             }
             else -> {
                 refuse(reply.errorCode ?: "failed", name)
@@ -553,9 +631,25 @@ class ConnectOffers(
         }
     }
 
-    private fun refuse(code: String, name: String) {
+    /** A take-here planned here did not sound: the strip says why, except for a newer play here. */
+    private fun startFailed(result: ConnectResult) {
+        pending = null
         finishMove()
-        _notice.value = OfferNotice(code, name)
+        val code = result.errorCode ?: "failed"
+        if (code != ConnectErrorCode.SUPERSEDED) _notice.value = OfferNotice(code, null, result.message)
+    }
+
+    /**
+     * The take-here was answered with a refusal: a start here for it that already began stops,
+     * and the strip says why. A changed place or a newer play here says nothing; a start too slow
+     * here never names the device the music came from.
+     */
+    private fun refuse(code: String, name: String) {
+        if (takeStarted) abandonStart()
+        takeStarted = false
+        finishMove()
+        if (code == ConnectErrorCode.CHANGED || code == ConnectErrorCode.SUPERSEDED) return
+        _notice.value = OfferNotice(code, name.takeUnless { code == ConnectErrorCode.TARGET_SLOW })
     }
 
     private fun finishMove() {
@@ -565,13 +659,13 @@ class ConnectOffers(
         refresh()
     }
 
+    /** Nothing started here for the take-here in time: the server or the stream did not answer. */
     private fun giveUpMove() {
         giveUp = null
         cancelPending()
         controller.cancelSelfMoves()
-        abandonStart()
         refresh()
-        _notice.value = OfferNotice(ConnectErrorCode.TARGET_SLOW, null)
+        _notice.value = OfferNotice(CANT_REACH, null)
     }
 
     private fun cancelPending() {
@@ -580,7 +674,7 @@ class ConnectOffers(
         pending = null
         giveUp?.cancel()
         giveUp = null
-        if (moving == HERE) moving = null
+        if (movingHere) moving = null
     }
 
     private suspend fun awaitOnline(): Boolean {
@@ -668,12 +762,12 @@ class ConnectOffers(
     }
 
     /**
-     * Whether the strip can change by time alone within seconds: a move or a tap in flight, held
-     * or cached places under 30 s old, or the short wait before a saved queue shows.
+     * Whether the strip can change by time alone within seconds: a move, a start or a tap in
+     * flight, held or cached places under 30 s old, or the short wait before a saved queue shows.
      */
     private fun shortWindowOpen(): Boolean {
         if (!connect) return false
-        if (moving != null || pending?.isActive == true) return true
+        if (moving != null || startShown || pending?.isActive == true) return true
         val now = wallNow()
         fun recent(atMs: Long) = now - atMs <= OfferRules.HELD_OLD_MS
         if (held?.let { recent(it.atMs) } == true || cached?.let { recent(it.deviceWallMs) } == true) return true
@@ -692,6 +786,5 @@ class ConnectOffers(
 
     companion object {
         const val TICK_MS = 1_000L
-        private val HERE = MovingTo(null)
     }
 }

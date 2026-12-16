@@ -432,8 +432,10 @@ private fun stripLook(app: AppState, offer: ConnectOffer, serverNow: Long): Stri
     return when (offer) {
         ConnectOffer.None -> null
         is ConnectOffer.Moving -> StripLook(
-            title = offer.name?.let { strings["connect.moving_to", "device" to it] } ?: strings["connect.moving_here"],
-            detail = null, cover = null, icon = OctoIcons.Devices, waiting = true, actions = emptyList(), dismiss = null,
+            title = ConnectWords.movingTitle(strings, offer),
+            detail = null, cover = null, icon = OctoIcons.Devices, waiting = true,
+            actions = if (offer.name == null) listOf(strings["action.cancel"] to { offers.cancelStart() }) else emptyList(),
+            dismiss = null,
         )
         is ConnectOffer.Lost -> {
             val lost = offer.lost

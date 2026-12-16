@@ -98,6 +98,12 @@ class SubsonicClient(
             .build()
     }
 
+    internal val connectMoveHttp: OkHttpClient by lazy {
+        this.http.newBuilder()
+            .readTimeout(maxOf(this.http.readTimeoutMillis.toLong(), CONNECT_MOVE_READ_MS), TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     internal fun connectStreamCall(): Call =
         connectStreamHttp.newCall(Request.Builder().url(url(CONNECT_EVENTS)).header("Accept", "text/event-stream").build())
 
@@ -118,7 +124,7 @@ class SubsonicClient(
             .url(url(endpoint))
             .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        val text = exchange(request, endpoint)
+        val text = exchange(request, endpoint, if (endpoint in CONNECT_MOVE_ENDPOINTS) connectMoveHttp else http)
         return withContext(Dispatchers.Default) {
             decode(text, CONNECT_EXTENSION, JsonObject.serializer(), JsonObject(emptyMap()))
         }

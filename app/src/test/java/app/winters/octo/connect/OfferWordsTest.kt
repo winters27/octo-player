@@ -9,7 +9,9 @@ import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.ConnectNowPlaying
 import app.winters.octo.subsonic.ConnectPlace
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfferWordsTest {
@@ -71,11 +73,42 @@ class OfferWordsTest {
     @Test
     fun movesAndTheSavedQueue() {
         assertEquals("Moving playback here...", OfferWords.of(en, ConnectOffer.Moving(null), "Device")!!.title)
-        assertNull(OfferWords.of(en, ConnectOffer.Moving(null), "Device")!!.action)
+        assertNull(OfferWords.of(en, ConnectOffer.Moving("Desk PC"), "Device")!!.action)
         val saved = SavedQueueOffer("t1", 1_000, changedBy = null, title = "Night Bus", artist = "Juno")
         assertEquals("Last played on another device", OfferWords.of(en, ConnectOffer.Saved(saved), "Device")!!.title)
         assertEquals("Last played on Desk PC", OfferWords.of(en, ConnectOffer.Saved(saved.copy(changedBy = "Desk PC")), "Device")!!.title)
         assertNull(OfferWords.of(en, ConnectOffer.None, "Device"))
+    }
+
+    @Test
+    fun startingWordsShowAfter3s() {
+        assertEquals("Moving playback here...", OfferWords.of(en, ConnectOffer.Moving(null, slow = false), "Device")!!.title)
+        assertEquals("Still starting here...", OfferWords.of(en, ConnectOffer.Moving(null, slow = true), "Device")!!.title)
+        assertEquals("Still starting on Desk PC...", OfferWords.of(en, ConnectOffer.Moving("Desk PC", slow = true), "Device")!!.title)
+        assertEquals("Еще идет запуск здесь...", OfferWords.of(ru, ConnectOffer.Moving(null, slow = true), "Device")!!.title)
+        assertEquals("Еще идет запуск на устройстве «Desk PC»...", OfferWords.of(ru, ConnectOffer.Moving("Desk PC", slow = true), "Device")!!.title)
+    }
+
+    @Test
+    fun aMoveHereOffersCancelAndAMoveThereDoesNot() {
+        assertEquals("Cancel", OfferWords.of(en, ConnectOffer.Moving(null), "Device")!!.action)
+        assertNull(OfferWords.of(en, ConnectOffer.Moving("Desk PC"), "Device")!!.action)
+    }
+
+    @Test
+    fun aMoveHereTooSlowNeverNamesADeviceAndAChosenChangeSaysNothing() {
+        assertEquals(
+            "This device took too long to start, so the music stayed where it was.",
+            ConnectWords.moveFailed(en, app.winters.octo.subsonic.ConnectErrorCode.TARGET_SLOW, "Pixel", "Desk PC", here = true),
+        )
+        assertEquals(
+            "This device took too long to start, so the music stayed where it was.",
+            ConnectWords.notice(en, OfferNotice(app.winters.octo.subsonic.ConnectErrorCode.TARGET_SLOW, null), "Desk PC"),
+        )
+        assertEquals("Song can't play", ConnectWords.notice(en, OfferNotice("not_playable", null, "Song can't play"), "Desk PC"))
+        assertTrue(ConnectWords.quiet(app.winters.octo.subsonic.ConnectErrorCode.SUPERSEDED))
+        assertTrue(ConnectWords.quiet(app.winters.octo.subsonic.ConnectErrorCode.CHANGED))
+        assertFalse(ConnectWords.quiet(app.winters.octo.subsonic.ConnectErrorCode.TARGET_SLOW))
     }
 
     @Test

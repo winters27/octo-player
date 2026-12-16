@@ -70,7 +70,7 @@ class ConnectPublisher(
     private var queueIdsSig = ""
     private var queueRevision = 0L
     private var carryQueue = true
-    private var remoteStart = false
+    @Volatile private var remoteStart = false
     private var remoteStartJob: Job? = null
     private var pendingExplicit = false
     private var claim = false
@@ -90,12 +90,15 @@ class ConnectPublisher(
         controller.addUnknownTransferListener(::claimPlayback)
     }
 
-    /** A command from another device is about to start playback here: that is not a press of play. */
-    fun markRemoteStart() {
+    /**
+     * A command from another device is about to start playback here: that is not a press of play.
+     * The mark holds until the start plays or ends ([clearRemoteStart]), at most [windowMs].
+     */
+    fun markRemoteStart(windowMs: Long = REMOTE_START_WINDOW_MS) {
         remoteStart = true
         remoteStartJob?.cancel()
         remoteStartJob = scope.launch {
-            delay(REMOTE_START_WINDOW_MS)
+            delay(windowMs)
             remoteStart = false
         }
     }
@@ -338,5 +341,8 @@ class ConnectPublisher(
         const val PAUSED_HEARTBEAT_MS = 60_000L
         const val SEEK_JUMP_MS = 2_500L
         const val REMOTE_START_WINDOW_MS = 8_000L
+
+        /** A move's start holds its mark until it plays or ends; this caps it past the server's 32 s. */
+        const val TRANSFER_START_HOLD_MS = 32_000L
     }
 }

@@ -480,7 +480,7 @@ fun OfferStrip(haze: HazeState?, modifier: Modifier = Modifier, model: ConnectVi
                 noticeWords?.let { Text(it, style = OctoType.caption, color = OctoColors.TextSecondary) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                words?.action?.let { GlazeButton(it, connect::stripTap, size = ButtonSize.Small) }
+                words?.action?.let { GlazeButton(it, if (offer is ConnectOffer.Moving) connect::stripCancel else connect::stripTap, size = ButtonSize.Small) }
                 val place = (offer as? ConnectOffer.Playing)?.place
                 if (place != null && words?.second != null) GlazeButton(words.second, { connect.stripControl(place) }, size = ButtonSize.Small)
             }

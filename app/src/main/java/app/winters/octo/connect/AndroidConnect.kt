@@ -40,6 +40,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +59,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -271,6 +273,7 @@ class AndroidConnect internal constructor(
         startLocal = { plan -> executor.startLocal(plan) },
         takeSaved = { saved -> hooks.takeSaved(saved) },
         abandonStart = { executor.abandon() },
+        cancelStartHere = { executor.cancel() },
         io = io,
     )
 
@@ -311,6 +314,9 @@ class AndroidConnect internal constructor(
             claimPlayback = { scope.launch { publisher.claimPlayback() } },
             sounded = { scope.launch { offers.soundStarted() } },
             strings = { strings() },
+            progress = controller::progress,
+            startBegan = { from -> scope.launch { offers.startBegan(from) } },
+            startEnded = { result -> scope.launch { offers.startEnded(result) } },
         )
         controller.addViewListener {
             viewMono = monoNow()
@@ -593,6 +599,7 @@ class AndroidConnect internal constructor(
     }
 
     private fun remoteFailed(failure: RemoteFailure) {
+        if (ConnectWords.quiet(failure.result.errorCode)) return
         val words = ConnectWords.commandFailed(strings(), failure.result.errorCode, failure.device.name.ifEmpty { otherDevice() })
         val retry = failure.retry
         if (retry == null) say(words) else say(words, strings()["connect.retry"]) { scope.launch { retry() } }
@@ -638,6 +645,8 @@ class AndroidConnect internal constructor(
             val slow = scope.launch {
                 delay(SLOW_MOVE_MS)
                 if (!stripShown || !there) say(strings()["connect.moving_to", "device" to to])
+                delay(StartWait.STARTING_WORDS_MS - SLOW_MOVE_MS)
+                if (!stripShown) say(ConnectWords.stillStarting(strings(), to.takeIf { there }))
             }
             val result = try {
                 controller.transfer(toId, from)
@@ -647,7 +656,8 @@ class AndroidConnect internal constructor(
                 if (there) offers.movingTo(null)
             }
             if (!result.ok) {
-                val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName)
+                if (ConnectWords.quiet(result.errorCode)) return@launch
+                val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName, here = !there)
                 if (ConnectWords.moveRetries(result.errorCode)) say(words, strings()["connect.retry"]) { moveTo(toId, from) } else say(words)
                 return@launch
             }
@@ -745,6 +755,7 @@ class AndroidConnect internal constructor(
      */
     fun personPlayed(newList: Boolean) {
         executor.supersede()
+        publisher.clearRemoteStart()
         scope.launch {
             if (newList) publisher.listStarted()
             offers.personPlayed()
@@ -777,18 +788,35 @@ class AndroidConnect internal constructor(
         scope.launch { offers.tap() }
     }
 
+    /** The strip's Cancel on a move here: any start here stops quietly and the music stays where it was. */
+    fun stripCancel() {
+        scope.launch { offers.cancelStart() }
+    }
+
     /**
-     * The strip's main tap from a place with no strip (a car's lead row), awaited: null once the
-     * music plays here or the music there changed (the row shows the new offer), else the words
-     * the strip would show for why it did not. A tap made while not online waits for Connect too.
+     * The strip's main tap from a place with no strip (a car's lead row), awaited: null once a
+     * start here began (Now Playing shows the song loading; a later failure shows on the strip),
+     * the music plays here, or the music there changed (the row shows the new offer), else the
+     * words the strip would show for why it did not. Only "nothing started" times out. A tap made
+     * while not online waits for Connect too.
      */
     suspend fun takeShownHere(): String? {
         val online = controller.isOnline
+        val beganBefore = offers.began.value
         val job = scope.async { offers.tap() }.await() ?: return strings()["connect.cant_reach"]
         val wait = OfferRules.MOVING_GIVE_UP_MS + TAKE_SETTLE_MS + if (online) 0L else OfferRules.TAP_WAIT_MS
-        val ended = withTimeoutOrNull(wait) { job.join() } != null
+        val settled = withTimeoutOrNull(wait) {
+            coroutineScope {
+                val began = async { offers.began.first { it > beganBefore } }
+                select<Unit> {
+                    job.onJoin {}
+                    began.onAwait {}
+                }
+                began.cancel()
+            }
+        } != null
         offers.notice.value?.let { return ConnectWords.notice(strings(), it, it.device ?: otherDevice()) }
-        if (local.value.playing || ended) return null
+        if (offers.began.value > beganBefore || local.value.playing || settled) return null
         return ConnectWords.moveFailed(strings(), null, deviceName(), deviceName())
     }
 

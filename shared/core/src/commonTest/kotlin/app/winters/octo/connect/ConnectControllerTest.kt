@@ -92,6 +92,14 @@ class ConnectControllerTest {
             return ackReply
         }
 
+        val progress = mutableListOf<Pair<String, String?>>()
+        var progressReply = ConnectAckReply(ok = true)
+
+        override suspend fun progress(commandId: String, fromDeviceId: String?): ConnectAckReply {
+            progress += commandId to fromDeviceId
+            return progressReply
+        }
+
         override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean): ConnectTransferResult {
             transfers += toDeviceId to fromDeviceId
             transferHold?.await()
@@ -824,6 +832,99 @@ class ConnectControllerTest {
         advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
         runCurrent()
         assertFalse("the claim ends with an accepted playing report", r.transport.reports.last().explicitPlay)
+    }
+
+    @Test
+    fun aProgressReplyNeverReachesTheWorkerOrTheUnknownCommandListener() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        var claims = 0
+        r.controller.addUnknownTransferListener { claims += 1 }
+        r.transport.progressReply = ConnectAckReply(ok = false, errorCode = ConnectErrorCode.UNKNOWN_COMMAND)
+        val command = ConnectCommand("m1", "pc", "PC", 0, ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("t1"), giveUpAtServerMs = 31_000)))
+        val reply = r.controller.progress(command)
+        runCurrent()
+        assertEquals(ConnectErrorCode.UNKNOWN_COMMAND, reply?.errorCode)
+        assertEquals(listOf<Pair<String, String?>>("m1" to "pc"), r.transport.progress)
+        assertTrue("no answer is sent for a progress ack", r.transport.acks.isEmpty())
+        assertTrue("the command worker never sees it", r.handled.isEmpty())
+        assertEquals("an unknown_command progress reply claims nothing", 0, claims)
+    }
+
+    @Test
+    fun aStartFirstPlayingAfter8sIsNotAnExplicitPlay() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        var snap = LocalPlayback(queue = listOf(LocalQueueItem("t1")), index = 0)
+        val publisher = phonePublisher(r, { snap })
+        publisher.markRemoteStart(ConnectPublisher.TRANSFER_START_HOLD_MS)
+        advanceTimeBy(9_000)
+        runCurrent()
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertFalse("a move's start that first plays after 8 s is still the other device's", r.transport.reports.last().explicitPlay)
+
+        snap = snap.copy(playing = false)
+        publisher.changed(snap)
+        publisher.markRemoteStart()
+        advanceTimeBy(9_000)
+        runCurrent()
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertTrue("any other start's mark lasts 8 s", r.transport.reports.last().explicitPlay)
+
+        snap = snap.copy(playing = false)
+        publisher.changed(snap)
+        publisher.markRemoteStart(ConnectPublisher.TRANSFER_START_HOLD_MS)
+        publisher.clearRemoteStart()
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertTrue("a cleared mark makes the next play the person's", r.transport.reports.last().explicitPlay)
+    }
+
+    @Test
+    fun theStartWaitFollowsTheServersGiveUpTimeElseTheOldBound() {
+        val withGiveUp = ConnectLoadTransfer(expiresAtServerMs = 11_000, giveUpAtServerMs = 40_300)
+        assertEquals(30_000L, StartWait.waitMs(withGiveUp, fromCommand = true, serverNowMs = 10_000, oldBoundMs = 6_000))
+        val old = ConnectLoadTransfer(expiresAtServerMs = 17_500)
+        assertEquals(6_000L, StartWait.waitMs(old, fromCommand = true, serverNowMs = 10_000, oldBoundMs = 6_000))
+        assertEquals(4_200L, StartWait.waitMs(old, fromCommand = true, serverNowMs = 13_000, oldBoundMs = 6_000))
+        assertEquals(6_000L, StartWait.waitMs(ConnectLoadTransfer(), fromCommand = true, serverNowMs = 13_000, oldBoundMs = 6_000))
+        assertEquals("a take-here planned here waits 30 s", 30_000L, StartWait.waitMs(withGiveUp, fromCommand = false, serverNowMs = 10_000, oldBoundMs = 6_000))
+        assertTrue(StartWait.pings(withGiveUp, fromCommand = true))
+        assertFalse("an older server hears no pings", StartWait.pings(old, fromCommand = true))
+        assertFalse(StartWait.pings(withGiveUp, fromCommand = false))
+        assertFalse(StartWait.pings(withGiveUp.copy(play = false), fromCommand = true))
+    }
+
+    @Test
+    fun pingsGoAtOnceThenEveryTwoSecondsAndStopOnAnExpiredReply() = runTest {
+        val sent = mutableListOf<Long>()
+        var expired = 0
+        var reply = ConnectAckReply(ok = false, errorCode = ConnectErrorCode.UNKNOWN_COMMAND)
+        val job = backgroundScope.launch {
+            StartWait.ping({ sent += testScheduler.currentTime; reply }, { expired += 1 })
+        }
+        runCurrent()
+        advanceTimeBy(4_500)
+        runCurrent()
+        assertEquals(listOf(0L, 2_000L, 4_000L), sent)
+        assertEquals("unknown_command is ignored", 0, expired)
+        reply = ConnectAckReply(ok = false, errorCode = ConnectErrorCode.TRANSFER_EXPIRED)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(1, expired)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(4, sent.size)
+        assertFalse(job.isActive)
     }
 
     @Test

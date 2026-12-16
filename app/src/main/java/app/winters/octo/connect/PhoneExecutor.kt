@@ -11,6 +11,7 @@ import app.winters.octo.i18n.OctoCatalog
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.SleepState
 import app.winters.octo.playback.SleepTimer
+import app.winters.octo.subsonic.ConnectAckReply
 import app.winters.octo.subsonic.ConnectAction
 import app.winters.octo.subsonic.ConnectCommand
 import app.winters.octo.subsonic.ConnectErrorCode
@@ -20,7 +21,9 @@ import app.winters.octo.subsonic.ConnectTrackKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -35,7 +38,7 @@ class PhoneExecutor(
     private val sleep: SleepTimer?,
     private val main: CoroutineDispatcher,
     private val queueRevision: () -> Long,
-    private val markRemoteStart: () -> Unit,
+    private val markRemoteStart: (windowMs: Long) -> Unit,
     private val enabled: () -> Boolean,
     private val pauseWhenElsewhere: () -> Boolean,
     private val serverNow: () -> Long,
@@ -48,26 +51,50 @@ class PhoneExecutor(
     private val okWaitMs: Long = OK_WAIT_MS,
     private val monoNow: () -> Long = { System.nanoTime() / 1_000_000 },
     private val strings: () -> OctoCatalog = { OctoStrings.current },
+    private val progress: suspend (ConnectCommand) -> ConnectAckReply? = { null },
+    private val startBegan: (fromDeviceId: String?) -> Unit = {},
+    private val startEnded: (ConnectResult) -> Unit = {},
+    private val localWaitMs: Long = StartWait.LOCAL_GIVE_UP_MS,
 ) {
-    private enum class Ended { Superseded, Abandoned, Expired }
+    private enum class Ended { Superseded, Abandoned, Expired, Cancelled }
 
     private class Start(val commandId: String?) {
         @Volatile var ended: Ended? = null
+        @Volatile var sounded = false
     }
 
     private sealed class Heard {
         data object Sound : Heard()
-        data class Problem(val words: String) : Heard()
+        data class Problem(val words: String?) : Heard()
         data object Gone : Heard()
     }
 
     @Volatile private var live: Start? = null
+    @Volatile private var markedBy: Start? = null
 
     /** A play the person started here: a start in flight is let go and nothing it began is stopped. */
     fun supersede() = end(Ended.Superseded)
 
-    /** The strip gave up waiting for a start here: it is stopped, even while it still loads. */
-    fun abandon() = end(Ended.Abandoned)
+    /** A start here is given up (its take-here was refused): it is stopped, even while it still loads. */
+    fun abandon() {
+        end(Ended.Abandoned)
+        unmark()
+    }
+
+    /** The person cancelled a start here: it is stopped, even while it still loads, and answered as superseded. */
+    fun cancel() {
+        end(Ended.Cancelled)
+        unmark()
+    }
+
+    private fun unmark() {
+        markedBy = null
+        clearRemoteStart()
+    }
+
+    private fun unmarkFor(start: Start) {
+        if (markedBy === start) unmark()
+    }
 
     private fun begin(commandId: String?): Start {
         end(Ended.Superseded)
@@ -94,10 +121,10 @@ class PhoneExecutor(
         return withContext(main) { carryOut(p, command, action) }
     }
 
-    /** Starts a stored place's plan here (take-here answered "local"): true once it sounds. */
-    suspend fun startLocal(load: ConnectLoadTransfer): Boolean {
-        val p = phone() ?: return false
-        return withContext(main) { startLoad(p, load, null).ok }
+    /** Starts a stored place's plan here (take-here answered "local"); the result says whether it sounded, and why not. */
+    suspend fun startLocal(load: ConnectLoadTransfer): ConnectResult {
+        val p = phone() ?: return ConnectResult.failed("target_failed", strings()["connect.err_no_player_this_phone"])
+        return withContext(main) { startLoad(p, load, null) }
     }
 
     private suspend fun carryOut(p: PhonePlayer, command: ConnectCommand, action: ConnectAction): ConnectResult {
@@ -113,7 +140,7 @@ class PhoneExecutor(
             is ConnectAction.SetShuffle -> done { p.setShuffle(action.enabled) }
             is ConnectAction.SetRepeat -> done { p.setRepeat(action.mode) }
             is ConnectAction.JumpTo -> {
-                markRemoteStart()
+                markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
                 if (!p.jumpTo(action.index, action.trackId)) ConnectResult.failed(STALE) else started(p)
             }
             is ConnectAction.PlayTracks -> playTracks(p, action)
@@ -132,7 +159,7 @@ class PhoneExecutor(
             ConnectAction.ClearUpcoming -> done { p.clearUpcoming() }
             is ConnectAction.PlayRadio -> {
                 end(Ended.Superseded)
-                markRemoteStart()
+                markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
                 if (!p.playStation(action.stationId, action.stationUuid)) stationNotSaved() else started(p)
             }
             is ConnectAction.Unknown -> ConnectResult.failed("unsupported", strings()["connect.err_unsupported_this_phone"])
@@ -207,7 +234,7 @@ class PhoneExecutor(
     private fun stationNotSaved(): ConnectResult = ConnectResult.failed("station_not_found", strings()["connect.err_station_not_saved"])
 
     private suspend fun starting(p: PhonePlayer, start: () -> Unit): ConnectResult {
-        markRemoteStart()
+        markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
         start()
         return started(p)
     }
@@ -227,7 +254,7 @@ class PhoneExecutor(
         val ids = action.trackIds.filter { it.isNotBlank() }
         if (ids.isEmpty()) return notOnServer()
         end(Ended.Superseded)
-        markRemoteStart()
+        markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
         val positionMs = action.positionMs?.coerceAtLeast(0) ?: 0
         val request = ServerPlay(ids, action.startIndex.coerceIn(ids.indices), { positionMs }, play = true, shuffle = action.shuffle)
         if (!p.playServerSongs(request)) return notOnServer()
@@ -236,8 +263,11 @@ class PhoneExecutor(
 
     /**
      * Starts what a move carries ([command]) or a stored place's plan (null). A move is refused
-     * once expired, marks its start as not the person's, and is answered only once the music
-     * sounds; a stored place claims the music for this phone instead.
+     * once expired, marks its start as not the person's until it plays or ends, and is answered
+     * only once the music sounds; a stored place claims the music for this phone instead. A move
+     * from a server that names its give-up time waits while it makes progress until just before
+     * then, telling the server every 2 s that it goes on; a stored place waits [localWaitMs]; a
+     * move from an older server waits what its expiry leaves (at most [startWaitMs]).
      */
     private suspend fun startLoad(p: PhonePlayer, load: ConnectLoadTransfer, command: ConnectCommand?): ConnectResult {
         val arrived = monoNow()
@@ -248,14 +278,33 @@ class PhoneExecutor(
         val radio = current?.kind == ConnectTrackKind.RADIO
         if (!radio && ids.isEmpty()) return ConnectResult.failed("nothing_to_play")
         val start = begin(command?.commandId)
-        val deadline = arrived + if (command == null) LOCAL_WAIT_MS else waitFor(load)
-        if (command != null && load.play) markRemoteStart()
+        val deadline = arrived + StartWait.waitMs(load, command != null, serverNow(), startWaitMs, localWaitMs)
+        if (command != null && load.play) {
+            markRemoteStart(ConnectPublisher.TRANSFER_START_HOLD_MS)
+            markedBy = start
+        }
         if (command == null) claimPlayback()
+        if (load.play) startBegan(command?.fromDeviceId)
+        var result: ConnectResult? = null
         try {
-            return carryOutLoad(p, load, command, start, deadline, ids, radio)
+            val answer = coroutineScope {
+                val pings = command?.takeIf { StartWait.pings(load, fromCommand = true) }?.let { c ->
+                    launch { StartWait.ping({ progress(c) }, { if (!start.sounded) pauseSystem(ConnectAction.PauseSystem(REASON_EXPIRED, null, c.commandId)) }) }
+                }
+                try {
+                    carryOutLoad(p, load, command, start, deadline, ids, radio)
+                } finally {
+                    pings?.cancel()
+                }
+            }
+            result = answer
+            return answer
         } catch (e: CancellationException) {
-            if (start.ended == Ended.Abandoned) withContext(NonCancellable) { p.abandonStart() }
+            if (start.ended == Ended.Abandoned || start.ended == Ended.Cancelled) withContext(NonCancellable) { p.abandonStart() }
+            unmarkFor(start)
             throw e
+        } finally {
+            if (load.play) startEnded(result ?: ConnectResult.failed(ConnectErrorCode.SUPERSEDED))
         }
     }
 
@@ -280,7 +329,7 @@ class PhoneExecutor(
         if (!loaded) {
             if (load.play && monoNow() >= deadline && live === start) end(Ended.Abandoned)
             finish(start)
-            if (command != null && load.play) clearRemoteStart()
+            unmarkFor(start)
             return endedWords(start) ?: if (radio) stationNotSaved() else notOnServer()
         }
         val result = if (!load.play) {
@@ -288,12 +337,14 @@ class PhoneExecutor(
         } else {
             when (val heard = awaitSound(p, start, deadline, radio)) {
                 Heard.Sound -> {
+                    start.sounded = true
                     if (!radio) settlePlace(p, load)
                     sounded()
                     ConnectResult.Ok
                 }
                 is Heard.Problem -> {
-                    clearRemoteStart()
+                    unmarkFor(start)
+                    if (p.now.value.playing) p.pauseQuietly()
                     ConnectResult.failed("not_playable", heard.words)
                 }
                 Heard.Gone -> stopped(p, start)
@@ -309,7 +360,7 @@ class PhoneExecutor(
     }
 
     private fun endedWords(start: Start): ConnectResult? = when (start.ended) {
-        Ended.Superseded -> ConnectResult.failed(ConnectErrorCode.SUPERSEDED)
+        Ended.Superseded, Ended.Cancelled -> ConnectResult.failed(ConnectErrorCode.SUPERSEDED)
         Ended.Expired -> ConnectResult.failed(ConnectErrorCode.TRANSFER_EXPIRED)
         Ended.Abandoned -> ConnectResult.failed(ConnectErrorCode.TARGET_SLOW)
         null -> null
@@ -317,15 +368,9 @@ class PhoneExecutor(
 
     /** A start that ended without sound: a person's newer play keeps everything; otherwise it is stopped. */
     private fun stopped(p: PhonePlayer, start: Start): ConnectResult {
-        clearRemoteStart()
+        unmarkFor(start)
         if (start.ended != Ended.Superseded) p.abandonStart()
         return endedWords(start) ?: ConnectResult.failed(ConnectErrorCode.TARGET_SLOW)
-    }
-
-    /** How long a move waits for sound from its arrival: the start wait, less what its expiry leaves. */
-    private fun waitFor(load: ConnectLoadTransfer): Long {
-        val expires = load.expiresAtServerMs ?: return startWaitMs
-        return minOf(startWaitMs, expires - serverNow() - EXPIRY_MARGIN_MS).coerceAtLeast(0)
     }
 
     /** Where the song is on the device the music comes from now, at [rate], kept inside its length when that is known. */
@@ -348,19 +393,27 @@ class PhoneExecutor(
     /**
      * Waits for the music to sound: a song once its place moved on 100 ms from the first steady
      * read (never more than the time passed, so a seek landing is not sound), a station once it
-     * played steadily for 300 ms. Gone when the start was let go or the wait ran out (then the
-     * start counts as abandoned).
+     * played steadily for 300 ms. A player error is a problem at once, and so is a player gone
+     * idle (not playing, not loading, no error) for [StartWait.IDLE_FAILS_MS]. Gone when the start
+     * was let go or the wait ran out (then the start counts as abandoned).
      */
     private suspend fun awaitSound(p: PhonePlayer, start: Start, deadline: Long, radio: Boolean): Heard {
         var base: SoundRead? = null
         var baseAt = 0L
         var steadySince: Long? = null
+        var idleSince: Long? = null
         while (true) {
             if (start.ended != null) return Heard.Gone
             val now = monoNow()
             val read = p.sounding()
             val problem = p.now.value.problem
             if (problem != null && !read.playing) return Heard.Problem(problem)
+            if (!read.playing && !read.buffering) {
+                val since = idleSince ?: now.also { idleSince = it }
+                if (now - since >= StartWait.IDLE_FAILS_MS) return Heard.Problem(null)
+            } else {
+                idleSince = null
+            }
             val steady = read.playing && !read.buffering
             when {
                 !steady -> {
@@ -408,15 +461,11 @@ class PhoneExecutor(
     }
 
     companion object {
-        /** The longest a move waits for sound here before it is stopped and answered as too slow. */
+        /** The longest a move waits for sound here, when its server names no give-up time, before it is stopped and answered as too slow. */
         const val START_WAIT_MS = 6_000L
 
         /** How long other commands that start the music wait before they answer anyway. */
         const val OK_WAIT_MS = 1_500L
-
-        /** A stored place taken here waits as long as the strip does before it gives up. */
-        const val LOCAL_WAIT_MS = 8_000L
-        const val EXPIRY_MARGIN_MS = 300L
         const val SOUND_POLL_MS = 50L
         const val SOUND_ADVANCE_MS = 100L
         const val SEEK_SLACK_MS = 500L

@@ -216,6 +216,7 @@ class ConnectApiTest {
             ConnectAction.PauseSystem("transfer_expired", "PC", commandId = "k1"),
             ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("a", "b"), startIndex = 1, positionMs = 3000, expiresAtServerMs = 99)),
             ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("a"), positionMs = 3000, positionAtServerMs = 1_700_000_000_000)),
+            ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("a"), expiresAtServerMs = 99, giveUpAtServerMs = 30_099)),
         )
         for (action in actions) assertEquals(action, ConnectAction.fromJson(action.toJson()))
         assertEquals(ConnectAction.Unknown("teleport"), ConnectAction.fromJson(Json.parseToJsonElement("""{"type":"teleport"}""").jsonObject))
@@ -229,6 +230,45 @@ class ConnectApiTest {
         } catch (e: IllegalArgumentException) {
             assertEquals(0, server.requestCount)
         }
+    }
+
+    @Test
+    fun aMoveCarriesWhenTheTargetGivesUp() {
+        val json = Json.parseToJsonElement("""{"type":"loadTransfer","queueTrackIds":["a"],"expiresAtServerMs":99,"giveUpAtServerMs":30099}""").jsonObject
+        assertEquals(30_099L, (ConnectAction.fromJson(json) as ConnectAction.LoadTransfer).load.giveUpAtServerMs)
+        val old = Json.parseToJsonElement("""{"type":"loadTransfer","queueTrackIds":["a"],"expiresAtServerMs":99}""").jsonObject
+        assertNull("an older server sends none", (ConnectAction.fromJson(old) as ConnectAction.LoadTransfer).load.giveUpAtServerMs)
+    }
+
+    @Test
+    fun aProgressAckSaysProgressAndNeverOk() = runBlocking {
+        server.enqueue(ok("""{"ok":false,"errorCode":"transfer_expired"}"""))
+        val reply = api().progress("m1", "phone")
+        assertEquals("transfer_expired", reply.errorCode)
+        val request = server.takeRequest()
+        assertEquals("octoConnectAck", request.url.pathSegments.last())
+        val body = Json.parseToJsonElement(request.body!!.utf8()).jsonObject
+        assertEquals("m1", body["commandId"]!!.jsonPrimitive.content)
+        assertEquals("phone", body["fromDeviceId"]!!.jsonPrimitive.content)
+        assertEquals("true", body["progress"]!!.jsonPrimitive.content)
+        assertFalse("a progress ack is never an answer", "ok" in body)
+    }
+
+    @Test
+    fun movesAndTakeHereReadForFortySecondsAndNeverLessThanTheClient() {
+        val phone = SubsonicClient(server.url("/"), Credentials("winters", "secret"), OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build())
+        assertEquals(40_000, phone.connectMoveHttp.readTimeoutMillis)
+        val computer = SubsonicClient(server.url("/"), Credentials("winters", "secret"), OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build())
+        assertEquals(60_000, computer.connectMoveHttp.readTimeoutMillis)
+        assertEquals(setOf("octoConnectTransfer", "octoConnectResume"), CONNECT_MOVE_ENDPOINTS)
+    }
+
+    @Test
+    fun aMoveAnsweredAfterTheClientsOwnReadTimeoutStillArrives() = runBlocking {
+        val quick = OkHttpClient.Builder().retryOnConnectionFailure(false).readTimeout(300, TimeUnit.MILLISECONDS).build()
+        val client = SubsonicClient(server.url("/"), Credentials("winters", "secret"), quick)
+        server.enqueue(MockResponse.Builder().addHeader("Content-Type", "application/json").body("""{"subsonic-response":{"status":"ok","version":"1.16.1","octoConnect":{"ok":true}}}""").headersDelay(800, TimeUnit.MILLISECONDS).build())
+        assertTrue(ConnectApi(client).transfer("pc", null, play = true).ok)
     }
 
     @Test

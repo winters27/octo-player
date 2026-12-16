@@ -25,6 +25,7 @@ import app.winters.octo.connect.RemoteChange
 import app.winters.octo.connect.RemoteFailure
 import app.winters.octo.connect.RemotePlayback
 import app.winters.octo.connect.SavedQueueOffer
+import app.winters.octo.connect.StartWait
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.SleepTimer
@@ -158,6 +159,7 @@ class DesktopConnect(
         startLocal = { load -> executor.startLocal(load) },
         takeSaved = ::takeSaved,
         abandonStart = { executor.abandon() },
+        cancelStartHere = { executor.cancel() },
     )
 
     val offer: StateFlow<ConnectOffer> get() = offers.offer
@@ -195,6 +197,9 @@ class DesktopConnect(
             startWaitMs = startWaitMs,
             soundWaitMs = soundWaitMs,
             strings = { strings() },
+            progress = controller::progress,
+            startBegan = offers::startBegan,
+            startEnded = offers::startEnded,
         )
         player.personStarts.listener = ::personPlayed
         controller.addViewListener { viewMono = monoNow() }
@@ -474,6 +479,7 @@ class DesktopConnect(
     }
 
     private fun remoteFailed(failure: RemoteFailure) {
+        if (ConnectWords.quiet(failure.result.errorCode)) return
         val words = ConnectWords.commandFailed(strings(), failure.result.errorCode, failure.device.name.ifEmpty { otherDevice() })
         val retry = failure.retry
         if (retry == null) say(words) else say(words, strings()["connect.retry"]) { scope.launch { retry() } }
@@ -514,6 +520,8 @@ class DesktopConnect(
             val slow = scope.launch {
                 delay(SLOW_MOVE_MS)
                 say(strings()["connect.moving_to", "device" to to])
+                delay(StartWait.STARTING_WORDS_MS - SLOW_MOVE_MS)
+                if (stripHidden()) say(ConnectWords.stillStarting(strings(), to.takeUnless { here }))
             }
             val result = try {
                 controller.transfer(toId, from)
@@ -524,7 +532,8 @@ class DesktopConnect(
                 if (!here) offers.movingTo(null)
             }
             if (!result.ok) {
-                val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName)
+                if (ConnectWords.quiet(result.errorCode)) return@launch
+                val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName, here = here)
                 if (ConnectWords.moveRetries(result.errorCode)) say(words, strings()["connect.retry"]) { moveTo(toId, from) } else say(words)
                 return@launch
             }

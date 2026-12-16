@@ -24,7 +24,9 @@ import app.winters.octo.subsonic.SubsonicException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -207,6 +209,8 @@ class ConnectOffersTest {
 
         override suspend fun ack(commandId: String, fromDeviceId: String?, ok: Boolean, errorCode: String?, message: String?) = ConnectAckReply(ok = true)
 
+        override suspend fun progress(commandId: String, fromDeviceId: String?) = ConnectAckReply(ok = true)
+
         override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean): ConnectTransferResult {
             transfers += toDeviceId to fromDeviceId
             return ConnectTransferResult(ok = true)
@@ -229,31 +233,49 @@ class ConnectOffersTest {
         val started: MutableList<ConnectLoadTransfer>,
         val taken: MutableList<SavedQueueOffer>,
         val abandoned: MutableList<Unit>,
-    )
+        val cancelled: MutableList<Unit>,
+    ) {
+        var startLocal: suspend () -> ConnectResult = { ConnectResult.Ok }
+    }
 
     private val base = 1_800_000_000_000L
     private val session = 1_799_990_000_000L
 
-    private fun TestScope.rig(startLocal: Boolean = true, clockReads: IntArray = IntArray(1), io: CoroutineContext = EmptyCoroutineContext): Rig {
+    private fun TestScope.rig(clockReads: IntArray = IntArray(1), io: CoroutineContext = EmptyCoroutineContext): Rig {
         val server = Server()
         val controller = ConnectController(backgroundScope, { server }, { ConnectResult.Ok }, { testScheduler.currentTime }, Random(1))
         val started = mutableListOf<ConnectLoadTransfer>()
         val taken = mutableListOf<SavedQueueOffer>()
         val abandoned = mutableListOf<Unit>()
+        val cancelled = mutableListOf<Unit>()
+        var rig: Rig? = null
         val offers = ConnectOffers(
             controller = controller,
             scope = backgroundScope,
             capabilities = { ConnectCapabilities(canReceivePlayback = true) },
-            startLocal = { started += it; startLocal },
+            startLocal = { started += it; rig!!.startLocal() },
             takeSaved = { taken += it },
             abandonStart = { abandoned += Unit },
+            cancelStartHere = { cancelled += Unit },
             wallNow = {
                 clockReads[0] += 1
                 base + testScheduler.currentTime
             },
             io = io,
         )
-        return Rig(server, controller, offers, started, taken, abandoned)
+        return Rig(server, controller, offers, started, taken, abandoned, cancelled).also { rig = it }
+    }
+
+    private fun localPlan() = ConnectResumeReply(ok = true, mode = ConnectResumeReply.LOCAL, action = ConnectLoadTransfer(queueTrackIds = listOf("s1")))
+
+    private fun Rig.startsFor(ms: Long, end: ConnectResult): suspend () -> ConnectResult = {
+        offers.startBegan(null)
+        try {
+            delay(ms)
+            end
+        } finally {
+            offers.startEnded(end)
+        }
     }
 
     private fun pc(
@@ -446,20 +468,191 @@ class ConnectOffersTest {
     }
 
     @Test
-    fun aMoveHereThatNeverSoundsGivesUpAfterEightSecondsAndStopsItsStart() = runTest {
+    fun nothingStartedIn8sSaysCantReach() = runTest {
         val r = rig()
         online(r, pc(live = false, playing = false, playedAt = base - 60_000))
-        r.server.reply = { ConnectResumeReply(ok = true, mode = ConnectResumeReply.LOCAL, action = ConnectLoadTransfer(queueTrackIds = listOf("s1"))) }
+        val never = CompletableDeferred<ConnectResumeReply>()
+        r.server.reply = { never.await() }
         r.offers.tap()
         runCurrent()
         advanceTimeBy(OfferRules.MOVING_GIVE_UP_MS - 100)
         runCurrent()
         assertTrue(r.abandoned.isEmpty())
+        assertTrue(r.offers.offer.value is ConnectOffer.Moving)
         advanceTimeBy(200)
         runCurrent()
-        assertEquals(1, r.abandoned.size)
-        assertEquals("connect.err_target_slow_here", offerNoticeKey(r.offers.notice.value!!.code))
+        assertTrue("nothing started, so nothing is stopped", r.abandoned.isEmpty())
+        assertEquals("the server or the stream did not answer", "connect.cant_reach", offerNoticeKey(r.offers.notice.value!!.code))
         assertFalse(r.offers.offer.value is ConnectOffer.Moving)
+        assertFalse("a late move for it is refused", r.controller.selfMoveInFlight)
+    }
+
+    @Test
+    fun stripGiveUpCancelledOnceALocalStartBegins() = runTest {
+        val r = rig()
+        online(r, pc(live = false, playing = false, playedAt = base - 60_000))
+        r.server.reply = { localPlan() }
+        r.startLocal = r.startsFor(12_000, ConnectResult.Ok)
+        r.offers.tap()
+        runCurrent()
+        advanceTimeBy(OfferRules.MOVING_GIVE_UP_MS + 100)
+        runCurrent()
+        assertTrue("a start that is loading is never given up by the strip", r.abandoned.isEmpty())
+        assertNull(r.offers.notice.value)
+        assertTrue(r.offers.offer.value is ConnectOffer.Moving)
+        advanceTimeBy(4_000)
+        runCurrent()
+        assertFalse(r.offers.offer.value is ConnectOffer.Moving)
+        assertNull("it sounded, so nothing is said", r.offers.notice.value)
+        assertTrue(r.abandoned.isEmpty())
+    }
+
+    @Test
+    fun aSelfRequestedMoveStartingHereCancelsTheGiveUpToo() = runTest {
+        val r = rig()
+        online(r, pc(live = false, playing = false, playedAt = base - 60_000))
+        val answer = CompletableDeferred<ConnectResumeReply>()
+        r.server.reply = { answer.await() }
+        r.offers.tap()
+        runCurrent()
+        advanceTimeBy(2_000)
+        r.offers.startBegan("c_me")
+        advanceTimeBy(OfferRules.MOVING_GIVE_UP_MS)
+        runCurrent()
+        assertTrue(r.abandoned.isEmpty())
+        assertNull(r.offers.notice.value)
+        r.offers.startEnded(ConnectResult.Ok)
+        answer.complete(ConnectResumeReply(ok = true, mode = ConnectResumeReply.MOVED))
+        runCurrent()
+        assertFalse(r.offers.offer.value is ConnectOffer.Moving)
+        assertNull(r.offers.notice.value)
+    }
+
+    @Test
+    fun aCappedMoveHereSaysThisDeviceTookTooLong() = runTest {
+        val local = rig()
+        online(local, pc(live = false, playing = false, playedAt = base - 60_000))
+        local.server.reply = { localPlan() }
+        local.startLocal = local.startsFor(30_000, ConnectResult.failed(ConnectErrorCode.TARGET_SLOW))
+        local.offers.tap()
+        runCurrent()
+        advanceTimeBy(30_100)
+        runCurrent()
+        assertEquals(OfferNotice(ConnectErrorCode.TARGET_SLOW, null), local.offers.notice.value)
+        assertEquals("connect.err_target_slow_here", offerNoticeKey(local.offers.notice.value!!.code))
+        assertFalse(local.offers.offer.value is ConnectOffer.Moving)
+
+        val moved = rig()
+        online(moved, pc(playedAt = base - 60_000))
+        moved.server.reply = {
+            moved.offers.startBegan("c_me")
+            delay(30_000)
+            moved.offers.startEnded(ConnectResult.failed(ConnectErrorCode.TARGET_SLOW))
+            ConnectResumeReply(errorCode = ConnectErrorCode.TARGET_SLOW)
+        }
+        moved.offers.tap()
+        runCurrent()
+        advanceTimeBy(30_100)
+        runCurrent()
+        assertEquals("never the name of the device the music came from", OfferNotice(ConnectErrorCode.TARGET_SLOW, null), moved.offers.notice.value)
+        assertEquals("a refused take-here stops any start for it", 1, moved.abandoned.size)
+    }
+
+    @Test
+    fun aLocalStartsOwnWordsShowAndANewerPlayHereSaysNothing() = runTest {
+        val r = rig()
+        online(r, pc(live = false, playing = false, playedAt = base - 60_000))
+        r.server.reply = { localPlan() }
+        r.startLocal = r.startsFor(1_000, ConnectResult.failed("not_playable", "This song can't play"))
+        r.offers.tap()
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(OfferNotice("not_playable", null, "This song can't play"), r.offers.notice.value)
+        r.startLocal = r.startsFor(1_000, ConnectResult.failed(ConnectErrorCode.SUPERSEDED))
+        r.offers.tap()
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertNull(r.offers.notice.value)
+        assertFalse(r.offers.offer.value is ConnectOffer.Moving)
+    }
+
+    @Test
+    fun aMoveArrivingHereShowsStartingAndOffersNoMoveHere() = runTest {
+        val r = rig()
+        online(r, pc())
+        assertTrue(r.offers.offer.value is ConnectOffer.Playing)
+        r.offers.startBegan("c_pc")
+        assertEquals(ConnectOffer.Moving(null), r.offers.offer.value)
+        assertTrue("a start here counts as playing here", r.offers.input().selfPlaying)
+        r.offers.startEnded(ConnectResult.Ok)
+        assertFalse(r.offers.offer.value is ConnectOffer.Moving)
+    }
+
+    @Test
+    fun startingWordsShowAfter3s() = runTest {
+        val r = rig()
+        online(r, pc())
+        r.offers.startBegan("c_pc")
+        advanceTimeBy(2_900)
+        runCurrent()
+        assertEquals(ConnectOffer.Moving(null, slow = false), r.offers.offer.value)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(ConnectOffer.Moving(null, slow = true), r.offers.offer.value)
+        r.offers.startEnded(ConnectResult.Ok)
+
+        r.offers.movingTo("TV")
+        advanceTimeBy(2_900)
+        runCurrent()
+        assertEquals(ConnectOffer.Moving("TV", slow = false), r.offers.offer.value)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(ConnectOffer.Moving("TV", slow = true), r.offers.offer.value)
+    }
+
+    @Test
+    fun cancelStopsTheStartQuietly() = runTest {
+        val r = rig()
+        online(r, pc(live = false, playing = false, playedAt = base - 60_000))
+        r.server.reply = { localPlan() }
+        r.startLocal = {
+            r.offers.startBegan(null)
+            try {
+                awaitCancellation()
+            } finally {
+                r.offers.startEnded(ConnectResult.failed(ConnectErrorCode.SUPERSEDED))
+            }
+        }
+        r.offers.tap()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(r.offers.offer.value is ConnectOffer.Moving)
+        r.offers.cancelStart()
+        runCurrent()
+        assertEquals("the start here is stopped", 1, r.cancelled.size)
+        assertFalse(r.offers.offer.value is ConnectOffer.Moving)
+        assertNull("no failure words", r.offers.notice.value)
+        assertFalse("a late move for it is refused", r.controller.selfMoveInFlight)
+        assertTrue("the music stays where it was", r.offers.offer.value is ConnectOffer.Resume)
+        advanceTimeBy(OfferRules.MOVING_GIVE_UP_MS)
+        runCurrent()
+        assertNull(r.offers.notice.value)
+        assertTrue(r.abandoned.isEmpty())
+    }
+
+    @Test
+    fun cancelOnAControllerDrivenMoveStopsItQuietly() = runTest {
+        val r = rig()
+        online(r, pc())
+        r.offers.startBegan("c_pc")
+        assertEquals(ConnectOffer.Moving(null), r.offers.offer.value)
+        r.offers.cancelStart()
+        assertEquals(1, r.cancelled.size)
+        assertTrue("the strip lets the start go at once", r.offers.offer.value is ConnectOffer.Playing)
+        r.offers.startEnded(ConnectResult.failed(ConnectErrorCode.SUPERSEDED))
+        runCurrent()
+        assertNull(r.offers.notice.value)
+        assertTrue(r.offers.offer.value is ConnectOffer.Playing)
     }
 
     @Test
@@ -470,6 +663,7 @@ class ConnectOffersTest {
         r.offers.tap()
         runCurrent()
         assertEquals(OfferNotice(ConnectErrorCode.NO_PLACE, "Home PC"), r.offers.notice.value)
+        assertTrue("a refusal before any start stops nothing", r.abandoned.isEmpty())
         r.server.reply = { ConnectResumeReply(errorCode = ConnectErrorCode.CHANGED) }
         r.offers.tap()
         runCurrent()

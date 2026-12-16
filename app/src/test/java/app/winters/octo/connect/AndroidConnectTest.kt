@@ -83,6 +83,14 @@ class AndroidConnectTest {
             return ackReply
         }
 
+        val progress = CopyOnWriteArrayList<String>()
+        @Volatile var progressReply = ConnectAckReply(ok = true)
+
+        override suspend fun progress(commandId: String, fromDeviceId: String?): ConnectAckReply {
+            progress += commandId
+            return progressReply
+        }
+
         override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean) = transferReply()
 
         override suspend fun resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities): ConnectResumeReply {
@@ -662,7 +670,7 @@ class AndroidConnectTest {
     fun localStartClaimsPlaybackUntilAPlayingReport() {
         val rig = rig()
         val started = runBlocking { rig.connect.executor.startLocal(ConnectLoadTransfer(queueTrackIds = listOf("s1"), positionMs = 5_000)) }
-        assertTrue(started)
+        assertTrue(started.ok)
         eventually { rig.transport.reports.any { it.playing && it.explicitPlay } }
         val claimed = rig.transport.reports.indexOfFirst { it.playing && it.explicitPlay }
         Thread.sleep(100)

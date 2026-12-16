@@ -115,6 +115,8 @@ class DesktopConnectTest {
             return ConnectAckReply(ok = ackError == null, errorCode = ackError)
         }
 
+        override suspend fun progress(commandId: String, fromDeviceId: String?) = ConnectAckReply(ok = true)
+
         override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean): ConnectTransferResult {
             transfers += toDeviceId
             onTransfer(toDeviceId)
@@ -564,7 +566,7 @@ class DesktopConnectTest {
         val take = scope.async { r.connect.executor.startLocal(ConnectLoadTransfer(queueTrackIds = listOf("s1", "s2"))) }
         Thread.sleep(200)
         r.connect.executor.abandon()
-        assertFalse(runBlocking { take.await() })
+        assertFalse(runBlocking { take.await() }.ok)
         Thread.sleep(200)
         assertTrue("the music already playing goes on", r.player.state.value.playing)
         assertEquals("s5", r.player.state.value.current?.song?.id)
@@ -579,7 +581,7 @@ class DesktopConnectTest {
         val second = scope.async { r.connect.executor.startLocal(load(listOf("s4", "s5"))) }
         assertEquals(listOf(false, "superseded"), r.answer(first).drop(2))
         opening!!.sounding.value = true
-        assertTrue(runBlocking { second.await() })
+        assertTrue(runBlocking { second.await() }.ok)
         assertEquals("s4", r.player.state.value.current?.song?.id)
         r.abandonChangesNothing()
     }
@@ -640,7 +642,7 @@ class DesktopConnectTest {
     @Test
     fun localStartClaimsPlaybackUntilAPlayingReport() {
         val r = rig()
-        assertTrue(runBlocking { r.connect.executor.startLocal(load(listOf("s1", "s2"), positionMs = 5_000)) })
+        assertTrue(runBlocking { r.connect.executor.startLocal(load(listOf("s1", "s2"), positionMs = 5_000)) }.ok)
         waitFor { r.transport.reports.any { it.playing } }
         assertTrue("the first playing report claims the music", r.transport.reports.first { it.playing }.explicitPlay)
         val seen = r.transport.reports.size
@@ -857,6 +859,29 @@ class DesktopConnectTest {
         assertFalse(ConnectWords.commandFailed(ru, "stale_revision", "Pixel").contains("Queue"))
         assertTrue(ConnectWords.moved(ru, ConnectTransferResult(ok = true, skippedLocalCount = 3), "Pixel", "Desk").contains("Pixel"))
         assertEquals("Играет на этом компьютере", ConnectWords.moved(ru, ConnectTransferResult(ok = true), "DESKTOP-K85C9O9", "Pixel", here = true))
+    }
+
+    @Test
+    fun startingWordsShowAfter3s() {
+        val en = OctoStrings.current
+        assertEquals("Moving playback here...", ConnectWords.movingTitle(en, ConnectOffer.Moving(null)))
+        assertEquals("Still starting here...", ConnectWords.movingTitle(en, ConnectOffer.Moving(null, slow = true)))
+        assertEquals("Moving playback to Pixel...", ConnectWords.movingTitle(en, ConnectOffer.Moving("Pixel")))
+        assertEquals("Still starting on Pixel...", ConnectWords.movingTitle(en, ConnectOffer.Moving("Pixel", slow = true)))
+        OctoStrings.setLocale(OctoLocale.Ru)
+        assertEquals("Еще идет запуск на устройстве «Pixel»...", ConnectWords.movingTitle(OctoStrings.current, ConnectOffer.Moving("Pixel", slow = true)))
+    }
+
+    @Test
+    fun aMoveHereTooSlowNeverNamesADeviceAndAChosenChangeSaysNothing() {
+        val en = OctoStrings.current
+        val here = "This device took too long to start, so the music stayed where it was."
+        assertEquals(here, ConnectWords.moveFailed(en, "target_slow", "Desk", "Pixel", here = true))
+        assertEquals(here, ConnectWords.offerNotice(en, app.winters.octo.connect.OfferNotice("target_slow", null), "Desk"))
+        assertEquals("Song can't play", ConnectWords.offerNotice(en, app.winters.octo.connect.OfferNotice("not_playable", null, "Song can't play"), "Desk"))
+        assertTrue(ConnectWords.quiet("superseded"))
+        assertTrue(ConnectWords.quiet("changed"))
+        assertFalse(ConnectWords.quiet("target_slow"))
     }
 
     @Test

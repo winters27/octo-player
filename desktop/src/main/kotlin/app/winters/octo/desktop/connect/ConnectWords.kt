@@ -3,12 +3,14 @@
 // ages and places the strip shows.
 package app.winters.octo.desktop.connect
 
+import app.winters.octo.connect.ConnectOffer
 import app.winters.octo.connect.ConnectView
 import app.winters.octo.connect.OfferNotice
 import app.winters.octo.connect.offerNoticeKey
 import app.winters.octo.desktop.library.lengthText
 import app.winters.octo.i18n.OctoCatalog
 import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.subsonic.ConnectErrorCode
 import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.ConnectTransferResult
 
@@ -29,7 +31,22 @@ fun devicesWords(view: ConnectView, moving: String?): DevicesWords? {
 }
 
 object ConnectWords {
-    fun moveFailed(strings: OctoCatalog, code: String?, to: String, from: String): String = when (code) {
+    /** Whether a move or command that ended with [code] says nothing: the person changed the music by choice. */
+    fun quiet(code: String?): Boolean = code == ConnectErrorCode.SUPERSEDED || code == ConnectErrorCode.CHANGED
+
+    /** A move still starting after 3 s: here when [device] is null, else on [device]. */
+    fun stillStarting(strings: OctoCatalog, device: String?): String =
+        device?.let { strings["connect.starting_on", "device" to it] } ?: strings["connect.starting_here"]
+
+    /** The strip's first line for a move in flight: moving, then still starting once it is slow. */
+    fun movingTitle(strings: OctoCatalog, offer: ConnectOffer.Moving): String {
+        if (offer.slow) return stillStarting(strings, offer.name)
+        return offer.name?.let { strings["connect.moving_to", "device" to it] } ?: strings["connect.moving_here"]
+    }
+
+    /** A move that failed: a move here too slow to start says so of this device, never by name. */
+    fun moveFailed(strings: OctoCatalog, code: String?, to: String, from: String, here: Boolean = false): String = when (code) {
+        ConnectErrorCode.TARGET_SLOW -> if (here) strings["connect.err_target_slow_here"] else strings["connect.err_target_slow", "device" to to]
         "target_unresponsive", "target_offline", "target_busy", "target_failed", "target_cannot_play", "timeout" -> strings["connect.err_unresponsive", "device" to to]
         "autoplay_blocked" -> strings["connect.err_autoplay", "device" to to]
         "all_tracks_local" -> strings["connect.err_local_only", "from" to from, "device" to to]
@@ -39,7 +56,6 @@ object ConnectWords {
         "already_there" -> strings["connect.err_already_there", "device" to to]
         "source_offline" -> strings["connect.err_source_offline", "from" to from]
         "transfer_expired" -> strings["connect.err_too_late", "device" to to]
-        "target_slow" -> strings["connect.err_target_slow", "device" to to]
         "not_connected", "signed_out" -> strings["connect.err_reconnecting"]
         "rate_limited" -> strings["connect.err_rate_limited"]
         "unreachable" -> strings["connect.err_unreachable"]
@@ -94,10 +110,11 @@ object ConnectWords {
     /** A place in a song as the clock shows it: "1:07", "0:00" at the start. */
     fun place(positionMs: Long): String = lengthText((positionMs / 1_000).toInt()).ifEmpty { "0:00" }
 
-    /** The words a take-here notice shows on the strip: its own catalog words, else a move's. */
+    /** The words a take-here notice shows on the strip: the player's own, its catalog words, else a move's. */
     fun offerNotice(strings: OctoCatalog, notice: OfferNotice, here: String): String {
+        notice.message?.takeIf { it.isNotBlank() }?.let { return it }
         val device = notice.device?.ifBlank { null } ?: strings["connect.devices"]
-        return offerNoticeKey(notice.code)?.let { strings[it, "device" to device] } ?: moveFailed(strings, notice.code, here, device)
+        return offerNoticeKey(notice.code)?.let { strings[it, "device" to device] } ?: moveFailed(strings, notice.code, here, device, here = true)
     }
 
     /** What a device is doing, under its name: the song, paused, idle or reconnecting. */

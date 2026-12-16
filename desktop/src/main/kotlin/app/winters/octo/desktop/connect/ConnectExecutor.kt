@@ -6,7 +6,9 @@
 // goes quiet before it answers. A queue taken over is saved once it sounds.
 package app.winters.octo.desktop.connect
 
+import app.winters.octo.connect.ConnectPublisher
 import app.winters.octo.connect.ConnectResult
+import app.winters.octo.connect.StartWait
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.QueueEntry
@@ -17,6 +19,7 @@ import app.winters.octo.desktop.queue.ServerQueueSync
 import app.winters.octo.i18n.OctoCatalog
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.isRadio
+import app.winters.octo.subsonic.ConnectAckReply
 import app.winters.octo.subsonic.ConnectAction
 import app.winters.octo.subsonic.ConnectCommand
 import app.winters.octo.subsonic.ConnectErrorCode
@@ -47,8 +50,11 @@ sealed class StartOrigin {
     data object Local : StartOrigin()
 }
 
-/** How a start ended before it sounded: a newer play took over (nothing is stopped), or it was given up (it is stopped). */
-private enum class StartEnd { Superseded, GivenUp }
+/**
+ * How a start ended before it sounded: a newer play took over (nothing is stopped), it was given
+ * up (it is stopped), or the person cancelled it (it is stopped, and answered as superseded).
+ */
+private enum class StartEnd { Superseded, GivenUp, Cancelled }
 
 class ConnectExecutor(
     private val player: DesktopPlayer,
@@ -58,7 +64,7 @@ class ConnectExecutor(
     private val song: suspend (String) -> Song?,
     private val station: suspend (stationId: String?, stationUuid: String?) -> Song?,
     private val queueRevision: () -> Long,
-    private val markRemoteStart: () -> Unit,
+    private val markRemoteStart: (windowMs: Long) -> Unit,
     private val clearRemoteStart: () -> Unit,
     private val claimPlayback: () -> Unit,
     private val enabled: () -> Boolean,
@@ -71,11 +77,17 @@ class ConnectExecutor(
     private val soundWaitMs: Long = START_WAIT_MS,
     private val monoNow: () -> Long = { System.nanoTime() / 1_000_000 },
     private val strings: () -> OctoCatalog = { OctoStrings.current },
+    private val progress: suspend (ConnectCommand) -> ConnectAckReply? = { null },
+    private val startBegan: (fromDeviceId: String?) -> Unit = {},
+    private val startEnded: (ConnectResult) -> Unit = {},
+    private val localWaitMs: Long = StartWait.LOCAL_GIVE_UP_MS,
 ) {
     @Volatile private var generation = 0L
     @Volatile private var ended = StartEnd.Superseded
     @Volatile private var startCommandId: String? = null
     @Volatile private var inFlightGeneration = -1L
+    @Volatile private var soundedGeneration = -1L
+    @Volatile private var markedGeneration = -1L
 
     suspend fun run(command: ConnectCommand): ConnectResult {
         val action = command.action
@@ -144,20 +156,39 @@ class ConnectExecutor(
     /** After a drop, the server says another device took over meanwhile: stop here as if told. */
     fun playingElsewhere(by: String) = pauseSystem(ConnectAction.PauseSystem(REASON_ELSEWHERE, by))
 
-    /** The person started a play here: a start still on its way is let go, touching nothing. */
+    /**
+     * The person started a play here: a start still on its way is let go, touching nothing, and
+     * the next play here is the person's at once.
+     */
     fun supersede() {
         ended = StartEnd.Superseded
         startCommandId = null
         generation += 1
+        unmark()
     }
 
     /** A start still on its way is given up: it is stopped even while it is still opening. */
-    fun abandon() {
+    fun abandon() = stopInFlight(StartEnd.GivenUp)
+
+    /** The person cancelled a start here: it is stopped and answered as superseded, with no words. */
+    fun cancel() = stopInFlight(StartEnd.Cancelled)
+
+    private fun stopInFlight(why: StartEnd) {
         val gen = generation
-        ended = StartEnd.GivenUp
+        ended = why
         startCommandId = null
         generation += 1
+        unmark()
         if (inFlightGeneration == gen) stopStart()
+    }
+
+    private fun unmark() {
+        markedGeneration = -1L
+        clearRemoteStart()
+    }
+
+    private fun unmarkFor(gen: Long) {
+        if (markedGeneration == gen) unmark()
     }
 
     private fun soundingOrWaiting(): Boolean = player.state.value.let { it.playing || it.buffering }
@@ -180,7 +211,7 @@ class ConnectExecutor(
     }
 
     private suspend fun starting(start: () -> Unit): ConnectResult {
-        markRemoteStart()
+        markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
         player.personStarts.unprompted(start)
         return started()
     }
@@ -278,36 +309,59 @@ class ConnectExecutor(
         return startLoad(load, StartOrigin.Command(command))
     }
 
-    /** Starts a take-here planned for this computer; true once it sounds. */
-    suspend fun startLocal(load: ConnectLoadTransfer): Boolean = startLoad(load, StartOrigin.Local).ok
+    /** Starts a take-here planned for this computer; the result says whether it sounded, and why not. */
+    suspend fun startLocal(load: ConnectLoadTransfer): ConnectResult = startLoad(load, StartOrigin.Local)
 
     /**
-     * Loads [load] and, when it should play, answers once it sounds: within the wait the command
-     * still has (at most [soundWaitMs]), else the start is stopped and answered as too slow. A
-     * start a newer one or a person's play took over answers superseded and stops nothing.
+     * Loads [load] and, when it should play, answers once it sounds. A move from a server that
+     * names its give-up time waits while it makes progress until just before then, telling the
+     * server every 2 s that it goes on; a take-here planned here waits [localWaitMs]; a move from
+     * an older server waits what its expiry leaves (at most [soundWaitMs]). Past the wait the
+     * start is stopped and answered as too slow. A start a newer one or a person's play took over
+     * answers superseded and stops nothing.
      */
     suspend fun startLoad(load: ConnectLoadTransfer, origin: StartOrigin): ConnectResult {
         val arrived = monoNow()
         val command = (origin as? StartOrigin.Command)?.command
         supersede()
         val gen = generation
+        var result: ConnectResult? = null
+        if (load.play) startBegan(command?.fromDeviceId)
+        val pings = command?.takeIf { StartWait.pings(load, fromCommand = true) }?.let { c ->
+            scope.launch { StartWait.ping({ progress(c) }, { expiredByServer(c.commandId, gen) }) }
+        }
         try {
             startCommandId = command?.commandId
-            if (command != null) markRemoteStart() else claimPlayback()
-            val wait = load.expiresAtServerMs?.takeIf { command != null }?.let { minOf(soundWaitMs, it - serverNow() - EXPIRY_MARGIN_MS) } ?: soundWaitMs
+            if (command != null) {
+                markRemoteStart(if (load.play) ConnectPublisher.TRANSFER_START_HOLD_MS else ConnectPublisher.REMOTE_START_WINDOW_MS)
+                markedGeneration = gen
+            } else {
+                claimPlayback()
+            }
+            val wait = StartWait.waitMs(load, command != null, serverNow(), soundWaitMs, localWaitMs)
             val outcome = CompletableDeferred<ConnectResult>()
             val job = scope.launch { outcome.complete(load(load, gen, command)) }
             val left = (wait - (monoNow() - arrived)).coerceAtLeast(0)
-            val result = withTimeoutOrNull(left) { outcome.await() } ?: timedOut(gen)
-            if (!result.ok) {
+            val answer = withTimeoutOrNull(left) { outcome.await() } ?: timedOut(gen)
+            if (!answer.ok) {
                 job.cancel()
-                clearRemoteStart()
+                unmarkFor(gen)
             }
             if (generation == gen) startCommandId = null
-            return result
+            result = answer
+            return answer
         } finally {
+            pings?.cancel()
             if (inFlightGeneration == gen) inFlightGeneration = -1L
+            if (result == null) unmarkFor(gen)
+            if (load.play) startEnded(result ?: ConnectResult.failed(ConnectErrorCode.SUPERSEDED))
         }
+    }
+
+    /** The server answered a progress ping that the move [commandId] expired: it stops, unless it already sounded. */
+    private fun expiredByServer(commandId: String, gen: Long) {
+        if (soundedGeneration == gen) return
+        pauseSystem(ConnectAction.PauseSystem(REASON_EXPIRED, null, commandId))
     }
 
     private fun timedOut(gen: Long): ConnectResult {
@@ -320,7 +374,7 @@ class ConnectExecutor(
     }
 
     private fun endedEarly(): ConnectResult =
-        ConnectResult.failed(if (ended == StartEnd.Superseded) ConnectErrorCode.SUPERSEDED else ConnectErrorCode.TARGET_SLOW)
+        ConnectResult.failed(if (ended == StartEnd.GivenUp) ConnectErrorCode.TARGET_SLOW else ConnectErrorCode.SUPERSEDED)
 
     private suspend fun load(load: ConnectLoadTransfer, gen: Long, command: ConnectCommand?): ConnectResult {
         fun stillWanted() = generation == gen
@@ -376,16 +430,25 @@ class ConnectExecutor(
      * Waits until the music sounds: a song once its place moved on by [SOUND_ADVANCE_MS] from a
      * first look that was playing and not waiting (a jump further than the time gone is a seek
      * landing, not sound), a station once it plays without waiting for [RADIO_HOLD_MS]. After
-     * sound, a place more than [LEFTOVER_SEEK_MS] off is put right with one seek.
+     * sound, a place more than [LEFTOVER_SEEK_MS] off is put right with one seek. A player error
+     * fails it at once, and a player gone idle (not playing, not loading, no error) for
+     * [StartWait.IDLE_FAILS_MS]; both leave the songs loaded and paused.
      */
     private suspend fun awaitSound(gen: Long, radio: Boolean, load: ConnectLoadTransfer?): ConnectResult {
         var base: Pair<Long, Long>? = null
+        var idleSince: Long? = null
         while (true) {
             if (generation != gen) return endedEarly()
             val state = player.state.value
             val problem = state.problem
             if (!state.playing && problem != null) return ConnectResult.failed("not_playable", problem.words)
             val now = monoNow()
+            if (!state.playing && !state.buffering) {
+                val since = idleSince ?: now.also { idleSince = it }
+                if (now - since >= StartWait.IDLE_FAILS_MS) return ConnectResult.failed("not_playable")
+            } else {
+                idleSince = null
+            }
             if (state.playing && state.soundPlaying && !state.buffering) {
                 val position = player.positionMs()
                 val first = base
@@ -395,9 +458,9 @@ class ConnectExecutor(
                     val gone = now - first.second
                     val advance = position - first.first
                     when {
-                        radio && gone >= RADIO_HOLD_MS -> return soundedNow(load)
+                        radio && gone >= RADIO_HOLD_MS -> return soundedNow(load, gen)
                         !radio && advance > gone + SEEK_LANDING_MS -> base = position to now
-                        !radio && advance >= SOUND_ADVANCE_MS -> return soundedNow(load)
+                        !radio && advance >= SOUND_ADVANCE_MS -> return soundedNow(load, gen)
                     }
                 }
             } else {
@@ -407,7 +470,8 @@ class ConnectExecutor(
         }
     }
 
-    private fun soundedNow(load: ConnectLoadTransfer?): ConnectResult {
+    private fun soundedNow(load: ConnectLoadTransfer?, gen: Long): ConnectResult {
+        soundedGeneration = gen
         if (load?.positionAtServerMs != null) {
             val wanted = placeNow(load)
             val length = player.state.value.durationMs
@@ -457,9 +521,8 @@ class ConnectExecutor(
         /** How long a command other than a move waits to see the music start before it answers. */
         const val COMMAND_WAIT_MS = 1_500L
 
-        /** The longest a move here waits for sound. */
+        /** The longest a move here waits for sound when its server names no give-up time. */
         const val START_WAIT_MS = 6_000L
-        const val EXPIRY_MARGIN_MS = 300L
         const val SOUND_POLL_MS = 50L
         const val SOUND_ADVANCE_MS = 100L
         const val SEEK_LANDING_MS = 500L

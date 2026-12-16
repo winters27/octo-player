@@ -42,6 +42,10 @@ const val CONNECT_QUEUE_ROWS_MAX = 40
 internal const val CONNECT_IDLE_SECONDS = 45L
 internal const val CONNECT_EVENTS = "octoConnectEvents"
 
+/** A move waits on the server while the target starts, up to its 32 s cap: these calls read for 40 s. */
+internal const val CONNECT_MOVE_READ_MS = 40_000L
+internal val CONNECT_MOVE_ENDPOINTS = setOf("octoConnectTransfer", "octoConnectResume")
+
 /** Server error codes after which reconnecting cannot help: the sign-in is wrong or gone. */
 val CONNECT_STOP_CODES: Set<Int> = setOf(40, 41, 43, 44, 50)
 
@@ -341,6 +345,7 @@ data class ConnectLoadTransfer(
     val skippedCurrentTitle: String? = null,
     val expiresAtServerMs: Long? = null,
     val positionAtServerMs: Long? = null,
+    val giveUpAtServerMs: Long? = null,
 )
 
 /** Every action a device can be asked to carry out: by another device, or by the server itself. */
@@ -621,6 +626,9 @@ interface ConnectTransport {
     suspend fun report(report: ConnectReport): ConnectStateReply
     suspend fun command(targetDeviceId: String, commandId: String, action: ConnectAction): ConnectCommandReply
     suspend fun ack(commandId: String, fromDeviceId: String?, ok: Boolean, errorCode: String?, message: String?): ConnectAckReply
+
+    /** Tells the server the move [commandId] is still starting here, so it keeps waiting (octoConnect 2 only). */
+    suspend fun progress(commandId: String, fromDeviceId: String?): ConnectAckReply
     suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean): ConnectTransferResult
 
     /** Takes the music of the install [fromBaseDeviceId] here (octoConnect 2 only). */
@@ -705,6 +713,15 @@ class ConnectApi(private val client: SubsonicClient) : ConnectTransport {
             put("ok", ok)
             errorCode?.let { put("errorCode", it) }
             message?.let { put("message", it) }
+        }
+        return connectJson.decodeFromJsonElement(client.postConnect("octoConnectAck", body.toString()))
+    }
+
+    override suspend fun progress(commandId: String, fromDeviceId: String?): ConnectAckReply {
+        val body = buildJsonObject {
+            put("commandId", commandId)
+            fromDeviceId?.let { put("fromDeviceId", it) }
+            put("progress", true)
         }
         return connectJson.decodeFromJsonElement(client.postConnect("octoConnectAck", body.toString()))
     }

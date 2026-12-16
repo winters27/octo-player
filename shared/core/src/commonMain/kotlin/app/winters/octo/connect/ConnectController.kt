@@ -5,6 +5,7 @@
 // after another and answered.
 package app.winters.octo.connect
 
+import app.winters.octo.subsonic.ConnectAckReply
 import app.winters.octo.subsonic.ConnectAction
 import app.winters.octo.subsonic.ConnectCapabilities
 import app.winters.octo.subsonic.ConnectCommand
@@ -254,6 +255,20 @@ class ConnectController(
             ConnectResumeReply(errorCode = ConnectErrorCode.UNREACHABLE)
         } finally {
             selfMoves.remove(token)
+        }
+    }
+
+    /**
+     * Tells the server the move [command] is still starting here. Its answer goes back to the
+     * caller only, never to the command worker or the unknown-command listeners; null when it
+     * could not be sent.
+     */
+    suspend fun progress(command: ConnectCommand): ConnectAckReply? {
+        val t = transport() ?: return null
+        return try {
+            t.progress(command.commandId, command.fromDeviceId)
+        } catch (e: SubsonicException) {
+            null
         }
     }
 
