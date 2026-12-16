@@ -54,7 +54,6 @@ struct DevicesSheet: View {
     @State private var language = LanguageState.shared
     @State private var airPlay = AirPlayTrigger()
     @State private var route = AudioRoute()
-    @State private var choosing: ConnectDevice?
 
     var body: some View {
         let words = OctoStrings.shared.forLocale(language.locale)
@@ -75,7 +74,8 @@ struct DevicesSheet: View {
                 section("AirPlay") {
                     Button { airPlay.open() } label: {
                         row(icon: .cast, name: "AirPlay", detail: route.elsewhere.map { "Playing on \($0)" } ?? "Playing on this iPhone",
-                            hint: nil, badge: nil)
+                            badge: nil)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
                     }
                     .buttonStyle(PressScale())
                 }
@@ -83,13 +83,6 @@ struct DevicesSheet: View {
             .padding(20)
         }
         .background(HiddenRoutePicker(trigger: airPlay).frame(width: 1, height: 1).accessibilityHidden(true))
-        .confirmationDialog(choosing?.name ?? "", isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
-                            titleVisibility: .visible) {
-            if let device = choosing {
-                Button(words.get("connect.control")) { connect.state.control(device.deviceId); dismiss() }
-                Button(words.get("connect.move_there")) { connect.state.moveTo(device.deviceId); dismiss() }
-            }
-        }
     }
 
     private func statusLine(_ words: OctoCatalog) -> String {
@@ -146,39 +139,69 @@ struct DevicesSheet: View {
         }
     }
 
+    @ViewBuilder
     private func deviceRow(_ device: ConnectDevice, words: OctoCatalog, isMe: Bool) -> some View {
         let choice = connect.state.choice(for: device)
-        let hint: String? = switch choice.hint {
-        case .none: nil
+        let action: String? = switch choice.hint {
         case .control: words.get("connect.control")
-        case .controlling: words.get("connect.controlling")
         case .moveHere: words.get("connect.move_here")
         case .moveTo: words.get("connect.move_to", ["device": device.name])
+        case .none, .controlling, .playingHere: nil
+        }
+        let status: String? = switch choice.hint {
+        case .controlling: words.get("connect.controlling")
         case .playingHere: words.get("connect.playing_here")
+        case .none, .control, .moveHere, .moveTo: nil
         }
-        let moving = connect.state.moving == device.name
-        return Button {
-            switch choice.tap {
-            case .none: return
-            case .control: connect.state.control(device.deviceId)
-            case .moveThere: connect.state.moveTo(device.deviceId)
-            case .moveHere: connect.state.moveHere()
-            case .choose: return choosing = device
+        let face = row(icon: platformIcon(device.platform), name: device.name, detail: ConnectWords.subtitle(words, device), status: status,
+                       action: action, badge: isMe ? words.get("connect.this_device") : nil, lit: choice.hint == .controlling,
+                       playing: device.online && device.playing, busy: connect.state.moving == device.name)
+        if choice.tap == .choose {
+            VStack(alignment: .leading, spacing: 0) {
+                face
+                HStack(spacing: 8) {
+                    Button { connect.state.control(device.deviceId); dismiss() } label: { chip(words.get("connect.control"), strong: true) }
+                        .buttonStyle(PressScale())
+                    Button { connect.state.moveTo(device.deviceId); dismiss() } label: { chip(words.get("connect.move_there"), strong: false) }
+                        .buttonStyle(PressScale())
+                }
+                .padding(.leading, 52)
+                .padding(.bottom, 12)
             }
-            dismiss()
-        } label: {
-            row(icon: platformIcon(device.platform), name: device.name, detail: ConnectWords.subtitle(words, device), hint: hint,
-                badge: isMe ? words.get("connect.this_device") : nil, lit: choice.hint == .controlling, busy: moving)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+        } else {
+            Button {
+                switch choice.tap {
+                case .none, .choose: return
+                case .control: connect.state.control(device.deviceId)
+                case .moveThere: connect.state.moveTo(device.deviceId)
+                case .moveHere: connect.state.moveHere()
+                }
+                dismiss()
+            } label: {
+                face.background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+            }
+            .buttonStyle(PressScale())
+            .disabled(choice.tap == .none)
+            .opacity(device.online || isMe ? 1 : 0.6)
         }
-        .buttonStyle(PressScale())
-        .disabled(choice.tap == .none)
-        .opacity(device.online || isMe ? 1 : 0.6)
     }
 
-    private func row(icon: OctoIcon, name: String, detail: String, hint: String?, badge: String?, lit: Bool = false,
-                     busy: Bool = false) -> some View {
+    private func chip(_ words: String, strong: Bool) -> some View {
+        Text(words)
+            .font(.octoCaption.weight(.semibold))
+            .foregroundStyle(strong ? OctoColor.textPrimary : OctoColor.textSecondary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(.white.opacity(strong ? 0.14 : 0.07)))
+    }
+
+    private func row(icon: OctoIcon, name: String, detail: String, status: String? = nil, action: String? = nil, badge: String?,
+                     lit: Bool = false, playing: Bool = false, busy: Bool = false) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            IconView(icon, size: 20, color: lit ? OctoColor.accent : OctoColor.textPrimary)
+            IconView(icon, size: 20, color: lit || playing ? OctoColor.accent : OctoColor.textPrimary)
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -199,23 +222,28 @@ struct DevicesSheet: View {
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let hint {
-                    Text(hint)
+                if let status {
+                    Text(status)
                         .font(.octoCaption.weight(.semibold))
                         .foregroundStyle(lit ? OctoColor.accent : OctoColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if let action {
+                    chip(action, strong: true)
+                        .padding(.top, 6)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if busy {
                 ProgressView().tint(.white)
-            } else if lit {
+                    .frame(width: 28, height: 28)
+            } else if playing {
                 IconView(.check, size: 16, color: OctoColor.accent)
+                    .frame(width: 28, height: 28)
             }
         }
         .padding(12)
         .contentShape(Rectangle())
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
         .accessibilityElement(children: .combine)
     }
 
@@ -299,6 +327,7 @@ struct ControllingStrip: View {
             }
             .buttonStyle(PressScale())
             .accessibilityLabel(words.get("connect.stop_controlling"))
+            .help(words.get("connect.stop_controlling"))
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
@@ -454,20 +483,20 @@ struct RemotePlayerView: View {
     }
 
     private func progress(_ remote: RemotePlayback, ink: Color, muted: Color) -> some View {
-        let length = Double(remote.device.current?.durationMs ?? 0)
-        let place = scrub ?? (length > 0 ? min(Double(remote.positionMs) / length, 1) : 0)
+        let place = RemoteProgress(lengthMs: remote.device.current?.durationMs, positionMs: remote.positionMs)
         return VStack(spacing: 4) {
-            OctoSlider(value: place, onChange: { scrub = $0 }, color: ink.opacity(0.85), trackColor: ink.opacity(0.24))
+            OctoSlider(value: scrub ?? place.fraction, onChange: { scrub = place.seekable ? $0 : nil }, color: ink.opacity(0.85),
+                       trackColor: ink.opacity(0.24))
                 .simultaneousGesture(DragGesture(minimumDistance: 0).onEnded { _ in
-                    if let scrub, length > 0 { connect.state.seek(toMs: Int64(scrub * length)) }
+                    if let target = scrub.flatMap(place.seekTarget) { connect.state.seek(toMs: target) }
                     scrub = nil
                 })
-                .disabled(length <= 0)
+                .disabled(!place.seekable)
                 .accessibilityLabel("Position")
             HStack {
-                Text(clock(place * length)).monospacedDigit()
+                Text(clock(place.elapsedMs(scrubbing: scrub))).monospacedDigit()
                 Spacer()
-                Text(clock(length)).monospacedDigit()
+                if let total = place.totalMs { Text(clock(total)).monospacedDigit() }
             }
             .font(.octo(11, .regular, .caption1))
             .foregroundStyle(muted)
@@ -499,7 +528,7 @@ struct RemotePlayerView: View {
         .accessibilityLabel(label)
     }
 
-    private func clock(_ ms: Double) -> String {
+    private func clock(_ ms: Int64) -> String {
         let seconds = max(0, Int(ms / 1_000))
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
