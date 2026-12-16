@@ -70,6 +70,8 @@ import app.winters.octo.design.GlazeButton
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.design.PopupFilm
+import app.winters.octo.design.PopupFrost
 import app.winters.octo.design.Spinner
 import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.subsonic.ConnectDevice
@@ -330,7 +332,7 @@ fun RemoteStrip(haze: HazeState?, modifier: Modifier = Modifier, model: ConnectV
     val strings = LocalOctoStrings.current
     val name = now?.device?.name?.ifBlank { null } ?: strings["connect.devices"]
     val line = if (now?.reconnecting == true) strings["connect.controlling_reconnecting", "device" to name] else strings["connect.controlling_device", "device" to name]
-    FloatingGlaze(haze, modifier.fillMaxWidth(), shape = StripShape) {
+    FloatingGlaze(haze, modifier.fillMaxWidth(), shape = StripShape, film = PopupFilm, frost = PopupFrost, halo = true) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
