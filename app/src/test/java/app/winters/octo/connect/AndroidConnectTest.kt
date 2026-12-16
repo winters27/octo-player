@@ -1,7 +1,8 @@
 // The phone's Octo Connect bridge against a pretend server: commands from other devices carried
 // out on a stand-in player and answered, a move taken over (or refused when it came too late),
 // the server's pauses, a stale queue edit refused, the volume keys stepping the controlled
-// device, an account switch signing the old one off, and no press while controlling playing here.
+// device, an account switch signing the old one off, no press while controlling playing here, and
+// no once-a-second position check while Connect is offline.
 package app.winters.octo.connect
 
 import app.winters.octo.playback.SleepState
@@ -193,6 +194,27 @@ class AndroidConnectTest {
     private fun ackOf(rig: Rig, id: String): List<Any?> {
         eventually { rig.transport.acks.any { it[0] == id } }
         return rig.transport.acks.first { it[0] == id }
+    }
+
+    @Test
+    fun positionsAreCheckedOnlyWhileConnectIsOnline() {
+        val phone = FakePhone()
+        val connect = AndroidConnect(ConnectSettings.inMemory(ConnectPrefs()), FixedVolume(), null, scope, Dispatchers.Unconfined, ConnectHooks(), leaveGraceMs = 50)
+        connect.attach(phone)
+        connect.foreground(true)
+        phone.playing()
+        Thread.sleep(50)
+        assertFalse("ticks with no server to hear them", connect.ticking)
+
+        val transport = FakeTransport()
+        connect.follow(ConnectAccount("a", supported = true, transport = transport))
+        transport.frames.trySend(ConnectEvent.Snapshot(ConnectDevices(serverNowMs = 10_000, selfDeviceId = "me", devices = listOf(me))))
+        eventually { connect.status.value == ConnectStatus.Online }
+        eventually { connect.ticking }
+
+        connect.follow(null)
+        eventually { connect.status.value != ConnectStatus.Online }
+        eventually { !connect.ticking }
     }
 
     @Test

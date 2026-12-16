@@ -153,6 +153,10 @@ class AndroidConnect internal constructor(
     @Volatile private var inFront = false
     private var leaveJob: Job? = null
     private var ticker: Job? = null
+
+    @Volatile private var phonePlaying = false
+
+    internal val ticking: Boolean get() = ticker?.isActive == true
     private var remoteTicker: Job? = null
     private var viewMono = 0L
     @Volatile private var movedFromHereUntil = 0L
@@ -236,7 +240,8 @@ class AndroidConnect internal constructor(
         scope.launch {
             phone.flatMapLatest { it?.now ?: flowOf(PhoneNow()) }.collect { now ->
                 publisher.changed(snapshot(now))
-                syncTicker(now.playing)
+                phonePlaying = now.playing
+                syncTicker()
             }
         }
         scope.launch { volume.changes().collect { publisher.changed() } }
@@ -244,6 +249,7 @@ class AndroidConnect internal constructor(
         scope.launch {
             controller.status.collect { now ->
                 if (now == ConnectStatus.Online) publisher.connected()
+                syncTicker()
                 refreshRemote()
             }
         }
@@ -274,7 +280,10 @@ class AndroidConnect internal constructor(
         }
     }
 
-    private fun syncTicker(playing: Boolean) {
+    /** Positions are checked each second only while the phone plays and Connect is online to hear them. */
+    @Synchronized
+    private fun syncTicker() {
+        val playing = phonePlaying && controller.isOnline
         if (playing == (ticker?.isActive == true)) return
         ticker?.cancel()
         ticker = if (!playing) null else scope.launch {
