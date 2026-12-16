@@ -463,6 +463,12 @@ import Testing
         publisher.connected()
         await drainMain()
         #expect(r.transport.reports.last?.current?.durationMs == 0)
+        publisher.changed(box.value)
+        await r.time.advance(ConnectPublisher.debounceMs + 1)
+        let settled = r.transport.reports.count
+        publisher.changed(box.value)
+        await r.time.advance(ConnectPublisher.debounceMs + 1)
+        #expect(r.transport.reports.count == settled)
         box.value.current?.durationMs = 213_000
         publisher.changed(box.value)
         await r.time.advance(ConnectPublisher.debounceMs + 1)
