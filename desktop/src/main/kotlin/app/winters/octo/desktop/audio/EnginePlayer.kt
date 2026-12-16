@@ -21,6 +21,7 @@ import app.winters.octo.desktop.player.RESTART_AFTER_MS
 import app.winters.octo.desktop.player.RepeatMode
 import app.winters.octo.desktop.player.SavedQueue
 import app.winters.octo.desktop.player.SongFormat
+import app.winters.octo.desktop.player.VolumeLevel
 import app.winters.octo.desktop.player.isLineup
 import app.winters.octo.desktop.player.libraryFormat
 import app.winters.octo.desktop.player.lineupStep
@@ -82,7 +83,7 @@ class EnginePlayer(
 
     private var shuffle = false
     private var repeat = RepeatMode.Off
-    private var level = volume.coerceIn(0f, 1f)
+    private var level = VolumeLevel(volume.coerceIn(0f, 1f))
     private var speed = 1f
 
     // The sleep timer's fade, on top of the volume.
@@ -178,7 +179,7 @@ class EnginePlayer(
     // answer comes back from the engine's own thread.
     private val background = Executors.newSingleThreadExecutor { r -> Thread(r, "octo-player").apply { isDaemon = true } }
 
-    private val _state = MutableStateFlow(PlayerState(volume = level, output = defaultOutput(), outputs = listOf(defaultOutput())))
+    private val _state = MutableStateFlow(PlayerState(volume = level.level, muted = level.muted, output = defaultOutput(), outputs = listOf(defaultOutput())))
     override val state: StateFlow<PlayerState> = _state
 
     init {
@@ -510,9 +511,23 @@ class EnginePlayer(
         }
     }
 
-    override fun setVolume(volume: Float) {
+    override fun setVolume(volume: Float) = leveled { it.set(volume) }
+
+    override fun setMuted(muted: Boolean) = leveled { it.mute(muted) }
+
+    override fun fillSongs(songs: List<Song>) {
         synchronized(lock) {
-            level = volume.coerceIn(0f, 1f)
+            var changed = false
+            songs.forEach { song -> if (queue.updateSong(song.id) { old -> song.copy(duration = song.duration.takeIf { it > 0 } ?: old.duration) }) changed = true }
+            if (changed) publish()
+        }
+    }
+
+    override fun stepVolume(delta: Float) = leveled { it.step(delta) }
+
+    private fun leveled(change: (VolumeLevel) -> VolumeLevel) {
+        synchronized(lock) {
+            level = change(level)
             engine.setVolume(heardLevel())
             publish()
         }
@@ -529,7 +544,7 @@ class EnginePlayer(
     }
 
     // What the engine plays at: the volume as heard, times the fade.
-    private fun heardLevel(): Float = loudness(level) * fade
+    private fun heardLevel(): Float = loudness(level.heard) * fade
 
     override fun selectOutput(id: String) {
         synchronized(lock) {
@@ -1089,7 +1104,8 @@ class EnginePlayer(
             playing = playing,
             shuffle = shuffle,
             repeat = repeat,
-            volume = level,
+            volume = level.level,
+            muted = level.muted,
             durationMs = durationMs(),
             output = outputs.firstOrNull { it.id == choice } ?: outputs.first(),
             outputs = outputs,

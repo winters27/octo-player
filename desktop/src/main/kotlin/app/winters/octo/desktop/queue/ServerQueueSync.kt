@@ -89,8 +89,13 @@ class ServerQueueSync(
     var offer by mutableStateOf<ResumeOffer?>(null)
         private set
 
+    // While another of the person's devices plays, a queue saved elsewhere
+    // is that device's, live, not one to offer to carry on from.
+    @Volatile var holdOffers: () -> Boolean = { false }
+
     private val saving = Mutex()
     private var pending: Job? = null
+    @Volatile private var skipPauseSave = false
     private var lastSent: ServerQueue? = null
     private var lastCheck = 0L
 
@@ -159,8 +164,23 @@ class ServerQueueSync(
         lastCheck = at
         scope.launch {
             val found = withContext(io) { runCatching { lookForOffer() }.getOrNull() }
-            offer = found
+            offer = found?.takeUnless { holdOffers() }
         }
+    }
+
+    // The pause about to happen was made by another device taking the
+    // music over: this computer's queue is no longer the one to keep, so
+    // that pause saves nothing. Only a pause of music playing now counts.
+    fun skipNextPauseSave() {
+        if (!player.state.value.playing) return
+        skipPauseSave = true
+    }
+
+    // The queue just taken over from another device is saved once, at once,
+    // as this computer's.
+    fun saveNow() {
+        baseline = null
+        scope.launch { save(exact = true) }
     }
 
     // Loads an offered queue, paused where the other device left it.
@@ -196,6 +216,10 @@ class ServerQueueSync(
     private fun paused() {
         baseline = null
         pending?.cancel()
+        if (skipPauseSave) {
+            skipPauseSave = false
+            return
+        }
         pending = scope.launch { save(exact = true) }
     }
 

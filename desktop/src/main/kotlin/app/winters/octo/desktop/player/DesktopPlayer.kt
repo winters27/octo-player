@@ -26,8 +26,10 @@ data class PlayerState(
     val playing: Boolean = false,
     val shuffle: Boolean = false,
     val repeat: RepeatMode = RepeatMode.Off,
-    // From 0 to 1.
+    // From 0 to 1: the level set, kept while muted.
     val volume: Float = 0.8f,
+    // Whether the sound is off. Unmuting brings back `volume`, never silence.
+    val muted: Boolean = false,
     val durationMs: Long = 0,
     // The output in use, and the ones there are.
     val output: OutputDevice? = null,
@@ -184,7 +186,15 @@ interface DesktopPlayer : AutoCloseable {
 
     fun setRepeat(mode: RepeatMode)
 
+    // Sets the level; zero is muted (see VolumeLevel).
     fun setVolume(volume: Float)
+
+    // Mutes keeping the level, or unmutes back to it.
+    fun setMuted(muted: Boolean)
+
+    // Turns the level up or down by `delta`: muted, down stays muted and up
+    // comes back quietly.
+    fun stepVolume(delta: Float)
 
     // Plays to one of `outputs`, or follows the system's default with
     // DEFAULT_OUTPUT.
@@ -211,6 +221,11 @@ interface DesktopPlayer : AutoCloseable {
     fun restartCurrent()
 
     fun reloadCurrent(preservePosition: Boolean)
+
+    // Gives every entry of each song its full details, by id: songs queued
+    // by id alone (a queue taken over from another device) get their
+    // titles, artists and covers once they are read.
+    fun fillSongs(songs: List<Song>)
 
     // The server gave the songs with these ids another file (null: it cannot
     // say which): what the player learned of the old files is let go.
