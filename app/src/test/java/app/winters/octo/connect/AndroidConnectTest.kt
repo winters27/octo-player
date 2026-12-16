@@ -199,7 +199,7 @@ class AndroidConnectTest {
     @Test
     fun positionsAreCheckedOnlyWhileConnectIsOnline() {
         val phone = FakePhone()
-        val connect = AndroidConnect(ConnectSettings.inMemory(ConnectPrefs()), FixedVolume(), null, scope, Dispatchers.Unconfined, ConnectHooks(), leaveGraceMs = 50)
+        val connect = AndroidConnect(ConnectSettings.inMemory(ConnectPrefs()), FixedVolume(), null, scope, Dispatchers.Unconfined, ConnectHooks(), monoNow = { clock }, leaveGraceMs = 50)
         connect.attach(phone)
         connect.foreground(true)
         phone.playing()
