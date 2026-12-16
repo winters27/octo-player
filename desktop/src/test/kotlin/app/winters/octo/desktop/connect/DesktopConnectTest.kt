@@ -184,6 +184,7 @@ class DesktopConnectTest {
         val r = rig()
         r.player.play(songs, 1)
         waitFor { saves() == 1 }
+        clock += 20_000
         r.send(ConnectAction.PauseSystem("transferred", "Pixel"))
         waitFor { !r.player.state.value.playing }
         Thread.sleep(300)
