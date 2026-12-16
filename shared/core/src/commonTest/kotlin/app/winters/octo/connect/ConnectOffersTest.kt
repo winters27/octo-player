@@ -22,6 +22,7 @@ import app.winters.octo.subsonic.ConnectTransferResult
 import app.winters.octo.subsonic.ConnectTransport
 import app.winters.octo.subsonic.SubsonicException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -40,6 +41,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.security.MessageDigest
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 
@@ -232,7 +234,7 @@ class ConnectOffersTest {
     private val base = 1_800_000_000_000L
     private val session = 1_799_990_000_000L
 
-    private fun TestScope.rig(startLocal: Boolean = true, clockReads: IntArray = IntArray(1)): Rig {
+    private fun TestScope.rig(startLocal: Boolean = true, clockReads: IntArray = IntArray(1), io: CoroutineContext = EmptyCoroutineContext): Rig {
         val server = Server()
         val controller = ConnectController(backgroundScope, { server }, { ConnectResult.Ok }, { testScheduler.currentTime }, Random(1))
         val started = mutableListOf<ConnectLoadTransfer>()
@@ -249,7 +251,7 @@ class ConnectOffersTest {
                 clockReads[0] += 1
                 base + testScheduler.currentTime
             },
-            io = EmptyCoroutineContext,
+            io = io,
         )
         return Rig(server, controller, offers, started, taken, abandoned)
     }
@@ -474,6 +476,65 @@ class ConnectOffersTest {
         assertNull(r.offers.notice.value)
         assertTrue(r.started.isEmpty())
         assertTrue(r.offers.offer.value is ConnectOffer.Resume)
+    }
+
+    @Test
+    fun aNoticeStaysThroughSongChangesAndClearsWhenTheOfferChanges() = runTest {
+        val r = rig()
+        online(r, pc(live = false, playing = false, playedAt = base - 60_000))
+        r.server.reply = { ConnectResumeReply(errorCode = ConnectErrorCode.NO_PLACE) }
+        r.offers.tap()
+        runCurrent()
+        assertEquals(OfferNotice(ConnectErrorCode.NO_PLACE, "Home PC"), r.offers.notice.value)
+        r.server.send(snapshot(pc(live = false, playing = false, trackId = "s2", playedAt = base - 60_000), full = false))
+        runCurrent()
+        assertEquals("a new song in the same session keeps it", OfferNotice(ConnectErrorCode.NO_PLACE, "Home PC"), r.offers.notice.value)
+        r.server.send(snapshot(tv(), pc(live = false, playing = false, playedAt = base - 60_000), full = false))
+        runCurrent()
+        assertTrue(r.offers.offer.value is ConnectOffer.Playing)
+        assertNull("another device's music clears it", r.offers.notice.value)
+    }
+
+    @Test
+    fun aCantReachNoticeClearsWhenConnectComesOnline() = runTest {
+        val r = rig()
+        withCache(r, files(), pc(playedAt = base - 3_600_000))
+        r.server.frames.trySend(SubsonicException.Unreachable(java.io.IOException("no network")))
+        r.offers.tap()
+        runCurrent()
+        assertEquals(CANT_REACH, r.offers.notice.value?.code)
+        r.controller.reconnect()
+        r.server.send(snapshot(pc(live = false, playing = false, playedAt = base - 3_600_000)))
+        runCurrent()
+        assertEquals(ConnectStatus.Online, r.controller.status.value)
+        assertTrue(r.offers.offer.value is ConnectOffer.Resume)
+        assertNull(r.offers.notice.value)
+    }
+
+    private class HeldDispatcher : CoroutineDispatcher() {
+        val held = mutableListOf<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            held += block
+        }
+
+        fun release() {
+            val now = held.toList()
+            held.clear()
+            now.forEach { it.run() }
+        }
+    }
+
+    @Test
+    fun aCacheReadThatEndsAfterANewerViewKeepsTheNewerPlaces() = runTest {
+        val io = HeldDispatcher()
+        val r = rig(io = io)
+        r.offers.setAccount(files())
+        online(r, pc())
+        assertEquals(listOf(pc()), r.offers.input().cached?.places)
+        io.release()
+        runCurrent()
+        assertEquals("the late read of an empty file keeps the newer places", listOf(pc()), r.offers.input().cached?.places)
     }
 
     @Test

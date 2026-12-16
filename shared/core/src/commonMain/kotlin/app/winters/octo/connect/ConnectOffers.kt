@@ -100,6 +100,20 @@ sealed class ConnectOffer {
     data class Saved(val saved: SavedQueueOffer) : ConnectOffer()
 }
 
+/**
+ * What identifies the offer: its kind and the listening session it names, the saved queue, or the
+ * lost device, so a new song in the same session changes nothing.
+ */
+val ConnectOffer.key: String
+    get() = when (this) {
+        ConnectOffer.None -> "none"
+        is ConnectOffer.Moving -> "moving"
+        is ConnectOffer.Lost -> "lost|${lost.base ?: lost.deviceId}"
+        is ConnectOffer.Playing -> "playing|${placeKey(place)}"
+        is ConnectOffer.Resume -> "${if (live) "paused" else "last_played"}|${placeKey(place)}"
+        is ConnectOffer.Saved -> savedKey(saved.changedMs)
+    }
+
 /** Words the strip shows after a tap: a catalog key ([offerNoticeKey]) or the app's own words for [code]. */
 data class OfferNotice(val code: String, val device: String?)
 
@@ -250,6 +264,8 @@ class ConnectOffers(
     private var saved: SavedQueueOffer? = null
     private val dismissed = LinkedHashSet<String>()
     private var store: ConnectOfferStore? = null
+    private var cacheGeneration = 0L
+    private var shownKey = ConnectOffer.None.key
     private var generation = 0L
     private var pending: Job? = null
     private var giveUp: Job? = null
@@ -294,6 +310,7 @@ class ConnectOffers(
         this.hasPlaces = hasPlaces
         if (on && !hasPlaces) {
             cached = null
+            cacheGeneration += 1
             store?.let { s -> scope.launch(io) { s.deleteCache() } }
         }
         refresh()
@@ -315,14 +332,18 @@ class ConnectOffers(
         dismissed.clear()
         _notice.value = null
         store = next
+        cacheGeneration += 1
         controller.cancelSelfMoves()
         refresh()
         if (next == null) return
+        val readGeneration = cacheGeneration
         scope.launch {
             val (cache, keys) = withContext(io) { next.readCache() to next.readDismissed() }
             if (store !== next) return@launch
-            cached = cache?.takeIf { hasPlaces || !connect }
-            if (cache != null && connect && !hasPlaces) withContext(io) { next.deleteCache() }
+            if (readGeneration == cacheGeneration) {
+                cached = cache?.takeIf { hasPlaces || !connect }
+                if (cache != null && connect && !hasPlaces) withContext(io) { next.deleteCache() }
+            }
             val since = dismissed.toList()
             dismissed.clear()
             (keys + since).forEach(::remember)
@@ -465,8 +486,8 @@ class ConnectOffers(
             if (gen != generation) return false
             moving = null
             if (!online) {
-                _notice.value = OfferNotice(CANT_REACH, name)
                 refresh()
+                _notice.value = OfferNotice(CANT_REACH, name)
                 return false
             }
             refresh()
@@ -549,8 +570,8 @@ class ConnectOffers(
         cancelPending()
         controller.cancelSelfMoves()
         abandonStart()
-        _notice.value = OfferNotice(ConnectErrorCode.TARGET_SLOW, null)
         refresh()
+        _notice.value = OfferNotice(ConnectErrorCode.TARGET_SLOW, null)
     }
 
     private fun cancelPending() {
@@ -606,6 +627,7 @@ class ConnectOffers(
             if (hasPlaces && s != null && !samePlaces(cached?.places, places)) {
                 val next = CachedPlaces(view.serverNowMs, now, selfBase.orEmpty(), places)
                 cached = next
+                cacheGeneration += 1
                 scope.launch(io) { s.writeCache(next) }
             }
         }
@@ -621,7 +643,10 @@ class ConnectOffers(
             live = null
             notOnlineSince = now
         }
-        if (mapped == OfferStatus.Online) notOnlineSince = null
+        if (mapped == OfferStatus.Online) {
+            notOnlineSince = null
+            _notice.value = null
+        }
         status = mapped
         refresh()
     }
@@ -633,7 +658,12 @@ class ConnectOffers(
 
     private fun show() {
         val input = input()
-        _offer.value = deriveOffer(input)
+        val next = deriveOffer(input)
+        if (next !is ConnectOffer.Moving && next.key != shownKey) {
+            shownKey = next.key
+            _notice.value = null
+        }
+        _offer.value = next
         _earlier.value = earlierPlaces(input)
     }
 

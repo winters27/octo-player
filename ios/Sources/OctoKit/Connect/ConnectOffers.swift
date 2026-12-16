@@ -334,6 +334,8 @@ public final class ConnectOffers {
     @ObservationIgnored private var saved: SavedQueueOffer?
     @ObservationIgnored private var dismissed: [String] = []
     @ObservationIgnored private var store: ConnectOfferStore?
+    @ObservationIgnored private var cacheGeneration = 0
+    @ObservationIgnored private var shownKey = ConnectOffer.none.key
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var giveUp: Task<Void, Never>?
@@ -393,6 +395,7 @@ public final class ConnectOffers {
         self.hasPlaces = hasPlaces
         if on && !hasPlaces {
             cached = nil
+            cacheGeneration += 1
             if let store { Task.detached { store.deleteCache() } }
         }
         syncTicker()
@@ -413,15 +416,19 @@ public final class ConnectOffers {
         dismissed = []
         notice = nil
         store = next
+        cacheGeneration += 1
         controller.cancelSelfMoves()
         refresh()
         guard let next else { return }
+        let readGeneration = cacheGeneration
         Task { [weak self] in
             let (cache, keys) = await Task.detached { (next.readCache(), next.readDismissed()) }.value
             guard let self, self.store === next else { return }
-            let deleteNow = cache != nil && self.connect && !self.hasPlaces
-            self.cached = self.hasPlaces || !self.connect ? cache : nil
-            if deleteNow { Task.detached { next.deleteCache() } }
+            if readGeneration == self.cacheGeneration {
+                let deleteNow = cache != nil && self.connect && !self.hasPlaces
+                self.cached = self.hasPlaces || !self.connect ? cache : nil
+                if deleteNow { Task.detached { next.deleteCache() } }
+            }
             let since = self.dismissed
             self.dismissed = []
             for key in keys + since { self.remember(key) }
@@ -575,8 +582,8 @@ public final class ConnectOffers {
             guard gen == generation else { return false }
             moving = nil
             guard online else {
-                notice = OfferNotice(offerCantReach, device: name)
                 refresh()
+                notice = OfferNotice(offerCantReach, device: name)
                 return false
             }
             refresh()
@@ -651,8 +658,8 @@ public final class ConnectOffers {
         cancelPending()
         controller.cancelSelfMoves()
         abandonStart()
-        notice = OfferNotice(ConnectErrorCode.targetSlow, device: nil)
         refresh()
+        notice = OfferNotice(ConnectErrorCode.targetSlow, device: nil)
     }
 
     private func cancelPending() {
@@ -709,6 +716,7 @@ public final class ConnectOffers {
             if hasPlaces, let store, !samePlaces(cached?.places, places) {
                 let next = CachedPlaces(serverNowMs: view.serverNowMs, deviceWallMs: now, selfBase: selfBase ?? "", places: places)
                 cached = next
+                cacheGeneration += 1
                 Task.detached { store.writeCache(next) }
             }
         }
@@ -724,7 +732,10 @@ public final class ConnectOffers {
             live = nil
             notOnlineSince = now
         }
-        if mapped == .online { notOnlineSince = nil }
+        if mapped == .online {
+            notOnlineSince = nil
+            if notice != nil { notice = nil }
+        }
         status = mapped
         syncTicker()
         refresh()
@@ -733,6 +744,10 @@ public final class ConnectOffers {
     private func refresh() {
         let now = input()
         let next = deriveOffer(now)
+        if next.kind != "moving" && next.key != shownKey {
+            shownKey = next.key
+            if notice != nil { notice = nil }
+        }
         if next != offer { offer = next }
         let rows = earlierPlaces(now)
         if rows != earlier { earlier = rows }

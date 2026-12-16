@@ -7,7 +7,7 @@ import Foundation
 import Testing
 @testable import OctoKit
 
-private let pinnedOffersSha = "a7c32645e2139802ba20e2f82c8785e99a8031bb84366273805e8c776e12bd6a"
+private let pinnedOffersSha = "a5491b47c41fd6b622efa8c0868fdb333007e7968e1545c130357234a1db1870"
 
 private struct Cases: Decodable {
     let version: Int
@@ -282,6 +282,39 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         #expect(r.started.isEmpty)
     }
 
+    @Test func aNoticeStaysThroughSongChangesAndClearsWhenTheOfferChanges() async {
+        let r = Rig()
+        await r.online([Self.pc(live: false, playing: false)])
+        r.transport.resumeAnswer = ConnectResumeReply(errorCode: ConnectErrorCode.noPlace)
+        r.offers.tap()
+        #expect(await r.until { r.offers.notice != nil })
+        r.transport.send(r.snapshot([Self.pc(live: false, playing: false, trackId: "s2")]))
+        await drainMain()
+        #expect(r.offers.notice == OfferNotice(ConnectErrorCode.noPlace, device: "Home PC"), "a new song in the same session keeps it")
+        let tv = ConnectPlace(baseDeviceId: "x_tv", deviceId: "c_tv", name: "TV", platform: "android", live: true, playing: true, session: 5,
+                              playedAtServerMs: Self.base, positionMs: 1_000, positionAtServerMs: Self.base,
+                              current: ConnectNowPlaying(trackId: "s9", title: "Midnight City"), queueCount: 3)
+        r.transport.send(r.snapshot([tv, Self.pc(live: false, playing: false)]))
+        await drainMain()
+        #expect(r.offers.offer.kind == "playing")
+        #expect(r.offers.notice == nil, "another device's music clears it")
+    }
+
+    @Test func aCantReachNoticeClearsWhenConnectComesOnline() async {
+        let r = Rig()
+        await r.online([Self.pc(live: false, playing: false)])
+        r.transport.end()
+        #expect(await r.until { r.controller.status == .offline })
+        r.transport.fail(URLError(.notConnectedToInternet))
+        r.offers.tap()
+        #expect(await r.until(within: 1_000) { r.offers.notice?.code == offerCantReach })
+        r.controller.reconnect()
+        r.transport.send(r.snapshot([Self.pc(live: false, playing: false)]))
+        #expect(await r.until { r.controller.status == .online })
+        #expect(r.offers.offer.kind == "last_played")
+        #expect(r.offers.notice == nil)
+    }
+
     @Test func aTapWhileConnectingTakesTheSameListeningSessionWithItsFreshSong() async {
         let r = Rig()
         await r.online([Self.pc(live: false, playing: false)])
@@ -451,6 +484,41 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         #expect(files.readCache() != nil)
         r.offers.setConnect(true, hasPlaces: false)
         #expect(await eventually { files.readCache() == nil })
+    }
+
+    final class HeldReadStore: ConnectOfferStore, @unchecked Sendable {
+        let gate = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var done = 0
+
+        var reads: Int { lock.withLock { done } }
+
+        func readCache() -> CachedPlaces? {
+            gate.wait()
+            return nil
+        }
+
+        func readDismissed() -> [String] {
+            lock.withLock { done += 1 }
+            return []
+        }
+
+        func writeCache(_ cache: CachedPlaces) {}
+        func deleteCache() {}
+        func writeDismissed(_ keys: [String]) {}
+        func forget() {}
+    }
+
+    @Test func aCacheReadThatEndsAfterANewerViewKeepsTheNewerPlaces() async {
+        let r = Rig()
+        let store = HeldReadStore()
+        r.offers.setAccount(store)
+        await r.online([Self.pc()])
+        #expect(r.offers.input().cached?.places == [Self.pc()])
+        store.gate.signal()
+        #expect(await eventually { store.reads == 1 })
+        await drainMain()
+        #expect(r.offers.input().cached?.places == [Self.pc()], "the late read of an empty file keeps the newer places")
     }
 
     @Test func theCacheIsNotRewrittenWhenOnlyLivePositionsChange() {
