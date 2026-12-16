@@ -124,5 +124,5 @@ if STUB_SYMBOLS="$work/noinbox.txt" LLVM_NM=$stubs/nm SWIFT_DEMANGLE=$stubs/dema
 STUB_SYMBOLS="$work/good.txt" LLVM_NM=$stubs/nm SWIFT_DEMANGLE=$stubs/demangle release_symbol_check_ipa "$work/app.ipa" stub || fail "a good ipa failed"
 ok "an ipa is unzipped and its binary checked the same way"
 
-[ "$passed" = 12 ] || fail "only $passed of 12 checks passed"
-echo "release-lib self-test passed (12 checks)"
+[ "$passed" = 13 ] || fail "only $passed of 13 checks passed"
+echo "release-lib self-test passed (13 checks)"
