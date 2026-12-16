@@ -18,6 +18,9 @@ class FamilyFakeServer : AutoCloseable {
     private val pages = ConcurrentHashMap<String, () -> MockResponse>()
     val calls = CopyOnWriteArrayList<RecordedRequest>()
 
+    @Volatile
+    var language: String? = null
+
     init {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -30,7 +33,9 @@ class FamilyFakeServer : AutoCloseable {
                     // A rule that refuses: the family page's "not signed in".
                     return MockResponse.Builder().code(401).body("").build()
                 }
-                return MockResponse.Builder().body(body).build()
+                val reply = MockResponse.Builder().body(body)
+                language?.let { reply.addHeader("Content-Language", it) }
+                return reply.build()
             }
         }
         server.start()

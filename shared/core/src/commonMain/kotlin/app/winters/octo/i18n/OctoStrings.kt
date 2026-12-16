@@ -4,6 +4,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.winters.octo.subsonic.RequestLanguage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
@@ -135,6 +136,7 @@ object OctoStrings {
 
     fun setLocale(locale: OctoLocale) {
         atomicLocale = locale
+        RequestLanguage.code = locale.code
         if (activeLocale != locale) {
             activeLocale = locale
         }

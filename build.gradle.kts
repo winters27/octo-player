@@ -39,7 +39,7 @@ val i18nGuard by tasks.registering(Exec::class) {
     description = "Fails on new hardcoded user-facing English, Russian copied from English, and hand-built plurals."
     dependsOn(i18nCatalogs)
     val stamp = layout.buildDirectory.file("i18n-guard/ok")
-    inputs.files(fileTree("app/src/main"), fileTree("desktop/src/main"), fileTree("shared/core/src/commonMain"), fileTree("ios/Sources"))
+    inputs.files(fileTree("app/src/main"), fileTree("desktop/src/main"), fileTree("shared/core/src/commonMain"), fileTree("ios/Sources"), fileTree("subsonic/src/main"))
         .withPropertyName("sources").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files("fixtures/i18n/en.json", "fixtures/i18n/ru.json", "scripts/i18n-baseline.json", "scripts/i18n_guard.py")
         .withPropertyName("catalogs").withPathSensitivity(PathSensitivity.RELATIVE)

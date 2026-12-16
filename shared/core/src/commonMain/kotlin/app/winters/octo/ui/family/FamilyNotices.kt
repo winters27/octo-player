@@ -1,5 +1,6 @@
 package app.winters.octo.ui.family
 
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.FamilyRequest
 import app.winters.octo.subsonic.FamilyRequestState
 import app.winters.octo.subsonic.SubsonicClient
@@ -42,7 +43,7 @@ fun familyNotices(memory: NoticeMemory, mine: List<FamilyRequest>, waiting: Int?
     }
     val count = waiting ?: 0
     if (count > 0 && count > memory.waitingTold) {
-        notices += FamilyNotice(WAITING_NOTICE_KEY, "${plural(count, "request")} waiting", "Open Family to approve or decline.")
+        notices += FamilyNotice(WAITING_NOTICE_KEY, OctoStrings.pGrouped("family.notice.waiting", count), OctoStrings.t("family.notice.waiting_line"))
     }
     val remembered = NoticeMemory(
         told = mine.associate { it.id to it.state.name },
@@ -59,15 +60,23 @@ fun NoticeMemory.alreadyTold(request: FamilyRequest): NoticeMemory = copy(told =
 fun requestNotice(request: FamilyRequest): FamilyNotice {
     val what = requestTitle(request)
     return when (request.state) {
-        FamilyRequestState.Approved -> FamilyNotice(request.id, "Approved", "$what is on its way to your library.")
+        FamilyRequestState.Approved -> FamilyNotice(request.id, OctoStrings.t("family.notice.approved"), OctoStrings.t("family.notice.approved_line", "title" to what))
         FamilyRequestState.Declined -> FamilyNotice(
             request.id,
-            "Declined",
-            request.note.takeIf(String::isNotBlank)?.let { "$what. \"$it\"" } ?: what,
+            OctoStrings.t("family.notice.declined"),
+            request.note.takeIf(String::isNotBlank)?.let { OctoStrings.t("family.notice.declined_note", "title" to what, "note" to it) } ?: what,
         )
-        FamilyRequestState.Done -> FamilyNotice(request.id, "Added", "$what. ${outcomeLine(request.outcome)}.")
-        FamilyRequestState.Failed -> FamilyNotice(request.id, "Could not get it", "$what. ${request.failure?.takeIf(String::isNotBlank) ?: "Ask for it again later."}")
-        else -> FamilyNotice(request.id, "Request", what)
+        FamilyRequestState.Done -> FamilyNotice(
+            request.id,
+            OctoStrings.t("family.notice.added"),
+            OctoStrings.t("family.notice.added_line", "title" to what, "outcome" to outcomeLine(request.outcome)),
+        )
+        FamilyRequestState.Failed -> FamilyNotice(
+            request.id,
+            OctoStrings.t("family.notice.failed"),
+            OctoStrings.t("family.notice.failed_line", "title" to what, "reason" to (failureWords(request) ?: OctoStrings.t("family.notice.ask_again"))),
+        )
+        else -> FamilyNotice(request.id, OctoStrings.t("family.notice.request"), what)
     }
 }
 

@@ -77,7 +77,34 @@ class FamilyPopupsTest {
     fun theInvitePopupIsTitledForWhatItIs() {
         assertEquals("Invite Sam", InviteSheet("Sam", "sam", anywhere).title)
         assertEquals("New sign-in link for Sam", InviteSheet("Sam", "sam", anywhere, reset = true).title)
-        assertEquals("Sam picks a password, then signs in on any app.", inviteNext("Sam"))
+        assertEquals("Sam picks a name and password, gets the Octo app, then sees how to bring their music.", inviteNext("Sam"))
+        assertEquals("Sam picks a new password, then signs in again on each app.", InviteSheet("Sam", "sam", anywhere, reset = true).next)
+        assertEquals("The link works once and expires in 7 days", InviteSheet("Sam", "sam", anywhere).subtitle)
+        assertEquals("The link works once and expires in 1 day", inviteLifetime(1))
+        assertEquals("Couldn't make a new link. Try again.", InviteSheet("Sam", "sam", null, failed = true).error)
+        assertNull(InviteSheet("Sam", "sam", anywhere).error)
+    }
+
+    @Test
+    fun theInviteOffersTwoEqualWaysAndAsksWhereTheyListen() {
+        assertEquals("Sam is here with you", inviteHereTitle("Sam"))
+        assertEquals("Sam scans this with their phone camera.", inviteCaption("Sam"))
+        assertEquals("Will Sam listen away from home too?", inviteReachQuestion("Sam"))
+        assertEquals(listOf("Yes, anywhere", "Only at home"), LinkReach.entries.map(::inviteReachLabel))
+        val both = LinkOptions(anywhere, home)
+        assertEquals(FarPanel("Sam is somewhere else", "Send this link in a message."), farPanel("Sam", both, LinkReach.Anywhere))
+        assertEquals(
+            FarPanel("Send Sam a link", "It opens only on your home Wi-Fi. Pick “Yes, anywhere” to send one that works from anywhere."),
+            farPanel("Sam", both, LinkReach.Home),
+        )
+        assertEquals(
+            FarPanel("Send Sam a link", "Sam can listen only on your home Wi-Fi, so this link works there."),
+            farPanel("Sam", LinkOptions(anywhere, home, awayAllowed = false), LinkReach.Home),
+        )
+        assertEquals(
+            FarPanel("Send Sam a link", "It opens only on your home Wi-Fi.", setAddressFirst = true),
+            farPanel("Sam", LinkOptions(null, home, anywhereAvailable = false), LinkReach.Home),
+        )
     }
 
     @Test

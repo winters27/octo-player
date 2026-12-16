@@ -7,6 +7,7 @@ import okhttp3.OkHttpClient
 import okhttp3.HttpUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Contextual
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -145,6 +146,10 @@ data class FamilyMe(
     // Null for the owner and for unmanaged accounts.
     val deviceId: String? = null,
     val quality: FamilyQuality = FamilyQuality(),
+    val ownerName: String? = null,
+    val mayLeave: Boolean? = null,
+    val listsImported: Int? = null,
+    val songsWaiting: Int? = null,
 ) {
     // Null for a role a newer server has and this app does not know yet.
     val role: FamilyRole? get() = familyRole(roleName)
@@ -164,6 +169,8 @@ data class FamilyMember(
     val storageLimitGb: Int = 0,
     // Where the songs they add land (FamilyAbilities.musicGoesToName).
     @SerialName("musicGoesTo") val musicGoesToName: String = MUSIC_GOES_TO_OWN,
+    val removing: Boolean = false,
+    @Contextual val removeProblem: ServerWords? = null,
 ) {
     val role: FamilyRole? get() = familyRole(roleName)
     val musicGoesToShared: Boolean get() = musicGoesToName == MUSIC_GOES_TO_SHARED
@@ -216,11 +223,12 @@ data class FamilyRequest(
     val decided: String? = null,
     val decidedBy: String? = null,
     val note: String = "",
-    val failure: String? = null,
+    @Contextual val failure: ServerWords? = null,
     val librarySongId: String? = null,
     // Set once it is Done.
     val outcome: FamilyRequestOutcome? = null,
     val fix: FixRequestSpec? = null,
+    @Contextual val titleWords: ServerWords? = null,
 )
 
 @Serializable
@@ -454,14 +462,15 @@ private suspend fun <T> openCall(
         .addQueryParameter("f", "json")
         .apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }
         .build()
-    val body = try {
-        http.newCall(Request.Builder().url(url).build()).awaitBody(endpoint)
+    val (body, language) = try {
+        val response = http.speakingTo(server).newCall(Request.Builder().url(url).build()).await()
+        withContext(Dispatchers.IO) { response.use { it.jsonBody(endpoint) to it.wordsLanguage() } }
     } catch (e: IOException) {
         throw SubsonicException.Unreachable(e)
     }
     // A client only for reading the answer: it never makes a call.
     val reader = SubsonicClient(server, Credentials("", ""), http)
-    return withContext(Dispatchers.Default) { reader.decode(body, key, serializer, null) }
+    return withContext(Dispatchers.Default) { reader.decode(body, key, serializer, null, language) }
 }
 
 internal suspend fun okhttp3.Call.awaitBody(endpoint: String): String {

@@ -112,4 +112,11 @@ tasks.withType<Test>().configureEach {
     // The crash report draft and log cut read the fixtures shared with the server and the iPhone app.
     inputs.dir(rootProject.file("fixtures/crash-issue"))
     inputs.dir(rootProject.file("fixtures/i18n"))
+    inputs.files(
+        rootProject.file("fixtures/brand-marks.json"),
+        rootProject.file("fixtures/import-guide.json"),
+        rootProject.file("fixtures/import-guide.ru.json"),
+        rootProject.file("fixtures/import-words.json"),
+        rootProject.file("fixtures/import-words.ru.json"),
+    )
 }
