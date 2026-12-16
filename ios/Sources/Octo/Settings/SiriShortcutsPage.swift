@@ -1,4 +1,5 @@
 import AppIntents
+import _AppIntents_SwiftUI
 import Intents
 import OctoKit
 import SwiftUI
