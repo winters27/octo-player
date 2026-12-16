@@ -1,0 +1,119 @@
+// How soon a move of 400 songs onto this phone is answered, through the playback service's own
+// path (ServicePhone over the real queue window): 100 of the songs are in the library, 300 are
+// not and go through a song resolver that takes 100 ms. The server keeps a move only if its
+// answer comes within 2.5 s, and the answer also waits up to the start wait for the music to play.
+package app.winters.octo.playback
+
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.test.core.app.ApplicationProvider
+import app.winters.octo.connect.ConnectResult
+import app.winters.octo.connect.FixedVolume
+import app.winters.octo.connect.PhoneExecutor
+import app.winters.octo.data.Drains
+import app.winters.octo.discovery.SERVER_SOURCE
+import app.winters.octo.discovery.libraryTrack
+import app.winters.octo.discovery.putLibrary
+import app.winters.octo.discovery.resolveEachRead
+import app.winters.octo.server.QueueSync
+import app.winters.octo.subsonic.ConnectAction
+import app.winters.octo.subsonic.ConnectCommand
+import app.winters.octo.subsonic.ConnectLoadTransfer
+import app.winters.octo.subsonic.ConnectNowPlaying
+import app.winters.octo.subsonic.ConnectQueueRow
+import app.winters.octo.subsonic.Song
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@OptIn(UnstableApi::class)
+class ConnectMoveTimingTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private val songs = (0 until SONGS).associate { "srv$it" to Song("srv$it", title = "Title ${wordOf(it)}", artist = "Artist ${it % 7}") }
+    private val rig = ServerStartRig(songs)
+
+    @After
+    fun close() = rig.close()
+
+    private fun row(i: Int) = ConnectQueueRow(i, "srv$i", "Title ${wordOf(i)}", "Artist ${i % 7}", durationMs = 200_000)
+
+    @Test
+    fun fourHundredSongsMovedHereAreAnsweredInsideTheServersCommitWindow() {
+        rig.db.putLibrary((0 until LINKED).map { libraryTrack("t$it", "Title ${wordOf(it)}", "Artist ${it % 7}") }) { "srv${it.id.removePrefix("t")}" }
+        val resolves = AtomicInteger()
+        val queueSync = QueueSync(ApplicationProvider.getApplicationContext(), { null }, { null }, { _, _ -> emptyMap() }, Drains(temp.newFolder()))
+        val phone = ServicePhone(
+            ServiceParts(
+                player = rig.player,
+                window = rig.window,
+                scope = rig.scope,
+                queueSync = queueSync,
+                sources = rig.db.sourceDao(),
+                catalog = rig.db.catalogDao(),
+                online = rig.db.onlineDao(),
+                finds = rig.finds,
+                sourceId = { SERVER_SOURCE },
+                client = { null },
+                problem = { null },
+                resolve = { source, list ->
+                    resolves.incrementAndGet()
+                    delay(RESOLVER_MS)
+                    resolveEachRead(rig.db.sourceDao(), rig.db.catalogDao(), rig.db.onlineDao(), rig.finds, source, list)
+                },
+            ),
+        )
+        val executor = PhoneExecutor(
+            phone = { phone },
+            volume = FixedVolume(),
+            sleep = null,
+            main = Dispatchers.Main,
+            queueRevision = { 0L },
+            markRemoteStart = {},
+            enabled = { true },
+            pauseWhenElsewhere = { true },
+            serverNow = { 0L },
+            pausedBy = { _, _ -> },
+            songsStayed = { _, _ -> },
+            startWaitMs = 0,
+        )
+        val start = 150
+        val load = ConnectLoadTransfer(
+            queueTrackIds = (0 until SONGS).map { "srv$it" },
+            queueTracks = (start - 20 until start + 20).map(::row),
+            current = ConnectNowPlaying("srv$start", "Title ${wordOf(start)}", "Artist ${start % 7}", durationMs = 200_000),
+            startIndex = start,
+            positionMs = 30_000,
+        )
+        var result: ConnectResult? = null
+        val began = System.nanoTime()
+        rig.scope.launch { result = executor.run(ConnectCommand("m1", "pc", "PC", 0, ConnectAction.LoadTransfer(load))) }
+        rig.until("the move answers") { result != null }
+        val workMs = (System.nanoTime() - began) / 1_000_000
+        val answerMs = workMs + PhoneExecutor.START_WAIT_MS
+        println("U1 spike: $SONGS ids ($LINKED linked, ${SONGS - LINKED} not), resolver $RESOLVER_MS ms x ${resolves.get()} call(s): work $workMs ms, answer at most $answerMs ms")
+        assertTrue("the move was taken: $result", result!!.ok)
+        assertEquals("the songs not in the library are resolved in one call", 1, resolves.get())
+        assertTrue("a song is loaded here", rig.current() != null)
+        assertTrue("answered in at most $answerMs ms, inside the server's $COMMIT_MS ms", answerMs < COMMIT_MS)
+    }
+
+    private companion object {
+        const val SONGS = 400
+        const val LINKED = 100
+        const val RESOLVER_MS = 100L
+        const val COMMIT_MS = 2_500L
+    }
+}

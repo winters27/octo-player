@@ -52,6 +52,7 @@ internal class ServiceParts(
     val sourceId: () -> String?,
     val client: () -> SubsonicClient?,
     val problem: () -> String?,
+    val resolve: suspend (sourceId: String, songs: List<Song>) -> List<Resolved> = { source, songs -> resolveEachRead(sources, catalog, online, finds, source, songs) },
 )
 
 internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Player.Listener {
@@ -298,9 +299,7 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
             val links = ids.distinct().chunked(LINK_CHUNK).flatMap { parts.sources.libraryLinks(source, it) }.associate { it.serverId to it.trackId }
             val unlinked = ids.withIndex().filter { links[it.value] == null }
             val songs = unlinked.map { (i, id) -> songOf(id, rows[i], current?.takeIf { i == start && it.trackId == id }) }
-            val resolved = if (songs.isEmpty()) emptyList() else runCatching {
-                resolveEachRead(parts.sources, parts.catalog, parts.online, parts.finds, source, songs)
-            }.getOrNull().orEmpty()
+            val resolved = if (songs.isEmpty()) emptyList() else runCatching { parts.resolve(source, songs) }.getOrNull().orEmpty()
             val byIndex = unlinked.map { it.index }.zip(resolved.map(Resolved::id)).toMap()
             ids.mapIndexed { i, id -> links[id] ?: byIndex[i] }
         }
@@ -320,7 +319,7 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
             if (waiting.isEmpty()) return@launch
             val gate = Semaphore(RESOLVE_AT_ONCE)
             val songs = waiting.map { id -> async { gate.withPermit { runCatching { client.song(id) }.getOrNull() } } }.awaitAll().filterNotNull()
-            if (songs.isNotEmpty()) runCatching { resolveEachRead(parts.sources, parts.catalog, parts.online, parts.finds, source, songs) }
+            if (songs.isNotEmpty()) runCatching { parts.resolve(source, songs) }
         }
     }
 
