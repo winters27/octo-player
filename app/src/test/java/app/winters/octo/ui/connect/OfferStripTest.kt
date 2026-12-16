@@ -225,7 +225,7 @@ class OfferStripTest {
             current = ConnectNowPlaying(trackId = "t1", title = "Night Bus Home"),
         )
         transport.frames.trySend(
-            ConnectEvent.Snapshot(ConnectDevices(serverNowMs = serverNowMs, selfDeviceId = "me", devices = listOf(me), selfBaseDeviceId = "me-base", places = listOf(place))),
+            ConnectEvent.Snapshot(ConnectDevices(serverNowMs = serverNowMs, selfDeviceId = "me", devices = emptyList(), selfBaseDeviceId = "me-base", places = listOf(place))),
         )
         repeat(400) {
             if (connect.status.value == ConnectStatus.Online && connect.earlier.value.isNotEmpty()) return connect to transport
@@ -268,7 +268,7 @@ class OfferStripTest {
 
     @Test
     fun earlierAgesMoveOnEachMinute() {
-        val connect = offlineEarlier()
+        val (connect, _) = earlierConnect()
         rule.mainClock.autoAdvance = false
         showDevices(connect)
         framesUntil("2 min ago")
