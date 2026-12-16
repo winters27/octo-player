@@ -30,6 +30,10 @@ PLURAL_KEY_RES = (
 )
 
 
+def lf(raw: bytes) -> bytes:
+    return raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
 def placeholders(text: str) -> list[str]:
     return sorted(PLACEHOLDER_RE.findall(text))
 
@@ -62,7 +66,7 @@ def scan_source_keys(en_strings: dict[str, str], en_plurals: dict[str, dict]) ->
     return errors, string_refs, plural_refs
 
 
-def validate() -> dict[str, bytes]:
+def validate(check_only: bool = False) -> dict[str, bytes]:
     files = sorted(SRC.glob("*.json"))
     if not files:
         raise SystemExit(f"No locale catalogs found in {SRC}")
@@ -71,8 +75,9 @@ def validate() -> dict[str, bytes]:
     for path in files:
         raw = path.read_bytes()
         if b"\r" in raw:
-            raw = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            path.write_bytes(raw)
+            raw = lf(raw)
+            if not check_only:
+                path.write_bytes(raw)
         data = json.loads(raw.decode("utf-8"))
         raw_by_name[path.name] = raw
         parsed[path.stem] = data
@@ -126,13 +131,13 @@ def validate() -> dict[str, bytes]:
 
 def main() -> int:
     check_only = "--check" in sys.argv
-    raw_by_name, string_refs, plural_refs = validate()
+    raw_by_name, string_refs, plural_refs = validate(check_only)
     for dest in DESTS:
         dest.mkdir(parents=True, exist_ok=True)
         for name, raw in raw_by_name.items():
             target = dest / name
             if check_only:
-                if not target.exists() or target.read_bytes() != raw:
+                if not target.exists() or lf(target.read_bytes()) != raw:
                     raise SystemExit(f"Drift detected: {target} does not match {SRC / name}")
             else:
                 target.write_bytes(raw)
