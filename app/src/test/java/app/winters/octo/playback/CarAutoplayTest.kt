@@ -45,7 +45,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,7 +60,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -71,13 +76,14 @@ class CarAutoplayTest {
 
     private class Transport : ConnectTransport {
         val frames = Channel<ConnectEvent>(Channel.UNLIMITED)
-        val reports = CopyOnWriteArrayList<ConnectReport>()
+        val reported = MutableStateFlow<List<ConnectReport>>(emptyList())
+        val reports: List<ConnectReport> get() = reported.value
         override suspend fun events(onEvent: suspend (ConnectEvent) -> Unit) {
             for (frame in frames) onEvent(frame)
         }
         override suspend fun devices() = ConnectDevices()
         override suspend fun report(report: ConnectReport): ConnectStateReply {
-            reports += report
+            reported.update { it + report }
             return ConnectStateReply(ok = true)
         }
         override suspend fun command(targetDeviceId: String, commandId: String, action: ConnectAction) = ConnectCommandReply(accepted = true, commandId = commandId)
@@ -157,7 +163,8 @@ class CarAutoplayTest {
         transport.frames.trySend(
             ConnectEvent.Snapshot(ConnectDevices(serverNowMs = 10_000, selfDeviceId = "me", activeDeviceId = "pc".takeIf { places.isNotEmpty() }, devices = listOf(me, pc), selfBaseDeviceId = "me-base", places = places)),
         )
-        eventually { connect.status.value == ConnectStatus.Online && (places.isEmpty() || connect.offer.value is ConnectOffer.Playing) }
+        awaitState(connect.status) { it == ConnectStatus.Online }
+        if (places.isNotEmpty()) awaitState(connect.offer) { it is ConnectOffer.Playing }
         lateinit var rig: Rig
         val autoplay = CarAutoplay(
             isCar = { controller -> isCar(rig.session, controller) },
@@ -186,13 +193,10 @@ class CarAutoplayTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    private fun eventually(what: () -> Boolean) {
-        repeat(400) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (what()) return
-            Thread.sleep(5)
+    private fun <T> awaitState(flow: Flow<T>, wanted: (T) -> Boolean) = runBlocking {
+        withTimeout(HANG_GUARD_MS) {
+            while (withTimeoutOrNull(LOOPER_TURN_MS) { flow.first(wanted) } == null) shadowOf(Looper.getMainLooper()).idle()
         }
-        assertTrue("never came", what())
     }
 
     @Test
@@ -215,7 +219,7 @@ class CarAutoplayTest {
         rig.autoplay.carConnected()
         playFrom(rig, ANDROID_AUTO_PACKAGE)
         assertTrue("the car's start plays", rig.face.playWhenReady)
-        eventually { rig.transport.reports.any { it.playing } }
+        awaitState(rig.transport.reported) { reports -> reports.any { it.playing } }
         assertFalse("the car's start never claims the music", rig.transport.reports.first { it.playing }.explicitPlay)
         assertTrue("and it is no person's play", rig.autoplay.systemStarted())
     }
@@ -226,12 +230,14 @@ class CarAutoplayTest {
         rig.autoplay.carConnected()
         playFrom(rig, "com.example.remote")
         assertTrue("a person's play goes ahead", rig.face.playWhenReady)
-        eventually { rig.transport.reports.any { it.playing } }
+        awaitState(rig.transport.reported) { reports -> reports.any { it.playing } }
         assertTrue("it claims the music", rig.transport.reports.first { it.playing }.explicitPlay)
         assertFalse(rig.autoplay.systemStarted())
     }
 
     private companion object {
         const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
+        const val HANG_GUARD_MS = 60_000L
+        const val LOOPER_TURN_MS = 20L
     }
 }
