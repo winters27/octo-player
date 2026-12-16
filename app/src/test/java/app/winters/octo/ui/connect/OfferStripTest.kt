@@ -254,9 +254,21 @@ class OfferStripTest {
         throw AssertionError("never showed \"$text\"")
     }
 
+    private fun offlineEarlier(): AndroidConnect {
+        val (connect, transport) = earlierConnect()
+        transport.frames.close()
+        repeat(400) {
+            if (connect.status.value != ConnectStatus.Online) return@repeat
+            Thread.sleep(5)
+        }
+        assertTrue("Connect is not online", connect.status.value != ConnectStatus.Online)
+        assertTrue(connect.earlier.value.isNotEmpty())
+        return connect
+    }
+
     @Test
     fun earlierAgesMoveOnEachMinute() {
-        val (connect, _) = earlierConnect()
+        val connect = offlineEarlier()
         rule.mainClock.autoAdvance = false
         showDevices(connect)
         framesUntil("2 min ago")
@@ -267,14 +279,7 @@ class OfferStripTest {
 
     @Test
     fun earlierShowsUnderTheOfflineNote() {
-        val (connect, transport) = earlierConnect()
-        transport.frames.close()
-        repeat(400) {
-            if (connect.status.value != ConnectStatus.Online) return@repeat
-            Thread.sleep(5)
-        }
-        assertTrue("Connect is not online", connect.status.value != ConnectStatus.Online)
-        assertTrue(connect.earlier.value.isNotEmpty())
+        val connect = offlineEarlier()
         showDevices(connect)
         rule.waitForIdle()
         rule.onNodeWithText("Earlier").assertExists("the Earlier group shows under the offline note")
