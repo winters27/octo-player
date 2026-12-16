@@ -397,7 +397,7 @@ class EnginePlayer(
 
     override fun addToQueue(songs: List<Song>, source: QueueSource) = changeQueue { queue.add(songs.map(lengths::applyTo), source) }
 
-    override fun insert(songs: List<Song>, before: Long?) = changeQueue { queue.insertBefore(songs.map(lengths::applyTo), before) }
+    override fun insert(songs: List<Song>, before: Long?, source: QueueSource) = changeQueue { queue.insertBefore(songs.map(lengths::applyTo), before, source) }
 
     override fun moveUpcoming(from: Int, to: Int) = changeQueue { queue.moveUpcoming(from, to) }
 

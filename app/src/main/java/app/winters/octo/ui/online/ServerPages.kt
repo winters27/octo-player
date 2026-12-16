@@ -30,8 +30,9 @@ import kotlinx.coroutines.launch
 private val RELEASE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 // What a server list's page shows above its songs: the read's heading, the
-// facts of its rows, and whose rows they are.
-data class ServerShown(val head: ServerHeadEntity?, val facts: ServerFacts, val owner: String?)
+// facts of its rows, whose rows they are, and for an album whether the
+// server is still finding the songs the library lacks.
+data class ServerShown(val head: ServerHeadEntity?, val facts: ServerFacts, val owner: String?, val fillInPending: Boolean = false)
 
 // One page's read of a server list (an album, an Octo list, a station),
 // kept in its own rows and shown a page at a time. A read again (a pull, a
@@ -68,14 +69,22 @@ class ServerPage(
 
     // Reads the list again; the page keeps what it shows unless the read
     // is whole.
-    suspend fun refresh() = read(keep = true)
+    suspend fun refresh() {
+        read(keep = true)
+    }
+
+    // The same, answering what the page shows now, or null when the read
+    // failed and the page kept what it had.
+    suspend fun readAgain(): ServerShown? = read(keep = true)
 
     // With no server signed in the page shows no songs, as before.
-    private suspend fun read(keep: Boolean) {
+    private suspend fun read(keep: Boolean): ServerShown? {
         val next = owners.vm()
         val got: LoadState<ServerShown> = try {
             val head = lists.read(kind, id, next)
-            LoadState.Ready(if (head == null) ServerShown(null, ServerFacts(0, null, 0), null) else ServerShown(head, lists.facts(next), next))
+            LoadState.Ready(
+                if (head == null) ServerShown(null, ServerFacts(0, null, 0), null) else ServerShown(head, lists.facts(next), next, lists.fillInPending(next)),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: SubsonicException.NotFound) {
@@ -95,6 +104,7 @@ class ServerPage(
             lists.clear(next)
             if (!keep || _state.value !is LoadState.Ready) _state.value = got
         }
+        return shown
     }
 
     // Whether any find shown passes `test`, a page at a time.

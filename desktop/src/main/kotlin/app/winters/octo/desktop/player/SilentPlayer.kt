@@ -230,7 +230,7 @@ class SilentPlayer(
 
     override fun addToQueue(songs: List<Song>, source: QueueSource) = putIn { queue.add(songs, source) }
 
-    override fun insert(songs: List<Song>, before: Long?) = putIn { queue.insertBefore(songs, before) }
+    override fun insert(songs: List<Song>, before: Long?, source: QueueSource) = putIn { queue.insertBefore(songs, before, source) }
 
     // Songs put into an empty queue wait to be played.
     private fun putIn(change: () -> Unit) {

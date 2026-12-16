@@ -54,6 +54,18 @@ import app.winters.octo.ui.paging.LibraryReads
 import app.winters.octo.ui.paging.ListItem
 import app.winters.octo.ui.paging.RowPlaceholder
 import app.winters.octo.ui.paging.rememberListRows
+import app.winters.octo.ui.paging.RowKey
+import app.winters.octo.ui.album.AlbumQueueTopUp
+import app.winters.octo.ui.album.FillInSlotRow
+import app.winters.octo.discovery.AlbumFillInPhase
+import app.winters.octo.discovery.SlotPlaces
+import app.winters.octo.discovery.albumFillInLine
+import app.winters.octo.discovery.albumSlots
+import app.winters.octo.discovery.asksAlbumFillIn
+import app.winters.octo.discovery.followAlbumFillIn
+import app.winters.octo.discovery.slotPlaces
+import androidx.compose.foundation.layout.Column
+import kotlinx.coroutines.flow.first
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -113,8 +125,21 @@ class OnlineAlbumViewModel @AssistedInject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    // How the server's fill-in of the songs the library lacks stands, whether
+    // its line has shown on this visit (so its space stays), and the places
+    // held among the rows meanwhile.
+    private val fillInPhase = MutableStateFlow(AlbumFillInPhase.Settled)
+    val fillIn: StateFlow<AlbumFillInPhase> = fillInPhase
+    private val fillInLineSeen = MutableStateFlow(false)
+    val fillInSeen: StateFlow<Boolean> = fillInLineSeen
+    private val heldPlaces = MutableStateFlow<SlotPlaces?>(null)
+    val places: StateFlow<SlotPlaces?> = heldPlaces
+
+    private val queueTopUp = AlbumQueueTopUp(playback)
+
     init {
         page.reload()
+        viewModelScope.launch { followFillIn() }
         // A song from here that joins the library turns into a library song
         // on the page, once its check has landed.
         viewModelScope.launch {
@@ -122,6 +147,50 @@ class OnlineAlbumViewModel @AssistedInject constructor(
                 delay(CHECK_SETTLE_MS)
                 if (page.anyFind { downloads.state(it) == DownloadState.Done }) page.refresh()
             }
+        }
+    }
+
+    // While the server is still finding the songs the library lacks, the
+    // page says so, holds their places and reads the album again on the
+    // widening schedule; songs that come while the queue still plays what
+    // the page showed join it.
+    private suspend fun followFillIn() {
+        val first = (page.state.first { it !is LoadState.Loading } as? LoadState.Ready)?.data ?: return
+        if (!asksAlbumFillIn(first.facts.count)) return
+        var shownRows = rowsNow()
+        followAlbumFillIn(
+            first = first,
+            pending = { it.fillInPending },
+            ask = { page.readAgain() },
+            show = { now ->
+                val rows = rowsNow()
+                val before = shownRows.map(TrackEntity::id)
+                shownRows = rows
+                if (rows.map(TrackEntity::id) != before) queueTopUp.topUp(before, rows, now.head?.title)
+                if (heldPlaces.value != null) heldPlaces.value = placesOf(rows, now)
+            },
+            phase = { phase ->
+                fillInPhase.value = phase
+                if (phase == AlbumFillInPhase.Finding) fillInLineSeen.value = true
+                heldPlaces.value = if (phase == AlbumFillInPhase.Finding) placesOf(shownRows, first) else null
+            },
+        )
+    }
+
+    private fun placesOf(rows: List<TrackEntity>, shown: ServerShown): SlotPlaces? {
+        val disc = { track: TrackEntity -> track.discNo }
+        return slotPlaces(albumSlots(rows, shown.head?.songCount ?: 0, disc) { it.trackNo }, disc).takeUnless { it.isEmpty }
+    }
+
+    // Every row the page shows, a page at a time.
+    private suspend fun rowsNow(): List<TrackEntity> {
+        val rows = ArrayList<TrackEntity>()
+        var after: RowKey? = null
+        while (true) {
+            val read = page.loader.after(after, WALK_PAGE)
+            rows += read.map { it.row }
+            if (read.size < WALK_PAGE) return rows
+            after = read.last().key
         }
     }
 
@@ -190,6 +259,9 @@ fun OnlineAlbumScreen(
     val outsideActions by vm.outsideActions.collectAsStateWithLifecycle()
     val outsideMusic by vm.outsideMusic.collectAsStateWithLifecycle()
     val highlight by vm.highlight.collectAsStateWithLifecycle()
+    val fillIn by vm.fillIn.collectAsStateWithLifecycle()
+    val fillInSeen by vm.fillInSeen.collectAsStateWithLifecycle()
+    val places by vm.places.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val items = rememberListRows(vm.page.rows, listState, above = 1)
 
@@ -225,6 +297,8 @@ fun OnlineAlbumScreen(
                         } else {
                             null
                         },
+                        fillInLine = albumFillInLine(fillIn),
+                        fillInSpace = fillInSeen,
                     )
                 }
                 // Songs found online have no track numbers, so every song is
@@ -235,17 +309,21 @@ fun OnlineAlbumScreen(
                 val mixed = facts.finds > 0
                 items(items.itemCount, key = { at -> items.peek(at)?.key?.token ?: "row:$at" }) { index ->
                     val item = items[index]
-                    if (item == null) {
-                        RowPlaceholder(numbered = true)
-                    } else {
-                        // Only say who is singing when it is not the album's artist.
-                        SongRow(
-                            item.row,
-                            SongLead.Number(index + 1),
-                            subtitle = { it.artist.takeIf { artist -> artist != album?.artist } },
-                            ownership = mixed,
-                            highlight = item.row.id == highlight,
-                        ) { vm.play(item) }
+                    Column {
+                        places?.before?.get(index)?.forEach { FillInSlotRow(it) }
+                        if (item == null) {
+                            RowPlaceholder(numbered = true)
+                        } else {
+                            // Only say who is singing when it is not the album's artist.
+                            SongRow(
+                                item.row,
+                                SongLead.Number(index + 1),
+                                subtitle = { it.artist.takeIf { artist -> artist != album?.artist } },
+                                ownership = mixed,
+                                highlight = item.row.id == highlight,
+                            ) { vm.play(item) }
+                        }
+                        places?.after?.get(index)?.forEach { FillInSlotRow(it) }
                     }
                 }
             }

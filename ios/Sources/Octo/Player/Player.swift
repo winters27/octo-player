@@ -1121,6 +1121,26 @@ final class Player {
         return items.count
     }
 
+    /// Songs of the list playing that reached it while it played (an album's songs found online),
+    /// put in right after the entry on now or still to come that plays `trackId`, as the list's own
+    /// (`source`): there in the queue and, shuffled, there in the play order too. Nothing goes in
+    /// once that song has played or left the queue.
+    func insertFromList(_ songs: [Song], after trackId: String, source: QueueSource) {
+        guard !songs.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let items = await self.playable.items(songs, source: source).compactMap { $0 }
+            guard !items.isEmpty else { return }
+            self.whenRestored { [weak self] in
+                guard let self else { return }
+                let queue = self.engine.queue
+                let live = [queue.current] + queue.upcoming()
+                guard let at = live.first(where: { queue.items.indices.contains($0) && queue.items[$0].trackId == trackId }) else { return }
+                _ = self.engine.add(items, at: at + 1)
+            }
+        }
+    }
+
     /// Play next with an undo: undo finds the run of those songs nearest where they went in and
     /// takes it out. It hands on how many songs went in (songs that cannot play are left out).
     func playNextUndoable(_ songs: [Song], inserted: @escaping (_ count: Int, _ undo: @escaping () -> Void) -> Void) {

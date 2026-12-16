@@ -142,9 +142,10 @@ interface DesktopPlayer : AutoCloseable {
     // radio's or Autoplay's by `source`.
     fun addToQueue(songs: List<Song>, source: QueueSource = QueueSource.You)
 
-    // Puts the listener's songs among those to come, just before the entry
-    // `before` (at the end for null), as a drop into the queue does.
-    fun insert(songs: List<Song>, before: Long?)
+    // Puts songs among those to come, just before the entry `before` (at
+    // the end for null), as a drop into the queue does: the listener's own,
+    // or the list's they belong to by `source`.
+    fun insert(songs: List<Song>, before: Long?, source: QueueSource = QueueSource.You)
 
     // Moves a song still to come, counted from the first after the current.
     fun moveUpcoming(from: Int, to: Int)

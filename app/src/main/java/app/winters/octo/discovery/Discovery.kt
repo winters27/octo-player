@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import java.io.File
@@ -354,12 +355,16 @@ class Discovery @Inject constructor(
     // at most WHOLE_ALBUM_MAX of the library's songs asks for it, with that
     // limit; a bigger one reads the listing a page at a time (AlbumListing).
     // `pending` says the server is still looking up the songs it lacks and
-    // answered with the library's alone: asked again soon, it has them.
+    // answered with the library's alone: asked again soon, it has them. An
+    // album with none of its songs here is asked for as the album the
+    // library filed it under, when that is the server's.
     suspend fun libraryAlbum(albumId: String, most: Int): LibraryAlbumListing? {
         val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return null
         if (!session.runsOcto) return null
         val (client, sourceId) = server() ?: return null
-        val native = serverAlbumOf(db, albumId, sourceId) ?: return null
+        val native = serverAlbumOf(db, albumId, sourceId)
+            ?: db.dao().album(albumId).first()?.takeIf { it.sourceId == sourceId }?.nativeId
+            ?: return null
         val (album, sent) = drains.use("library-album-${drained.incrementAndGet()}.json") { file -> client.listingUpTo(native, file, most) }
         animatedArts.note(client, native, album.animatedArt)
         sent ?: return null

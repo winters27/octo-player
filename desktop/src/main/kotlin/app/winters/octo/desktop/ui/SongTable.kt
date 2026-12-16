@@ -239,6 +239,8 @@ fun SongTable(
     // A line among the rows, on their columns, and rows that hold the places
     // of songs still to come.
     note: TableNote? = null,
+    // Places among the rows held for songs still on their way, by track number.
+    held: HeldPlaces? = null,
     footer: LazyListScope.() -> Unit = {},
     header: LazyListScope.() -> Unit = {},
 ) {
@@ -429,6 +431,7 @@ fun SongTable(
                     // A detail says why, so it wraps rather than being cut short.
                     if (detail != null) Txt(detail, DesktopType.meta, OctoColors.TextMuted, Modifier.padding(start = Space.M, end = Space.M, top = Space.Xxs, bottom = Space.S), maxLines = 3)
                 }
+                held?.let { places -> places.before[index]?.forEach { track -> WaitingRow(track, shown, rowHeight, showCovers, marks, ::cell, places.spoken(track)) } }
                 SongRow(
                     app, row, index, shown, rowHeight,
                     playing = row.song.id == currentId,
@@ -470,6 +473,7 @@ fun SongTable(
                         "$id:${row.key}" to Modifier.dropTarget("$id:${row.key}", taken.action) { songs -> taken.onDrop(songs, drag.from, row, drag.below) }
                     },
                 )
+                held?.let { places -> places.after[index]?.forEach { track -> WaitingRow(track, shown, rowHeight, showCovers, marks, ::cell, places.spoken(track)) } }
             }
             if (note != null && note.at >= rows.size) {
                 item(key = "note") { NoteRow(note, shown, ::cell) }
@@ -505,6 +509,17 @@ class TableNote(
     val words: @Composable RowScope.() -> Unit,
 )
 
+// Places held among a table's rows for songs still on their way, by track
+// number: those just before row i (`before`) and just after it (`after`),
+// with what a screen reader says for each. A place after a row stays put
+// when the song arrives as a row of its own, so nothing under the pointer
+// moves.
+class HeldPlaces(
+    val before: Map<Int, List<Int>>,
+    val after: Map<Int, List<Int>>,
+    val spoken: (Int) -> String,
+)
+
 // The note on the rows' columns: the columns before the title stay empty.
 @Composable
 private fun NoteRow(note: TableNote, shown: List<SongColumn>, cell: (RowScope, SongColumn) -> Modifier) {
@@ -526,13 +541,13 @@ private fun NoteRow(note: TableNote, shown: List<SongColumn>, cell: (RowScope, S
 // artist, album and length will be, and its cover's square when rows show
 // covers, breathing slowly. Their lengths change from row to row.
 @Composable
-private fun WaitingRow(n: Int, shown: List<SongColumn>, height: Dp, covers: Boolean, marks: Boolean, cell: (RowScope, SongColumn) -> Modifier) {
+private fun WaitingRow(n: Int, shown: List<SongColumn>, height: Dp, covers: Boolean, marks: Boolean, cell: (RowScope, SongColumn) -> Modifier, spoken: String? = null) {
     val breath by rememberSteppedPulse(0.45f, 900, running = !LocalReduceMotion.current && LocalWindowShown.current)
     val fill = OctoColors.TextPrimary.copy(alpha = 0.10f * breath)
     @Composable
     fun bar(width: Dp) = Box(Modifier.width(width).height(10.dp).background(fill, RoundedCornerShape(5.dp)))
     Row(
-        Modifier.fillMaxWidth().height(height).padding(horizontal = Space.M).clearAndSetSemantics {},
+        Modifier.fillMaxWidth().height(height).padding(horizontal = Space.M).clearAndSetSemantics { spoken?.let { contentDescription = it } },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ColumnGap),
     ) {

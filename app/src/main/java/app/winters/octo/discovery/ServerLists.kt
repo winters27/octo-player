@@ -256,6 +256,13 @@ class ServerReads internal constructor(
 
     private val spool = Json { ignoreUnknownKeys = true }
 
+    // The owners whose album read the server answered while still finding
+    // the songs the library lacks (octoFillInPending).
+    private val fillingIn: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    // Whether the album read into `owner` was still filling in.
+    fun fillInPending(owner: String): Boolean = owner in fillingIn
+
     // Reads list `id` of `kind` (a folder's id, null for the server's top;
     // the play queue takes none) into `owner`, in place of what the owner
     // held, and answers its head; null when no server is signed in. A read
@@ -357,6 +364,7 @@ class ServerReads internal constructor(
     // Lets an owner's rows go, a page at a time, and any answer a start
     // handed it; rows a copy pins go when the copy lets them go.
     suspend fun clear(owner: String) {
+        fillingIn -= owner
         dropStart(owner)
         owners.clear(owner) { for (table in SERVER_TABLES) db.deleteOwned(table, owner) }
     }
@@ -454,6 +462,7 @@ class ServerReads internal constructor(
         val album = drains.use("server-album-${owners.next()}.json") { file ->
             side.client.albumInto(id, file, room = ::roomForDrained, pageSize = page) { songs -> fillPage(read, songs) }
         }
+        if (album.octoFillInPending) fillingIn += read.owner
         animated(side.client, album)
         return headOf(ServerListKind.Album, id, album.name, album.artist, album.artistId, album.year, album.songCount, onlineArtwork(side.sourceId, album.coverArt))
     }

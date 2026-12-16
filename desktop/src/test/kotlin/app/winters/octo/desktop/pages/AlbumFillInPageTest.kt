@@ -18,6 +18,7 @@ import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.SettingsStore
 import app.winters.octo.desktop.songJson
 import app.winters.octo.lyrics.OnlineLyrics
+import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,11 +27,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -39,6 +42,7 @@ class AlbumFillInPageTest {
 
     private val server = FakeServer()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val quick = List(5) { 25L }
 
     @After
     fun stop() {
@@ -59,11 +63,23 @@ class AlbumFillInPageTest {
 
     private fun text(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
 
-    private fun librarySong(id: String, title: String) =
-        songJson(id, title, artist = "Kavinsky", album = "OutRun", albumId = "al-1")
+    private fun spoken(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
 
-    private fun outsideSong(id: String, title: String) =
-        songJson(id, title, artist = "Kavinsky", album = "OutRun", albumId = "al-1").dropLast(1) + ""","isExternal":true}"""
+    private fun ImageComposeScene.shows(words: String): Boolean =
+        semanticsOwners.any { owner -> find(owner.unmergedRootSemanticsNode) { text(it) == words || spoken(it) == words } != null }
+
+    private fun librarySong(id: String, title: String, track: Int? = null) =
+        songJson(id, title, artist = "Kavinsky", album = "OutRun", albumId = "al-1").let { json ->
+            if (track == null) json else json.dropLast(1) + ""","track":$track}"""
+        }
+
+    private fun outsideSong(id: String, title: String, track: Int? = null) =
+        librarySong(id, title, track).dropLast(1) + ""","isExternal":true}"""
+
+    private fun albumJson(songCount: Int, pending: Boolean, vararg songs: String) =
+        """"album":{"id":"al-1","name":"OutRun","artist":"Kavinsky","songCount":$songCount,"duration":${200 * songCount}""" +
+            (if (pending) ""","octoFillInPending":true""" else "") +
+            ""","song":[${songs.joinToString(",")}]}"""
 
     private fun openApp(): AppState {
         server.answer("getAlbumList2", """"albumList2":{"album":[{"id":"al-1","name":"OutRun","artist":"Kavinsky","songCount":1}]}""")
@@ -86,33 +102,91 @@ class AlbumFillInPageTest {
         return app
     }
 
+    private fun scene(app: AppState, waits: List<Long> = quick) = ImageComposeScene(1200, 900, Density(1f)) {
+        CompositionLocalProvider(LocalAlbumFillInWaitsMs provides waits) {
+            AlbumPage(app, Visit(0, Page.Album("al-1"), null), "al-1")
+        }
+    }
+
     @Test
     fun albumPagePollsUntilFilledInAndStopsOnceDone() {
         val asks = AtomicInteger()
         server.answerBy("getAlbum") {
             val n = asks.incrementAndGet()
             if (n < 3) {
-                server.ok(""""album":{"id":"al-1","name":"OutRun","artist":"Kavinsky","songCount":1,"duration":200,"octoFillInPending":true,"song":[${librarySong("l1", "Nightcall")}]}""")
+                server.ok(albumJson(1, pending = true, librarySong("l1", "Nightcall")))
             } else {
-                server.ok(""""album":{"id":"al-1","name":"OutRun","artist":"Kavinsky","songCount":2,"duration":400,"song":[${librarySong("l1", "Nightcall")},${outsideSong("x2", "Rampage")}]}""")
+                server.ok(albumJson(2, pending = false, librarySong("l1", "Nightcall"), outsideSong("x2", "Rampage")))
             }
         }
         val app = openApp()
-        val scene = ImageComposeScene(1200, 900, Density(1f)) {
-            CompositionLocalProvider(LocalAlbumFillInGapMs provides 25L) {
-                AlbumPage(app, Visit(0, Page.Album("al-1"), null), "al-1")
-            }
-        }
+        val scene = scene(app)
         try {
             waitFor {
                 scene.render()
-                scene.semanticsOwners.any { owner -> find(owner.unmergedRootSemanticsNode) { text(it) == "Rampage" } != null }
+                scene.shows("Rampage")
             }
             val settled = asks.get()
             assertEquals(3, settled)
             Thread.sleep(120)
             scene.render()
             assertEquals("must stop asking once octoFillInPending is false", settled, asks.get())
+            assertFalse("the finding line goes once the songs came", scene.shows("Finding the rest of this album"))
+            assertFalse(scene.shows("Couldn't find the rest right now"))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun albumPageSaysItIsFindingAndHoldsTheMissingTracksPlaces() {
+        val released = AtomicBoolean(false)
+        server.answerBy("getAlbum") {
+            if (!released.get()) {
+                server.ok(albumJson(2, pending = true, librarySong("l1", "Nightcall", 1), librarySong("l3", "Odd Look", 3)))
+            } else {
+                server.ok(
+                    albumJson(3, pending = false, librarySong("l1", "Nightcall", 1), outsideSong("x2", "Rampage", 2), librarySong("l3", "Odd Look", 3)),
+                )
+            }
+        }
+        val app = openApp()
+        val scene = scene(app, List(5) { 400L })
+        try {
+            waitFor {
+                scene.render()
+                scene.shows("Finding the rest of this album") && scene.shows("Track 2, still being found")
+            }
+            released.set(true)
+            waitFor {
+                scene.render()
+                scene.shows("Rampage")
+            }
+            assertFalse("the place goes once its song is there", scene.shows("Track 2, still being found"))
+            assertFalse(scene.shows("Finding the rest of this album"))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun albumPageSaysQuietlyWhenTheRestDidNotComeInTime() {
+        val asks = AtomicInteger()
+        server.answerBy("getAlbum") {
+            asks.incrementAndGet()
+            server.ok(albumJson(2, pending = true, librarySong("l1", "Nightcall", 1), librarySong("l3", "Odd Look", 3)))
+        }
+        val app = openApp()
+        val scene = scene(app)
+        try {
+            waitFor {
+                scene.render()
+                scene.shows("Couldn't find the rest right now")
+            }
+            assertEquals("one ask, then one after each of the five waits", 6, asks.get())
+            assertFalse("the places go when it gives up", scene.shows("Track 2, still being found"))
+            assertFalse(scene.shows("Finding the rest of this album"))
+            assertTrue(scene.shows("Nightcall"))
         } finally {
             scene.close()
         }
@@ -124,29 +198,23 @@ class AlbumFillInPageTest {
         server.answerBy("getAlbum") {
             val n = asks.incrementAndGet()
             if (n == 1) {
-                server.ok(""""album":{"id":"al-1","name":"OutRun","artist":"Kavinsky","songCount":1,"duration":200,"octoFillInPending":true,"song":[${librarySong("l1", "Nightcall")}]}""")
+                server.ok(albumJson(1, pending = true, librarySong("l1", "Nightcall")))
             } else {
                 server.failed(0, "busy")
             }
         }
         val app = openApp()
-        val scene = ImageComposeScene(1200, 900, Density(1f)) {
-            CompositionLocalProvider(LocalAlbumFillInGapMs provides 25L) {
-                AlbumPage(app, Visit(0, Page.Album("al-1"), null), "al-1")
-            }
-        }
+        val scene = scene(app)
         try {
             waitFor {
                 scene.render()
-                asks.get() >= 2 && scene.semanticsOwners.any { owner -> find(owner.unmergedRootSemanticsNode) { text(it) == "Nightcall" } != null }
+                asks.get() >= 2 && scene.shows("Nightcall")
             }
             Thread.sleep(120)
             scene.render()
             assertEquals("a failed retry stops further polling", 2, asks.get())
-            assertTrue(
-                "existing songs stay shown after retry error",
-                scene.semanticsOwners.any { owner -> find(owner.unmergedRootSemanticsNode) { text(it) == "Nightcall" } != null },
-            )
+            assertTrue("existing songs stay shown after retry error", scene.shows("Nightcall"))
+            assertTrue("a failed retry says the rest did not come", scene.shows("Couldn't find the rest right now"))
         } finally {
             scene.close()
         }
@@ -157,22 +225,51 @@ class AlbumFillInPageTest {
         val asks = AtomicInteger()
         server.answerBy("getAlbum") {
             asks.incrementAndGet()
-            server.ok(""""album":{"id":"al-1","name":"OutRun","artist":"Kavinsky","songCount":1,"duration":200,"song":[${librarySong("l1", "Nightcall")}]}""")
+            server.ok(albumJson(1, pending = false, librarySong("l1", "Nightcall")))
         }
         val app = openApp()
-        val scene = ImageComposeScene(1200, 900, Density(1f)) {
-            CompositionLocalProvider(LocalAlbumFillInGapMs provides 25L) {
-                AlbumPage(app, Visit(0, Page.Album("al-1"), null), "al-1")
-            }
-        }
+        val scene = scene(app)
         try {
             waitFor {
                 scene.render()
-                scene.semanticsOwners.any { owner -> find(owner.unmergedRootSemanticsNode) { text(it) == "Nightcall" } != null }
+                scene.shows("Nightcall")
             }
             Thread.sleep(120)
             scene.render()
             assertEquals(1, asks.get())
+            assertFalse(scene.shows("Finding the rest of this album"))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun songsThatArriveWhileTheAlbumPlaysJoinTheQueueInAlbumOrder() {
+        val released = AtomicBoolean(false)
+        server.answerBy("getAlbum") {
+            if (!released.get()) {
+                server.ok(albumJson(2, pending = true, librarySong("l1", "Nightcall", 1), librarySong("l3", "Odd Look", 3)))
+            } else {
+                server.ok(
+                    albumJson(3, pending = false, librarySong("l1", "Nightcall", 1), outsideSong("x2", "Rampage", 2), librarySong("l3", "Odd Look", 3)),
+                )
+            }
+        }
+        val app = openApp()
+        val scene = scene(app, List(5) { 400L })
+        try {
+            waitFor {
+                scene.render()
+                scene.shows("Finding the rest of this album")
+            }
+            app.play(listOf(Song(id = "l1", title = "Nightcall", track = 1), Song(id = "l3", title = "Odd Look", track = 3)))
+            waitFor { app.player.state.value.current?.song?.id == "l1" }
+            released.set(true)
+            waitFor {
+                scene.render()
+                app.player.state.value.queue.map { it.song.id } == listOf("l1", "x2", "l3")
+            }
+            assertEquals(app.player.state.value.current?.source, app.player.state.value.queue[1].source)
         } finally {
             scene.close()
         }

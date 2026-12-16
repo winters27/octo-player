@@ -407,6 +407,19 @@ open class PlaybackConnection @Inject constructor(
     // out goes through QueueEditor, by each song's key.
     fun moveInQueue(from: Int, to: Int) = withController { it.moveMediaItem(from, to) }
 
+    // Moves the queue entry drawn under `key` to just before the one under
+    // `beforeKey` in queue order (last for null), by the entries' own ids.
+    fun moveEntry(key: String, beforeKey: String?) {
+        val entry = entryOfKey(key) ?: return
+        val before = beforeKey?.let(::entryOfKey)
+        withController { c ->
+            tracked(c.sendCustomCommand(MOVE_ENTRY, Bundle().apply {
+                putLong(ARG_ENTRY, entry)
+                if (before != null) putLong(ARG_BEFORE, before)
+            }))
+        }
+    }
+
     fun playAt(index: Int) = withController { c ->
         c.seekToDefaultPosition(index)
         if (c.playbackState == Player.STATE_IDLE) c.prepare()
