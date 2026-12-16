@@ -659,7 +659,7 @@ struct GetPlaylistsIntent: AppIntent {
 // MARK: - Playback, Queue & Now Playing Actions
 
 /// Toggles playback between playing and paused.
-struct TogglePlayPauseIntent: AudioPlaybackIntent {
+struct TogglePlayPauseIntent: AppIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Play or Pause" }
     static var description: IntentDescription {
         IntentDescription("Toggles playback between playing and paused in Octo.")
@@ -676,7 +676,7 @@ struct TogglePlayPauseIntent: AudioPlaybackIntent {
 }
 
 /// Plays a specific song (from the library or online search).
-struct PlaySongIntent: AudioPlaybackIntent {
+struct PlaySongIntent: AppIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Play Song" }
     static var description: IntentDescription {
         IntentDescription("Plays a specific song from your library or online search.")
@@ -704,7 +704,7 @@ struct PlaySongIntent: AudioPlaybackIntent {
 }
 
 /// Queues a specific song to play next.
-struct PlayNextIntent: AudioPlaybackIntent {
+struct PlayNextIntent: AppIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Play Song Next" }
     static var description: IntentDescription {
         IntentDescription("Queues a song to play right after the current song.")
@@ -732,7 +732,7 @@ struct PlayNextIntent: AudioPlaybackIntent {
 }
 
 /// Adds a specific song to the end of the playback queue.
-struct AddToQueueIntent: AudioPlaybackIntent {
+struct AddToQueueIntent: AppIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Add Song to Queue" }
     static var description: IntentDescription {
         IntentDescription("Adds a song to the end of your Octo queue.")
@@ -760,7 +760,7 @@ struct AddToQueueIntent: AudioPlaybackIntent {
 }
 
 /// Turns shuffle on or off for the playback queue.
-struct SetShuffleIntent: AudioPlaybackIntent {
+struct SetShuffleIntent: AppIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Set Shuffle" }
     static var description: IntentDescription {
         IntentDescription("Turns shuffle on or off for the playback queue.")
@@ -788,7 +788,7 @@ struct SetShuffleIntent: AudioPlaybackIntent {
 }
 
 /// Sets the repeat mode to off, all, or one.
-struct SetRepeatIntent: AudioPlaybackIntent {
+struct SetRepeatIntent: AppIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Set Repeat" }
     static var description: IntentDescription {
         IntentDescription("Sets the repeat mode to off, all, or one.")
@@ -1145,7 +1145,7 @@ struct SetSleepTimerIntent: AppIntent {
 // MARK: - Variable-Composable Collection Playback Actions
 
 /// Plays or queues a playlist (or Liked songs) by selection or by text variable.
-struct PlayPlaylistIntent: AudioPlaybackIntent {
+struct PlayPlaylistIntent: AppIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Play Playlist" }
     static var description: IntentDescription {
         IntentDescription("Plays or queues a playlist from your library by selection or name, including Liked songs.")
@@ -1213,7 +1213,7 @@ struct PlayPlaylistIntent: AudioPlaybackIntent {
 }
 
 /// Plays or queues an album by selection or by title and optional artist.
-struct PlayAlbumIntent: AudioPlaybackIntent {
+struct PlayAlbumIntent: AppIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Play Album" }
     static var description: IntentDescription {
         IntentDescription("Plays or queues an album from your library or online catalog by selection or title and artist.")
@@ -1288,7 +1288,7 @@ struct PlayAlbumIntent: AudioPlaybackIntent {
 }
 
 /// Plays or queues an artist's songs by selection or by name.
-struct PlayArtistIntent: AudioPlaybackIntent {
+struct PlayArtistIntent: AppIntent, AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Play Artist" }
     static var description: IntentDescription {
         IntentDescription("Plays or queues songs by an artist from your library by selection or name.")
