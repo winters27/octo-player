@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.system
 
+import app.winters.octo.connect.RemotePlayback
 import app.winters.octo.desktop.library.coverBytes
 import app.winters.octo.desktop.library.webPicture
 import app.winters.octo.desktop.player.DesktopPlayer
@@ -10,7 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -191,6 +194,8 @@ class MediaSession(
     // Takes a transport event for another device being controlled; true
     // when it did, so nothing plays here.
     private val elsewhere: (SystemEvent) -> Boolean = { false },
+    private val remote: () -> RemotePlayback? = { null },
+    private val remoteChanges: Flow<Any?> = emptyFlow(),
 ) : AutoCloseable {
     private var shown: NowPlaying? = null
     private var coverJob: Job? = null
@@ -211,6 +216,12 @@ class MediaSession(
         jobs += scope.launch {
             started = withContext(startOn) { controls.start { event -> scope.launch { handle(event) } } }
             onStarted(started)
+            launch {
+                remoteChanges.collect {
+                    update()
+                    check()
+                }
+            }
             // A playing song's place is checked every so often; a paused
             // one only moves when the player changes (a seek is a change).
             player.state.collectLatest { state ->
@@ -230,16 +241,18 @@ class MediaSession(
     // Brings the system up to date with the player.
     fun update() {
         val state = player.state.value
-        if (volumeShown != state.volume) {
-            volumeShown = state.volume
-            controls.showVolume(state.volume)
+        val elsewhereNow = remote()
+        val volume = elsewhereNow?.device?.volume ?: state.volume
+        if (volumeShown != volume) {
+            volumeShown = volume
+            controls.showVolume(volume)
         }
-        val modes = state.shuffle to state.repeat
+        val modes = if (elsewhereNow != null) elsewhereNow.device.shuffle to repeatOf(elsewhereNow) else state.shuffle to state.repeat
         if (modesShown != modes) {
             modesShown = modes
             controls.showModes(modes.first, modes.second)
         }
-        val now = nowPlayingOf(state)
+        val now = if (elsewhereNow != null) nowPlayingOfRemote(elsewhereNow) else nowPlayingOf(state)
         val before = shown
         shown = now
         if (now == null) {
@@ -290,7 +303,10 @@ class MediaSession(
     }
 
     // A live station has no place in it to show.
-    private fun positionOf(now: NowPlaying): Long = if (now.live) 0 else player.positionMs()
+    private fun positionOf(now: NowPlaying): Long = when {
+        now.live -> 0
+        else -> remote()?.positionMs ?: player.positionMs()
+    }
 
     private fun tell(now: NowPlaying, jumped: Boolean) {
         val position = positionOf(now)

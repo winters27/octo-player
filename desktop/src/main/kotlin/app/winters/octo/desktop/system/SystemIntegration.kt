@@ -106,6 +106,8 @@ class SystemIntegration(
         scope = app.scope,
         others = ::otherEvent,
         elsewhere = ::controlElsewhere,
+        remote = { app.connect.remoteNow.value?.takeIf { app.controls.remote } },
+        remoteChanges = app.connect.remoteNow,
     )
 
     // The system's play, pause, skip and seek reach the device being
