@@ -127,10 +127,18 @@ class ConnectController(
         halt(if (reason == ConnectStopReason.TurnedOff || reason == ConnectStopReason.Left) ConnectStatus.Off else ConnectStatus.Stopped, reason)
     }
 
-    /** Signs this device off at once, so the others stop showing it. */
-    suspend fun leave() {
+    /** A sign-in that stopped Connect for good was made new (a new password, signed in again): it may start again. */
+    fun forgetStop() {
+        if (!running && stopReason in SIGN_IN_STOPS) stopReason = ConnectStopReason.None
+    }
+
+    /**
+     * Signs this device off at once, so the others stop showing it. [via] is the server to tell
+     * when [transport] no longer gives one (Remote control was just turned off).
+     */
+    suspend fun leave(via: ConnectTransport? = null) {
         val wasOn = running || _status.value == ConnectStatus.Online
-        val t = transport()
+        val t = via ?: transport()
         halt(ConnectStatus.Off, ConnectStopReason.Left)
         if (!wasOn || t == null) return
         try {
@@ -314,8 +322,8 @@ class ConnectController(
         inbox.close()
         waiting.values.forEach { it.complete(ConnectResult(false, "not_connected")) }
         waiting.clear()
-        publishView(ConnectView())
         setStatus(next)
+        publishView(ConnectView())
     }
 
     private fun setStatus(next: ConnectStatus) {
@@ -329,16 +337,24 @@ class ConnectController(
         const val SEEN_MAX = 64
         val BACKOFF_MS = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
         private val FINAL_STOPS = setOf(ConnectStopReason.SignedOut, ConnectStopReason.Revoked, ConnectStopReason.TurnedOff)
+        val SIGN_IN_STOPS = setOf(ConnectStopReason.SignedOut, ConnectStopReason.Revoked)
 
-        /** A devices update leaves a device's queue out when it did not change: keep the one already held. */
+        /**
+         * A devices update leaves out each queue field that did not change: keep the one already
+         * held. Rows that come under the same queue revision (the window moved on) are taken.
+         */
         fun mergeDevices(previous: List<ConnectDevice>, incoming: List<ConnectDevice>): List<ConnectDevice> {
             val before = previous.associateBy { it.deviceId }
             return incoming.map { device ->
                 val old = before[device.deviceId]
-                if (old == null || device.queueTrackIds != null || old.queueRevision != device.queueRevision) {
+                if (old == null || old.queueRevision != device.queueRevision) {
                     device
                 } else {
-                    device.copy(queueTrackIds = old.queueTrackIds, localTrackOffsets = old.localTrackOffsets, queueTracks = old.queueTracks)
+                    device.copy(
+                        queueTrackIds = device.queueTrackIds ?: old.queueTrackIds,
+                        localTrackOffsets = device.localTrackOffsets ?: old.localTrackOffsets,
+                        queueTracks = device.queueTracks ?: old.queueTracks,
+                    )
                 }
             }
         }

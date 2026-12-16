@@ -153,7 +153,10 @@ class ConnectPublisher(
         lastPositionMs = snap.positionMs
         lastPositionAt = wallNow()
         val report = report(snap, explicit)
-        scope.launch { controller.publish(report) }
+        scope.launch {
+            val reply = controller.publish(report)
+            if (reply?.ok != true && report.queueTrackIds != null) carryQueue = true
+        }
     }
 
     private fun syncHeartbeat(playing: Boolean) {

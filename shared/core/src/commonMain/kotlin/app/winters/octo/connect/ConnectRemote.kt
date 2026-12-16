@@ -152,7 +152,7 @@ class ConnectRemote(
         val id = _target.value ?: return
         val view = controller.view.value
         if (view.device(id) == null) {
-            if (reconnecting() && controller.stopReason == ConnectStopReason.None) {
+            if (reconnecting() && controller.stopReason in OWN_PAUSES) {
                 onChange(RemoteChange.Reconnecting)
                 return
             }
@@ -236,7 +236,9 @@ class ConnectRemote(
         scope.launch { send(ConnectAction.Seek(first)) }
         seekJob = scope.launch {
             delay(BATCH_MS)
-            if (seekNext != first) send(ConnectAction.Seek(seekNext))
+            seekJob = null
+            val last = seekNext
+            if (last != first) send(ConnectAction.Seek(last))
         }
     }
 
@@ -250,6 +252,7 @@ class ConnectRemote(
         if (volumeJob?.isActive == true) return
         volumeJob = scope.launch {
             delay(BATCH_MS)
+            volumeJob = null
             val next = volumeNext
             send(ConnectAction.SetVolume(next, next <= 0f))
         }
@@ -353,5 +356,8 @@ class ConnectRemote(
         const val IDLE_UNLATCH_MS = 10 * 60 * 1000L
         const val AWAY_UNLATCH_MS = 5 * 60 * 1000L
         const val UNLATCH_CHECK_MS = 30_000L
+
+        /** Stops of this device's own that it comes back from (a drop, going idle): control is kept through them. */
+        val OWN_PAUSES = setOf(ConnectStopReason.None, ConnectStopReason.Left)
     }
 }

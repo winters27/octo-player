@@ -47,6 +47,8 @@ class ConnectControllerTest {
         val reports = mutableListOf<ConnectReport>()
         var accept = true
         var left = 0
+        var hold: CompletableDeferred<Unit>? = null
+        var failReports = 0
 
         override suspend fun events(onEvent: suspend (ConnectEvent) -> Unit) {
             opened += 1
@@ -62,12 +64,17 @@ class ConnectControllerTest {
         override suspend fun devices() = ConnectDevices()
 
         override suspend fun report(report: ConnectReport): ConnectStateReply {
+            if (failReports > 0) {
+                failReports -= 1
+                throw SubsonicException.Unreachable(java.io.IOException("dropped"))
+            }
             reports += report
             return ConnectStateReply(ok = true)
         }
 
         override suspend fun command(targetDeviceId: String, commandId: String, action: ConnectAction): ConnectCommandReply {
             commands += Triple(targetDeviceId, commandId, action)
+            hold?.await()
             return if (accept) ConnectCommandReply(accepted = true, commandId = commandId) else ConnectCommandReply(errorCode = "target_offline")
         }
 
@@ -274,6 +281,107 @@ class ConnectControllerTest {
     }
 
     @Test
+    fun aSeekOrVolumeThatArrivesWhileTheLastWaitsForItsAnswerIsStillSent() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val remote = remote(r.controller, mutableListOf(), mutableListOf())
+        remote.control("pc")
+        val held = CompletableDeferred<Unit>()
+        r.transport.hold = held
+        remote.seek(5_000)
+        remote.seek(6_000)
+        advanceTimeBy(ConnectRemote.BATCH_MS + 1)
+        runCurrent()
+        assertEquals(listOf<ConnectAction>(ConnectAction.Seek(5_000), ConnectAction.Seek(6_000)), r.transport.commands.map { it.third })
+        remote.seek(9_000)
+        advanceTimeBy(1_000)
+        runCurrent()
+        remote.setVolume(0.2f)
+        advanceTimeBy(ConnectRemote.BATCH_MS + 1)
+        runCurrent()
+        remote.setVolume(0.7f)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertFalse("every answer is still held open", held.isCompleted)
+        val sent = r.transport.commands.map { it.third }
+        assertEquals("the end of the drag is sent", ConnectAction.Seek(9_000), sent.filterIsInstance<ConnectAction.Seek>().last())
+        assertEquals("the last volume is sent", 0.7f, sent.filterIsInstance<ConnectAction.SetVolume>().last().volume, 0.0001f)
+        held.complete(Unit)
+        advanceTimeBy(ConnectController.ACK_TIMEOUT_MS + 1)
+        runCurrent()
+    }
+
+    @Test
+    fun rowsThatComeUnderTheSameQueueRevisionAreTaken() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val remote = remote(r.controller, mutableListOf(), mutableListOf())
+        remote.control("pc")
+        val moved = listOf(ConnectQueueRow(390, "t390"), ConnectQueueRow(391, "t391"), ConnectQueueRow(392, "t392"))
+        val next = pc.copy(queueIndex = 391, revision = 6, queueTrackIds = null, localTrackOffsets = null, queueTracks = moved)
+        r.transport.send(ConnectEvent.Devices(ConnectDevices(2_000, null, "pc", 1, listOf(next))))
+        runCurrent()
+        val kept = r.controller.view.value.device("pc")!!
+        assertEquals(moved, kept.queueTracks)
+        assertEquals("the ids it left out are kept", 400, kept.queueTrackIds!!.size)
+        assertEquals("the row playing there is found", 1, remote.snapshot()!!.rowIndex)
+    }
+
+    @Test
+    fun thisDevicesOwnLeaveKeepsControlAndReadsAsReconnecting() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        val changes = mutableListOf<RemoteChange>()
+        val remote = remote(r.controller, changes, mutableListOf())
+        remote.control("pc")
+        remote.snapshot()
+        r.controller.leave()
+        runCurrent()
+        assertEquals(1, r.transport.left)
+        assertEquals("pc", remote.targetId)
+        assertEquals(RemoteChange.Reconnecting, changes.last())
+        assertTrue(remote.snapshot()!!.reconnecting)
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        assertEquals("pc", remote.targetId)
+        assertFalse(remote.snapshot()!!.reconnecting)
+        assertTrue(changes.none { it is RemoteChange.Lost })
+    }
+
+    @Test
+    fun aLeaveGoesThroughTheServerItIsGivenAndAFreshSignInMayStartAgain() = runTest {
+        val transport = FakeTransport()
+        var on = true
+        val controller = ConnectController(backgroundScope, { transport.takeIf { on } }, { ConnectResult.Ok }, { testScheduler.currentTime }, Random(1))
+        controller.start()
+        transport.send(snapshot(pc))
+        runCurrent()
+        on = false
+        controller.leave(via = transport)
+        runCurrent()
+        assertEquals("Remote control turned off still signs this device off", 1, transport.left)
+
+        on = true
+        controller.start()
+        transport.send(ConnectEvent.Revoked("session_revoked"))
+        runCurrent()
+        assertEquals(ConnectStopReason.Revoked, controller.stopReason)
+        controller.resume()
+        assertEquals(ConnectStatus.Stopped, controller.status.value)
+        controller.forgetStop()
+        controller.resume()
+        runCurrent()
+        assertEquals(ConnectStatus.Connecting, controller.status.value)
+    }
+
+    @Test
     fun aFailedCommandUndoesItsGuessAndRetriesUnderTheSameIdOrAsThePlayMeant() = runTest {
         val r = rig()
         r.controller.start()
@@ -428,6 +536,29 @@ class ConnectControllerTest {
         advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
         runCurrent()
         assertEquals(5_000L, r.transport.reports.last().queueRevision)
+    }
+
+    @Test
+    fun aQueueWhoseReportFailedGoesWithTheNextReport() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc))
+        runCurrent()
+        var snap = LocalPlayback(queue = (0 until 3).map { LocalQueueItem("a$it") }, index = 0)
+        val publisher = ConnectPublisher(
+            r.controller, backgroundScope, { snap }, { DeviceAbout("Phone", "android", "1") },
+            { app.winters.octo.subsonic.ConnectCapabilities() }, { true }, { true }, { },
+        )
+        r.transport.failReports = 1
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertTrue("the first report did not arrive", r.transport.reports.isEmpty())
+        snap = snap.copy(volume = 0.3f)
+        publisher.changed(snap)
+        advanceTimeBy(ConnectPublisher.DEBOUNCE_MS + 1)
+        runCurrent()
+        assertEquals(listOf("a0", "a1", "a2"), r.transport.reports.single().queueTrackIds)
     }
 
     @Test
