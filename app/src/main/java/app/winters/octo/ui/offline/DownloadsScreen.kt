@@ -57,6 +57,8 @@ import app.winters.octo.sort.sortDownloads
 import app.winters.octo.ui.common.ListRowSide
 import app.winters.octo.ui.common.SongRowCover
 import app.winters.octo.ui.common.SongRowDownloadedMark
+import app.winters.octo.ui.common.SongRowEnd
+import app.winters.octo.ui.common.SongRowFailedMark
 import app.winters.octo.ui.common.SongRowGap
 import app.winters.octo.ui.common.SongRowPlaces
 import androidx.compose.foundation.layout.heightIn
@@ -365,11 +367,21 @@ private fun DownloadLine(
                 row.artwork,
                 row.title,
                 row.explicit == true,
-                listOf(row.artist, detail(progress)).filter { it.isNotEmpty() }.joinToString(" · "),
+                if (row.state == DownloadStatus.Failed) {
+                    detail(progress)
+                } else {
+                    listOf(row.artist, detail(progress)).filter { it.isNotEmpty() }.joinToString(" · ")
+                },
                 lengthMs = null,
-                modifier = Modifier.padding(horizontal = ListRowSide, vertical = 4.dp),
+                modifier = Modifier.padding(start = ListRowSide, end = SongRowEnd, top = 4.dp, bottom = 4.dp),
                 subtitleColor = if (row.state == DownloadStatus.Failed) OctoColors.TextSecondary else OctoColors.TextMuted,
-                status = { if (row.state == DownloadStatus.Done) SongRowDownloadedMark() },
+                status = {
+                    when (row.state) {
+                        DownloadStatus.Done -> SongRowDownloadedMark()
+                        DownloadStatus.Failed -> SongRowFailedMark()
+                        else -> Unit
+                    }
+                },
             )
             // A hairline of progress at the foot of a download on its way,
             // under its words, inside the row so the row keeps its height.

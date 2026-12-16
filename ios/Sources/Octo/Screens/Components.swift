@@ -284,6 +284,10 @@ struct TrackRow: View {
 enum SongRowMetrics {
     static let statusWidth: CGFloat = 40
     static let statusIcon: CGFloat = 18
+    /// The filled arrow is drawn smaller than the outline cloud, so both carry the same weight.
+    static let statusDisc: CGFloat = 15
+    /// The length sits close to the status place, as the number sits close to the title.
+    static let statusGap: CGFloat = 4
     static let starPlace: CGFloat = 14
     static let star: CGFloat = 12
     static let numberLead: CGFloat = starPlace + 20
@@ -348,6 +352,7 @@ struct SongRowLayout<Lead: View, Status: View, Trailing: View>: View {
         if Status.self != EmptyView.self {
             status()
                 .frame(width: SongRowMetrics.statusWidth, height: SongRowMetrics.statusWidth)
+                .padding(.leading, lengthMs == nil ? 0 : SongRowMetrics.statusGap - 12)
         }
         trailing()
     }
@@ -418,7 +423,7 @@ struct RowStatusPlace: View {
                 AddToLibraryButton(song: song, size: SongRowMetrics.statusWidth, iconSize: 22)
             }
         case .downloaded:
-            IconView(.downloaded, size: SongRowMetrics.statusIcon, color: OctoColor.textMuted)
+            IconView(.downloaded, size: SongRowMetrics.statusDisc, color: OctoColor.textMuted)
                 .accessibilityLabel("Downloaded")
         case .cloud:
             cloud

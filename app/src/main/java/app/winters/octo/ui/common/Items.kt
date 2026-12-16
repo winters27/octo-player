@@ -65,6 +65,7 @@ import app.winters.octo.health.stackedSubtitle
 import app.winters.octo.design.OverArt
 import app.winters.octo.design.SelectedFill
 import app.winters.octo.design.SelectedRow
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.design.rememberPressSqueeze
 import app.winters.octo.discovery.OnlineAlbum
 import app.winters.octo.discovery.OnlineArtist
@@ -259,6 +260,19 @@ val SongRowStatusWidth = 40.dp
 private val AddIconSize = 22.dp
 private val StatusIconSize = 18.dp
 
+// The filled arrow and error discs are drawn smaller than the outline cloud,
+// so all three carry the same weight in the status place.
+private val StatusDiscSize = 15.dp
+
+// The length sits close to the status place, as the number sits close to the title.
+private val SongRowStatusGap = 4.dp
+
+// A song row's edges: the status place nearly reaches the page's edge, like
+// the page's own More button above it, and a numbered row's star place sits
+// in the margin so its number starts where the page's buttons start.
+val SongRowEnd = 4.dp
+val SongRowNumberedStart = 6.dp
+
 // Before a numbered row's number, the place for the star of the album's most
 // popular song; the number takes the rest of the lead.
 private val StarSlotWidth = 14.dp
@@ -286,7 +300,7 @@ private fun StatusPlace(track: TrackEntity, sign: AddSign, ownership: Boolean) {
             } else {
                 AddToLibraryButton(track, size = SongRowStatusWidth, iconSize = AddIconSize)
             }
-            RowStatus.Downloaded -> DownloadedMark(StatusIconSize)
+            RowStatus.Downloaded -> DownloadedMark(StatusDiscSize)
             RowStatus.Cloud -> CloudMark(size = StatusIconSize)
             RowStatus.Empty -> Unit
         }
@@ -344,12 +358,14 @@ fun SongRow(
                 SwipeAction.Off -> Unit
             }
         }) {
-            SongLine(song, swap, menuContext, selectKey, onClick, face)
+            SongLine(song, swap, menuContext, selectKey, onClick, songRowStart(lead), face)
         }
     } else {
-        SongLine(song, swap, menuContext, selectKey, onClick, face)
+        SongLine(song, swap, menuContext, selectKey, onClick, songRowStart(lead), face)
     }
 }
+
+private fun songRowStart(lead: SongLead): Dp = if (lead is SongLead.Number) SongRowNumberedStart else ListRowSide
 
 // The row around a song: a tap plays it, a long press opens its menu. For a
 // find, what it shows fades into the library song it became, in the same
@@ -361,6 +377,7 @@ private fun SongLine(
     menuContext: SongMenuContext,
     selectKey: String,
     onClick: (() -> Unit)?,
+    start: Dp,
     face: @Composable (TrackEntity) -> Unit,
 ) {
     val menu = LocalSongMenu.current
@@ -414,7 +431,7 @@ private fun SongLine(
                 }
                 // At least a row tall; taller when large text needs it.
                 .heightIn(min = SongRowMinHeight)
-                .padding(horizontal = ListRowSide, vertical = 4.dp)
+                .padding(start = start, end = SongRowEnd, top = 4.dp, bottom = 4.dp)
                 // With no connection, a song that cannot play is drawn faint.
                 .alpha(if (faint) OutOfReachAlpha else 1f),
             contentAlignment = Alignment.CenterStart,
@@ -500,8 +517,10 @@ private fun SongFace(
             }
         }
         SongRowWords(track.title, track.explicit == true, subtitle)
-        LengthSlot(shownLengthMs(track.durationMs, LocalLearnedLengths.current[track.id]))
-        StatusPlace(track, sign, ownership)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SongRowStatusGap)) {
+            LengthSlot(shownLengthMs(track.durationMs, LocalLearnedLengths.current[track.id]))
+            StatusPlace(track, sign, ownership)
+        }
         trailing?.invoke()
     }
 }
@@ -530,8 +549,10 @@ fun SongRowPlaces(
     ) {
         Artwork(artwork, SongRowCover, shape = RoundedCornerShape(SongRowCoverCorner), outside = outside)
         SongRowWords(title, explicit, subtitle, subtitleColor)
-        if (lengthMs != null) LengthSlot(lengthMs)
-        Box(Modifier.width(SongRowStatusWidth), contentAlignment = Alignment.Center) { status() }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SongRowStatusGap)) {
+            if (lengthMs != null) LengthSlot(lengthMs)
+            Box(Modifier.width(SongRowStatusWidth), contentAlignment = Alignment.Center) { status() }
+        }
         end?.invoke()
     }
 }
@@ -549,7 +570,19 @@ private fun RowScope.SongRowWords(title: String, explicit: Boolean, subtitle: St
 }
 
 @Composable
-fun SongRowDownloadedMark() = DownloadedMark(StatusIconSize)
+fun SongRowDownloadedMark() = DownloadedMark(StatusDiscSize)
+
+// A download that could not finish, in the status place: the row is not
+// left blank where the others show their arrow.
+@Composable
+fun SongRowFailedMark() {
+    Icon(
+        painterResource(OctoIcons.Error),
+        contentDescription = OctoStrings.t("downloads.failed_retry"),
+        tint = OctoColors.Error,
+        modifier = Modifier.size(StatusDiscSize),
+    )
+}
 
 // Shaded over a row's artwork, so a mark on it reads.
 private val LeadShade = Color.Black.copy(alpha = 0.5f)
