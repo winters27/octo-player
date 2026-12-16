@@ -577,7 +577,7 @@ private struct OnlineAlbum: View {
         ForEach(indexedSongs) { item in
             ForEach(places?.before[item.position] ?? [], id: \.self) { FillInSlotRow(track: $0) }
             SongRow(song: item.song, list: album.song, position: item.position, showsCover: false, number: item.song.track ?? item.position + 1,
-                    subtitle: item.song.byline == album.byline ? "" : item.song.byline, offersAdd: true, addSpace: true)
+                    subtitle: item.song.byline == album.byline ? "" : item.song.byline, offersAdd: true)
             ForEach(places?.after[item.position] ?? [], id: \.self) { FillInSlotRow(track: $0) }
         }
     }
@@ -792,7 +792,7 @@ struct ArtistView: View {
         ForEach(Array(top.enumerated()), id: \.element.id) { position, track in
             TrackRow(track: track,
                      subtitle: rowAlbum(title: track.title, album: track.album, find: track.isFound),
-                     context: SongMenuContext(artistId: artist?.id), offersAdd: offersAdd, addSpace: offersAdd) {
+                     context: SongMenuContext(artistId: artist?.id), offersAdd: offersAdd) {
                 actions.play(top, from: position, source: artistName)
             }
         }
@@ -1178,7 +1178,7 @@ struct ServerListPage: View {
                         MutedNote(hiddenNote ?? "Nothing is lined up on \(playlist.name) right now.", vertical: 20)
                     }
                     ForEach(Array(songs.enumerated()), id: \.element.id) { position, song in
-                        SongRow(song: song, list: songs, position: position, offersAdd: true, addSpace: true, tap: {
+                        SongRow(song: song, list: songs, position: position, offersAdd: true, tap: {
                             play(songs, from: position)
                         })
                     }

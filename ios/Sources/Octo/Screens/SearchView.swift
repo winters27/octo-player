@@ -397,7 +397,7 @@ private struct SearchResultsBody: View {
         let shown = Array(found.songs.prefix(limit))
         let songs = found.songs.map(\.asSong)
         return ForEach(Array(shown.enumerated()), id: \.element.id) { position, track in
-            SongRow(song: songs[position], list: songs, position: position, offersAdd: addSpace, addSpace: addSpace,
+            SongRow(song: songs[position], list: songs, position: position, offersAdd: addSpace,
                     tap: { model.playSong(track) })
         }
     }
@@ -476,7 +476,7 @@ private struct SearchResultsBody: View {
         let all = list.songs.map(\.track)
         ForEach(Array(rows.enumerated()), id: \.element.track.id) { _, ranked in
             let index = list.songs.firstIndex { $0.track.id == ranked.track.id } ?? 0
-            SongRow(song: ranked.track, list: all, position: index, offersAdd: true, addSpace: true, rank: ranked.rank,
+            SongRow(song: ranked.track, list: all, position: index, offersAdd: true, rank: ranked.rank,
                     describe: { shownSong in
                         [withArtist && !(shownSong.artist ?? "").isEmpty ? shownSong.byline : nil,
                          rowAlbum(shownSong).isEmpty ? nil : rowAlbum(shownSong),
@@ -519,7 +519,7 @@ private struct SearchResultsBody: View {
                     .onAppear { model.hintSeen() }
             }
             ForEach(Array(songs.enumerated()), id: \.element.id) { position, song in
-                SongRow(song: song, list: songs, position: position, offersAdd: true, addSpace: true,
+                SongRow(song: song, list: songs, position: position, offersAdd: true,
                         tap: { model.playFound(song) })
                     .id("discover:\(song.id)")
             }

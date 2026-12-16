@@ -116,12 +116,11 @@ import Testing
     /// and never stays. Every row that has the mark turns through that moment.
     @Test func aLibrarySongInAMixedListHasTheCloud() throws {
         let sources = try LaunchSourceTests.sources()
-        let swap = try LaunchSourceTests.code(at: "Octo/Discovery/FindSwap.swift", in: sources)
-        let mark = try #require(swap.components(separatedBy: "struct OwnershipMark").last?.components(separatedBy: "struct FindSlot").first)
+        let rows = try LaunchSourceTests.code(at: "Octo/Screens/Components.swift", in: sources)
+        let mark = try #require(rows.components(separatedBy: "struct RowStatusPlace").last?.components(separatedBy: "\n}\n").first)
         #expect(!mark.contains("check"))
         #expect(mark.contains("IconView(.cloud"))
         #expect(mark.contains("FindSlot(serverId: findServerId(song.id))"))
-        let rows = try LaunchSourceTests.code(at: "Octo/Screens/Components.swift", in: sources)
         #expect(rows.components(separatedBy: "offersAdd: offersAdd || ownership)").count - 1 == 2)
     }
 }

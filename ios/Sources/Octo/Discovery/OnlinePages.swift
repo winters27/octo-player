@@ -301,7 +301,7 @@ struct ChartsView: View {
                     } else {
                         let all = list.songs.map(\.track)
                         ForEach(Array(list.songs.enumerated()), id: \.element.track.id) { index, ranked in
-                            SongRow(song: ranked.track, list: all, position: index, offersAdd: true, addSpace: true, rank: ranked.rank,
+                            SongRow(song: ranked.track, list: all, position: index, offersAdd: true, rank: ranked.rank,
                                     describe: { shown in
                                         [shown.byline.isEmpty ? nil : shown.byline, rowAlbum(shown).isEmpty ? nil : rowAlbum(shown),
                                          ranked.plays.map(playsText)].compactMap { $0 }.joined(separator: " • ")

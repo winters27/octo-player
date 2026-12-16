@@ -59,7 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
-import app.winters.octo.ui.common.SongTitle
 import app.winters.octo.design.GlassPopup
 import app.winters.octo.design.GlassSheet
 import app.winters.octo.design.GlazeInset
@@ -72,8 +71,8 @@ import app.winters.octo.playback.NoSource
 import app.winters.octo.playback.QueueEntry
 import app.winters.octo.playback.queueSourceTitle
 import app.winters.octo.playback.sourceRuns
-import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.DragHandle
+import app.winters.octo.ui.common.SongRowPlaces
 import app.winters.octo.ui.common.RemoveBackground
 import app.winters.octo.ui.common.asLength
 import app.winters.octo.ui.common.factsLine
@@ -571,25 +570,27 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (N
     }
 }
 
-// A song: artwork, title and artist, an "Autoplay" label on a song Autoplay
-// added, and a drag handle when it can move.
+// A song in the queue, in a song row's places: artwork, title, the artist
+// (with who suggested it, and "Autoplay" on a song Autoplay added), length,
+// and a drag handle when it can move.
 @Composable
 private fun SongLine(entry: QueueEntry, modifier: Modifier = Modifier, handle: Modifier? = null, suggestedBy: String? = null) {
     val by = suggestedBy?.trim()?.takeIf(String::isNotEmpty)
-    val subtitle = if (by != null) listOfNotNull(entry.artist.takeIf(String::isNotBlank), "Suggested by $by").joinToString(" · ") else entry.artist
-    Row(
-        modifier.fillMaxWidth().height(56.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Artwork(entry.artwork, 44.dp, shape = RoundedCornerShape(6.dp), outside = isOutsideLibrary(entry.trackId))
-        Column(Modifier.weight(1f)) {
-            SongTitle(entry.title, explicit = entry.explicit, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
-            Text(subtitle, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (entry.autoplay) Text("Autoplay", style = OctoType.caption, color = OctoColors.TextMuted)
-        if (handle != null) DragHandle(handle)
-    }
+    val subtitle = listOfNotNull(
+        entry.artist.takeIf(String::isNotBlank),
+        by?.let { "Suggested by $it" },
+        "Autoplay".takeIf { entry.autoplay },
+    ).joinToString(" · ")
+    SongRowPlaces(
+        entry.artwork,
+        entry.title,
+        entry.explicit,
+        subtitle,
+        entry.durationMs,
+        modifier,
+        outside = isOutsideLibrary(entry.trackId),
+        end = handle?.let { { DragHandle(it) } },
+    )
 }
 
 // LazyColumn index of the currently playing song row, accounting for played

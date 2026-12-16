@@ -34,18 +34,18 @@ public func rowAddSign(isFind: Bool, adopted: Bool, offersAdd: Bool, add: Outsid
     return .spoken
 }
 
-/// Whether a row keeps an empty space where the add button would be, so its length lines up with
-/// the rows that have one. Only where the list gives its library songs that space.
-public func rowKeepsAddSpace(_ sign: AddSign, librarySpace: Bool) -> Bool { librarySpace && sign != .button }
+/// What a song row's one status place, at its very end, holds: the add button for a song found
+/// online that the list lets you add, the arrow for a server song kept on the phone, the cloud for
+/// one that streams, or nothing (a phone file, or a find whose artwork says it). The place keeps its
+/// width whatever it holds, so titles and lengths line up in every list.
+public enum RowStatus: Sendable, Equatable { case add, downloaded, cloud, empty }
 
-/// What a song row has after its length: the add button, the button's space left empty, or what
-/// the list puts there (maybe nothing).
-public enum RowEnd: Sendable, Equatable { case addButton, addSpace, trailing }
-
-public func rowEnd(_ sign: AddSign, librarySpace: Bool, hasTrailing: Bool) -> RowEnd {
-    if sign == .button { return .addButton }
-    if !hasTrailing && rowKeepsAddSpace(sign, librarySpace: librarySpace) { return .addSpace }
-    return .trailing
+public func rowStatus(_ sign: AddSign, isFind: Bool, ownership: Bool, downloaded: Bool, onPhone: Bool) -> RowStatus {
+    if sign == .button || (ownership && isFind) { return .add }
+    if isFind { return .empty }
+    if downloaded { return .downloaded }
+    if onPhone { return .empty }
+    return .cloud
 }
 
 /// What a screen reader says for a picture, with the note for one not in the library.

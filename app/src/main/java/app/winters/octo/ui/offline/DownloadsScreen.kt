@@ -40,7 +40,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import app.winters.octo.ui.common.SongTitle
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
@@ -55,12 +54,11 @@ import app.winters.octo.sort.SortOrder
 import app.winters.octo.sort.SortSettings
 import app.winters.octo.sort.Sorted
 import app.winters.octo.sort.sortDownloads
-import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.ListRowSide
 import app.winters.octo.ui.common.SongRowCover
-import app.winters.octo.ui.common.SongRowCoverCorner
+import app.winters.octo.ui.common.SongRowDownloadedMark
 import app.winters.octo.ui.common.SongRowGap
-import app.winters.octo.ui.common.SongRowMinHeight
+import app.winters.octo.ui.common.SongRowPlaces
 import androidx.compose.foundation.layout.heightIn
 import app.winters.octo.ui.common.Feedback
 import app.winters.octo.ui.common.RemoveBackground
@@ -363,23 +361,16 @@ private fun DownloadLine(
                     },
                 ),
         ) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = SongRowMinHeight).padding(horizontal = ListRowSide, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SongRowGap),
-            ) {
-                Artwork(row.artwork, SongRowCover, shape = RoundedCornerShape(SongRowCoverCorner))
-                Column(Modifier.weight(1f)) {
-                    SongTitle(row.title, explicit = row.explicit == true, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
-                    Text(
-                        listOf(row.artist, detail(progress)).filter { it.isNotEmpty() }.joinToString(" · "),
-                        style = OctoType.caption,
-                        color = if (row.state == DownloadStatus.Failed) OctoColors.TextSecondary else OctoColors.TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            SongRowPlaces(
+                row.artwork,
+                row.title,
+                row.explicit == true,
+                listOf(row.artist, detail(progress)).filter { it.isNotEmpty() }.joinToString(" · "),
+                lengthMs = null,
+                modifier = Modifier.padding(horizontal = ListRowSide, vertical = 4.dp),
+                subtitleColor = if (row.state == DownloadStatus.Failed) OctoColors.TextSecondary else OctoColors.TextMuted,
+                status = { if (row.state == DownloadStatus.Done) SongRowDownloadedMark() },
+            )
             // A hairline of progress at the foot of a download on its way,
             // under its words, inside the row so the row keeps its height.
             if (row.state == DownloadStatus.Downloading) {

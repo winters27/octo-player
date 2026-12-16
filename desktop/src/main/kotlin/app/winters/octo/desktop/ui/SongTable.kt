@@ -520,7 +520,8 @@ class HeldPlaces(
     val spoken: (Int) -> String,
 )
 
-// The note on the rows' columns: the columns before the title stay empty.
+// The note on the rows' columns: its icon in the number's column, its words
+// from where the titles start, the other columns before the title empty.
 @Composable
 private fun NoteRow(note: TableNote, shown: List<SongColumn>, cell: (RowScope, SongColumn) -> Modifier) {
     Row(
@@ -528,10 +529,10 @@ private fun NoteRow(note: TableNote, shown: List<SongColumn>, cell: (RowScope, S
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ColumnGap),
     ) {
-        for ((at, column) in shown.withIndex()) {
-            if (at == markAt(shown)) Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { note.icon() }
+        if (SongColumn.Number !in shown) Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { note.icon() }
+        for (column in shown) {
             if (column == SongColumn.Title) break
-            Spacer(cell(this, column))
+            if (column == SongColumn.Number) Box(cell(this, column), contentAlignment = Alignment.CenterEnd) { note.icon() } else Spacer(cell(this, column))
         }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) { note.words(this) }
     }
@@ -551,8 +552,7 @@ private fun WaitingRow(n: Int, shown: List<SongColumn>, height: Dp, covers: Bool
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ColumnGap),
     ) {
-        shown.forEachIndexed { at, column ->
-            if (marks && at == markAt(shown)) Spacer(Modifier.width(MarkWidth))
+        shown.forEach { column ->
             Box(cell(this, column), contentAlignment = if (specOf(column).endAligned) Alignment.CenterEnd else Alignment.CenterStart) {
                 when (column) {
                     SongColumn.Number -> bar(12.dp)
@@ -567,11 +567,11 @@ private fun WaitingRow(n: Int, shown: List<SongColumn>, height: Dp, covers: Bool
                 }
             }
         }
+        if (marks) Spacer(Modifier.width(MarkWidth))
         Spacer(Modifier.width(RowEnd))
     }
 }
 
-private fun markAt(shown: List<SongColumn>): Int = shown.indexOf(SongColumn.Number) + 1
 private const val HeaderKey = "columns"
 
 // Tells a second click on the same row soon after the first.
@@ -637,13 +637,7 @@ private fun HeaderRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(ColumnGap),
         ) {
-            shown.forEachIndexed { at, column ->
-                // The mark column's heading says what its clouds and "+"s mean.
-                if (marks && at == markAt(shown)) {
-                    OctoTooltip(MarkHeading, Modifier.width(MarkWidth)) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Glyph(OctoIcons.Cloud, size = IconSize.Inline, tint = OctoColors.TextMuted) }
-                    }
-                }
+            shown.forEach { column ->
                 val sortable = onSort != null && order != null && column.sort != null
                 val active = sortable && order.by == column.sort
                 // A sortable heading is a target as tall as the heading row.
@@ -676,6 +670,12 @@ private fun HeaderRow(
                     if (specOf(column).resizable) {
                         ResizeHandle(onDrag = { onDrag(column, it) }, onDone = { onDragEnd(column) }, modifier = Modifier.align(Alignment.CenterEnd))
                     }
+                }
+            }
+            // The mark column's heading says what its clouds and "+"s mean.
+            if (marks) {
+                OctoTooltip(MarkHeading, Modifier.width(MarkWidth)) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Glyph(OctoIcons.Cloud, size = IconSize.Inline, tint = OctoColors.TextMuted) }
                 }
             }
             Box(Modifier.width(RowEnd), contentAlignment = Alignment.Center) {
@@ -838,10 +838,7 @@ private fun SongRow(
         }
         drop?.let { DropLine(it.first) }
         CompositionLocalProvider(LocalTabStops provides false) { Row(Modifier.fillMaxWidth().padding(horizontal = Space.M), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ColumnGap)) {
-            shown.forEachIndexed { at, column ->
-                if (marks && at == markAt(shown)) {
-                    Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { LibraryMark(app, row.song, outside) }
-                }
+            shown.forEach { column ->
                 Box(cell(this, column), contentAlignment = if (specOf(column).endAligned) Alignment.CenterEnd else Alignment.CenterStart) {
                     // The keyboard's row shows its cut title whole.
                     CompositionLocalProvider(LocalKeyboardHere provides (focused && ringed && column == SongColumn.Title)) {
@@ -849,6 +846,7 @@ private fun SongRow(
                     }
                 }
             }
+            if (marks) Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { LibraryMark(app, row.song, outside) }
             Box(Modifier.width(RowEnd), contentAlignment = Alignment.Center) {
                 if (hovered || picked) {
                     Box(Modifier.onGloballyPositioned { moreAnchor = it.windowRect() }) {

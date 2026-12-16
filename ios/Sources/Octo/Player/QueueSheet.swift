@@ -457,8 +457,8 @@ private struct RowsHeight: Layout {
     }
 }
 
-/// A song in the queue: its cover (marked when it is not in the library), title and artist, and
-/// what goes at its end.
+/// A song in the queue, in a song row's places: its cover (marked when it is not in the library),
+/// title and artist, length, and what goes at its end.
 struct QueueSongRow<Trailing: View>: View {
     let song: Song
     @ViewBuilder var trailing: Trailing
@@ -472,21 +472,18 @@ struct QueueSongRow<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            if isRadio(song.id) {
+        let radio = isRadio(song.id)
+        SongRowLayout(title: song.title, explicit: song.isExplicit, subtitle: subtitle,
+                      lengthMs: radio ? nil : Int64(max(song.duration, 0)) * 1_000) {
+            if radio {
                 // A station shows its logo, or the tile Octo draws for it.
-                LiveCover(logo: radioDetailsOf(song.id).logo, coverArt: song.coverArt, name: song.title, size: 44, radius: 6)
+                LiveCover(logo: radioDetailsOf(song.id).logo, coverArt: song.coverArt, name: song.title, size: 44, radius: OctoRadius.artS)
             } else {
-                BadgedCover(id: song.coverArt, size: 44, radius: 6, external: song.isExternal)
+                BadgedCover(id: song.coverArt, size: 44, radius: OctoRadius.artS, external: song.isExternal)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                SongTitleLine(song.title, explicit: song.isExplicit, font: .octo(14, .regular), color: .white)
-                Text(subtitle)
-                    .font(.octoCaption)
-                    .foregroundStyle(OctoColor.textMuted)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        } status: {
+            EmptyView()
+        } trailing: {
             trailing
         }
         .frame(height: queueRowHeight)
