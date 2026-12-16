@@ -1,6 +1,8 @@
-// Octo Connect on screen: the Devices pill in the full player, the Devices & AirPlay sheet with
-// its four states, the strip above the bar while another device is controlled, and the small and
-// full player for that device. Device names wrap; nothing here is cut short.
+// Octo Connect on screen: the Devices pill in the full player and the Devices button on the
+// tabs, the Devices & AirPlay sheet with its four states and the Earlier places, the strip above
+// the bar that says where the music is or was with one tap to take it, the strip while another
+// device is controlled, and the small and full player for that device. Device names and song
+// titles wrap; nothing here is cut short.
 import OctoKit
 import SwiftUI
 
@@ -24,24 +26,192 @@ struct DevicesPill: View {
         if connect.state.supported {
             let words = OctoStrings.shared.forLocale(language.locale)
             let controlled = connect.shown?.device
+            let look = ConnectStripWords.pill(connect.state.view, controlled: controlled?.name, movingTo: connect.state.moving, words)
             Button(action: open) {
                 HStack(spacing: 5) {
-                    Image(systemName: (controlled == nil ? OctoIcon.cast : OctoIcon.castConnected).symbol)
+                    Image(systemName: (look.lit ? OctoIcon.castConnected : OctoIcon.cast).symbol)
                         .font(.system(size: 11, weight: .semibold))
-                    Text(controlled?.name ?? words.get("connect.this_device"))
+                    Text(look.text)
                         .font(.octoCaption.weight(.semibold))
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .foregroundStyle(ink)
+                .foregroundStyle(look.lit && controlled == nil ? AnyShapeStyle(OctoColor.accent) : AnyShapeStyle(ink))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .octoGlass(Capsule(), film: .clear, interactive: true)
             }
             .buttonStyle(PressScale())
             .accessibilityLabel(words.get("connect.devices"))
-            .accessibilityValue(controlled.map { words.get("connect.controlling_device", ["device": $0.name]) } ?? words.get("connect.this_device"))
+            .accessibilityValue(controlled.map { words.get("connect.controlling_device", ["device": $0.name]) } ?? look.text)
         }
+    }
+}
+
+/// Devices one tap away on every tab's title row and beside Search's field: lit while another of
+/// the person's devices plays; it opens Devices & AirPlay. Hidden on a server without Octo Connect.
+struct DevicesButton: View {
+    @Environment(ConnectBridge.self) private var connect
+    @State private var language = LanguageState.shared
+    @State private var open = false
+
+    var body: some View {
+        if connect.state.supported {
+            let words = OctoStrings.shared.forLocale(language.locale)
+            let look = ConnectStripWords.pill(connect.state.view, controlled: connect.shown?.device.name, movingTo: connect.state.moving, words)
+            Button { open = true } label: {
+                IconView(look.lit ? .castConnected : .cast, size: 18, color: look.lit ? OctoColor.accent : OctoColor.textPrimary)
+                    .frame(width: 40, height: 40)
+                    .octoGlass(Circle(), film: .clear, interactive: true)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PressScale())
+            .accessibilityLabel(words.get("connect.devices"))
+            .accessibilityValue(look.text)
+            .sheet(isPresented: $open) {
+                DevicesSheet()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
+    }
+}
+
+/// Where the person's music is or was, above the bar on every screen: playing on another device
+/// (Move here, Control), paused or last played there with how long ago (Resume), the queue saved
+/// on the server (Resume), a move on its way, or a controlled device gone (Play here from its
+/// place). Not now hides that listening session; the words after a refused tap show under it.
+struct ConnectOfferStrip: View {
+    let offer: ConnectOffer
+    let openDevices: () -> Void
+    @Environment(ConnectBridge.self) private var connect
+    @State private var language = LanguageState.shared
+
+    var body: some View {
+        let words = OctoStrings.shared.forLocale(language.locale)
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
+            strip(words)
+        }
+    }
+
+    private var offers: ConnectOffers { connect.state.offers }
+
+    private func savedAgeMs() -> Int64? {
+        guard case .saved(let saved) = offer else { return nil }
+        let input = offers.input()
+        return max(0, (input.serverNowMs ?? input.nowMs) - saved.changedMs)
+    }
+
+    private func strip(_ words: OctoCatalog) -> some View {
+        let lines = ConnectStripWords.lines(offer, words, savedAgeMs: savedAgeMs())
+        let notice = offers.notice.map { ConnectStripWords.notice($0, words) }
+        return HStack(alignment: .top, spacing: 12) {
+            leading
+            VStack(alignment: .leading, spacing: 2) {
+                Button(action: openDevices) {
+                    Text(lines?.title ?? "")
+                        .font(.octoCaption.weight(.semibold))
+                        .foregroundStyle(OctoColor.textPrimary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(NoHighlight())
+                if let detail = lines?.detail {
+                    Text(detail)
+                        .font(.octoCaption)
+                        .foregroundStyle(OctoColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let notice {
+                    Text(notice)
+                        .font(.octoCaption)
+                        .foregroundStyle(OctoColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+                actions(words)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if case .moving = offer {
+                ProgressView()
+                    .tint(OctoColor.textSecondary)
+                    .frame(width: 28, height: 28)
+            } else {
+                Button { offers.notNow() } label: {
+                    IconView(.close, size: 13, color: OctoColor.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressScale())
+                .accessibilityLabel(words.get("connect.not_now"))
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 10)
+        .octoGlass(RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        switch offer {
+        case .playing(let place), .resume(let place, _, _):
+            Cover(id: place.current?.coverArtId, size: 40, radius: 8)
+                .frame(width: 40, height: 40)
+                .accessibilityHidden(true)
+        case .saved(let saved):
+            Cover(id: saved.coverArtId, size: 40, radius: 8)
+                .frame(width: 40, height: 40)
+                .accessibilityHidden(true)
+        case .moving, .lost, .none:
+            IconView(.castConnected, size: 18, color: OctoColor.accent)
+                .frame(width: 40, height: 40)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private func actions(_ words: OctoCatalog) -> some View {
+        switch offer {
+        case .playing(let place):
+            FlowRow(spacing: 8) {
+                chip(words.get("connect.move_here"), strong: true) { _ = offers.tap() }
+                if let deviceId = place.deviceId {
+                    chip(words.get("connect.control"), strong: false) { connect.state.control(deviceId) }
+                }
+            }
+            .padding(.top, 6)
+        case .resume, .saved:
+            FlowRow(spacing: 8) {
+                chip(words.get("connect.resume"), strong: true) { _ = offers.tap() }
+            }
+            .padding(.top, 6)
+        case .lost(let lost):
+            if lost.canPlayHere {
+                FlowRow(spacing: 8) {
+                    chip(words.get("connect.play_here_from", ["place": ConnectStripWords.place(lost.positionMs ?? 0)]), strong: true) { _ = offers.tap() }
+                }
+                .padding(.top, 6)
+            }
+        case .moving, .none:
+            EmptyView()
+        }
+    }
+
+    private func chip(_ label: String, strong: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.octoCaption.weight(.semibold))
+                .foregroundStyle(strong ? OctoColor.textPrimary : OctoColor.textSecondary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(.white.opacity(strong ? 0.14 : 0.07)))
+        }
+        .buttonStyle(PressScale())
     }
 }
 
@@ -70,6 +240,10 @@ struct DevicesSheet: View {
                 }
                 if connect.state.supported {
                     section(words.get("connect.octo_devices")) { octoDevices(words) }
+                    let earlier = connect.state.offers.earlier
+                    if !earlier.isEmpty {
+                        section(words.get("connect.earlier")) { earlierRows(earlier, words: words) }
+                    }
                 }
                 section("AirPlay") {
                     Button { airPlay.open() } label: {
@@ -84,6 +258,26 @@ struct DevicesSheet: View {
             .padding(20)
         }
         .background(HiddenRoutePicker(trigger: airPlay).frame(width: 1, height: 1).accessibilityHidden(true))
+    }
+
+    /// Where each other device last had the music and stopped, newest first, each with Resume here.
+    private func earlierRows(_ places: [ConnectPlace], words: OctoCatalog) -> some View {
+        let input = connect.state.offers.input()
+        let serverNow = input.serverNowMs ?? input.nowMs
+        return VStack(spacing: 8) {
+            ForEach(places, id: \.baseDeviceId) { place in
+                let lines = ConnectStripWords.earlier(place, serverNowMs: serverNow, words)
+                Button {
+                    connect.state.offers.takeEarlier(place)
+                    dismiss()
+                } label: {
+                    row(icon: platformIcon(place.platform), name: lines.title, detail: lines.detail ?? "", action: words.get("connect.resume_here"),
+                        badge: nil)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+                }
+                .buttonStyle(PressScale())
+            }
+        }
     }
 
     private func statusLine(_ words: OctoCatalog) -> String {

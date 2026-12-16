@@ -20,8 +20,12 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 0) {
             // The field in the title's place, then one line: the kinds as a menu, then Library
             // songs only. Keystrokes only invalidate `SearchField`.
-            SearchField(model: model, focused: $focused)
-                .padding(.top, 8)
+            HStack(spacing: 10) {
+                SearchField(model: model, focused: $focused)
+                DevicesButton()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
             SearchFiltersLine(model: model)
             SearchResultsBody(model: model, focused: $focused, listWidth: listWidth)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -104,7 +108,6 @@ private struct SearchField: View {
                 .strokeBorder(OctoColor.accent.opacity(focused.wrappedValue ? 0.60 : 0), lineWidth: 1.5)
         }
         .animation(.easeOut(duration: 0.2), value: focused.wrappedValue)
-        .padding(.horizontal, 20)
     }
 }
 

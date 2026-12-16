@@ -1,8 +1,8 @@
 // Octo Connect in the iPhone app: the shared engine (OctoKit ConnectState) over this phone's
 // player, its media volume, its Remote control settings and the signed-in server. It follows the
-// server in use and the app's front and back, keeps the car and Siri on this phone, and is the
-// one place every on-screen control and the lock screen ask whether they act here or on the
-// device being controlled.
+// server in use and the app's front and back, keeps the car and Siri on this phone, holds the
+// car's own Play while music plays on another device, and is the one place every on-screen
+// control and the lock screen ask whether they act here or on the device being controlled.
 import MediaPlayer
 import OctoKit
 import SwiftUI
@@ -16,19 +16,26 @@ final class ConnectBridge {
     let state: ConnectState
     /// A car is connected: everything plays and acts on this phone.
     private(set) var carOn = false
+    /// The full player covers the strip: a lost device is told in a line instead.
+    @ObservationIgnored var stripCovered = false
     @ObservationIgnored let volume: PhoneVolume
     @ObservationIgnored private let phone: PhonePlayer
     @ObservationIgnored private let player: Player
     @ObservationIgnored private let session: Session
     @ObservationIgnored private var followedKey: String?
     @ObservationIgnored private var followedClient: ObjectIdentifier?
+    @ObservationIgnored private var followedPlaces: Bool?
     @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var backgroundEnd: Task<Void, Never>?
+    /// When the car last connected, on the monotonic clock, for the Play it sends right after.
+    @ObservationIgnored private var carConnectedAt: Int64?
+    @ObservationIgnored private let time: SystemConnectTime
 
     init(player: Player, session: Session, router: Router) {
         self.player = player
         self.session = session
         let time = SystemConnectTime()
+        self.time = time
         let volume = PhoneVolume(system: SystemVolume.shared)
         self.volume = volume
         let phone = PhonePlayer(player: player, session: session, time: time)
@@ -37,16 +44,22 @@ final class ConnectBridge {
             player: phone, volume: volume, prefs: { Self.prefs() },
             hooks: ConnectHooks(say: { line, action, perform in router.show(line, action: action, icon: .castConnected, perform: perform) },
                                 defaultName: { UIDevice.current.name },
-                                leaving: { ConnectBridge.shared?.coverLeave() }),
+                                leaving: { ConnectBridge.shared?.coverLeave() },
+                                stripShown: { !(ConnectBridge.shared?.stripCovered ?? true) },
+                                takeSaved: { saved in await player.takeSavedQueue(saved) },
+                                log: { line in playbackLog.info("\(line, privacy: .public)") }),
             appVersion: Session.appVersion, time: time)
         volume.onChange = { [weak self] in self?.state.volumeChanged() }
         phone.onChange = { [weak self] in self?.state.localChanged() }
-        player.serverQueue.holdOffers = { [weak self] in self?.state.anotherDevicePlays() ?? false }
+        player.serverQueue.offers = state.offers
+        player.serverQueue.connectOnline = { [weak self] in self?.state.status == .online }
+        player.data?.serverSwitch.onForget("connect") { [weak self] account in self?.forgetOffers(account) }
         Self.shared = self
         watchPlayer()
         watchServer()
         watchSettings()
         watchRemote()
+        if CarScreen.connected { Self.carConnected(true) }
     }
 
     static func prefs() -> ConnectPrefs {
@@ -61,18 +74,72 @@ final class ConnectBridge {
     /// The controlled device as the bar, the player and the lock screen show it.
     var shown: RemotePlayback? { routing ? state.remoteNow : nil }
 
-    /// A car connected or went: connecting ends control, so the car plays on this phone.
+    /// A car connected or went: connecting ends control, so the car plays on this phone, and
+    /// Connect stays on while it is connected, so the car's list can offer the music elsewhere.
     static func carConnected(_ on: Bool) {
         guard let bridge = shared else { return }
         bridge.carOn = on
+        bridge.carConnectedAt = on ? bridge.time.monoMs() : nil
         if on { bridge.state.stopControlling() }
+        bridge.state.keepAlive(car: on)
         bridge.player.publishNowPlaying()
+    }
+
+    /// What a Play from the lock screen, a key or the car is: within 5 s of a car connecting it is
+    /// the car's own start, which waits while music plays on another device and otherwise plays
+    /// without taking the music from anywhere; any other Play is the person's.
+    enum PlayStart {
+        case hold, car, person
+    }
+
+    static func carPlayStart() -> PlayStart {
+        guard let bridge = shared, bridge.carOn, let at = bridge.carConnectedAt else { return .person }
+        let since = bridge.time.monoMs() - at
+        guard since <= carConnectPlayHoldMs else { return .person }
+        if carConnectPlayHolds(msSinceCarConnected: since, musicPlaysElsewhere: bridge.state.systemStartHolds()) { return .hold }
+        bridge.state.systemStarted()
+        return .car
     }
 
     /// Siri, Shortcuts and widgets play here: they end control.
     static func localStart() {
         shared?.state.stopControlling()
     }
+
+    /// A play the person started here (a list, a song, a station, Play on a paused queue): a start
+    /// for another device or the strip gives way, and a new list starts a new listening session.
+    static func personPlayed(newList: Bool) {
+        shared?.state.personPlayed(newList: newList)
+    }
+
+    /// A start the system made (earbuds coming back): it never takes the music from another device.
+    static func systemStarted() {
+        shared?.state.systemStarted()
+    }
+
+    /// Whether an automatic start (earbuds, a car) should hold because music plays elsewhere.
+    static func systemStartHolds() -> Bool {
+        shared?.state.holdsHeadsetResume() ?? false
+    }
+
+    /// With nothing loaded here, a route chosen without the strip (Resume from Siri or a widget)
+    /// takes a place that is not playing anywhere through take-here; false to resume here.
+    static func systemResume() async -> Bool {
+        await shared?.state.systemResume() ?? false
+    }
+
+    /// The strip's cache and dismissals of a server taken off the list go with it.
+    private func forgetOffers(_ account: String) {
+        let defaults = UserDefaults.standard
+        let key = Self.offerUserKey(account)
+        let username = defaults.string(forKey: key) ?? ""
+        state.offers.forget(ConnectOfferFiles(folder: Self.offerFolder, server: account, username: username))
+        defaults.removeObject(forKey: key)
+    }
+
+    private static var offerFolder: URL { URL.applicationSupportDirectory.appending(path: "connect", directoryHint: .isDirectory) }
+
+    private static func offerUserKey(_ account: String) -> String { "connect_offer_user@\(account)" }
 
     /// Songs picked in the app while another device is controlled play there; songs only on this
     /// phone stay and are counted. False when nothing is controlled, so they play here.
@@ -170,7 +237,8 @@ final class ConnectBridge {
         let key = server.map(Self.accountKey)
         let clientId = server.map { ObjectIdentifier($0.client) }
         let supported = server?.extensions.contains { $0 == connectExtension || $0.hasPrefix(connectExtension + ":") } ?? false
-        if key == followedKey, server != nil, supported == state.supported {
+        let places = server.map { listsConnect($0.extensions, version: connectPlacesVersion) } ?? false
+        if key == followedKey, server != nil, supported == state.supported, places == followedPlaces {
             if clientId != followedClient {
                 followedClient = clientId
                 state.signInChanged()
@@ -180,15 +248,18 @@ final class ConnectBridge {
         let account = server.map { inUse in
             let accountKey = Self.accountKey(inUse)
             let first = inUse.client
-            return ConnectAccount(key: accountKey, supported: supported,
+            UserDefaults.standard.set(inUse.username, forKey: Self.offerUserKey(inUse.account))
+            return ConnectAccount(key: accountKey, supported: supported, hasPlaces: places,
                                   transport: ConnectClient(client: { [weak session] in
                                                                session.map { Self.client(of: $0, key: accountKey, or: first) } ?? first
                                                            },
                                                            deviceName: { AppSettings.shared.connectDeviceName },
-                                                           trust: { ServerTrust.shared.answer($0) }))
+                                                           trust: { ServerTrust.shared.answer($0) }),
+                                  offerStore: ConnectOfferFiles(folder: Self.offerFolder, server: inUse.account, username: inUse.username))
         }
         followedKey = key
         followedClient = clientId
+        followedPlaces = places
         phone.serverChanged()
         Task { await state.follow(account) }
     }
@@ -199,6 +270,14 @@ final class ConnectBridge {
 
     private func watchRemote() {
         observe({ [weak self] in self?.shown }) { [weak self] in self?.player.publishNowPlaying() }
+        observe({ [weak self] in self?.state.offers.offer.kind ?? "none" }) { [weak self] in self?.logStrip() }
+    }
+
+    /// The first frame of each strip state, for reading real timings from the log.
+    private func logStrip() {
+        let offer = state.offers.offer
+        guard offer != .none else { return }
+        state.log("strip-shown \(offer.kind)", trackId: offer.place?.trackId, positionMs: offer.place?.positionMs ?? 0)
     }
 
     private func observe<T: Equatable & Sendable>(_ read: @escaping @MainActor () -> T, _ changed: @escaping @MainActor () -> Void) {
@@ -318,6 +397,16 @@ final class PhonePlayer: ConnectPlayer {
         return n
     }
 
+    /// Read many times a second while a start waits for sound: the deck's own state and live
+    /// position, never the queue.
+    var sounding: ConnectSound {
+        let item = player.currentItem
+        let lengthMs = Int64((player.duration * 1_000).rounded())
+        return ConnectSound(playing: player.isPlaying, waiting: player.isWaiting, positionMs: Int64(player.livePosition * 1_000),
+                            radio: item?.isRadioStation == true, trackId: item.map { serverId($0) ?? $0.trackId }, lengthMs: max(0, lengthMs),
+                            problem: nil)
+    }
+
     private var slots: [QueueSlot] { player.playedSlots + player.upNextSlots }
 
     private func serverId(_ item: QueueItem) -> String? { serverIds[item.trackId] }
@@ -375,7 +464,7 @@ final class PhonePlayer: ConnectPlayer {
         }
     }
 
-    func play() { player.resume() }
+    func play() { player.resume(byPerson: false) }
     func pause() { player.pause() }
     func pauseQuietly() { player.pauseQuietly() }
     func next() { player.next() }
@@ -425,16 +514,19 @@ final class PhonePlayer: ConnectPlayer {
         }
     }
 
-    func playServerSongs(_ request: ServerPlay) async -> Bool {
+    func playServerSongs(_ request: ServerPlay, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
         let count = await player.playFromConnect(songs(request.ids, rows: request.rows), start: request.start, startMs: Int(request.positionMs),
                                                  play: request.play, shuffle: request.shuffle,
-                                                 repeatMode: request.repeatMode.map(ConnectRepeat.mode))
+                                                 repeatMode: request.repeatMode.map(ConnectRepeat.mode), stillWanted: stillWanted)
         return count > 0
     }
 
-    func fillServerSongs(_ request: ServerPlay) async {
-        await player.fillFromConnect(songs(request.ids, rows: request.rows), around: request.start, shuffle: request.shuffle)
+    func fillServerSongs(_ request: ServerPlay, stillWanted: @escaping @MainActor () -> Bool) async {
+        await player.fillFromConnect(songs(request.ids, rows: request.rows), around: request.start, shuffle: request.shuffle,
+                                     stillWanted: stillWanted)
     }
+
+    func stopStart() { player.stopConnectStart() }
 
     func addServerSongs(_ ids: [String], next: Bool) async -> Bool {
         guard !ids.isEmpty else { return false }

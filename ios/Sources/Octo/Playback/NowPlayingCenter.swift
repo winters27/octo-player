@@ -252,7 +252,13 @@ final class NowPlayingCenter {
                 guard let player = self?.player else { return .commandFailed }
                 // Nothing to resume: no queue was kept, or none of it can play.
                 if player.engine.queue.isEmpty && !player.restoring { return .noActionableNowPlayingItem }
-                player.resume()
+                // The car's own Play as it connects waits while music plays on another device;
+                // when it plays, it is the car's start, never the person's.
+                switch ConnectBridge.carPlayStart() {
+                case .hold: return .success
+                case .car: player.resume(byPerson: false)
+                case .person: player.resume()
+                }
                 return .success
             }
         }

@@ -30,9 +30,13 @@ struct HomeView: View {
         let copy = copyCard
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ScreenTitle(language.t("nav.home"))
+                HStack(alignment: .center, spacing: 0) {
+                    ScreenTitle(language.t("nav.home"))
+                    DevicesButton()
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 8)
+                }
                 if layout.askAccess { accessCard }
-                ResumeCard()
                 if model.whatsNewDue { whatsNewCard }
                 if let copy { copySlot(copy) }
                 if layout.empty {

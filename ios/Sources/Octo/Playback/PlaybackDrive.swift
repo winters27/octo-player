@@ -12,7 +12,7 @@ import SwiftUI
 /// - `blend` jumps to 30 s before the end of the song, to hear the next one come in
 /// - `radio` starts radio from the song on now; `radio:TEXT` from the first song a search finds
 /// - `sleep:MINUTES`, `sleep:end`, `sleep:songs:N`, `sleep:extend:MINUTES`, `sleep:off`
-/// - `resume-offer` shows the Resume card with a sample offer; `resume-check` asks the server
+/// - `resume-check` asks the server for the queue it keeps, for the Connect strip
 /// - `autoplay:end` leaves only the song on now and jumps near its end, so Autoplay adds songs
 /// - `seek:SECONDS`, `next`, `previous`, `play`, `shuffle:on|off`, `repeat:off|all|one`
 /// - `speed:VALUE`, `pitch:SEMITONES`, `keeppitch:on|off`, `skipsilence:on|off`
@@ -78,16 +78,6 @@ enum PlaybackDrive {
             default: player.startSleep(minutes: Int(value) ?? 15)
             }
             router.show(sleepSummary(player.sleepState))
-        case "resume-offer":
-            player.serverQueue.showSample(ResumeOffer(
-                device: "Feishin", title: player.current?.title ?? "Paranoid Android",
-                artist: player.current?.byline ?? "Radiohead",
-                remote: RemoteQueue(songs: player.queue, index: 0, positionMs: 30_000,
-                                    changedAt: Int(Date().timeIntervalSince1970 * 1000), changedBy: "Feishin")))
-            let id = UUID()
-            overlays.showSheet(id, tall: false, scrolls: false, content: AnyView(
-                VStack { ResumeCard().environment(player) }.padding(.vertical, 20)
-            )) { overlays.hideSheet(id) }
         case "resume-check": player.serverQueue.arrived()
         case "autoplay":
             settings.setAutoplay(value != "off")
