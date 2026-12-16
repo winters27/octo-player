@@ -1,7 +1,8 @@
 // Steering another of the person's devices from this one: what it plays shown here with its
 // progress on this clock, every control sent there with the change shown at once and undone if
 // it fails, seeks and volume batched to one command per 80 ms, control kept through this
-// device's own reconnect, and handed back after a long pause or a long time away.
+// device's own reconnect, taken up at once when this device's music moves to another one, and
+// handed back after a long pause or a long time away.
 package app.winters.octo.connect
 
 import app.winters.octo.subsonic.ConnectAction
@@ -76,6 +77,7 @@ class ConnectRemote(
 
     init {
         controller.addViewListener { viewChanged() }
+        controller.addMovedAwayListener { to -> if (_target.value != to) control(to) }
     }
 
     val targetId: String? get() = _target.value

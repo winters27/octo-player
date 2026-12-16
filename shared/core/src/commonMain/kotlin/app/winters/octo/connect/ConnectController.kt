@@ -86,11 +86,17 @@ class ConnectController(
     private var worker: Job? = null
     private var commandCount = 0L
     private val viewListeners = ArrayList<(ConnectView) -> Unit>()
+    private val movedAwayListeners = ArrayList<(toDeviceId: String) -> Unit>()
 
     val isOnline: Boolean get() = _status.value == ConnectStatus.Online
 
     fun addViewListener(listener: (ConnectView) -> Unit) {
         viewListeners += listener
+    }
+
+    /** Hears each time the server moves this device's music to another device, with that device's id. */
+    fun addMovedAwayListener(listener: (toDeviceId: String) -> Unit) {
+        movedAwayListeners += listener
     }
 
     fun start() {
@@ -277,8 +283,11 @@ class ConnectController(
         if (command.commandId in seen) return
         seen.addLast(command.commandId)
         while (seen.size > SEEN_MAX) seen.removeFirst()
-        if (command.action is ConnectAction.PauseSystem) {
+        val action = command.action
+        if (action is ConnectAction.PauseSystem) {
             scope.launch { runCatching { onCommand(command) } }
+            val to = command.fromDeviceId?.takeIf { it.isNotBlank() && it != _view.value.selfDeviceId }
+            if (action.reason == REASON_TRANSFERRED && to != null) movedAwayListeners.toList().forEach { it(to) }
             return
         }
         inbox.trySend(command)
@@ -335,6 +344,7 @@ class ConnectController(
     companion object {
         const val ACK_TIMEOUT_MS = 4_000L
         const val SEEN_MAX = 64
+        const val REASON_TRANSFERRED = "transferred"
         val BACKOFF_MS = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
         private val FINAL_STOPS = setOf(ConnectStopReason.SignedOut, ConnectStopReason.Revoked, ConnectStopReason.TurnedOff)
         val SIGN_IN_STOPS = setOf(ConnectStopReason.SignedOut, ConnectStopReason.Revoked)

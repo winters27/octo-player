@@ -1,6 +1,7 @@
 // What the Devices list offers for each device, and which of its four states it is in, decided
 // the same way on every app: a device with music loaded is controlled, an empty one takes the
-// music, this device takes it back, and two loaded devices ask which is meant.
+// music, this device takes it back, and the two-button choice shows only when both play (or
+// both are paused with songs loaded, so neither is clearly meant).
 package app.winters.octo.connect
 
 import app.winters.octo.subsonic.ConnectDevice
@@ -35,7 +36,8 @@ object ConnectChoice {
         if (!device.online) return ConnectRowChoice(ConnectTap.None, ConnectHint.None)
         if (device.deviceId == targetId) return ConnectRowChoice(ConnectTap.None, ConnectHint.Controlling)
         val loaded = device.playing || device.current != null
-        if (loaded && selfLoaded && targetId == null) return ConnectRowChoice(ConnectTap.Choose, ConnectHint.None)
+        val bothMeant = selfPlaying || !device.playing
+        if (loaded && selfLoaded && targetId == null && bothMeant) return ConnectRowChoice(ConnectTap.Choose, ConnectHint.None)
         if (loaded) return ConnectRowChoice(ConnectTap.Control, ConnectHint.Control)
         return ConnectRowChoice(ConnectTap.MoveThere, ConnectHint.MoveTo)
     }

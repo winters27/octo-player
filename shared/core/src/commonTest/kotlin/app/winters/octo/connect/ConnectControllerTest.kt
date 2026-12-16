@@ -482,6 +482,28 @@ class ConnectControllerTest {
     }
 
     @Test
+    fun musicMovedAwayFromHereControlsTheDeviceItWentToButAnExpiredMoveOrAnotherDevicesOwnMusicDoesNot() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc, ConnectDevice("tv", "TV")))
+        runCurrent()
+        val remote = remote(r.controller, mutableListOf(), mutableListOf())
+        val pause = { id: String, from: String, reason: String -> ConnectEvent.Command(ConnectCommand(id, from, "PC", 0, ConnectAction.PauseSystem(reason, "PC"))) }
+        r.transport.send(pause("x1", "pc", "transfer_expired"))
+        r.transport.send(pause("x2", "pc", "playing_elsewhere"))
+        runCurrent()
+        assertNull("only a real move hands control over", remote.targetId)
+        r.transport.send(pause("x3", "pc", "transferred"))
+        runCurrent()
+        assertEquals("pc", remote.targetId)
+        assertEquals("the pause itself still runs here", 3, r.handled.size)
+        remote.control("tv")
+        r.transport.send(pause("x4", "me", "transferred"))
+        runCurrent()
+        assertEquals("a move that names this device changes nothing", "tv", remote.targetId)
+    }
+
+    @Test
     fun aLongListPlaysOnTheOtherDeviceFromTheTappedSong() = runTest {
         val r = rig()
         r.controller.start()
@@ -506,7 +528,10 @@ class ConnectControllerTest {
         val empty = pc.copy(playing = false, current = null)
         assertEquals(ConnectTap.Control, choice(pc))
         assertEquals(ConnectTap.Control, choice(paused))
-        assertEquals(ConnectTap.Choose, choice(paused, selfLoaded = true))
+        assertEquals("a playing device with this one paused is just controlled", ConnectTap.Control, choice(pc, selfLoaded = true))
+        assertEquals("both playing asks which is meant", ConnectTap.Choose, choice(pc, selfPlaying = true))
+        assertEquals("this one playing and the other paused asks too", ConnectTap.Choose, choice(paused, selfPlaying = true))
+        assertEquals("both paused with songs loaded asks", ConnectTap.Choose, choice(paused, selfLoaded = true))
         assertEquals(ConnectTap.MoveThere, choice(empty, selfLoaded = true))
         assertEquals(ConnectTap.None, choice(pc.copy(online = false)))
         assertEquals(ConnectTap.None, choice(pc, target = "pc"))
