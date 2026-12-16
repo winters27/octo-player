@@ -109,6 +109,11 @@ public enum SettingsIndex {
     public static let castKeepPlaying = SettingEntry("cast_keep_playing", .playback, "Keep playing on the phone when casting ends", "Otherwise the music pauses",
                                                      ["cast", "casting", "airplay", "chromecast", "tv", "speaker", "disconnect", "resume", "phone", "трансляция"],
                                                      section: "Casting", titleKey: "settings.cast_keep_playing", sectionKey: "settings.casting")
+    public static let siriShortcuts = SettingEntry("siri_shortcuts", .playback, "Siri and Shortcuts", "What to say to Siri, and every Octo action in Shortcuts",
+                                                   ["siri", "shortcuts", "voice", "hey siri", "say", "automation", "app shortcuts",
+                                                    "сири", "быстрые команды", "голос", "команды"],
+                                                   section: "Siri", titleKey: "siri.settings_title", summaryKey: "siri.settings_summary",
+                                                   sectionKey: "siri.settings_group")
 
     // Radio: Octo's song radio, made from your music, and live radio, the stations on the air
     public static let radioDiscovery = SettingEntry("radio_discovery", .radio, "Discovery", "How much of a song radio comes from outside your library",
@@ -425,12 +430,13 @@ public enum SettingsIndex {
     public static let octoLicense = SettingEntry("octo_license", .about, "Octo license",
                                                  "PolyForm Noncommercial 1.0.0 and trademark notice",
                                                  ["license", "polyform", "noncommercial", "trademark", "legal", "terms", "лицензия"],
-                                                 section: "Licenses", titleKey: "about.octo_license", sectionKey: "about.licenses")
+                                                 section: "Licenses", titleKey: "about.octo_license", summaryKey: "about.octo_license_summary",
+                                                 sectionKey: "about.licenses")
 
     /// Every setting, in the order written.
     public static let all: [SettingEntry] = [
         betweenSongs, crossfadeLength, crossfadeCurve, filterSweeps, matchTempo, speed, skipSilence, songSwipe, autoplay,
-        resumeWired, resumeBluetooth, resumeAlways, castKeepPlaying,
+        resumeWired, resumeBluetooth, resumeAlways, castKeepPlaying, siriShortcuts,
         radioDiscovery, radioAdventure, radioVariety, radioFavorites, liveRadioNear, radioStations,
     ] + sound + [
         theme, themeMatch, language, ambient, ambientHome, ambientLibrary, ambientSearch, ambientSettings, ambientBar, ambientPageArtwork, homeSections,

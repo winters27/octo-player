@@ -73,10 +73,31 @@ public enum ShortcutPlaylistAccess {
     }
 }
 
+/// What a name lookup picked, and whether another candidate scored close enough to it that the
+/// name alone did not settle which one was meant.
+public struct ShortcutMatch<Candidate: Sendable>: Sendable {
+    public let candidate: Candidate
+    public let isAmbiguous: Bool
+
+    public init(candidate: Candidate, isAmbiguous: Bool) {
+        self.candidate = candidate
+        self.isAmbiguous = isAmbiguous
+    }
+}
+
 /// Pure rankers and resolvers for variable-composable Shortcuts album, artist, and playlist lookups.
 public enum ShortcutEntityMatcher {
     public static let albumWithArtistFloor = 450
     public static let albumTitleOnlyFloor = 260
+    /// Two scores this close or closer are the same kind of match: a library copy against an
+    /// online one of the same tier, or two names matched the same way.
+    public static let ambiguityMargin = 50
+
+    /// Whether the runner-up scored within `ambiguityMargin` of the pick.
+    public static func isAmbiguous(topScore: Int, runnerUpScore: Int?) -> Bool {
+        guard let runnerUpScore else { return false }
+        return topScore - runnerUpScore <= ambiguityMargin
+    }
 
     /// Ranks library and online album candidates by title + optional artist, preferring library
     /// copies over duplicate online albums and excluding zero-score non-matches.
@@ -99,10 +120,20 @@ public enum ShortcutEntityMatcher {
         title: String,
         artist: String? = nil
     ) -> ShortcutAlbumCandidate? {
+        matchAlbum(candidates, title: title, artist: artist)?.candidate
+    }
+
+    /// `bestAlbum`, and whether the runner-up scored within `ambiguityMargin` of it.
+    public static func matchAlbum(
+        _ candidates: [ShortcutAlbumCandidate],
+        title: String,
+        artist: String? = nil
+    ) -> ShortcutMatch<ShortcutAlbumCandidate>? {
         let cleanArtist = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let floor = cleanArtist.isEmpty ? albumTitleOnlyFloor : albumWithArtistFloor
-        guard let top = scoredAlbums(candidates, title: title, artist: artist).first else { return nil }
-        return top.score >= floor ? top.candidate : nil
+        let scored = scoredAlbums(candidates, title: title, artist: artist)
+        guard let top = scored.first, top.score >= floor else { return nil }
+        return ShortcutMatch(candidate: top.candidate, isAmbiguous: isAmbiguous(topScore: top.score, runnerUpScore: scored.dropFirst().first?.score))
     }
 
     /// Ranks artist candidates by name (exact `sameArtistName` / `matchKey`, then prefix, then contains).
@@ -112,6 +143,76 @@ public enum ShortcutEntityMatcher {
         limit: Int = 15
     ) -> [ShortcutArtistCandidate] {
         let maxCount = min(max(limit, 1), 50)
+        return scoredArtists(candidates, name: name)
+            .prefix(maxCount)
+            .map(\.candidate)
+    }
+
+    /// Picks the best matching artist for `name`.
+    public static func bestArtist(
+        _ candidates: [ShortcutArtistCandidate],
+        name: String
+    ) -> ShortcutArtistCandidate? {
+        matchArtist(candidates, name: name)?.candidate
+    }
+
+    /// `bestArtist`, and whether the runner-up matched the name the same way.
+    public static func matchArtist(
+        _ candidates: [ShortcutArtistCandidate],
+        name: String
+    ) -> ShortcutMatch<ShortcutArtistCandidate>? {
+        let scored = scoredArtists(candidates, name: name)
+        guard let top = scored.first else { return nil }
+        return ShortcutMatch(candidate: top.candidate, isAmbiguous: isAmbiguous(topScore: top.score, runnerUpScore: scored.dropFirst().first?.score))
+    }
+
+    /// Resolves a playlist by name: exact `matchKey`, then exact `searchKey`, then prefix, then contains.
+    public static func bestPlaylist(
+        _ candidates: [ShortcutPlaylistCandidate],
+        name: String
+    ) -> ShortcutPlaylistCandidate? {
+        matchPlaylist(candidates, name: name)?.candidate
+    }
+
+    /// `bestPlaylist`, and whether another playlist matched the name the same way.
+    public static func matchPlaylist(
+        _ candidates: [ShortcutPlaylistCandidate],
+        name: String
+    ) -> ShortcutMatch<ShortcutPlaylistCandidate>? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wantMatch = matchKey(trimmed)
+        let wantSearch = searchKey(trimmed)
+        guard !wantSearch.isEmpty else { return nil }
+
+        let scored: [(candidate: ShortcutPlaylistCandidate, score: Int, order: Int)] = candidates.enumerated().compactMap { index, candidate in
+            let candSearch = searchKey(candidate.name)
+            let score: Int
+            if !wantMatch.isEmpty && matchKey(candidate.name) == wantMatch {
+                score = 1000
+            } else if candSearch == wantSearch {
+                score = 900
+            } else if candSearch.hasPrefix(wantSearch) {
+                score = 600
+            } else if candSearch.contains(wantSearch) {
+                score = 350
+            } else {
+                return nil
+            }
+            return (candidate, score, index)
+        }
+        let ranked = scored.sorted { lhs, rhs in
+            lhs.score != rhs.score ? lhs.score > rhs.score : lhs.order < rhs.order
+        }
+        guard let top = ranked.first else { return nil }
+        return ShortcutMatch(candidate: top.candidate, isAmbiguous: isAmbiguous(topScore: top.score, runnerUpScore: ranked.dropFirst().first?.score))
+    }
+
+    // MARK: - Artist Scoring
+
+    private static func scoredArtists(
+        _ candidates: [ShortcutArtistCandidate],
+        name: String
+    ) -> [(candidate: ShortcutArtistCandidate, score: Int, order: Int)] {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let wantMatch = matchKey(trimmed)
         let wantSearch = searchKey(trimmed)
@@ -140,38 +241,6 @@ public enum ShortcutEntityMatcher {
             if lhs.candidate.songCount != rhs.candidate.songCount { return lhs.candidate.songCount > rhs.candidate.songCount }
             return lhs.order < rhs.order
         }
-        .prefix(maxCount)
-        .map(\.candidate)
-    }
-
-    /// Picks the best matching artist for `name`.
-    public static func bestArtist(
-        _ candidates: [ShortcutArtistCandidate],
-        name: String
-    ) -> ShortcutArtistCandidate? {
-        rankArtists(candidates, name: name, limit: 1).first
-    }
-
-    /// Resolves a playlist by name: exact `matchKey`, then exact `searchKey`, then prefix, then contains.
-    public static func bestPlaylist(
-        _ candidates: [ShortcutPlaylistCandidate],
-        name: String
-    ) -> ShortcutPlaylistCandidate? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let wantMatch = matchKey(trimmed)
-        let wantSearch = searchKey(trimmed)
-        guard !wantSearch.isEmpty else { return nil }
-
-        if !wantMatch.isEmpty, let exactMatch = candidates.first(where: { matchKey($0.name) == wantMatch }) {
-            return exactMatch
-        }
-        if let exactSearch = candidates.first(where: { searchKey($0.name) == wantSearch }) {
-            return exactSearch
-        }
-        if let prefix = candidates.first(where: { searchKey($0.name).hasPrefix(wantSearch) }) {
-            return prefix
-        }
-        return candidates.first(where: { searchKey($0.name).contains(wantSearch) })
     }
 
     // MARK: - Album Scoring & Deduplication

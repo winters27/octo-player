@@ -404,8 +404,10 @@ struct FavoritesView: View {
                     if segment == .songs, let songs, !songs.isEmpty {
                         RoundPlayShuffle {
                             actions.play(songs, source: "Favorites")
+                            LikedSongsSiriTipRow.notePlayed()
                         } shuffle: {
                             actions.play(songs, shuffled: true, source: "Favorites")
+                            LikedSongsSiriTipRow.notePlayed()
                         }
                     }
                 }
@@ -478,9 +480,11 @@ struct FavoritesView: View {
                 }
             } else {
                 FirstRowMark().id("liked-top")
+                LikedSongsSiriTipRow()
                 ForEach(Array(songs.enumerated()), id: \.element.id) { position, track in
                     TrackRow(track: track, swipe: .remove { unlike(track) }) {
                         actions.play(songs, from: position, source: "Favorites")
+                        LikedSongsSiriTipRow.notePlayed()
                     }
                 }
             }

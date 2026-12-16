@@ -52,10 +52,17 @@ final class SystemActions: OctoIntentHandling {
     private var picks: QuickPicks? { library.map(QuickPicks.init) }
 
     /// The words when a start finds nothing.
-    static let noSongs = "No songs in your library yet"
-    static let noLiked = "No liked songs yet"
-    static let nothingToPlay = "Nothing to play"
-    static let noRadio = "No songs to start a radio from"
+    static var noSongs: String { OctoStrings.t("siri.no_songs") }
+    static var noLiked: String { OctoStrings.t("siri.no_liked") }
+    static var nothingToPlay: String { OctoStrings.t("siri.nothing_to_play") }
+    static var noRadio: String { OctoStrings.t("siri.no_radio") }
+    private static var likedSongsName: String { OctoStrings.t("library.liked_songs") }
+
+    /// "Hello by Adele", or the title alone when no artist was given.
+    private static func titleAndArtist(_ title: String, _ artist: String?) -> String {
+        guard let artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return title }
+        return OctoStrings.t("siri.title_by_artist", ["title": title, "artist": artist])
+    }
 
     // MARK: Commands
 
@@ -220,7 +227,7 @@ final class SystemActions: OctoIntentHandling {
             } else if let picks {
                 let (ids, _) = await picks.songs(.liked)
                 guard !ids.isEmpty else { return Self.noLiked }
-                error = await enqueueLibraryIds(ids, name: "Liked songs", shuffled: true, queueLocation: queueLocation)
+                error = await enqueueLibraryIds(ids, name: Self.likedSongsName, shuffled: true, queueLocation: queueLocation)
             } else {
                 error = Self.noLiked
             }
@@ -593,10 +600,10 @@ final class SystemActions: OctoIntentHandling {
         let targetPlaylistSummary: PlaylistSummary?
         if let playlist {
             guard let summary = await data.library.playlists().first(where: { $0.id == playlist.id }) else {
-                return ShortcutAddOutcome(status: .failed("Playlist \"\(playlist.name)\" was not found."))
+                return ShortcutAddOutcome(status: .failed(OctoStrings.t("siri.playlist_not_found", ["name": playlist.name])))
             }
             if !isWritablePlaylist(summary) {
-                return ShortcutAddOutcome(status: .failed("You cannot add songs to \"\(summary.name)\"."))
+                return ShortcutAddOutcome(status: .failed(OctoStrings.t("siri.playlist_cannot_add", ["name": summary.name])))
             }
             targetPlaylistSummary = summary
         } else {
@@ -607,13 +614,13 @@ final class SystemActions: OctoIntentHandling {
         let resolved: ShortcutSongRef
         if let given = song {
             if isOpenedFile(given.id) {
-                return ShortcutAddOutcome(status: .failed("Opened files cannot be added to your library from Shortcuts."))
+                return ShortcutAddOutcome(status: .failed(OctoStrings.t("siri.opened_file_cannot_add_library")))
             }
             if isRadio(given.id) {
                 let radioTitle = given.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 let radioArtist = given.artist.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !radioTitle.isEmpty, !radioArtist.isEmpty else {
-                    return ShortcutAddOutcome(status: .failed("This live radio station does not report a song title and artist to add."))
+                    return ShortcutAddOutcome(status: .failed(OctoStrings.t("siri.radio_no_song_info")))
                 }
                 switch await findBestSongForAdd(title: radioTitle, artist: radioArtist, data: data) {
                 case .error(let words):
@@ -624,14 +631,14 @@ final class SystemActions: OctoIntentHandling {
             } else {
                 let refreshed = await refreshSongRef(given, data: data)
                 if !refreshed.inLibrary && !refreshed.isOnline {
-                    return ShortcutAddOutcome(status: .failed("\"\(given.title)\" is no longer in your library."))
+                    return ShortcutAddOutcome(status: .failed(OctoStrings.t("siri.song_gone", ["title": given.title])))
                 }
                 resolved = refreshed
             }
         } else {
             let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !trimmedTitle.isEmpty else {
-                return ShortcutAddOutcome(status: .failed("Provide a song or a song title."))
+                return ShortcutAddOutcome(status: .failed(OctoStrings.t("siri.provide_song")))
             }
             switch await findBestSongForAdd(title: trimmedTitle, artist: artist, data: data) {
             case .error(let words):
@@ -680,7 +687,7 @@ final class SystemActions: OctoIntentHandling {
             return ShortcutAddOutcome(status: .refused(refusal), song: resolved)
         }
         guard ask.asked else {
-            return ShortcutAddOutcome(status: .failed(ask.error ?? "Could not add \"\(resolved.title)\"."), song: resolved)
+            return ShortcutAddOutcome(status: .failed(ask.error ?? OctoStrings.t("siri.could_not_add", ["title": resolved.title])), song: resolved)
         }
 
         let fId = findId(bareServerId)
@@ -694,7 +701,7 @@ final class SystemActions: OctoIntentHandling {
                 return ShortcutAddOutcome(
                     status: .saved,
                     song: resolved,
-                    playlistNote: "\"\(resolved.title)\" is saved in Family, not in your library yet, so it could not be added to \"\(summary.name)\"."
+                    playlistNote: OctoStrings.t("siri.saved_family_not_library", ["title": resolved.title, "playlist": summary.name])
                 )
             }
             let write = await addResolvedTrackToPlaylist(
@@ -773,7 +780,7 @@ final class SystemActions: OctoIntentHandling {
 
             case .failed(let reason):
                 return ShortcutAddOutcome(
-                    status: .failed(reason ?? "Download failed for \"\(resolved.title)\"."),
+                    status: .failed(reason ?? OctoStrings.t("siri.download_failed", ["title": resolved.title])),
                     song: resolved
                 )
 
@@ -782,7 +789,7 @@ final class SystemActions: OctoIntentHandling {
                     return ShortcutAddOutcome(
                         status: .downloadRequested,
                         song: resolved,
-                        playlistNote: "Still downloading in the background."
+                        playlistNote: OctoStrings.t("siri.still_downloading")
                     )
                 }
                 if canAddFindImmediately {
@@ -807,7 +814,7 @@ final class SystemActions: OctoIntentHandling {
                 return ShortcutAddOutcome(
                     status: .downloadRequested,
                     song: resolved,
-                    playlistNote: "Still downloading. Add it to \"\(summary.name)\" once it arrives in your library."
+                    playlistNote: OctoStrings.t("siri.still_downloading_add_later", ["playlist": summary.name])
                 )
             }
         }
@@ -844,23 +851,23 @@ final class SystemActions: OctoIntentHandling {
         return ShortcutAddOutcome(
             status: .downloadRequested,
             song: resolved,
-            playlistNote: "It can be added to \"\(summary.name)\" once it finishes downloading."
+            playlistNote: OctoStrings.t("siri.add_after_download", ["playlist": summary.name])
         )
     }
 
     func addSongToPlaylist(_ song: ShortcutSongRef, playlist: PlaylistRef) async -> ShortcutResult<String> {
         guard let data = player.data else { return .error(Self.noSongs) }
         if isRadio(song.id) {
-            return .error("Live radio stations cannot be added to playlists.")
+            return .error(OctoStrings.t("siri.radio_cannot_add_playlist"))
         }
         if isOpenedFile(song.id) {
-            return .error("Opened files cannot be added to playlists.")
+            return .error(OctoStrings.t("siri.opened_file_cannot_add_playlist"))
         }
         guard let summary = await data.library.playlists().first(where: { $0.id == playlist.id }) else {
-            return .error("Playlist \"\(playlist.name)\" was not found.")
+            return .error(OctoStrings.t("siri.playlist_not_found", ["name": playlist.name]))
         }
         if !isWritablePlaylist(summary) {
-            return .error("You cannot add songs to \"\(summary.name)\".")
+            return .error(OctoStrings.t("siri.playlist_cannot_add", ["name": summary.name]))
         }
 
         let resolved = await refreshSongRef(song, data: data)
@@ -876,7 +883,7 @@ final class SystemActions: OctoIntentHandling {
             trackId = await ensureCatalogTrackId(for: raw, fallback: fId, data: data)
             isStillOnline = isFind(trackId)
         } else {
-            return .error("\"\(song.title)\" is no longer in your library.")
+            return .error(OctoStrings.t("siri.song_gone", ["title": song.title]))
         }
 
         let write = await addResolvedTrackToPlaylist(
@@ -891,16 +898,18 @@ final class SystemActions: OctoIntentHandling {
         }
         let targetName = write.playlistName ?? summary.name
         if write.alreadyPresent {
-            return .ok("\"\(resolved.title)\" is already in \"\(targetName)\".")
+            return .ok(OctoStrings.t("siri.already_in_playlist", ["title": resolved.title, "playlist": targetName]))
         }
-        let tail = write.localOnly ? " on this device. It will sync when online." : "."
-        return .ok("Added \"\(resolved.title)\" to \"\(targetName)\"\(tail)")
+        let words = write.localOnly
+            ? OctoStrings.t("siri.added_to_playlist_offline", ["title": resolved.title, "playlist": targetName])
+            : OctoStrings.t("siri.added_to_playlist", ["title": resolved.title, "playlist": targetName])
+        return .ok(words)
     }
 
     func createPlaylist(name: String, songs: [ShortcutSongRef]) async -> ShortcutResult<ShortcutCreatePlaylistResult> {
         guard let data = player.data else { return .error(Self.noSongs) }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .error("Provide a name for the playlist.") }
+        guard !trimmed.isEmpty else { return .error(OctoStrings.t("siri.provide_playlist_name")) }
 
         var trackIds: [String] = []
         var skippedLocal = 0
@@ -913,12 +922,12 @@ final class SystemActions: OctoIntentHandling {
         for song in songs {
             if isRadio(song.id) {
                 skippedLocal += 1
-                noteReason("live radio stations cannot be added to playlists")
+                noteReason(OctoStrings.t("siri.reason_radio"))
                 continue
             }
             if isOpenedFile(song.id) {
                 skippedLocal += 1
-                noteReason("opened files cannot be added to playlists")
+                noteReason(OctoStrings.t("siri.reason_opened_file"))
                 continue
             }
             let resolved = await refreshSongRef(song, data: data)
@@ -932,13 +941,13 @@ final class SystemActions: OctoIntentHandling {
                 trackIds.append(actualId)
             } else {
                 skippedLocal += 1
-                noteReason(resolved.isOnline ? "online songs are not in your library yet" : "some songs are no longer in your library")
+                noteReason(resolved.isOnline ? OctoStrings.t("siri.reason_online") : OctoStrings.t("siri.reason_gone"))
             }
         }
 
         if !songs.isEmpty && trackIds.isEmpty {
             let reason = skippedReasons.first.map { $0.prefix(1).uppercased() + $0.dropFirst() + "." }
-                ?? "None of those songs can be added to a playlist yet."
+                ?? OctoStrings.t("siri.none_can_be_added")
             return .error(reason)
         }
 
@@ -947,14 +956,14 @@ final class SystemActions: OctoIntentHandling {
             let serverSkipped = max(0, trackIds.count - created.survivingCount)
             if !songs.isEmpty && created.survivingCount == 0 && serverSkipped > 0 {
                 data.playlists.delete(created.id)
-                return .error("The server skipped all requested songs and could not add them to \"\(trimmed)\".")
+                return .error(OctoStrings.t("siri.server_skipped_all", ["playlist": trimmed]))
             }
             if serverSkipped > 0 {
-                noteReason("the server skipped \(serverSkipped == 1 ? "1 song" : "\(serverSkipped) songs")")
+                noteReason(OctoStrings.p("siri.reason_server_skipped", count: serverSkipped))
             }
             let totalSkipped = skippedLocal + serverSkipped
             let skippedNote: String? = if totalSkipped > 0 {
-                "\(totalSkipped == 1 ? "1 song was" : "\(totalSkipped) songs were") skipped (\(skippedReasons.joined(separator: "; ")))."
+                OctoStrings.p("siri.songs_skipped_because", count: totalSkipped, ["reasons": skippedReasons.joined(separator: "; ")])
             } else {
                 nil
             }
@@ -965,7 +974,7 @@ final class SystemActions: OctoIntentHandling {
                 localOnly: created.syncOutcome == .queuedOffline
             ))
         } catch {
-            return .error("Could not create playlist \"\(trimmed)\".")
+            return .error(OctoStrings.t("siri.could_not_create_playlist", ["name": trimmed]))
         }
     }
 
@@ -1023,7 +1032,7 @@ final class SystemActions: OctoIntentHandling {
                 player.noteExternalPlayStarted()
                 return nil
             }
-            return "Could not play \"\(song.title)\"."
+            return OctoStrings.t("siri.could_not_play", ["title": song.title])
         }
     }
 
@@ -1034,7 +1043,7 @@ final class SystemActions: OctoIntentHandling {
             return words
         case .ok(let playable):
             let count = await player.playNextNow([playable])
-            return count > 0 ? nil : "Could not queue \"\(song.title)\"."
+            return count > 0 ? nil : OctoStrings.t("siri.could_not_queue", ["title": song.title])
         }
     }
 
@@ -1045,7 +1054,7 @@ final class SystemActions: OctoIntentHandling {
             return words
         case .ok(let playable):
             let count = await player.appendNow([playable])
-            return count > 0 ? nil : "Could not add \"\(song.title)\" to the queue."
+            return count > 0 ? nil : OctoStrings.t("siri.could_not_add_to_queue", ["title": song.title])
         }
     }
 
@@ -1069,13 +1078,13 @@ final class SystemActions: OctoIntentHandling {
     func likeCurrentSong() async -> ShortcutResult<String> {
         await restored()
         guard let item = player.currentItem, let current = player.current else {
-            return .error("Nothing is playing right now.")
+            return .error(OctoStrings.t("siri.nothing_playing"))
         }
         if item.isRadioStation {
-            return .error("Live radio stations cannot be liked.")
+            return .error(OctoStrings.t("siri.radio_cannot_like"))
         }
         if isOpenedFile(item.trackId) {
-            return .error("\"\(current.title)\" is not in your library and cannot be liked.")
+            return .error(OctoStrings.t("siri.not_in_library_cannot_like", ["title": current.title]))
         }
         guard let data = player.data else { return .error(Self.noSongs) }
 
@@ -1085,7 +1094,7 @@ final class SystemActions: OctoIntentHandling {
             if let adoptedId = await adoptedTrackId(for: bareId, data: data) {
                 targetTrackId = adoptedId
             } else {
-                return .error("\"\(current.title)\" is not in your library yet. Add it to your library before liking it.")
+                return .error(OctoStrings.t("siri.not_in_library_yet_like", ["title": current.title]))
             }
         } else {
             targetTrackId = item.trackId
@@ -1093,28 +1102,28 @@ final class SystemActions: OctoIntentHandling {
 
         let alreadyLiked = (try? await data.library.store.isLiked(targetTrackId)) ?? data.likes.isLiked(targetTrackId)
         if alreadyLiked {
-            return .ok("\"\(current.title)\" is already in your Liked songs.")
+            return .ok(OctoStrings.t("siri.already_liked", ["title": current.title]))
         }
         let result = await data.likes.setAndWait(targetTrackId, liked: true)
         guard result.saved else {
-            return .error("Could not like \"\(current.title)\".")
+            return .error(OctoStrings.t("siri.could_not_like", ["title": current.title]))
         }
         if !result.syncedToServer {
-            return .ok("Added \"\(current.title)\" to your Liked songs on this device. It will sync when online.")
+            return .ok(OctoStrings.t("siri.liked_offline", ["title": current.title]))
         }
-        return .ok("Added \"\(current.title)\" to your Liked songs.")
+        return .ok(OctoStrings.t("siri.liked", ["title": current.title]))
     }
 
     func unlikeCurrentSong() async -> ShortcutResult<String> {
         await restored()
         guard let item = player.currentItem, let current = player.current else {
-            return .error("Nothing is playing right now.")
+            return .error(OctoStrings.t("siri.nothing_playing"))
         }
         if item.isRadioStation {
-            return .error("Live radio stations cannot be unliked.")
+            return .error(OctoStrings.t("siri.radio_cannot_unlike"))
         }
         if isOpenedFile(item.trackId) {
-            return .error("\"\(current.title)\" is not in your library.")
+            return .error(OctoStrings.t("siri.not_in_library", ["title": current.title]))
         }
         guard let data = player.data else { return .error(Self.noSongs) }
 
@@ -1124,7 +1133,7 @@ final class SystemActions: OctoIntentHandling {
             if let adoptedId = await adoptedTrackId(for: bareId, data: data) {
                 targetTrackId = adoptedId
             } else {
-                return .error("\"\(current.title)\" is not in your library yet.")
+                return .error(OctoStrings.t("siri.not_in_library_yet", ["title": current.title]))
             }
         } else {
             targetTrackId = item.trackId
@@ -1132,16 +1141,16 @@ final class SystemActions: OctoIntentHandling {
 
         let currentlyLiked = (try? await data.library.store.isLiked(targetTrackId)) ?? data.likes.isLiked(targetTrackId)
         if !currentlyLiked {
-            return .ok("\"\(current.title)\" is not in your Liked songs.")
+            return .ok(OctoStrings.t("siri.not_liked", ["title": current.title]))
         }
         let result = await data.likes.setAndWait(targetTrackId, liked: false)
         guard result.saved else {
-            return .error("Could not unlike \"\(current.title)\".")
+            return .error(OctoStrings.t("siri.could_not_unlike", ["title": current.title]))
         }
         if !result.syncedToServer {
-            return .ok("Removed \"\(current.title)\" from your Liked songs on this device. It will sync when online.")
+            return .ok(OctoStrings.t("siri.unliked_offline", ["title": current.title]))
         }
-        return .ok("Removed \"\(current.title)\" from your Liked songs.")
+        return .ok(OctoStrings.t("siri.unliked", ["title": current.title]))
     }
 
     func currentSong() async -> ShortcutResult<ShortcutSongRef?> {
@@ -1159,19 +1168,19 @@ final class SystemActions: OctoIntentHandling {
         await restored()
         guard let data = player.data else { return .error(Self.noSongs) }
         guard let summary = await data.library.playlists().first(where: { $0.id == playlist.id }) else {
-            return .error("Playlist \"\(playlist.name)\" was not found.")
+            return .error(OctoStrings.t("siri.playlist_not_found", ["name": playlist.name]))
         }
         if !canRemoveFromPlaylist(summary) {
-            return .error("You cannot remove songs from \"\(summary.name)\".")
+            return .error(OctoStrings.t("siri.playlist_cannot_remove", ["name": summary.name]))
         }
 
         let resolved: ShortcutSongRef
         if let given = song {
             if isRadio(given.id) {
-                return .error("Live radio stations cannot be removed from playlists.")
+                return .error(OctoStrings.t("siri.radio_cannot_remove_playlist"))
             }
             if isOpenedFile(given.id) {
-                return .error("Opened files cannot be removed from playlists.")
+                return .error(OctoStrings.t("siri.opened_file_cannot_remove_playlist"))
             }
             resolved = await refreshSongRef(given, data: data)
         } else if let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmedTitle.isEmpty {
@@ -1184,22 +1193,20 @@ final class SystemActions: OctoIntentHandling {
                 let libTracks = await searchLibraryTracks(title: trimmedTitle, artist: artist, library: data.library)
                 let libCandidates = libTracks.map { shortcutCandidate(from: $0, inLibrary: true, sourceId: sourceId) }
                 guard let hit = ShortcutSongMatcher.bestMatch(candidates: libCandidates, title: trimmedTitle, artist: artist) else {
-                    let queryDesc = artist.flatMap {
-                        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\(trimmedTitle) by \($0)"
-                    } ?? trimmedTitle
-                    return .ok("\"\(queryDesc)\" is not in \"\(summary.name)\".")
+                    let queryDesc = Self.titleAndArtist(trimmedTitle, artist)
+                    return .ok(OctoStrings.t("siri.not_in_playlist", ["title": queryDesc, "playlist": summary.name]))
                 }
                 resolved = songRef(from: hit)
             }
         } else {
             guard let current = await currentPlayingSongRef() else {
-                return .error("Nothing is playing right now. Provide a song or title to remove.")
+                return .error(OctoStrings.t("siri.nothing_playing_provide_song"))
             }
             if isRadio(current.id) {
-                return .error("Live radio stations cannot be removed from playlists.")
+                return .error(OctoStrings.t("siri.radio_cannot_remove_playlist"))
             }
             if isOpenedFile(current.id) {
-                return .error("Opened files cannot be removed from playlists.")
+                return .error(OctoStrings.t("siri.opened_file_cannot_remove_playlist"))
             }
             resolved = await refreshSongRef(current, data: data)
         }
@@ -1240,19 +1247,24 @@ final class SystemActions: OctoIntentHandling {
         let items = (try? await data.library.store.playlistItems(summary.id)) ?? []
         let matching = items.filter { matchIds.contains($0.trackId) }
         guard !matching.isEmpty else {
-            return .ok("\"\(resolved.title)\" is not in \"\(summary.name)\".")
+            return .ok(OctoStrings.t("siri.not_in_playlist", ["title": resolved.title, "playlist": summary.name]))
         }
 
         let idsToRemove = removeAllCopies ? matching.map(\.id) : [matching[0].id]
         do {
             let syncOutcome = try await data.playlists.removeAndWait(summary.id, itemIds: idsToRemove)
-            let tail = syncOutcome == .queuedOffline ? " on this device. It will sync when online." : "."
+            let offline = syncOutcome == .queuedOffline
+            let names = ["title": resolved.title, "playlist": summary.name]
             if idsToRemove.count > 1 {
-                return .ok("Removed \(idsToRemove.count) copies of \"\(resolved.title)\" from \"\(summary.name)\"\(tail)")
+                return .ok(offline
+                    ? OctoStrings.p("siri.removed_copies_offline", count: idsToRemove.count, names)
+                    : OctoStrings.p("siri.removed_copies", count: idsToRemove.count, names))
             }
-            return .ok("Removed \"\(resolved.title)\" from \"\(summary.name)\"\(tail)")
+            return .ok(offline
+                ? OctoStrings.t("siri.removed_from_playlist_offline", names)
+                : OctoStrings.t("siri.removed_from_playlist", names))
         } catch {
-            return .error("Could not remove \"\(resolved.title)\" from \"\(summary.name)\".")
+            return .error(OctoStrings.t("siri.could_not_remove", ["title": resolved.title, "playlist": summary.name]))
         }
     }
 
@@ -1340,19 +1352,19 @@ final class SystemActions: OctoIntentHandling {
     func clearQueue(scope: ShortcutClearQueueScope) async -> ShortcutResult<String> {
         await restored()
         guard !player.items.isEmpty else {
-            return .ok("Your queue is already empty.")
+            return .ok(OctoStrings.t("siri.queue_already_empty"))
         }
         switch scope {
         case .upcoming:
             if player.upNextSlots.count <= 1 {
-                return .ok("There are no upcoming songs in your queue.")
+                return .ok(OctoStrings.t("siri.no_upcoming"))
             }
             _ = player.clearUpcoming()
             await player.saveQueueAndWait()
-            return .ok("Cleared upcoming songs from your queue.")
+            return .ok(OctoStrings.t("siri.cleared_upcoming"))
         case .all:
             await player.clearQueueNow()
-            return .ok("Cleared your queue.")
+            return .ok(OctoStrings.t("siri.cleared_queue"))
         }
     }
 
@@ -1364,7 +1376,7 @@ final class SystemActions: OctoIntentHandling {
         case .error(let words):
             return .error(words)
         case .ok(let found):
-            resolved = found
+            resolved = found.album
         }
 
         if resolved.inLibrary {
@@ -1373,21 +1385,22 @@ final class SystemActions: OctoIntentHandling {
             case .alreadyDownloaded:
                 return .ok(ShortcutDownloadAlbumResult(
                     album: resolved,
-                    dialog: "\"\(resolved.title)\" is already downloaded on this device."
+                    dialog: OctoStrings.t("siri.album_already_downloaded", ["album": resolved.title])
                 ))
             case .queued(let count, let waitingForWifi):
-                let songLabel = count == 1 ? "1 song" : "\(count) songs"
-                let suffix = waitingForWifi ? " (waiting for Wi-Fi)." : "."
+                let names = ["album": resolved.title, "songs": songsCount(count)]
                 return .ok(ShortcutDownloadAlbumResult(
                     album: resolved,
-                    dialog: "Downloading \"\(resolved.title)\" (\(songLabel)) for offline listening\(suffix)"
+                    dialog: waitingForWifi
+                        ? OctoStrings.t("siri.downloading_album_wifi", names)
+                        : OctoStrings.t("siri.downloading_album", names)
                 ))
             case .refused(let reason):
                 return .error(reason)
             case .offline:
-                return .error("You appear to be offline. Connect to download \"\(resolved.title)\".")
+                return .error(OctoStrings.t("siri.offline_download_album", ["album": resolved.title]))
             case .empty:
-                return .error("\"\(resolved.title)\" has no downloadable songs.")
+                return .error(OctoStrings.t("siri.album_nothing_to_download", ["album": resolved.title]))
             }
         }
 
@@ -1396,10 +1409,10 @@ final class SystemActions: OctoIntentHandling {
             return .error(OUTSIDE_OFF_NOTE)
         }
         guard data.session.client != nil else {
-            return .error("Sign in to your server to download online albums.")
+            return .error(OctoStrings.t("siri.sign_in_download"))
         }
         guard OnlineWatch.shared.online else {
-            return .error("You appear to be offline. Online downloads require an internet connection.")
+            return .error(OctoStrings.t("siri.offline_downloads"))
         }
 
         await data.downloads.ensureFamilyPlan()
@@ -1416,11 +1429,11 @@ final class SystemActions: OctoIntentHandling {
             return .error(refusal)
         }
         guard ask.asked else {
-            return .error(ask.error ?? "Could not download \"\(resolved.title)\".")
+            return .error(ask.error ?? OctoStrings.t("siri.could_not_download", ["album": resolved.title]))
         }
         return .ok(ShortcutDownloadAlbumResult(
             album: resolved,
-            dialog: "Requested \"\(resolved.title)\" for your library."
+            dialog: OctoStrings.t("siri.requested_album", ["album": resolved.title])
         ))
     }
 
@@ -1429,21 +1442,17 @@ final class SystemActions: OctoIntentHandling {
         switch mode {
         case .off:
             if player.sleepState == .off {
-                return .ok("Sleep timer is already off.")
+                return .ok(OctoStrings.t("siri.sleep_already_off"))
             }
             player.cancelSleep()
-            return .ok("Turned off the sleep timer.")
+            return .ok(OctoStrings.t("siri.sleep_off"))
         case .minutes:
             let clamped = min(max(minutes, 1), maxSleepMinutes)
             player.startSleep(minutes: clamped)
-            let summary = sleepSummary(player.sleepState)
-            let note = (player.isPlaying || player.wantsToPlay) ? "" : " Nothing is playing right now."
-            return .ok("Sleep timer set: \(summary).\(note)")
+            return .ok(sleepSetWords(somethingPlays: player.isPlaying || player.wantsToPlay))
         case .endOfSong:
             player.sleepAtEndOfSong()
-            let summary = sleepSummary(player.sleepState)
-            let note = player.currentItem != nil ? "" : " Nothing is playing right now."
-            return .ok("Sleep timer set: \(summary).\(note)")
+            return .ok(sleepSetWords(somethingPlays: player.currentItem != nil))
         case .afterSongs:
             let clamped = min(max(songCount, 1), 50)
             if clamped == 1 {
@@ -1451,10 +1460,15 @@ final class SystemActions: OctoIntentHandling {
             } else {
                 player.sleepAfterSongs(clamped)
             }
-            let summary = sleepSummary(player.sleepState)
-            let note = player.currentItem != nil ? "" : " Nothing is playing right now."
-            return .ok("Sleep timer set: \(summary).\(note)")
+            return .ok(sleepSetWords(somethingPlays: player.currentItem != nil))
         }
+    }
+
+    private func sleepSetWords(somethingPlays: Bool) -> String {
+        let summary = ["summary": ShortcutWords.sleepWhen(player.sleepState)]
+        return somethingPlays
+            ? OctoStrings.t("siri.sleep_set", summary)
+            : OctoStrings.t("siri.sleep_set_nothing_playing", summary)
     }
 
     func albums(ids: [String]) async -> [AlbumRef] {
@@ -1538,7 +1552,9 @@ final class SystemActions: OctoIntentHandling {
             guard !tracks.isEmpty else { return .error(Self.noLiked) }
             return await playResolvedCollection(
                 tracks: tracks,
-                collectionName: "Liked songs",
+                collectionName: Self.likedSongsName,
+                kind: .playlist,
+                ambiguous: false,
                 shuffle: shuffle,
                 queueMode: queueMode,
                 data: data
@@ -1546,32 +1562,36 @@ final class SystemActions: OctoIntentHandling {
         }
 
         let target: PlaylistSummary?
+        var ambiguous = false
         if let given = playlist {
             let all = await data.library.playlists()
             target = all.first(where: { $0.id == given.id }) ?? all.first(where: { matchKey($0.name) == matchKey(given.name) })
         } else if !trimmedName.isEmpty {
             let all = await data.library.playlists()
             let candidates = all.map { ShortcutPlaylistCandidate(id: $0.id, name: $0.name, songCount: $0.songCount) }
-            if let hit = ShortcutEntityMatcher.bestPlaylist(candidates, name: trimmedName) {
-                target = all.first(where: { $0.id == hit.id })
+            if let hit = ShortcutEntityMatcher.matchPlaylist(candidates, name: trimmedName) {
+                target = all.first(where: { $0.id == hit.candidate.id })
+                ambiguous = hit.isAmbiguous
             } else {
                 target = nil
             }
         } else {
-            return .error("Choose a playlist or provide a playlist name.")
+            return .error(OctoStrings.t("siri.choose_playlist"))
         }
 
         guard let summary = target else {
             let label = playlist?.name ?? trimmedName
-            return .error("Playlist \"\(label)\" was not found.")
+            return .error(OctoStrings.t("siri.playlist_not_found", ["name": label]))
         }
         let tracks = await data.library.playlistTracks(summary.id).map(\.track)
         guard !tracks.isEmpty else {
-            return .error("Playlist \"\(summary.name)\" has no songs.")
+            return .error(OctoStrings.t("siri.playlist_empty", ["name": summary.name]))
         }
         return await playResolvedCollection(
             tracks: tracks,
             collectionName: summary.name,
+            kind: .playlist,
+            ambiguous: ambiguous,
             shuffle: shuffle,
             queueMode: queueMode,
             data: data
@@ -1589,11 +1609,13 @@ final class SystemActions: OctoIntentHandling {
         guard let data = player.data else { return .error(Self.noSongs) }
 
         let resolved: AlbumRef
+        let ambiguous: Bool
         switch await resolveAlbumRef(album: album, title: title, artist: artist, allowOnline: true, data: data) {
         case .error(let words):
             return .error(words)
         case .ok(let found):
-            resolved = found
+            resolved = found.album
+            ambiguous = found.ambiguous
         }
 
         let tracks: [LibraryTrack]
@@ -1604,10 +1626,10 @@ final class SystemActions: OctoIntentHandling {
                 return .error(OUTSIDE_OFF_NOTE)
             }
             guard data.session.client != nil else {
-                return .error("Sign in to your server to play online albums.")
+                return .error(OctoStrings.t("siri.sign_in_play_albums"))
             }
             guard OnlineWatch.shared.online else {
-                return .error("You appear to be offline. Online albums require an internet connection.")
+                return .error(OctoStrings.t("siri.offline_albums"))
             }
             let srvId = resolved.serverId ?? Self.bareOnlineAlbumId(resolved.id)
             do {
@@ -1618,11 +1640,13 @@ final class SystemActions: OctoIntentHandling {
         }
 
         guard !tracks.isEmpty else {
-            return .error("Album \"\(resolved.title)\" has no playable songs.")
+            return .error(OctoStrings.t("siri.album_no_playable", ["album": resolved.title]))
         }
         return await playResolvedCollection(
             tracks: tracks,
             collectionName: resolved.title,
+            kind: .album(artist: resolved.artist),
+            ambiguous: ambiguous,
             shuffle: shuffle,
             queueMode: queueMode,
             data: data
@@ -1640,24 +1664,26 @@ final class SystemActions: OctoIntentHandling {
         let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         let target: LibraryArtist?
+        var ambiguous = false
         if let given = artist {
             target = await data.library.artist(given.id)
         } else if !trimmedName.isEmpty {
             let searched = await data.library.search(trimmedName, artists: 25, albums: 0, songs: 0).artists
             let pool = searched.isEmpty ? await data.library.artists() : searched
             let candidates = pool.map { ShortcutArtistCandidate(id: $0.id, name: $0.name, albumCount: $0.albumCount, songCount: $0.songCount) }
-            if let hit = ShortcutEntityMatcher.bestArtist(candidates, name: trimmedName) {
-                target = pool.first(where: { $0.id == hit.id })
+            if let hit = ShortcutEntityMatcher.matchArtist(candidates, name: trimmedName) {
+                target = pool.first(where: { $0.id == hit.candidate.id })
+                ambiguous = hit.isAmbiguous
             } else {
                 target = nil
             }
         } else {
-            return .error("Choose an artist or provide an artist name.")
+            return .error(OctoStrings.t("siri.choose_artist"))
         }
 
         guard let foundArtist = target else {
             let label = artist?.name ?? trimmedName
-            return .error("Artist \"\(label)\" was not found in your library.")
+            return .error(OctoStrings.t("siri.artist_not_found", ["name": label]))
         }
 
         var tracks: [LibraryTrack] = []
@@ -1671,11 +1697,13 @@ final class SystemActions: OctoIntentHandling {
             tracks = await data.library.artistTracks(foundArtist.id)
         }
         guard !tracks.isEmpty else {
-            return .error("No songs by \"\(foundArtist.name)\" are in your library.")
+            return .error(OctoStrings.t("siri.artist_no_songs", ["name": foundArtist.name]))
         }
         return await playResolvedCollection(
             tracks: tracks,
             collectionName: foundArtist.name,
+            kind: .artist,
+            ambiguous: ambiguous,
             shuffle: shuffle,
             queueMode: queueMode,
             data: data
@@ -1781,16 +1809,22 @@ final class SystemActions: OctoIntentHandling {
         return (candidates, onlineError)
     }
 
+    /// An album a Shortcut named, and whether its title alone also fit another album closely.
+    private struct ResolvedAlbum: Sendable {
+        var album: AlbumRef
+        var ambiguous = false
+    }
+
     private func resolveAlbumRef(
         album: AlbumRef?,
         title: String?,
         artist: String?,
         allowOnline: Bool,
         data: DataServices
-    ) async -> ShortcutResult<AlbumRef> {
+    ) async -> ShortcutResult<ResolvedAlbum> {
         if let given = album {
             if !given.id.hasPrefix(Self.onlineAlbumPrefix), let existing = await data.library.album(given.id) {
-                return .ok(albumRef(from: existing))
+                return .ok(ResolvedAlbum(album: albumRef(from: existing)))
             }
             if given.isOnline || given.id.hasPrefix(Self.onlineAlbumPrefix) {
                 // Check if the album was adopted into the library since the entity was picked.
@@ -1799,50 +1833,50 @@ final class SystemActions: OctoIntentHandling {
                     ShortcutAlbumCandidate(id: $0.id, title: $0.title, artist: $0.artist, year: $0.year, songCount: $0.songCount, inLibrary: true)
                 }
                 if let adopted = ShortcutEntityMatcher.bestAlbum(libCandidates, title: given.title, artist: given.artist.isEmpty ? nil : given.artist) {
-                    return .ok(albumRef(from: adopted))
+                    return .ok(ResolvedAlbum(album: albumRef(from: adopted)))
                 }
-                return .ok(given)
+                return .ok(ResolvedAlbum(album: given))
             }
-            return .error("Album \"\(given.title)\" is no longer in your library.")
+            return .error(OctoStrings.t("siri.album_gone", ["album": given.title]))
         }
 
         let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmedTitle.isEmpty else {
-            return .error("Choose an album or provide an album title.")
+            return .error(OctoStrings.t("siri.choose_album"))
         }
         let gathered = await gatherAlbumCandidates(title: trimmedTitle, artist: artist, allowOnline: allowOnline, data: data)
-        if let best = ShortcutEntityMatcher.bestAlbum(gathered.candidates, title: trimmedTitle, artist: artist) {
-            return .ok(albumRef(from: best))
+        if let best = ShortcutEntityMatcher.matchAlbum(gathered.candidates, title: trimmedTitle, artist: artist) {
+            return .ok(ResolvedAlbum(album: albumRef(from: best.candidate), ambiguous: best.isAmbiguous))
         }
         if let onlineError = gathered.onlineError {
             return .error(onlineError)
         }
-        let queryDesc = artist.flatMap {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\(trimmedTitle) by \($0)"
-        } ?? trimmedTitle
+        let query = ["query": Self.titleAndArtist(trimmedTitle, artist)]
         if allowOnline {
             if !data.session.outsideMusic.showsOutside {
-                return .error("Could not find album \"\(queryDesc)\" in your library. \(OUTSIDE_OFF_NOTE)")
+                return .error(OctoStrings.t("siri.album_not_found_outside_off", query.merging(["note": OUTSIDE_OFF_NOTE]) { $1 }))
             }
             if data.discovery.sourceId == nil {
-                return .error("Could not find album \"\(queryDesc)\" in your library. Sign in to your server to search online.")
+                return .error(OctoStrings.t("siri.album_not_found_sign_in", query))
             }
             if !OnlineWatch.shared.online {
-                return .error("Could not find album \"\(queryDesc)\" in your library. You appear to be offline, so online search is unavailable.")
+                return .error(OctoStrings.t("siri.album_not_found_offline", query))
             }
         }
-        return .error("Could not find album \"\(queryDesc)\".")
+        return .error(OctoStrings.t("siri.album_not_found", query))
     }
 
     private func playResolvedCollection(
         tracks: [LibraryTrack],
         collectionName: String,
+        kind: ShortcutWords.CollectionKind,
+        ambiguous: Bool,
         shuffle: Bool,
         queueMode: ShortcutQueueMode,
         data: DataServices
     ) async -> ShortcutResult<ShortcutPlayCollectionResult> {
         guard !tracks.isEmpty else {
-            return .error("Nothing to play in \"\(collectionName)\".")
+            return .error(OctoStrings.t("siri.nothing_in_collection", ["name": collectionName]))
         }
         let sourceId = data.discovery.sourceId
         let hasFind = tracks.contains(where: { isFind($0.id) })
@@ -1860,12 +1894,12 @@ final class SystemActions: OctoIntentHandling {
                 loaded = await player.playNow(ids: tracks.map(\.id), from: 0, name: collectionName, shuffled: shuffle)
             }
             guard loaded > 0 else {
-                return .error("Could not play \"\(collectionName)\".")
+                return .error(OctoStrings.t("siri.could_not_play", ["title": collectionName]))
             }
             player.noteExternalPlayStarted()
             let first = await currentPlayingSongRef() ?? songRef(from: tracks[0], sourceId: sourceId)
-            let verb = shuffle ? "Shuffling" : "Playing"
-            return .ok(ShortcutPlayCollectionResult(firstSong: first, dialog: "\(verb) \"\(collectionName)\"."))
+            let dialog = ShortcutWords.collectionDialog(shuffle ? .shuffle : .play, name: collectionName, kind: kind, ambiguous: ambiguous)
+            return .ok(ShortcutPlayCollectionResult(firstSong: first, dialog: dialog))
 
         case .playNext, .addToQueue:
             let ordered = shuffle ? tracks.shuffled() : tracks
@@ -1876,12 +1910,11 @@ final class SystemActions: OctoIntentHandling {
             }
             let queued = queueMode == .playNext ? await player.playNextNow(songs) : await player.appendNow(songs)
             guard queued > 0 else {
-                return .error("Could not queue \"\(collectionName)\".")
+                return .error(OctoStrings.t("siri.could_not_queue", ["title": collectionName]))
             }
             let first = songRef(from: ordered[0], sourceId: sourceId)
-            let dialog = queueMode == .playNext
-                ? "Queued \"\(collectionName)\" to play next."
-                : "Added \"\(collectionName)\" to your queue."
+            let dialog = ShortcutWords.collectionDialog(queueMode == .playNext ? .playNext : .addToQueue,
+                                                        name: collectionName, kind: kind, ambiguous: ambiguous)
             return .ok(ShortcutPlayCollectionResult(firstSong: first, dialog: dialog))
         }
     }
@@ -1964,7 +1997,7 @@ final class SystemActions: OctoIntentHandling {
             return GatheredCandidates(fatalError: OUTSIDE_OFF_NOTE)
         }
         if scope == .online && data.discovery.sourceId == nil {
-            return GatheredCandidates(fatalError: "No server is signed in.")
+            return GatheredCandidates(fatalError: OctoStrings.t("siri.no_server"))
         }
 
         let shouldSearchLibrary = scope.includesLibrary
@@ -2042,10 +2075,7 @@ final class SystemActions: OctoIntentHandling {
         if let onlineError = gathered.onlineError {
             return .error(onlineError)
         }
-        let queryDesc = artist.flatMap {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\(title) by \($0)"
-        } ?? title
-        return .error("Could not find \"\(queryDesc)\" in your library or online.")
+        return .error(OctoStrings.t("siri.song_not_found", ["query": Self.titleAndArtist(title, artist)]))
     }
 
     private func searchLibraryTracks(title: String, artist: String?, library: Library) async -> [LibraryTrack] {
@@ -2115,10 +2145,10 @@ final class SystemActions: OctoIntentHandling {
     private func playableSong(for ref: ShortcutSongRef) async -> ShortcutResult<Song> {
         guard let data = player.data else { return .error(Self.nothingToPlay) }
         if isRadio(ref.id) {
-            return .error("Live radio stations cannot be played or queued as songs.")
+            return .error(OctoStrings.t("siri.radio_cannot_play"))
         }
         if isOpenedFile(ref.id) {
-            return .error("Opened files cannot be played or queued from Shortcuts.")
+            return .error(OctoStrings.t("siri.opened_file_cannot_play"))
         }
         let resolved = await refreshSongRef(ref, data: data)
         if resolved.inLibrary, let track = await data.library.songs(ids: [resolved.id]).first {
@@ -2131,10 +2161,10 @@ final class SystemActions: OctoIntentHandling {
                 return .error(OUTSIDE_OFF_NOTE)
             }
             guard data.session.client != nil else {
-                return .error("Sign in to your server to play online songs.")
+                return .error(OctoStrings.t("siri.sign_in_play_songs"))
             }
             guard OnlineWatch.shared.online else {
-                return .error("You appear to be offline. Online songs require an internet connection.")
+                return .error(OctoStrings.t("siri.offline_songs"))
             }
             if let track = await data.library.songs(ids: [resolved.id]).first {
                 var song = track.asSong
@@ -2144,7 +2174,7 @@ final class SystemActions: OctoIntentHandling {
             let bareId = findServerId(resolved.serverId ?? resolved.id)
             return .ok(Song(id: bareId, title: resolved.title, artist: resolved.artist, album: resolved.album, isExternal: true))
         }
-        return .error("\"\(ref.title)\" is no longer in your library.")
+        return .error(OctoStrings.t("siri.song_gone", ["title": ref.title]))
     }
 
     private func addResolvedTrackToPlaylist(
@@ -2155,11 +2185,11 @@ final class SystemActions: OctoIntentHandling {
         data: DataServices
     ) async -> PlaylistWriteOutcome {
         if !isWritablePlaylist(summary) {
-            return PlaylistWriteOutcome(hardError: "You cannot add songs to \"\(summary.name)\".")
+            return PlaylistWriteOutcome(hardError: OctoStrings.t("siri.playlist_cannot_add", ["name": summary.name]))
         }
         if isOnline {
             if !data.playlistSync.findsGoIn {
-                return PlaylistWriteOutcome(hardError: "\"\(songTitle)\" is not in your library yet. Add it to your library and wait for it to download before adding it to \"\(summary.name)\".")
+                return PlaylistWriteOutcome(hardError: OctoStrings.t("siri.not_in_library_wait_download", ["title": songTitle, "playlist": summary.name]))
             }
             if refusesFinds(summary.upkeep) {
                 return PlaylistWriteOutcome(hardError: PlaylistFolderWords.upkeepRefusesFinds)
@@ -2173,10 +2203,10 @@ final class SystemActions: OctoIntentHandling {
         do {
             let outcome = try await data.playlists.addAndWait(summary.id, trackIds: [trackId])
             if outcome.skippedByServer {
-                return PlaylistWriteOutcome(hardError: "The server skipped \"\(songTitle)\" and could not add it to \"\(summary.name)\".")
+                return PlaylistWriteOutcome(hardError: OctoStrings.t("siri.server_skipped_song", ["title": songTitle, "playlist": summary.name]))
             }
             if outcome.addedRowIds.isEmpty {
-                return PlaylistWriteOutcome(hardError: "Could not add \"\(songTitle)\" to \"\(summary.name)\".")
+                return PlaylistWriteOutcome(hardError: OctoStrings.t("siri.could_not_add_to_playlist", ["title": songTitle, "playlist": summary.name]))
             }
             return PlaylistWriteOutcome(
                 added: true,
@@ -2184,7 +2214,7 @@ final class SystemActions: OctoIntentHandling {
                 playlistName: summary.name
             )
         } catch {
-            return PlaylistWriteOutcome(hardError: "Could not add \"\(songTitle)\" to \"\(summary.name)\".")
+            return PlaylistWriteOutcome(hardError: OctoStrings.t("siri.could_not_add_to_playlist", ["title": songTitle, "playlist": summary.name]))
         }
     }
 

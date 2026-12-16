@@ -79,6 +79,9 @@ struct PlaybackSettingsPage: View {
                 ToggleRow(SettingsIndex.castKeepPlaying, isOn: prefs.castKeepPlaying,
                           helper: "When a TV or speaker drops out, the music carries on here.", onChange: settings.setCastKeepPlaying)
             }
+            SettingsGroup(title: SettingsIndex.siriShortcuts.section ?? "", icon: SettingsIcon.voice) {
+                LinkRow(SettingsIndex.siriShortcuts, helper: SettingsIndex.siriShortcuts.summary, to: SettingsSideRoute.siriShortcuts)
+            }
         }
         .onChange(of: navigator.popup, initial: true) { _, popup in
             if popup == SettingsIndex.speed.id {

@@ -15,6 +15,7 @@ struct SettingsRoute: Hashable {
 /// Pages a settings page opens that are not settings pages themselves.
 enum SettingsSideRoute: Hashable {
     case downloads
+    case siriShortcuts
 }
 
 /// A page or popup asked for from outside the pages (the debug launch steps).
@@ -176,6 +177,7 @@ extension View {
         .navigationDestination(for: SettingsSideRoute.self) { route in
             switch route {
             case .downloads: DownloadsPage().detailPage(ownBack: true).background { PageBackdrop(page: .downloads, route: nil) }
+            case .siriShortcuts: SiriShortcutsPage()
             }
         }
         .accountRoutes()

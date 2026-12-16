@@ -1,7 +1,46 @@
 import AppIntents
 import Foundation
 import OctoIntents
+import OctoKit
 import OctoSystem
+
+/// The second line under a song, album, playlist or artist in the Shortcuts app, in the app's language.
+private enum EntityLines {
+    static func song(_ ref: ShortcutSongRef) -> String {
+        firstFilled(ref.artist, ref.album) ?? OctoStrings.t("siri.entity_song")
+    }
+
+    static func playlist(_ ref: PlaylistRef) -> String { songsCount(ref.songCount) }
+
+    static func album(_ ref: AlbumRef) -> String {
+        let count = ref.songCount > 0 ? songsCount(ref.songCount) : nil
+        let parts = [firstFilled(ref.artist), count].compactMap { $0 }
+        return parts.isEmpty ? OctoStrings.t("siri.entity_album") : parts.joined(separator: " \u{00B7} ")
+    }
+
+    static func artist(_ ref: OctoSystem.ArtistRef) -> String {
+        if ref.songCount > 0 { return songsCount(ref.songCount) }
+        if ref.albumCount > 0 { return albumsCount(ref.albumCount) }
+        return OctoStrings.t("siri.entity_artist")
+    }
+
+    private static func firstFilled(_ texts: String...) -> String? {
+        texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+    }
+}
+
+private extension ConfirmationActionName {
+    /// A red button labeled `accept` beside Cancel, for an action with no Undo.
+    static func destructive(accept: String) -> ConfirmationActionName {
+        .custom(
+            acceptLabel: LocalizedStringResource(stringLiteral: accept),
+            acceptAlternatives: [],
+            denyLabel: LocalizedStringResource(stringLiteral: OctoStrings.t("action.cancel")),
+            denyAlternatives: [],
+            destructive: true
+        )
+    }
+}
 
 // MARK: - Entities & Queries
 
@@ -38,7 +77,7 @@ struct SongEntity: AppEntity {
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
             title: "\(ref.title)",
-            subtitle: "\(ref.subtitle)",
+            subtitle: "\(EntityLines.song(ref))",
             image: .init(systemName: ref.inLibrary ? "music.note" : "icloud.and.arrow.down")
         )
     }
@@ -83,7 +122,7 @@ struct PlaylistEntity: AppEntity {
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
             title: "\(ref.name)",
-            subtitle: "\(ref.subtitle)",
+            subtitle: "\(EntityLines.playlist(ref))",
             image: .init(systemName: "music.note.list")
         )
     }
@@ -152,7 +191,7 @@ struct AlbumEntity: AppEntity {
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
             title: "\(ref.title)",
-            subtitle: "\(ref.subtitle)",
+            subtitle: "\(EntityLines.album(ref))",
             image: .init(systemName: ref.inLibrary ? "square.stack" : "icloud.and.arrow.down")
         )
     }
@@ -179,7 +218,7 @@ struct ArtistEntity: AppEntity {
     static var defaultQuery: ArtistEntityQuery { ArtistEntityQuery() }
 
     let id: String
-    let ref: ArtistRef
+    let ref: OctoSystem.ArtistRef
 
     @Property(title: "Name")
     var name: String
@@ -190,7 +229,7 @@ struct ArtistEntity: AppEntity {
     @Property(title: "Song Count")
     var songCount: Int
 
-    init(_ ref: ArtistRef) {
+    init(_ ref: OctoSystem.ArtistRef) {
         self.id = ref.id
         self.ref = ref
         self.name = ref.name
@@ -201,7 +240,7 @@ struct ArtistEntity: AppEntity {
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
             title: "\(ref.name)",
-            subtitle: "\(ref.subtitle)",
+            subtitle: "\(EntityLines.artist(ref))",
             image: .init(systemName: "music.mic")
         )
     }
@@ -466,10 +505,10 @@ struct AddSongToLibraryIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<SongEntity> & ProvidesDialog {
         var effectiveTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if song == nil && effectiveTitle.isEmpty {
-            let asked = try await $title.requestValue(IntentDialog("What song do you want to add?"))
+            let asked = try await $title.requestValue(IntentDialog(stringLiteral: OctoStrings.t("siri.ask_song_to_add")))
             effectiveTitle = asked.trimmingCharacters(in: .whitespacesAndNewlines)
             if effectiveTitle.isEmpty {
-                throw ShortcutActionError(words: "Provide a song or a song title.")
+                throw ShortcutActionError(words: OctoStrings.t("siri.provide_song"))
             }
         }
         let outcome = await OctoIntentHost.addSongToLibrary(
@@ -483,9 +522,33 @@ struct AddSongToLibraryIntent: AppIntent {
             throw ShortcutActionError(words: error)
         }
         guard let resolved = outcome.song else {
-            throw ShortcutActionError(words: "Could not resolve the song.")
+            throw ShortcutActionError(words: OctoStrings.t("siri.could_not_resolve_song"))
         }
-        return .result(value: SongEntity(resolved), dialog: IntentDialog(stringLiteral: outcome.dialog))
+        return .result(value: SongEntity(resolved), dialog: IntentDialog(stringLiteral: Self.words(for: outcome)))
+    }
+
+    /// The outcome said in the app's language; a failure is thrown before this, so it never names one.
+    static func words(for outcome: ShortcutAddOutcome) -> String {
+        let how: ShortcutWords.AddedHow
+        switch outcome.status {
+        case .refused(let reason), .failed(let reason): return reason
+        case .alreadyInLibrary: how = .alreadyInLibrary
+        case .downloaded: how = .downloaded
+        case .downloadRequested: how = .requested
+        case .saved: how = .saved
+        }
+        if let playlistError = outcome.playlistError { return playlistError }
+        let note = outcome.playlistNote ?? ""
+        let playlist: ShortcutWords.PlaylistPart = if outcome.playlistAlreadyPresent && !note.isEmpty {
+            .alreadyIn(note)
+        } else if outcome.playlistAdded && !note.isEmpty {
+            .added(note, offline: outcome.playlistLocalOnly)
+        } else if !note.isEmpty {
+            .note(note)
+        } else {
+            .none
+        }
+        return ShortcutWords.addDialog(how, songTitle: outcome.song?.title, playlist: playlist)
     }
 }
 
@@ -556,11 +619,18 @@ struct CreatePlaylistIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<PlaylistEntity> & ProvidesDialog {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            throw ShortcutActionError(words: "Provide a name for the playlist.")
+            throw ShortcutActionError(words: OctoStrings.t("siri.provide_playlist_name"))
         }
         switch await OctoIntentHost.createPlaylist(name: trimmed, songs: (songs ?? []).map(\.ref)) {
         case .ok(let result):
-            return .result(value: PlaylistEntity(result.playlist), dialog: IntentDialog(stringLiteral: result.dialog))
+            let words = ShortcutWords.createdPlaylistDialog(
+                name: result.playlist.name,
+                songCount: result.playlist.songCount,
+                offline: result.localOnly,
+                skippedCount: result.skippedCount,
+                skippedNote: result.skippedNote
+            )
+            return .result(value: PlaylistEntity(result.playlist), dialog: IntentDialog(stringLiteral: words))
         case .error(let words):
             throw ShortcutActionError(words: words)
         }
@@ -849,6 +919,15 @@ struct RemoveSongFromPlaylistIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let named = song?.ref.title ?? title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let question = named.isEmpty
+            ? OctoStrings.t("siri.confirm_remove_current", ["playlist": playlist.ref.name])
+            : OctoStrings.t("siri.confirm_remove_song", ["title": named, "playlist": playlist.ref.name])
+        try await requestConfirmation(
+            conditions: .lowConfidenceSource,
+            actionName: .destructive(accept: OctoStrings.t("action.remove")),
+            dialog: IntentDialog(stringLiteral: question)
+        )
         switch await OctoIntentHost.removeSongFromPlaylist(
             song: song?.ref,
             title: title,
@@ -936,6 +1015,13 @@ struct ClearQueueIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        if scope == .all {
+            try await requestConfirmation(
+                conditions: .lowConfidenceSource,
+                actionName: .destructive(accept: OctoStrings.t("action.clear")),
+                dialog: IntentDialog(stringLiteral: OctoStrings.t("siri.confirm_clear_queue"))
+            )
+        }
         switch await OctoIntentHost.clearQueue(scope: scope.scope) {
         case .ok(let dialog):
             return .result(dialog: IntentDialog(stringLiteral: dialog))
@@ -985,7 +1071,7 @@ struct DownloadAlbumIntent: AppIntent {
         let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var chosenAlbum = album
         if chosenAlbum == nil && trimmedTitle.isEmpty {
-            chosenAlbum = try await $album.requestValue(IntentDialog("Which album do you want to download?"))
+            chosenAlbum = try await $album.requestValue(IntentDialog(stringLiteral: OctoStrings.t("siri.ask_album_download")))
         }
         switch await OctoIntentHost.downloadAlbum(
             album: chosenAlbum?.ref,
@@ -1110,7 +1196,7 @@ struct PlayPlaylistIntent: AudioPlaybackIntent {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var chosen = playlist
         if chosen == nil && trimmed.isEmpty {
-            chosen = try await $playlist.requestValue(IntentDialog("Which playlist do you want to play?"))
+            chosen = try await $playlist.requestValue(IntentDialog(stringLiteral: OctoStrings.t("siri.ask_playlist_play")))
         }
         switch await OctoIntentHost.playPlaylist(
             playlist: chosen?.ref,
@@ -1184,7 +1270,7 @@ struct PlayAlbumIntent: AudioPlaybackIntent {
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var chosen = album
         if chosen == nil && trimmed.isEmpty {
-            chosen = try await $album.requestValue(IntentDialog("Which album do you want to play?"))
+            chosen = try await $album.requestValue(IntentDialog(stringLiteral: OctoStrings.t("siri.ask_album_play")))
         }
         switch await OctoIntentHost.playAlbum(
             album: chosen?.ref,
@@ -1253,7 +1339,7 @@ struct PlayArtistIntent: AudioPlaybackIntent {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var chosen = artist
         if chosen == nil && trimmed.isEmpty {
-            chosen = try await $artist.requestValue(IntentDialog("Which artist do you want to play?"))
+            chosen = try await $artist.requestValue(IntentDialog(stringLiteral: OctoStrings.t("siri.ask_artist_play")))
         }
         switch await OctoIntentHost.playArtist(
             artist: chosen?.ref,
