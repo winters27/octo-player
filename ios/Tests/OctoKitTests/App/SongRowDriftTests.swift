@@ -6,7 +6,7 @@ import Testing
 /// that makes its own song row, lays out a song's title or length itself, or puts the add button in
 /// a row by hand fails here. The player's title line has its own add button.
 struct SongRowDriftTests {
-    static let ownRow = #/(?:struct|class)\s+(?<name>\w*(?:Song|Track)Row)\b/#
+    static var ownRow: Regex<(Substring, name: Substring)> { #/(?:struct|class)\s+(?<name>\w*(?:Song|Track)Row)\b/# }
     static let rowNames: Set = ["Components.swift:TrackRow", "Components.swift:SongRow", "QueueSheet.swift:QueueSongRow"]
     static let rowParts = ["lengthSlotSample", "songRowTextLines(", "AddToLibraryButton(song: song, size: SongRowMetrics", "OwnershipMark("]
 
