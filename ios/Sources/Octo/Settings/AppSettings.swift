@@ -177,15 +177,18 @@ final class AppSettings {
     func setRemoteControl(_ on: Bool) { update { $0.remoteControl = on } }
     func setRemotePauseElsewhere(_ on: Bool) { update { $0.remotePauseElsewhere = on } }
 
+    private static let deviceNameFile = ConnectDeviceName(folder: ConnectDeviceName.defaultFolder(),
+                                                          legacy: UserDefaults(suiteName: "player"), legacyKey: Keys.connectDeviceName)
+
     /// The name this phone shows to the person's other devices; empty means the phone's own name.
-    /// It belongs to this phone, so backups leave it out.
-    private(set) var connectDeviceName: String = UserDefaults(suiteName: "player")?.string(forKey: Keys.connectDeviceName) ?? ""
+    /// It belongs to this phone, so it is kept where no backup, Octo's or the system's, reaches.
+    private(set) var connectDeviceName: String = AppSettings.deviceNameFile.read()
 
     func setConnectDeviceName(_ name: String) {
         let kept = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ConnectPrefs.nameMax))
         guard kept != connectDeviceName else { return }
         connectDeviceName = kept
-        playerStore.set(kept, forKey: Keys.connectDeviceName)
+        Self.deviceNameFile.write(kept)
     }
 
     func setLiveBackground(_ on: Bool) { update { $0.liveBackground = on } }
