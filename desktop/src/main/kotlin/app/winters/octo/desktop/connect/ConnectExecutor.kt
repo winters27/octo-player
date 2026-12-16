@@ -284,7 +284,6 @@ class ConnectExecutor(
         val command = (origin as? StartOrigin.Command)?.command
         supersede()
         val gen = generation
-        inFlightGeneration = gen
         try {
             startCommandId = command?.commandId
             if (command != null) markRemoteStart() else claimPlayback()
@@ -322,6 +321,7 @@ class ConnectExecutor(
         if (current?.kind == ConnectTrackKind.RADIO) {
             val found = station(current.stationId, current.stationUuid) ?: return ConnectResult.failed("station_not_found", "This station isn't saved on the server.")
             if (!stillWanted()) return endedEarly()
+            inFlightGeneration = gen
             player.personStarts.unprompted { player.play(listOf(found), 0) }
             if (!load.play) {
                 player.pause()
@@ -341,6 +341,7 @@ class ConnectExecutor(
         if (songs[start].duration <= 0) song(ids[start])?.let { songs[start] = it }
         if (!stillWanted()) return endedEarly()
         val saved = SavedQueue(songs, songs.indices.toList(), start, placeNow(load), load.shuffle, repeatOf(load.repeat))
+        inFlightGeneration = gen
         if (!load.play) {
             player.restore(saved)
             queueSync.saveNow()

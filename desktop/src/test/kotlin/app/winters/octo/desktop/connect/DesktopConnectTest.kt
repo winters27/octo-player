@@ -557,6 +557,20 @@ class DesktopConnectTest {
     }
 
     @Test
+    fun aGiveUpWhileTheTakeStillLooksUpLeavesThePersonsMusicPlaying() {
+        val r = rig(songDelayMs = 1_500)
+        r.player.play(songs, 4)
+        waitFor { r.player.state.value.playing }
+        val take = scope.async { r.connect.executor.startLocal(ConnectLoadTransfer(queueTrackIds = listOf("s1", "s2"))) }
+        Thread.sleep(200)
+        r.connect.executor.abandon()
+        assertFalse(runBlocking { take.await() })
+        Thread.sleep(200)
+        assertTrue("the music already playing goes on", r.player.state.value.playing)
+        assertEquals("s5", r.player.state.value.current?.song?.id)
+    }
+
+    @Test
     fun aSecondStartSupersedesTheFirst() {
         var opening: OpeningPlayer? = null
         val r = rig(wrap = { OpeningPlayer(it, scope).also { p -> opening = p } })
