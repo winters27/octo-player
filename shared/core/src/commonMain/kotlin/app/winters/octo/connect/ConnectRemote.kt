@@ -170,7 +170,7 @@ class ConnectRemote(
         onChange(RemoteChange.Updated)
     }
 
-    private suspend fun send(action: ConnectAction, guess: ((Optimistic) -> Optimistic)? = null, commandId: String = ""): ConnectResult {
+    private suspend fun send(action: ConnectAction, commandId: String = "", guess: ((Optimistic) -> Optimistic)? = null): ConnectResult {
         val d = device() ?: return ConnectResult.failed("target_offline")
         if (reconnecting()) {
             val result = ConnectResult.failed("not_connected")
@@ -192,7 +192,7 @@ class ConnectRemote(
             seekHold = null
             onChange(RemoteChange.Updated)
             val sameId = if (meant == action) result.commandId else ""
-            onFailed(RemoteFailure(d, action, result) { send(meant, guess, sameId) })
+            onFailed(RemoteFailure(d, action, result) { send(meant, sameId, guess) })
         }
         return result
     }
