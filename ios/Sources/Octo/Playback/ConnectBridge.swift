@@ -135,8 +135,6 @@ final class ConnectBridge {
         backgroundTask = .invalid
     }
 
-    // MARK: Following
-
     private func watchPlayer() {
         observe({ [player] in PlayerMark(player) }) { [weak self] in self?.phone.changed() }
     }
@@ -213,8 +211,7 @@ private struct PlayerMark: Equatable {
     }
 }
 
-// MARK: This phone's player, as Connect sees it
-
+/// This phone's player as Connect sees it: what it plays in server song ids, and what another device may ask of it.
 @MainActor
 final class PhonePlayer: ConnectPlayer {
     private unowned let player: Player
@@ -420,8 +417,6 @@ final class PhonePlayer: ConnectPlayer {
     func sleepAfterSongs(_ count: Int) { player.sleepAfterSongs(count) }
 }
 
-// MARK: This phone's volume
-
 /// The phone's media volume through the app-root hidden system slider. The phone has no mute of
 /// its own, so mute is the volume at zero, coming back where it was.
 @MainActor
@@ -456,8 +451,6 @@ final class PhoneVolume: ConnectVolume {
         }
     }
 }
-
-// MARK: Controls that act on the controlled device
 
 /// Every on-screen transport control and the lock screen go through here: while another device
 /// is controlled they act there, else on this phone.

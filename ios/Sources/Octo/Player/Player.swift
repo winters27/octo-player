@@ -1366,8 +1366,6 @@ final class Player {
         serverQueue.setEnabled(on)
     }
 
-    // MARK: Octo Connect
-
     /// A pause the server asked for (another device has the music now): no queue is saved for it.
     func pauseQuietly() {
         if engine.playWhenReady { serverQueue.skipNextPauseSave() }

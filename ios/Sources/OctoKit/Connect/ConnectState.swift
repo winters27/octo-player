@@ -252,8 +252,6 @@ public final class ConnectState {
                                     selfLoaded: here.loaded, targetId: target)
     }
 
-    // MARK: Following the account, the app and the player
-
     /// The signed-in server changed (or none is): a different account signs this device off its last one first.
     public func follow(_ next: ConnectAccount?) async {
         await serially { [self] in
@@ -443,8 +441,6 @@ public final class ConnectState {
         let v = controller.view
         return v.activeDeviceId != nil && v.activeDeviceId != v.selfDeviceId && v.active?.playing == true
     }
-
-    // MARK: What this device does when asked
 
     func run(_ command: ConnectCommand) async -> ConnectResult {
         let action = command.action
@@ -646,8 +642,6 @@ public final class ConnectState {
         default: break
         }
     }
-
-    // MARK: Steering another device
 
     public func refreshRemote() {
         let next = remote.snapshot()
