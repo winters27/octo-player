@@ -92,6 +92,15 @@ class HeadsetResumeTest {
         assertNull(lostOutputAfter(wasPlaying = false, playWhenReady = true, reason = asked, lostOutputAt = now, now = now))
     }
 
+    // Octo Connect: earbuds going in never take the music from another of
+    // the person's devices that is playing, whatever the settings say.
+    @Test
+    fun notWhileAnotherDevicePlays() {
+        assertFalse(shouldResumeOnConnect(HeadsetKind.Bluetooth, both, false, true, now - 60_000, now, playingElsewhere = true))
+        assertFalse(shouldResumeOnConnect(HeadsetKind.Wired, both.copy(resumeAlways = true), false, true, null, now, playingElsewhere = true))
+        assertTrue(shouldResumeOnConnect(HeadsetKind.Bluetooth, both, false, true, now - 60_000, now, playingElsewhere = false))
+    }
+
     @Test
     fun aClockGoingBackDoesNotCount() {
         assertFalse(decide(lostOutputAt = now + 1_000))

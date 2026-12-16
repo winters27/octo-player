@@ -127,6 +127,7 @@ class QueueSync internal constructor(
     private val serverIdsOf: suspend (sourceId: String, trackIds: List<String>) -> Map<String, String>,
     private val drains: Drains,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val saveAfterMs: Long = SAVE_AFTER_MS,
 ) {
     @Inject constructor(
         @ApplicationContext context: Context,
@@ -198,7 +199,7 @@ class QueueSync internal constructor(
             baseline = null
             pending?.cancel()
             pending = scope.launch {
-                delay(SAVE_AFTER_MS)
+                delay(saveAfterMs)
                 save(session ?: return@launch, snapshot, exact = false)
             }
         }
