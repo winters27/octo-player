@@ -125,7 +125,7 @@ class DesktopConnectTest {
         server.answer("getPlayQueue")
         server.answerBy("getSong") { request ->
             val id = request.url.queryParameter("id").orEmpty()
-            """"song":${songJson(id, "Song " + id.removePrefix("s"))}"""
+            server.ok(""""song":${songJson(id, "Song " + id.removePrefix("s"))}""")
         }
         val connection = server.connection(listOf("octoConnect:1"))
         val settings = SettingsStore(File(temp.newFolder(), "settings.json"), 0)
@@ -329,7 +329,7 @@ class DesktopConnectTest {
         r.player.setMuted(true)
         r.sleep.start(10)
         waitFor { r.transport.reports.any { it.muted && it.sleepTimer?.kind == ConnectSleepTimer.TIME } }
-        val first = r.transport.reports.first { it.queueTrackIds != null }
+        val first = r.transport.reports.first { it.queueTrackIds?.size == 6 }
         assertTrue("pressing play here says so", r.transport.reports.first { it.playing }.explicitPlay)
         assertEquals("desktop", first.platform)
         assertEquals("Desk", first.name)
