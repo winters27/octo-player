@@ -134,13 +134,13 @@ class ConnectLookShotsTest {
                 isPlaying = true, playWhenReady = true, durationMs = 214_000, controlling = pc.name,
             ),
         )
-        stage.shoot(folder, "5-player-controlling")
-        stage.press(OctoStrings.t("connect.devices") + ",")
-        stage.shoot(folder, "6-devices-controlling")
-        stage.back()
-        stage.back()
         stage.tab(OctoStrings.t("nav.home"))
-        stage.shoot(folder, "7-bar-controlling")
+        stage.shoot(folder, "5-bar-controlling")
+        stage.openPlayer()
+        stage.shoot(folder, "6-player-controlling")
+        stage.press(OctoStrings.t("connect.devices") + ",")
+        stage.shoot(folder, "7-devices-controlling")
+        stage.back()
 
         stage.tab(OctoStrings.t("nav.settings"))
         stage.tab(OctoStrings.t("nav.settings"))
