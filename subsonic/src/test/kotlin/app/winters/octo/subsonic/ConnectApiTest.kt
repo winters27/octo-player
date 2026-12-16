@@ -1,5 +1,6 @@
 // Octo Connect's wire contract against a pretend server: the event stream's framing, a refused
-// sign-in on the stream, each call's signed JSON body and answer, and actions read back as sent.
+// sign-in on the stream, each call's signed JSON body and answer, actions read back as sent, and
+// the places, take-here and report fields of octoConnect 2.
 package app.winters.octo.subsonic
 
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,7 @@ import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -211,7 +213,9 @@ class ConnectApiTest {
             ConnectAction.MoveQueueItem(4, 2, 9), ConnectAction.RemoveQueueItem(1, "x", 9),
             ConnectAction.ClearUpcoming, ConnectAction.PlayRadio(stationId = "st1"), ConnectAction.CancelSleepTimer,
             ConnectAction.PauseSystem("transfer_expired", "PC"),
+            ConnectAction.PauseSystem("transfer_expired", "PC", commandId = "k1"),
             ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("a", "b"), startIndex = 1, positionMs = 3000, expiresAtServerMs = 99)),
+            ConnectAction.LoadTransfer(ConnectLoadTransfer(queueTrackIds = listOf("a"), positionMs = 3000, positionAtServerMs = 1_700_000_000_000)),
         )
         for (action in actions) assertEquals(action, ConnectAction.fromJson(action.toJson()))
         assertEquals(ConnectAction.Unknown("teleport"), ConnectAction.fromJson(Json.parseToJsonElement("""{"type":"teleport"}""").jsonObject))
@@ -234,6 +238,98 @@ class ConnectApiTest {
         assertEquals(45_000, stream.readTimeoutMillis)
         assertEquals(0, stream.callTimeoutMillis)
         assertFalse(stream.retryOnConnectionFailure)
+    }
+
+    @Test
+    fun placesAbsentIsNullEmptyIsEmpty() {
+        fun read(json: String) = (ConnectEvent.parse("devices", json) as ConnectEvent.Devices).devices
+        val absent = read("""{"serverNowMs":5,"devices":[]}""")
+        assertNull("an older server sends no places", absent.places)
+        assertFalse(absent.placesUnavailable)
+        assertEquals(emptyList<ConnectPlace>(), read("""{"devices":[],"places":[]}""").places)
+        val unavailable = read("""{"devices":[],"placesUnavailable":true}""")
+        assertNull(unavailable.places)
+        assertTrue(unavailable.placesUnavailable)
+    }
+
+    @Test
+    fun aPlaceRowThatCannotBeReadIsSkippedAndTheRestKept() {
+        val data = """{"serverNowMs":9,"selfDeviceId":"c_me","selfBaseDeviceId":"x_me",
+            "devices":[{"deviceId":"c_pc","baseDeviceId":"x_pc","name":"PC"}],
+            "places":[
+              {"baseDeviceId":"x_pc","deviceId":"c_pc","name":"PC","platform":"windows","live":true,"playing":true,
+               "session":7,"playedAtServerMs":8,"positionMs":134000,"positionAtServerMs":6,
+               "current":{"trackId":"s1","title":"Song"},"queueCount":52,"brandNew":true},
+              {"baseDeviceId":"x_bad","live":"sometimes","current":{"trackId":"s2"}},
+              {"deviceId":"c_nobase","current":{"trackId":"s3"}},
+              {"baseDeviceId":"x_empty","name":"Empty"},
+              {"baseDeviceId":"x_tab","deviceId":null,"name":"Tab","session":3,"current":{"trackId":"s4"}}
+            ]}"""
+        val devices = (ConnectEvent.parse("snapshot", data) as ConnectEvent.Snapshot).devices
+        assertEquals("x_me", devices.selfBaseDeviceId)
+        assertEquals("x_pc", devices.devices.single().baseDeviceId)
+        val places = devices.places!!
+        assertEquals(listOf("x_pc", "x_tab"), places.map { it.baseDeviceId })
+        val pc = places[0]
+        assertTrue(pc.live && pc.playing)
+        assertEquals(7L, pc.session)
+        assertEquals(134_000L, pc.positionMs)
+        assertEquals(6L, pc.positionAtServerMs)
+        assertEquals("s1", pc.trackId)
+        assertEquals(52L, pc.queueCount)
+        assertNull(places[1].deviceId)
+    }
+
+    @Test
+    fun theStaleFrameIsItsOwnEventAndNeverARevocation() {
+        assertEquals(ConnectEvent.Stale("stale"), ConnectEvent.parse("stale", """{"reason":"stale"}"""))
+    }
+
+    @Test
+    fun aReportCarriesItsHeartbeatListAndOfflinePlayOnlyWhenSet() {
+        fun encode(report: ConnectReport) = Json.parseToJsonElement(connectJson.encodeToString(ConnectReport.serializer(), report)).jsonObject
+        val plain = encode(ConnectReport(playing = true))
+        for (key in listOf("heartbeatMs", "listSerial", "playedOffline", "playedOfflineAtServerMs")) assertFalse(key, key in plain)
+        val full = encode(ConnectReport(playing = true, heartbeatMs = 10_000, listSerial = 1_765_000_000_000, playedOffline = true, playedOfflineAtServerMs = 42))
+        assertEquals("10000", full["heartbeatMs"]!!.jsonPrimitive.content)
+        assertEquals("1765000000000", full["listSerial"]!!.jsonPrimitive.content)
+        assertEquals("true", full["playedOffline"]!!.jsonPrimitive.content)
+        assertEquals("42", full["playedOfflineAtServerMs"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun takeHereSendsTheInstallTheSongAndTheseCapabilitiesAndReadsEachAnswer() = runBlocking {
+        server.enqueue(ok("""{"ok":true,"mode":"moved","fromDevicePaused":true}"""))
+        server.enqueue(
+            ok(
+                """{"ok":true,"mode":"local","action":{"type":"loadTransfer","queueTrackIds":["a","b"],"startIndex":1,
+                "positionMs":61000,"play":true,"positionAtServerMs":null,"sleepTimer":null}}""",
+            ),
+        )
+        server.enqueue(ok("""{"ok":false,"errorCode":"changed"}"""))
+        server.enqueue(ok("""{"ok":true,"errorCode":"unknown_command"}"""))
+        val api = api()
+        val caps = ConnectCapabilities(canReceivePlayback = true)
+        val moved = api.resume("x_pc", "s1", caps)
+        assertEquals(ConnectResumeReply.MOVED, moved.mode)
+        assertTrue(moved.fromDevicePaused)
+        val local = api.resume("x_pc", null, caps)
+        assertEquals(ConnectResumeReply.LOCAL, local.mode)
+        assertEquals(listOf("a", "b"), local.action!!.queueTrackIds)
+        assertEquals(61_000L, local.action!!.positionMs)
+        assertNull(local.action!!.positionAtServerMs)
+        assertNull(local.action!!.expiresAtServerMs)
+        assertEquals(ConnectErrorCode.CHANGED, api.resume("x_pc", "s1", caps).errorCode)
+        assertEquals(ConnectErrorCode.UNKNOWN_COMMAND, api.ack("c1", "pc", ok = true, errorCode = null, message = null).errorCode)
+
+        val first = server.takeRequest()
+        assertEquals("octoConnectResume", first.url.pathSegments.last())
+        val body = Json.parseToJsonElement(first.body!!.utf8()).jsonObject
+        assertEquals("x_pc", body["fromBaseDeviceId"]!!.jsonPrimitive.content)
+        assertEquals("s1", body["expectTrackId"]!!.jsonPrimitive.content)
+        assertEquals("true", body["capabilities"]!!.jsonObject["canReceivePlayback"]!!.jsonPrimitive.content)
+        val second = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
+        assertEquals("a song left open is sent as null", kotlinx.serialization.json.JsonNull, second["expectTrackId"])
     }
 
     @Test
