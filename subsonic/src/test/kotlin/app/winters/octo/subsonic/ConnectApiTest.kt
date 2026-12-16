@@ -2,7 +2,12 @@
 // sign-in on the stream, each call's signed JSON body and answer, and actions read back as sent.
 package app.winters.octo.subsonic
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -16,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 class ConnectApiTest {
     private val server = MockWebServer()
@@ -105,6 +111,39 @@ class ConnectApiTest {
         }
         assertFalse(SubsonicException.Server(0, "busy").stopsConnect())
         assertFalse(SubsonicException.Unreachable(java.io.IOException("gone")).stopsConnect())
+    }
+
+    @Test
+    fun aGatewayRefusingTheStreamStopsConnectInsteadOfRetrying() = runBlocking {
+        for (status in listOf(401, 403)) {
+            server.enqueue(MockResponse.Builder().code(status).addHeader("Content-Type", "text/html").body("<html>Sign in</html>").build())
+            try {
+                api().events { fail("no events") }
+                fail("the stream should refuse")
+            } catch (e: SubsonicException.NotSubsonic) {
+                assertEquals(status, e.status)
+                assertTrue("$status stops Connect", e.stopsConnect())
+            }
+        }
+        assertFalse(SubsonicException.NotSubsonic(NOT_LIKE_SUBSONIC, 502).stopsConnect())
+    }
+
+    @Test
+    fun cancellingTheStreamClosesItsSocketAtOnce() = runBlocking {
+        server.enqueue(
+            MockResponse.Builder()
+                .addHeader("Content-Type", "text/event-stream")
+                .body(": keepalive\n\n")
+                .bodyDelay(30, TimeUnit.SECONDS)
+                .build(),
+        )
+        val reading = launch(Dispatchers.Default) { api().events { } }
+        server.takeRequest()
+        delay(200)
+        val started = System.nanoTime()
+        val ended = withTimeoutOrNull(3_000) { reading.cancelAndJoin() }
+        assertTrue("the stream let go within 3 s of cancel, not after the 45 s idle limit", ended != null)
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 3_000)
     }
 
     @Test

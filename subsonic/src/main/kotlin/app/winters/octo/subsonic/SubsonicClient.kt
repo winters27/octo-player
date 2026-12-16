@@ -96,10 +96,12 @@ class SubsonicClient(
             .build()
     }
 
-    internal suspend fun openConnectStream(): Response {
-        val request = Request.Builder().url(url(CONNECT_EVENTS)).header("Accept", "text/event-stream").build()
+    internal fun connectStreamCall(): Call =
+        connectStreamHttp.newCall(Request.Builder().url(url(CONNECT_EVENTS)).header("Accept", "text/event-stream").build())
+
+    internal suspend fun openConnectStream(call: Call): Response {
         return try {
-            connectStreamHttp.newCall(request).await()
+            call.await()
         } catch (e: IOException) {
             throw SubsonicException.Unreachable(e)
         }

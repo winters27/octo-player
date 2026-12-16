@@ -4,9 +4,11 @@
 package app.winters.octo.subsonic
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -19,6 +21,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Response
 import java.io.IOException
 
 const val CONNECT_EXTENSION = "octoConnect"
@@ -31,11 +34,15 @@ internal const val CONNECT_EVENTS = "octoConnectEvents"
 /** Server error codes after which reconnecting cannot help: the sign-in is wrong or gone. */
 val CONNECT_STOP_CODES: Set<Int> = setOf(40, 41, 43, 44, 50)
 
+/** HTTP answers (a sign-in gateway's) after which reconnecting cannot help either. */
+val CONNECT_STOP_STATUSES: Set<Int> = setOf(401, 403)
+
 /** Whether this error means the sign-in is wrong or gone, so reconnecting cannot help. */
 fun SubsonicException.stopsConnect(): Boolean = when (this) {
     is SubsonicException.WrongCredentials -> true
     is SubsonicException.AuthNotSupported -> true
     is SubsonicException.Server -> code in CONNECT_STOP_CODES
+    is SubsonicException.NotSubsonic -> status in CONNECT_STOP_STATUSES
     else -> false
 }
 
@@ -505,37 +512,50 @@ class ConnectApi(private val client: SubsonicClient) : ConnectTransport {
     suspend fun supported(): Boolean = client.supports(CONNECT_EXTENSION, CONNECT_VERSION)
 
     override suspend fun events(onEvent: suspend (ConnectEvent) -> Unit) {
-        val response = client.openConnectStream()
-        val job = currentCoroutineContext()[Job]
-        val stop = job?.invokeOnCompletion { response.close() }
-        try {
-            if (!response.isSuccessful) throw SubsonicException.NotSubsonic(NOT_LIKE_SUBSONIC, response.code)
-            val type = response.header("Content-Type").orEmpty().lowercase()
-            if (!type.startsWith("text/event-stream")) {
-                val body = withContext(Dispatchers.IO) { response.body.string() }
-                client.checkConnectAnswer(body)
-                throw SubsonicException.Server(0, "The server ended Octo Connect's stream")
-            }
-            val frames = ArrayList<ConnectEvent>()
-            val parser = SseParser { name, data -> ConnectEvent.parse(name, data)?.let(frames::add) }
-            val source = response.body.source()
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val line = try {
-                    withContext(Dispatchers.IO) { source.readUtf8Line() }
-                } catch (e: IOException) {
-                    throw SubsonicException.Unreachable(e)
-                } ?: break
-                parser.line(line)
-                if (frames.isNotEmpty()) {
-                    val ready = frames.toList()
-                    frames.clear()
-                    ready.forEach { onEvent(it) }
+        val call = client.connectStreamCall()
+        val response = client.openConnectStream(call)
+        coroutineScope {
+            val hangUp = launch {
+                try {
+                    awaitCancellation()
+                } finally {
+                    call.cancel()
                 }
             }
-        } finally {
-            stop?.dispose()
-            response.close()
+            try {
+                read(response, onEvent)
+            } finally {
+                hangUp.cancel()
+                response.close()
+            }
+        }
+    }
+
+    private suspend fun read(response: Response, onEvent: suspend (ConnectEvent) -> Unit) {
+        if (!response.isSuccessful) throw SubsonicException.NotSubsonic(NOT_LIKE_SUBSONIC, response.code)
+        val type = response.header("Content-Type").orEmpty().lowercase()
+        if (!type.startsWith("text/event-stream")) {
+            val body = withContext(Dispatchers.IO) { response.body.string() }
+            client.checkConnectAnswer(body)
+            throw SubsonicException.Server(0, "The server ended Octo Connect's stream")
+        }
+        val frames = ArrayList<ConnectEvent>()
+        val parser = SseParser { name, data -> ConnectEvent.parse(name, data)?.let(frames::add) }
+        val source = response.body.source()
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val line = try {
+                withContext(Dispatchers.IO) { source.readUtf8Line() }
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                throw SubsonicException.Unreachable(e)
+            } ?: break
+            parser.line(line)
+            if (frames.isNotEmpty()) {
+                val ready = frames.toList()
+                frames.clear()
+                ready.forEach { onEvent(it) }
+            }
         }
     }
 
