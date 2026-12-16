@@ -1,5 +1,7 @@
 package app.winters.octo.server
 
+import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.subsonic.ConnectPlace
 import app.winters.octo.subsonic.PlayQueue
 import app.winters.octo.subsonic.PlayQueueByIndex
 import app.winters.octo.subsonic.Song
@@ -67,13 +69,71 @@ fun serverTime(text: String?): Long? {
         ?: runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }.getOrNull()
 }
 
-// Whether to offer picking up a queue from the server: it has songs, it is
-// not the one this device saved last (known by the server's own time stamp
-// for that save, so another device running Octo still counts as another
-// device), and it was saved after this device last saved or answered an offer.
-fun shouldOfferResume(remote: RemoteQueue?, lastSavedAt: Long, answeredUpTo: Long, ownStamp: Long?): Boolean {
+// The oldest saved queue or place a resume offer still names.
+const val RESUME_OFFER_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+
+// How much later than the newest play of another install a saved queue must
+// be to stand for listening no place stands for.
+const val SAVED_AFTER_PLACE_MS = 60_000L
+
+// While Connect is not online and this device plays, it saves its queue at
+// least this often: computers, and phones (whose radio costs more).
+const val FLOOR_SAVE_COMPUTER_MS = 15_000L
+const val FLOOR_SAVE_PHONE_MS = 60_000L
+
+// A save that could not be sent is given up after this long.
+const val OWED_SAVE_MAX_AGE_MS = 60L * 60 * 1000
+
+// The names Octo's own apps save a queue under, which name no device.
+private val CLIENT_NAMES = setOf("octo", "octoweb")
+
+// Whether to offer picking up a queue from the server, judged on the server's
+// clock alone: it has songs, it is not the one this device saved last (known
+// by the server's own time stamp for that save, so another device running
+// Octo still counts as another device), it was saved after this device last
+// saved or answered an offer, and it is at most a week old.
+fun shouldOfferSavedQueue(remote: RemoteQueue?, ownStamp: Long?, answeredUpTo: Long, serverNowMs: Long): Boolean {
     if (remote == null || remote.current == null) return false
     val changedAt = remote.changedAt ?: return false
     if (changedAt == ownStamp) return false
-    return changedAt > maxOf(lastSavedAt, answeredUpTo)
+    if (changedAt <= maxOf(ownStamp ?: Long.MIN_VALUE, answeredUpTo)) return false
+    return serverNowMs - changedAt <= RESUME_OFFER_MAX_AGE_MS
 }
+
+// Whether a saved queue stands for listening no place of another install
+// stands for, judged by its song and its time, never by the name it was
+// saved under: its song is no other install's song now, and it was saved
+// more than a minute after the newest play of any of them.
+fun savedQueueStandsAlone(trackId: String?, changedMs: Long, others: List<ConnectPlace>): Boolean {
+    if (others.isEmpty()) return true
+    if (trackId != null && others.any { it.trackId == trackId }) return false
+    val newest = others.maxOf { it.playedAtServerMs }
+    return changedMs > newest + SAVED_AFTER_PLACE_MS
+}
+
+// The device a saved queue came from, by the name Octo Connect shows for it
+// when one of the person's devices has that song on now, else as the server
+// recorded it; null when the record is only an Octo app's own name, which
+// names no device.
+fun resumeSourceName(songId: String?, recorded: String?, others: List<ConnectDevice>): String? {
+    val shown = others.firstOrNull { songId != null && it.current?.trackId == songId }?.name?.takeIf(String::isNotBlank)
+    if (shown != null) return shown
+    return recorded?.trim()?.takeIf { it.isNotEmpty() && it.lowercase() !in CLIENT_NAMES }
+}
+
+// What to do with a save this device still owes the server.
+enum class OwedSaveStep { Send, Skip, Drop }
+
+// A save owed since `owedAtMs` (this device's clock): dropped after an hour,
+// skipped when the server's saved queue is newer than this device's own last
+// save (both server times), else sent.
+fun owedSaveStep(owedAtMs: Long, nowMs: Long, serverChangedMs: Long?, ownStampMs: Long?): OwedSaveStep {
+    if (nowMs - owedAtMs > OWED_SAVE_MAX_AGE_MS) return OwedSaveStep.Drop
+    if (serverChangedMs != null && serverChangedMs > (ownStampMs ?: Long.MIN_VALUE)) return OwedSaveStep.Skip
+    return OwedSaveStep.Send
+}
+
+// Whether the server's saved queue is the one this device sent last, by its
+// songs and current place, for servers whose save answer carries no time.
+fun isOwnSaveByContent(remote: RemoteQueue?, sentIds: List<String>, sentIndex: Int): Boolean =
+    remote != null && remote.index == sentIndex && remote.songs.map { it.id } == sentIds
