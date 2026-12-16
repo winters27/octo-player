@@ -66,6 +66,7 @@ public enum ConnectWords {
         case "already_there": strings.get("connect.err_already_there", ["device": to])
         case "source_offline": strings.get("connect.err_source_offline", ["from": from])
         case "transfer_expired": strings.get("connect.err_too_late", ["device": to])
+        case "target_slow": strings.get("connect.err_target_slow", ["device": to])
         case "not_connected", "signed_out": strings.get("connect.err_reconnecting")
         case "rate_limited": strings.get("connect.err_rate_limited")
         case "unreachable": strings.get("connect.err_unreachable")

@@ -38,6 +38,8 @@ final class ServerQueueSync {
     @ObservationIgnored var connectOnline: @MainActor () -> Bool = { false }
     /// The queue as the player has it now, for a save owed from before.
     @ObservationIgnored var current: @MainActor () -> (snapshot: QueueSnapshot, items: [QueueItem])? = { nil }
+    /// Whether music plays here now: a save that reaches the server while it does is soon owed again.
+    @ObservationIgnored var isPlaying: @MainActor () -> Bool = { false }
 
     @ObservationIgnored private let session: Session
     /// The choice as last seen, so turning it off is caught once.
@@ -46,7 +48,7 @@ final class ServerQueueSync {
     @ObservationIgnored private let data: DataServices?
     @ObservationIgnored private let store = UserDefaults(suiteName: "server_queue") ?? .standard
     @ObservationIgnored private var pending: Task<Void, Never>?
-    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Bool, Never>?
     /// What the server was last sent, by account, so the same queue is not sent twice.
     @ObservationIgnored private var lastSent: (account: String, queue: ServerQueue)?
     @ObservationIgnored private var lastCheck = 0
@@ -57,6 +59,8 @@ final class ServerQueueSync {
     @ObservationIgnored private var owedSince: Int?
     /// When the last save reached the server, on this phone's clock.
     @ObservationIgnored private var lastSaveAt = 0
+    /// The saves running now and when the minute's floor last fired.
+    @ObservationIgnored private var gate = QueueSaveGate()
     /// The queue the server keeps, as last read, for a strip's Resume and an owed save's check.
     @ObservationIgnored private var remoteRead: (account: String, queue: RemoteQueue)?
     @ObservationIgnored private var leaveTask: UIBackgroundTaskIdentifier = .invalid
@@ -94,9 +98,18 @@ final class ServerQueueSync {
     }
 
     /// The queue the phone brought back from last time. Bringing it back is not a change, so it
-    /// is not saved over a newer queue from elsewhere.
-    func restored(_ snapshot: QueueSnapshot) {
+    /// is not saved over a newer queue from elsewhere, and it is known as this phone's own when
+    /// the server keeps it, also on servers whose saves carry no time.
+    func restored(_ snapshot: QueueSnapshot, items: [QueueItem]) {
         baseline = (snapshot.trackIds, snapshot.index)
+        guard let server = session.inUse else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let serverIds = await self.serverIdsOf(server.sourceId, items)
+            guard self.baseline?.ids == snapshot.trackIds, self.baseline?.index == snapshot.index,
+                  let queue = serverQueueOf(snapshot, serverIdOf: { serverIds[$0] })?.trimmed() else { return }
+            self.lastSent = (server.account, queue)
+        }
     }
 
     /// The queue or the current song changed: save once it has settled, on the server in use now.
@@ -150,9 +163,11 @@ final class ServerQueueSync {
         }
     }
 
-    /// Whether a save is due now as the minute's floor: music plays with Octo Connect not online.
+    /// Whether a save is due now as the minute's floor: music plays with Octo Connect not online,
+    /// the network is up, and no save runs.
     func floorDue(playing: Bool) -> Bool {
-        enabled && floorSaveDue(playing: playing, connectOnline: connectOnline(), lastSaveMs: Int64(lastSaveAt), nowMs: Int64(epochMs()))
+        enabled && gate.floorFires(playing: playing, connectOnline: connectOnline(), networkOnline: OnlineWatch.shared.online,
+                                   nowMs: Int64(epochMs()))
     }
 
     /// The app went to the background, or is closing: a save this phone owes goes now, in a
@@ -230,6 +245,7 @@ final class ServerQueueSync {
         guard let account = session.inUse?.account, let read = remoteRead, read.account == account,
               read.queue.changedAt.map(Int64.init) == saved.changedMs else { return nil }
         store.set(Int(saved.changedMs), forKey: answeredKey(account))
+        offers?.setSaved(nil)
         let remote = read.queue
         guard let discovery = data?.discovery else {
             let ids = remote.songs.map(\.id)
@@ -279,7 +295,7 @@ final class ServerQueueSync {
     /// Sends a save still owed from before (one that failed, or one the app left before sending),
     /// unless a newer queue was saved on the server meanwhile or it is more than an hour old.
     private func sendOwed() async {
-        guard enabled, let owed = owedSince, let server = session.inUse, pending == nil || pending?.isCancelled == true else { return }
+        guard enabled, let owed = owedSince, let server = session.inUse, gate.mayRetryOwed else { return }
         let ownStamp = number(stampKey(server.account)).map(Int64.init)
         let serverChanged = remoteRead?.account == server.account ? remoteRead?.queue.changedAt.map(Int64.init) : nil
         switch owedSaveStep(owedAtMs: Int64(owed), nowMs: Int64(epochMs()), serverChangedMs: serverChanged, ownStampMs: ownStamp) {
@@ -296,34 +312,39 @@ final class ServerQueueSync {
     /// comes with its answer from Octo; from other servers the save is known later by its songs.
     private func save(_ server: ServerInUse, _ snapshot: QueueSnapshot, _ items: [QueueItem], exact: Bool) async {
         let before = saving
-        let run = Task { [weak self] in
-            await before?.value
-            guard let self, self.enabled else { return }
+        gate.began()
+        let run = Task { [weak self] () -> Bool in
+            _ = await before?.value
+            guard let self, self.enabled else { return false }
             let serverIds = await self.serverIdsOf(server.sourceId, items)
             guard let queue = serverQueueOf(snapshot, serverIdOf: { serverIds[$0] })?.trimmed() else {
                 self.owedSince = nil
-                return
+                return false
             }
             let sent = self.lastSent?.account == server.account ? self.lastSent?.queue : nil
             if sent == queue || (!exact && sent?.ids == queue.ids && sent?.index == queue.index) {
                 self.owedSince = nil
-                return
+                return false
             }
             do {
                 let changed = try await server.client.saveQueueReadingChanged(queue.ids, currentIndex: queue.index, positionMs: queue.positionMs,
                                                                               indexBased: self.takesIndex(server))
                 self.lastSent = (server.account, queue)
-                self.owedSince = nil
-                self.lastSaveAt = self.epochMs()
+                let now = self.epochMs()
+                self.owedSince = self.isPlaying() ? now : nil
+                self.lastSaveAt = now
                 self.store.set(self.lastSaveAt, forKey: self.savedKey(server.account))
                 if let stamp = serverTime(changed) { self.store.set(stamp, forKey: self.stampKey(server.account)) }
+                return true
             } catch {
                 self.owe()
                 playbackLog.info("queue save failed, kept to send again: \(String(describing: type(of: error)), privacy: .public)")
+                return false
             }
         }
         saving = run
-        await run.value
+        let reached = await run.value
+        gate.ended(reachedServerAtMs: reached ? Int64(lastSaveAt) : nil)
     }
 
     /// The server's id for each song that has one: a song streaming from this server, a library

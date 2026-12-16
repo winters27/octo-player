@@ -150,7 +150,7 @@ struct ConnectOfferStrip: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .padding(.vertical, 10)
-        .octoGlass(RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+        .octoGlass(RoundedRectangle(cornerRadius: OctoRadius.panel, style: .continuous), interactive: true)
         .accessibilityElement(children: .contain)
     }
 
@@ -158,11 +158,11 @@ struct ConnectOfferStrip: View {
     private var leading: some View {
         switch offer {
         case .playing(let place), .resume(let place, _, _):
-            Cover(id: place.current?.coverArtId, size: 40, radius: 8)
+            Cover(id: place.current?.coverArtId, size: 40, radius: OctoRadius.artM)
                 .frame(width: 40, height: 40)
                 .accessibilityHidden(true)
         case .saved(let saved):
-            Cover(id: saved.coverArtId, size: 40, radius: 8)
+            Cover(id: saved.coverArtId, size: 40, radius: OctoRadius.artM)
                 .frame(width: 40, height: 40)
                 .accessibilityHidden(true)
         case .moving, .lost, .none:
@@ -209,7 +209,7 @@ struct ConnectOfferStrip: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(Capsule().fill(.white.opacity(strong ? 0.14 : 0.07)))
+                .background(Capsule().fill(strong ? OctoColor.chipStrong : OctoColor.chip))
         }
         .buttonStyle(PressScale())
     }
@@ -508,7 +508,7 @@ struct ControllingStrip: View {
         .padding(.leading, 14)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .octoGlass(RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+        .octoGlass(RoundedRectangle(cornerRadius: OctoRadius.panel, style: .continuous), interactive: true)
     }
 
     private func heading(_ words: OctoCatalog, wraps: Bool) -> some View {

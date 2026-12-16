@@ -495,14 +495,57 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
     @Test func aStriplessResumeTakesOnlyAPlaceThatIsNotLive() async {
         let live = Rig()
         await live.online([Self.pc()])
-        #expect(await live.offers.systemResume() == false)
+        #expect(await live.offers.systemResume() == SystemResume.none)
         #expect(live.transport.resumes.isEmpty)
 
         let r = Rig()
         await r.online([Self.pc(live: false, playing: false)])
         r.transport.resumeAnswer = ConnectResumeReply(ok: true, mode: ConnectResumeReply.local, action: ConnectLoadTransfer(queueTrackIds: ["s1"]))
-        #expect(await r.offers.systemResume())
+        #expect(await r.offers.systemResume() == .taken)
         #expect(r.transport.resumes.first?.base == "x_pc")
         #expect(r.started.count == 1)
+    }
+
+    @Test func aStriplessResumeThatAPersonsPlayTookOverStartsNothingAndSaysSo() async {
+        let r = Rig()
+        await r.online([Self.pc(live: false, playing: false)])
+        let gate = ConnectGate()
+        r.transport.resumeGate = gate
+        r.transport.resumeAnswer = ConnectResumeReply(ok: true, mode: ConnectResumeReply.local, action: ConnectLoadTransfer(queueTrackIds: ["s1"]))
+        let offers = r.offers!
+        let resume = Task { @MainActor in await offers.systemResume() }
+        #expect(await r.until { r.transport.resumes.count == 1 })
+        r.offers.personPlayed()
+        gate.open()
+        #expect(await resume.value == .superseded)
+        #expect(r.started.isEmpty)
+    }
+
+    // MARK: Ticking
+
+    @Test func theStripTicksOnlyWhileConnectIsOnAndNotOnlineAndStopsWhenItGoes() async {
+        let r = Rig()
+        #expect(r.offers.ticking)
+        await r.online([Self.pc()])
+        #expect(!r.offers.ticking)
+        r.transport.end()
+        #expect(await r.until { r.controller.status == .offline })
+        #expect(r.offers.ticking)
+        r.offers.setConnect(false, hasPlaces: true)
+        #expect(!r.offers.ticking)
+
+        let time = VirtualTime()
+        let controller = ConnectController(transport: { nil }, onCommand: { _ in .done }, time: time, random: { 0.5 })
+        var offers: ConnectOffers? = ConnectOffers(controller: controller, capabilities: { ConnectCapabilities() })
+        await drainMain()
+        let before = time.waiting
+        offers?.setConnect(true, hasPlaces: true)
+        await drainMain()
+        #expect(time.waiting == before + 1)
+        weak let gone = offers
+        offers = nil
+        await drainMain()
+        #expect(gone == nil)
+        #expect(time.waiting == before)
     }
 }

@@ -164,7 +164,9 @@ public protocol ConnectPlayer: AnyObject {
     /// A start this device gave up on: it stops, and the queue it was loading goes; nothing else changes.
     func stopStart()
     func addServerSongs(_ ids: [String], next: Bool) async -> Bool
-    func playStation(id: String?, uuid: String?) async -> Bool
+    /// Plays a saved station here, as another device's start and never the person's; false when
+    /// it is not saved, or when `stillWanted` says no once it is looked up.
+    func playStation(id: String?, uuid: String?, stillWanted: @escaping @MainActor () -> Bool) async -> Bool
     /// Saves the queue on the server once, now, as this device's.
     func saveQueueNow()
     func cancelSleep()
@@ -331,6 +333,9 @@ public final class ConnectState {
     @ObservationIgnored private var car = false
     /// Raised by every start here and every play the person starts, so a start only goes on while it is the latest.
     @ObservationIgnored private var startGen = 0
+    /// Raised only by a new list here (the person's, a move's, a command that replaces the queue),
+    /// so a Play on the same song never cuts short the rest of a move's queue coming in.
+    @ObservationIgnored private var listGen = 0
     /// The generation of a start the strip or the server gave up on: it is stopped, not just left.
     @ObservationIgnored private var abandonedGen = -1
     /// The start in flight or last made, and the move command it came from.
@@ -431,7 +436,10 @@ public final class ConnectState {
     public func personPlayed(newList: Bool) {
         startGen += 1
         offers.personPlayed()
-        if newList { publisher.listStarted() }
+        if newList {
+            listGen += 1
+            publisher.listStarted()
+        }
     }
 
     /// A start the system made on its own (a car connecting, earbuds coming back): it never takes
@@ -447,8 +455,8 @@ public final class ConnectState {
     }
 
     /// A route the person chose without a strip, with nothing loaded here: takes a place that is
-    /// not live through take-here once online. False to fall back to resuming here.
-    public func systemResume() async -> Bool {
+    /// not live through take-here once online. `.none` to fall back to resuming here.
+    public func systemResume() async -> SystemResume {
         await offers.systemResume()
     }
 
@@ -681,7 +689,10 @@ public final class ConnectState {
     private func carryOut(_ command: ConnectCommand) async -> ConnectResult {
         let p = player
         let now = p.now
-        if command.action.replacesQueue { startGen += 1 }
+        if command.action.replacesQueue {
+            startGen += 1
+            listGen += 1
+        }
         switch command.action {
         case .loadTransfer(let load): return await takeOver(command, load)
         case .play: return now.playing ? .done : await starting { p.play() }
@@ -719,7 +730,9 @@ public final class ConnectState {
             let request = ServerPlay(ids: ids, start: min(max(startIndex, 0), ids.count - 1), positionMs: max(0, positionMs ?? 0), play: true,
                                      shuffle: shuffle)
             let gen = startGen
-            guard await playHere(request, saving: false, stillWanted: { [weak self] in self?.startGen == gen }) else {
+            let list = listGen
+            guard await playHere(request, saving: false, stillWanted: { [weak self] in self?.startGen == gen },
+                                 listWanted: { [weak self] in self?.listGen == list }) else {
                 return .failed("not_found", "Those songs aren't on this server.")
             }
             return await started()
@@ -736,7 +749,8 @@ public final class ConnectState {
             return .done
         case .playRadio(let stationId, let stationUuid):
             publisher.markRemoteStart()
-            guard await p.playStation(id: stationId, uuid: stationUuid) else {
+            let gen = startGen
+            guard await p.playStation(id: stationId, uuid: stationUuid, stillWanted: { [weak self] in self?.startGen == gen }) else {
                 return .failed("station_not_found", "This station isn't saved on the server.")
             }
             return await started()
@@ -873,16 +887,19 @@ public final class ConnectState {
             startingCommandId = nil
         }
         startGen += 1
+        listGen += 1
         let gen = startGen
+        let list = listGen
         startingGen = gen
         startLoaded = false
         let wanted: @MainActor () -> Bool = { [weak self] in self?.startGen == gen }
+        let listWanted: @MainActor () -> Bool = { [weak self] in self?.listGen == list }
         if load.play && isCommand { publisher.markRemoteStart() }
         let ends = time.monoMs() + max(0, waitMs)
         let place = { [weak self] () -> Int64 in self?.carriedPlace(load) ?? max(0, load.positionMs) }
         let start: @MainActor () async -> Bool
         if let current = load.current, current.kind == ConnectTrackKind.radio {
-            start = { await p.playStation(id: current.stationId, uuid: current.stationUuid) }
+            start = { await p.playStation(id: current.stationId, uuid: current.stationUuid, stillWanted: wanted) }
         } else {
             let ids = load.queueTrackIds.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             guard !ids.isEmpty else { return .notFound }
@@ -894,7 +911,7 @@ public final class ConnectState {
                 guard let self else { return false }
                 var request = base
                 request.positionMs = place()
-                return await self.playHere(request, saving: true, stillWanted: wanted)
+                return await self.playHere(request, saving: true, stillWanted: wanted, listWanted: listWanted)
             }
         }
         let end = await startAndWait(gen: gen, play: load.play, endsAtMono: ends, start: start)
@@ -952,9 +969,10 @@ public final class ConnectState {
         let clock = time
         let timer = Task { @MainActor [weak self] in
             do { try await clock.sleep(ms: endsAtMono - clock.monoMs()) } catch { return }
-            guard let self, self.startGen == gen else { return }
+            guard let self else { return }
+            guard self.startGen == gen else { return wait.finish(self.abandonedGen == gen ? .abandoned : .superseded) }
             self.startGen += 1
-            if self.startLoaded { self.player.stopStart() }
+            if self.startLoaded { self.stopLoadedStart() }
             wait.finish(.targetSlow)
         }
         let worker = Task { @MainActor [weak self] in
@@ -986,15 +1004,23 @@ public final class ConnectState {
         guard startingGen == startGen else { return }
         abandonedGen = startGen
         startGen += 1
-        if startLoaded { player.stopStart() }
+        if startLoaded { stopLoadedStart() }
         publisher.clearRemoteStart()
+    }
+
+    /// The queue a start was loading goes, and with it the rest of that list still to come in.
+    private func stopLoadedStart() {
+        listGen += 1
+        player.stopStart()
     }
 
     /// Plays a list here within the server's wait for the answer, however long the list: the
     /// chosen song plays alone first and the rest goes in around it after the answer, before
     /// the next command runs. A chosen song that cannot play falls back to the whole list at once.
-    /// Nothing is started or saved once `stillWanted` says no.
-    private func playHere(_ request: ServerPlay, saving: Bool, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
+    /// Nothing is started or saved once `stillWanted` says no; the rest of the list and its save
+    /// go on until a new list here (`listWanted`), whatever Play or Pause the person presses.
+    private func playHere(_ request: ServerPlay, saving: Bool, stillWanted: @escaping @MainActor () -> Bool,
+                          listWanted: @escaping @MainActor () -> Bool) async -> Bool {
         let p = player
         if request.ids.count > 1, request.ids.indices.contains(request.start) {
             var first = ServerPlay(ids: [request.ids[request.start]], start: 0, positionMs: request.positionMs, play: request.play,
@@ -1002,8 +1028,8 @@ public final class ConnectState {
             if let row = request.rows[request.start] { first.rows = [0: row] }
             if await p.playServerSongs(first, stillWanted: stillWanted) {
                 filling = Task { @MainActor in
-                    await p.fillServerSongs(request, stillWanted: stillWanted)
-                    if saving && stillWanted() { p.saveQueueNow() }
+                    await p.fillServerSongs(request, stillWanted: listWanted)
+                    if saving && listWanted() { p.saveQueueNow() }
                 }
                 return true
             }

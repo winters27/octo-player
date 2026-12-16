@@ -123,9 +123,9 @@ final class ConnectBridge {
     }
 
     /// With nothing loaded here, a route chosen without the strip (Resume from Siri or a widget)
-    /// takes a place that is not playing anywhere through take-here; false to resume here.
-    static func systemResume() async -> Bool {
-        await shared?.state.systemResume() ?? false
+    /// takes a place that is not playing anywhere through take-here; `.none` to resume here.
+    static func systemResume() async -> SystemResume {
+        await shared?.state.systemResume() ?? SystemResume.none
     }
 
     /// The strip's cache and dismissals of a server taken off the list go with it.
@@ -404,7 +404,7 @@ final class PhonePlayer: ConnectPlayer {
         let lengthMs = Int64((player.duration * 1_000).rounded())
         return ConnectSound(playing: player.isPlaying, waiting: player.isWaiting, positionMs: Int64(player.livePosition * 1_000),
                             radio: item?.isRadioStation == true, trackId: item.map { serverId($0) ?? $0.trackId }, lengthMs: max(0, lengthMs),
-                            problem: nil)
+                            problem: player.currentFailure)
     }
 
     private var slots: [QueueSlot] { player.playedSlots + player.upNextSlots }
@@ -467,8 +467,8 @@ final class PhonePlayer: ConnectPlayer {
     func play() { player.resume(byPerson: false) }
     func pause() { player.pause() }
     func pauseQuietly() { player.pauseQuietly() }
-    func next() { player.next() }
-    func previous() { player.previous() }
+    func next() { player.step(forward: true, byPerson: false) }
+    func previous() { player.step(forward: false, byPerson: false) }
     func seek(toMs: Int64) { player.seek(to: Double(toMs) / 1_000) }
     func setShuffle(_ on: Bool) { player.setShuffle(on) }
     func setRepeat(_ wire: String) { player.setRepeat(ConnectRepeat.mode(wire)) }
@@ -483,7 +483,7 @@ final class PhonePlayer: ConnectPlayer {
         let order = slots
         guard order.indices.contains(index) else { return false }
         if let trackId, reportedId(order[index]) != trackId { return false }
-        player.jump(toKey: order[index].key)
+        player.jump(toKey: order[index].key, byPerson: false)
         return true
     }
 
@@ -534,12 +534,12 @@ final class PhonePlayer: ConnectPlayer {
         return added > 0
     }
 
-    func playStation(id: String?, uuid: String?) async -> Bool {
+    func playStation(id: String?, uuid: String?, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
         guard let id, let client = session.client else { return false }
         if stations?.contains(where: { $0.id == id }) != true { stations = (try? await client.stations()) ?? stations }
         guard let saved = stations?.first(where: { $0.id == id }), let stream = saved.streamUrl, !stream.isEmpty else { return false }
-        player.playStationsHere([radioId(stream, saved.name, details: RadioDetails(coverArt: saved.coverArt ?? ""))], from: 0)
-        return true
+        return await player.playStationFromConnect(radioId(stream, saved.name, details: RadioDetails(coverArt: saved.coverArt ?? "")),
+                                                   stillWanted: stillWanted)
     }
 
     /// The server's own station for a station radio id, by its stream.

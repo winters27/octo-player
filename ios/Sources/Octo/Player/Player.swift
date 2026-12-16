@@ -149,6 +149,8 @@ final class Player {
     @ObservationIgnored private let queueStore = QueueStore(rows: QueueFile.standard, parked: ParkedQueues(PlayerTexts()))
     @ObservationIgnored private let shared: PlayerShared
     @ObservationIgnored private var failuresInARow = 0
+    /// The queue entry that last failed to play, and why in words.
+    @ObservationIgnored private var lastFailure: (entryId: String, words: String)?
     @ObservationIgnored private var waitingForConnection = false
     @ObservationIgnored private nonisolated let onlineObserver = Mutex<UUID?>(nil)
     /// The queue entry last opened again because the server began sending another file for it.
@@ -211,6 +213,7 @@ final class Player {
             guard let self, !self.engine.queue.isEmpty else { return nil }
             return (self.queueSnapshot(), self.engine.queue.items)
         }
+        serverQueue.isPlaying = { [weak self] in self?.engine.isPlaying ?? false }
         tracker = PlayTracker(
             started: { [weak self] trackId in self?.announceNowPlaying(trackId) },
             record: { [weak self] trackId, startedAt, heardMs, durationMs in
@@ -929,13 +932,13 @@ final class Player {
     /// A route the person chose without the strip (Resume from Siri, a widget or a shortcut): a
     /// song loaded here plays at once; with nothing loaded, the music last played on another
     /// device that plays nowhere now is taken here. False when there was nothing to take, so the
-    /// caller falls back to its own start.
+    /// caller falls back to its own start; a newer play that took over meanwhile is not that.
     func resumeOrTakeElsewhere() async -> Bool {
         if !engine.queue.isEmpty {
             resume()
             return true
         }
-        return await ConnectBridge.systemResume()
+        return await ConnectBridge.systemResume() != SystemResume.none
     }
 
     /// A queue coming back is paused anyway, so a pause never waits.
@@ -983,41 +986,36 @@ final class Player {
 
     /// Next always moves on, even when repeating one song. On a live station it is the next
     /// station of its list, and nothing at the last one.
-    func next() {
-        whenRestored { [weak self] in
-            guard let self else { return }
-            if let lineup = self.lineup {
-                if let next = lineup.next { self.jump(to: next) }
-                return
-            }
-            self.engine.next()
-        }
-    }
+    func next() { step(forward: true, byPerson: true) }
 
     /// Back to the start of the song, or to the one before when the song has barely begun. On a
     /// live station it is the station before in its list, and nothing at the first one.
-    func previous() {
+    func previous() { step(forward: false, byPerson: true) }
+
+    /// Next or previous; `byPerson` is false when another device asked for it.
+    func step(forward: Bool, byPerson: Bool) {
         whenRestored { [weak self] in
             guard let self else { return }
             if let lineup = self.lineup {
-                if let previous = lineup.previous { self.jump(to: previous) }
+                if let station = forward ? lineup.next : lineup.previous { self.jump(to: station, byPerson: byPerson) }
                 return
             }
-            self.engine.previous()
+            if forward { self.engine.next() } else { self.engine.previous() }
         }
     }
 
-    /// Plays the song at a queue position.
-    func jump(to position: Int) {
+    /// Plays the song at a queue position. Started from a pause by the person, it is their play.
+    func jump(to position: Int, byPerson: Bool = true) {
         guard engine.queue.items.indices.contains(position) else { return }
+        if byPerson && !engine.playWhenReady { ConnectBridge.personPlayed(newList: false) }
         engine.seek(to: position)
         if !engine.playWhenReady { engine.play() }
     }
 
     /// Plays the queue entry with this key.
-    func jump(toKey key: String) {
+    func jump(toKey key: String, byPerson: Bool = true) {
         guard let slot = (upNextSlots + playedSlots).first(where: { $0.key == key }) else { return }
-        jump(to: slot.index)
+        jump(to: slot.index, byPerson: byPerson)
     }
 
     /// Moves to `seconds` into the song. A live station cannot be moved through.
@@ -1445,6 +1443,26 @@ final class Player {
         return items.count
     }
 
+    /// Plays a station another device sent, alone, as that device's start and never the person's;
+    /// nothing changes here when the start is no longer wanted once the station is looked up.
+    func playStationFromConnect(_ id: String, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
+        guard let song = radioSong(id) else { return false }
+        let items = await playable.items([song], source: .played(nil)).compactMap { $0 }
+        guard !items.isEmpty, stillWanted() else { return false }
+        clearRadioSession()
+        radioSeed = nil
+        waitingForConnection = false
+        headset.forgetLoss()
+        engine.setQueue(items, startIndex: 0, shuffled: false, play: true)
+        return true
+    }
+
+    /// Why the song now current failed to play, while it is still the current one.
+    var currentFailure: String? {
+        guard let failure = lastFailure, failure.entryId == engine.currentItem?.entryId else { return nil }
+        return failure.words
+    }
+
     /// Puts the songs another device sent around the one at `around`, which `playFromConnect`
     /// started alone, then its shuffle. Nothing when another song plays by then.
     func fillFromConnect(_ songs: [Song], around start: Int, shuffle: Bool?, stillWanted: @escaping @MainActor () -> Bool) async {
@@ -1489,6 +1507,7 @@ final class Player {
             guard let self else { return }
             if state == .ready {
                 self.failuresInARow = 0
+                self.lastFailure = nil
                 self.waitingForConnection = false
             }
             if state == .ended { self.stopPlaybackReports() }
@@ -1635,6 +1654,7 @@ final class Player {
     private func skip(_ item: QueueItem, _ error: PlayError) {
         let why = item.isRadioStation ? stationFailureWords(error) : playFailureOf(error, outside: item.isFind).words
         let title = item.title.trimmingCharacters(in: .whitespaces).isEmpty ? "a song" : item.title
+        if let entry = item.entryId { lastFailure = (entry, why) }
         failuresInARow += 1
         if item.isRadioStation || failuresInARow >= engine.queue.count || engine.queue.nextForSkip == nil {
             announce(stoppedLine(title, why))
@@ -1953,7 +1973,8 @@ final class Player {
         }
         // Bringing the queue back is not a change for the server's copy of it.
         serverQueue.restored(OctoKit.QueueSnapshot(trackIds: kept.map(\.trackId), shuffleOrder: order ?? [], index: point.index,
-                                                   positionMs: point.positionMs, repeatMode: saved.repeatMode, shuffle: saved.shuffle))
+                                                   positionMs: point.positionMs, repeatMode: saved.repeatMode, shuffle: saved.shuffle),
+                             items: kept)
         engine.restoreQueue(kept, order: order, index: point.index, positionMs: point.positionMs,
                             repeatMode: RepeatMode(rawValue: saved.repeatMode) ?? .off, shuffle: saved.shuffle)
         publishQueue()

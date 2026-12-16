@@ -284,8 +284,6 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             self?.localeChanged()
         }
 
-        // Music on another device leads Quick Play; a new song there in the same listening
-        // session rebuilds nothing.
         connectWatch?.stop()
         connectWatch = Watch({ ConnectBridge.shared?.state.offers.offer.key ?? "" }) { [weak self] _ in
             guard let self, !self.stopped else { return }
@@ -606,9 +604,6 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         let hasPlayable = online ? (await library.trackCount() > 0) : !localTracks.isEmpty
         guard !stopped else { return }
 
-        // Quick Play actions: music on another device to continue here first, then Queue Resume
-        // when paused with a queue, then Liked Songs, Shuffle all, Recently added, Album mix, and
-        // Downloaded.
         var quickItems: [CPListTemplateItem] = []
         if let lead = connectRow() { quickItems.append(lead) }
         if let currentItem = player.currentItem {

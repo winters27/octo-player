@@ -537,6 +537,77 @@ import Testing
         #expect(r.player.calls.contains("station st1"))
     }
 
+    @Test func aPersonsPlayDuringARadioMovesLookupAnswersSupersededAndPlaysNoStation() async {
+        let r = Rig()
+        let gate = ConnectGate()
+        r.player.lookupGate = gate
+        await r.online()
+        let station = ConnectNowPlaying(title: "KEXP", kind: ConnectTrackKind.radio, stationId: "st1")
+        r.command("m", .loadTransfer(ConnectLoadTransfer(current: station, play: true)))
+        await drainMain()
+        r.state.personPlayed(newList: true)
+        gate.open()
+        _ = await r.untilAnswered()
+        #expect(r.transport.acks.first?.code == ConnectErrorCode.superseded)
+        #expect(!r.player.calls.contains("station st1"))
+    }
+
+    @Test func aPersonsPlayWhileALookupHangsIsAnsweredSupersededWhenTheMovesTimeIsUp() async {
+        let r = Rig()
+        let gate = ConnectGate()
+        r.player.lookupGate = gate
+        await r.online()
+        r.command("m", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s1"], play: true, expiresAtServerMs: 52_500)))
+        await drainMain()
+        await r.time.advance(500)
+        r.state.personPlayed(newList: true)
+        let spent = await r.untilAnswered()
+        #expect(spent <= 2_250)
+        #expect(r.transport.acks.first?.code == ConnectErrorCode.superseded)
+        #expect(r.player.stops == 0)
+        gate.open()
+        await r.time.advance(500)
+        #expect(r.player.played.isEmpty)
+    }
+
+    @Test func aPlayPressedWhileAPausedMovesQueueComesInKeepsTheWholeQueue() async {
+        let r = Rig()
+        r.player.time = r.time
+        r.player.resolveMsPerSong = 1_000
+        r.player.unresolved = ["s1", "s3", "s4"]
+        await r.online()
+        r.command("m", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s1", "s2", "s3", "s4"], startIndex: 1, play: false)))
+        _ = await r.untilAnswered()
+        #expect(r.transport.acks.first?.ok == true)
+        #expect(r.player.filled.isEmpty)
+        r.state.personPlayed(newList: false)
+        r.player.play()
+        await r.time.advance(4_000)
+        #expect(r.player.filled.first?.ids == ["s1", "s2", "s3", "s4"])
+        #expect(r.player.now.queue.count == 4)
+        #expect(await eventually { r.player.saves == 1 })
+    }
+
+    @Test func aNewListDuringAMovesFillDropsTheRestOfTheMovedQueue() async {
+        let r = Rig()
+        r.player.time = r.time
+        r.player.resolveMsPerSong = 1_000
+        r.player.unresolved = ["s1", "s3"]
+        await r.online()
+        r.command("m", .loadTransfer(ConnectLoadTransfer(queueTrackIds: ["s1", "s2", "s3"], startIndex: 1, play: false)))
+        _ = await r.untilAnswered()
+        r.state.personPlayed(newList: true)
+        await r.time.advance(3_000)
+        #expect(r.player.filled.isEmpty)
+        #expect(r.player.saves == 0)
+    }
+
+    @Test func aMoveThatTookTooLongSaysSoInItsOwnWords() {
+        let en = OctoStrings.shared.forLocale(.en)
+        #expect(ConnectWords.moveFailed(en, ConnectErrorCode.targetSlow, to: "PC", from: "iPhone")
+            == "PC took too long to start, so the music stayed where it was.")
+    }
+
     @Test func aTakeHerePlannedHereClaimsTheMusicAndSkipsTheMovesTimer() async {
         let r = Rig()
         await r.online()

@@ -203,10 +203,38 @@ public func isOwnSaveByContent(_ remote: RemoteQueue?, sentIds: [String], sentIn
     return remote.index == sentIndex && remote.songs.map(\.id) == sentIds
 }
 
-/// When a phone saves its queue while it plays: the 60 s floor applies only while Connect is not
-/// online, and only once that long has passed since the last save.
-public func floorSaveDue(playing: Bool, connectOnline: Bool, lastSaveMs: Int64, nowMs: Int64, floorMs: Int64 = floorSavePhoneMs) -> Bool {
-    playing && !connectOnline && nowMs - lastSaveMs >= floorMs
+/// When a phone's queue saves may go: one at a time, a save still owed once none is running, and
+/// the floor while it plays with Connect not online, counted from when the floor last fired or a
+/// save last reached the server, so a floor whose save fails waits its turn like one that went
+/// through. The floor waits while the network is down; the owed save goes when it comes back.
+public struct QueueSaveGate: Sendable, Equatable {
+    public private(set) var running = 0
+    public private(set) var floorFromMs: Int64 = 0
+
+    public init() {}
+
+    public var saving: Bool { running > 0 }
+
+    /// A save that failed or never began is sent again only while no other save runs.
+    public var mayRetryOwed: Bool { !saving }
+
+    public mutating func began() {
+        running += 1
+    }
+
+    public mutating func ended(reachedServerAtMs: Int64?) {
+        running = max(0, running - 1)
+        if let reachedServerAtMs { floorFromMs = max(floorFromMs, reachedServerAtMs) }
+    }
+
+    /// Whether the floor fires now; when it does, the next one is a floor's length away whatever
+    /// its save comes to.
+    public mutating func floorFires(playing: Bool, connectOnline: Bool, networkOnline: Bool, nowMs: Int64,
+                                    floorMs: Int64 = floorSavePhoneMs) -> Bool {
+        guard playing, !connectOnline, networkOnline, !saving, nowMs - floorFromMs >= floorMs else { return false }
+        floorFromMs = nowMs
+        return true
+    }
 }
 
 /// The phone's queue as a queue for the server. Songs the server does not have are left out.

@@ -144,10 +144,54 @@ import Testing
     }
 
     @Test func floorSavesOnlyWhileConnectIsNotOnline() {
-        #expect(floorSaveDue(playing: true, connectOnline: false, lastSaveMs: 0, nowMs: 60_000))
-        #expect(!floorSaveDue(playing: true, connectOnline: false, lastSaveMs: 0, nowMs: 59_999))
-        #expect(!floorSaveDue(playing: true, connectOnline: true, lastSaveMs: 0, nowMs: 600_000))
-        #expect(!floorSaveDue(playing: false, connectOnline: false, lastSaveMs: 0, nowMs: 600_000))
+        var gate = QueueSaveGate()
+        let early = gate.floorFires(playing: true, connectOnline: false, networkOnline: true, nowMs: 59_999)
+        let online = gate.floorFires(playing: true, connectOnline: true, networkOnline: true, nowMs: 600_000)
+        let paused = gate.floorFires(playing: false, connectOnline: false, networkOnline: true, nowMs: 600_000)
+        let due = gate.floorFires(playing: true, connectOnline: false, networkOnline: true, nowMs: 600_000)
+        #expect(!early)
+        #expect(!online)
+        #expect(!paused)
+        #expect(due)
+    }
+
+    @Test func aFloorWhoseSavesKeepFailingFiresOncePerMinuteNotEveryTick() {
+        var gate = QueueSaveGate()
+        var fired = 0
+        var now: Int64 = 60_000
+        while now < 60_000 + 10 * 60_000 {
+            if gate.floorFires(playing: true, connectOnline: false, networkOnline: true, nowMs: now) {
+                fired += 1
+                gate.began()
+                gate.ended(reachedServerAtMs: nil)
+            }
+            now += 1_250
+        }
+        #expect(fired == 10)
+    }
+
+    @Test func theFloorWaitsWhileOffTheNetworkOrWhileASaveRuns() {
+        var gate = QueueSaveGate()
+        let offNetwork = gate.floorFires(playing: true, connectOnline: false, networkOnline: false, nowMs: 600_000)
+        #expect(!offNetwork)
+        gate.began()
+        let whileSaving = gate.floorFires(playing: true, connectOnline: false, networkOnline: true, nowMs: 600_000)
+        #expect(!whileSaving)
+        #expect(!gate.mayRetryOwed)
+        gate.ended(reachedServerAtMs: 600_000)
+        #expect(gate.mayRetryOwed)
+        let soon = gate.floorFires(playing: true, connectOnline: false, networkOnline: true, nowMs: 659_999)
+        let minuteOn = gate.floorFires(playing: true, connectOnline: false, networkOnline: true, nowMs: 660_000)
+        #expect(!soon)
+        #expect(minuteOn)
+    }
+
+    @Test func aFailedSaveLeavesTheOwedSaveFreeToGoAgain() {
+        var gate = QueueSaveGate()
+        gate.began()
+        gate.ended(reachedServerAtMs: nil)
+        #expect(gate.mayRetryOwed)
+        #expect(gate.running == 0)
     }
 
     @Test func aServerWithoutOctoChangedIsKnownByWhatWasSent() {

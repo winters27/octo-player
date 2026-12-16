@@ -341,7 +341,9 @@ final class FakeConnectPlayer: ConnectPlayer {
         return !ids.isEmpty
     }
 
-    func playStation(id: String?, uuid: String?) async -> Bool {
+    func playStation(id: String?, uuid: String?, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
+        if let lookupGate { await lookupGate.wait() }
+        guard stillWanted() else { return false }
         calls.append("station \(id ?? uuid ?? "")")
         guard id != nil else { return false }
         now.loaded = true

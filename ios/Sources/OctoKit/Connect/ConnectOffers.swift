@@ -181,6 +181,12 @@ public struct OfferNotice: Sendable, Equatable {
 
 public let offerCantReach = "cant_reach"
 
+/// How a strip-less resume ended: the music was taken here, a newer play took over, or there
+/// was nothing to take.
+public enum SystemResume: Sendable, Equatable {
+    case taken, superseded, none
+}
+
 /// The catalog key for the take-here notices the strip has words of its own for, else nil.
 public func offerNoticeKey(_ code: String) -> String? {
     switch code {
@@ -300,7 +306,6 @@ public func musicPlaysElsewhere(_ input: OfferInput) -> Bool {
 @Observable
 public final class ConnectOffers {
     public static let tickMs: Int64 = 1_000
-    public static let tickIdleMs: Int64 = 60_000
     public static let onlinePollMs: Int64 = 50
     private static let here = MovingTo(name: nil)
 
@@ -342,20 +347,31 @@ public final class ConnectOffers {
         controller.addViewListener { [weak self] in self?.viewed($0) }
         controller.addStatusListener { [weak self] in self?.statusChanged($0) }
         statusChanged(controller.status)
-        startTicking()
+    }
+
+    deinit {
+        ticker?.cancel()
     }
 
     private var time: ConnectTime { controller.time }
 
-    private var busy: Bool { status != .online || moving != nil || pending != nil }
+    /// Whether the strip is ticking now: only while Connect is on and not online, so held and
+    /// cached places turn not live on time.
+    public var ticking: Bool { ticker != nil }
 
-    private func startTicking() {
+    private func syncTicker() {
+        guard connect && status != .online else {
+            ticker?.cancel()
+            ticker = nil
+            return
+        }
+        guard ticker == nil else { return }
         let clock = time
         ticker = Task { [weak self] in
             while !Task.isCancelled {
-                let every = (self?.busy ?? false) ? Self.tickMs : Self.tickIdleMs
-                do { try await clock.sleep(ms: every) } catch { return }
-                self?.refresh()
+                do { try await clock.sleep(ms: Self.tickMs) } catch { return }
+                guard let self else { return }
+                self.refresh()
             }
         }
     }
@@ -379,6 +395,7 @@ public final class ConnectOffers {
             cached = nil
             if let store { Task.detached { store.deleteCache() } }
         }
+        syncTicker()
         refresh()
     }
 
@@ -517,15 +534,20 @@ public final class ConnectOffers {
     }
 
     /// A route the person chose without a strip (a widget, a voice request) with nothing loaded
-    /// here: once Connect is online, takes a place that is not live through take-here. False when
-    /// there is none or it did not start, so the caller falls back to resuming here.
-    public func systemResume() async -> Bool {
-        guard connect, hasPlaces else { return false }
+    /// here: once Connect is online, takes a place that is not live through take-here. `.none`
+    /// when there is none or it did not start, so the caller falls back to resuming here;
+    /// `.superseded` when a newer play or tap took over meanwhile, so the caller starts nothing.
+    public func systemResume() async -> SystemResume {
+        guard connect, hasPlaces else { return .none }
         cancelPending()
         let gen = generation
-        if status != .online, !(await awaitOnline()) { return false }
-        guard gen == generation, case .resume(let place, let live, _) = deriveOffer(input()), !live else { return false }
-        return await take(gen, base: place.baseDeviceId, session: nil, shownTrackId: place.trackId, liveDeviceId: nil, name: place.name)
+        if status != .online, !(await awaitOnline()) { return gen == generation ? .none : .superseded }
+        guard gen == generation else { return .superseded }
+        guard case .resume(let place, let live, _) = deriveOffer(input()), !live else { return .none }
+        if await take(gen, base: place.baseDeviceId, session: nil, shownTrackId: place.trackId, liveDeviceId: nil, name: place.name) {
+            return .taken
+        }
+        return gen == generation ? .none : .superseded
     }
 
     /// Whether music plays on another install as far as this device knows.
@@ -704,6 +726,7 @@ public final class ConnectOffers {
         }
         if mapped == .online { notOnlineSince = nil }
         status = mapped
+        syncTicker()
         refresh()
     }
 

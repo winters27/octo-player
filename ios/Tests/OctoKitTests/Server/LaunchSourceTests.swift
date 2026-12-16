@@ -413,7 +413,12 @@ import Testing
         let parts = try Self.code(at: "Octo/App/AppParts.swift", in: sources)
         let handOver = try #require(Self.block("switch held", in: parts))
         #expect(Self.inside(handOver) == [
-            "case .resume?: player.resume()",
+            "case .resume?:",
+            "switch ConnectBridge.carPlayStart() {",
+            "case .hold: break",
+            "case .car: player.resume(byPerson: false)",
+            "case .person: player.resume()",
+            "}",
             "case .pause?: player.pause()",
             "case .next?: player.next()",
             "case .previous?: player.previous()",

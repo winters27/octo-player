@@ -38,7 +38,8 @@ import Testing
         }
     }
 
-    final class Box<T>: @unchecked Sendable {
+    @MainActor
+    final class Box<T> {
         var value: T
         init(_ value: T) { self.value = value }
     }

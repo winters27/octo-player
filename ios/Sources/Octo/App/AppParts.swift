@@ -135,7 +135,12 @@ final class AppParts {
         // held play or play or pause resumes: nothing played before the parts, and a toggle with
         // an empty queue would shuffle the whole library.
         switch held {
-        case .resume?: player.resume()
+        case .resume?:
+            switch ConnectBridge.carPlayStart() {
+            case .hold: break
+            case .car: player.resume(byPerson: false)
+            case .person: player.resume()
+            }
         case .pause?: player.pause()
         case .next?: player.next()
         case .previous?: player.previous()
