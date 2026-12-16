@@ -305,7 +305,7 @@ struct AlbumView: View {
             .padding(.top, 4)
             FactsLine(facts: fullDetails(album))
                 .padding(.top, 6)
-            if fillInShown { FillInLineView(line: fillInLine) }
+            if fillInShown && (fillInLine != nil || finds.isEmpty) { FillInLineView(line: fillInLine) }
             HStack(spacing: 8) {
                 PlayShuffle(enabled: !listed.isEmpty) {
                     actions.play(listed, source: album.title)
@@ -467,7 +467,8 @@ enum TopSongsKept {
 }
 
 /// The fill-in's quiet line under an album's details, read out when it changes. With no line (the
-/// songs came) it keeps its space, so nothing below it moves.
+/// songs came) it keeps its space, so nothing below it moves, unless the library note under the
+/// details has taken that space.
 private struct FillInLineView: View {
     let line: String?
 

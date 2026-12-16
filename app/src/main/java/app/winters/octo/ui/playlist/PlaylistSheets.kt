@@ -405,7 +405,10 @@ fun PlaylistSheetsHost(
                             sheets.close()
                         })
                     }
-                    if (sheet.canDownload) {
+                    val keptNow = sheet.id in keep.prefs.collectAsStateWithLifecycle().value.keptPlaylists
+                    val liveCounts by remember(sheet.id) { keep.playlistCounts(sheet.id) }.collectAsStateWithLifecycle(null)
+                    val offersDownloadNow = if (sheet.keep) offersDownload(keptNow, liveCounts) else sheet.canDownload
+                    if (offersDownloadNow) {
                         GlassMenuAction(OctoIcons.Download, OctoStrings.t("action.download"), onClick = {
                             vm.download(sheet.id)
                             keep.retryPlaylistFailed(sheet.id)

@@ -887,7 +887,7 @@ private fun AlbumTop(
         more = more,
         moreSlot = true,
         fillInLine = if (outsideShown) albumFillInLine(fillIn) else null,
-        fillInSpace = outsideShown && fillInSeen,
+        fillInSpace = outsideShown && fillInSeen && (note == null || albumFillInLine(fillIn) != null),
     )
 }
 
@@ -909,7 +909,7 @@ internal fun FillInSlotRow(track: Int) {
 
 // The fill-in's quiet line under an album's details, read out when it
 // changes. With no line (the songs came) it keeps its space, so nothing
-// below it moves.
+// below it moves, unless the library note in the details has taken that space.
 @Composable
 private fun FillInLine(line: String?) {
     Text(
