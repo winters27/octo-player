@@ -993,7 +993,10 @@ struct PlaylistsView: View {
         .inlineTitle("Playlists")
         .barClearance()
         .libraryRefreshable {}
-        .task { sync.syncAgain() }
+        .task {
+            sync.syncAgain()
+            state.data.playlists.freshen()
+        }
         .task(id: library.stamp(.playlists, .library)) {
             let all = await library.playlists()
             var ids: [String: String] = [:]
@@ -1298,6 +1301,7 @@ struct PlaylistPage: View {
             guard let summary else { return }
             actions.remove(picked.compactMap { Int64($0.key) }, from: summary)
         } : nil)
+        .task(id: id) { state.data.playlists.freshen() }
         .task(id: "\(id)|\(library.stamp(.playlists, .library))") { await readPage() }
     }
 
@@ -1359,10 +1363,10 @@ struct PlaylistPage: View {
             track: row.track,
             context: SongMenuContext(playlistId: playlist.id, playlistItemId: takesOut(playlist) ? row.itemId : nil, selectKey: String(row.itemId)),
             selectKey: String(row.itemId),
-            swipe: reordering || !takesOut(playlist) ? .none : .remove {
+            swipe: reordering ? .none : (takesOut(playlist) ? .remove {
                 rows.removeAll { $0.itemId == row.itemId }
                 actions.remove([row.itemId], from: playlist)
-            }
+            } : .queue)
         ) {
             actions.play(rows.map(\.track), from: position, source: playlist.name)
         }

@@ -175,8 +175,7 @@ public final class PlaylistSteps {
             let upkeep = upkeepMark(playlist.octoUpkeep, kind: playlist.octoUpkeepKind)
             if upkeep != row.upkeep { try? await store.markUpkeep(row.id, upkeep: upkeep) }
             if playlist.octoImport != row.octoImport { try? await store.markImport(row.id, playlist.octoImport) }
-            let readOnly = readOnlyIds.contains(serverId)
-            if readOnly != row.serverReadOnly { try? await store.markServerReadOnly(row.id, readOnly) }
+            if readOnlyIds.contains(serverId) && !row.serverReadOnly { try? await store.markServerReadOnly(row.id, true) }
         }
         // Which of them the server lists as the family's, and what this listener may do with each.
         let familyRows = keep.filter { isFamilyPlaylist(owner: $0.owner, username: server.username, octoFamily: $0.octoFamily) }

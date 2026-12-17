@@ -118,6 +118,10 @@ class PlaylistViewModel @AssistedInject constructor(
     val publicPlaylists: StateFlow<Map<String, Boolean>> = sync.publicPlaylists
     val hiddenPersonalCounts: StateFlow<Map<String, Int>> = sync.hiddenPersonalCounts
 
+    init {
+        store.freshen()
+    }
+
     // Whether songs can be taken out of this playlist here: not from a read-only
     // server playlist, an imported copy, or a family playlist unless allowed.
     fun takesOut(playlist: PlaylistEntity): Boolean =
@@ -331,8 +335,8 @@ fun PlaylistScreen(
                                         trailing = if (selecting || playlist.family || playlist.octoImport || playlist.serverReadOnly) null else ({ DragHandle(Modifier.draggableHandle(onDragStopped = { drop() })) }),
                                         menuContext = SongMenuContext(playlistId = playlist.id, playlistItemId = entry.key.id.toLong().takeIf { takesOut }),
                                         selectKey = entry.key.id,
-                                        // A swipe left takes the song out here.
-                                        queueSwipe = false,
+                                        // A swipe left takes the song out when editable; on read-only lists, swipe right queues it.
+                                        queueSwipe = !takesOut,
                                     ) { vm.play(entry) }
                                 }
                             }

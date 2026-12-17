@@ -87,6 +87,7 @@ import app.winters.octo.ui.livelists.nothingToCopy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -200,6 +201,9 @@ class PlaylistSheetsViewModel @Inject constructor(
     }
     val playlists: StateFlow<List<PlaylistSummary>> =
         store.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val playlistsLoaded: StateFlow<Boolean> =
+        store.playlists.map { true }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     // Whether folders are offered, and the folders.
     val folderView: StateFlow<FolderView> =
@@ -560,6 +564,7 @@ fun PlaylistPickerPage(
     start: String? = null,
 ) {
     val all by vm.playlists.collectAsStateWithLifecycle()
+    val loaded by vm.playlistsLoaded.collectAsStateWithLifecycle()
     val recent by vm.recentIds.collectAsStateWithLifecycle()
     val folders by vm.folderView.collectAsStateWithLifecycle()
     // Songs found online among what the add brings: the upkeep lists that
@@ -599,11 +604,15 @@ fun PlaylistPickerPage(
         }
         Unit
     }
-    LaunchedEffect(start, offered) {
+    LaunchedEffect(start, offered, loaded) {
         if (started) return@LaunchedEffect
-        val playlist = offered.firstOrNull { it.id == start } ?: return@LaunchedEffect
-        started = true
-        tap(playlist)
+        val playlist = offered.firstOrNull { it.id == start }
+        if (playlist != null) {
+            started = true
+            tap(playlist)
+        } else if (loaded) {
+            started = true
+        }
     }
     asking?.let { (playlist, counts, plan) ->
         ConfirmAgain(

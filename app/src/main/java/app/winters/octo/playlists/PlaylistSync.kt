@@ -287,8 +287,7 @@ class PlaylistSync @Inject constructor(
                 user.markUpkeep(row.id, playlist.octoUpkeep, playlist.octoUpkeepKind)
             }
             if (playlist.octoImport != row.octoImport) user.markImport(row.id, playlist.octoImport)
-            val readOnly = playlist.id in readOnlyIds
-            if (readOnly != row.serverReadOnly) user.markServerReadOnly(row.id, readOnly)
+            if (playlist.id in readOnlyIds && !row.serverReadOnly) user.markServerReadOnly(row.id, true)
         }
         // Which of them the server lists as the family's, and what the
         // listener may do with each.
