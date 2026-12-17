@@ -33,6 +33,7 @@ import app.winters.octo.catalog.PlaylistRowView
 import app.winters.octo.catalog.PlaylistSummary
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.catalog.WorkOwners
+import app.winters.octo.catalog.withListedArtists
 import app.winters.octo.playlists.PlaylistFolderStore
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.elevation3
@@ -317,7 +318,7 @@ fun PlaylistScreen(
                                         ),
                                 ) {
                                     SongRow(
-                                        entry.row.track,
+                                        remember(entry.row) { entry.row.track.withListedArtists(entry.row.artistCredits) },
                                         // No moving songs while picking them, or in a family playlist.
                                         trailing = if (selecting || playlist.family || playlist.octoImport) null else ({ DragHandle(Modifier.draggableHandle(onDragStopped = { drop() })) }),
                                         menuContext = SongMenuContext(playlistId = playlist.id, playlistItemId = entry.key.id.toLong().takeIf { takesOut }),

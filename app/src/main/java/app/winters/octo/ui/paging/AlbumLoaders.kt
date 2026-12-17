@@ -12,6 +12,7 @@ import app.winters.octo.catalog.ListsDao
 import app.winters.octo.catalog.NotEnoughSpace
 import app.winters.octo.catalog.SpaceFor
 import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.catalog.withListedArtists
 import app.winters.octo.catalog.deleteOwned
 import app.winters.octo.catalog.findId
 import app.winters.octo.catalog.isFind
@@ -90,7 +91,7 @@ fun albumCopyLoader(dao: ListsDao, owner: String, keepGone: Boolean = false): Pa
         arrayOf("lists_album_entry", "track", "online_song"),
         SqlOrder.rows(),
         songsOnce = true,
-        rowOf = { it.withNumbers() },
+        rowOf = { it.track.withListedArtists(it.artistCredits) },
         idOf = { it.id },
         // The small check: both parts' rows in one statement, each keyed by
         // the part it is in (a listing row has no album order).
@@ -101,8 +102,6 @@ fun albumCopyLoader(dao: ListsDao, owner: String, keepGone: Boolean = false): Pa
         },
     )
 }
-
-private fun AlbumEntryView.withNumbers(): TrackEntity = track
 
 // The album on the signed-in server that most of a library album's songs
 // came from: its songs are walked a page at a time and each page's server

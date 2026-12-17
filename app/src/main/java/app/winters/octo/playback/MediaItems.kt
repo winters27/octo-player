@@ -24,6 +24,7 @@ private const val ART_SCHEME = "octo-art"
 const val EXTRA_ARTWORK = "app.winters.octo.artwork"
 const val EXTRA_ALBUM_ID = "app.winters.octo.albumId"
 const val EXTRA_ARTIST_ID = "app.winters.octo.artistId"
+internal const val EXTRA_ARTIST_LINE = "app.winters.octo.artistLine"
 const val EXTRA_MIME = "app.winters.octo.mime"
 const val EXTRA_ALBUM_ORDER = "app.winters.octo.albumOrder"
 internal const val EXTRA_DOWNLOAD_SOURCE_ID = "app.winters.octo.downloadSourceId"
@@ -65,6 +66,7 @@ fun TrackEntity.toMediaItem(
     sniffed: Boolean = false,
     downloadSourceId: String? = null,
     downloadServerId: String? = null,
+    artistLine: String? = null,
 ): MediaItem =
     MediaItem.Builder()
         .setMediaId(id)
@@ -88,6 +90,7 @@ fun TrackEntity.toMediaItem(
                         putString(EXTRA_ARTWORK, artwork)
                         putString(EXTRA_ALBUM_ID, albumId)
                         putString(EXTRA_ARTIST_ID, artistId)
+                        if (artistLine != null) putString(EXTRA_ARTIST_LINE, artistLine)
                         putString(EXTRA_MIME, mimeType)
                         putInt(EXTRA_ALBUM_ORDER, albumOrder)
                         if (downloadSourceId != null) putString(EXTRA_DOWNLOAD_SOURCE_ID, downloadSourceId)

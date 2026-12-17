@@ -10,6 +10,7 @@ import app.winters.octo.catalog.NotEnoughSpace
 import app.winters.octo.catalog.ServerDirView
 import app.winters.octo.catalog.SpaceFor
 import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.catalog.withListedArtists
 import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.catalog.WriteLabels
 import app.winters.octo.catalog.bindAll
@@ -386,7 +387,7 @@ class LevelSongsLoader internal constructor(private val db: CatalogDatabase, val
         arrayOf(LEVEL_TABLE, "track", "online_song"),
         SqlOrder.rows(),
         songsOnce = true,
-        rowOf = { it.song!! },
+        rowOf = { it.song!!.withListedArtists(it.artistCredits) },
         idOf = { it.id },
         smallRows = { sql, args -> dao.serverDirRows(rawQuery(sql, args)) },
         smallKey = keyOf,
@@ -469,7 +470,8 @@ private fun folderKey(id: String) = FOLDER_KEY + id
 private fun ServerDirView.keyId(): String = if (kind == LEVEL_FOLDER) folderKey(dirId) else song?.id.orEmpty()
 
 private fun ServerDirView.row(): LevelRow =
-    song?.takeIf { kind == LEVEL_SONG }?.let(LevelRow::Song) ?: LevelRow.Folder(DirectoryRef(dirId, name, coverArt = coverArt, songCount = songCount))
+    song?.takeIf { kind == LEVEL_SONG }?.let { LevelRow.Song(it.withListedArtists(artistCredits)) }
+        ?: LevelRow.Folder(DirectoryRef(dirId, name, coverArt = coverArt, songCount = songCount))
 
 sealed interface ServerName {
     data object Unknown : ServerName

@@ -76,14 +76,18 @@ class OnlineLoaderTest {
     @Test
     fun aServerListKeepsTheArtistsOfAnOutsideSong() = timed(60) {
         listing["duet"] = Song(
-            "duet", title = "Duet", artist = "A, B", artistId = "band", isExternal = true,
+            "duet", title = "Duet", artist = "A", artistId = "a", isExternal = true,
             artists = listOf(ArtistRef("a", "A"), ArtistRef("b", "B")),
         )
         server.lists["L"] = listOf("duet")
         val reads = db.serverReads(server)
         runBlocking {
-            reads.read(ServerListKind.List, "L", WorkOwners.marked("vm:1"))
+            val owner = WorkOwners.marked("vm:1")
+            reads.read(ServerListKind.List, "L", owner)
             val row = db.onlineDao().song("find:duet")!!
+            assertEquals("A", row.artist)
+            assertEquals("A, B", reads.loader(owner).after(null, 1).single().row.artist)
+            assertEquals("A, B", reads.loader(owner).small()!!.single().row.artist)
             assertEquals(server.songs.getValue("duet").artists, row.artistCredits.readCredits())
             assertEquals("", row.asTrack().artistId)
             assertEquals(0, server.calls.count { it == "getSong" })

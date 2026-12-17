@@ -45,6 +45,7 @@ import app.winters.octo.catalog.ServerHeadEntity
 import app.winters.octo.catalog.SongIdentity
 import app.winters.octo.catalog.SpaceFor
 import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.catalog.withListedArtists
 import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.catalog.WriteLabels
 import app.winters.octo.catalog.bindAll
@@ -1006,7 +1007,7 @@ class ServerRowsLoader internal constructor(
         arrayOf("server_entry", "track", "online_song"),
         SqlOrder.rows(),
         songsOnce = true,
-        rowOf = { it.track },
+        rowOf = { it.track.withListedArtists(it.artistCredits) },
         idOf = { it.id },
         smallRows = { sql, args -> db.listsDao().albumRows(rawQuery(sql, args)) },
         smallKey = keyOf,

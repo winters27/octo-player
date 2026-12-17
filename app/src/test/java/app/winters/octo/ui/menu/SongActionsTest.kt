@@ -79,6 +79,19 @@ class SongActionsTest {
     }
 
     @Test
+    fun theQueueAndPlayerKeepListedNamesUntilTheVersionChanges() {
+        val listed = "A, B & C, Guest"
+        val original = LearnedArtists("one", emptyMap())
+        assertEquals(listed, original.line("find:song", "A", listed = listed))
+        val credits = PlayingArtists.Credits(listOf(ArtistRef("a", "A"), ArtistRef("d", "D")))
+        val learned = LearnedArtists("one", mapOf("song" to credits))
+        assertEquals(listed, learned.line("find:song", "A", listed = listed))
+        val changed = LearnedArtists("one", mapOf("song" to credits.copy(afterChange = true)))
+        assertEquals("A, D", changed.line("find:song", "A", listed = listed))
+        assertEquals("A", changed.line("find:song", "A", "two", listed))
+    }
+
+    @Test
     fun playbackFillsMissingLinksOnItsServerAndKeepsTheListedCreditsIntact() {
         val song = Song("song", artist = "A", artistId = "a", albumId = "album")
         val single = song.toFind("one", 1)

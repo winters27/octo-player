@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import app.winters.octo.catalog.FIND_PREFIX
 import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.catalog.artistLine
 import app.winters.octo.catalog.isFind
 import app.winters.octo.design.GlassPopup
 import app.winters.octo.design.OctoColors
@@ -59,6 +60,7 @@ import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.SelectionBarHost
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.nav.AlbumRoute
+import app.winters.octo.ui.nav.OnlineSongLinks
 import app.winters.octo.ui.nav.SoundRoute
 import app.winters.octo.ui.output.OutputList
 import app.winters.octo.ui.output.OutputsViewModel
@@ -269,7 +271,7 @@ private fun SongActionsPage(
 
     GlassMenuPage(
         header = {
-            SongHeader(song)
+            SongHeader(song, online)
             GlassMenuSeparator()
         },
     ) {
@@ -451,8 +453,9 @@ private fun starsLabel(rating: Int): String? = when {
 
 // The song a menu is about: small artwork, its title and artist.
 @Composable
-internal fun SongHeader(song: TrackEntity) {
-    GlassMenuHeader(song.title, shownArtist(song.id, song.artist, song.sourceId)) {
+internal fun SongHeader(song: TrackEntity, online: OnlineSongLinks? = null) {
+    val artist = shownArtist(song.id, song.artist, song.sourceId)
+    GlassMenuHeader(song.title, online?.artists.orEmpty().artistLine(artist)) {
         Artwork(song.artwork, 40.dp, shape = RoundedCornerShape(6.dp))
     }
 }

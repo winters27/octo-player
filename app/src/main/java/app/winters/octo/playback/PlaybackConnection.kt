@@ -64,6 +64,7 @@ data class NowPlaying(
     // While a play just asked for is starting, what shows in place of the
     // artist ("Starting"); the title and cover are the tapped song's.
     val starting: String? = null,
+    val artistLine: String? = null,
 )
 
 // The app's line to the playback service. Screens ask it to play things and
@@ -119,6 +120,7 @@ open class PlaybackConnection @Inject constructor(
             now.copy(
                 title = starting.title ?: now.title,
                 artist = starting.artist ?: now.artist,
+                artistLine = null,
                 artwork = starting.artwork ?: now.artwork,
                 starting = starting.words,
             )
@@ -592,6 +594,7 @@ open class PlaybackConnection @Inject constructor(
             entryId = item?.entryId,
             title = meta?.title?.toString(),
             artist = meta?.artist?.toString(),
+            artistLine = meta?.extra(EXTRA_ARTIST_LINE),
             artwork = meta?.artworkRef(),
             album = meta?.albumTitle?.toString(),
             albumId = meta?.extra(EXTRA_ALBUM_ID),
@@ -633,6 +636,7 @@ open class PlaybackConnection @Inject constructor(
                 trackId = trackIds[slot.index],
                 title = meta.title?.toString().orEmpty(),
                 artist = meta.artist?.toString().orEmpty(),
+                artistLine = meta.extra(EXTRA_ARTIST_LINE),
                 artwork = meta.artworkRef(),
                 durationMs = listedLengthMs(item),
                 explicit = meta.isExplicit(),

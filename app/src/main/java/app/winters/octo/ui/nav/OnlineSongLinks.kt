@@ -20,9 +20,11 @@ import kotlinx.coroutines.flow.flowOf
 
 // One subscription for all visible rows. Looking at a list never reads a song.
 internal data class LearnedArtists(val sourceId: String?, val credits: Map<String, PlayingArtists.Credits>) {
-    fun line(id: String?, artist: String, source: String? = sourceId): String {
+    fun line(id: String?, artist: String, source: String? = sourceId, listed: String? = null): String {
         if (source != sourceId || id == null || !isFind(id)) return artist
-        return credits[id.removePrefix(FIND_PREFIX)]?.line(artist) ?: artist
+        val learned = credits[id.removePrefix(FIND_PREFIX)]
+        if (listed != null && learned?.afterChange != true) return listed
+        return learned?.line(listed ?: artist) ?: artist
     }
 }
 
@@ -34,7 +36,8 @@ internal fun shownArtist(id: String, artist: String, source: String): String =
 
 @Composable
 internal fun NowPlaying.withShownArtist(): NowPlaying {
-    val line = LocalLearnedArtists.current.line(trackId, artist.orEmpty())
+    if (starting != null) return this
+    val line = LocalLearnedArtists.current.line(trackId, artist.orEmpty(), listed = artistLine)
     return if (line == artist.orEmpty()) this else copy(artist = line)
 }
 

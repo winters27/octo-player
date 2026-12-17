@@ -27,7 +27,7 @@ internal fun songColumns(
     "artwork" to "CASE WHEN o.coverId IS NULL THEN NULL ELSE 'online:' || o.sourceId || '|' || o.coverId END",
     "uri" to "NULL", "albumOrder" to "0", "relinkKey" to "''", "genre" to "''", "onPhone" to "0", "rating" to "0",
     "explicit" to "o.explicit", "artistSortKey" to "''", "albumSortKey" to "''", "lookupKey" to "''", "looseKey" to "''",
-).joinToString(", ") { (column, find) ->
+).joinToString(", ", postfix = ", o.artistCredits AS artistCredits") { (column, find) ->
     val gone = when {
         goneId == null -> find
         column == "id" -> "COALESCE(o.id, $goneId)"
