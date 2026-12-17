@@ -13,10 +13,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.OctoColors
+import app.winters.octo.design.exactPainter
 import app.winters.octo.ui.imports.BRAND_MARK_BOX
 import app.winters.octo.ui.imports.BrandMark
 import app.winters.octo.ui.imports.MarkFill
@@ -25,7 +25,7 @@ import app.winters.octo.ui.imports.MarkFill
 fun BrandMarkImage(mark: BrandMark, size: Dp, modifier: Modifier = Modifier) {
     val ink = OctoColors.TextPrimary
     val vector = remember(mark.id, ink) { brandVector(mark, ink) }
-    Image(rememberVectorPainter(vector), contentDescription = null, modifier = modifier.size(size))
+    Image(exactPainter(vector), contentDescription = null, modifier = modifier.size(size))
 }
 
 fun brandVector(mark: BrandMark, ink: Color): ImageVector =
