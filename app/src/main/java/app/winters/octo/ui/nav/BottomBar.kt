@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import app.winters.octo.ui.common.SongTitle
+import app.winters.octo.ui.connect.LocalRemoteStripSpace
+import app.winters.octo.ui.connect.StripGap
 import app.winters.octo.ui.common.fadingMarquee
 import app.winters.octo.ui.common.LocalReduceMotion
 import app.winters.octo.ui.common.octoIcon
@@ -118,7 +120,7 @@ private val TabIconSize = 23.dp
 private val Gap = 10.dp
 
 @Composable
-fun barTop(): Dp = if (LocalLookKit.current != null) materialDockHeight() else BarBottomGap + BarHeight
+fun barTop(): Dp = (if (LocalLookKit.current != null) materialDockHeight() else BarBottomGap + BarHeight) + LocalRemoteStripSpace.current
 
 // How often a progress ring round a small artwork steps while playing.
 const val RingStepMs = 1_000L
@@ -157,23 +159,46 @@ fun BottomBar(
     film: Color = GlazeTint,
     // The tabs carrying a small dot, by index, each with what it means.
     marks: Map<Int, String> = emptyMap(),
+    strip: (@Composable (Modifier) -> Unit)? = null,
 ) {
     if (LocalLookKit.current != null) {
         val shown = rememberPositionMs(now, positionMs, everyMs = RingStepMs)
         val swipe = rememberBarSwipe(hasSong = now.trackId != null, actions)
-        MaterialBar(
-            tabs.mapIndexed { index, tab -> MaterialTab(tab.icon, tab.selectedIcon, tab.label, marks[index]) },
-            selected,
-            now,
-            progress = { now.fractionAt(shown.longValue) },
-            actions,
-            artModifier,
-            gestures = swipe.gestures,
-            follow = swipe.follow,
-            modifier = modifier,
-        )
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            strip?.invoke(Modifier.padding(start = 12.dp, end = 12.dp, bottom = StripGap).widthIn(max = 520.dp))
+            MaterialBar(
+                tabs.mapIndexed { index, tab -> MaterialTab(tab.icon, tab.selectedIcon, tab.label, marks[index]) },
+                selected,
+                now,
+                progress = { now.fractionAt(shown.longValue) },
+                actions,
+                artModifier,
+                gestures = swipe.gestures,
+                follow = swipe.follow,
+            )
+        }
         return
     }
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        strip?.invoke(Modifier.padding(start = 20.dp, end = 20.dp, bottom = StripGap).widthIn(max = 520.dp))
+        OctoBar(haze, selected, now, positionMs, playerShown, actions, artModifier, artShape, film, marks)
+    }
+}
+
+@Composable
+private fun OctoBar(
+    haze: HazeState,
+    selected: Int,
+    now: NowPlaying,
+    positionMs: () -> Long,
+    playerShown: Boolean,
+    actions: BarActions,
+    artModifier: Modifier,
+    artShape: Shape,
+    film: Color,
+    marks: Map<Int, String>,
+) {
+    val modifier: Modifier = Modifier
     val calm = LocalReduceMotion.current
     val target = if (playerShown) 1f else 0f
     val currentTarget = rememberUpdatedState(target)

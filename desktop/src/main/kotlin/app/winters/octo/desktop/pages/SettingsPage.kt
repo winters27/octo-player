@@ -20,6 +20,9 @@ import app.winters.octo.covers.playlistCoverStyleHelp
 import app.winters.octo.covers.playlistCoverStyleName
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.DesktopType
+import app.winters.octo.design.FrameSize
+import app.winters.octo.design.GlassField
+import app.winters.octo.desktop.settings.ConnectPrefs
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.OctoColors
@@ -155,7 +158,40 @@ private fun PlaybackCards(app: AppState, settings: AppSettings) {
         }
     }
     CrossfadeAndSpeed(app)
+    RemoteControlCard(app, settings)
 }
+
+// Remote control: this computer among the person's devices. Pausing when
+// another device plays and the name the others see belong to it, so they
+// show only while it is on.
+@Composable
+private fun RemoteControlCard(app: AppState, settings: AppSettings) {
+    val strings = LocalOctoStrings.current
+    val prefs = settings.playback.connect
+    fun change(edit: (ConnectPrefs) -> ConnectPrefs) = app.settings.update { it.copy(playback = it.playback.copy(connect = edit(it.playback.connect))) }
+    SettingsCard(strings["connect.setting_group"], OctoIcons.Devices, id = REMOTE_CONTROL_CARD) {
+        SwitchRow(strings["connect.setting_title"], strings["connect.setting_note"], prefs.enabled, id = REMOTE_CONTROL_ROW) { on -> change { it.copy(enabled = on) } }
+        if (prefs.enabled) {
+            SwitchRow(strings["connect.setting_pause"], strings["connect.setting_pause_note"], prefs.pauseWhenElsewhere, id = PAUSE_ELSEWHERE_ROW) { on ->
+                change { it.copy(pauseWhenElsewhere = on) }
+            }
+            SettingRow(strings["connect.setting_name"], strings["connect.setting_name_note_computer"], id = DEVICE_NAME_ROW) {
+                GlassField(
+                    prefs.deviceName,
+                    { typed -> change { it.copy(deviceName = typed.take(DEVICE_NAME_MAX)) } },
+                    Modifier.width(FrameSize.SettingField),
+                    placeholder = app.accounts.security.deviceName(),
+                )
+            }
+        }
+    }
+}
+
+internal const val REMOTE_CONTROL_CARD = "devices"
+internal const val REMOTE_CONTROL_ROW = "remote-control"
+internal const val PAUSE_ELSEWHERE_ROW = "pause-when-another-device-plays"
+internal const val DEVICE_NAME_ROW = "device-name"
+private const val DEVICE_NAME_MAX = 64
 
 // The accent and the text size, the window's background, the full player,
 // playlist covers, then how much moves. The theme's card goes first, ahead

@@ -103,8 +103,6 @@ final class Player {
     /// The songs after the one playing, in the order they will play.
     var upNext: [Song] { upNextSlots.dropFirst().compactMap { queue.indices.contains($0.index) ? queue[$0.index] : nil } }
     var hasNext: Bool { engine.hasNext }
-    /// An offer to carry on from another device's queue.
-    var resumeOffer: ResumeOffer? { serverQueue.offer }
 
     /// The sleep timer as a time or a count of songs.
     var sleep: SleepTimer? {
@@ -151,6 +149,8 @@ final class Player {
     @ObservationIgnored private let queueStore = QueueStore(rows: QueueFile.standard, parked: ParkedQueues(PlayerTexts()))
     @ObservationIgnored private let shared: PlayerShared
     @ObservationIgnored private var failuresInARow = 0
+    /// The queue entry that last failed to play, and why in words.
+    @ObservationIgnored private var lastFailure: (entryId: String, words: String)?
     @ObservationIgnored private var waitingForConnection = false
     @ObservationIgnored private nonisolated let onlineObserver = Mutex<UUID?>(nil)
     /// The queue entry last opened again because the server began sending another file for it.
@@ -209,6 +209,11 @@ final class Player {
                                 keepActive: { shared.crossfadeOn.load(ordering: .relaxed) },
                                 streamContext: { StreamContext.now(session) })
         serverQueue = ServerQueueSync(session: session, data: data)
+        serverQueue.current = { [weak self] in
+            guard let self, !self.engine.queue.isEmpty else { return nil }
+            return (self.queueSnapshot(), self.engine.queue.items)
+        }
+        serverQueue.isPlaying = { [weak self] in self?.engine.isPlaying ?? false }
         tracker = PlayTracker(
             started: { [weak self] trackId in self?.announceNowPlaying(trackId) },
             record: { [weak self] trackId, startedAt, heardMs, durationMs in
@@ -289,6 +294,7 @@ final class Player {
     /// starts at a random song in a random order.
     func play(_ songs: [Song], from start: Int = 0, radio seed: Song? = nil, source: QueueSource = .played(nil), shuffled: Bool = false) {
         guard !songs.isEmpty else { return }
+        if seed == nil, ConnectBridge.playThere(songs, start: start, shuffled: shuffled) { return }
         if seed == nil { clearRadioSession() }
         radioSeed = seed
         Task {
@@ -341,7 +347,9 @@ final class Player {
         return items.count
     }
 
+    /// Every new list the person starts here comes through this one place, so Octo Connect hears it.
     private func load(_ items: [QueueItem], startIndex: Int, shuffled: Bool, keepRadio: Bool = false) {
+        ConnectBridge.personPlayed(newList: true)
         if !keepRadio { clearRadioSession() }
         waitingForConnection = false
         headset.forgetLoss()
@@ -351,6 +359,7 @@ final class Player {
 
     /// Signals that external playback (Siri, Shortcuts, widgets) started playing.
     func noteExternalPlayStarted() {
+        ConnectBridge.localStart()
         onExternalPlayStarted?()
     }
 
@@ -854,6 +863,12 @@ final class Player {
     /// by its radio id: the whole list is queued, in its order and never shuffled, so Back and
     /// Next step through it.
     func playStations(_ ids: [String], from start: Int) {
+        if ids.indices.contains(start), ConnectBridge.stationThere(ids[start]) { return }
+        playStationsHere(ids, from: start)
+    }
+
+    /// The same, always on this phone.
+    func playStationsHere(_ ids: [String], from start: Int) {
         let songs = ids.compactMap(radioSong)
         guard !songs.isEmpty else { return }
         clearRadioSession()
@@ -903,7 +918,10 @@ final class Player {
     }
 
     /// Plays the queue. Asked while the saved queue is still coming back, it plays once it is.
-    func resume() {
+    /// `byPerson` is false for a start another device or the system asked for (a command, earbuds
+    /// coming back, a car connecting); every other Play here is the person's own.
+    func resume(byPerson: Bool = true) {
+        if byPerson { ConnectBridge.personPlayed(newList: false) }
         whenRestored { [weak self] in
             guard let self, !self.engine.queue.isEmpty else { return }
             self.headset.forgetLoss()
@@ -911,8 +929,23 @@ final class Player {
         }
     }
 
-    /// A queue coming back is paused anyway, so a pause never waits.
-    func pause() {
+    /// A route the person chose without the strip (Resume from Siri, a widget or a shortcut): a
+    /// song loaded here plays at once; with nothing loaded, the music last played on another
+    /// device that plays nowhere now is taken here. False when there was nothing to take, so the
+    /// caller falls back to its own start; a newer play that took over meanwhile is not that.
+    func resumeOrTakeElsewhere() async -> Bool {
+        if !engine.queue.isEmpty {
+            resume()
+            return true
+        }
+        return await ConnectBridge.systemResume() != SystemResume.none
+    }
+
+    /// A queue coming back is paused anyway, so a pause never waits. `byPerson` is false for a
+    /// pause another device or Connect itself asked for; the person's own pause ends a Connect
+    /// start still loading here.
+    func pause(byPerson: Bool = true) {
+        if byPerson { ConnectBridge.personPaused() }
         waitingForConnection = false
         headset.forgetLoss()
         engine.pause()
@@ -930,6 +963,7 @@ final class Player {
 
     /// Nothing playing and nothing queued, as after signing out.
     func stop() {
+        ConnectBridge.personPaused()
         waitingForConnection = false
         stopPlaybackReports()
         tracker.flush()
@@ -956,41 +990,36 @@ final class Player {
 
     /// Next always moves on, even when repeating one song. On a live station it is the next
     /// station of its list, and nothing at the last one.
-    func next() {
-        whenRestored { [weak self] in
-            guard let self else { return }
-            if let lineup = self.lineup {
-                if let next = lineup.next { self.jump(to: next) }
-                return
-            }
-            self.engine.next()
-        }
-    }
+    func next() { step(forward: true, byPerson: true) }
 
     /// Back to the start of the song, or to the one before when the song has barely begun. On a
     /// live station it is the station before in its list, and nothing at the first one.
-    func previous() {
+    func previous() { step(forward: false, byPerson: true) }
+
+    /// Next or previous; `byPerson` is false when another device asked for it.
+    func step(forward: Bool, byPerson: Bool) {
         whenRestored { [weak self] in
             guard let self else { return }
             if let lineup = self.lineup {
-                if let previous = lineup.previous { self.jump(to: previous) }
+                if let station = forward ? lineup.next : lineup.previous { self.jump(to: station, byPerson: byPerson) }
                 return
             }
-            self.engine.previous()
+            if forward { self.engine.next() } else { self.engine.previous() }
         }
     }
 
-    /// Plays the song at a queue position.
-    func jump(to position: Int) {
+    /// Plays the song at a queue position. Started from a pause by the person, it is their play.
+    func jump(to position: Int, byPerson: Bool = true) {
         guard engine.queue.items.indices.contains(position) else { return }
+        if byPerson && !engine.playWhenReady { ConnectBridge.personPlayed(newList: false) }
         engine.seek(to: position)
         if !engine.playWhenReady { engine.play() }
     }
 
     /// Plays the queue entry with this key.
-    func jump(toKey key: String) {
+    func jump(toKey key: String, byPerson: Bool = true) {
         guard let slot = (upNextSlots + playedSlots).first(where: { $0.key == key }) else { return }
-        jump(to: slot.index)
+        jump(to: slot.index, byPerson: byPerson)
     }
 
     /// Moves to `seconds` into the song. A live station cannot be moved through.
@@ -1086,6 +1115,7 @@ final class Player {
     /// "Play next": right after the song on now, in the queue and in the play order. With nothing
     /// queued, the songs wait there, paused.
     func playNext(_ songs: [Song]) {
+        if ConnectBridge.queueThere(songs, next: true) { return }
         Task {
             let items = await playable.items(songs, source: .you).compactMap { $0 }
             whenRestored { self.engine.addNext(items) }
@@ -1105,6 +1135,7 @@ final class Player {
     /// "Add to queue": at the end, before any Autoplay songs still to come. With nothing queued,
     /// the songs wait there, paused.
     func append(_ songs: [Song]) {
+        if ConnectBridge.queueThere(songs, next: false) { return }
         Task {
             let items = await playable.items(songs, source: .you).compactMap { $0 }
             whenRestored { self.engine.add(items) }
@@ -1144,6 +1175,7 @@ final class Player {
     /// Play next with an undo: undo finds the run of those songs nearest where they went in and
     /// takes it out. It hands on how many songs went in (songs that cannot play are left out).
     func playNextUndoable(_ songs: [Song], inserted: @escaping (_ count: Int, _ undo: @escaping () -> Void) -> Void) {
+        if ConnectBridge.queueThere(songs, next: true) { return }
         Task { [weak self] in
             guard let self else { return }
             let items = await self.playable.items(songs, source: .you).compactMap { $0 }
@@ -1169,6 +1201,7 @@ final class Player {
     /// and undo finds the run of those songs nearest there and takes it out. It hands on how many
     /// songs went in (songs that cannot play are left out).
     func appendUndoable(_ songs: [Song], inserted: @escaping (_ count: Int, _ undo: @escaping () -> Void) -> Void) {
+        if ConnectBridge.queueThere(songs, next: false) { return }
         Task { [weak self] in
             guard let self else { return }
             let items = await self.playable.items(songs, source: .you).compactMap { $0 }
@@ -1332,26 +1365,122 @@ final class Player {
         return server
     }
 
-    // MARK: The Resume offer
+    // MARK: The queue the server keeps
 
-    func takeResumeOffer(_ offer: ResumeOffer) async {
-        guard let taken = await serverQueue.take(offer) else { return }
+    /// The strip's Resume for the queue saved on the server: it loads at its song and place and
+    /// plays, as the person's own start.
+    func takeSavedQueue(_ saved: SavedQueueOffer) async {
+        guard let taken = await serverQueue.take(saved) else { return }
         let mode = session.outsideMusic
         let read = await playable.items(ids: taken.trackIds, source: .played(nil))
         let found = read.map { item in item.flatMap { keepsInQueue(isFind: $0.isFind, mode: mode) ? $0 : nil } }
         if let notice = queueModeNotice(read.compactMap { $0 }.count - found.compactMap { $0 }.count) { announce(notice) }
         let items = found.compactMap { $0 }
         guard !items.isEmpty else { return }
+        ConnectBridge.personPlayed(newList: true)
+        clearRadioSession()
+        waitingForConnection = false
+        headset.forgetLoss()
         let index = chosenStart(found, min(max(taken.index, 0), taken.trackIds.count - 1))
-        engine.setQueue(items, startIndex: index, startMs: taken.positionMs, shuffled: false, play: false)
-    }
-
-    func dismissResumeOffer(_ offer: ResumeOffer) {
-        serverQueue.dismiss(offer)
+        engine.setQueue(items, startIndex: index, startMs: taken.positionMs, shuffled: false, play: true)
     }
 
     func setQueueSync(_ on: Bool) {
         serverQueue.setEnabled(on)
+    }
+
+    /// A pause the server asked for (another device has the music now): no queue is saved for it.
+    func pauseQuietly() {
+        if engine.playWhenReady { serverQueue.skipNextPauseSave() }
+        pause(byPerson: false)
+    }
+
+    /// Saves the queue on the server once, now, as this phone's, as after a move brought it here.
+    func saveQueueToServerNow() {
+        serverQueue.saveNow(queueSnapshot(), items: engine.queue.items)
+    }
+
+    /// A move here that never sounded in its time, or that the strip gave up on: it stops, and
+    /// the queue it was loading goes; nothing else changes, and nothing is saved for it.
+    func stopConnectStart() {
+        if engine.playWhenReady { serverQueue.skipNextPauseSave() }
+        waitingForConnection = false
+        engine.pause()
+        engine.clear()
+        clearRadioSession()
+        publishQueue()
+        publishPosition()
+        nowPlaying.publish()
+    }
+
+    func startSleep(forMs ms: Int) { sleepTimer.start(forMs: ms) }
+
+    /// Each song's id on the server in use, nil for a song only on this phone.
+    func serverIds(for songs: [Song]) async -> [String?] {
+        guard let server = session.inUse else { return songs.map { _ in nil } }
+        let found = await playable.items(songs, source: .played(nil))
+        let ids = await serverQueue.serverIdsOf(server.sourceId, found.compactMap { $0 })
+        return found.map { $0.flatMap { ids[$0.trackId] } }
+    }
+
+    /// The lock screen shows what plays again, here or on the device being controlled.
+    func publishNowPlaying() { nowPlaying.publish() }
+
+    /// Plays songs another device sent, from `start` at `startMs`, playing or paused, with its
+    /// shuffle and repeat. Answers how many could play; nothing changes here when the start is no
+    /// longer wanted once the songs are looked up (a newer start, or its time ran out).
+    @discardableResult
+    func playFromConnect(_ songs: [Song], start: Int, startMs: Int, play: Bool, shuffle: Bool?, repeatMode: RepeatMode?,
+                         stillWanted: @escaping @MainActor () -> Bool) async -> Int {
+        guard !songs.isEmpty else { return 0 }
+        let found = await playable.items(songs, source: .played(nil))
+        let items = found.compactMap { $0 }
+        guard !items.isEmpty, stillWanted() else { return 0 }
+        clearRadioSession()
+        radioSeed = nil
+        waitingForConnection = false
+        headset.forgetLoss()
+        engine.setQueue(items, startIndex: chosenStart(found, min(max(start, 0), songs.count - 1)), startMs: max(0, startMs), shuffled: false,
+                        play: play)
+        if let shuffle { setShuffle(shuffle) }
+        if let repeatMode { setRepeat(repeatMode) }
+        return items.count
+    }
+
+    /// Plays a station another device sent, alone, as that device's start and never the person's;
+    /// nothing changes here when the start is no longer wanted once the station is looked up.
+    func playStationFromConnect(_ id: String, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
+        guard let song = radioSong(id) else { return false }
+        let items = await playable.items([song], source: .played(nil)).compactMap { $0 }
+        guard !items.isEmpty, stillWanted() else { return false }
+        clearRadioSession()
+        radioSeed = nil
+        waitingForConnection = false
+        headset.forgetLoss()
+        engine.setQueue(items, startIndex: 0, shuffled: false, play: true)
+        return true
+    }
+
+    /// Why the song now current failed to play, while it is still the current one.
+    var currentFailure: String? {
+        guard let failure = lastFailure, failure.entryId == engine.currentItem?.entryId else { return nil }
+        return failure.words
+    }
+
+    /// Puts the songs another device sent around the one at `around`, which `playFromConnect`
+    /// started alone, then its shuffle. Nothing when another song plays by then.
+    func fillFromConnect(_ songs: [Song], around start: Int, shuffle: Bool?, stillWanted: @escaping @MainActor () -> Bool) async {
+        let current = { [engine] in engine.currentItem.map { $0.entryId ?? $0.trackId } }
+        guard songs.indices.contains(start), let playing = current() else { return }
+        let before = Array(songs[..<start])
+        let after = Array(songs[(start + 1)...])
+        let found = await playable.items(before + after, source: .played(nil))
+        guard current() == playing, stillWanted() else { return }
+        let head = found.prefix(before.count).compactMap { $0 }
+        let tail = found.dropFirst(before.count).compactMap { $0 }
+        if !head.isEmpty { engine.add(head, at: 0) }
+        if !tail.isEmpty { engine.add(tail) }
+        if let shuffle { setShuffle(shuffle) }
     }
 
     // MARK: What the engine says
@@ -1382,6 +1511,7 @@ final class Player {
             guard let self else { return }
             if state == .ready {
                 self.failuresInARow = 0
+                self.lastFailure = nil
                 self.waitingForConnection = false
             }
             if state == .ended { self.stopPlaybackReports() }
@@ -1437,6 +1567,7 @@ final class Player {
     private func isPlayingChanged(_ playing: Bool) {
         isPlaying = playing
         timeEvents += 1
+        serverQueue.played(playing)
         tracker.playingChanged(playing)
         reportPlaybackIsPlayingChanged(playing)
         // Saved whenever the music stops being heard: a pause, the queue playing out, a stall.
@@ -1527,6 +1658,7 @@ final class Player {
     private func skip(_ item: QueueItem, _ error: PlayError) {
         let why = item.isRadioStation ? stationFailureWords(error) : playFailureOf(error, outside: item.isFind).words
         let title = item.title.trimmingCharacters(in: .whitespaces).isEmpty ? "a song" : item.title
+        if let entry = item.entryId { lastFailure = (entry, why) }
         failuresInARow += 1
         if item.isRadioStation || failuresInARow >= engine.queue.count || engine.queue.nextForSkip == nil {
             announce(stoppedLine(title, why))
@@ -1650,6 +1782,12 @@ final class Player {
         ticker = timer
     }
 
+    /// While it plays with Octo Connect not online, the queue goes to the server at least each minute.
+    private func floorSave() {
+        guard serverQueue.floorDue(playing: engine.isPlaying) else { return }
+        serverQueue.saveNow(queueSnapshot(), items: engine.queue.items)
+    }
+
     private func tick() {
         publishPosition()
         if isPlaying && playbackReports.current != nil {
@@ -1660,6 +1798,7 @@ final class Player {
         publishQuality()
         ticks += 1
         if isPlaying && ticks % 60 == 0 { saveQueue() }
+        if isPlaying && ticks % 5 == 0 { floorSave() }
         if ticks % 4 == 0 { nowPlaying.publish() }
         if !isPlaying && !engine.playWhenReady {
             ticker?.invalidate()
@@ -1838,7 +1977,8 @@ final class Player {
         }
         // Bringing the queue back is not a change for the server's copy of it.
         serverQueue.restored(OctoKit.QueueSnapshot(trackIds: kept.map(\.trackId), shuffleOrder: order ?? [], index: point.index,
-                                                   positionMs: point.positionMs, repeatMode: saved.repeatMode, shuffle: saved.shuffle))
+                                                   positionMs: point.positionMs, repeatMode: saved.repeatMode, shuffle: saved.shuffle),
+                             items: kept)
         engine.restoreQueue(kept, order: order, index: point.index, positionMs: point.positionMs,
                             repeatMode: RepeatMode(rawValue: saved.repeatMode) ?? .off, shuffle: saved.shuffle)
         publishQueue()
@@ -1851,7 +1991,11 @@ final class Player {
     private func listenForApp() {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveQueue() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.saveQueue()
+                self.serverQueue.leavingApp(self.queueSnapshot(), items: self.engine.queue.items)
+            }
         })
         observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.serverQueue.check() }
@@ -1867,6 +2011,7 @@ final class Player {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.saveQueue()
+                self.serverQueue.leavingApp(self.queueSnapshot(), items: self.engine.queue.items)
                 self.tracker.flush()
                 self.sleepTimer.cancel()
             }

@@ -77,6 +77,8 @@ object OctoIcons {
     val Filter by sym("sym_filter_list")
     val Speaker by sym("sym_speaker")
     val Headphones by sym("sym_headphones")
+    // Octo Connect: the person's devices, a phone and a computer among them.
+    val Devices by sym("sym_speaker_group")
     // The sections of Settings and Sound.
     val Servers by sym("sym_servers")
     val System by sym("sym_system")

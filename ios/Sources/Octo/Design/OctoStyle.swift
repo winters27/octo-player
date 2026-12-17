@@ -189,6 +189,9 @@ enum OctoColor {
     static let hairline = OctoTone(.hairline)
     /// The app icon's lavender, used where Octo marks something as its own.
     static let lavender = Color(hex: 0x9C8AF0)
+    /// A strip's action chips on its glass: the main action, and the quieter one beside it.
+    static let chipStrong = Color.white.opacity(0.14)
+    static let chip = Color.white.opacity(0.07)
 }
 
 /// The theme's ink at falling opacities, for what has no Octo color of its own.
@@ -331,6 +334,7 @@ enum OctoRadius {
     static let artM = CGFloat(OctoRadii.artM)
     static let artL = CGFloat(OctoRadii.artL)
     static let dialog = CGFloat(OctoRadii.dialog)
+    static let panel = CGFloat(OctoRadii.panel)
     static let xs = CGFloat(OctoRadii.xs)
     static let s = CGFloat(OctoRadii.s)
     static let m = CGFloat(OctoRadii.m)

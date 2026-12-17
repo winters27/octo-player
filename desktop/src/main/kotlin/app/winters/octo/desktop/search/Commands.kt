@@ -74,9 +74,9 @@ fun commandsFor(app: AppState): List<Command> = buildList {
     val song = state.current?.song
     val player = "Player"
     if (song != null) {
-        add(Command(if (state.playing) "Pause" else "Play", player, "resume toggle") { app.player.togglePlay() })
-        add(Command("Next song", player, "skip") { app.player.next() })
-        add(Command("Previous song", player, "back") { app.player.previous() })
+        add(Command(if (state.playing) "Pause" else "Play", player, "resume toggle") { app.controls.togglePlay() })
+        add(Command("Next song", player, "skip") { app.controls.next() })
+        add(Command("Previous song", player, "back") { app.controls.previous() })
         add(Command(if (state.stopAfterCurrent) "Keep playing after this song" else "Stop after this song", player, "end") { app.player.setStopAfterCurrent(!state.stopAfterCurrent) })
         song.albumId?.takeIf(String::isNotBlank)?.let { id -> add(Command("Go to the album playing", go, "current song") { app.navigator.go(Page.Album(id)) }) }
         song.artistId?.takeIf(String::isNotBlank)?.let { id -> add(Command("Go to the artist playing", go, "current song") { app.navigator.go(Page.Artist(id, song.artist.orEmpty())) }) }

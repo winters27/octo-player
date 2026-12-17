@@ -32,6 +32,20 @@ class WidgetRemote(
     // random and plays every other once.
     private val play: suspend (ListSpec, Boolean) -> Unit,
 ) {
+    private var holding = false
+
+    /** Keeps the foreground promise before a wait that can outlast the system's deadline; music that plays replaces it. */
+    fun holdPromise() {
+        holding = post()
+    }
+
+    /** Takes the promise back when nothing plays: the brief notification goes away. */
+    fun settle() {
+        val willPlay = player.playWhenReady && player.mediaItemCount > 0
+        if ((holding || service.foregroundServiceType == 0) && !willPlay) standDown()
+        holding = false
+    }
+
     suspend fun run(command: WidgetCommand) {
         when (command) {
             WidgetCommand.Play -> resume()
@@ -44,8 +58,7 @@ class WidgetRemote(
                 picks.specFor(command.pick)?.let { (spec, shuffle) -> play(spec, shuffle) }
             }
         }
-        val willPlay = player.playWhenReady && player.mediaItemCount > 0
-        if (service.foregroundServiceType == 0 && !willPlay) standDown()
+        settle()
     }
 
     // Carries on with the queue, or with none, shuffles everything, as the
@@ -61,6 +74,13 @@ class WidgetRemote(
     // Shows a quiet notification on the media channel and removes it at
     // once, which is all the system needs.
     private fun standDown() {
+        if (!post()) return
+        ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    }
+
+    // Puts the service in the foreground with the quiet notification:
+    // false when the system refused, and then nothing was promised either.
+    private fun post(): Boolean {
         val manager = service.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID) == null) {
             val name = service.getString(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_NAME_RESOURCE_ID)
@@ -72,12 +92,12 @@ class WidgetRemote(
             .setSmallIcon(androidx.media3.session.R.drawable.media3_notification_small_icon)
             .setSilent(true)
             .build()
-        try {
+        return try {
             ServiceCompat.startForeground(service, STAND_DOWN_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            true
         } catch (e: IllegalStateException) {
-            // Refused by the system: then nothing was promised either.
-            Log.w("WidgetRemote", "Could not stand down", e)
+            Log.w("WidgetRemote", "Could not post the foreground notice", e)
+            false
         }
     }
 }

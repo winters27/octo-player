@@ -76,6 +76,48 @@ struct OctoI18nTests {
         }
     }
 
+    private func russianNamesPlaced(_ value: String) -> Bool {
+        let banned: [Character] = ["\"", "\u{201C}", "\u{201D}", "\u{0451}", "\u{0401}"]
+        if value.contains(where: { banned.contains($0) }) { return false }
+        guard let regex = try? NSRegularExpression(pattern: #"\{(device|from|name|owner|person)\}"#) else { return false }
+        let range = NSRange(value.startIndex..., in: value)
+        return regex.matches(in: value, range: range).allSatisfy { match in
+            guard let found = Range(match.range, in: value) else { return false }
+            let before = value[..<found.lowerBound]
+            let after = value[found.upperBound...]
+            return before.isEmpty || before.hasSuffix(": ") || (before.hasSuffix("\u{00AB}") && after.hasPrefix("\u{00BB}"))
+        }
+    }
+
+    @Test func russianConnectNamesSitAtTheStartAfterAColonOrInGuillemets() throws {
+        let ru = OctoStrings.shared.forLocale(.ru)
+        var values: [(String, String)] = []
+        for key in ru.stringKeys where key.hasPrefix("connect.") {
+            values.append((key, try #require(ru.rawString(key))))
+        }
+        for key in ru.pluralKeys where key.hasPrefix("connect.") {
+            for (form, value) in try #require(ru.rawPlurals(key)) {
+                values.append(("plurals.\(key).\(form)", value))
+            }
+        }
+        #expect(values.count > 60)
+        let failing = values.filter { !russianNamesPlaced($0.1) }.map { $0.0 }
+        #expect(failing.isEmpty, "names in Russian Connect words: \(failing)")
+    }
+
+    @Test func theRussianNameRuleCatchesEachWayANameCanBreakTheSentence() {
+        #expect(russianNamesPlaced("{device}: без звука"))
+        #expect(russianNamesPlaced("Играет: {device}"))
+        #expect(russianNamesPlaced("Эта музыка уже на устройстве «{device}». Готово."))
+        #expect(russianNamesPlaced("{song} · с {place}"))
+        #expect(!russianNamesPlaced("Играет на {device}"))
+        #expect(!russianNamesPlaced("Устройство {from} не в сети."))
+        #expect(!russianNamesPlaced("на устройстве «{device} сейчас"))
+        #expect(!russianNamesPlaced("Выберите \"Управлять\""))
+        #expect(!russianNamesPlaced("Выберите \u{201C}Управлять\u{201D}"))
+        #expect(!russianNamesPlaced("Попробуйте ещ\u{0451} раз."))
+    }
+
     @Test func russianFourFormPluralizationMatchesCLDR() {
         let ru = OctoStrings.shared.forLocale(.ru)
         let cases: [(Int, String)] = [

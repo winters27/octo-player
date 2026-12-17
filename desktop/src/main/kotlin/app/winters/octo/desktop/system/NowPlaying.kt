@@ -1,8 +1,12 @@
 package app.winters.octo.desktop.system
 
+import app.winters.octo.connect.RemotePlayback
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.RepeatMode
 import app.winters.octo.discovery.listedLengthMs
+import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.subsonic.ConnectRepeat
+import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.Song
 
 // The song the system should show, taken from the player: what the media
@@ -58,6 +62,45 @@ internal fun shownAlbum(song: Song): String {
 // may be given (a station's own, never the server's signed one).
 fun isWebPicture(url: String?): Boolean = url != null && (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))
 
+// What the system shows while another device is controlled: that device's
+// song, so the overlay's buttons and the song they act on agree.
+fun nowPlayingOfRemote(remote: RemotePlayback): NowPlaying? {
+    val device = remote.device
+    val song = device.current ?: return null
+    val live = song.kind == ConnectTrackKind.RADIO
+    val index = device.queueIndex ?: -1
+    val key = "${device.deviceId}\n$index\n${song.trackId ?: song.stationName.orEmpty()}"
+    return NowPlaying(
+        entryKey = -1L - (key.hashCode().toLong() and 0x7FFF_FFFFL),
+        songId = song.trackId.orEmpty(),
+        title = song.title.ifBlank { song.stationName.orEmpty() }.ifBlank { unknownSong() },
+        artist = song.artist,
+        album = song.album,
+        albumArtist = "",
+        durationMs = if (live) 0 else song.durationMs,
+        coverId = song.coverArtId,
+        trackNumber = null,
+        discNumber = null,
+        genres = emptyList(),
+        playing = device.playing && device.online,
+        canPrevious = true,
+        canNext = live || index + 1 < device.queueCount || device.repeat == ConnectRepeat.ALL,
+        speed = device.playbackRate.takeIf { it.isFinite() && it > 0f } ?: 1f,
+        buffering = device.buffering,
+        live = live,
+        liveNamed = live && song.title.isNotBlank(),
+        station = song.stationName.orEmpty(),
+    )
+}
+
+private fun unknownSong(): String = OctoStrings.currentNonReactive()["common.unknown_song"]
+
+fun repeatOf(remote: RemotePlayback): RepeatMode = when (remote.device.repeat) {
+    ConnectRepeat.ALL -> RepeatMode.All
+    ConnectRepeat.ONE -> RepeatMode.One
+    else -> RepeatMode.Off
+}
+
 // What the system shows for the player's state, or null with nothing in.
 fun nowPlayingOf(state: PlayerState): NowPlaying? {
     val entry = state.current ?: return null
@@ -68,7 +111,7 @@ fun nowPlayingOf(state: PlayerState): NowPlaying? {
     return NowPlaying(
         entryKey = entry.key,
         songId = song.id,
-        title = song.title.ifBlank { opened?.let { titleFromFileName(it.path) } ?: "Unknown song" },
+        title = song.title.ifBlank { opened?.let { titleFromFileName(it.path) } ?: unknownSong() },
         artist = (song.displayArtist ?: song.artist).orEmpty(),
         album = shownAlbum(song),
         albumArtist = (song.displayAlbumArtist ?: song.albumArtists.joinToString(", ") { it.name }.ifBlank { null }).orEmpty(),

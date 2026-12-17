@@ -51,7 +51,7 @@ import Testing
         for key in ["settingsVersion", "liveBackground", "crossfade", "crossfadeSeconds", "lyricsOnline", "speed", "keepPitch", "pitchSemitones",
                     "skipSilence", "resumeWired", "resumeBluetooth", "resumeAlways", "smartTransitions", "filterSweeps", "matchTempo",
                     "radioDiscoveryPercent", "radioDiscovery", "crossfadeCurve", "ambient", "background", "castRenderers", "castKeepPlaying",
-                    "libraryOnly", "swipeAction", "reduceMotion"] {
+                    "libraryOnly", "swipeAction", "reduceMotion", "remoteControl", "remotePauseElsewhere"] {
             #expect(text.contains("\"\(key)\""), "\(key) is missing")
         }
         // A choice the device never stored is not written.

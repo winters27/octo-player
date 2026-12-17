@@ -34,6 +34,10 @@ final class NowPlayingCenter {
 
     /// Puts the song on now, where it is and whether it plays, on the lock screen.
     func publish() {
+        if let remote = ConnectBridge.shared?.shown {
+            publishRemote(remote)
+            return
+        }
         let center = MPNowPlayingInfoCenter.default()
         let commands = MPRemoteCommandCenter.shared()
         commands.changeRepeatModeCommand.currentRepeatType = CarPlayRepeatMapping.toRemote(player.repeatMode).mpRepeatType
@@ -74,6 +78,58 @@ final class NowPlayingCenter {
         center.playbackState = playing ? .playing : .paused
         applyButtons(buttons)
         updateHeart(item)
+    }
+
+    /// While another device is controlled the lock screen shows what plays there, where it is
+    /// and whether it plays, and its buttons act there. The audio session is left as it is.
+    private func publishRemote(_ remote: RemotePlayback) {
+        let center = MPNowPlayingInfoCenter.default()
+        let commands = MPRemoteCommandCenter.shared()
+        let device = remote.device
+        commands.changeRepeatModeCommand.currentRepeatType = CarPlayRepeatMapping.toRemote(ConnectRepeat.mode(device.repeatMode)).mpRepeatType
+        commands.changeShuffleModeCommand.currentShuffleType = device.shuffle ? .items : .off
+        guard let current = device.current else {
+            center.nowPlayingInfo = [MPMediaItemPropertyTitle: device.name, MPNowPlayingInfoPropertyPlaybackRate: 0.0]
+            center.playbackState = .paused
+            return
+        }
+        let live = current.kind == ConnectTrackKind.radio
+        let key = "remote|\(device.deviceId)|\(current.coverArtId ?? "")"
+        if artworkFor != key {
+            artworkFor = key
+            artwork = nil
+            if let coverId = current.coverArtId, let client = player.session.client {
+                Task {
+                    guard let image = await Covers.shared.image(coverId, size: 512, client: client), artworkFor == key else { return }
+                    artwork = Self.artwork(image)
+                    publish()
+                }
+            }
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: live ? (current.stationName ?? current.title) : current.title,
+            MPMediaItemPropertyArtist: [current.artist, device.name].filter { !$0.isEmpty }.joined(separator: " · "),
+            MPMediaItemPropertyAlbumTitle: current.album,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(remote.positionMs) / 1_000,
+            MPNowPlayingInfoPropertyPlaybackRate: device.playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: live,
+        ]
+        if !live, current.durationMs > 0 { info[MPMediaItemPropertyPlaybackDuration] = Double(current.durationMs) / 1_000 }
+        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        center.nowPlayingInfo = info
+        center.playbackState = device.playing ? .playing : .paused
+        shownButtons = nil
+        commands.changePlaybackPositionCommand.isEnabled = !live
+        commands.nextTrackCommand.isEnabled = !live
+        commands.previousTrackCommand.isEnabled = !live
+        commands.pauseCommand.isEnabled = true
+        commands.togglePlayPauseCommand.isEnabled = true
+        commands.stopCommand.isEnabled = live
+        commands.changeRepeatModeCommand.isEnabled = !live
+        commands.changeShuffleModeCommand.isEnabled = !live
+        updateHeart(nil)
     }
 
     /// Turns the lock screen's buttons on and off for what plays: a live station cannot be
@@ -189,23 +245,35 @@ final class NowPlayingCenter {
         commands.playCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated {
                 Diagnostics.shared.note(.remote)
+                if let remote = PlayControls.remote {
+                    remote.play()
+                    return .success
+                }
                 guard let player = self?.player else { return .commandFailed }
                 // Nothing to resume: no queue was kept, or none of it can play.
                 if player.engine.queue.isEmpty && !player.restoring { return .noActionableNowPlayingItem }
-                player.resume()
+                switch ConnectBridge.carPlayStart() {
+                case .hold: return .success
+                case .car: player.resume(byPerson: false)
+                case .person: player.resume()
+                }
                 return .success
             }
         }
         commands.pauseCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated {
                 Diagnostics.shared.note(.remote)
-                self?.player.pause()
+                if let remote = PlayControls.remote { remote.pause() } else { self?.player.pause() }
             }
             return .success
         }
         commands.togglePlayPauseCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated {
                 Diagnostics.shared.note(.remote)
+                if let remote = PlayControls.remote {
+                    remote.togglePlay()
+                    return .success
+                }
                 guard let player = self?.player else { return .commandFailed }
                 // A headset or the lock screen brings back what was kept, never a shuffle of
                 // everything: with nothing to resume, it says so.
@@ -221,21 +289,23 @@ final class NowPlayingCenter {
         commands.nextTrackCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated {
                 Diagnostics.shared.note(.remote)
-                self?.player.next()
+                if let player = self?.player { PlayControls.next(player) }
             }
             return .success
         }
         commands.previousTrackCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated {
                 Diagnostics.shared.note(.remote)
-                self?.player.previous()
+                if let player = self?.player { PlayControls.previous(player) }
             }
             return .success
         }
         commands.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime
-            MainActor.assumeIsolated { self?.player.seek(to: position) }
+            MainActor.assumeIsolated {
+                if let player = self?.player { PlayControls.seek(player, seconds: position) }
+            }
             return .success
         }
         commands.likeCommand.isEnabled = false
@@ -251,6 +321,7 @@ final class NowPlayingCenter {
         commands.stopCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if let remote = PlayControls.remote { return remote.stopRemote() }
                 // A live station's Stop lets go of its stream and stays on the lock screen, so
                 // Play reconnects to what is on air; a song's Stop closes the player.
                 switch self.shownButtons?.stopDoes ?? .close {
@@ -266,7 +337,7 @@ final class NowPlayingCenter {
             guard let event = event as? MPChangeRepeatModeCommandEvent else { return .commandFailed }
             let mode = CarPlayRepeatMapping.fromRemote(CarPlayRepeatType(event.repeatType))
             MainActor.assumeIsolated {
-                self?.player.setRepeat(mode)
+                if let remote = PlayControls.remote { remote.setRepeat(ConnectRepeat.of(mode)) } else { self?.player.setRepeat(mode) }
             }
             return .success
         }
@@ -274,7 +345,11 @@ final class NowPlayingCenter {
             guard let event = event as? MPChangeShuffleModeCommandEvent else { return .commandFailed }
             let on = CarPlayShuffleMapping.fromRemote(CarPlayShuffleType(event.shuffleType))
             MainActor.assumeIsolated {
-                if self?.player.shuffled != on { self?.player.toggleShuffle() }
+                if let remote = PlayControls.remote {
+                    remote.setShuffle(on)
+                } else if self?.player.shuffled != on {
+                    self?.player.toggleShuffle()
+                }
             }
             return .success
         }

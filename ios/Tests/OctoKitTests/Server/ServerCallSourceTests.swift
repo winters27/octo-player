@@ -27,16 +27,18 @@ import Testing
     /// Server files that keep a session of their own, and the calls they may make on it: the
     /// server's sessions and the byte delegates, whose requests come from `client.prepared` and
     /// whose redirects go through `hop`. The sign-in's search asks an address who it is before
-    /// anything of the form or of a server is sent there, so its session knows neither.
+    /// anything of the form or of a server is sent there, so its session knows neither. Octo
+    /// Connect's event stream is a byte delegate too: it reads the stream as it comes.
     static let ownSessions: [String: Set<String>] = [
         "Octo/App/ServerTrust.swift": ["URLSession(configuration:"],
         "Octo/Playback/ByteSource.swift": ["URLSession(configuration:", "dataTask(with:"],
+        "OctoKit/Connect/ConnectClient.swift": ["URLSession(configuration:", "dataTask(with:"],
         "Octo/Data/OfflineDownloads.swift": ["URLSession(configuration:", "downloadTask(with:"],
         "OctoKit/Server/ServerSearch.swift": ["URLSession(configuration:", "data(for:"],
     ]
 
     /// The byte delegates: each keeps the sign-in page's cookies on every hop and final answer.
-    static let byteDelegates = ["Octo/Playback/ByteSource.swift"]
+    static let byteDelegates = ["Octo/Playback/ByteSource.swift", "OctoKit/Connect/ConnectClient.swift"]
 
     /// Files with an exact number of plain calls, each named: LoopFetcher's one is for Apple's
     /// own loop addresses, a server's going through ServerExchange; the admin screen's picture is

@@ -72,13 +72,15 @@ final class HeadsetWatch {
             guard !Task.isCancelled, let self else { return }
             // The output must still be there once the sound has moved.
             guard AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.uid == uid }) else { return }
+            if ConnectBridge.systemStartHolds() { return }
             let prefs = AppSettings.shared.player
             let resume = ResumePrefs(resumeWired: prefs.resumeWired, resumeBluetooth: prefs.resumeBluetooth, resumeAlways: prefs.resumeAlways)
             let engine = self.player.engine
             if shouldResumeOnConnect(kind, prefs: resume, playing: engine.playWhenReady, hasQueue: !engine.queue.isEmpty,
                                      lostOutputAt: self.lostOutputAt, now: self.epochMs()) {
                 playbackLog.info("headphones: \(kind == .bluetooth ? "bluetooth" : "wired", privacy: .public) connected, playing again")
-                self.player.resume()
+                ConnectBridge.systemStarted()
+                self.player.resume(byPerson: false)
             }
         }
     }

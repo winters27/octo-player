@@ -136,6 +136,7 @@ private let byte = 1.0 / 255.0 + 1e-4
         #expect([OctoRadii.chrome, OctoRadii.chromeSmall, OctoRadii.row] == [10, 6, 12])
         #expect([OctoRadii.artXs, OctoRadii.artS, OctoRadii.artM, OctoRadii.artL] == [3, 6, 8, 12])
         #expect(OctoRadii.dialog == 12)
+        #expect(OctoRadii.panel == 20)
     }
 
     @Test func anIconGesturePeaksAt45PercentAndRestsAtEitherEnd() {

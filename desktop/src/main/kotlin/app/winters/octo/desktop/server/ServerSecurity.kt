@@ -200,7 +200,19 @@ class ServerSecurity(
     // This computer's id and name, told to the signed-in server only.
     device: () -> DeviceIdentity = { desktopDevice(settings) },
 ) {
-    private val device by lazy(device)
+    private val computer by lazy(device)
+
+    // This computer as its servers know it: the name chosen for it in
+    // Remote control, or the computer's own.
+    private val device: DeviceIdentity
+        get() = settings.current.playback.connect.deviceName.trim().takeIf { it.isNotEmpty() }?.let { DeviceIdentity(computer.id, it) } ?: computer
+
+    // The name chosen for this computer changed: requests from now on carry it.
+    fun deviceRenamed() {
+        val now = current ?: return
+        val scope = HeaderScope(now.scope.origins, now.scope.headers, now.scope.gatewayOrigins, now.scope.cookies, device)
+        current = Current(now.main, now.home, now.headers, now.pins, now.cookies, scope, now.identity, now.identityOrigins)
+    }
 
     // One configuration: the server's addresses and headers, the
     // certificates trusted when it was made, its client certificate and the
@@ -369,7 +381,7 @@ class ServerSecurity(
     // A security of its own for checking a server: this computer's id and
     // name and the trusted certificates, nothing configured yet, and no
     // cookies.
-    fun forCheck(): ServerSecurity = ServerSecurity(settings, authorities) { device }
+    fun forCheck(): ServerSecurity = ServerSecurity(settings, authorities) { computer }
 
     // For a client that keeps files from the server (covers): a sign-in page
     // answering in the server's place is refused rather than kept.

@@ -14,6 +14,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSessionService
+import app.winters.octo.connect.HeadsetCue
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.player.PlayerPrefs
 
@@ -43,9 +44,11 @@ fun headsetKind(type: Int): HeadsetKind? = when (type) {
 }
 
 // Whether headphones that just connected should start the music: their kind
-// is switched on, nothing is playing, there is a queue, and either the music
-// was paused by the output going away (a cable pulled, Bluetooth dropped) in
-// the resume window (RESUME_WINDOW_MS), or "always play on connect" is on.
+// is switched on, nothing is playing, there is a queue, no other of the
+// person's devices is playing (Octo Connect: earbuds going in never take the
+// music from the living room), and either the music was paused by the
+// output going away (a cable pulled, Bluetooth dropped) in the resume window
+// (RESUME_WINDOW_MS), or "always play on connect" is on.
 fun shouldResumeOnConnect(
     kind: HeadsetKind,
     prefs: PlayerPrefs,
@@ -53,12 +56,13 @@ fun shouldResumeOnConnect(
     hasQueue: Boolean,
     lostOutputAt: Long?,
     now: Long,
+    playingElsewhere: Boolean = false,
 ): Boolean {
     val wanted = when (kind) {
         HeadsetKind.Wired -> prefs.resumeWired
         HeadsetKind.Bluetooth -> prefs.resumeBluetooth
     }
-    if (!wanted || playing || !hasQueue) return false
+    if (!wanted || playing || !hasQueue || playingElsewhere) return false
     if (prefs.resumeAlways) return true
     return lostOutputAt != null && now - lostOutputAt in 0..RESUME_WINDOW_MS
 }
@@ -90,6 +94,9 @@ class HeadsetResume(
     context: Context,
     private val player: Player,
     private val prefs: () -> PlayerPrefs,
+    private val playingElsewhere: () -> Boolean = { false },
+    private val passiveStart: () -> Unit = {},
+    private val cue: HeadsetCue? = null,
 ) : Player.Listener {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -143,6 +150,7 @@ class HeadsetResume(
     }
 
     private fun connected(kind: HeadsetKind) {
+        cue?.earbudsIn(playingHere = player.playWhenReady)
         val resume = shouldResumeOnConnect(
             kind = kind,
             prefs = prefs(),
@@ -150,10 +158,12 @@ class HeadsetResume(
             hasQueue = player.mediaItemCount > 0,
             lostOutputAt = lostOutputAt,
             now = SystemClock.elapsedRealtime(),
+            playingElsewhere = playingElsewhere(),
         )
         if (!resume) return
         Log.i("Octo", "headphones: ${kind.name.lowercase()} connected, playing again")
         lostOutputAt = null
+        passiveStart()
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         player.play()
     }

@@ -34,7 +34,12 @@ struct LibraryView: View {
         let _ = language.locale
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ScreenTitle(language.t("nav.library"))
+                HStack(alignment: .center, spacing: 0) {
+                    ScreenTitle(language.t("nav.library"))
+                    DevicesButton()
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 8)
+                }
                 ForEach(Array(librarySections.enumerated()), id: \.offset) { index, section in
                     if index > 0 { LibraryHairline() }
                     NavigationLink(value: section.route) {

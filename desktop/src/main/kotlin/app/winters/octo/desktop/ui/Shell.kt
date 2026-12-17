@@ -116,6 +116,9 @@ import app.winters.octo.design.Ambience
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.Corner
 import app.winters.octo.design.FloatingGlaze
+import app.winters.octo.design.IslandFilm
+import app.winters.octo.design.IslandFrost
+import app.winters.octo.design.IslandSaturation
 import app.winters.octo.design.FrameSize
 import app.winters.octo.design.GlassField
 import app.winters.octo.design.HoldLook
@@ -330,11 +333,13 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                 downloadsVisible = downloadsVisible,
                 fullPlayer = playerShows,
                 signedIn = connection != null,
+                strip = app.stripHeight,
             )
             // Notices live at the top shell layer so they stay visible above
             // the full player, sign-in page, and pop-ups, and clear the
             // downloads pill whenever narrow windows stack it above the bar.
             app.notice?.let {
+                val bar = app.playerBarBounds.takeIf { !playerShows && connection != null }
                 OverArt(enabled = playerShows) {
                     Notice(
                         it, app.noticeDetail, app.actionFor(it), activeBackdrop,
@@ -342,7 +347,8 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                         onClose = { app.notice = null; app.noticeDetail = null; app.noticeHovered = false },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(start = PageSide, end = PageSide, bottom = noticeBottom),
+                            .padding(start = PageSide, end = PageSide, bottom = noticeBottom)
+                            .centeredOn(bar),
                     )
                 }
             }
@@ -601,21 +607,28 @@ internal class SlotFocus {
 private fun motionFade() = tween<Float>(motionScale().ms(OctoDuration.Neutral))
 
 // Bottom inset of the floating DownloadsPill relative to the page foot.
-internal fun downloadsPillBottomDp(beside: Boolean): Dp =
+internal fun downloadsPillBottomDp(beside: Boolean, strip: Dp? = null): Dp =
     if (beside) FrameSize.PlayerGap + (FrameSize.Player - DownloadsPillHeight) / 2
-    else FrameSize.PlayerGap + FrameSize.Player + Space.M
+    else FrameSize.PlayerGap + FrameSize.Player + Space.M + bannerRoom(strip)
+
+// The strip above the player, as tall as it was measured while it shows, and the gap over it.
+internal fun bannerRoom(strip: Dp?): Dp = if (strip != null) strip + Space.S else Space.None
+
+// Where the strip above the player sits: just over the player.
+internal val RemoteBannerBottom: Dp get() = FrameSize.PlayerGap + FrameSize.Player + Space.S
 
 // Bottom inset of top-level Notice toasts so they clear PlayerBar and,
-// on narrow windows, a stacked DownloadsPill.
+// on narrow windows, a stacked DownloadsPill, and the remote strip when it shows.
 internal fun noticeBottomDp(
     beside: Boolean,
     downloadsVisible: Boolean,
     fullPlayer: Boolean,
     signedIn: Boolean,
+    strip: Dp? = null,
 ): Dp = when {
     !signedIn || fullPlayer -> Space.Page
-    !beside && downloadsVisible -> downloadsPillBottomDp(beside = false) + DownloadsPillHeight + Space.S
-    else -> FrameSize.Player + FrameSize.PlayerGap + Space.M
+    !beside && downloadsVisible -> downloadsPillBottomDp(beside = false, strip = strip) + DownloadsPillHeight + Space.S
+    else -> FrameSize.Player + FrameSize.PlayerGap + Space.M + bannerRoom(strip)
 }
 
 // The frame and the page inside it.
@@ -738,7 +751,7 @@ private fun SignedInFrame(
                     }
                 }
                 Seam(vertical = true)
-                CompositionLocalProvider(LocalBottomRoom provides FrameSize.Player + FrameSize.PlayerGap, LocalFrameBackdrop provides backdrop) {
+                CompositionLocalProvider(LocalBottomRoom provides FrameSize.Player + FrameSize.PlayerGap + bannerRoom(app.stripHeight), LocalFrameBackdrop provides backdrop) {
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         // The page is glass's backdrop too, over the window's colours, so
                         // the floating player (and menus over the page) frost what
@@ -837,12 +850,15 @@ private fun SignedInFrame(
             }
             Box(overlayMod) {
                 PlayerBar(app, backdrop, Modifier.align(Alignment.BottomCenter).padding(bottom = FrameSize.PlayerGap).then(playerWidthMod).height(FrameSize.Player).part(parts, parts.player, app), compact = playerIsCompact(ends))
+                RemoteBanner(app, backdrop, Modifier.align(Alignment.BottomCenter).padding(bottom = RemoteBannerBottom).then(playerWidthMod))
+                val controlling by app.connect.target.collectAsState()
+                LaunchedEffect(controlling) { if (controlling != null) app.fullPlayer = false }
                 // Songs on their way: a small pill at the page's foot, level
                 // with the player where there is room beside it, else just
                 // above it, so it never covers the player.
                 val beside = (shown.page - ends) / 2 >= DownloadsPillRoom
                 SideEffect { onDownloadsBeside(beside) }
-                val pillBottom = downloadsPillBottomDp(beside)
+                val pillBottom = downloadsPillBottomDp(beside, strip = app.stripHeight)
                 DownloadsPill(app, backdrop, Modifier.align(Alignment.BottomEnd).padding(end = Space.Page, bottom = pillBottom))
             }
         }
@@ -929,6 +945,24 @@ private fun TitleBar(app: AppState, frame: Frame?, onClose: () -> Unit) {
     }
 }
 
+// A notice placed with its middle on the player bar's, when there is a bar.
+@Composable
+internal fun Modifier.centeredOn(bar: IntRect?): Modifier {
+    if (bar == null || bar.isEmpty) return this
+    val window = LocalWindowInfo.current.containerSize.width
+    return layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val shift = noticeShift(bar.center.x, window, constraints.maxWidth, placeable.width)
+        layout(placeable.width, placeable.height) { placeable.place(shift, 0) }
+    }
+}
+
+// How far a notice centered in the window moves so its middle meets the bar's, never past the room it has.
+internal fun noticeShift(barCenterX: Int, windowWidth: Int, roomWidth: Int, noticeWidth: Int): Int {
+    val slack = ((roomWidth - noticeWidth) / 2).coerceAtLeast(0)
+    return (barCenterX - windowWidth / 2).coerceIn(-slack, slack)
+}
+
 // A message in a glass pill floating over the page, above the player, closed with its cross.
 // When there is more to say (the engine's own words for a failure), Details shows it; an
 // `action` (Undo after a queue edit) sits beside the words as an accent button. While the
@@ -955,6 +989,10 @@ internal fun Notice(
             .onPointerEvent(PointerEventType.Enter) { onHover(true) }
             .onPointerEvent(PointerEventType.Exit) { onHover(false) },
         shape = RoundedCornerShape(Corner.Panel * 2),
+        film = IslandFilm,
+        frost = IslandFrost,
+        saturation = IslandSaturation,
+        halo = true,
     ) {
         // A screen reader that follows live regions reads a new notice out.
         Column(

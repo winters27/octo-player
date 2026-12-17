@@ -4,6 +4,13 @@ import OctoKit
 import OctoSystem
 import UIKit
 
+/// Whether the car's screen is connected now, kept from the moment it connects, so parts made
+/// after it (a cold launch for the car) still know.
+@MainActor
+enum CarScreen {
+    static var connected = false
+}
+
 /// Octo in the car: tabs for Recent, Playlists, Albums and Artists, Up Next queue management,
 /// album/artist navigation, live radio, offline downloaded browsing, and the system Now Playing
 /// screen. The car only shows apps signed with Apple's CarPlay audio entitlement.
@@ -22,6 +29,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             // A car connecting is the app's first active even when the app never comes to the
             // front; it is no unlock, so the lists wait for the parts.
             Launch.shared.carPlayConnected()
+            CarScreen.connected = true
+            ConnectBridge.carConnected(true)
             generation += 1
             self.interfaceController = interfaceController
             // The car needs a root from the start, whatever there is to say yet.
@@ -65,6 +74,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         MainActor.assumeIsolated {
             Launch.shared.carPlayDisconnected()
+            CarScreen.connected = false
+            ConnectBridge.carConnected(false)
             generation += 1
             waitForParts?.cancel()
             waitForParts = nil
@@ -100,6 +111,8 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     private var libraryWatch: Watch<LibraryStamp?>?
     private var playbackWatch: Watch<PlaybackStamp?>?
     private var languageWatch: Watch<OctoLocale>?
+    /// The Connect offer the lead Quick Play row shows, by its kind and listening session.
+    private var connectWatch: Watch<String>?
     private var refreshTask: Task<Void, Never>?
     private var resumeRefreshTask: Task<Void, Never>?
     private var stationsTask: Task<Void, Never>?
@@ -271,6 +284,15 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             self?.localeChanged()
         }
 
+        connectWatch?.stop()
+        connectWatch = Watch({ ConnectBridge.shared?.state.offers.offer.key ?? "" }) { [weak self] _ in
+            guard let self, !self.stopped else { return }
+            Task { @MainActor [weak self] in
+                guard let self, !self.stopped else { return }
+                await self.fillRecent()
+            }
+        }
+
         let tabs = CarPlayLimits.clamp([recent, playlists, albums, artists], limit: min(CPTabBarTemplate.maximumTabCount, CarPlayLimits.maxTabCount))
         let bar = CPTabBarTemplate(templates: tabs)
         tabBar = bar
@@ -295,6 +317,8 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         playbackWatch = nil
         languageWatch?.stop()
         languageWatch = nil
+        connectWatch?.stop()
+        connectWatch = nil
         tabBar = nil
         player.onLibraryChanged = nil
         player.onHeartChange = nil
@@ -484,6 +508,25 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         }
     }
 
+    /// The Connect strip's offer as the car's lead row: the song, with "Continue from {device}"
+    /// under it. A tap takes the music here and opens Now Playing once it plays; a refusal says why.
+    /// The row waits on the take at most 10 s; a start still loading then goes on, and the strip
+    /// carries any later failure.
+    private func connectRow() -> CPListItem? {
+        guard let offers = ConnectBridge.shared?.state.offers,
+              let model = CarPlayConnectRow.of(offers.offer, words: OctoStrings.shared.current) else { return nil }
+        return item(model.title, model.detail.isEmpty ? nil : model.detail, model.coverArtId, symbol: "play.circle.fill") { [weak self] in
+            await offers.tap(waitingAtMost: OfferRules.systemWaitCapMs)
+            guard let self, !Task.isCancelled, !self.stopped else { return }
+            if let notice = offers.notice {
+                self.showAlert(ConnectStripWords.notice(notice, OctoStrings.shared.current, here: ConnectBridge.shared?.state.deviceName() ?? ""))
+                offers.clearNotice()
+            } else if self.player.isPlaying {
+                await self.presentNowPlaying()
+            }
+        }
+    }
+
     /// The first copy's status row while the server's music is still to come: it neither opens
     /// nor plays, and says how far the copy is, with the cover of a song that came.
     private func copyStatus() -> CPListItem? {
@@ -563,9 +606,8 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
         let hasPlayable = online ? (await library.trackCount() > 0) : !localTracks.isEmpty
         guard !stopped else { return }
 
-        // Quick Play actions: Queue Resume first when paused with a queue, then Liked Songs,
-        // Shuffle all, Recently added, Album mix, and Downloaded.
         var quickItems: [CPListTemplateItem] = []
+        if let lead = connectRow() { quickItems.append(lead) }
         if let currentItem = player.currentItem {
             let stationName = currentItem.isRadioStation ? (player.live?.station ?? currentItem.title) : nil
             let resumeModel = CarPlayResumeRow.evaluate(

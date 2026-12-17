@@ -26,8 +26,10 @@ data class PlayerState(
     val playing: Boolean = false,
     val shuffle: Boolean = false,
     val repeat: RepeatMode = RepeatMode.Off,
-    // From 0 to 1.
+    // From 0 to 1: the level set, kept while muted.
     val volume: Float = 0.8f,
+    // Whether the sound is off. Unmuting brings back `volume`, never silence.
+    val muted: Boolean = false,
     val durationMs: Long = 0,
     // The output in use, and the ones there are.
     val output: OutputDevice? = null,
@@ -92,6 +94,34 @@ data class SavedQueue(
     val sources: List<QueueSource>? = null,
 )
 
+// Who is told when the person starts music here: a new list or station
+// (newList), or Play on what is loaded; and who is told when the person
+// pauses music playing here. Starts and pauses made inside `unprompted`
+// (another device's, a take-here, Connect's own) are not the person's and
+// tell no one.
+class PersonStarts {
+    @Volatile var listener: ((newList: Boolean) -> Unit)? = null
+    @Volatile var pauseListener: (() -> Unit)? = null
+    private val quiet = ThreadLocal.withInitial { 0 }
+
+    fun started(newList: Boolean) {
+        if (quiet.get() == 0) listener?.invoke(newList)
+    }
+
+    fun paused() {
+        if (quiet.get() == 0) pauseListener?.invoke()
+    }
+
+    fun <T> unprompted(start: () -> T): T {
+        quiet.set(quiet.get() + 1)
+        try {
+            return start()
+        } finally {
+            quiet.set(quiet.get() - 1)
+        }
+    }
+}
+
 // What the desktop app needs from whatever plays its music. The screens
 // only ever talk to this. EnginePlayer (audio/) plays through the Rust
 // audio engine; SilentPlayer keeps time and the queue with no sound, for
@@ -103,6 +133,11 @@ interface DesktopPlayer : AutoCloseable {
     // The real lengths of songs whose listing was wrong, learned by playing
     // them, for every row that shows a song's length.
     val lengths: RealLengths
+
+    // Told by play (a new list) and by resume, togglePlay and skipTo (when
+    // they start what is loaded), and by pause while music plays, whoever
+    // called them.
+    val personStarts: PersonStarts
 
     // Where the song is, in milliseconds, right now.
     fun positionMs(): Long
@@ -184,7 +219,15 @@ interface DesktopPlayer : AutoCloseable {
 
     fun setRepeat(mode: RepeatMode)
 
+    // Sets the level; zero is muted (see VolumeLevel).
     fun setVolume(volume: Float)
+
+    // Mutes keeping the level, or unmutes back to it.
+    fun setMuted(muted: Boolean)
+
+    // Turns the level up or down by `delta`: muted, down stays muted and up
+    // comes back quietly.
+    fun stepVolume(delta: Float)
 
     // Plays to one of `outputs`, or follows the system's default with
     // DEFAULT_OUTPUT.
@@ -211,6 +254,11 @@ interface DesktopPlayer : AutoCloseable {
     fun restartCurrent()
 
     fun reloadCurrent(preservePosition: Boolean)
+
+    // Gives every entry of each song its full details, by id: songs queued
+    // by id alone (a queue taken over from another device) get their
+    // titles, artists and covers once they are read.
+    fun fillSongs(songs: List<Song>)
 
     // The server gave the songs with these ids another file (null: it cannot
     // say which): what the player learned of the old files is let go.

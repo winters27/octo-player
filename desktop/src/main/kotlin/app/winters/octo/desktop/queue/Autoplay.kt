@@ -127,7 +127,7 @@ class Autoplay(
             val ended = !now.playing && (leftMs() ?: Long.MAX_VALUE) < ENDED_MS
             player.addToQueue(songs, QueueSource.Autoplay)
             onCommitted(seed, songs, effectivePercent)
-            if (ended) player.state.value.upcoming.firstOrNull()?.let { player.skipTo(it.key) }
+            if (ended) player.state.value.upcoming.firstOrNull()?.let { player.personStarts.unprompted { player.skipTo(it.key) } }
         }
     }
 

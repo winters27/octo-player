@@ -422,6 +422,17 @@ data class WashPrefs(
     val contrast: Float = 1.3f,
 )
 
+// Remote control, on unless switched off: whether this computer shows and
+// takes commands from the person's other devices, whether it pauses when
+// another of them starts playing, and what it is called there (empty for
+// the computer's own name).
+@Serializable
+data class ConnectPrefs(
+    val enabled: Boolean = true,
+    val pauseWhenElsewhere: Boolean = true,
+    val deviceName: String = "",
+)
+
 // Playback settings, read by the audio engine's player.
 @Serializable
 data class PlaybackPrefs(
@@ -463,6 +474,8 @@ data class PlaybackPrefs(
     val radioAdventure: RadioAdventure = RadioAdventure.Balanced,
     val radioVariety: RadioVariety = RadioVariety.Normal,
     val radioFavorites: Boolean = false,
+    // Octo Connect: steering playback across the person's devices.
+    val connect: ConnectPrefs = ConnectPrefs(),
 ) {
     // How radio and Autoplay pick their songs.
     val radioTuning: RadioTuning get() = RadioTuning(radioDiscoveryPercent, radioAdventure, radioVariety, radioFavorites)

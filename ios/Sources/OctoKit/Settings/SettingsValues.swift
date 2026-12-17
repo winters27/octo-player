@@ -753,6 +753,10 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     public var reduceMotion = false
     public var castRenderers = true
     public var castKeepPlaying = false
+    /// Octo Connect: control playback across the person's devices on this server.
+    public var remoteControl = true
+    /// Music here stops when play is pressed on another of the person's devices.
+    public var remotePauseElsewhere = true
     /// The person's Library songs only. Read through `libraryOnly(_:)`, which a server with songs
     /// found online off also turns on.
     public var libraryOnlyChoice = false
@@ -835,7 +839,7 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         case liveBackground, background, crossfadeSeconds, crossfadeCurve, filterSweeps, matchTempo, lyricsOnline,
              speed, keepPitch, pitchSemitones, skipSilence, autoplay, radioDiscoveryPercent, radioDiscovery, radioAdventure, radioVariety, radioFavorites,
              resumeWired, resumeBluetooth, resumeAlways, ambient, reduceMotion, castRenderers, castKeepPlaying, swipeAction, accent, glassTint,
-             animatedArt, theme, themeLight, themeDark, themeMatch, language
+             animatedArt, theme, themeLight, themeDark, themeMatch, language, remoteControl, remotePauseElsewhere
         case libraryOnlyChoice = "libraryOnly"
     }
 
@@ -869,6 +873,8 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         reduceMotion = c.value(.reduceMotion, or: d.reduceMotion)
         castRenderers = c.value(.castRenderers, or: d.castRenderers)
         castKeepPlaying = c.value(.castKeepPlaying, or: d.castKeepPlaying)
+        remoteControl = c.value(.remoteControl, or: d.remoteControl)
+        remotePauseElsewhere = c.value(.remotePauseElsewhere, or: d.remotePauseElsewhere)
         libraryOnlyChoice = c.value(.libraryOnlyChoice, or: d.libraryOnlyChoice)
         swipeAction = c.choice(.swipeAction, or: d.swipeAction)
         accent = c.choice(.accent, or: d.accent)

@@ -119,9 +119,9 @@ class ShellIntegration internal constructor(
             if (handle == 0L) return
             bar.attach(handle) { button ->
                 when (button) {
-                    TaskbarButton.Previous -> app.player.previous()
-                    TaskbarButton.Toggle -> app.player.togglePlay()
-                    TaskbarButton.Next -> app.player.next()
+                    TaskbarButton.Previous -> app.controls.previous()
+                    TaskbarButton.Toggle -> app.controls.togglePlay()
+                    TaskbarButton.Next -> app.controls.next()
                 }
             }
         }

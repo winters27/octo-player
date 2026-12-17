@@ -4,6 +4,9 @@ import app.winters.octo.desktop.FakeServer
 import app.winters.octo.desktop.secrets.SessionOnlySecrets
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.SettingsStore
+import app.winters.octo.i18n.OctoCatalog
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.DEVICE_ID_HEADER
 import app.winters.octo.subsonic.DEVICE_NAME_HEADER
 import app.winters.octo.subsonic.DeviceIdentity
@@ -46,9 +49,30 @@ class DesktopDeviceTest {
     }
 
     @Test
-    fun theComputerNameComesFromTheSystem() {
-        assertEquals("STUDIO-PC", computerName { if (it == "COMPUTERNAME") "STUDIO-PC" else null })
-        assertEquals("studio", computerName { if (it == "HOSTNAME") "studio" else null })
+    fun theComputerNameIsTheOneAPersonKnows() {
+        val english = OctoStrings.forLocale(OctoLocale.En)
+        val russian = OctoStrings.forLocale(OctoLocale.Ru)
+        fun windows(name: String?, strings: OctoCatalog = english) =
+            computerName(DesktopOs.Windows, env = { if (it == "COMPUTERNAME") name else null }, ask = { null }, read = { null }, strings = strings)
+        assertEquals("STUDIO-PC", windows("STUDIO-PC"))
+        assertEquals("Windows PC", windows("DESKTOP-K85C9O9"))
+        assertEquals("Windows laptop", windows("LAPTOP-4M2Q8RTV"))
+        assertEquals("a name that only looks like setup's stays", "DESKTOP-KITCHEN", windows("DESKTOP-KITCHEN"))
+        assertEquals("Windows PC", windows(null))
+        assertEquals("ПК с Windows", windows("DESKTOP-K85C9O9", russian))
+        assertEquals("Ноутбук с Windows", windows("LAPTOP-4M2Q8RTV", russian))
+        assertEquals("STUDIO-PC", windows("STUDIO-PC", russian))
+
+        val asked = mutableListOf<List<String>>()
+        val mac = computerName(DesktopOs.Mac, env = { null }, ask = { asked += it; "Brandon's MacBook Pro" }, read = { null })
+        assertEquals("Brandon's MacBook Pro", mac)
+        assertEquals(listOf("scutil", "--get", "ComputerName"), asked.single())
+
+        val info = "CHASSIS=desktop\nPRETTY_HOSTNAME=\"Studio Tower\"\n"
+        assertEquals("Studio Tower", computerName(DesktopOs.Linux, env = { "ignored" }, ask = { null }, read = { if (it == "/etc/machine-info") info else null }))
+        assertEquals("Living room", computerName(DesktopOs.Linux, env = { null }, ask = { if (it.first() == "hostnamectl") "Living room" else null }, read = { null }))
+        assertEquals("Linux PC", computerName(DesktopOs.Linux, env = { "ubuntu-box" }, ask = { null }, read = { null }, strings = english))
+        assertEquals("ПК с Linux", computerName(DesktopOs.Linux, env = { "ubuntu-box" }, ask = { null }, read = { null }, strings = russian))
     }
 
     @Test

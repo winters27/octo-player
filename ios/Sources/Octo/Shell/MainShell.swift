@@ -85,10 +85,27 @@ enum ShellMeasures {
     /// How far the bar sits from the screen's bottom edge: the same as from its sides, so the
     /// bar's round ends follow the phone's rounded corners.
     static let barEdgeGap: CGFloat = sideMargin
-    /// Messages and the downloads pill sit this far above the screen's bottom edge: just above the bar.
-    static let aboveBar: CGFloat = barEdgeGap + barHeight + 10
-    /// Room pages leave under their content for the bar.
-    static let clearance: CGFloat = 120
+    /// Messages and the downloads pill sit this far above the screen's bottom edge: just above the
+    /// bar, and above the Connect strip while it shows.
+    @MainActor static var aboveBar: CGFloat { barEdgeGap + barHeight + 10 + StripRoom.shared.height }
+    /// Room pages leave under their content for the bar, and for the Connect strip while it shows.
+    @MainActor static var clearance: CGFloat { 120 + StripRoom.shared.height }
+}
+
+/// How much room the strip above the bar takes now (the Connect strip or the controlling strip,
+/// with its gap), measured as it lays out, so pages, messages and pills keep clear of it.
+@MainActor
+@Observable
+final class StripRoom {
+    static let shared = StripRoom()
+    nonisolated static let gap: CGFloat = 8
+
+    private(set) var height: CGFloat = 0
+
+    func set(_ next: CGFloat) {
+        let rounded = next.rounded()
+        if rounded != height { height = rounded }
+    }
 }
 
 /// Centralized z-index scale for shell overlays so concurrent surfaces never collide or invert.
@@ -182,7 +199,10 @@ struct MainShell: View {
         ZStack {
             Rectangle().fill(OctoColor.background).ignoresSafeArea()
             tabs
-                .onChange(of: playerOpen && hasTrack, initial: true) { _, open in playerShown(open) }
+                .onChange(of: playerOpen && hasTrack, initial: true) { _, open in
+                    playerShown(open)
+                    ConnectBridge.shared?.stripCovered = open
+                }
 
             BarHost(mode: bar, tab: tab, select: select, roundButton: roundButton, openPlayer: openPlayer)
                 .padding(.bottom, ShellMeasures.barEdgeGap)
@@ -491,14 +511,41 @@ private struct BarHost: View {
     let openPlayer: () -> Void
     @SceneStorage("bar.player") private var saved = false
     @Environment(Player.self) private var player
+    @Environment(ConnectBridge.self) private var connect
     @Environment(AmbientSettings.self) private var ambience
     @Environment(ArtworkColorStore.self) private var colorStore
     @Environment(\.octoPalette) private var palette
+    @State private var showsDevices = false
 
     var body: some View {
         let film = BarFilm.color(settings: ambience, store: colorStore, player: player, palette: palette)
+        let offer = connect.state.offers.offer
         OctoBar(tab: tab, playerMode: mode.player ?? saved, select: select, roundButton: roundButton,
                 showTabs: { mode.player = false }, openPlayer: openPlayer, film: film)
+            .overlay(alignment: .top) {
+                Group {
+                    if let remote = connect.shown {
+                        ControllingStrip(remote: remote) { showsDevices = true }
+                    } else if offer != .none {
+                        ConnectOfferStrip(offer: offer) { showsDevices = true }
+                    }
+                }
+                .frame(maxWidth: ShellMeasures.maxWidth)
+                .padding(.horizontal, ShellMeasures.sideMargin)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    StripRoom.shared.set(height > 0 ? height + StripRoom.gap : 0)
+                }
+                .alignmentGuide(.top) { $0[.bottom] + StripRoom.gap }
+                .transition(.opacity)
+            }
+            .animation(.octoTween(fixed: 200, OctoEasing.standard), value: connect.shown?.device.deviceId)
+            .animation(.octoTween(fixed: 200, OctoEasing.standard), value: offer.kind)
+            .onChange(of: connect.shown != nil || offer != .none) { _, shows in if !shows { StripRoom.shared.set(0) } }
+            .sheet(isPresented: $showsDevices) {
+                DevicesSheet()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
             .animation(.octoTween(fixed: AmbientTiming.crossMs), value: film)
             .onChange(of: mode.player) { _, now in if let now { saved = now } }
             .task(id: player.current != nil) { if player.current != nil { await WashGPU.prepare() } }
@@ -691,7 +738,15 @@ private struct PlayerHost: View, Equatable {
 
     nonisolated static func == (lhs: PlayerHost, rhs: PlayerHost) -> Bool { true }
 
-    var body: some View { NowPlayingView(dismiss: dismiss) }
+    @Environment(ConnectBridge.self) private var connect
+
+    var body: some View {
+        if connect.shown != nil {
+            RemotePlayerView(dismiss: dismiss)
+        } else {
+            NowPlayingView(dismiss: dismiss)
+        }
+    }
 }
 
 /// Calls `action` when the page wakes (the player stops covering it, or its tab comes back), and

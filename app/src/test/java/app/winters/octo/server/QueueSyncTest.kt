@@ -121,37 +121,38 @@ class QueueSyncTest {
     private fun remote(changedAt: Long?, by: String?, songs: List<Song> = listOf(Song("x"))) =
         RemoteQueue(songs, 0, 0, changedAt, by)
 
+    private val serverNow = 10_000L
+
     @Test
     fun offersAQueueSavedLaterElsewhere() {
-        assertTrue(shouldOfferResume(remote(2_000, "Desktop"), lastSavedAt = 1_000, answeredUpTo = 0, ownStamp = 500))
+        assertTrue(shouldOfferSavedQueue(remote(2_000, "Desktop"), ownStamp = 500, answeredUpTo = 0, serverNowMs = serverNow))
         // Another phone running this app has the same name, and still counts.
-        assertTrue(shouldOfferResume(remote(2_000, "Octo"), 1_000, 0, ownStamp = 500))
+        assertTrue(shouldOfferSavedQueue(remote(2_000, "Octo"), 500, 0, serverNow))
         // A saver with no name is still offered.
-        assertTrue(shouldOfferResume(remote(2_000, null), 1_000, 0, ownStamp = null))
+        assertTrue(shouldOfferSavedQueue(remote(2_000, null), null, 0, serverNow))
     }
 
     @Test
     fun doesNotOfferOurOwnQueue() {
-        assertFalse(shouldOfferResume(remote(2_000, "Octo"), 1_000, 0, ownStamp = 2_000))
+        assertFalse(shouldOfferSavedQueue(remote(2_000, "Octo"), ownStamp = 2_000, answeredUpTo = 0, serverNowMs = serverNow))
     }
 
     @Test
     fun doesNotOfferAQueueOlderThanOurLastSave() {
-        assertFalse(shouldOfferResume(remote(1_000, "Desktop"), 2_000, 0, null))
-        assertFalse(shouldOfferResume(remote(1_000, "Desktop"), 1_000, 0, null))
+        assertFalse(shouldOfferSavedQueue(remote(1_000, "Desktop"), ownStamp = 2_000, answeredUpTo = 0, serverNowMs = serverNow))
     }
 
     @Test
     fun doesNotOfferAQueueAlreadyAnswered() {
-        assertFalse(shouldOfferResume(remote(2_000, "Desktop"), 1_000, answeredUpTo = 2_000, ownStamp = null))
+        assertFalse(shouldOfferSavedQueue(remote(2_000, "Desktop"), null, answeredUpTo = 2_000, serverNowMs = serverNow))
         // A newer one from the same device is offered again.
-        assertTrue(shouldOfferResume(remote(3_000, "Desktop"), 1_000, answeredUpTo = 2_000, ownStamp = null))
+        assertTrue(shouldOfferSavedQueue(remote(3_000, "Desktop"), null, answeredUpTo = 2_000, serverNowMs = serverNow))
     }
 
     @Test
     fun doesNotOfferWhatCannotBeToldApart() {
-        assertFalse(shouldOfferResume(null, 0, 0, null))
-        assertFalse(shouldOfferResume(remote(null, "Desktop"), 0, 0, null))
-        assertFalse(shouldOfferResume(remote(2_000, "Desktop", songs = emptyList()), 0, 0, null))
+        assertFalse(shouldOfferSavedQueue(null, null, 0, serverNow))
+        assertFalse(shouldOfferSavedQueue(remote(null, "Desktop"), null, 0, serverNow))
+        assertFalse(shouldOfferSavedQueue(remote(2_000, "Desktop", songs = emptyList()), null, 0, serverNow))
     }
 }

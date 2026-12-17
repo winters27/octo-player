@@ -19,6 +19,7 @@ struct OctoBar: View {
     /// The glass's film, which can carry a trace of the song's color.
     var film: Color?
     @Environment(Player.self) private var player
+    @Environment(ConnectBridge.self) private var connect
     @State private var language = LanguageState.shared
 
     static let height = ShellMeasures.barHeight
@@ -30,11 +31,12 @@ struct OctoBar: View {
     /// The bar's shape change: damping 0.75, stiffness 200. Reduce motion leaves it as it is.
     static let morph = Animation.octoSpring(0.75, 200)
 
-    private var showsPlayer: Bool { playerMode && player.current != nil }
+    private var hasSong: Bool { player.current != nil || connect.shown != nil }
+    private var showsPlayer: Bool { playerMode && hasSong }
 
     var body: some View {
         GeometryReader { box in
-            BarFrame(width: box.size.width, tab: tab, folded: showsPlayer, hasSong: player.current != nil, locale: language.locale, film: film,
+            BarFrame(width: box.size.width, tab: tab, folded: showsPlayer, hasSong: hasSong, locale: language.locale, film: film,
                      select: select, roundButton: roundButton, showTabs: showTabs, openPlayer: openPlayer)
         }
         .frame(height: Self.height)
@@ -367,8 +369,8 @@ private struct BarSwipes: ViewModifier {
                 case .horizontal:
                     switch swipeSkip(offset: drag.translation.width, velocity: drag.velocity.width,
                                      distance: BarSwipe.skipAt, fling: BarSwipe.fling) {
-                    case .next: player.next()
-                    case .previous: player.previous()
+                    case .next: PlayControls.next(player)
+                    case .previous: PlayControls.previous(player)
                     case .stay: break
                     }
                     withAnimation(.octoSpring(0.8, 400)) { lean = .zero }
@@ -403,12 +405,43 @@ struct NowPlayingFace: View {
     let rests: Bool
     let tap: () -> Void
     @Environment(Player.self) private var player
+    @Environment(ConnectBridge.self) private var connect
     /// Where the sound goes when it is not the phone itself: AirPlay, for one.
     @State private var route = AudioRoute()
 
     var body: some View {
+        if let remote = connect.shown {
+            remoteFace(remote)
+        } else {
+            localFace
+        }
+    }
+
+    /// While another device is controlled: its song's cover with the connected mark, and its name first for VoiceOver.
+    private func remoteFace(_ remote: RemotePlayback) -> some View {
+        let words = OctoStrings.shared.forLocale(LanguageState.shared.locale)
+        let current = remote.device.current
+        return Button(action: tap) {
+            Cover(id: current?.coverArtId, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2)
+                .frame(width: OctoBar.height, height: OctoBar.height)
+                .overlay(alignment: .bottomTrailing) {
+                    IconView(.castConnected, size: 11, color: .white)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(Color.black.opacity(0.72)))
+                        .padding(2)
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(NoHighlight())
+        .accessibilityLabel(words.get("connect.controlling_device", ["device": remote.device.name]) + ". "
+                            + nowPlayingWords(title: current?.title, artist: current?.artist, loaded: current != nil))
+        .accessibilityValue(nowPlayingState(loaded: current != nil, paused: !remote.device.playing,
+                                            live: current?.kind == ConnectTrackKind.radio))
+    }
+
+    private var localFace: some View {
         let song = player.current
-        Button(action: tap) {
+        return Button(action: tap) {
             ZStack {
                 if let live = player.live {
                     LiveCover(live, coverArt: song?.coverArt, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2)
@@ -454,8 +487,17 @@ struct MiniPlayerPill: View {
     @State private var place = CoverPlace()
 
     private final class CoverPlace { var frame: CGRect? }
+    @Environment(ConnectBridge.self) private var connect
 
     var body: some View {
+        if let remote = connect.shown {
+            RemoteMiniPill(remote: remote, open: open)
+        } else {
+            local
+        }
+    }
+
+    private var local: some View {
         HStack(spacing: 0) {
             ZStack {
                 Group {

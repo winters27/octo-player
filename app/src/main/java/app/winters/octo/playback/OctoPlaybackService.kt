@@ -58,6 +58,9 @@ import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.effectiveDiscoveryPercent
 import app.winters.octo.radio.partitionUpcomingForRetune
 import app.winters.octo.radio.retuneKeepsQueue
+import app.winters.octo.connect.MoveHereCues
+import app.winters.octo.connect.MoveHereNotice
+import app.winters.octo.server.FLOOR_SAVE_PHONE_MS
 import app.winters.octo.server.OutsideMusic
 import app.winters.octo.server.PHONE_LIBRARY
 import app.winters.octo.server.QueueSync
@@ -71,7 +74,9 @@ import app.winters.octo.sound.DeckSound
 import app.winters.octo.sound.OctoRenderersFactory
 import app.winters.octo.sound.SoundEngine
 import app.winters.octo.ui.common.Feedback
+import app.winters.octo.widget.QuickPick
 import app.winters.octo.widget.QuickPicks
+import app.winters.octo.widget.WidgetCommand
 import app.winters.octo.widget.WidgetRemote
 import app.winters.octo.widget.WidgetUpdates
 import app.winters.octo.widget.widgetCommand
@@ -155,6 +160,33 @@ private val carApps = setOf(
 // gives it.
 private val carPackages = carApps + "com.android.bluetooth"
 
+// The car apps that end steering another device as they connect.
+private val connectCarApps = setOf("com.google.android.projection.gearhead", "com.google.android.carassistant")
+
+// Android Auto: a car's own start of the music comes from it. A car stereo
+// on Bluetooth alone sends a media key instead, which is a person's press.
+private const val ANDROID_AUTO = "com.google.android.projection.gearhead"
+
+@OptIn(UnstableApi::class)
+internal fun isCar(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
+    controller.packageName == ANDROID_AUTO || session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)
+
+// Whether the widget's Play carried on music from another device instead of
+// starting here: only a resume with nothing loaded asks Connect, which takes
+// a place that is not live, never music playing elsewhere. The foreground
+// promise is kept before that wait begins.
+internal suspend fun widgetTakesElsewhere(resume: Boolean, loaded: Boolean, holdPromise: () -> Unit, systemResume: suspend () -> Boolean): Boolean {
+    if (!resume || loaded) return false
+    holdPromise()
+    return systemResume()
+}
+
+// What the notification and the app's queue ask of the phone's own queue:
+// while another device is controlled these act on it, or do nothing here.
+private val LOCAL_ONLY_WHILE_CONTROLLING by lazy {
+    setOf(LIKE, DOWNLOAD, STOP, SHUFFLE, REPEAT, CLOSE, PLAY_ENTRY, MOVE_ENTRY, REMOVE_ENTRIES, RESTART_FRESH)
+}
+
 private const val IMMEDIATE_ART_GRANTS = 3
 
 internal fun artworkGrantPackages(
@@ -232,6 +264,8 @@ class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var listChanges: CarListChanges
     @Inject lateinit var radioSessions: RadioSessionController
     @Inject lateinit var libraryRadio: LibraryRadio
+    @Inject lateinit var connect: app.winters.octo.connect.AndroidConnect
+    private var phone: ServicePhone? = null
 
     companion object {
         // Whether music plays now, as the service's own player says. The
@@ -287,6 +321,17 @@ class OctoPlaybackService : MediaLibraryService() {
     // The queue entry last opened again for another file from the server.
     private var reopened: String? = null
     private lateinit var headsets: HeadsetResume
+    private lateinit var moveHere: MoveHereCues
+    private val carAutoplay = CarAutoplay(
+        isCar = { controller -> session?.let { isCar(it, controller) } == true },
+        holds = { connect.holdsSystemStart() },
+        started = { connect.systemStarted() },
+        log = { line -> Log.i("Octo", line) },
+    )
+    // The queue as the server last saw it, kept so a save owed on leaving
+    // needs no read once the service's work is cancelled.
+    private var lastServerView: QueueSnapshot? = null
+    private var floorSaver: Job? = null
     private var session: MediaLibrarySession? = null
     private lateinit var artLoader: RetryableCacheBitmapLoader
     private var failedArtworkUri: Uri? = null
@@ -368,6 +413,7 @@ class OctoPlaybackService : MediaLibraryService() {
             radioSessions = radioSessions,
         )
         editor.attachWindow(window)
+        window.personPlayed = { connect.personPlayed(newList = true) }
         // Each group of a save may have renamed songs the queue holds: those
         // rows follow at once, and the whole queue heals once the save ends.
         scope.launch { merge.published.collect { window.swapped(it) } }
@@ -429,6 +475,28 @@ class OctoPlaybackService : MediaLibraryService() {
         // drives the device, and back.
         casting = Casting(this, player, local, deviceMedia, feedback, scope)
         outputs.attach(casting)
+        val signedIn = { (sessions.state.value as? SessionState.SignedIn)?.session }
+        val connectSide = ServicePhone(
+            ServiceParts(
+                player = player,
+                window = window,
+                scope = scope,
+                queueSync = serverQueue,
+                sources = sources,
+                catalog = catalog,
+                online = online,
+                finds = finds,
+                sourceId = { signedIn()?.sourceId },
+                client = { signedIn()?.client },
+                problem = { player.playerError?.let { playFailureWords(it, false) } },
+            ),
+        )
+        phone = connectSide
+        connectSide.start()
+        scope.launch {
+            restored.await()
+            connect.attach(connectSide)
+        }
 
         artLoader = RetryableCacheBitmapLoader(
             OctoArtLoader(this, DataSourceBitmapLoader.Builder(this).build()),
@@ -436,7 +504,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 scope.launch { onArtworkLoadOutcome(uri, ok) }
             },
         )
-        session = MediaLibrarySession.Builder(this, SessionQueuePlayer(player), Callback())
+        session = MediaLibrarySession.Builder(this, ConnectFace(SessionQueuePlayer(player), connect, scope) { carAutoplay.beforeLocalPlay(session?.controllerForCurrentRequest) }, Callback())
             .setBitmapLoader(artLoader)
             // Periodic 10s position broadcasts push PlaybackStateCompat repeatedly,
             // which causes Android Auto's queue screen to snap scroll back to the top.
@@ -532,7 +600,16 @@ class OctoPlaybackService : MediaLibraryService() {
         // Media3's foreground timeout after a pause (RESUME_WINDOW_MS);
         // Android stops it soon after once nothing else holds it. It is the
         // phone's player that headphones bring back, never a TV.
-        headsets = HeadsetResume(this, local) { prefs.value }.also { it.start() }
+        val moveHereNotice = MoveHereNotice(this, OctoPlaybackService::class.java)
+        moveHere = MoveHereCues(connect.offer, scope, moveHereNotice::post, moveHereNotice::cancel)
+        headsets = HeadsetResume(
+            this,
+            local,
+            prefs = { prefs.value },
+            playingElsewhere = connect::holdsSystemStart,
+            passiveStart = connect::systemStarted,
+            cue = moveHere,
+        ).also { it.start() }
         // Editing the queue saves it once things settle.
         scope.launch { queueChanged.debounce(500).collect { saveQueue() } }
         // A song that waited on a changed server certificate goes on once
@@ -596,21 +673,47 @@ class OctoPlaybackService : MediaLibraryService() {
             session?.let { if (!isSessionAdded(it)) addSession(it) }
             scope.launch {
                 restored.await()
+                if (takesElsewhere(command)) {
+                    widgetRemote.settle()
+                    return@launch
+                }
+                if (command == WidgetCommand.Play) connect.personPlayed(newList = false)
+                if (command == WidgetCommand.Pause) connect.personPaused()
                 widgetRemote.run(command)
             }
         }
+        if (intent?.action == MoveHereNotice.TAKE_HERE && moveHere.stillOffered()) connect.stripTap()
         return result
+    }
+
+    // The widget's Play with nothing loaded here carries on the music this
+    // person last played on another device, when it stopped there; it never
+    // takes music playing in another room, and anything else resumes here.
+    private suspend fun takesElsewhere(command: WidgetCommand): Boolean {
+        val resume = command == WidgetCommand.Play || command == WidgetCommand.Quick(QuickPick.Resume)
+        return widgetTakesElsewhere(resume, player.mediaItemCount > 0, widgetRemote::holdPromise, connect::systemResume)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveQueue()
+        owedSaveOnLeaving()
         super.onTaskRemoved(rootIntent)
+    }
+
+    // A save owed to the server goes out as the app leaves, from the
+    // queue's state now: QueueSync sends it in its own lifetime, so the
+    // service's work ending next does not stop it.
+    private fun owedSaveOnLeaving() {
+        if (!::player.isInitialized || holding) return
+        val view = lastServerView ?: return
+        serverQueue.leavingApp(view.copy(positionMs = player.currentPosition.coerceAtLeast(0)))
     }
 
     override fun onDestroy() {
         switcher.detach(side)
         drops.nowPlaying(emptySet())
         saveQueue()
+        owedSaveOnLeaving()
         widgets.clear()
         tracker.flush()
         if (::playbackReporter.isInitialized) {
@@ -618,6 +721,11 @@ class OctoPlaybackService : MediaLibraryService() {
             playbackReporter.release()
         }
         headsets.stop()
+        phone?.let { side ->
+            connect.detach(side)
+            side.stop()
+        }
+        phone = null
         sleep.detach()
         prefetch.detach()
         coversAhead.detach()
@@ -1120,7 +1228,7 @@ class OctoPlaybackService : MediaLibraryService() {
         grantPlayingArtAndAwait()
         // A station waits unopened: Play joins it live.
         if (player.currentMediaItem?.mediaId?.let(::isRadio) != true) player.prepare()
-        serverQueue.restored(window.serverView())
+        serverQueue.restored(window.serverView().also { lastServerView = it })
     }
 
     // Where playback is; the songs are saved as each edit happens.
@@ -1133,7 +1241,20 @@ class OctoPlaybackService : MediaLibraryService() {
     private fun queueChangedForServer(paused: Boolean = false) {
         scope.launch {
             val view = window.serverView()
+            lastServerView = view
             if (paused) serverQueue.paused(view) else serverQueue.changed(view)
+        }
+    }
+
+    // While music plays here and Octo Connect is not online, its place
+    // reaches the server every minute, so another device can pick it up.
+    private fun syncFloorSaves(playing: Boolean) {
+        floorSaver?.cancel()
+        floorSaver = if (!playing) null else scope.launch {
+            while (isActive) {
+                delay(FLOOR_SAVE_PHONE_MS)
+                if (!holding) serverQueue.floorTick(window.serverView().also { lastServerView = it })
+            }
         }
     }
 
@@ -1332,6 +1453,7 @@ class OctoPlaybackService : MediaLibraryService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (playWhenReady) waitingForConnection = false
             if (!playWhenReady) queueChangedForServer(paused = true)
+            if (playWhenReady && connect.routesControls) connect.stopControlling()
             updateStationOnAir()
         }
 
@@ -1341,6 +1463,8 @@ class OctoPlaybackService : MediaLibraryService() {
             widgets.show(player)
             stationRefill.check()
             autoplay.check()
+            syncFloorSaves(isPlaying)
+            if (isPlaying) serverQueue.played()
             if (isPlaying) {
                 // Equalizer apps on the phone can attach to the music now,
                 // unless it is playing on another device.
@@ -1595,6 +1719,10 @@ class OctoPlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<ConnectionResult> {
             val remotePackage = controller.packageName.takeIf { it.isNotBlank() && it != packageName }
+            if (controller.packageName in connectCarApps || session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)) {
+                carAutoplay.carConnected()
+                connect.stopControlling()
+            }
             // Apps we don't trust keep the read-only access Media3 gives them.
             // A car and the voice assistant need to press play too.
             if (!controller.isTrusted && controller.packageName !in carApps) {
@@ -1633,6 +1761,21 @@ class OctoPlaybackService : MediaLibraryService() {
                 .build()
         }
 
+        // Play, Pause or Stop pressed on the notification, the lock screen, a
+        // media key, earbuds, a car or the app: a person's play or pause here,
+        // unless it was a car's own start at connecting or it acted on a
+        // controlled device.
+        override fun onPlayerInteractionFinished(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, playerCommands: Player.Commands) {
+            if (connect.routesControls) return
+            val pressed = playerCommands.contains(Player.COMMAND_PLAY_PAUSE)
+            if (playerCommands.contains(Player.COMMAND_STOP) || (pressed && !player.playWhenReady)) {
+                connect.personPaused()
+                return
+            }
+            if (!pressed || carAutoplay.systemStarted()) return
+            connect.personPlayed(newList = false)
+        }
+
         override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
             val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
             if (key != null && stationOnAir.value && keyStopsStation(key.keyCode)) {
@@ -1648,6 +1791,15 @@ class OctoPlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (connect.routesControls && customCommand in LOCAL_ONLY_WHILE_CONTROLLING) {
+                when (customCommand) {
+                    STOP -> connect.pause()
+                    SHUFFLE -> connect.remoteNow.value?.device?.let { connect.setShuffle(!it.shuffle) }
+                    REPEAT -> connect.cycleRepeat()
+                    CLOSE -> connect.stopControlling()
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             when (customCommand) {
                 LIKE -> currentId.value?.let(likes::toggle)
                 DOWNLOAD -> downloadCurrent()
@@ -1792,8 +1944,16 @@ class OctoPlaybackService : MediaLibraryService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
             restored.await()
-            val mark = guard.mark()
             val single = mediaItems.singleOrNull()
+            if (single != null && parseCarId(single.mediaId) == CarNode.Resume) {
+                when (val took = car.takeLead()) {
+                    CarTake.Played -> throw CarPlayRefused("superseded")
+                    is CarTake.Refused -> refuse(controller, took.words)
+                    CarTake.Saved -> Unit
+                }
+            }
+            connect.personPlayed(newList = true)
+            val mark = guard.mark()
             // Something said out loud in a car, like "play Drake on Octo".
             single?.requestMetadata?.searchQuery?.let { query ->
                 val ask = voiceAskOf(query, single.requestMetadata.extras)
@@ -1827,6 +1987,7 @@ class OctoPlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
             // The library cannot open until its upgrade has room on disk.
             if (upgradeGuard.state.value != UpgradeState.Clear) throw UnsupportedOperationException("Nothing to resume")
+            if (isForPlayback) Log.i("Octo", "resumption: ${controller.packageName}")
             restored.await()
             // The queue is back already: it plays as it is.
             if (player.mediaItemCount > 0) {

@@ -161,6 +161,22 @@ object SettingsIndex {
         section = "Casting", titleKey = "settings.cast_keep_playing", sectionKey = "settings.casting",
     )
 
+    val RemoteControl = add(
+        "remote_control", SettingsPage.Playback, "Remote control", "Control playback across your devices signed into this server.",
+        listOf("connect", "octo connect", "devices", "remote", "control", "other devices", "computer", "transfer", "move playback", "пульт", "устройства"),
+        section = "Devices", titleKey = "connect.setting_title", summaryKey = "connect.setting_note", sectionKey = "connect.setting_group",
+    )
+    val RemotePauseElsewhere = add(
+        "remote_pause_elsewhere", SettingsPage.Playback, "Pause when another device plays", "Music stops here when you press play on another device.",
+        listOf("connect", "devices", "pause", "another device", "elsewhere", "пауза"),
+        section = "Devices", titleKey = "connect.setting_pause", summaryKey = "connect.setting_pause_note", sectionKey = "connect.setting_group",
+    )
+    val RemoteDeviceName = add(
+        "remote_device_name", SettingsPage.Playback, "Device name", "How this phone shows on your other devices.",
+        listOf("connect", "devices", "name", "rename", "phone name", "имя"),
+        section = "Devices", titleKey = "connect.setting_name", summaryKey = "connect.setting_name_note_phone", sectionKey = "connect.setting_group",
+    )
+
     // Radio: Octo's song radio, made from your music, and live radio, the
     // stations on the air
     val RadioDiscovery = add(

@@ -37,7 +37,7 @@ class SilentPlayer(
     private var running = false
     private var shuffle = false
     private var repeat = RepeatMode.Off
-    private var level = volume.coerceIn(0f, 1f)
+    private var level = VolumeLevel(volume.coerceIn(0f, 1f))
     private var stopAfter = false
     // The sleep timer's fade, kept only to show: there is no sound.
     private var fade = 1f
@@ -47,11 +47,13 @@ class SilentPlayer(
     private var rounds = 0
     private var roundsOf: Long? = null
 
-    private val _state = MutableStateFlow(PlayerState(volume = level, output = system, outputs = listOf(system)))
+    private val _state = MutableStateFlow(PlayerState(volume = level.level, muted = level.muted, output = system, outputs = listOf(system)))
     override val state: StateFlow<PlayerState> = _state
 
     // Nothing is measured without sound, so nothing is learned here.
     override val lengths = RealLengths()
+
+    override val personStarts = PersonStarts()
 
     private val ticker: Job? = scope?.launch {
         while (isActive) {
@@ -124,6 +126,7 @@ class SilentPlayer(
     }
 
     override fun play(songs: List<Song>, start: Int, shuffle: Boolean, source: QueueSource) {
+        if (songs.isNotEmpty()) personStarts.started(newList = true)
         synchronized(lock) {
             // A lineup of stations plays in its own order.
             val lineup = isLineup(songs)
@@ -134,6 +137,7 @@ class SilentPlayer(
     }
 
     override fun resume() {
+        state.value.let { if (it.current != null && !it.playing) personStarts.started(newList = false) }
         synchronized(lock) {
             if (queue.currentEntry == null || running) return
             // A station starts afresh.
@@ -147,6 +151,7 @@ class SilentPlayer(
     }
 
     override fun pause() {
+        if (state.value.playing) personStarts.paused()
         synchronized(lock) {
             if (!running) return
             anchorMs = rawPosition()
@@ -203,6 +208,7 @@ class SilentPlayer(
     }
 
     override fun skipTo(key: Long) {
+        state.value.let { if (it.current != null && !it.playing) personStarts.started(newList = false) }
         synchronized(lock) {
             if (queue.jumpTo(key)) restartAt(0, play = true)
         }
@@ -306,9 +312,23 @@ class SilentPlayer(
         }
     }
 
-    override fun setVolume(volume: Float) {
+    override fun setVolume(volume: Float) = leveled { it.set(volume) }
+
+    override fun setMuted(muted: Boolean) = leveled { it.mute(muted) }
+
+    override fun fillSongs(songs: List<Song>) {
         synchronized(lock) {
-            level = volume.coerceIn(0f, 1f)
+            var changed = false
+            songs.forEach { song -> if (queue.updateSong(song.id) { old -> song.copy(duration = song.duration.takeIf { it > 0 } ?: old.duration) }) changed = true }
+            if (changed) publish()
+        }
+    }
+
+    override fun stepVolume(delta: Float) = leveled { it.step(delta) }
+
+    private fun leveled(change: (VolumeLevel) -> VolumeLevel) {
+        synchronized(lock) {
+            level = change(level)
             publish()
         }
     }
@@ -369,7 +389,8 @@ class SilentPlayer(
             playing = running,
             shuffle = shuffle,
             repeat = repeat,
-            volume = level,
+            volume = level.level,
+            muted = level.muted,
             durationMs = durationMs(),
             output = system,
             outputs = listOf(system),
@@ -381,6 +402,7 @@ class SilentPlayer(
             canUndo = queue.canUndo,
             moves = moves,
             live = live,
+            soundPlaying = running,
         )
     }
 

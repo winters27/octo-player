@@ -109,6 +109,39 @@ class LookStage(private val rule: ComposeTestRule, private val softwareOverlays:
         settle()
     }
 
+    fun activity(what: (MainActivity) -> Unit) {
+        scenario!!.onActivity(what)
+        settle()
+    }
+
+    // Another screen size, like a 360dp phone, the app laid out again for it.
+    fun resize(qualifiers: String) {
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        scenario!!.recreate()
+        settle()
+    }
+
+    fun showTabs() {
+        val showTabs = SemanticsMatcher("shows tabs") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(OctoStrings.t("player.show_tabs")) == true }
+        if (rule.onAllNodes(showTabs).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()) {
+            rule.onAllNodes(showTabs).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+        }
+    }
+
+    // Whether a control named `name` can be pressed on screen now.
+    fun shows(name: String): Boolean =
+        rule.onAllNodes((hasContentDescription(name) or hasText(name)) and hasClickAction()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
+    // Presses the control TalkBack reads as starting with `words`.
+    fun press(words: String) {
+        val described = SemanticsMatcher("described as $words") { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith(words) } == true && SemanticsActions.OnClick in node.config
+        }
+        rule.onAllNodes(described).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+    }
+
     fun steadyHome(on: Boolean) = runBlocking {
         HomePrefs(app).setHomeSections(DefaultHomeSections.map { it.copy(shown = !on || it.section !in ShuffledSections) })
     }

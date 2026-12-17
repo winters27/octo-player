@@ -135,6 +135,12 @@ class SettingsViewModel @Inject constructor(
 private fun routeFor(page: SettingsPage, highlight: String? = null): NavKey =
     if (page == SettingsPage.Sound) SoundRoute else SettingsPageRoute(page, highlight)
 
+/** Settings' title line, with Devices at its end. */
+@Composable
+fun SettingsTitle() {
+    ScreenTitle(LocalOctoStrings.current["settings.title"], trailing = { app.winters.octo.ui.connect.DevicesButton() })
+}
+
 // Settings' front page: the account, a search across every setting, and
 // the categories, each with a line on how it is set now.
 @Composable
@@ -151,7 +157,7 @@ fun SettingsScreen(onOpen: (NavKey) -> Unit, vm: SettingsViewModel = hiltViewMod
             .padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        ScreenTitle(strings["settings.title"])
+        SettingsTitle()
         AccountCard(onOpen, vm)
         SearchField(query, onChange = { query = it })
         if (query.isNotBlank()) {

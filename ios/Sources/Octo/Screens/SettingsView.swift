@@ -26,7 +26,12 @@ struct SettingsView: View {
         let _ = language.locale
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                ScreenTitle(language.t("settings.title"))
+                HStack(alignment: .center, spacing: 0) {
+                    ScreenTitle(language.t("settings.title"))
+                    DevicesButton()
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 8)
+                }
                 accountCard
                 searchField
                 if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

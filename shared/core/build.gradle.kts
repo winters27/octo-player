@@ -112,4 +112,6 @@ tasks.withType<Test>().configureEach {
     // The crash report draft and log cut read the fixtures shared with the server and the iPhone app.
     inputs.dir(rootProject.file("fixtures/crash-issue"))
     inputs.dir(rootProject.file("fixtures/i18n"))
+    // The Connect strip's cases, shared with the iPhone and web apps.
+    inputs.dir(rootProject.file("fixtures/connect"))
 }

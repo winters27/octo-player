@@ -105,7 +105,30 @@ class SystemIntegration(
         },
         scope = app.scope,
         others = ::otherEvent,
+        elsewhere = ::controlElsewhere,
+        remote = { app.connect.remoteNow.value?.takeIf { app.controls.remote } },
+        remoteChanges = app.connect.remoteNow,
     )
+
+    // The system's play, pause, skip and seek reach the device being
+    // controlled, never this computer's player, while one is.
+    private fun controlElsewhere(event: SystemEvent): Boolean {
+        val routed = app.controls
+        if (!routed.remote) return false
+        when (event) {
+            SystemEvent.Play -> routed.play()
+            SystemEvent.Pause, SystemEvent.Stop -> routed.pause()
+            SystemEvent.Toggle -> routed.togglePlay()
+            SystemEvent.Next -> routed.next()
+            SystemEvent.Previous -> routed.previous()
+            is SystemEvent.SeekTo -> routed.seekTo(event.positionMs)
+            is SystemEvent.SeekBy -> routed.seekBy(event.offsetMs)
+            is SystemEvent.SetShuffle -> routed.setShuffle(event.on)
+            is SystemEvent.SetRepeat -> routed.setRepeat(event.mode)
+            else -> return false
+        }
+        return true
+    }
 
     private val sleepWatch = if (os == DesktopOs.Linux) LinuxSleepWatch() else null
 
@@ -316,17 +339,20 @@ class SystemIntegration(
             SystemEvent.Quit -> quit()
             is SystemEvent.SetVolume -> app.setVolume(event.volume)
             is SystemEvent.OpenUri -> open(parseLaunchArgs(listOf(event.uri)))
+            SystemEvent.Wake -> app.connect.reconnect()
             else -> {}
         }
     }
 
     fun raise() {
         windowVisible = true
+        app.connect.cameBack()
         focusWindow()
     }
 
     fun hideWindow() {
         windowVisible = false
+        app.connect.wentAway()
         if (!nativeHost) GpuCacheTrim.soon()
     }
 
@@ -409,12 +435,13 @@ class SystemIntegration(
     // A global shortcut was pressed.
     private fun onShortcut(action: HotkeyAction) {
         val player = app.player
+        val routed = app.controls
         when (action) {
-            HotkeyAction.PlayPause -> player.togglePlay()
-            HotkeyAction.Next -> player.next()
-            HotkeyAction.Previous -> player.previous()
-            HotkeyAction.VolumeUp -> app.setVolume((player.state.value.volume + VOLUME_STEP).coerceAtMost(1f))
-            HotkeyAction.VolumeDown -> app.setVolume((player.state.value.volume - VOLUME_STEP).coerceAtLeast(0f))
+            HotkeyAction.PlayPause -> routed.togglePlay()
+            HotkeyAction.Next -> routed.next()
+            HotkeyAction.Previous -> routed.previous()
+            HotkeyAction.VolumeUp -> app.stepVolume(VOLUME_STEP)
+            HotkeyAction.VolumeDown -> app.stepVolume(-VOLUME_STEP)
             HotkeyAction.ShowHide -> if (windowVisible && windowInFront) putWindowAway() else raise()
             HotkeyAction.MiniPlayer -> toggleMiniPlayer()
             HotkeyAction.Like -> player.state.value.current?.song?.let { song ->
@@ -441,9 +468,9 @@ class SystemIntegration(
 
     fun onTray(action: TrayAction) {
         when (action) {
-            TrayAction.PlayPause -> app.player.togglePlay()
-            TrayAction.Next -> app.player.next()
-            TrayAction.Previous -> app.player.previous()
+            TrayAction.PlayPause -> app.controls.togglePlay()
+            TrayAction.Next -> app.controls.next()
+            TrayAction.Previous -> app.controls.previous()
             TrayAction.ShowWindow -> raise()
             TrayAction.MiniPlayer -> toggleMiniPlayer()
             TrayAction.Quit -> quit()

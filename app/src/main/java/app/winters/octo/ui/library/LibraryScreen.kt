@@ -144,6 +144,12 @@ private val sections = listOf(
     Section(OctoIcons.Select, "library.health", LibraryHealthRoute),
 )
 
+/** Library's title line, with Devices at its end. */
+@Composable
+fun LibraryTitle() {
+    ScreenTitle(OctoStrings.t("nav.library"), trailing = { app.winters.octo.ui.connect.DevicesButton() })
+}
+
 // The library's front page: a menu of ways in, then the newest albums,
 // two covers to a row.
 @Composable
@@ -158,7 +164,7 @@ fun LibraryScreen(
     val outsideMusic by server.downloads.outsideMusic.collectAsStateWithLifecycle()
     Refreshable {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding()) {
-            item { ScreenTitle(OctoStrings.t("nav.library")) }
+            item { LibraryTitle() }
             sections.forEachIndexed { index, section ->
                 item(key = section.labelKey) {
                     Column {

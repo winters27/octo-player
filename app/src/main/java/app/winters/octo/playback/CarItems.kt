@@ -38,6 +38,7 @@ import app.winters.octo.livelists.LiveList
 import app.winters.octo.server.COPY_ON_ITS_WAY
 import app.winters.octo.server.CopyRunState
 import app.winters.octo.server.ResumeOffer
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.server.copyDescription
 import app.winters.octo.subsonic.ChartChoice
 import app.winters.octo.ui.home.songCountLine
@@ -50,7 +51,7 @@ const val CAR_TRY_AGAIN = "Tap to try again"
 const val CAR_LIKED = "Liked songs"
 const val CAR_FAVORITE_ALBUMS = "Favorite albums"
 const val CAR_FAVORITE_ARTISTS = "Favorite artists"
-fun carResumeLine(device: String): String = "Pick up where you left off on $device"
+fun carResumeLine(device: String): String = OctoStrings.current["connect.continue_from", "device" to device]
 fun albumCountLine(count: Int): String = if (count == 1) "1 album" else "%,d albums".format(count)
 fun artistCountLine(count: Int): String = if (count == 1) "1 artist" else "$count artists"
 
@@ -309,11 +310,15 @@ class CarLook(private val context: Context, private val coverStyle: () -> Playli
 
     // The other device's queue, to carry on from in the car. Like an album
     // beyond the library, it sets no artist, so the subtitle shows.
-    fun resume(offer: ResumeOffer): MediaItem = item(
+    fun resume(offer: ResumeOffer): MediaItem = resume(offer.title, offer.device)
+
+    // Music on another device (`device` null when no name is known), to
+    // continue from in the car.
+    fun resume(title: String, device: String?): MediaItem = item(
         CarNode.Resume,
         MediaMetadata.Builder()
-            .setTitle(carText(offer.title))
-            .setSubtitle(carText(carResumeLine(offer.device)))
+            .setTitle(carText(title))
+            .setSubtitle(carText(device?.let(::carResumeLine) ?: OctoStrings.current["connect.last_played_elsewhere"]))
             .setArtworkUri(icon(OctoIcons.History))
             .setIsBrowsable(false)
             .setIsPlayable(true),

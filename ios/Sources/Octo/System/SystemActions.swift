@@ -99,6 +99,15 @@ final class SystemActions: OctoIntentHandling {
             player.noteExternalPlayStarted()
             return nil
         }
+        switch await ConnectBridge.systemResume() {
+        case .taken:
+            player.noteExternalPlayStarted()
+            return nil
+        case .superseded:
+            return nil
+        case .none:
+            break
+        }
         guard let picks else {
             let loaded = await player.shuffleLibraryNow()
             guard loaded > 0 else { return Self.noSongs }

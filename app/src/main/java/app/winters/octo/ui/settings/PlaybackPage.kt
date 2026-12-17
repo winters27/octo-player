@@ -43,6 +43,21 @@ import app.winters.octo.ui.settings.rows.SettingsGroup
 import app.winters.octo.ui.settings.rows.SettingsPageFrame
 import app.winters.octo.ui.settings.rows.SliderRow
 import app.winters.octo.ui.settings.rows.SwitchRow
+import app.winters.octo.ui.settings.rows.RowFrame
+import app.winters.octo.connect.ConnectPrefs
+import app.winters.octo.connect.ConnectSettings
+import app.winters.octo.connection.DeviceIds
+import app.winters.octo.design.GlassInput
+import app.winters.octo.design.OctoType
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
@@ -227,9 +242,71 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                 helper = strings["playback.cast_keep_help"],
             )
         }
+        RemoteControlGroup()
     }
     // The same speed controls as the player's, kept for every song.
     SpeedPopup(visible = speedOpen, onDismiss = { speedOpen = false })
+}
+
+@HiltViewModel
+class RemoteControlViewModel @Inject constructor(private val settings: ConnectSettings, private val devices: DeviceIds) : ViewModel() {
+    val prefs: StateFlow<ConnectPrefs> = settings.prefs
+
+    val phoneName: String by lazy { devices.phoneName() }
+
+    fun setEnabled(on: Boolean) = settings.setEnabled(on)
+    fun setPauseWhenElsewhere(on: Boolean) = settings.setPauseWhenElsewhere(on)
+    fun setDeviceName(name: String) = settings.setDeviceName(name)
+}
+
+// Remote control (Octo Connect): on or off, whether music here stops when
+// another device starts playing, and the name the other devices see. The
+// two under it show only while it is on.
+@Composable
+private fun RemoteControlGroup(vm: RemoteControlViewModel = hiltViewModel()) {
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val strings = LocalOctoStrings.current
+    SettingsGroup(title = strings["connect.setting_group"]) {
+        SwitchRow(
+            SettingsIndex.RemoteControl,
+            checked = prefs.enabled,
+            onChange = vm::setEnabled,
+            helper = strings["connect.setting_note"],
+        )
+        if (prefs.enabled) {
+            SwitchRow(
+                SettingsIndex.RemotePauseElsewhere,
+                checked = prefs.pauseWhenElsewhere,
+                onChange = vm::setPauseWhenElsewhere,
+                helper = strings["connect.setting_pause_note"],
+            )
+            DeviceNameRow(prefs.deviceName, vm.phoneName, vm::setDeviceName)
+        }
+    }
+}
+
+@Composable
+private fun DeviceNameRow(saved: String, phoneName: String, onChange: (String) -> Unit) {
+    var typed by rememberSaveable { mutableStateOf(saved) }
+    val title = SettingsIndex.RemoteDeviceName.title
+    RowFrame(SettingsIndex.RemoteDeviceName) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = OctoType.body, color = OctoColors.TextPrimary)
+                Text(SettingsIndex.RemoteDeviceName.summary, style = OctoType.caption, color = OctoColors.TextSecondary)
+            }
+            GlassInput(
+                value = typed,
+                onValueChange = { next ->
+                    typed = next.take(ConnectSettings.NAME_MAX)
+                    onChange(typed)
+                },
+                placeholder = phoneName,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
+            )
+        }
+    }
 }
 
 // What plays between two songs, picked from a list that says what each
