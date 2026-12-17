@@ -2,15 +2,19 @@
   "files": [
     ".github/workflows/ios-store-assets.yml",
     "ios/Package.swift",
+    "ios/Sources/Octo/Settings/SiriShortcutsPage.swift",
     "ios/Sources/Octo/System/OctoShortcuts.swift",
+    "ios/Sources/Octo/System/ShortcutIntents.swift",
+    "ios/Sources/Octo/System/SiriTips.swift",
     "ios/Sources/OctoIntents/IntentsPackage.swift",
     "ios/Sources/OctoIntents/MusicIntents.swift",
     "ios/Sources/OctoIntents/PlaybackIntents.swift",
     "ios/Sources/OctoWidgets/WidgetIntents.swift",
+    "ios/XcodeSupport/AppShortcuts.xcstrings",
     "ios/project.yml",
     "ios/xtool.yml"
   ],
   "kind": "intents",
-  "sha256": "fb43d36366f7780c517d4514dba72fd035d145550c0f53f5daf6d45395eef1e1",
+  "sha256": "2f973ed89c1a36d992f8bb416fbc141dbc407268592b0a67655d223dc7e173a5",
   "xcode_build": "27A9275"
 }
