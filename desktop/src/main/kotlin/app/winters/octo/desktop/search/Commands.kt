@@ -81,7 +81,7 @@ fun commandsFor(app: AppState): List<Command> = buildList {
         add(Command("Previous song", player, "back") { app.player.previous() })
         add(Command(if (state.stopAfterCurrent) "Keep playing after this song" else "Stop after this song", player, "end") { app.player.setStopAfterCurrent(!state.stopAfterCurrent) })
         song.albumId?.takeIf(String::isNotBlank)?.let { id -> add(Command("Go to the album playing", go, "current song") { app.navigator.go(Page.Album(id)) }) }
-        val artists = app.artistLinks(song)
+        val artists = app.songArtists(song).links
         if (artists.canOpenArtist()) {
             add(Command("Go to the artist playing", go, "current song") { app.openSongArtist(artists) })
         }

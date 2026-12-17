@@ -535,7 +535,8 @@ private fun QueueRow(
     onRemove: () -> Unit,
 ) {
     val song = entry.song
-    val artist = app.artistLine(song)
+    val artists = app.rememberSongArtists(song)
+    val artist = artists.line
     val playing = kind == SectionKind.NowPlaying
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -597,7 +598,7 @@ private fun QueueRow(
                 }
                 val suggested = song.octoSuggestedBy?.trim()?.takeIf(String::isNotEmpty)
                 val meta = if (suggested != null) listOfNotNull(artist.takeIf(String::isNotEmpty), "Suggested by $suggested").joinToString(" · ") else artist
-                SongArtistLink(app, song, meta, queue = true)
+                SongArtistLink(app, artists, meta, queue = true)
             }
             if (hovered && !playing) {
                 CompositionLocalProvider(LocalTabStops provides false) {

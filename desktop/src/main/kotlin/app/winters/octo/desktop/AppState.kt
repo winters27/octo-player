@@ -862,30 +862,26 @@ class AppState(
     internal var learnedArtists by mutableStateOf<Map<String, PlayingArtists.Credits>>(emptyMap())
         private set
 
-    internal fun artistLinks(song: Song, listed: List<ArtistRef> = song.linkedArtists()): List<ArtistRef> {
-        if (!song.isExternal) return listed
-        return learnedArtists[song.id]?.links(listed) ?: listed
+    internal data class SongArtists(val links: List<ArtistRef>, val line: String)
+
+    internal fun songArtists(song: Song): SongArtists {
+        val listed = song.linkedArtists()
+        val line = song.displayArtist ?: song.artist.orEmpty()
+        if (!song.isExternal) return SongArtists(listed, line)
+        val credits = learnedArtists[song.id]
+        return SongArtists(credits?.links(listed) ?: listed, credits?.line(line, listed) ?: listed.artistLine(line))
     }
 
-    internal fun artistLine(song: Song): String {
-        val listed = song.displayArtist ?: song.artist.orEmpty()
-        if (!song.isExternal) return listed
-        val links = song.linkedArtists()
-        return learnedArtists[song.id]?.line(listed, links) ?: links.artistLine(listed)
-    }
-
-    private fun startArtists(connection: Connection) {
-        learnedArtists = emptyMap()
-        playingArtists = if (connection.isOcto) PlayingArtists { connection.client.song(it) } else null
-        followArtists()
-    }
+    private fun startArtists(connection: Connection) =
+        followArtists(if (connection.isOcto) PlayingArtists { connection.client.song(it) } else null)
 
     // Like the play counter, follow the entry and its rounds, through pauses
     // and seeks. Only ask once sound starts, never while drawing a list.
-    private fun followArtists() {
+    private fun followArtists(artists: PlayingArtists?) {
         artistWatch?.cancel()
-        val artists = playingArtists ?: return
-        artistWatch = scope.launch {
+        playingArtists = artists
+        learnedArtists = artists?.learned?.value.orEmpty()
+        artistWatch = if (artists == null) null else scope.launch {
             launch { artists.learned.collect { learnedArtists = it } }
             var play: Pair<Long, Int>? = null
             var lookup: Job? = null
@@ -909,7 +905,7 @@ class AppState(
     internal fun forgetArtists(ids: Set<String>?) {
         val artists = playingArtists ?: return
         artists.forget(ids)
-        if (ids == null || player.state.value.current?.song?.id in ids) followArtists()
+        if (ids == null || player.state.value.current?.song?.id in ids) followArtists(artists)
     }
 
     // The start's second look at what the restored server offers (see
@@ -1362,10 +1358,7 @@ class AppState(
     // Leaves the server in use: what was playing counts, the queue and live
     // lists are kept in its own folder for next time, and the player stops.
     private fun leaveServer() {
-        artistWatch?.cancel()
-        artistWatch = null
-        playingArtists = null
-        learnedArtists = emptyMap()
+        followArtists(null)
         songFix.cancelAll()
         versions.clearHandled()
         clearActiveRadioSession(cancelJob = true)

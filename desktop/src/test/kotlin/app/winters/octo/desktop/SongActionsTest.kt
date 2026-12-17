@@ -95,24 +95,24 @@ class SongActionsTest {
         play(3, two.copy(isExternal = true), id = "library")
         play(4, two.copy(isExternal = true), audible = false)
         play(5, song)
-        waitFor { app.artistLinks(song) == credits }
-        assertEquals("A, B", app.artistLine(song))
-        assertEquals("Radiohead", app.artistLine(one))
+        waitFor { app.songArtists(song).links == credits }
+        assertEquals("A, B", app.songArtists(song).line)
+        assertEquals("Radiohead", app.songArtists(one).line)
         playback.value = playback.value.copy(playing = false, soundPlaying = false)
         play(5, song)
         assertEquals(listOf(song.id), callsTo("getSong").map { it.url.queryParameter("id") })
-        assertEquals(listOf(lead), app.artistLinks(song.copy(isExternal = false)))
-        assertEquals(credits.reversed(), app.artistLinks(song.copy(artists = credits.reversed())))
+        assertEquals(listOf(lead), app.songArtists(song.copy(isExternal = false)).links)
+        assertEquals(credits.reversed(), app.songArtists(song.copy(artists = credits.reversed())).links)
         playback.value = PlayerState()
         app.forgetArtists(setOf(song.id))
-        assertEquals(listOf(lead), app.artistLinks(song))
-        assertEquals("Radiohead", app.artistLine(song))
+        assertEquals(listOf(lead), app.songArtists(song).links)
+        assertEquals("Radiohead", app.songArtists(song).line)
 
         val old = song.copy(artists = credits)
         server.answer("getSong", """"song":{"id":"s1","isExternal":true,"artists":[{"id":"a","name":"A"},{"id":"c","name":"C"}]}""")
         play(6, old)
-        waitFor { app.artistLine(old) == "A, C" }
-        assertEquals(listOf(lead, ArtistRef("c", "C")), app.artistLinks(old))
+        waitFor { app.songArtists(old).line == "A, C" }
+        assertEquals(listOf(lead, ArtistRef("c", "C")), app.songArtists(old).links)
         assertEquals(2, callsTo("getSong").size)
     }
 

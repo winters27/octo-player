@@ -147,7 +147,7 @@ private fun Head(app: AppState, song: Song, outside: Boolean) {
         Cover(song.coverArt, Modifier.size(FrameSize.PlayerCover + Space.Section), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, retry = true, side = FrameSize.PlayerCover + Space.Section)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
             MarkedTitle(song, DesktopType.emphasis) { Txt(song.title, DesktopType.emphasis, modifier = it, maxLines = 2) }
-            SongArtistLink(app, song)
+            SongArtistLink(app, app.rememberSongArtists(song))
             LinkText(song.album.orEmpty(), song.albumId) { app.navigator.go(Page.Album(it)) }
             val phases by remember(app.fetches) { app.fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
             val face = rememberSlotFace(song.id, phases[song.id] ?: FetchPhase.None, landed = true)

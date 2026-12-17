@@ -151,7 +151,7 @@ fun ColumnScope.SongMenu(
     var start by remember { mutableStateOf<Playlist?>(null) }
     if (songs.isEmpty()) return
     val one = songs.singleOrNull()
-    val artists = one?.let { app.artistLinks(it) }.orEmpty()
+    val artists = one?.let { app.songArtists(it).links }.orEmpty()
     val connection = remember { app.connection }
     val openArtist: (ArtistRef) -> Unit = {
         if (connection === app.connection) app.navigator.go(Page.Artist(it.id, it.name))

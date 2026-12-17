@@ -241,7 +241,7 @@ private fun SongZone(app: AppState, song: Song?) {
                         },
                     )
                 }
-                SongArtistLink(app, song)
+                SongArtistLink(app, app.rememberSongArtists(song))
             }
         }
         // A song found online can't be a favorite; its "+" adds it to the

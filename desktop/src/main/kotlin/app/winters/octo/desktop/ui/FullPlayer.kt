@@ -408,8 +408,7 @@ private fun PlayerColumn(
         Row(Modifier.fillMaxWidth().onGloballyPositioned { onTitleTop(with(density) { it.positionInRoot().y.toDp() }) }, verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 MarkedTitle(song, OctoType.headline, markColor = muted) { Txt(song.title, OctoType.headline, ink, it, maxLines = 2) }
-                val artists = app.artistLinks(song)
-                val artist = app.artistLine(song)
+                val (artists, artist) = app.rememberSongArtists(song)
                 Txt(
                     artist,
                     OctoType.body,
