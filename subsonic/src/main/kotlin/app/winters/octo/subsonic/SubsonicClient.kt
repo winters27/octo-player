@@ -1292,9 +1292,9 @@ class SubsonicClient(
 
     internal suspend fun sendReading(endpoint: String, params: List<Pair<String, String>>, key: String): String? {
         val url = url(endpoint).newBuilder().apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }.build()
-        val body = fetch(url, endpoint)
+        val answer = fetch(url, endpoint)
         return withContext(Dispatchers.Default) {
-            (decode(body, null, JsonObject.serializer(), null)[key] as? JsonPrimitive)?.contentOrNull
+            (decode(answer.body, null, JsonObject.serializer(), null, answer.language)[key] as? JsonPrimitive)?.contentOrNull
         }
     }
 
