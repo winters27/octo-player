@@ -18,11 +18,11 @@ enum class StarredKind(val wire: String) {
 const val STARRED_PAGE = 500
 
 // The error a Subsonic answer reports, by its code.
-internal fun subsonicError(code: Int, message: String, conflict: Boolean = false): SubsonicException = when (code) {
-    40, 44 -> SubsonicException.WrongCredentials(message)
+internal fun subsonicError(code: Int, message: String, conflict: Boolean = false, words: ServerWords? = null): SubsonicException = when (code) {
+    40, 44 -> SubsonicException.WrongCredentials(message, words)
     41, 42 -> SubsonicException.AuthNotSupported(code, message)
-    70 -> SubsonicException.NotFound(message)
-    else -> SubsonicException.Server(code, message, conflict)
+    70 -> SubsonicException.NotFound(message, words)
+    else -> SubsonicException.Server(code, message, conflict, words)
 }
 
 // Reads a getStarred2 answer as it arrives and hands on what it lists, a

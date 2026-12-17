@@ -32,6 +32,7 @@ app/src/main/java/app/winters/octo/ui/common/AlbumAddButton.kt | Color.Black | o
 app/src/main/java/app/winters/octo/ui/common/AlbumAddButton.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/ui/common/AlbumAddButton.kt | Color.White | over-art
 app/src/main/java/app/winters/octo/ui/common/AlbumAddButton.kt | Color.White | over-art
+app/src/main/java/app/winters/octo/ui/common/BrandMark.kt | Color.White | brand
 app/src/main/java/app/winters/octo/ui/common/FadingMarquee.kt | Color.Black | mask
 app/src/main/java/app/winters/octo/ui/common/FadingMarquee.kt | Color.Black | mask
 app/src/main/java/app/winters/octo/ui/common/Items.kt | Color.Black | over-art

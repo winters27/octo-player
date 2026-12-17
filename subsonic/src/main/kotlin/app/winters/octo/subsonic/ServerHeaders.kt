@@ -146,6 +146,7 @@ class ServerHeaders : Interceptor {
                 header(DEVICE_NAME_HEADER, device.headerName)
             }
             if (purpose != null) header(PURPOSE_HEADER, purpose.wire)
+            header(LANGUAGE_HEADER, RequestLanguage.code)
             if (cookie != null) header("Cookie", request.header("Cookie")?.let { "$it; $cookie" } ?: cookie)
         }.build()
         val response = chain.proceed(signed)

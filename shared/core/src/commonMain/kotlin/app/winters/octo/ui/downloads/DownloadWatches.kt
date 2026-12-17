@@ -291,8 +291,8 @@ class DownloadsWatch(
             removing.remove(key)
             if (error == null) removing[key] = looksBegun
         }
-        if (error != null) _removeErrors.update { it + (key to error) }
         show()
+        if (error != null) _removeErrors.update { if (stillRemovable(_rows.value, key)) it + (key to error) else it }
         poll()
         return error == null
     }

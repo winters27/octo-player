@@ -1,31 +1,52 @@
 package app.winters.octo.ui.imports
 
-import app.winters.octo.subsonic.ImportOverview
+import app.winters.octo.connection.shown
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.ImportServiceLink
+import app.winters.octo.subsonic.ServerWords
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-// "Get my music" as the phone and the desktop both show it: a tile for each
-// service, TuneMyMusic's export page opened in the browser for the one
-// tapped, then a wait for the file it saves, which comes back to Octo by a
-// picker, a drop, a share or a paste.
+// "Bring your music" as the phone and the desktop both show it: a tile for
+// each service, a heads-up sheet with the steps on TuneMyMusic, its export
+// page opened in the browser only from that sheet, then a wait for the file
+// it saves, which comes back to Octo by a picker, a drop, a share or a paste.
 
 const val IMPORT = "Import"
-const val GET_MY_MUSIC = "Get my music"
-const val USE_DOWNLOADED_FILE = "Use the file I just downloaded"
-const val USE_A_FILE = "Use a file"
-const val PASTE_A_LIST = "Paste a list"
-const val PASTED_LIST_NAME = "Pasted list"
+val BRING_YOUR_MUSIC: String get() = OctoStrings.t("imports.title")
+val BRING_MY_MUSIC: String get() = OctoStrings.t("imports.bring_button")
+val BRING_MORE: String get() = OctoStrings.t("imports.bring_more")
+val USE_DOWNLOADED_FILE: String get() = OctoStrings.t("imports.use_downloaded_file")
+val USE_A_FILE: String get() = OctoStrings.t("imports.use_a_file")
+val PASTE_A_LIST: String get() = OctoStrings.t("imports.paste_a_list")
+val ADD_THE_LIST: String get() = OctoStrings.t("imports.add_list")
+val PASTED_LIST_NAME: String get() = OctoStrings.t("imports.pasted_list")
+val SHOW_THE_STEPS: String get() = OctoStrings.t("imports.show_steps")
+val OPEN_TUNEMYMUSIC_AGAIN: String get() = OctoStrings.t("imports.open_again")
 
-// Every service Octo imports from, for finding Import by a service's name
-// before the server has listed them.
-const val IMPORT_SERVICE_WORDS =
-    "spotify apple music youtube music amazon music tidal deezer qobuz soundcloud pandora youtube"
+// Every service Octo imports from, by the ids the server lists them under,
+// and their names as one search text, for finding Bring your music by a
+// service's name before the server has listed them.
+val IMPORT_SERVICE_IDS = listOf(
+    "spotify",
+    "apple-music",
+    "youtube-music",
+    "amazon-music",
+    "tidal",
+    "deezer",
+    "qobuz",
+    "soundcloud",
+    "pandora",
+    "youtube",
+    "yandex-music",
+)
+val IMPORT_SERVICE_WORDS: String = IMPORT_SERVICE_IDS.joinToString(" ") { it.replace('-', ' ') }
 
 // What the grid says above its tiles.
-const val GET_MY_MUSIC_LINE = "Pick where your music is now. Octo opens TuneMyMusic, which saves your lists to a file for Octo to read."
+val WHERE_TITLE: String get() = OctoStrings.t("imports.where_title")
+val WHERE_LINE: String get() = OctoStrings.t("imports.where_line")
 
 // The paste sheet's words.
-const val PASTE_LINE = "One song a line, as Artist - Title."
+val PASTE_LINE: String get() = OctoStrings.t("imports.paste_line")
 
 // The file types a list can come in, by name ending.
 val IMPORT_FILE_ENDINGS = listOf("txt", "csv", "zip", "json")
@@ -33,28 +54,43 @@ val IMPORT_FILE_ENDINGS = listOf("txt", "csv", "zip", "json")
 // Whether a file's name says it is a list Octo reads.
 fun isImportFileName(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in IMPORT_FILE_ENDINGS
 
-// Where a "Get my music" visit stands.
+// Where a "Bring your music" visit stands. A heads-up sheet opens over the
+// step it came from and goes back to it.
 sealed interface ImportStep {
+    sealed interface Returnable : ImportStep
+
     // The grid of services.
-    data object Choose : ImportStep
+    data object Choose : Returnable
 
     // The export page is open in the browser; the file comes back here.
     // `service` is null when a file is used without a service picked.
-    data class Waiting(val service: ImportServiceLink?) : ImportStep
+    data class Waiting(val service: ImportServiceLink?) : Returnable
 
     // A file or text on its way to the server.
     data class Sending(val service: ImportServiceLink?, val name: String) : ImportStep
 
-    // The server read it. `message` is its own words; `approval` says who
-    // approves downloads first, when someone does.
-    data class Sent(val message: String, val approval: String?) : ImportStep
+    // The server read it: its own words, and the lists it made.
+    data class Sent(val answer: ServerWords, val listIds: List<String> = emptyList()) : Returnable {
+        val message: String get() = shown(answer) { OctoStrings.t("imports.sent") }
+    }
+
+    data class HeadsUp(val service: ImportServiceLink, val from: Returnable) : ImportStep
 }
 
-// The tile a step lights up, if any.
+// The tile a step lights up, if any. Under a heads-up sheet, the step it
+// came from.
 val ImportStep.service: ImportServiceLink?
     get() = when (this) {
         is ImportStep.Waiting -> service
         is ImportStep.Sending -> service
+        is ImportStep.HeadsUp -> from.service
+        else -> null
+    }
+
+val ImportStep.waitingServiceId: String?
+    get() = when (this) {
+        is ImportStep.Waiting -> service?.id
+        is ImportStep.HeadsUp -> (from as? ImportStep.Waiting)?.service?.id
         else -> null
     }
 
@@ -72,26 +108,19 @@ fun tuneMyMusicUrl(url: String): String? {
 
 // What to do on TuneMyMusic for this service.
 fun waitingLine(service: ImportServiceLink): String =
-    "Tap the ${service.tile.ifBlank { service.name }} tile, sign in, choose your playlists or Liked songs, then Export to file as CSV."
+    OctoStrings.t("imports.waiting_line", "tile" to service.tile.ifBlank { service.name })
 
 // What to do with a file already saved, with no service picked.
-const val WAITING_ANY_LINE = "Pick a list file saved from TuneMyMusic or another app: CSV, TXT, JSON or ZIP."
+val WAITING_ANY_LINE: String get() = OctoStrings.t("imports.waiting_any_line")
 
 // The waiting step's heading.
 fun waitingTitle(service: ImportServiceLink?): String =
-    service?.let { "Waiting for your ${it.name} file" } ?: "Waiting for your file"
+    service?.let { OctoStrings.t("imports.waiting_title", "service" to it.name) } ?: OctoStrings.t("imports.waiting_title_any")
 
 // Why an export page was not opened.
-const val NOT_TUNEMYMUSIC = "That export link does not go to TuneMyMusic, so Octo will not open it."
+val NOT_TUNEMYMUSIC: String get() = OctoStrings.t("imports.not_tunemymusic")
 
-const val FILE_TOO_BIG = "That file is over 64 MB, more than Octo takes."
-const val FILE_EMPTY = "That file is empty."
-const val NOT_A_LIST_FILE = "Octo reads lists from CSV, TXT, JSON or ZIP files."
-
-// What a member reads once their lists are in and wait for approval.
-fun approvalLine(owner: String?): String =
-    "Your lists are in. ${owner?.trim()?.takeIf(String::isNotEmpty) ?: "The owner"} approves downloads before Octo fetches the missing songs."
-
-// The approval line when the server says this member's downloads wait for
-// approval, else null.
-fun ImportOverview.approvalLine(): String? = approval?.takeIf { it.needed }?.let { approvalLine(it.by) }
+val FILE_TOO_BIG: String get() = OctoStrings.t("imports.file_too_big")
+val FILE_EMPTY: String get() = OctoStrings.t("imports.file_empty")
+val NOT_A_LIST_FILE: String get() = OctoStrings.t("imports.not_a_list_file")
+val FILE_UNREADABLE: String get() = OctoStrings.t("imports.file_unreadable")

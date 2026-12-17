@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -204,10 +205,14 @@ public final class SubsonicClient: Sendable {
             let gateway = scope.isGatewayOrigin(url)
             for (name, value) in extraHeaders where gateway || !GatewayNames.isGatewayName(name) { out[name] = value }
             out.merge(device.headers) { $1 }
+            out[octoLanguageHeader] = Self.languageCode
         }
         out["User-Agent"] = userAgent
         return out
     }
+
+    /// The app's language as a request to an Octo server names it, read when the request is made.
+    public static var languageCode: String { OctoStrings.shared.currentLocale.code }
 
     /// A request ready to go to the server: the headers for its address (any it already has
     /// win), and the sign-in page's cookies for it after any cookie it carries, with URLSession's

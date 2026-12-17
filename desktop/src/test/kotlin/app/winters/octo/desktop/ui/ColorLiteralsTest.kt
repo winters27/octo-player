@@ -20,7 +20,7 @@ class ColorLiteralsTest {
         "desktop-design" to "desktop-design/color-literals.txt",
     )
 
-    private val reasons = setOf("over-art", "signal", "scanner", "shadow", "self-contained pill", "mask", "scrim", "token")
+    private val reasons = setOf("over-art", "signal", "scanner", "shadow", "self-contained pill", "mask", "scrim", "token", "brand")
 
     // A fixed color: an ARGB value, Compose's black or white, or one made
     // from channels.

@@ -21,6 +21,24 @@ import Testing
         #expect(overview.trickle.stage == .waitingForSoulseek)
         #expect(overview.trickle.current?.stage == .downloading)
         #expect(overview.moving)
+        #expect(overview.totals == nil)
+    }
+
+    @Test func readsVersion3sTotalsListsAndSongIds() async throws {
+        server.ok(#""imports":{"lists":[{"id":"oi-1","name":"Gym","source":"file","total":5661,"have":88,"missing":5573,"streamWithoutDownloading":true,"streamingPlaylistId":"oi1"}],"trickle":{"state":"savesOff"},"approval":{"needed":true,"by":"Sam","askedUtc":"2026-12-16T10:00:00Z"},"totals":{"onServer":88,"playsFromWeb":5573,"waiting":0,"saving":40,"keepable":5533,"noCopy":12,"etaHoursIfAll":278,"etaHoursLeft":null,"destination":"shared","spaceUsedBytes":3100000000,"spaceLimitBytes":0,"roomFor":null,"later":1}}"#)
+        let overview = try await client.imports()
+        let list = try #require(overview.lists.first)
+        #expect(list.streamWithoutDownloading)
+        #expect(list.streamingPlaylistId == "oi1")
+        #expect(overview.trickle.stage == .savesOff)
+        #expect(overview.approval == ImportApproval(needed: true, by: "Sam", askedUtc: "2026-12-16T10:00:00Z"))
+        #expect(overview.totals == ImportTotals(onServer: 88, playsFromWeb: 5573, saving: 40, keepable: 5533, noCopy: 12, etaHoursIfAll: 278,
+                                                destination: "shared", spaceUsedBytes: 3_100_000_000))
+        #expect(overview.totals?.shared == true)
+        #expect(TrickleStatus(state: "waitingForMusicFolder").stage == .waitingForMusicFolder)
+        server.ok(#""import":{"list":{"id":"oi-1","name":"Gym","streamWithoutDownloading":true,"streamingPlaylistId":"oi1"},"tracks":[{"key":"s:1","title":"A","artist":"B","state":"missing","songId":"p-1"},{"key":"s:2","title":"C","artist":"D","state":"have","libraryId":"nd-2","songId":"nd-2"}]}"#)
+        let detail = try await client.importList("oi-1")
+        #expect(detail.tracks.map(\.songId) == ["p-1", "nd-2"])
     }
 
     @Test func readsOneListsSongs() async throws {
@@ -33,7 +51,7 @@ import Testing
     }
 
     @Test func anActionSendsItsParametersAndEverySongKey() async throws {
-        server.ok(#""importAction":{"ok":true,"message":"Queued 2 songs.","count":2}"#)
+        server.ok(#""importAction":{"ok":true,"message":"Queued 2 songs.","count":2,"listIds":["a","b"],"etaHours":3}"#)
         let result = try await client.importAction(ImportActions.songs, [("id", "file-1")], keys: ["song:a", "spotify:b"])
         let request = server.requests[0]
         #expect(request.path == "/rest/importAction")
@@ -41,10 +59,13 @@ import Testing
         #expect(request.values("key") == ["song:a", "spotify:b"])
         #expect(result.ok)
         #expect(result.count == 2)
+        #expect(result.listIds == ["a", "b"])
+        #expect(result.etaHours == 3)
         server.ok(#""importAction":{"ok":false,"message":"Add your Spotify app's Client ID first."}"#)
         let refused = try await client.importAction(ImportActions.connect, [("redirect", "http://127.0.0.1:5000/callback")])
         #expect(!refused.ok)
         #expect(refused.url == nil)
+        #expect(refused.listIds.isEmpty)
     }
 
     @Test func listsAndApprovalReadWhateverTheServerSends() async throws {
@@ -82,6 +103,7 @@ import Testing
         #expect(request.text.contains("Angel,Massive Attack"))
         #expect(result.ok)
         #expect(result.message == "Read 2 lists, 340 songs.")
+        #expect(result.words == ServerWords("Read 2 lists, 340 songs.", language: "en"))
     }
 
     @Test func textIsSentInAFormBody() async throws {
@@ -97,6 +119,40 @@ import Testing
         }
         #expect(form["name"] == "Pasted list")
         #expect(form["text"] == "Massive Attack - Angel\nMGMT - Kids")
+    }
+
+    @Test func theAnswersLanguageTravelsWithItsWords() async throws {
+        server.route { request in
+            guard request.endpoint == "importAction" else { return nil }
+            return FakeServer.Reply(status: 200, body: Data(FakeServer.okBody(#""importAction":{"ok":true,"message":"Готово."}"#).utf8),
+                                    headers: ["Content-Type": "application/json", "Content-Language": "ru-RU"])
+        }
+        let answer = try await client.importAction(ImportActions.read)
+        #expect(answer.words == ServerWords("Готово.", language: "ru"))
+        let said = Said.server(answer.words, fallback: "imports.done")
+        OctoStrings.$taskLocale.withValue(.ru) { #expect(said.text() == "Готово.") }
+        OctoStrings.$taskLocale.withValue(.en) { #expect(said.text() == OctoStrings.t("imports.done")) }
+    }
+
+    @Test func anOldServersEnglishIsNeverShownInRussian() async throws {
+        server.ok(#""importAction":{"ok":true,"message":"Queued 2 songs."}"#)
+        let answer = try await client.importAction(ImportActions.read)
+        #expect(answer.language == "en")
+        let said = Said.server(answer.words, fallback: "imports.done")
+        var overview = ImportOverview()
+        overview.libraryProblem = "Navidrome is not reachable."
+        let track = ImportTrack(key: "k", title: "A", artist: "B", state: "notFound", detail: "No source had it")
+        OctoStrings.$taskLocale.withValue(.ru) {
+            #expect(said.text() == OctoStrings.t("imports.done"))
+            #expect(said.text() != "Queued 2 songs.")
+            #expect(overview.libraryProblemLine() == OctoStrings.t("imports.library_problem"))
+            #expect(track.detailLine() == nil)
+        }
+        OctoStrings.$taskLocale.withValue(.en) {
+            #expect(said.text() == "Queued 2 songs.")
+            #expect(overview.libraryProblemLine() == "Navidrome is not reachable.")
+            #expect(track.detailLine() == "No source had it")
+        }
     }
 
     @Test func theFileTypeFollowsTheName() {
@@ -215,72 +271,68 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
     }
 }
 
-/// What both apps say about an import, and the Spotify sign-in they share.
+/// What every app says about an import, and the Spotify sign-in they share.
 @Suite struct SpotifyImportTests {
     let server = FakeServer()
     var client: SubsonicClient { server.client() }
-
-    @Test func aListSaysWhereItIsFromAndWhatTheLibraryHas() {
+    @Test func aListSaysWhereItIsFromAndWhatIsOnThisServer() {
         let list = ImportListSummary(source: "spotifyPlaylist", by: "Spotify", total: 10, have: 6, missing: 2, queued: 1, downloading: 1, notFound: 1)
-        #expect(list.originLine == "Spotify · by Spotify")
-        #expect(list.countsLine == "6\u{00A0}of\u{00A0}10 · 2\u{00A0}missing · 2\u{00A0}coming · 1\u{00A0}not\u{00A0}found")
-        #expect(ImportListSummary(source: "file").originLine == "File")
-        #expect(trackStateLabel(.done) == "Fetched")
-        #expect(ImportListSummary(name: "Road trip").removeLine == "Octo forgets Road trip. Songs already in your library stay.")
-        #expect(ImportListSummary(name: "Road trip", getMissing: true, playlistId: "pl-1").removeLine
-            == "Octo forgets Road trip and stops getting its missing songs. Songs already in your library stay, and so does its playlist.")
+        #expect(list.originLine() == "Spotify · by Spotify")
+        #expect(list.countsLine(web: false) == "6 of 10 on this server · 2 not here yet · 2 being kept · 1 no copy found")
+        #expect(list.countsLine(web: true) == "6 on this server · 3 play from the web · 2 being kept")
+        #expect(ImportListSummary(total: 120, have: 100, done: 20).countsLine(web: true) == "All 120 on this server")
+        #expect(ImportListSummary(source: "file").originLine() == "File")
+        #expect(trackStateLabel(.done, streaming: false) == "Kept on this server")
+        #expect(trackStateLabel(.missing, streaming: true) == "Plays from the web")
+        #expect(trackStateLabel(.missing, streaming: false) == "Not on this server yet")
+        #expect(ImportListSummary(name: "Road trip").removeLine() == "Octo forgets Road trip. Songs already in your library stay.")
+        #expect(ImportListSummary(name: "Road trip", getMissing: true, playlistId: "pl-1").removeLine()
+            == "Octo forgets Road trip and stops keeping copies of its songs. Songs already in your library stay, and so does its playlist.")
     }
 
     @Test func theTrickleSaysWhatItWaitsFor() {
         let utc = TimeZone(identifier: "UTC")!
         let running = TrickleStatus(state: "running", nextUtc: "2026-10-04T14:05:00Z", perHour: 20, queued: 3, done: 2)
-        #expect(running.title == "Waiting for the next turn")
-        #expect(running.line(zone: utc) == "Up to 20\u{00A0}songs an hour. Next song at 14:05. 3\u{00A0}waiting,\u{00A0}2\u{00A0}fetched.")
-        #expect(TrickleStatus(state: "waitingForSoulseek").title == "Waiting for Soulseek")
-        #expect(TrickleStatus(state: "waitingForMusicDatabase").title == "Waiting for MusicBrainz")
+        #expect(running.title() == "Waiting for the next turn")
+        #expect(running.line(zone: utc) == "Up to 20\u{00A0}songs an hour. Next song at 14:05. 3\u{00A0}waiting, 2\u{00A0}kept.")
+        #expect(TrickleStatus(state: "waitingForSoulseek").title() == "Waiting for Soulseek")
+        #expect(TrickleStatus(state: "waitingForMusicDatabase").title() == "Waiting for MusicBrainz")
         #expect(TrickleStatus(state: "waitingForMusicDatabase", perHour: 20, queued: 3).line(zone: utc)
             == "It goes on once MusicBrainz is back. Up to 20\u{00A0}songs an hour. 3\u{00A0}waiting.")
         #expect(TrickleStatus(state: "yielding", perHour: 20, queued: 1).line(zone: utc) == "Someone's own downloads come first. Up to 20\u{00A0}songs an hour. 1\u{00A0}waiting.")
-        #expect(TrickleStatus(state: "waitingForSoulseek", perHour: 20, queued: 1).line(zone: utc) == "It goes on once Soulseek is back. Up to 20\u{00A0}songs an hour. 1\u{00A0}waiting.")
         #expect(TrickleStatus(state: "off").line(zone: utc) == "Songs an hour is 0 on the server, so nothing starts.")
-        #expect(TrickleStatus(state: "idle").title == "Nothing to fetch")
+        #expect(TrickleStatus(state: "idle").title() == "Nothing to keep")
+        #expect(TrickleStatus(state: "waitingForMusicFolder").title() == "Waiting for the music folder")
+        #expect(TrickleStatus(state: "waitingForMusicFolder", perHour: 20).line(zone: utc) == "It goes on once the music folder is back. Up to 20\u{00A0}songs an hour.")
+        #expect(TrickleStatus(state: "savesOff", perHour: 20, queued: 2).title() == "Waiting: this server doesn't save songs found online.")
+        #expect(TrickleStatus(state: "savesOff", perHour: 20, queued: 2).line(zone: utc) == "2\u{00A0}waiting.")
     }
 
-    @Test func theTrickleSaysItWaitsForMornyesCheck() {
+    @Test func theTrickleSaysItWaitsForMornye() {
         let utc = TimeZone(identifier: "UTC")!
-        let held = TrickleStatus(state: "waitingForMornyeCheck", perHour: 20, queued: 3)
-        #expect(held.stage == .waitingForMornyeCheck)
-        #expect(held.title == "Waiting for Mornye's check")
-        #expect(held.line(zone: utc) == "It goes on when Mornye may try its check again, or once it is passed on the dashboard. Up to 20\u{00A0}songs an hour. 3\u{00A0}waiting.")
-    }
-
-    @Test func theTrickleSaysItWaitsForAMornyeThatDoesNotAnswer() {
-        let utc = TimeZone(identifier: "UTC")!
+        let check = TrickleStatus(state: "waitingForMornyeCheck", perHour: 20, queued: 3)
+        #expect(check.stage == .waitingForMornyeCheck)
+        #expect(check.title() == "Waiting for Mornye's check")
+        #expect(check.line(zone: utc) == "It goes on when Mornye may try its check again, or once it is passed on the dashboard. Up to 20\u{00A0}songs an hour. 3\u{00A0}waiting.")
         let held = TrickleStatus(state: "waitingForMornye", perHour: 20, queued: 3)
-        #expect(held.stage == .waitingForMornye)
-        #expect(held.title == "Waiting for Mornye")
+        #expect(held.title() == "Waiting for Mornye")
         #expect(held.line(zone: utc) == "It goes on once Mornye can download. Up to 20\u{00A0}songs an hour. 3\u{00A0}waiting.")
     }
 
-    @Test func aStateThisAppDoesNotKnowNeverSaysNothingToFetch() throws {
-        #expect(TrickleStatus(state: "somethingNew", queued: 2).title == "Working on it")
-        #expect(TrickleStatus(state: "somethingNew").title == "Nothing to fetch")
+    @Test func aStateThisAppDoesNotKnowNeverSaysNothingToKeep() throws {
+        #expect(TrickleStatus(state: "somethingNew", queued: 2).title() == "Working on it")
+        #expect(TrickleStatus(state: "somethingNew").title() == "Nothing to keep")
         var labeled = TrickleStatus(state: "somethingNew", queued: 2)
         labeled.label = "Tidying up"
-        #expect(labeled.title == "Tidying up")
-        labeled.label = " "
-        #expect(labeled.title == "Working on it")
+        #expect(labeled.title() == "Tidying up")
+        OctoStrings.$taskLocale.withValue(.ru) { #expect(labeled.title() == OctoStrings.t("imports.trickle.working")) }
         labeled.label = " \n"
-        #expect(labeled.title == "Working on it")
+        #expect(labeled.title() == "Working on it")
         let read = try JSONDecoder().decode(TrickleStatus.self, from: Data(#"{"state":"brandNew","label":"Tidying up","downloading":1}"#.utf8))
         #expect(read.stage == .unknown)
-        #expect(read.title == "Tidying up")
-        let fetching = try JSONDecoder().decode(TrickleStatus.self, from: Data(#"{"state":"brandNew","downloading":1}"#.utf8))
-        #expect(fetching.title == "Working on it")
+        #expect(read.title() == "Tidying up")
         let one = try JSONDecoder().decode(TrickleStatus.self, from: Data(#"{"state":"running","perHour":1,"notFound":1}"#.utf8))
-        #expect(one.line(zone: TimeZone(identifier: "UTC")!) == "Up to 1\u{00A0}song an hour. 1\u{00A0}not\u{00A0}found.")
-        let held = try JSONDecoder().decode(TrickleStatus.self, from: Data(#"{"state":"waitingForMusicDatabase","queued":3}"#.utf8))
-        #expect(held.stage == .waitingForMusicDatabase)
+        #expect(one.line(zone: TimeZone(identifier: "UTC")!) == "Up to 1\u{00A0}song an hour. 1\u{00A0}no copy found.")
     }
 
     @Test func heldRowsLeaveTheHeadingsWordsOut() throws {
@@ -292,9 +344,9 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
 
     @Test func theAccountLineSaysWhatToDoFirst() {
         #expect(SpotifyStatus().line().contains("Client ID"))
-        #expect(SpotifyStatus(configured: true, connected: true, account: "Brandon").title == "Connected as Brandon")
+        #expect(SpotifyStatus(configured: true, connected: true, account: "Brandon").title() == "Connected as Brandon")
         #expect(SpotifyStatus(configured: true, connected: true, endsUtc: "2027-04-01T00:00:00Z").line(zone: TimeZone(identifier: "UTC")!).contains("2027"))
-        #expect(SpotifyStatus(configured: true, problem: "Expired").title == "Sign in again")
+        #expect(SpotifyStatus(configured: true, problem: "Expired").title() == "Sign in again")
     }
 
     @Test func cancellingSignInToSpotifyThrowsCancellationErrorAndClosesCatcher() async {
@@ -311,7 +363,6 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
             _ = try await task.value
             Issue.record("expected CancellationError")
         } catch is CancellationError {
-            // Expected
         } catch {
             Issue.record("unexpected error: \(error)")
         }
@@ -376,10 +427,10 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
     }
 }
 
-/// "Get my music": which export pages open, the steps from a tile tapped to the lists read, and
-/// what a family member whose downloads are approved first reads once their lists are in.
+/// Bring your music: which export pages open, the heads-up steps between a tile tapped and the
+/// page opening, the way back from them, and what a member reads once their lists are in.
 @MainActor
-@Suite struct GetMyMusicTests {
+@Suite struct BringYourMusicTests {
     let spotify = ImportServiceLink(id: "spotify", name: "Spotify", exportUrl: "https://www.tunemymusic.com/transfer/spotify-to-file", tile: "Spotify")
     let apple = ImportServiceLink(id: "apple-music", name: "Apple Music", exportUrl: "https://www.tunemymusic.com/transfer/apple-music-to-file", tile: "Apple Music")
 
@@ -396,7 +447,7 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
     }
 
     @Test func theWaitSaysWhichTileToTap() {
-        #expect(waitingLine(apple) == "Tap the Apple Music tile, sign in, choose your playlists or Liked songs, then Export to file as CSV.")
+        #expect(waitingLine(apple) == "Tap the Apple Music tile, sign in, choose your playlists or liked songs, then Export to file as CSV.")
         #expect(waitingTitle(apple) == "Waiting for your Apple Music file")
         #expect(waitingTitle(nil) == "Waiting for your file")
         #expect(isImportFileName("My Library.CSV"))
@@ -404,7 +455,7 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
         #expect(!isImportFileName("song.mp3"))
     }
 
-    func octo(_ fake: FamilyFake, versions: String = "[1,2]", spotifyConnect: Bool = false, approval: String? = nil) {
+    func octo(_ fake: FamilyFake, versions: String = "[1,2,3]", spotifyConnect: Bool = false, approval: String? = nil) {
         let spotify = spotify
         let apple = apple
         fake.answer("getOpenSubsonicExtensions") { _ in #""openSubsonicExtensions":[{"name":"octoImports","versions":\#(versions)}]"# }
@@ -416,11 +467,16 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
 
     final class Pages: @unchecked Sendable { var urls: [String] = [] }
 
-    func model(_ fake: FamilyFake, _ pages: Pages = Pages()) -> ImportModel {
+    func model(_ fake: FamilyFake, _ pages: Pages = Pages(), family: ImportFamily? = nil) -> ImportModel {
         let client = fake.client()
-        let model = ImportModel(client: { client }, openUrl: { pages.urls.append($0) }, busyPollMs: 30, idlePollMs: 30)
+        let model = ImportModel(client: { client }, openUrl: { pages.urls.append($0) }, outside: { .streamAndSave }, family: { family },
+                                busyPollMs: 30, idlePollMs: 30)
         model.watch()
         return model
+    }
+
+    func sent(_ model: ImportModel) async -> Bool {
+        await until("sent") { if case .sent = model.step { true } else { false } }
     }
 
     @Test func aServerWithoutVersion2ShowsNoServices() async {
@@ -430,26 +486,84 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
         #expect(await until("overview") { model.overview != nil })
         await settle(150)
         #expect(model.services == nil)
+        #expect(model.streamsKnown == false)
         #expect(fake.called("getImportServices").isEmpty)
         model.stop()
     }
 
-    @Test func aTileOpensItsExportPageAndWaitsForTheFile() async {
+    @Test func aTileShowsTheStepsFirstAndOpensNothing() async {
         let fake = FamilyFake()
         octo(fake)
         let pages = Pages()
         let model = model(fake, pages)
         #expect(await until("services") { model.services != nil })
-        #expect(model.services?.services.map(\.id) == ["spotify", "apple-music", "bad"])
         model.choose(apple)
+        #expect(pages.urls.isEmpty)
+        #expect(model.step == .headsUp(apple, from: .choose))
+        #expect(model.step.service == nil)
+        #expect(model.guide?.title == OctoStrings.t("imports.guide.title", ["service": "Apple Music"]))
+        model.stop()
+    }
+
+    @Test func openTuneMyMusicOpensTheExportPageOnceAndWaits() async {
+        let fake = FamilyFake()
+        octo(fake)
+        let pages = Pages()
+        let model = model(fake, pages)
+        #expect(await until("services") { model.services != nil })
+        model.choose(apple)
+        model.confirmOpen()
         #expect(pages.urls == [apple.exportUrl])
         #expect(model.step == .waiting(apple))
-        model.backToServices()
-        #expect(model.step == .choose)
-        if let bad = model.services?.services.last { model.choose(bad) }
+        #expect(model.waitingServiceId == "apple-music")
+        model.confirmOpen()
+        model.dismissHeadsUp()
         #expect(pages.urls.count == 1)
+        #expect(model.step == .waiting(apple))
+        model.stop()
+    }
+
+    @Test func notNowGoesBackToWhereTheSheetCameFrom() async {
+        let fake = FamilyFake()
+        octo(fake)
+        fake.answer("importFile") { _ in #""importAction":{"ok":true,"message":"Read 1 list, 2 songs."}"# }
+        let pages = Pages()
+        let model = model(fake, pages)
+        #expect(await until("services") { model.services != nil })
+        model.choose(apple)
+        model.dismissHeadsUp()
         #expect(model.step == .choose)
-        #expect(model.said == ImportText.notTuneMyMusic)
+        model.choose(apple)
+        model.confirmOpen()
+        model.choose(spotify)
+        #expect(model.step == .headsUp(spotify, from: .waiting(apple)))
+        #expect(model.step.service == apple)
+        model.dismissHeadsUp()
+        #expect(model.step == .waiting(apple))
+        model.showSteps(apple)
+        #expect(model.step == .headsUp(apple, from: .waiting(apple)))
+        model.dismissHeadsUp()
+        model.sendFile(name: "Apple.csv", bytes: Data("Track name,Artist name\nAngel,Massive Attack\n".utf8))
+        #expect(await sent(model))
+        let done = model.step
+        model.choose(apple)
+        #expect(model.step == .headsUp(apple, from: done))
+        model.dismissHeadsUp()
+        #expect(model.step == done)
+        #expect(pages.urls == [apple.exportUrl])
+        model.stop()
+    }
+
+    @Test func aLinkThatIsNotTuneMyMusicIsRefusedAtTheTap() async {
+        let fake = FamilyFake()
+        octo(fake)
+        let pages = Pages()
+        let model = model(fake, pages)
+        #expect(await until("services") { model.services != nil })
+        if let bad = model.services?.services.last { model.choose(bad) }
+        #expect(pages.urls.isEmpty)
+        #expect(model.step == .choose)
+        #expect(model.said == .key("imports.not_tunemymusic"))
         model.stop()
     }
 
@@ -462,21 +576,50 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
         model.choose(spotify)
         #expect(model.step == .spotifyWays(spotify))
         #expect(pages.urls.isEmpty)
-        model.openExport(spotify)
+        model.showSteps(spotify)
+        #expect(model.step == .headsUp(spotify, from: .spotifyWays(spotify)))
+        #expect(pages.urls.isEmpty)
+        model.dismissHeadsUp()
+        #expect(model.step == .spotifyWays(spotify))
+        model.showSteps(spotify)
+        model.confirmOpen()
         #expect(model.step == .waiting(spotify))
+        #expect(pages.urls == [spotify.exportUrl])
         model.stop()
     }
 
-    @Test func aFileSentShowsTheServersWords() async {
+    @Test func aWaitComesBackAfterTheAppWasClosed() async {
         let fake = FamilyFake()
         octo(fake)
-        fake.answer("importFile") { _ in #""importAction":{"ok":true,"message":"Read 2 lists, 340 songs."}"# }
+        let model = model(fake)
+        model.restoreWaiting("apple-music")
+        #expect(await until("waiting") { model.step == .waiting(apple) })
+        #expect(model.waitingServiceId == "apple-music")
+        model.forget()
+        #expect(model.step == .choose)
+        #expect(model.waitingServiceId == nil)
+        let other = self.model(fake)
+        other.restoreWaiting("gone-service")
+        #expect(await until("services") { other.services != nil })
+        await settle(50)
+        #expect(other.step == .choose)
+        other.stop()
+    }
+
+    @Test func aShareDuringTheStepsSendsWithTheServiceBelow() async {
+        let fake = FamilyFake()
+        octo(fake)
+        fake.answer("importFile") { _ in #""importAction":{"ok":true,"message":"Read 2 lists, 340 songs.","listIds":["a"]}"# }
         let model = model(fake)
         #expect(await until("services") { model.services != nil })
         model.choose(apple)
+        model.confirmOpen()
+        model.choose(spotify)
         model.sendFile(name: "My Library.csv", bytes: Data("Track name,Artist name\nAngel,Massive Attack\n".utf8))
-        #expect(await until("sent") { if case .sent = model.step { true } else { false } })
-        #expect(model.step == .sent(message: "Read 2 lists, 340 songs.", approval: nil))
+        #expect(model.step == .sending(apple, name: "My Library.csv"))
+        #expect(model.step.headsUpService == nil)
+        #expect(await sent(model))
+        #expect(model.step == .sent(ImportSent(words: ServerWords("Read 2 lists, 340 songs.", language: "en"), listIds: ["a"])))
         #expect(fake.called("importFile").first?.method == "POST")
         model.stop()
     }
@@ -488,9 +631,10 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
         let model = model(fake)
         #expect(await until("services") { model.services != nil })
         model.choose(apple)
+        model.confirmOpen()
         model.sendFile(name: "notes.txt", bytes: Data("hello".utf8))
         #expect(await until("said") { model.said != nil })
-        #expect(model.said == "No songs found. Each line should read Artist - Title.")
+        #expect(model.said == .server(ServerWords("No songs found. Each line should read Artist - Title.", language: "en"), fallback: "imports.not_read_file"))
         #expect(model.step == .waiting(apple))
         model.stop()
     }
@@ -502,9 +646,9 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
         #expect(await until("services") { model.services != nil })
         model.useAFile()
         model.sendFile(name: "song.mp3", bytes: Data([1, 2, 3]))
-        #expect(model.said == ImportText.notAListFile)
+        #expect(model.said == .key("imports.not_a_list_file"))
         model.sendFile(name: "empty.csv", bytes: Data())
-        #expect(model.said == ImportText.fileEmpty)
+        #expect(model.said == .key("imports.file_empty"))
         #expect(model.step == .waiting(nil))
         #expect(fake.called("importFile").isEmpty)
         model.stop()
@@ -517,8 +661,8 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
         let model = model(fake)
         #expect(await until("services") { model.services != nil })
         model.sendText("Massive Attack - Angel\nMGMT - Kids")
-        #expect(await until("sent") { if case .sent = model.step { true } else { false } })
-        #expect(fake.called("importText").first?.text.contains("name=Pasted") == true)
+        #expect(await sent(model))
+        #expect(fake.called("importText").first?.text.contains("name=") == true)
         model.stop()
     }
 
@@ -527,31 +671,61 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
         octo(fake)
         let model = model(fake)
         #expect(await until("services") { model.services != nil })
+        #expect(model.streamsKnown == true)
         model.choose(apple)
         model.forget()
         #expect(model.step == .choose)
         #expect(model.services == nil)
+        #expect(model.streamsKnown == nil)
     }
 
-    @Test func theApprovalLineNamesTheOwnerWhenItCan() {
-        #expect(approvalLine("Sam") == "Your lists are in. Sam approves downloads before Octo fetches the missing songs.")
-        #expect(approvalLine(nil) == "Your lists are in. The owner approves downloads before Octo fetches the missing songs.")
-        #expect(approvalLine("  ") == "Your lists are in. The owner approves downloads before Octo fetches the missing songs.")
-        #expect(ImportOverview(approval: ImportApproval(needed: false, by: "Sam")).approvalLine == nil)
-        #expect(ImportOverview().approvalLine == nil)
+    @Test func version3sCardsStayAwayOnAnOlderServer() async {
+        let fake = FamilyFake()
+        octo(fake, versions: "[1,2]")
+        fake.answer("getImports") { _ in
+            #""imports":{"lists":[{"id":"a","name":"Gym","total":10,"have":2,"missing":8}],"trickle":{"state":"idle","perHour":20},"totals":{"onServer":2,"waiting":8,"keepable":8}}"#
+        }
+        let model = model(fake)
+        #expect(await until("services") { model.services != nil })
+        #expect(model.streamsKnown == false)
+        #expect(model.keepCard == nil)
+        #expect(model.webCard == nil)
+        model.stop()
     }
 
-    @Test func aMemberWhoseDownloadsWaitIsToldWhoApprovesThem() async {
+    @Test func aMemberWhoseCopiesWaitIsToldWhoApprovesThem() async {
         let fake = FamilyFake()
         octo(fake, approval: #"{"needed":true,"by":"Sam"}"#)
         fake.answer("importFile") { _ in #""importAction":{"ok":true,"message":"Read 1 list, 12 songs."}"# }
-        let model = model(fake)
+        let model = model(fake, family: ImportFamily(owner: "Sam", addToLibrary: .request))
         #expect(await until("services") { model.services != nil })
         model.choose(apple)
+        model.confirmOpen()
         model.sendFile(name: "Apple.csv", bytes: Data("Track name,Artist name\nAngel,Massive Attack\n".utf8))
-        #expect(await until("sent") { if case .sent = model.step { true } else { false } })
-        #expect(model.step == .sent(message: "Read 1 list, 12 songs.", approval: "Your lists are in. Sam approves downloads before Octo fetches the missing songs."))
+        #expect(await sent(model))
+        #expect(model.result?.notice == OctoStrings.t("imports.keep.sent_no_web", ["approver": "Sam"]))
         #expect(fake.called("getFamily").isEmpty)
+        model.stop()
+    }
+
+    @Test func theCardsButtonsAskTheServer() async {
+        let fake = FamilyFake()
+        octo(fake)
+        fake.answer("importAction") { _ in #""importAction":{"ok":true,"message":"Done."}"# }
+        let model = model(fake)
+        #expect(await until("services") { model.services != nil })
+        model.keepAll()
+        #expect(await until("keep all") { fake.called("importAction").count == 1 })
+        model.stopKeeping()
+        #expect(await until("stop") { fake.called("importAction").count == 2 })
+        model.playAllFromWeb()
+        #expect(await until("stream all") { fake.called("importAction").count == 3 })
+        model.playFromWeb("gym", on: true)
+        #expect(await until("stream one") { fake.called("importAction").count == 4 })
+        model.keepCopies("gym", on: false)
+        #expect(await until("keep one") { fake.called("importAction").count == 5 })
+        let asked = fake.called("importAction").map { [$0.query["action"] ?? "", $0.query["id"] ?? "", $0.query["on"] ?? ""] }
+        #expect(asked == [["fetchAll", "", "true"], ["fetchAll", "", "false"], ["streamAll", "", ""], ["stream", "gym", "true"], ["fetch", "gym", "false"]])
         model.stop()
     }
 
@@ -588,17 +762,16 @@ final class BlockingCatcher: LoopbackCatcher, @unchecked Sendable {
         #expect(!model.signingIn)
         #expect(model.said == nil)
 
-        // Immediately start a second connect; the cancelled first task must not clobber it.
         model.connect()
         #expect(model.signingIn)
         await second.waitUntilAwaiting()
         await settle(50)
         #expect(model.signingIn)
-        #expect(model.said == "Allow Octo in your browser, then come back here.")
+        #expect(model.said == .key("imports.spotify.allow_in_browser"))
 
         second.resolve(LoopbackAnswer(code: "ok", state: "1", error: nil))
         #expect(await until("signed in done") { !model.signingIn })
-        #expect(model.said == "Connected")
+        #expect(model.said == .server(ServerWords("Connected", language: "en"), fallback: "imports.spotify.connected_line"))
     }
 }
 

@@ -19,6 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 // Who a family page sign-in is.
 @Serializable
@@ -59,7 +60,20 @@ data class FamilyNewInvite(
 // The presets a manager picks for a new member.
 enum class FamilyPreset { CoAdmin, Member, Listener, Kid }
 
-// The family page's own calls (/api/family): JSON both ways. From an app
+enum class MemberFiles(val wire: String) {
+    Keep("keep"),
+    Promote("promote"),
+    Delete("delete"),
+}
+
+enum class Removal { Done, Working, Gone }
+
+const val NOT_MEMBER = "not_member"
+
+val SubsonicException.alreadyLeft: Boolean
+    get() = this is SubsonicException.WrongCredentials && (status == 401 || (status == 403 && reason == NOT_MEMBER))
+
+// The family page's calls (/api/family): JSON both ways. From an app
 // signed in to the server, each call carries the same sign-in as every
 // Subsonic call (`sign` adds it to the address), so no password is ever
 // asked for. Without one (joining with an invite, before this device has a
@@ -86,14 +100,14 @@ class FamilyWeb(
         override fun loadForRequest(url: HttpUrl): List<Cookie> = kept.filter { it.matches(url) }
     }
 
-    private val http = http.newBuilder().cookieJar(cookies).build()
+    private val http = http.newBuilder().cookieJar(cookies).build().speakingTo(server)
 
     // Accepts an invite: the new member's name and the password they chose.
     // Signs this page in as them, and answers their username.
     suspend fun join(token: String, password: String, displayName: String): String =
         call("POST", "join", body("token" to token, "password" to password, "displayName" to displayName.trim()), FamilyWebUser.serializer()).username
 
-    private fun body(vararg fields: Pair<String, String>) = JsonObject(fields.associate { (k, v) -> k to kotlinx.serialization.json.JsonPrimitive(v) })
+    private fun body(vararg fields: Pair<String, String>) = JsonObject(fields.associate { (k, v) -> k to JsonPrimitive(v) })
 
     // A manager adds a member, and gets the link that invites them. Then
     // whether they may listen away from home is set as an edit to their
@@ -109,7 +123,7 @@ class FamilyWeb(
         call(
             "PUT",
             "members/${encodeComponent(name)}",
-            JsonObject(mapOf("edits" to JsonObject(mapOf("away" to kotlinx.serialization.json.JsonPrimitive(away))))),
+            JsonObject(mapOf("edits" to JsonObject(mapOf("away" to JsonPrimitive(away))))),
             FamilyMember.serializer(),
         )
         return added
@@ -124,54 +138,87 @@ class FamilyWeb(
     suspend fun resetMember(username: String): FamilyNewInvite =
         call("POST", "members/${encodeComponent(username)}/reset", null, FamilyNewInvite.serializer())
 
+    suspend fun removeMember(username: String, confirm: String, files: MemberFiles, keepAccount: Boolean): Removal {
+        val choices = JsonObject(
+            mapOf(
+                "confirm" to JsonPrimitive(confirm.trim()),
+                "files" to JsonPrimitive(files.wire),
+                "keepAccount" to JsonPrimitive(keepAccount),
+            ),
+        )
+        return try {
+            removal(exchange("DELETE", "members/${encodeComponent(username)}", choices))
+        } catch (e: SubsonicException.NotSubsonic) {
+            if (e.status == 404 && e.words != null) Removal.Gone else throw e
+        }
+    }
+
+    suspend fun leave(confirm: String): Removal = removal(exchange("POST", "me/leave", body("confirm" to confirm.trim())))
+
+    private fun removal(reply: Reply): Removal = if (reply.status == 202) Removal.Working else Removal.Done
+
     private suspend fun <T> call(method: String, path: String, body: JsonObject?, serializer: kotlinx.serialization.KSerializer<T>): T =
         callOrNull(method, path, body, serializer) ?: json.decodeFromString(serializer, "{}")
 
     // As `call`, but an empty answer (204) is null.
     private suspend fun <T> callOrNull(method: String, path: String, body: JsonObject?, serializer: kotlinx.serialization.KSerializer<T>): T? {
-        val plain = server.newBuilder().addPathSegment("api").addPathSegment("family").addEncodedPathSegments(path).build()
-        val url = sign?.invoke(plain) ?: plain
-        val payload = if (method == "GET") null else (body?.let { json.encodeToString(JsonObject.serializer(), it) } ?: "{}").toRequestBody(JSON)
-        val request = Request.Builder().url(url).header("X-Octo-Family", "1").header("Accept", "application/json").method(method, payload).build()
-        val text = try {
-            val response = http.newCall(request).await()
-            withContext(Dispatchers.IO) {
-                response.use {
-                    // A sign-in page in front of the server is named; the
-                    // family page's own refusals keep their own words.
-                    if (!it.isSuccessful) throw it.notSubsonic(path).takeIf { page -> page.gateway != null } ?: failure(it.code, it.body.string())
-                    it.jsonBody(path)
-                }
-            }
-        } catch (e: IOException) {
-            throw SubsonicException.Unreachable(e)
-        }
-        if (text.isBlank()) return null
+        val reply = exchange(method, path, body)
+        if (reply.text.isBlank()) return null
         return try {
-            json.decodeFromString(serializer, text)
+            jsonIn(reply.language).decodeFromString(serializer, reply.text)
         } catch (e: IllegalArgumentException) {
             throw SubsonicException.NotSubsonic(NOT_LIKE_SUBSONIC)
         }
     }
 
-    // The server's own words when it gives them, else plain ones.
-    private fun failure(status: Int, body: String): SubsonicException {
-        val said = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
-            ?.let { it["message"] ?: it["error"] }?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+    private suspend fun exchange(method: String, path: String, body: JsonObject?): Reply {
+        val plain = server.newBuilder().addPathSegment("api").addPathSegment("family").addEncodedPathSegments(path).build()
+        val url = sign?.invoke(plain) ?: plain
+        val payload = if (method == "GET") null else (body?.let { json.encodeToString(JsonObject.serializer(), it) } ?: "{}").toRequestBody(JSON)
+        val request = Request.Builder().url(url).header("X-Octo-Family", "1").header("Accept", "application/json").method(method, payload).build()
+        return try {
+            val response = http.newCall(request).await()
+            withContext(Dispatchers.IO) {
+                response.use {
+                    // A sign-in page in front of the server is named; the
+                    // family page's own refusals keep their own words.
+                    if (!it.isSuccessful) throw it.notSubsonic(path).takeIf { page -> page.gateway != null } ?: failure(it.code, it.body.string(), it.wordsLanguage())
+                    Reply(it.code, it.jsonBody(path), it.wordsLanguage())
+                }
+            }
+        } catch (e: IOException) {
+            throw SubsonicException.Unreachable(e)
+        }
+    }
+
+    private class Reply(val status: Int, val text: String, val language: String)
+
+    private fun failure(status: Int, body: String, language: String): SubsonicException {
+        val answer = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+        val said = answer?.let { it["message"] ?: it["error"] }?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+        val words = said?.let { ServerWords(it, language) }
+        val reason = answer?.get("code")?.jsonPrimitive?.contentOrNull
         return when (status) {
-            401, 403 -> SubsonicException.WrongCredentials(said ?: "The server did not take this sign-in for that.")
-            404 -> SubsonicException.NotSubsonic(said ?: "This server has no family page. Update Octo on the server.", status)
-            410 -> SubsonicException.NotFound(said ?: "That invite has been used or has expired. Ask for a new one.")
-            else -> SubsonicException.Server(status, said ?: "The server said no (HTTP $status).")
+            401, 403 -> SubsonicException.WrongCredentials(said ?: REFUSED, words, status, reason)
+            404 -> SubsonicException.NotSubsonic(said ?: NO_FAMILY_PAGE, status, words = words)
+            410 -> SubsonicException.NotFound(said ?: INVITE_GONE, words)
+            else -> SubsonicException.Server(status, said ?: SAID_NO, words = words)
         }
     }
 
     private companion object {
+        const val REFUSED = "family:refused"
+        const val NO_FAMILY_PAGE = "family:no_family_page"
+        const val INVITE_GONE = "family:invite_gone"
+        const val SAID_NO = "family:said_no"
         val JSON = "application/json".toMediaType()
         val json = Json {
             ignoreUnknownKeys = true
             coerceInputValues = true
             explicitNulls = false
         }
+        val byLanguage = ConcurrentHashMap<String, Json>()
+
+        fun jsonIn(language: String): Json = byLanguage.getOrPut(language) { json.readingWordsIn(language) }
     }
 }

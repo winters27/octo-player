@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -82,7 +83,7 @@ public enum HandOverBox {
 
     public static func open(_ box: String, key: String) throws -> HandOverSignIn {
         guard let raw = Base64URL.decode(box.trimmingCharacters(in: .whitespacesAndNewlines)), raw.count > nonceBytes + 16 else {
-            throw HandOverError(message: "The sign-in from your other device is damaged.")
+            throw HandOverError(message: OctoStrings.t("signin.handover.damaged"))
         }
         let opened: [UInt8]
         do {
@@ -91,17 +92,17 @@ public enum HandOverBox {
         } catch let error as HandOverError {
             throw error
         } catch {
-            throw HandOverError(message: "This sign-in could not be opened here. Make a new QR code on your other device.")
+            throw HandOverError(message: OctoStrings.t("signin.handover.not_opened"))
         }
         guard let signIn = try? JSONDecoder().decode(HandOverSignIn.self, from: Data(opened)) else {
-            throw HandOverError(message: "The sign-in from your other device is damaged.")
+            throw HandOverError(message: OctoStrings.t("signin.handover.damaged"))
         }
         return signIn
     }
 
     private static func keyBytes(_ key: String) throws -> [UInt8] {
         guard let bytes = Base64URL.decode(key.trimmingCharacters(in: .whitespacesAndNewlines)), bytes.count == keyBytes else {
-            throw HandOverError(message: "This sign-in link is not complete. Scan the QR code again.")
+            throw HandOverError(message: OctoStrings.t("signin.handover.incomplete"))
         }
         return bytes
     }
@@ -125,12 +126,12 @@ enum Base64URL {
 }
 
 /// What the new device says at each step, in plain words.
-public let handOverWaiting = "Waiting for your other device"
-public let handOverAllowed = "Allowed, signing in"
-public let handOverSignedIn = "Signed in"
-public let handOverDenied = "Your other device said no. Nothing was shared."
-public let handOverExpired = "This sign-in link expired. Make a new one on your other device."
-public let handOverUnreachable = "Octo can't reach the server. Check this device is online, then try again."
+public var handOverWaiting: String { OctoStrings.t("signin.handover.waiting") }
+public var handOverAllowed: String { OctoStrings.t("signin.handover.allowed") }
+public var handOverSignedIn: String { OctoStrings.t("signin.handover.signed_in") }
+public var handOverDenied: String { OctoStrings.t("signin.handover.denied") }
+public var handOverExpired: String { OctoStrings.t("signin.handover.expired") }
+public var handOverUnreachable: String { OctoStrings.t("signin.handover.unreachable") }
 
 /// The hand-over's row on the sign-in page: the step under way, else, after a failure, that the
 /// phone is not signed in to `server` yet, else that it is ready to sign in there, the server named
@@ -138,7 +139,7 @@ public let handOverUnreachable = "Octo can't reach the server. Check this device
 public func handOverRowLine(step: String?, failed: Bool, server: String) -> String {
     if let step { return step }
     let host = shownServer(server)
-    return failed ? "Not signed in to \(host) yet" : "Ready to sign in to \(host)"
+    return failed ? OctoStrings.t("family.handover.not_signed_in", ["host": host]) : OctoStrings.t("family.handover.ready", ["host": host])
 }
 
 /// How the new device's side ended: the sign-in to keep, or why not. A refusal names the sign-in
@@ -158,7 +159,7 @@ public func receiveHandOver(_ link: FamilyHandOverLink, connect: @Sendable (URL)
                             step: @Sendable (String) async -> Void = { _ in },
                             pollMs: Int = 1_500, waitMs: Int = 130_000) async -> HandOverResult {
     guard let base = ServerAddress.httpURL(link.base) else {
-        return .refused("This sign-in link has no server in it. Scan the QR code again.")
+        return .refused(OctoStrings.t("signin.handover.no_server"))
     }
     let client = connect(base)
     await step(handOverWaiting)
@@ -174,7 +175,7 @@ public func receiveHandOver(_ link: FamilyHandOverLink, connect: @Sendable (URL)
         case .unreachable: return .refused(handOverUnreachable)
         case .notFound, .wrongCredentials: return .refused(handOverExpired)
         case .notSubsonic(_, 404, _, _): return .refused(handOverExpired)
-        case let other: return .refused(other.message.isEmpty ? handOverExpired : other.message)
+        default: return .refused(ServerWords.of(error)?.shown("signin.handover.expired") ?? handOverExpired)
         }
     }
     var waited = 0

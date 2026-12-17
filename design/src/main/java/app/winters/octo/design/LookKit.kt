@@ -56,6 +56,7 @@ interface LookKit {
         role: ButtonRole,
         icon: Painter?,
         interactionSource: MutableInteractionSource?,
+        wrap: Boolean,
     )
 
     @Composable

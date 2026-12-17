@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -26,10 +27,10 @@ public let maxPassword = 1024
 
 /// What an invite still needs before it is accepted, or nil when it can go.
 public func inviteProblem(displayName: String, password: String, again: String) -> String? {
-    if displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Type your name" }
-    if password.utf16.count < minPassword { return "Choose a password of at least \(minPassword) characters" }
-    if password.utf16.count > maxPassword { return "That password is too long" }
-    if password != again { return "The two passwords are not the same" }
+    if displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return OctoStrings.t("join.type_name") }
+    if password.utf16.count < minPassword { return OctoStrings.pGrouped("join.password_min", count: minPassword) }
+    if password.utf16.count > maxPassword { return OctoStrings.t("join.password_long") }
+    if password != again { return OctoStrings.t("join.password_differ") }
     return nil
 }
 
@@ -37,7 +38,7 @@ public func inviteProblem(displayName: String, password: String, again: String) 
 public func passwordStrength(_ password: String) -> String? {
     if password.isEmpty { return nil }
     let length = password.utf16.count
-    if length < minPassword { return "Too short: at least \(minPassword) characters" }
+    if length < minPassword { return OctoStrings.pGrouped("join.strength_short", count: minPassword) }
     let scalars = password.unicodeScalars
     let kinds = [
         scalars.contains { $0.properties.isLowercase },
@@ -45,9 +46,9 @@ public func passwordStrength(_ password: String) -> String? {
         scalars.contains { $0.properties.numericType == .decimal },
         scalars.contains { !$0.properties.isAlphabetic && $0.properties.numericType != .decimal },
     ].filter { $0 }.count
-    if length >= 16 || (length >= 12 && kinds >= 3) { return "Strong" }
-    if length >= 12 || kinds >= 3 { return "Good. Longer is stronger." }
-    return "Weak: make it longer, or mix in numbers and symbols"
+    if length >= 16 || (length >= 12 && kinds >= 3) { return OctoStrings.t("join.strength_strong") }
+    if length >= 12 || kinds >= 3 { return OctoStrings.t("join.strength_good") }
+    return OctoStrings.t("join.strength_weak")
 }
 
 /// Accepts an invite on this device: the new member's name and the password they choose go to
@@ -73,11 +74,11 @@ public func joinWithInvite(client: SubsonicClient, token: String, displayName: S
 
 private func joining(_ client: SubsonicClient, token: String, displayName: String, password: String) async -> JoinOutcome {
     let address = client.baseURL
-    let refused = "That invite did not work. Ask for a new one."
+    let refused = OctoStrings.t("join.refused")
     do {
         let username = try await FamilyWeb(client: client).join(token: token, password: password, displayName: displayName)
         if username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .failed("The server did not answer with a username. Ask for a new invite.", unreachable: false)
+            return .failed(OctoStrings.t("join.no_username"), unreachable: false)
         }
         return .signedUp(username: username, password: password, at: address)
     } catch {
@@ -87,16 +88,16 @@ private func joining(_ client: SubsonicClient, token: String, displayName: Strin
                            loginSent: failure.loginSent)
         }
         switch failure {
-        case .wrongCredentials(let message):
-            return .failed(message.isEmpty ? refused : message, unreachable: false)
+        case .wrongCredentials:
+            return .failed(ServerWords.of(error)?.shown("join.refused") ?? refused, unreachable: false)
         case .unreachable(_, let certificate):
             return certificate ? .untrusted(host: address.host ?? "")
-                : .failed("Octo can't reach that address. Check it and try again.", unreachable: true)
-        case .notSubsonic(let message, let status, _, _):
-            if status == 404 { return .failed("That server has no family sign-up. Check the address, or update Octo on the server.", unreachable: false) }
-            return .failed(status != nil ? message : "That address did not answer like an Octo server.", unreachable: false)
-        case let other:
-            return .failed(other.message.isEmpty ? refused : other.message, unreachable: false)
+                : .failed(OctoStrings.t("join.unreachable"), unreachable: true)
+        case .notSubsonic(_, let status, _, _):
+            if status == 404 { return .failed(OctoStrings.t("join.no_family_signup"), unreachable: false) }
+            return .failed(OctoStrings.t("join.not_octo"), unreachable: false)
+        default:
+            return .failed(ServerWords.of(error)?.shown("join.refused") ?? refused, unreachable: false)
         }
     }
 }

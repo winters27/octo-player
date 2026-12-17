@@ -64,7 +64,7 @@ class ImportsTest {
         val later = client().imports().trickle
         server.takeRequest()
         assertEquals(TrickleState.Unknown, later.stage)
-        assertEquals("Tidying up", later.label)
+        assertEquals(ServerWords("Tidying up"), later.label)
     }
 
     @Test
@@ -117,7 +117,7 @@ class ImportsTest {
         assertEquals("addLink", request.url.queryParameter("action"))
         assertEquals("https://example.com/x", request.url.queryParameter("url"))
         assertFalse(result.ok)
-        assertEquals("That link is not a public playlist or album.", result.message)
+        assertEquals("That link is not a public playlist or album.", result.message.text)
         assertNull(result.listId)
     }
 
@@ -196,7 +196,7 @@ class ImportsTest {
         assertTrue(sent.contains("Content-Type: text/csv"))
         assertTrue(sent.contains("Angel,Massive Attack"))
         assertTrue(result.ok)
-        assertEquals("Read 2 lists, 340 songs.", result.message)
+        assertEquals("Read 2 lists, 340 songs.", result.message.text)
     }
 
     @Test
@@ -204,7 +204,7 @@ class ImportsTest {
         answer(ok(""""importAction":{"ok":false,"message":"No songs found. Each line should read Artist - Title."}"""))
         val result = client().importFile("notes.txt", "hello".toByteArray())
         assertFalse(result.ok)
-        assertEquals("No songs found. Each line should read Artist - Title.", result.message)
+        assertEquals("No songs found. Each line should read Artist - Title.", result.message.text)
     }
 
     @Test

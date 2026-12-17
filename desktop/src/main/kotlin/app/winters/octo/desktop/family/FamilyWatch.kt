@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.family
 
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.NoticeAction
 import app.winters.octo.desktop.pages.openFamilyLink
@@ -35,7 +36,7 @@ class NoticeFile(private val file: File) {
         val next = all() + (server to memory)
         runCatching {
             file.parentFile?.mkdirs()
-            val part = File(file.parentFile, file.name + ".part")
+            val part = File(file.parentFile, file.name + '.' + PART)
             part.writeText(json.encodeToString(serializer, next))
             if (!part.renameTo(file)) {
                 file.delete()
@@ -98,13 +99,15 @@ class FamilyWatch(
         if (text == offered) return
         val link = parseFamilyLink(text) ?: return
         offered = text
-        val words = if (link is app.winters.octo.subsonic.FamilyInviteLink) "A family invite is on the clipboard." else "A family join link is on the clipboard."
+        val words = if (link is app.winters.octo.subsonic.FamilyInviteLink) OctoStrings.t("join.desktop.invite_on_clipboard") else OctoStrings.t("join.desktop.link_on_clipboard")
         app.notice = words
         app.noticeDetail = null
-        app.noticeAction = NoticeAction(words, "Use it") { app.openFamilyLink(link) }
+        app.noticeAction = NoticeAction(words, OctoStrings.t("join.desktop.use_it")) { app.openFamilyLink(link) }
     }
 
     private suspend fun isActiveNow(): Boolean = kotlin.coroutines.coroutineContext.isActive
 }
 
 private fun <T> snapshotFlowOf(read: () -> T) = androidx.compose.runtime.snapshotFlow(read)
+
+private const val PART = "part"

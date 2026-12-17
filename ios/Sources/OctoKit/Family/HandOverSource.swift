@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 import Observation
 
 /// The "Sign in on another device" QR code while it shows: its token and key, how renewing it
@@ -60,21 +61,22 @@ func handOverBase(_ text: String) -> String {
 
 /// The name and platform of the device asking, as the prompt shows them.
 public func askingTitle(_ asking: FamilySignInPending) -> String {
-    "Sign in on \(asking.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "a new device" : asking.deviceName)?"
+    let name = asking.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+    return name.isEmpty ? OctoStrings.t("signin.handover.asking") : OctoStrings.t("signin.handover.asking_named", ["device": name])
 }
 
 public func askingLine(_ asking: FamilySignInPending) -> String {
-    [asking.platform, "It gets your sign-in for this server. Allow it only if it's yours."]
+    [asking.platform, OctoStrings.t("signin.handover.asking_line")]
         .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: " · ")
 }
 
 public enum HandOverText {
-    public static let title = "Sign in on another device"
-    public static let caption = "Scan with Octo on the new device, or with its camera"
-    public static let failed = "Couldn't make a code. Try again."
-    public static let sendFailed = "Couldn't send your sign-in. Make a new code and try again."
-    public static let allow = "Allow"
-    public static let deny = "Deny"
+    public static var title: String { OctoStrings.t("signin.handover.title") }
+    public static var caption: String { OctoStrings.t("signin.handover.caption") }
+    public static var failed: String { OctoStrings.t("signin.handover.failed") }
+    public static var sendFailed: String { OctoStrings.t("signin.handover.send_failed") }
+    public static var allow: String { OctoStrings.t("signin.handover.allow") }
+    public static var deny: String { OctoStrings.t("signin.handover.deny") }
     /// How long before expiry a code is renewed, how often a failed renewal is tried again, and
     /// how long the sheet renews at most.
     public static let leadMs: Int64 = 5_000
@@ -167,8 +169,8 @@ public final class HandOverSource {
             now.sending = false
             now.asking = nil
             if sent {
-                let name = asking.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "your other device" : asking.deviceName
-                now.done = "Sent to \(name)."
+                let name = asking.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                now.done = name.isEmpty ? OctoStrings.t("signin.handover.sent") : OctoStrings.t("signin.handover.sent_named", ["device": name])
             } else {
                 now.failed = HandOverText.sendFailed
             }

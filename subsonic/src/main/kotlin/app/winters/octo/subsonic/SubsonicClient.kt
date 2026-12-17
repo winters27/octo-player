@@ -63,7 +63,7 @@ class SubsonicClient(
     // The server's headers, certificates and sign-in page cookies come with
     // the client, from the security installed on it, so every route keeps
     // to the same rules.
-    private val http: OkHttpClient,
+    http: OkHttpClient,
     private val clientName: String = "Octo",
     // The library folder calls are limited to, or null for all of them.
     val musicFolderId: String? = null,
@@ -73,6 +73,9 @@ class SubsonicClient(
     // The address calls go to right now: a home address while it answers,
     // otherwise the primary one.
     val baseUrl: HttpUrl get() = route()
+
+    // The same client, telling the server's own addresses the app's language.
+    private val http: OkHttpClient = http.speakingTo { serverOrigins(primaryUrl, baseUrl) }
 
     // Who signs in, and how. A change of the signed-in user's own password
     // here puts the new one in, so the client keeps working afterwards.
@@ -413,15 +416,15 @@ class SubsonicClient(
             .addFormDataPart("file", name, part)
             .build()
         val request = Request.Builder().url(url("importFile", mapOf("name" to name))).post(body).build()
-        val answer = exchange(request, "importFile", patient)
-        return withContext(Dispatchers.Default) { decode(answer, "importAction", ImportAnswer.serializer(), ImportAnswer()) }
+        val answer = answerOf(request, "importFile", patient)
+        return withContext(Dispatchers.Default) { decode(answer.body, "importAction", ImportAnswer.serializer(), ImportAnswer(), answer.language) }
     }
 
     // A list typed or pasted as text, one song a line, for the server to
     // read. Sent in a form body, since a list can be long.
     suspend fun importText(name: String, text: String): ImportAnswer {
-        val answer = postForm("importText", listOf("name" to name, "text" to text), patient)
-        return withContext(Dispatchers.Default) { decode(answer, "importAction", ImportAnswer.serializer(), ImportAnswer()) }
+        val answer = answerOf(formRequest("importText", listOf("name" to name, "text" to text)), "importText", patient)
+        return withContext(Dispatchers.Default) { decode(answer.body, "importAction", ImportAnswer.serializer(), ImportAnswer(), answer.language) }
     }
 
     // One song, by its id on the server.
@@ -1224,21 +1227,29 @@ class SubsonicClient(
     // Sends the params in a form body rather than the address, and hands
     // back the answer once it is known to be ok. Only the sign-in is in the
     // address.
-    private suspend fun postForm(endpoint: String, params: List<Pair<String, String>>, http: OkHttpClient = this.http): String {
+    private suspend fun postForm(endpoint: String, params: List<Pair<String, String>>, http: OkHttpClient = this.http): String =
+        exchange(formRequest(endpoint, params), endpoint, http)
+
+    private fun formRequest(endpoint: String, params: List<Pair<String, String>>): Request {
         val form = FormBody.Builder().apply { params.forEach { (key, value) -> add(key, value) } }.build()
-        return exchange(Request.Builder().url(url(endpoint)).post(form).build(), endpoint, http)
+        return Request.Builder().url(url(endpoint)).post(form).build()
     }
 
-    private suspend fun exchange(request: Request, endpoint: String, http: OkHttpClient = this.http): String {
-        val body = try {
+    private suspend fun exchange(request: Request, endpoint: String, http: OkHttpClient = this.http): String =
+        answerOf(request, endpoint, http).body
+
+    private suspend fun answerOf(request: Request, endpoint: String, http: OkHttpClient = this.http): Answer {
+        val answer = try {
             val response = http.newCall(request).await()
-            withContext(Dispatchers.IO) { response.use { it.jsonBody(endpoint) } }
+            withContext(Dispatchers.IO) { response.use { Answer(it.jsonBody(endpoint), it.wordsLanguage()) } }
         } catch (e: IOException) {
             throw SubsonicException.Unreachable(e)
         }
-        withContext(Dispatchers.Default) { decode(body, null, ServerInfo.serializer(), null) }
-        return body
+        withContext(Dispatchers.Default) { decode(answer.body, null, ServerInfo.serializer(), null, answer.language) }
+        return answer
     }
+
+    private class Answer(val body: String, val language: String)
 
     // Gives a user a new password: the signed-in user's own, or anyone's
     // for an admin. The password goes in a form body, never in the
@@ -1275,8 +1286,8 @@ class SubsonicClient(
     // A call that only answers ok or an error. The params may repeat a name.
     internal suspend fun send(endpoint: String, params: List<Pair<String, String>>) {
         val url = url(endpoint).newBuilder().apply { params.forEach { (key, value) -> addQueryParameter(key, value) } }.build()
-        val body = fetch(url, endpoint)
-        withContext(Dispatchers.Default) { decode(body, null, ServerInfo.serializer(), null) }
+        val answer = fetch(url, endpoint)
+        withContext(Dispatchers.Default) { decode(answer.body, null, ServerInfo.serializer(), null, answer.language) }
     }
 
     internal suspend fun sendReading(endpoint: String, params: List<Pair<String, String>>, key: String): String? {
@@ -1295,11 +1306,11 @@ class SubsonicClient(
         serializer: KSerializer<T>,
         http: OkHttpClient = this.http,
     ): T? {
-        val body = fetch(url(endpoint, params), endpoint, http)
+        val answer = fetch(url(endpoint, params), endpoint, http)
         return withContext(Dispatchers.Default) {
-            val root = decode(body, null, kotlinx.serialization.json.JsonObject.serializer(), null)
+            val root = decode(answer.body, null, kotlinx.serialization.json.JsonObject.serializer(), null, answer.language)
             val payload = root[key]
-            if (payload == null || payload is kotlinx.serialization.json.JsonNull) null else json.decodeFromJsonElement(serializer, payload)
+            if (payload == null || payload is kotlinx.serialization.json.JsonNull) null else jsonIn(answer.language).decodeFromJsonElement(serializer, payload)
         }
     }
 
@@ -1316,20 +1327,20 @@ class SubsonicClient(
         default: T? = null,
         http: OkHttpClient = this.http,
     ): T {
-        val body = fetch(url(endpoint, params), endpoint, http)
+        val answer = fetch(url(endpoint, params), endpoint, http)
         // Big answers (all artists is ~260 KB) must not parse on the main thread.
-        return withContext(Dispatchers.Default) { decode(body, key, serializer, default) }
+        return withContext(Dispatchers.Default) { decode(answer.body, key, serializer, default, answer.language) }
     }
 
     // The answer's body once it is known to be JSON or empty. Anything else
     // (an error status, a sign-in page, a page that is not the server's) is
     // NotSubsonic, naming the gateway in front of the server when one
     // answered.
-    private suspend fun fetch(url: HttpUrl, endpoint: String, http: OkHttpClient = this.http): String {
+    private suspend fun fetch(url: HttpUrl, endpoint: String, http: OkHttpClient = this.http): Answer {
         val request = Request.Builder().url(url).build()
         return try {
             val response = http.newCall(request).await()
-            withContext(Dispatchers.IO) { response.use { it.jsonBody(endpoint) } }
+            withContext(Dispatchers.IO) { response.use { Answer(it.jsonBody(endpoint), it.wordsLanguage()) } }
         } catch (e: IOException) {
             throw SubsonicException.Unreachable(e)
         }
@@ -1339,24 +1350,24 @@ class SubsonicClient(
     // "subsonic-response" object is NotSubsonic, and a payload that does not
     // read as asked is Server, so callers that catch SubsonicException see
     // every way an answer can be wrong.
-    internal fun <T> decode(body: String, key: String?, serializer: KSerializer<T>, default: T?): T =
-        decodeRoot(runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()?.get("subsonic-response") as? JsonObject, key, serializer, default)
+    internal fun <T> decode(body: String, key: String?, serializer: KSerializer<T>, default: T?, language: String = ServerWords.ENGLISH): T =
+        decodeRoot(runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()?.get("subsonic-response") as? JsonObject, key, serializer, default, language)
 
     // The same, for an answer's own object already read (null when the body
     // held none).
-    internal fun <T> decodeRoot(answer: JsonObject?, key: String?, serializer: KSerializer<T>, default: T?): T {
+    internal fun <T> decodeRoot(answer: JsonObject?, key: String?, serializer: KSerializer<T>, default: T?, language: String = ServerWords.ENGLISH): T {
         val root = answer ?: throw SubsonicException.NotSubsonic(NOT_LIKE_SUBSONIC)
         if ((root["status"] as? JsonPrimitive)?.contentOrNull != "ok") {
             val error = root["error"] as? JsonObject
             val code = (error?.get("code") as? JsonPrimitive)?.intOrNull ?: 0
-            val message = (error?.get("message") as? JsonPrimitive)?.contentOrNull ?: "Request failed"
+            val said = (error?.get("message") as? JsonPrimitive)?.contentOrNull
             val conflict = (error?.get("octoConflict") as? JsonPrimitive)?.booleanOrNull == true
-            throw subsonicError(code, message, conflict)
+            throw subsonicError(code, said ?: "Request failed", conflict, said?.let { ServerWords(it, language) })
         }
         val payload = if (key == null) root else root[key]
         return when {
             payload != null -> try {
-                json.decodeFromJsonElement(serializer, payload)
+                jsonIn(language).decodeFromJsonElement(serializer, payload)
             } catch (e: IllegalArgumentException) {
                 // SerializationException is one too.
                 throw SubsonicException.Server(0, if (key == null) "The answer could not be read" else "The answer's \"$key\" could not be read")
@@ -1456,8 +1467,8 @@ class SubsonicClient(
         default: T? = null,
     ): T {
         val url = url(endpoint).newBuilder().apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }.build()
-        val body = fetch(url, endpoint)
-        return withContext(Dispatchers.Default) { decode(body, key, serializer, default) }
+        val answer = fetch(url, endpoint)
+        return withContext(Dispatchers.Default) { decode(answer.body, key, serializer, default, answer.language) }
     }
 
     private companion object {
@@ -1466,6 +1477,10 @@ class SubsonicClient(
             coerceInputValues = true
             explicitNulls = false
         }
+
+        val byLanguage = java.util.concurrent.ConcurrentHashMap<String, Json>()
+
+        fun jsonIn(language: String): Json = byLanguage.getOrPut(language) { json.readingWordsIn(language) }
     }
 }
 

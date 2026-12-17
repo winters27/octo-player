@@ -10,6 +10,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.winters.octo.family.FamilyNotifier
 import app.winters.octo.system.publishShortcuts
 import app.winters.octo.widget.NowPlayingWidget
 import app.winters.octo.widget.QuickPlayWidget
@@ -164,6 +165,7 @@ class LanguageStore @Inject constructor(@ApplicationContext private val context:
 
     private fun refreshSystemSurfaces() {
         runCatching { publishShortcuts(context) }
+        runCatching { FamilyNotifier.refreshChannel(context) }
         runCatching {
             val manager = AppWidgetManager.getInstance(context)
             for (provider in listOf(NowPlayingWidget::class.java, QuickPlayWidget::class.java)) {

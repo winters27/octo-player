@@ -15,7 +15,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.winters.octo.catalog.FIND_PREFIX
 import app.winters.octo.catalog.isFind
+import app.winters.octo.connection.failureSaid
 import app.winters.octo.data.Session
+import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.server.sourceId
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.data.accountId
@@ -77,7 +80,23 @@ class FamilyHub @Inject constructor(
         supported = { session()?.family == true },
         scope = scope,
         answered = { request -> scope.launch { notices.alreadyTold(session()?.id.orEmpty(), request) } },
+        account = { session()?.id },
     )
+
+    val startHidden: StateFlow<Boolean> = combine(sessions.state, sessions.servers) { state, kept ->
+        val id = (state as? SessionState.SignedIn)?.session?.id
+        kept.find(id)?.startHidden == true
+    }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    fun hideStart() {
+        val id = session()?.id ?: return
+        scope.launch { sessions.setStartHidden(id, true) }
+    }
+
+    fun leaveRemovesDownloads(): Boolean {
+        val gone = sessions.servers.value.find(session()?.id) ?: return false
+        return sessions.servers.value.servers.none { it.id != gone.id && it.sourceId == gone.sourceId }
+    }
 
     private val _opens = MutableStateFlow<FamilyOpen?>(null)
 
@@ -102,8 +121,8 @@ class FamilyHub @Inject constructor(
         if (clip == offered) return
         val link = parseFamilyLink(clip) ?: return
         offered = clip
-        val words = if (link is app.winters.octo.subsonic.FamilyInviteLink) "A family invite is on the clipboard" else "A family sign-in link is on the clipboard"
-        feedback.show(words, "Use it", { open(FamilyOpen.Join(link)) })
+        val words = if (link is app.winters.octo.subsonic.FamilyInviteLink) OctoStrings.t("family.page.clip_invite") else OctoStrings.t("family.page.clip_signin")
+        feedback.show(words, OctoStrings.t("family.page.use_it"), { open(FamilyOpen.Join(link)) })
     }
 
     // The address of the server in use, as people read it.
@@ -188,9 +207,9 @@ class FamilyHub @Inject constructor(
             try {
                 if (saving) client.star(listOf(trackId.removePrefix(FIND_PREFIX))) else client.unstar(listOf(trackId.removePrefix(FIND_PREFIX)))
                 savedHere = if (saving) savedHere + trackId else savedHere - trackId
-                feedback.show(if (saving) "Saved $title. Find it in Family, under Saved." else "Took $title off Saved")
+                feedback.show(if (saving) OctoStrings.t("family.page.saved_song", "title" to title) else OctoStrings.t("family.page.unsaved_song", "title" to title))
             } catch (e: SubsonicException) {
-                feedback.show(e.message ?: "The server did not save it.")
+                feedback.show(failureSaid(e, ::unreachable) { OctoStrings.t("family.page.not_saved") }.text())
             }
             model.refresh()
         }
@@ -211,10 +230,12 @@ class FamilyHub @Inject constructor(
         scope.launch {
             try {
                 client.removeFromMyLibrary(serverId)
-                feedback.done("Removed $title from your library")
+                feedback.done(OctoStrings.t("family.library.removed", "title" to title))
             } catch (e: SubsonicException) {
-                feedback.show(e.message ?: "The server kept $title.")
+                feedback.show(failureSaid(e, ::unreachable) { OctoStrings.t("family.page.kept_song", "title" to title) }.text())
             }
         }
     }
 }
+
+private fun unreachable(): String = OctoStrings.t("family.unreachable")

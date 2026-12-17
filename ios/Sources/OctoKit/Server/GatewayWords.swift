@@ -1,89 +1,89 @@
 import Foundation
+import OctoWords
 
 /// Every word the iPhone app says about a sign-in page in front of a server. Android and the
-/// desktop say the same; both are checked against fixtures/gateway/words.json.
+/// desktop say the same; both are checked against fixtures/gateway/words.json. Each word is a
+/// `gateway.*` key, read in the language of the moment; the brands keep their own names.
 public enum GatewayWords {
-    public static let sectionLabel = "Sign-in page in front"
-    public static let caption = "For Authentik, Authelia, a proxy password or Cloudflare Access"
-    public static let clientIdLabel = "Client ID"
-    public static let clientSecretLabel = "Client Secret"
-    public static let joinHint = "If you don't have an account on this sign-in page, ask who invited you."
-    public static let shareLine = "This server has a sign-in page in front of it, so people need an account there to open this link."
-    public static let playFailure = "A sign-in page answered instead of the server."
-    public static let needsHttps = "Use https for this address. The sign-in page password would cross the internet readable."
-    public static let rowNeedsHttps = "Needs https for its sign-in page"
-    public static let bothPassword = "Enter both the sign-in page username and the sign-in page password."
-    public static let bothToken = "Enter both the Client ID and the Client Secret."
-    public static let colon = "The sign-in page username can't contain a colon."
-    public static let control = "Remove the line break or special character from the sign-in page fields."
-    public static let reservedRow = "That header is set by the sign-in page fields. Remove the row."
+    public static var sectionLabel: String { OctoStrings.t("gateway.label_section") }
+    public static var caption: String { OctoStrings.t("gateway.label_caption") }
+    public static var clientIdLabel: String { OctoStrings.t("gateway.label_client_id") }
+    public static var clientSecretLabel: String { OctoStrings.t("gateway.label_client_secret") }
+    public static var joinHint: String { OctoStrings.t("gateway.join_hint") }
+    public static var shareLine: String { OctoStrings.t("gateway.share_line") }
+    public static var playFailure: String { OctoStrings.t("gateway.play_failure") }
+    public static var needsHttps: String { OctoStrings.t("gateway.needs_https") }
+    public static var rowNeedsHttps: String { OctoStrings.t("gateway.row_needs_https") }
+    public static var bothPassword: String { OctoStrings.t("gateway.problem_both_password") }
+    public static var bothToken: String { OctoStrings.t("gateway.problem_both_token") }
+    public static var colon: String { OctoStrings.t("gateway.problem_colon") }
+    public static var control: String { OctoStrings.t("gateway.problem_control") }
+    public static var reservedRow: String { OctoStrings.t("gateway.problem_reserved_row") }
     /// The line under Sign in while the sign-in page's group calls out a failure: a button that
     /// brings the group back into view. A no-break space keeps its last two words together, so a
     /// wrapped line never ends on one word.
-    public static let pointer = "Your server's sign-in page needs its own login, under\u{00A0}Advanced."
+    public static var pointer: String { OctoStrings.t("gateway.pointer") }
 
     public static func name(_ gateway: Gateway) -> String {
         switch gateway {
         case .authentik: "Authentik"
         case .authelia: "Authelia"
         case .cloudflareAccess: "Cloudflare Access"
-        case .passwordPrompt: "A password prompt"
-        case .signInPage: "A sign-in page"
+        case .passwordPrompt: OctoStrings.t("gateway.name_password_prompt")
+        case .signInPage: OctoStrings.t("gateway.name_sign_in_page")
         }
     }
 
     /// The same, short enough for a server's row in the list.
     public static func row(_ gateway: Gateway, loginSent: Bool) -> String {
-        loginSent ? "\(name(gateway)) didn't accept the sign-in" : "\(name(gateway)) is in front of this server"
+        switch (gateway, loginSent) {
+        case (.authentik, false): OctoStrings.t("gateway.row.authentik.in_front")
+        case (.authelia, false): OctoStrings.t("gateway.row.authelia.in_front")
+        case (.cloudflareAccess, false): OctoStrings.t("gateway.row.cloudflare_access.in_front")
+        case (.passwordPrompt, false): OctoStrings.t("gateway.row.password_prompt.in_front")
+        case (.signInPage, false): OctoStrings.t("gateway.row.sign_in_page.in_front")
+        case (.authentik, true): OctoStrings.t("gateway.row.authentik.refused")
+        case (.authelia, true): OctoStrings.t("gateway.row.authelia.refused")
+        case (.cloudflareAccess, true): OctoStrings.t("gateway.row.cloudflare_access.refused")
+        case (.passwordPrompt, true): OctoStrings.t("gateway.row.password_prompt.refused")
+        case (.signInPage, true): OctoStrings.t("gateway.row.sign_in_page.refused")
+        }
     }
 
     /// What answered in the server's place, and what to do. `loginSent`: the app's own sign-in
     /// for it went along, and it said no.
     public static func failure(_ gateway: Gateway, loginSent: Bool) -> String {
-        if loginSent {
-            switch gateway {
-            case .authentik: return "Authentik didn't accept that username and app password."
-            case .authelia: return "Authelia didn't accept that username and password."
-            case .cloudflareAccess: return "Cloudflare Access didn't accept the service token. Check that a Service Auth rule allows it."
-            case .passwordPrompt: return "The server's password prompt didn't accept that username and password."
-            case .signInPage: return "The sign-in page in front of the server didn't accept those details."
-            }
-        }
-        switch gateway {
-        case .authentik:
-            return "Authentik is in front of this server, so Octo needs its own sign-in to get through. Fill in the sign-in page fields under Advanced."
-        case .authelia:
-            return "Authelia is in front of this server, so Octo needs its own sign-in to get through. Fill in the sign-in page fields under Advanced."
-        case .cloudflareAccess:
-            return "Cloudflare Access is in front of this server, so Octo needs a service token to get through. Fill in the sign-in page fields under Advanced."
-        case .passwordPrompt:
-            return "This server asks for a username and password before Octo can reach it. Fill in the sign-in page fields under Advanced."
-        case .signInPage:
-            return "A sign-in page answered instead of the server. On public Wi-\u{2060}Fi, sign in to the Wi-\u{2060}Fi first. Otherwise fill in the sign-in page fields under Advanced."
+        switch (gateway, loginSent) {
+        case (.authentik, false): OctoStrings.t("gateway.failure.authentik.in_front")
+        case (.authelia, false): OctoStrings.t("gateway.failure.authelia.in_front")
+        case (.cloudflareAccess, false): OctoStrings.t("gateway.failure.cloudflare_access.in_front")
+        case (.passwordPrompt, false): OctoStrings.t("gateway.failure.password_prompt.in_front")
+        case (.signInPage, false): OctoStrings.t("gateway.failure.sign_in_page.in_front")
+        case (.authentik, true): OctoStrings.t("gateway.refused_authentik")
+        case (.authelia, true): OctoStrings.t("gateway.refused_authelia")
+        case (.cloudflareAccess, true): OctoStrings.t("gateway.refused_cloudflare_access")
+        case (.passwordPrompt, true): OctoStrings.t("gateway.refused_password_prompt")
+        case (.signInPage, true): OctoStrings.t("gateway.refused_sign_in_page")
         }
     }
 
     /// A failure's words as the sign-in page group's own error note shows them, under the fields
     /// it names: "under Advanced" there reads "above", kept with "fields" so it never ends a
-    /// wrapped note alone.
+    /// wrapped note alone. Every failure that sends the person under Advanced ends with one of the
+    /// two `gateway.tail.*_under_advanced` sentences, in every language.
     public static func inGroup(_ text: String) -> String {
-        text.replacingOccurrences(of: "Otherwise fill in the sign-in page fields under Advanced.", with: "Otherwise fill in the fields\u{00A0}above.")
-            .replacingOccurrences(of: "Fill in the sign-in page fields under Advanced.", with: "Fill in the fields\u{00A0}above.")
+        text.replacingOccurrences(of: OctoStrings.t("gateway.otherwise_fill_under_advanced"), with: OctoStrings.t("gateway.otherwise_fill_above"))
+            .replacingOccurrences(of: OctoStrings.t("gateway.fill_under_advanced"), with: OctoStrings.t("gateway.fill_above"))
     }
 
     /// How to fill in the fields for that gateway.
     public static func hint(_ gateway: Gateway) -> String {
         switch gateway {
-        case .authentik:
-            "Use your Authentik username and an app password. Make one in Authentik under your user settings, Tokens and App\u{00A0}passwords."
-        case .authelia:
-            "Use your Authelia username and password. Authelia lets apps in only where its rule for this address is one factor."
-        case .cloudflareAccess:
-            "Use a service token from Cloudflare Zero Trust, and add a Service Auth rule for it to this app's Access\u{00A0}policy."
-        case .passwordPrompt:
-            "Use the username and password the server's proxy asks for."
-        case .signInPage:
-            "If the sign-in page takes a username and password from apps, enter them here. A page that only works in a browser can't let Octo in: ask whoever runs it to let /\u{2060}rest/ through."
+        case .authentik: OctoStrings.t("gateway.hint_authentik")
+        case .authelia: OctoStrings.t("gateway.hint_authelia")
+        case .cloudflareAccess: OctoStrings.t("gateway.hint_cloudflare_access")
+        case .passwordPrompt: OctoStrings.t("gateway.hint_password_prompt")
+        case .signInPage: OctoStrings.t("gateway.hint_sign_in_page")
         }
     }
 
@@ -95,9 +95,9 @@ public enum GatewayWords {
 
     public static func kindLabel(_ kind: GatewayKind) -> String {
         switch kind {
-        case .none: "None"
-        case .password: "Username and password"
-        case .cloudflareToken: "Service token"
+        case .none: OctoStrings.t("gateway.kind_none")
+        case .password: OctoStrings.t("gateway.kind_password")
+        case .cloudflareToken: OctoStrings.t("gateway.kind_service_token")
         }
     }
 
@@ -105,7 +105,7 @@ public enum GatewayWords {
     public static func kindHelper(_ kind: GatewayKind) -> String? {
         switch kind {
         case .none: nil
-        case .password: "Authentik, Authelia or a proxy password"
+        case .password: OctoStrings.t("gateway.kind_password_helper")
         case .cloudflareToken: "Cloudflare Access"
         }
     }
@@ -116,9 +116,9 @@ public enum GatewayWords {
     public static func fieldLabels(_ kind: GatewayKind, detected: Gateway?) -> (first: String, second: String) {
         if kind == .cloudflareToken { return (clientIdLabel, clientSecretLabel) }
         switch detected {
-        case .authentik?: return ("Authentik username", "App password")
-        case .authelia?: return ("Authelia username", "Authelia password")
-        default: return ("Sign-in page username", "Sign-in page password")
+        case .authentik?: return (OctoStrings.t("gateway.field_authentik_username"), OctoStrings.t("gateway.field_app_password"))
+        case .authelia?: return (OctoStrings.t("gateway.field_authelia_username"), OctoStrings.t("gateway.field_authelia_password"))
+        default: return (OctoStrings.t("gateway.field_page_username"), OctoStrings.t("gateway.field_page_password"))
         }
     }
 

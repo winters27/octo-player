@@ -74,6 +74,7 @@ import app.winters.octo.design.CardEdge
 import app.winters.octo.design.CardFill
 import app.winters.octo.design.DesktopType
 import app.winters.octo.design.GlazeCapsule
+import app.winters.octo.design.GlazeSegments
 import app.winters.octo.design.Glyph
 import app.winters.octo.design.IconAction
 import app.winters.octo.design.IconSize
@@ -95,12 +96,12 @@ import app.winters.octo.desktop.pages.openJoinLink
 import app.winters.octo.desktop.system.openInBrowser
 import app.winters.octo.desktop.ui.LocalWindowShown
 import app.winters.octo.connection.GatewayWords
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.FamilyRole
 import app.winters.octo.ui.family.ASK_OWNER_OUTSIDE
 import app.winters.octo.ui.family.COPIED
 import app.winters.octo.ui.family.COPIED_MS
 import app.winters.octo.ui.family.FamilyModel
-import app.winters.octo.ui.family.INVITE_SUBTITLE
 import app.winters.octo.ui.family.InviteSheet
 import app.winters.octo.ui.family.LinkOptions
 import app.winters.octo.ui.family.LinkReach
@@ -119,7 +120,11 @@ import app.winters.octo.ui.family.countdownLine
 import app.winters.octo.ui.family.countdownWarns
 import app.winters.octo.ui.family.dashboardStatusPage
 import app.winters.octo.ui.family.inviteCaption
-import app.winters.octo.ui.family.inviteNext
+import app.winters.octo.ui.family.farPanel
+import app.winters.octo.ui.family.inviteHereTitle
+import app.winters.octo.ui.family.inviteHomeLine
+import app.winters.octo.ui.family.inviteReachLabel
+import app.winters.octo.ui.family.inviteReachQuestion
 import app.winters.octo.ui.family.linkServer
 import app.winters.octo.ui.family.reachLine
 import app.winters.octo.ui.family.reachQuestion
@@ -140,19 +145,20 @@ import app.winters.octo.ui.family.askingTitle
 // A new member's invite: the QR code and link that let them choose a
 // password and join.
 fun showInvite(popups: PopupHost, app: AppState, model: FamilyModel, invite: () -> InviteSheet? = { model.invite }) {
-    if (invite() == null) return
+    val opened = invite() ?: return
     invites += 1
     val id = invites
+    val sheetId = opened.id
     popups.showFamilyDialog { close ->
-        key(id) { InvitePopup(app, model, invite, close) }
+        key(id) { InvitePopup(sheetId, app, model, invite, close) }
     }
 }
 
 private var invites = 0
 
 @Composable
-private fun ColumnScope.InvitePopup(app: AppState, model: FamilyModel, invite: () -> InviteSheet?, close: () -> Unit) {
-    DisposableEffect(Unit) { onDispose { model.closeInvite() } }
+private fun ColumnScope.InvitePopup(sheetId: Int, app: AppState, model: FamilyModel, invite: () -> InviteSheet?, close: () -> Unit) {
+    DisposableEffect(sheetId) { onDispose { if (model.invite?.id == sheetId) model.closeInvite() } }
     val current = invite()
     if (current == null) {
         LaunchedEffect(Unit) { close() }
@@ -252,9 +258,9 @@ fun ColumnScope.HandOverCard(
     val seconds = secondsLeft(start?.expires, clock)
     val ended = sheet.done != null || sheet.failed != null
     val subtitle = when {
-        sheet.done != null -> "Handed over"
-        sheet.waiting -> "Making a code"
-        sheet.stale -> "This code expired"
+        sheet.done != null -> OctoStrings.t("family.desktop.handed_over")
+        sheet.waiting -> OctoStrings.t("family.desktop.making_code")
+        sheet.stale -> OctoStrings.t("family.desktop.code_expired")
         else -> countdownLine(seconds)
     }
     val warn = start != null && !sheet.stale && !ended && countdownWarns(seconds)
@@ -273,7 +279,7 @@ fun ColumnScope.HandOverCard(
             failed != null -> Problem(failed, actions.newCode)
             error != null && start == null -> Problem(error, actions.retry)
             options == null -> Columns(
-                left = { SkeletonBlock(QrWellSide, QrWellSide, 20.dp, Modifier.semantics { contentDescription = "Making a code" }) },
+                left = { SkeletonBlock(QrWellSide, QrWellSide, 20.dp, Modifier.semantics { contentDescription = OctoStrings.t("family.desktop.making_code") }) },
                 right = {
                     SkeletonBlock(96.dp, 12.dp, 6.dp)
                     SkeletonBlock(Dp.Unspecified, 40.dp, 20.dp)
@@ -305,9 +311,9 @@ private fun HandOverBody(sheet: HandOverSheet, options: LinkOptions, reach: Link
             null
         } else {
             {
-                Label("Scan")
+                Label(OctoStrings.t("family.desktop.scan"))
                 Box(Modifier.testTag(CARD_QR_TAG)) {
-                    QrWell(link, "QR code to sign in on another device", dim = sheet.stale) {
+                    QrWell(link, OctoStrings.t("family.desktop.handover_qr"), dim = sheet.stale) {
                         if (sheet.stale) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Txt(STILL_THERE, DesktopType.emphasis, OctoColors.TextPrimary)
@@ -337,16 +343,16 @@ private fun HandOverBody(sheet: HandOverSheet, options: LinkOptions, reach: Link
         },
         right = {
             if (link != null) {
-                Label("Or open this link on it")
-                LinkRow(link, "Copy link", copy, actions.open)
+                Label(OctoStrings.t("family.desktop.open_link_on_it"))
+                LinkRow(link, OctoStrings.t("family.desktop.copy_link"), copy, actions.open)
                 Spacer(Modifier.height(10.dp))
             }
-            Label("What happens")
+            Label(OctoStrings.t("family.desktop.what_happens"))
             Column(Modifier.bringIntoViewRequester(target), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
-                    "The new device scans this code or opens the link.",
-                    "This device asks you to allow it.",
-                    "Your sign-in goes over sealed. The server can't read it.",
+                    OctoStrings.t("family.desktop.handover_step_scan"),
+                    OctoStrings.t("family.desktop.handover_step_allow"),
+                    OctoStrings.t("family.desktop.handover_step_sealed"),
                 ).forEachIndexed { i, step ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(Modifier.size(20.dp).background(OctoColors.AccentTonal, CircleShape), contentAlignment = Alignment.Center) {
@@ -390,10 +396,10 @@ fun ColumnScope.AskingCard(asking: FamilySignInPending, sending: Boolean, allow:
         Box(Modifier.size(56.dp).background(OctoColors.AccentSelected, CircleShape), contentAlignment = Alignment.Center) {
             Glyph(OctoIcons.Device, size = IconSize.Feature)
         }
-        Txt("Sign in on", DesktopType.meta, OctoColors.TextMuted)
-        Txt(asking.deviceName.ifBlank { "A new device" }, OctoType.title, OctoColors.TextPrimary, maxLines = 2, align = TextAlign.Center)
+        Txt(OctoStrings.t("family.desktop.sign_in_on"), DesktopType.meta, OctoColors.TextMuted)
+        Txt(asking.deviceName.ifBlank { OctoStrings.t("family.desktop.new_device") }, OctoType.title, OctoColors.TextPrimary, maxLines = 2, align = TextAlign.Center)
         if (asking.platform.isNotBlank()) Txt(asking.platform, DesktopType.body, OctoColors.TextSecondary)
-        Txt("It gets your sign-in for this server. Allow it only if this device is yours.", DesktopType.meta, OctoColors.TextMuted, maxLines = 3, align = TextAlign.Center)
+        Txt(OctoStrings.t("signin.handover.asking_line"), DesktopType.meta, OctoColors.TextMuted, maxLines = 3, align = TextAlign.Center)
         Announce(askingTitle(asking))
     }
     Separator()
@@ -458,41 +464,93 @@ fun ColumnScope.InviteCard(invite: InviteSheet, server: String, newLink: () -> U
     var picked by remember(invite.username) { mutableStateOf<LinkReach?>(null) }
     val reach = picked ?: options.default
     val url = options.linkFor(reach)
-    Header(invite.name, invite.title, INVITE_SUBTITLE, OctoColors.TextMuted, clock = true, close = actions.done)
+    Header(invite.name, invite.title, invite.subtitle, OctoColors.TextMuted, clock = true, close = actions.done)
     val target = remember { BringIntoViewRequester() }
     ScrollArea(target) {
-        if (options.choosable) ReachChooser(reachQuestion(own = false), reach, options, server, actions) { picked = it }
+        if (options.choosable) InviteReach(invite.name, reach, options, server, actions) { picked = it }
         val waiting = invite.loading || invite.url == null
-        Columns(
-            left = if (url != null || waiting) {
-                {
-                    Label("Scan")
-                    if (url == null) SkeletonBlock(QrWellSide, QrWellSide, 20.dp)
-                    else QrWell(url, "QR code for ${invite.name}'s invite link", dim = false)
+        if (url != null || waiting) {
+            val far = farPanel(invite.name, options, reach)
+            Ways(
+                here = {
+                    WayTitle(inviteHereTitle(invite.name))
+                    Box(Modifier.fillMaxWidth().testTag(INVITE_HERE_TAG), contentAlignment = Alignment.Center) {
+                        if (url == null) {
+                            SkeletonBlock(QrWellSide, QrWellSide, 20.dp)
+                        } else {
+                            QrWell(url, OctoStrings.t("family.desktop.invite_qr", "name" to invite.name), dim = false)
+                        }
+                    }
                     if (url != null) Caption(inviteCaption(invite.name), center = true)
-                }
-            } else {
-                null
-            },
-            right = {
-                if (url != null) {
-                    Label("Open the link")
-                    LinkRow(url, "Copy link", copy, actions.open)
-                    Spacer(Modifier.height(10.dp))
-                }
-                Label("Then")
-                Txt(inviteNext(invite.name), DesktopType.body, OctoColors.TextPrimary, Modifier.bringIntoViewRequester(target), maxLines = 3)
-                invite.error?.let { Txt(it, DesktopType.meta, OctoColors.SignalOrange, maxLines = 2) }
-                // A sign-in page in front of the server asks the new member
-                // for an account there first.
-                if (signInPage) Txt(GatewayWords.SHARE_LINE, DesktopType.meta, OctoColors.TextMuted, maxLines = 3)
-            },
-        )
+                },
+                elsewhere = {
+                    WayTitle(far.title)
+                    Txt(far.line, DesktopType.meta, OctoColors.TextSecondary, Modifier.testTag(INVITE_FAR_TAG), maxLines = Int.MAX_VALUE)
+                    if (far.setAddressFirst) SetAddressFirst(server, actions)
+                    if (url != null) {
+                        LinkRow(url, OctoStrings.t("family.desktop.copy_link"), copy, actions.open)
+                    } else {
+                        SkeletonBlock(Dp.Unspecified, 40.dp, 20.dp)
+                    }
+                },
+            )
+        }
+        Label(OctoStrings.t("family.desktop.then"))
+        Txt(invite.next, DesktopType.body, OctoColors.TextPrimary, Modifier.bringIntoViewRequester(target), maxLines = Int.MAX_VALUE)
+        invite.error?.let { Txt(it, DesktopType.meta, OctoColors.SignalOrange, maxLines = Int.MAX_VALUE) }
+        if (signInPage) Txt(GatewayWords.SHARE_LINE, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
     }
     Footer(focus, actions.done) {
         LinkAction(SEND_NEW_LINK, OctoIcons.Share, newLink, enabled = !invite.loading)
     }
 }
+
+@Composable
+private fun InviteReach(name: String, reach: LinkReach, options: LinkOptions, server: String, actions: SheetActions, pick: (LinkReach) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Txt(inviteReachQuestion(name), DesktopType.label, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
+        GlazeSegments(LinkReach.entries, reach, ::inviteReachLabel, pick, Modifier.testTag(INVITE_REACH_TAG))
+        when {
+            reach == LinkReach.Home -> Txt(inviteHomeLine(name), DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+            !options.anywhereAvailable -> SetAddressFirst(server, actions)
+            else -> reachLine(reach, options)?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE) }
+        }
+    }
+}
+
+@Composable
+private fun Ways(here: @Composable ColumnScope.() -> Unit, elsewhere: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= WaysSideBySide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Way(Modifier.weight(1f), here)
+                Way(Modifier.weight(1f), elsewhere)
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Way(Modifier.fillMaxWidth(), here)
+                Way(Modifier.fillMaxWidth(), elsewhere)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Way(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.background(CardFill, CardShape).border(1.dp, CardEdge, CardShape).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun WayTitle(text: String) = Txt(text, DesktopType.emphasis, OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
+
+const val INVITE_HERE_TAG = "invite-here"
+const val INVITE_FAR_TAG = "invite-far"
+const val INVITE_REACH_TAG = "invite-reach"
+private val WaysSideBySide = 520.dp
 
 // Focus starts on Done, once the popup has laid out.
 @Composable
@@ -578,7 +636,7 @@ private fun Header(name: String, title: String, subtitle: String, subtitleColor:
         }
         // Escape closes it too, so the keyboard skips this.
         CompositionLocalProvider(LocalTabStops provides false) {
-            IconAction(OctoIcons.Close, "Close", close, size = 32.dp, iconSize = IconSize.Toolbar)
+            IconAction(OctoIcons.Close, OctoStrings.t("action.close"), close, size = 32.dp, iconSize = IconSize.Toolbar)
         }
     }
 }
@@ -609,19 +667,24 @@ private fun ReachChooser(question: String, reach: LinkReach, options: LinkOption
         if (line != null) {
             Txt(line, DesktopType.meta, OctoColors.TextMuted, maxLines = 2)
         } else {
-            Row(
-                Modifier.fillMaxWidth().background(CardFill, CardShape).border(1.dp, CardEdge, CardShape).padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Glyph(OctoIcons.Lock, size = IconSize.Toolbar, tint = OctoColors.TextSecondary)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Txt(SET_OUTSIDE_FIRST, DesktopType.emphasis, OctoColors.TextPrimary, maxLines = 2)
-                    if (!actions.owner) Txt(ASK_OWNER_OUTSIDE, DesktopType.meta, OctoColors.TextMuted, maxLines = 2)
-                }
-                if (actions.owner) GlazeCapsule(null, OPEN_STATUS, { actions.openPage(dashboardStatusPage(server)) }, height = 34.dp)
-            }
+            SetAddressFirst(server, actions)
         }
+    }
+}
+
+@Composable
+private fun SetAddressFirst(server: String, actions: SheetActions) {
+    Row(
+        Modifier.fillMaxWidth().background(CardFill, CardShape).border(1.dp, CardEdge, CardShape).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Glyph(OctoIcons.Lock, size = IconSize.Toolbar, tint = OctoColors.TextSecondary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Txt(SET_OUTSIDE_FIRST, DesktopType.emphasis, OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
+            if (!actions.owner) Txt(ASK_OWNER_OUTSIDE, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+        }
+        if (actions.owner) GlazeCapsule(null, OPEN_STATUS, { actions.openPage(dashboardStatusPage(server)) }, height = 34.dp)
     }
 }
 
@@ -630,8 +693,8 @@ private fun ReachChooser(question: String, reach: LinkReach, options: LinkOption
 @Composable
 private fun ReachOption(reach: LinkReach, icon: androidx.compose.ui.graphics.vector.ImageVector, chosen: Boolean, locked: Boolean, modifier: Modifier, onPick: () -> Unit) {
     val motion = motionScale()
-    val fill by animateColorAsState(if (chosen) OctoColors.Accent else Color.Transparent, octoTween(motion, OctoDuration.Fill), label = "reach fill")
-    val ink by animateColorAsState(if (chosen) OctoColors.OnAccent else OctoColors.TextSecondary, octoTween(motion, OctoDuration.Fill), label = "reach ink")
+    val fill by animateColorAsState(if (chosen) OctoColors.Accent else Color.Transparent, octoTween(motion, OctoDuration.Fill), label = "reach-fill")
+    val ink by animateColorAsState(if (chosen) OctoColors.OnAccent else OctoColors.TextSecondary, octoTween(motion, OctoDuration.Fill), label = "reach-ink")
     Box(
         modifier
             .heightIn(min = 48.dp)
@@ -726,7 +789,7 @@ internal fun LinkRow(url: String, copyName: String, copy: (String) -> Unit, open
                 Modifier
                     .pointerHoverIcon(PointerIcon.Hand)
                     .focusProperties { canFocus = false }
-                    .clickable(role = Role.Button, onClickLabel = "Open the link") { open(url) }
+                    .clickable(role = Role.Button, onClickLabel = OctoStrings.t("family.desktop.open_the_link")) { open(url) }
                     .semantics { contentDescription = url },
                 maxLines = 2,
             )
@@ -833,7 +896,7 @@ private fun Footer(done: FocusRequester, close: () -> Unit, start: @Composable R
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.weight(1f)) { Row(content = start) }
-        AccentButton("Done", close, Modifier.width(120.dp).focusRequester(done).testTag(CARD_DONE_TAG), size = ButtonSize.Medium, fill = OctoColors.Accent)
+        AccentButton(OctoStrings.t("action.done"), close, Modifier.width(120.dp).focusRequester(done).testTag(CARD_DONE_TAG), size = ButtonSize.Medium, fill = OctoColors.Accent)
     }
 }
 

@@ -15,6 +15,7 @@ import app.winters.octo.desktop.player.OutputDevice
 import app.winters.octo.desktop.player.PersonStarts
 import app.winters.octo.desktop.player.PlayFormat
 import app.winters.octo.desktop.player.PlayProblem
+import app.winters.octo.desktop.player.PlayProblemKind
 import app.winters.octo.desktop.player.PlayQueue
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.QueueEntry
@@ -874,6 +875,16 @@ class EnginePlayer(
         }
     }
 
+    private fun holdAt(entry: QueueEntry) {
+        if (queue.currentEntry?.key != entry.key) queue.jumpTo(entry.key)
+        playing = false
+        buffering = false
+        soundPlaying = false
+        clearExpecting()
+        engine.stop()
+        mirror = emptyList()
+    }
+
     private fun expect(key: Long, from: Long? = null) {
         expecting?.takeIf { it != key }?.let { skippedFrom.add(it) }
         from?.takeIf { it != key }?.let { skippedFrom.add(it) }
@@ -963,9 +974,18 @@ class EnginePlayer(
                     val current = queue.currentEntry?.key
                     if (event.kind == ErrorKind.FILE_CHANGED && failed != null && failed.key == current && reopened.add(failed.key)) {
                         load(startMs = positionLocked(engine.heard()), play = playing)
+                    } else if (failed != null && webBusy(event.kind, event.message, failed.song) && (failed.key == current || failed.key == expecting)) {
+                        holdAt(failed)
+                        problem = PlayProblem("", failed.song, event.message.takeIf(String::isNotBlank), PlayProblemKind.WebBusy)
                     } else {
                         if (failed == null || failed.key == current) soundPlaying = false
-                        problem = PlayProblem(plainWords(event.kind, failed?.song?.isExternal == true), failed?.song, event.message.takeIf(String::isNotBlank))
+                        val gone = failed != null && failed.song.isExternal && !isRadio(failed.song.id) && event.kind == ErrorKind.NOT_FOUND
+                        problem = PlayProblem(
+                            plainWords(event.kind, failed?.song?.isExternal == true),
+                            failed?.song,
+                            event.message.takeIf(String::isNotBlank),
+                            if (gone) PlayProblemKind.WebGone else PlayProblemKind.Failed,
+                        )
                         if (event.itemId == null || keyOfItem(event.itemId) == expecting) clearExpecting()
                     }
                 }
@@ -1162,6 +1182,14 @@ fun loudness(volume: Float): Float = volume.coerceIn(0f, 1f).let { it * it }
 // song found online (`outside`) was never on the server, so a "not found"
 // for it is the server not sending it. A sign-in page that answered in the
 // song's place is said as such.
+fun webBusy(kind: ErrorKind, message: String, song: Song): Boolean =
+    kind == ErrorKind.HTTP && song.isExternal && !isRadio(song.id) && answeredStatus(message) == TOO_MANY_REQUESTS
+
+fun answeredStatus(message: String): Int? = ANSWERED.find(message)?.groupValues?.get(1)?.toIntOrNull()
+
+private val ANSWERED = Regex("""server answered (\d{3})""")
+private const val TOO_MANY_REQUESTS = 429
+
 fun plainWords(kind: ErrorKind, outside: Boolean = false): String {
     if (kind == ErrorKind.SIGN_IN_PAGE) return GatewayWords.PLAY_FAILURE
     return when (kind) {

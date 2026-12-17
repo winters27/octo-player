@@ -99,6 +99,7 @@ class UxGuardrailsTest {
                 "player/LivePlayerViewModel.kt" to 1,
                 "ui/album/AlbumScreen.kt" to 2,
                 "ui/common/AddToLibraryButton.kt" to 1,
+                "ui/imports/ImportScreen.kt" to 1,
                 "ui/menu/SongMenu.kt" to 1,
             ),
             sitesOf(".addOutside("),

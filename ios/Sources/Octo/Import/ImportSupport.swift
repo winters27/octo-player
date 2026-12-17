@@ -7,7 +7,7 @@ import ShareInbox
 import UIKit
 import UniformTypeIdentifiers
 
-/// A list shared to Octo from another app, waiting for the Import page. A newer share replaces
+/// A list shared to Octo from another app, waiting for Bring your music. A newer share replaces
 /// one still waiting, and each is handed over once.
 @MainActor
 @Observable
@@ -42,18 +42,18 @@ enum ImportFiles {
         UTType(filenameExtension: url.pathExtension.lowercased())?.preferredMIMEType
     }
 
-    /// Hands a read file or text to the Import page's model, with the words for what went wrong.
+    /// Hands a read file or text to Bring your music's model, with the words for what went wrong.
     @MainActor
     static func send(_ share: SharedImport, to model: ImportModel) {
         switch share {
         case .file(.bytes(let bytes), let name, let type):
             model.sendFile(name: importFileName(name, type: type), bytes: bytes)
         case .file(.tooBig, _, _):
-            model.tell(ImportText.fileTooBig)
+            model.tell(.key("imports.file_too_big"))
         case .file(.unreadable, _, _):
-            model.tell("Octo could not read that file.")
+            model.tell(.key("imports.file_unreadable"))
         case .text(let text, let name):
-            model.sendText(text, name: name ?? ImportText.pastedListName)
+            model.sendText(text, name: name)
         }
     }
 }

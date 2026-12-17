@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// Every word of the "Details for a bug report" row, its search entry and its sheet. Each value
 /// equals the key of the same name in the shared bug-details/words.json, which both phones' tests

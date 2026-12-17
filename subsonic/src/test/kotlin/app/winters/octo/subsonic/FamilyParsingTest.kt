@@ -150,7 +150,7 @@ class FamilyParsingTest {
         assertEquals(FamilyRequestState.Declined, requests[2].state)
         assertEquals("We have the live one", requests[2].note)
         assertEquals(RequestQuality.Mp3, requests[2].quality)
-        assertEquals("No real FLAC copy found", requests[3].failure)
+        assertEquals("No real FLAC copy found", requests[3].failure?.text)
     }
 
     @Test

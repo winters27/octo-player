@@ -169,14 +169,16 @@ internal fun SectionedPage(
     title: String,
     sections: List<PageSection>,
     detail: String? = null,
+    key: String = title,
 ) {
-    val index = shownSection(sections.map { it.key }, shownSections[title])
+    val index = shownSection(sections.map { it.key }, shownSections[key])
     val section = sections.getOrNull(index) ?: return
     fun pick(at: Int) {
-        shownSections[title] = sections[at].key
+        shownSections[key] = sections[at].key
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val withList = maxWidth >= PageSide * 2 + SettingsSize.Nav + Space.Wide + SettingsSize.ColumnMin
+        val showNav = sections.size > 1
+        val withList = showNav && maxWidth >= PageSide * 2 + SettingsSize.Nav + Space.Wide + SettingsSize.ColumnMin
         // With the list, the title, the list and the column are one group
         // centered in the page; without it, the column starts at the margin.
         val side = if (withList) groupSide(maxWidth) else PageSide
@@ -194,8 +196,10 @@ internal fun SectionedPage(
                     SectionColumn(section, Modifier.weight(1f), start = Space.Wide - Space.M, end = side - Space.M)
                 }
             } else {
-                Box(Modifier.padding(start = PageSide, end = PageSide, top = Space.S)) {
-                    ChoiceButton(sections.indices.toList(), index, { sections[it].name }, ::pick, title = title, icon = section.icon.takeIf { !section.brand })
+                if (showNav) {
+                    Box(Modifier.padding(start = PageSide, end = PageSide, top = Space.S)) {
+                        ChoiceButton(sections.indices.toList(), index, { sections[it].name }, ::pick, title = title, icon = section.icon.takeIf { !section.brand })
+                    }
                 }
                 SectionColumn(section, Modifier.weight(1f), start = PageSide - Space.M, end = PageSide - Space.M)
             }

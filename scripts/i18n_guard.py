@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
 """English-text guard for the Octo apps.
 
-Fails the build on three ways English slips past the catalog:
+Fails the build on five ways English slips past the catalog:
 
 1. a user-facing string literal in Kotlin or Swift app code that never became a catalog key,
 2. a Russian catalog value identical to its English one (outside a short allowlist of names),
-3. a plural built by hand in English (`if (n == 1) "song" else "songs"`, `+ "s"`, `"$n songs"`).
+3. a plural built by hand in English (`if (n == 1) "song" else "songs"`, `+ "s"`, `"$n songs"`),
+4. in a file listed in STRICT_FILES, any literal holding an English word at all (lowercase
+   fragments such as "by $owner" too), any hand plural, whatever the baseline says,
+5. a Russian value in the namespaces the Family and Bring your music work owns (RU_RULE_PREFIXES,
+   RU_RULE_KEYS) that breaks the house rules: no letter yo, quotes only as guillemets, a person's
+   name only at the start, after ": " or inside guillemets and never before a past-tense verb, and
+   one agreeing {count} in each plural form.
 
 Rules 1 and 3 ratchet against scripts/i18n-baseline.json: a file may never hold more hits than its
 baseline, and a file not in the baseline may hold none, so legacy files never block while new
-English cannot land. `--tighten` lowers baseline counts to what the tree holds now (it never
-raises one); `--report` prints totals per platform and the biggest files. The check itself only
-reads files.
+English cannot land. A file joins STRICT_FILES once all its words come from the catalog, and never
+leaves. `--strict FILE...` checks files by rule 4 before they join. `--tighten` lowers baseline
+counts to what the tree holds now (it never raises one); `--report` prints totals per platform and
+the biggest files. The check itself only reads files.
 """
 from __future__ import annotations
 
@@ -33,6 +40,14 @@ SOURCE_ROOTS = {
 }
 RU_SAME_AS_EN_ALLOWED = frozenset({
     "accent.octo",
+    "family.quality.flac",
+    "family.quality.mp3",
+    "gateway.label_client_id",
+    "gateway.label_client_secret",
+    "gateway.name_authelia",
+    "gateway.name_authentik",
+    "gateway.name_cloudflare_access",
+    "imports.origin_spotify",
     "lang.en",
     "scrobbling.as_user",
     "settings.page.discord",
@@ -40,6 +55,104 @@ RU_SAME_AS_EN_ALLOWED = frozenset({
     "theme.material",
     "theme.octo",
 })
+STRICT_FILES = (
+    "subsonic/src/main/kotlin/app/winters/octo/subsonic/FamilyWeb.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/connection/GatewayWords.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/connection/ServerSaid.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/FamilyJoin.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/FamilyModel.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/FamilyNotices.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/FamilyPopups.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/FamilyRemoval.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/FamilyRules.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/FamilyWords.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/GettingStarted.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/HandOver.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/family/HandOverSource.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/BrandMarks.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/GetMyMusic.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/ImportGuide.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/ImportModel.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/ImportWords.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/KeepCard.kt",
+    "shared/core/src/commonMain/kotlin/app/winters/octo/ui/imports/PlayFromWeb.kt",
+    "app/src/main/java/app/winters/octo/data/SessionRepository.kt",
+    "app/src/main/java/app/winters/octo/data/SessionStore.kt",
+    "app/src/main/java/app/winters/octo/family/FamilyHub.kt",
+    "app/src/main/java/app/winters/octo/family/FamilyNotices.kt",
+    "app/src/main/java/app/winters/octo/i18n/LanguageStore.kt",
+    "app/src/main/java/app/winters/octo/playback/WebWait.kt",
+    "app/src/main/java/app/winters/octo/ui/common/BrandMark.kt",
+    "app/src/main/java/app/winters/octo/ui/family/FamilyQrViews.kt",
+    "app/src/main/java/app/winters/octo/ui/family/FamilyRemoveSheets.kt",
+    "app/src/main/java/app/winters/octo/ui/family/FamilyScreen.kt",
+    "app/src/main/java/app/winters/octo/ui/family/FamilySheets.kt",
+    "app/src/main/java/app/winters/octo/ui/family/GettingStartedCard.kt",
+    "app/src/main/java/app/winters/octo/ui/imports/GetMyMusicItems.kt",
+    "app/src/main/java/app/winters/octo/ui/imports/ImportCards.kt",
+    "app/src/main/java/app/winters/octo/ui/imports/ImportScreen.kt",
+    "app/src/main/java/app/winters/octo/ui/nav/MainShell.kt",
+    "app/src/main/java/app/winters/octo/ui/nav/Routes.kt",
+    "app/src/main/java/app/winters/octo/ui/signin/SignInScreen.kt",
+    "app/src/main/java/app/winters/octo/ui/signin/SignInViewModel.kt",
+    "design/src/main/java/app/winters/octo/design/AccentButton.kt",
+    "design/src/main/java/app/winters/octo/design/Buttons.kt",
+    "design/src/main/java/app/winters/octo/design/GlazeButton.kt",
+    "design/src/main/java/app/winters/octo/design/LookKit.kt",
+    "design/src/main/java/app/winters/octo/design/material/MaterialKit.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/family/DesktopQr.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/family/FamilyDialogs.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/family/FamilySheets.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/family/FamilyWatch.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/imports/ImportFiles.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/FamilyPage.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/GetMyMusicSection.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/HeadsUpSheet.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/ImportPage.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/ImportPlay.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/JoinFlow.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/JoinedFields.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/KeepCopies.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/SignInForm.kt",
+    "desktop/src/main/kotlin/app/winters/octo/desktop/pages/SignInPage.kt",
+    "ios/Sources/OctoKit/Family/FamilyWords.swift",
+    "ios/Sources/OctoKit/Family/FamilyModel.swift",
+    "ios/Sources/OctoKit/Family/FamilyModels.swift",
+    "ios/Sources/OctoKit/Family/HandOver.swift",
+    "ios/Sources/OctoKit/Family/HandOverSource.swift",
+    "ios/Sources/OctoKit/Family/GettingStarted.swift",
+    "ios/Sources/OctoKit/Imports/ImportGuide.swift",
+    "ios/Sources/OctoKit/Imports/ImportCards.swift",
+    "ios/Sources/OctoKit/Imports/BrandMarks.swift",
+    "ios/Sources/OctoKit/Imports/MarkPath.swift",
+    "ios/Sources/OctoKit/Server/SignInWords.swift",
+    "ios/Sources/OctoKit/Server/SignInHead.swift",
+    "ios/Sources/Octo/Family/FamilyLeaving.swift",
+    "ios/Sources/Octo/Family/FamilyNotices.swift",
+    "ios/Sources/Octo/Family/FamilySheets.swift",
+    "ios/Sources/Octo/Family/QrScanner.swift",
+    "ios/Sources/Octo/Import/HeadsUpSheet.swift",
+    "ios/Sources/Octo/Import/ImportSupport.swift",
+    "ios/Sources/Octo/SignIn/SignInView.swift",
+    "ios/Sources/Octo/SignIn/FormGroups.swift",
+    "ios/Sources/Octo/SignIn/JoinedFields.swift",
+    "ios/Sources/Octo/Design/BrandMarkView.swift",
+)
+STRICT_NAMES = frozenset({
+    "Amperfy", "Feishin", "Navidrome", "Octo", "Substreamer", "Subsonic", "Symfonium", "Tempo", "TuneMyMusic",
+})
+STRICT_CODE_LINE = re.compile(r"@SerialName|\bheader\(|addHeader|Regex\(|toMediaType|ofPattern\(|override\s+fun\s+toString|var\s+description:")
+INNER_TEMPLATE = re.compile(r"\$\{[^{}]*\}")
+HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{3,8}$")
+ANDROID_NAME = re.compile(r"^(?:android|androidx|app\.winters\.octo)(?:\.[A-Za-z0-9_]+)+$")
+CODE_PREFIX = re.compile(r"^[a-z0-9_]+[.:/-]$")
+PATH_SHAPED = re.compile(r"^[/#A-Za-z0-9_.:?=&%-]*/[/#A-Za-z0-9_.:?=&%-]*$")
+FORMAT_PATTERN = re.compile(r"^[yMdHhmsSaE:.,/ '-]+$")
+RU_RULE_PREFIXES = ("family.", "imports.", "signin.", "join.", "share.", "gateway.")
+RU_RULE_KEYS = frozenset({"action.import", "common.by_owner", "nav.bring_music", "nav.family"})
+PERSON_PLACEHOLDER = re.compile(r"\{(?:name|approver|owner|ownerName|username)\}")
+PAST_TENSE = re.compile(r"^\s+([а-яА-Я]+(?:л|ла|ло|ли))(?![а-яА-Я])")
+NOT_PAST_TENSE = frozenset({"или", "Или"})
 STATEMENT_START = re.compile(r"^\s*(?:(?:public|private|internal)\s+)?(?:static\s+let|let|val|var)\s")
 KEYED_TITLE = re.compile(r"\btitleKey\s*[:=]\s*\"")
 KEYED_SUMMARY = re.compile(r"\bsummaryKey\s*[:=]\s*\"")
@@ -205,6 +318,109 @@ def scan_tree() -> Scan:
     return scan
 
 
+def flatten_templates(line: str) -> str:
+    while True:
+        flat = INNER_TEMPLATE.sub("$_", line)
+        if flat == line:
+            return flat
+        line = flat
+
+
+def strict_counts(raw: str, swift: bool) -> bool:
+    words = [word for word in WORD.findall(literal_text(raw, swift)) if word not in STRICT_NAMES]
+    if not words:
+        return False
+    shape = (SWIFT_TEMPLATE if swift else KOTLIN_TEMPLATE).sub("x", raw)
+    return not any(rule.match(shape) for rule in (KEY_SHAPED, CODE_SHAPED, HEX_COLOR, FORMAT_PATTERN, PATH_SHAPED, ANDROID_NAME, CODE_PREFIX))
+
+
+def scan_strict(path: Path, rel: str | None = None) -> list[Hit]:
+    rel = rel or path.relative_to(ROOT).as_posix()
+    swift = path.suffix == ".swift"
+    hits: list[Hit] = []
+    in_block_comment = False
+    in_raw = False
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if in_block_comment:
+            if "*/" in line:
+                in_block_comment = False
+            continue
+        if line.lstrip().startswith("/*") and "*/" not in line:
+            in_block_comment = True
+            continue
+        if line.count('"""') % 2 == 1:
+            in_raw = not in_raw
+            hits.append(Hit("strict", rel, lineno, '"""'))
+            continue
+        if in_raw:
+            hits.append(Hit("strict", rel, lineno, line.strip()))
+            continue
+        if '"' not in line or is_comment(line):
+            continue
+        for match in HAND_PLURAL.finditer(line):
+            hits.append(Hit("plural", rel, lineno, match.group(0).strip()))
+        if STRICT_CODE_LINE.search(line):
+            continue
+        for match in STRING_LITERAL.finditer(flatten_templates(line)):
+            if strict_counts(match.group(1), swift):
+                hits.append(Hit("strict", rel, lineno, match.group(1)))
+    return hits
+
+
+def strict_problems(paths: list[str]) -> list[str]:
+    problems = []
+    for rel in paths:
+        path = ROOT / rel
+        if not path.exists():
+            problems.append(f"{rel}: listed in STRICT_FILES but missing. Fix the path; a file never leaves the list.")
+            continue
+        hits = scan_strict(path, rel)
+        if hits:
+            shown = "\n".join(f"    {h.path}:{h.line}  {h.rule}  \"{h.text}\"" for h in hits)
+            problems.append(
+                f"{rel}: strict file holds English. Move it to fixtures/i18n (en.json and ru.json) and read it "
+                f"with OctoStrings, or make it code-shaped if it is not words:\n{shown}"
+            )
+    return problems
+
+
+def ru_rule_owned(key: str) -> bool:
+    return key.startswith(RU_RULE_PREFIXES) or key in RU_RULE_KEYS
+
+
+def ru_value_problems(where: str, value: str, plural: bool) -> list[str]:
+    problems = []
+    if "ё" in value or "Ё" in value:
+        problems.append(f"ru.json: {where} uses the letter yo; write е: {value!r}")
+    if any(q in value for q in '"“”„'):
+        problems.append(f"ru.json: {where} quotes with \" or “”; use «»: {value!r}")
+    for match in PERSON_PLACEHOLDER.finditer(value):
+        start = match.start()
+        before = value[:start]
+        placed = start == 0 or before.endswith(": ") or before.count("«") > before.count("»")
+        if not placed:
+            problems.append(f"ru.json: {where} puts {match.group(0)} mid-sentence; put it first, after \": \" or in «»: {value!r}")
+        verb = PAST_TENSE.match(value[match.end():])
+        if verb and verb.group(1) not in NOT_PAST_TENSE:
+            problems.append(f"ru.json: {where} puts a past-tense verb after {match.group(0)}, which would need its gender: {value!r}")
+    if plural and value.count("{count}") != 1:
+        problems.append(f"ru.json: {where} needs exactly one {{count}} for its form to agree with: {value!r}")
+    return problems
+
+
+def ru_rules(ru: dict | None = None) -> list[str]:
+    ru = ru if ru is not None else json.loads((CATALOGS / "ru.json").read_text(encoding="utf-8"))
+    problems = []
+    for key, value in ru["strings"].items():
+        if ru_rule_owned(key):
+            problems += ru_value_problems(repr(key), value, plural=False)
+    for key, forms in ru["plurals"].items():
+        if ru_rule_owned(key):
+            for form, value in forms.items():
+                problems += ru_value_problems(f"plural {key}.{form}", value, plural=True)
+    return problems
+
+
 def ru_same_as_en(en: dict | None = None, ru: dict | None = None) -> list[str]:
     en = en if en is not None else json.loads((CATALOGS / "en.json").read_text(encoding="utf-8"))
     ru = ru if ru is not None else json.loads((CATALOGS / "ru.json").read_text(encoding="utf-8"))
@@ -304,6 +520,40 @@ SELF_TEST_CASES = (
                 '    titleKey: "settings.skip")', 2, 0),
 )
 
+STRICT_SELF_TEST_CASES = (
+    ('val by = "by $owner"', 1),
+    ('val by = OctoStrings.t("imports.origin_by", "owner" to owner)', 0),
+    ('throw HandOverException("The sign-in from your other device is damaged.")', 1),
+    ('header(LANGUAGE_HEADER, "en")', 0),
+    ('.header("X-Octo-Family", "1")', 0),
+    ('MarkLayer(MarkFill.Brand("#25D1DA"), "M 1 2 L 3 4 Z")', 0),
+    ('AppSteps("Symfonium", steps)', 0),
+    ('DateTimeFormatter.ofPattern("HH:mm")', 0),
+    ('const val NOT_MEMBER = "not_member"', 0),
+    ('val words = "$n songs"', 2),
+    ('val line = "Tap the ${tile} tile"', 1),
+    ('// "Only a comment"', 0),
+    ('val unit = "${String.format(locale, "%.0f", gb)} ${OctoStrings.t("unit.gb")}"', 0),
+    ('val path = "members/${encodeComponent(name)}/reset"', 0),
+    ('val line = "Sent to ${name.ifBlank { "your device" }}."', 1),
+    ('override fun toString() = "Sheet(name=$name)"', 0),
+    ('const val OPEN_FAMILY = "app.winters.octo.OPEN_FAMILY"', 0),
+    ('val outside = id.startsWith("ext-")', 0),
+    ('if (url.startsWith("octo:", ignoreCase = true)) open()', 0),
+    ('val line = "Open the app."', 1),
+    ('val line = "app. winters"', 1),
+)
+RU_RULE_SELF_TEST = (
+    ("family.a", "Удалить: {name}", 0),
+    ("family.b", "{name} больше не в семье.", 0),
+    ("family.c", "Вы в семье {name}", 1),
+    ("family.d", "{name} выбрал пароль.", 1),
+    ("family.e", "Ещё раз", 1),
+    ("family.f", "Нажмите \"Да\"", 1),
+    ("family.g", "Список «{name}» готов", 0),
+    ("album.h", "Ещё {name} выбрал", 0),
+)
+
 
 def self_test() -> int:
     import tempfile
@@ -318,6 +568,20 @@ def self_test() -> int:
             got = (sum(map(len, scan.literals.values())), sum(map(len, scan.plurals.values())))
             if got != (want_literals, want_plurals):
                 failures.append(f"{name}: {line!r} gave literals/plurals {got}, expected {(want_literals, want_plurals)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        for line, want in STRICT_SELF_TEST_CASES:
+            path = Path(tmp) / "S.kt"
+            path.write_text(line + "\n", encoding="utf-8")
+            got = len(scan_strict(path, "S.kt"))
+            if got != want:
+                failures.append(f"strict: {line!r} gave {got} hits, expected {want}")
+    for key, value, want in RU_RULE_SELF_TEST:
+        got = len(ru_rules({"strings": {key: value}, "plurals": {}}))
+        if got != want:
+            failures.append(f"ru rules: {key}={value!r} gave {got} problems, expected {want}")
+    plural = ru_rules({"strings": {}, "plurals": {"imports.p": {"one": "{count} трек из {count}", "few": "{count} трека"}}})
+    if len(plural) != 1 or "imports.p.one" not in plural[0]:
+        failures.append(f"ru rules: plural case gave {plural}, expected imports.p.one only")
     en = {"strings": {"a.b": "Play", "lang.en": "English", "c.d": "42"}, "plurals": {"p": {"one": "{count} song", "other": "{count} songs"}}}
     ru = {"strings": {"a.b": "Play", "lang.en": "English", "c.d": "42"}, "plurals": {"p": {"one": "{count} песня", "other": "{count} songs"}}}
     same = ru_same_as_en(en, ru)
@@ -326,7 +590,10 @@ def self_test() -> int:
     if failures:
         print("i18n guard self-test failed:\n" + "\n".join(failures), file=sys.stderr)
         return 1
-    print(f"i18n guard self-test OK ({len(SELF_TEST_CASES)} source cases, catalog case)")
+    print(
+        f"i18n guard self-test OK ({len(SELF_TEST_CASES)} source cases, {len(STRICT_SELF_TEST_CASES)} strict cases, "
+        f"{len(RU_RULE_SELF_TEST) + 1} Russian rule cases, catalog case)"
+    )
     return 0
 
 
@@ -337,10 +604,19 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--init-baseline", action="store_true", help="write the baseline from the current tree (first run only)")
     parser.add_argument("--stamp", type=Path, help="file to touch on success, for build up-to-date checks")
     parser.add_argument("--self-test", action="store_true", help="check the guard's own rules on known cases first")
+    parser.add_argument("--strict", nargs="+", metavar="FILE", help="check these files by the strict rule only, before they join STRICT_FILES")
     args = parser.parse_args(argv)
 
     if args.self_test and self_test() != 0:
         return 1
+    if args.strict:
+        rels = [Path(f).resolve().relative_to(ROOT).as_posix() for f in args.strict]
+        problems = strict_problems(rels)
+        if problems:
+            print("i18n guard failed:\n" + "\n".join(problems), file=sys.stderr)
+            return 1
+        print(f"i18n guard OK: {len(rels)} files hold no English")
+        return 0
     scan = scan_tree()
     if args.report:
         report(scan)
@@ -369,6 +645,8 @@ def main(argv: list[str]) -> int:
         return 0
 
     problems = ru_same_as_en()
+    problems += ru_rules()
+    problems += strict_problems(list(STRICT_FILES))
     problems += over_baseline(scan.literals, baseline["literals"], "hardcoded user-facing literals")
     problems += over_baseline(scan.plurals, baseline["plurals"], "hand-built plurals")
     if problems:
@@ -376,7 +654,10 @@ def main(argv: list[str]) -> int:
         return 1
     literal_total = sum(len(h) for h in scan.literals.values())
     plural_total = sum(len(h) for h in scan.plurals.values())
-    print(f"i18n guard OK: no new English ({literal_total} legacy literals, {plural_total} legacy hand plurals left)")
+    print(
+        f"i18n guard OK: no new English ({literal_total} legacy literals, {plural_total} legacy hand plurals left, "
+        f"{len(STRICT_FILES)} strict files clean)"
+    )
     if args.stamp:
         args.stamp.parent.mkdir(parents=True, exist_ok=True)
         args.stamp.write_text(f"{literal_total} {plural_total}\n", encoding="utf-8")

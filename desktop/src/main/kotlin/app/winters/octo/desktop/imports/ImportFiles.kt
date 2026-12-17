@@ -32,6 +32,7 @@ import app.winters.octo.design.OctoType
 import app.winters.octo.design.Txt
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.currentOs
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.IMPORT_FILE_MAX_BYTES
 import app.winters.octo.ui.imports.FILE_TOO_BIG
 import app.winters.octo.ui.imports.IMPORT_FILE_ENDINGS
@@ -49,7 +50,7 @@ import java.io.IOException
 import java.net.URI
 import java.nio.file.Paths
 
-// A list file on this computer, for the Import page: from the system's
+// A list file on this computer, for Bring your music: from the system's
 // file window, which starts in Downloads, or dropped on the page.
 
 // The folder a browser saves to, when there is one.
@@ -59,14 +60,14 @@ fun downloadsFolder(home: String = System.getProperty("user.home").orEmpty()): F
 // The system's file window for a list file, starting in Downloads. On
 // Windows the window lists only list files; elsewhere the name filter does.
 suspend fun chooseImportFile(os: DesktopOs = currentOs()): File? = DesktopServices.files.choose(
-    FileRequest("Choose your list file", folder = downloadsFolder(), extensions = IMPORT_FILE_ENDINGS.toSet()),
+    FileRequest(OctoStrings.t("imports.desktop.choose_list_file"), folder = downloadsFolder(), extensions = IMPORT_FILE_ENDINGS.toSet()),
 )
 
 // The list files among the addresses a drop carries. Anything that is not
 // a local file Octo reads lists from is left out.
 fun droppedImportFiles(addresses: List<String>): List<File> = addresses.mapNotNull { address ->
     when {
-        address.startsWith("file:", ignoreCase = true) -> runCatching { Paths.get(URI(address)).toFile() }.getOrNull()
+        address.substringBefore(':', "").equals("file", ignoreCase = true) -> runCatching { Paths.get(URI(address)).toFile() }.getOrNull()
         address.contains("://") -> null
         else -> File(address)
     }
@@ -76,7 +77,7 @@ fun droppedImportFiles(addresses: List<String>): List<File> = addresses.mapNotNu
 // of another kind is never read; the page says why.
 fun sendImportFile(scope: CoroutineScope, model: ImportModel, file: File) {
     if (!isImportFileName(file.name)) {
-        model.tell(NOT_A_LIST_FILE)
+        model.tell { NOT_A_LIST_FILE }
         return
     }
     scope.launch {
@@ -88,8 +89,8 @@ fun sendImportFile(scope: CoroutineScope, model: ImportModel, file: File) {
             }
         }
         when {
-            bytes == null -> model.tell("Octo could not read ${file.name}.")
-            bytes === TOO_BIG -> model.tell(FILE_TOO_BIG)
+            bytes == null -> model.fileUnreadable(file.name)
+            bytes === TOO_BIG -> model.tell { FILE_TOO_BIG }
             else -> model.sendFile(file.name, bytes)
         }
     }
@@ -151,13 +152,13 @@ fun ImportDropZone(enabled: Boolean, onFile: (File) -> Unit, content: @Composabl
                     .border(1.dp, OctoColors.Accent.copy(alpha = 0.6f), RoundedCornerShape(18.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Txt(DROP_TO_IMPORT, OctoType.headline, OctoColors.TextPrimary)
+                Txt(DROP_TO_BRING, OctoType.headline, OctoColors.TextPrimary)
             }
         }
     }
 }
 
-const val DROP_TO_IMPORT = "Drop to import"
+val DROP_TO_BRING: String get() = OctoStrings.t("imports.desktop.drop")
 
 // Stands for a file too big to read.
 private val TOO_BIG = ByteArray(0)

@@ -110,7 +110,13 @@ class ReachChooserTest {
         rule.waitUntil(10_000) { model.invite != null }
         rule.waitForIdle()
         rule.onNodeWithText("Invite Sam").assertExists()
-        rule.onNodeWithText("Where will they use it?").assertExists()
+        rule.onNodeWithText("Will Sam listen away from home too?").assertExists()
+        rule.onNodeWithText("Yes, anywhere").assertExists()
+        rule.onNodeWithText("Only at home").assertExists()
         rule.onNodeWithTag("reach-Anywhere").assertIsSelected()
+        rule.onNodeWithText("Sam is here with you").assertExists()
+        rule.onNodeWithText("Sam is somewhere else").assertExists()
+        rule.onNodeWithTag("reach-Home").performClick()
+        rule.onNodeWithText("Sam’s link and app use your home address, so they work only on your home Wi-Fi.").assertExists()
     }
 }

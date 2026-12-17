@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 // The changes the Sound page makes to the settings, kept apart from the page so they can be
 // tested on their own.

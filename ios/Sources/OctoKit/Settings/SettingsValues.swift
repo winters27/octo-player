@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// A choice kept by its name. Reading a name nothing answers to gives the choice's default.
 public protocol StoredChoice: CaseIterable, Sendable, Equatable {

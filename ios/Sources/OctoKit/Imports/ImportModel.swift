@@ -1,30 +1,30 @@
 import Foundation
+import OctoWords
 import Observation
 
-// "Get my music" and imports as every Octo app shows them: a tile for each service,
-// TuneMyMusic's export page opened in the browser for the one tapped, then a wait for the file it
-// saves, which comes back by a picker, a share or a paste; the Spotify sign-in; the lists; and
-// the trickle that fetches what is missing.
+// Bring your music and imports as every Octo app shows them: a tile for each service, a
+// heads-up sheet with TuneMyMusic's steps before its export page opens in the browser, then a
+// wait for the file it saves, which comes back by a picker, a share or a paste; the Spotify
+// sign-in; the lists, which play from the web; and keeping copies of what is not on this server.
 
 public enum ImportText {
-    public static let importTitle = "Import"
-    public static let getMyMusic = "Get my music"
-    public static let useDownloadedFile = "Use the file I just downloaded"
-    public static let useAFile = "Use a file"
-    public static let pasteAList = "Paste a list"
-    public static let connectSpotifyKeepsUpdating = "Connect Spotify (keeps updating)"
-    public static let pastedListName = "Pasted list"
-    public static let serviceWords = "spotify apple music youtube music amazon music tidal deezer qobuz soundcloud pandora youtube"
-    public static let getMyMusicLine = "Pick where your music is now. Octo opens TuneMyMusic, which saves your lists to a file for Octo to read."
-    public static let pasteLine = "One song a line, as Artist - Title."
-    public static let waitingAnyLine = "Pick a list file saved from TuneMyMusic or another app: CSV, TXT, JSON or ZIP."
-    public static let notTuneMyMusic = "That export link does not go to TuneMyMusic, so Octo will not open it."
-    public static let fileTooBig = "That file is over 64 MB, more than Octo takes."
-    public static let fileEmpty = "That file is empty."
-    public static let notAListFile = "Octo reads lists from CSV, TXT, JSON or ZIP files."
-    public static let keepAsPlaylist = "Keep as playlist"
-    public static let getMissingSongs = "Get missing songs"
-    public static let removeList = "Remove this list?"
+    public static var bringYourMusic: String { OctoStrings.t("action.import") }
+    public static var bringMyMusic: String { OctoStrings.t("imports.bring_button") }
+    public static var bringMore: String { OctoStrings.t("imports.bring_more") }
+    public static var whereIsYourMusic: String { OctoStrings.t("imports.where_title") }
+    public static var pickAnother: String { OctoStrings.t("imports.pick_another") }
+    public static var chooseLine: String { OctoStrings.t("imports.choose_line") }
+    public static var useDownloadedFile: String { OctoStrings.t("imports.use_downloaded_file") }
+    public static var showStepsAgain: String { OctoStrings.t("imports.show_steps") }
+    public static var openAgain: String { OctoStrings.t("imports.open_again") }
+    public static var useAFile: String { OctoStrings.t("imports.use_a_file") }
+    public static var pasteAList: String { OctoStrings.t("imports.paste_a_list") }
+    public static var connectSpotifyKeepsUpdating: String { OctoStrings.t("imports.spotify.connect_keeps_updating") }
+    public static var pastedListName: String { OctoStrings.t("imports.pasted_list") }
+    public static var pasteLine: String { OctoStrings.t("imports.paste_line") }
+    public static var waitingAnyLine: String { OctoStrings.t("imports.waiting_any_line") }
+    public static var keepAsPlaylist: String { OctoStrings.t("imports.keep_as_playlist") }
+    public static var removeList: String { OctoStrings.t("imports.remove_title") }
     /// How often to ask while something moves, and otherwise while the view is open.
     public static let busyPollMs = 3_000
     public static let idlePollMs = 20_000
@@ -39,27 +39,54 @@ public func isImportFileName(_ name: String) -> Bool {
     return importFileEndings.contains(String(name[dot.upperBound...]).lowercased())
 }
 
-/// Where a "Get my music" visit stands.
-public enum ImportStep: Sendable, Equatable {
+/// What the server said once a file or text was read, and the lists it made.
+public struct ImportSent: Sendable, Equatable {
+    public var words: ServerWords
+    public var listIds: [String]
+
+    public init(words: ServerWords, listIds: [String] = []) {
+        self.words = words
+        self.listIds = listIds
+    }
+}
+
+/// Where a Bring your music visit stands.
+public indirect enum ImportStep: Sendable, Equatable {
     /// The grid of services.
     case choose
     /// Spotify on a server that can sign in to it: keep it updating, or use a file.
     case spotifyWays(ImportServiceLink)
+    /// The steps on TuneMyMusic for a service, before its page opens; `from` is the step under
+    /// the sheet and the one Not now goes back to. Never another heads-up.
+    case headsUp(ImportServiceLink, from: ImportStep)
     /// The export page is open in the browser; the file comes back here.
     case waiting(ImportServiceLink?)
     /// A file or text on its way to the server.
     case sending(ImportServiceLink?, name: String)
-    /// The server read it: its own words, and who approves downloads first, when someone does.
-    case sent(message: String, approval: String?)
+    /// The server read it.
+    case sent(ImportSent)
 
-    /// The tile a step lights up, if any.
+    /// The tile a step lights up, if any. Under the heads-up sheet it is the step below's.
     public var service: ImportServiceLink? {
         switch self {
         case .spotifyWays(let service): service
+        case .headsUp(_, let from): from.service
         case .waiting(let service): service
         case .sending(let service, _): service
         default: nil
         }
+    }
+
+    /// The service whose steps the sheet shows, while it shows.
+    public var headsUpService: ImportServiceLink? {
+        if case .headsUp(let service, _) = self { return service }
+        return nil
+    }
+
+    /// The step the page draws: under the heads-up sheet, the one it came from.
+    public var under: ImportStep {
+        if case .headsUp(_, let from) = self { return from }
+        return self
     }
 }
 
@@ -79,27 +106,38 @@ public func tuneMyMusicUrl(_ url: String) -> String? {
     return clean.url?.absoluteString
 }
 
-/// What to do on TuneMyMusic for this service.
-public func waitingLine(_ service: ImportServiceLink) -> String {
-    "Tap the \(service.tile.trimmingCharacters(in: .whitespaces).isEmpty ? service.name : service.tile) tile, sign in, choose your playlists or Liked songs, then Export to file as CSV."
-}
-
 /// The waiting step's heading.
 public func waitingTitle(_ service: ImportServiceLink?) -> String {
-    service.map { "Waiting for your \($0.name) file" } ?? "Waiting for your file"
+    guard let service else { return OctoStrings.t("imports.waiting_title_any") }
+    return OctoStrings.t("imports.waiting_title", ["service": service.name])
 }
 
-/// What a member reads once their lists are in and wait for approval.
-public func approvalLine(_ owner: String?) -> String {
-    let name = owner?.trimmingCharacters(in: .whitespacesAndNewlines)
-    return "Your lists are in. \(name?.isEmpty == false ? name! : "The owner") approves downloads before Octo fetches the missing songs."
+/// What the person does on TuneMyMusic for this service, as the waiting card's line.
+public func waitingLine(_ service: ImportServiceLink) -> String {
+    OctoStrings.t("imports.ios.waiting_line", ["tile": service.shownTile])
 }
 
-extension ImportOverview {
-    /// The approval line when this member's downloads wait for approval, else nil.
-    public var approvalLine: String? {
-        guard let approval, approval.needed else { return nil }
-        return OctoKit.approvalLine(approval.by)
+/// Family facts the import view follows, for a family member; nil for anyone else.
+public struct ImportFamily: Sendable, Equatable {
+    /// Clean songs only: songs from the web never play for this account.
+    public var cleanOnly: Bool
+    /// The owner's name, when the server sends it.
+    public var owner: String?
+    public var addToLibrary: AddToLibrary
+    /// A member the family manages, who asks the owner for what the server refuses.
+    public var member: Bool
+
+    public init(cleanOnly: Bool = false, owner: String? = nil, addToLibrary: AddToLibrary = .direct, member: Bool = true) {
+        self.cleanOnly = cleanOnly
+        self.owner = owner
+        self.addToLibrary = addToLibrary
+        self.member = member
+    }
+
+    /// The owner's name when it says something, else nil.
+    public var ownerName: String? {
+        let name = owner?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name?.isEmpty == false ? name : nil
     }
 }
 
@@ -108,117 +146,169 @@ extension ImportServiceLink {
     public func offersSpotifySignIn(_ spotifyConnect: Bool) -> Bool { spotifyConnect && id == spotifyService }
 }
 
-/// One song's state, in the words the dashboard uses too.
-public func trackStateLabel(_ state: ImportTrackState) -> String {
-    switch state {
-    case .have: "In your library"
-    case .missing: "Missing"
-    case .queued: "Waiting"
-    case .downloading: "Fetching"
-    case .done: "Fetched"
-    case .notFound: "Not found"
-    case .skipped: "Skipped"
-    case .unknown: "Unknown"
+/// One song's state, by whether its list plays from the web, in the words every surface uses.
+public func trackStateLabel(_ state: ImportTrackState, streaming: Bool) -> String {
+    switch (state, streaming) {
+    case (.have, true): OctoStrings.t("imports.state.have.streaming")
+    case (.have, false): OctoStrings.t("imports.state.have.not_streaming")
+    case (.missing, true): OctoStrings.t("imports.state.missing.streaming")
+    case (.missing, false): OctoStrings.t("imports.state.missing.not_streaming")
+    case (.queued, true): OctoStrings.t("imports.state.queued.streaming")
+    case (.queued, false): OctoStrings.t("imports.state.queued.not_streaming")
+    case (.downloading, true): OctoStrings.t("imports.state.downloading.streaming")
+    case (.downloading, false): OctoStrings.t("imports.state.downloading.not_streaming")
+    case (.done, true): OctoStrings.t("imports.state.done.streaming")
+    case (.done, false): OctoStrings.t("imports.state.done.not_streaming")
+    case (.notFound, true): OctoStrings.t("imports.state.not_found.streaming")
+    case (.notFound, false): OctoStrings.t("imports.state.not_found.not_streaming")
+    case (.skipped, true): OctoStrings.t("imports.state.skipped.streaming")
+    case (.skipped, false): OctoStrings.t("imports.state.skipped.not_streaming")
+    case (.unknown, _): OctoStrings.t("imports.state.unknown")
     }
 }
 
 extension ImportListSummary {
-    /// Where a list came from, and who made it when someone else did.
-    public var originLine: String {
-        let source: String? = switch origin {
-        case .spotifyLiked, .spotifyPlaylist: "Spotify"
-        case .link: "Link"
-        case .file: "File"
-        case .unknown: nil
-        }
-        return [source, by.map { "by \($0)" }, gone ? "no longer on your Spotify" : nil].compactMap { $0 }.joined(separator: " · ")
+    /// Whether this list's songs not on the server play from the web for this person.
+    public func playsFromWeb(_ mode: OutsideMusic, cleanOnly: Bool) -> Bool {
+        streamWithoutDownloading && mode.showsOutside && !cleanOnly
     }
 
-    /// "6 of 10 · 2 missing · 1 coming · 1 not found".
-    public var countsLine: String {
-        // Each count is held to its words with no-break spaces, so a line never breaks inside one.
-        ["\(have)\u{00A0}of\u{00A0}\(total)", missing > 0 ? "\(missing)\u{00A0}missing" : nil,
-         coming > 0 ? "\(coming)\u{00A0}coming" : nil,
-         notFound > 0 ? "\(notFound)\u{00A0}not\u{00A0}found" : nil].compactMap { $0 }.joined(separator: " · ")
+    /// Where a list came from, and who made it when someone else did.
+    public func originLine() -> String {
+        let source: String? = switch origin {
+        case .spotifyLiked, .spotifyPlaylist: "Spotify"
+        case .link: OctoStrings.t("imports.origin_link")
+        case .file: OctoStrings.t("imports.origin_file")
+        case .unknown: nil
+        }
+        let maker = by.map { OctoStrings.t("imports.origin.by", ["name": $0]) }
+        let gone = gone ? OctoStrings.t("imports.origin.gone") : nil
+        return [source, maker, gone].compactMap { $0 }.joined(separator: OctoStrings.t("imports.count.separator"))
+    }
+
+    /// The list's counts: what is on this server, what plays from the web or is not here yet,
+    /// what is being kept, and what has no copy, each count grouped for the language shown.
+    public func countsLine(web: Bool) -> String {
+        let n = { (value: Int) in formatCount(value) }
+        let webCount = missing + notFound
+        if total > 0 && onServer == total { return OctoStrings.t("imports.count.all", ["total": n(total)]) }
+        var parts: [String]
+        if web {
+            parts = [OctoStrings.t("imports.count.streaming", ["onServer": n(onServer)])]
+            if webCount > 0 { parts.append(OctoStrings.t("imports.count.web", ["web": n(webCount)])) }
+            if coming > 0 { parts.append(OctoStrings.t("imports.count.keeping", ["keeping": n(coming)])) }
+        } else {
+            parts = [OctoStrings.t("imports.count.not_streaming", ["onServer": n(onServer), "total": n(total)])]
+            if missing > 0 { parts.append(OctoStrings.t("imports.count.not_here", ["notHere": n(missing)])) }
+            if coming > 0 { parts.append(OctoStrings.t("imports.count.keeping", ["keeping": n(coming)])) }
+            if notFound > 0 { parts.append(OctoStrings.t("imports.count.no_copy", ["notFound": n(notFound)])) }
+        }
+        return parts.joined(separator: OctoStrings.t("imports.count.separator"))
     }
 
     /// What goes and what stays when the list is removed.
-    public var removeLine: String {
-        var text = "Octo forgets \(name)"
-        if getMissing { text += " and stops getting its missing songs" }
-        text += ". Songs already in your library stay"
-        if playlistId != nil { text += ", and so does its playlist" }
-        return text + "."
+    public func removeLine() -> String {
+        switch (getMissing, playlistId != nil) {
+        case (false, false): OctoStrings.t("imports.remove_line", ["list": name])
+        case (true, false): OctoStrings.t("imports.remove.line_keeping", ["list": name])
+        case (false, true): OctoStrings.t("imports.remove_line_playlist", ["list": name])
+        case (true, true): OctoStrings.t("imports.remove.line_keeping_playlist", ["list": name])
+        }
     }
+}
+
+/// How long keeping takes, as words: hours under two days, else whole days rounded up.
+public func etaWords(_ hours: Int) -> String {
+    let shown = max(1, hours)
+    if shown < 48 { return OctoStrings.pGrouped("imports.time.hours", count: shown) }
+    return OctoStrings.pGrouped("imports.time.days", count: (shown + 23) / 24)
 }
 
 extension SpotifyStatus {
     /// The account's line: who is connected and until when, or what to do first.
     public func line(zone: TimeZone = .current) -> String {
-        if !configured { return "Add your Spotify app's Client ID on the Octo dashboard first, on its Spotify import page." }
-        if let redirectProblem { return "The redirect address on the server will not work: \(redirectProblem)" }
-        if let problem { return problem }
-        if connected {
-            if let endsUtc { return "Spotify ends this sign-in on \(Self.day(endsUtc, zone)); connect again then." }
-            return "Connected."
+        if !configured { return OctoStrings.t("imports.spotify.no_client_id") }
+        if let redirectProblem {
+            return ServerWords(redirectProblem, language: language).shown("imports.spotify.redirect_problem")
         }
-        return "Connect opens Spotify in your browser to let Octo read your library."
+        if let problem { return ServerWords(problem, language: language).shown("imports.spotify.problem") }
+        if connected {
+            if let endsUtc, let ms = epochMs(endsUtc) {
+                let day = formatDay(Date(timeIntervalSince1970: Double(ms) / 1_000), zone: zone)
+                return OctoStrings.t("imports.spotify.ends", ["date": day])
+            }
+            return OctoStrings.t("imports.spotify.connected_line")
+        }
+        return OctoStrings.t("imports.spotify.connect_line")
     }
 
-    public var title: String {
-        if connected { return "Connected as \(account ?? "your account")" }
-        if problem != nil { return "Sign in again" }
-        return "Not connected"
-    }
-
-    static func day(_ utc: String, _ zone: TimeZone) -> String {
-        guard let ms = epochMs(utc) else { return utc }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        formatter.timeZone = zone
-        return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1_000))
+    public func title() -> String {
+        if connected {
+            guard let account, !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return OctoStrings.t("imports.spotify.connected_unnamed")
+            }
+            return OctoStrings.t("imports.spotify.connected_as", ["account": account])
+        }
+        if problem != nil { return OctoStrings.t("imports.spotify.sign_in_again") }
+        return OctoStrings.t("imports.spotify.not_connected")
     }
 }
 
 extension TrickleStatus {
-    /// What the trickle is doing, as a heading. A state this app does not know yet reads as the
-    /// server's own words, or as work while songs wait, never as nothing to fetch.
-    public var title: String {
+    /// What keeping copies is doing, as a heading. A state this app does not know yet reads as
+    /// the server's own words when they are in the language shown, or as work while songs wait,
+    /// never as nothing to keep.
+    public func title() -> String {
         switch stage {
-        case .idle: "Nothing to fetch"
+        case .idle: return OctoStrings.t("imports.ios.trickle.idle")
         case .unknown:
-            if let label, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { label }
-            else if queued > 0 || downloading > 0 { "Working on it" }
-            else { "Nothing to fetch" }
-        case .running: downloading > 0 ? "Fetching" : "Waiting for the next turn"
-        case .paused: "Paused"
-        case .off: "Off"
-        case .yielding: "Waiting for other downloads"
-        case .waitingForSoulseek: "Waiting for Soulseek"
-        case .waitingForMusicDatabase: "Waiting for MusicBrainz"
-        case .waitingForMornyeCheck: "Waiting for Mornye's check"
-        case .waitingForMornye: "Waiting for Mornye"
+            if let words = label.flatMap({ ServerWords($0, language: language).spoken() }),
+               !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return words
+            }
+            return queued > 0 || downloading > 0 ? OctoStrings.t("imports.trickle.working") : OctoStrings.t("imports.ios.trickle.idle")
+        case .running: return downloading > 0 ? OctoStrings.t("imports.trickle.keeping") : OctoStrings.t("imports.trickle.next_turn")
+        case .paused: return OctoStrings.t("imports.trickle.paused")
+        case .off: return OctoStrings.t("imports.trickle.off")
+        case .yielding: return OctoStrings.t("imports.trickle.yielding")
+        case .waitingForSoulseek: return OctoStrings.t("imports.trickle.soulseek")
+        case .waitingForMusicDatabase: return OctoStrings.t("imports.trickle.musicbrainz")
+        case .waitingForMornyeCheck: return OctoStrings.t("imports.trickle.mornye_check")
+        case .waitingForMornye: return OctoStrings.t("imports.trickle.mornye")
+        case .waitingForMusicFolder: return OctoStrings.t("imports.trickle.music_folder")
+        case .savesOff: return OctoStrings.t("imports.trickle.saves_off")
         }
     }
 
-    /// The trickle's line: why it waits (when it does), the pace, when the next song starts, and the counts, each count held to its word and the counts kept together as one group.
+    /// The line under the heading: why it waits (when it does), the pace, when the next song
+    /// starts, and the counts, each its own sentence.
     public func line(zone: TimeZone = .current) -> String {
         var parts: [String] = []
-        if stage == .yielding { parts.append("Someone's own downloads come first.") }
-        if stage == .waitingForSoulseek { parts.append("It goes on once Soulseek is back.") }
-        if stage == .waitingForMornyeCheck { parts.append("It goes on when Mornye may try its check again, or once it is passed on the dashboard.") }
-        if stage == .waitingForMornye { parts.append("It goes on once Mornye can download.") }
-        if stage == .waitingForMusicDatabase { parts.append("It goes on once MusicBrainz is back.") }
-        if stage == .off {
-            parts.append("Songs an hour is 0 on the server, so nothing starts.")
-        } else {
-            parts.append("Up to \(perHour == 1 ? "1\u{00A0}song" : "\(perHour)\u{00A0}songs") an hour.")
+        switch stage {
+        case .yielding: parts.append(OctoStrings.t("imports.trickle.yielding_line"))
+        case .waitingForSoulseek: parts.append(OctoStrings.t("imports.trickle.soulseek_line"))
+        case .waitingForMornyeCheck: parts.append(OctoStrings.t("imports.trickle.mornye_check_line"))
+        case .waitingForMornye: parts.append(OctoStrings.t("imports.trickle.mornye_line"))
+        case .waitingForMusicDatabase: parts.append(OctoStrings.t("imports.trickle.musicbrainz_line"))
+        case .waitingForMusicFolder: parts.append(OctoStrings.t("imports.trickle.waiting_music_folder_line"))
+        default: break
         }
-        if stage == .running, downloading == 0, let nextUtc { parts.append("Next song at \(Self.time(nextUtc, zone)).") }
-        let tally = [(queued, "waiting"), (downloading, "fetching"), (done, "fetched"), (notFound, "not found"), (skipped, "skipped")]
-            .filter { $0.0 > 0 }.map { "\($0.0)\u{00A0}\($0.1.replacingOccurrences(of: " ", with: "\u{00A0}"))" }.joined(separator: ",\u{00A0}")
-        if !tally.isEmpty { parts.append(tally + ".") }
+        if stage == .off {
+            parts.append(OctoStrings.t("imports.trickle.off_line"))
+        } else if stage != .savesOff {
+            parts.append(OctoStrings.pGrouped("imports.trickle.pace", count: perHour))
+        }
+        if stage == .running, downloading == 0, let nextUtc, let ms = epochMs(nextUtc) {
+            parts.append(OctoStrings.t("imports.trickle.next_at", ["time": formatClock(Date(timeIntervalSince1970: Double(ms) / 1_000), zone: zone)]))
+        }
+        let n = { (value: Int) in formatCount(value) }
+        var tally: [String] = []
+        if queued > 0 { tally.append(OctoStrings.t("imports.tally.waiting", ["count": n(queued)])) }
+        if downloading > 0 { tally.append(OctoStrings.t("imports.trickle.tally_keeping", ["count": n(downloading)])) }
+        if done > 0 { tally.append(OctoStrings.t("imports.trickle.tally_kept", ["count": n(done)])) }
+        if notFound > 0 { tally.append(OctoStrings.t("imports.trickle.tally_no_copy", ["count": n(notFound)])) }
+        if skipped > 0 { tally.append(OctoStrings.t("imports.tally.skipped", ["count": n(skipped)])) }
+        if !tally.isEmpty { parts.append(tally.joined(separator: ", ") + ".") }
         return parts.joined(separator: " ")
     }
 
@@ -232,15 +322,6 @@ extension TrickleStatus {
             return shown
         }
     }
-
-    static func time(_ utc: String, _ zone: TimeZone) -> String {
-        guard let ms = epochMs(utc) else { return utc }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm"
-        formatter.timeZone = zone
-        return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1_000))
-    }
 }
 
 /// The Spotify sign-in from an app. Spotify sends the browser back to a page on this device,
@@ -250,14 +331,14 @@ public func signInToSpotify(_ client: SubsonicClient, open: @Sendable (String) a
                             catcher: @Sendable (_ host: String, _ path: String) async -> (any LoopbackCatcher)?,
                             timeoutMs: Int = 10 * 60_000) async throws -> ImportAnswer {
     let spotify = try await client.imports().spotify
-    if !spotify.configured || spotify.redirectProblem != nil { return ImportAnswer(ok: false, message: spotify.line()) }
+    if !spotify.configured || spotify.redirectProblem != nil { return .app(ok: false, spotify.line()) }
     if spotify.octoFinishes {
         let start = try await client.importAction(ImportActions.connect)
         if let url = start.url { await open(url) }
-        return start.ok ? ImportAnswer(ok: true, message: "Allow Octo in your browser. This page notices on its own when that is done.") : start
+        return start.ok ? .app(ok: true, OctoStrings.t("imports.spotify.allow_finishes_itself")) : start
     }
     guard let (host, path) = LoopbackRules.usable(spotify.redirectUri), let catcher = await catcher(host, path) else {
-        return ImportAnswer(ok: false, message: "The apps sign in with the redirect http://127.0.0.1/callback, with no port. Set that on the Spotify app and on the Octo dashboard, or connect from the dashboard.")
+        return .app(ok: false, OctoStrings.t("imports.spotify.loopback_only"))
     }
     defer { catcher.close() }
     let start = try await client.importAction(ImportActions.connect, [("redirect", catcher.redirectUri)])
@@ -265,11 +346,9 @@ public func signInToSpotify(_ client: SubsonicClient, open: @Sendable (String) a
     await open(url)
     let back = await catcher.await(timeoutMs: timeoutMs)
     try Task.checkCancellation()
-    guard let back else {
-        return ImportAnswer(ok: false, message: "Spotify did not answer. Connect again when you are ready.")
-    }
-    if back.error == "access_denied" { return ImportAnswer(ok: false, message: "Spotify says access was not allowed.") }
-    if let error = back.error { return ImportAnswer(ok: false, message: "Spotify sent back an error: \(error)") }
+    guard let back else { return .app(ok: false, OctoStrings.t("imports.spotify.no_answer")) }
+    if back.error == "access_denied" { return .app(ok: false, OctoStrings.t("imports.spotify.denied")) }
+    if let error = back.error { return .app(ok: false, OctoStrings.t("imports.spotify.error", ["error": error])) }
     return try await client.importAction(ImportActions.finish, [("code", back.code ?? ""), ("state", back.state ?? "")])
 }
 
@@ -279,19 +358,19 @@ public enum SharedImport: Sendable, Equatable {
     case text(String, name: String?)
 }
 
-/// A file read for Import: its bytes, or why it could not be.
+/// A file read for Bring your music: its bytes, or why it could not be.
 public enum ImportFileRead: Sendable, Equatable {
     case bytes(Data)
     case tooBig
     case unreadable
 }
 
-/// The share types Import takes, and the picker's.
+/// The share types Bring your music takes, and the picker's.
 public let importShareTypes: Set<String> = ["text/plain", "text/csv", "text/comma-separated-values"]
 public let importPickTypes = ["text/plain", "text/csv", "text/comma-separated-values", "application/zip", "application/json"]
 
-/// What shared text hands Import, or nil when it is not a list: blank text is not, and the
-/// subject (trimmed) names it.
+/// What shared text hands Bring your music, or nil when it is not a list: blank text is not, and
+/// the subject (trimmed) names it.
 public func sharedText(_ text: String?, subject: String?) -> SharedImport? {
     guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
     let name = subject?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -310,13 +389,13 @@ public func importFileName(_ shown: String?, type: String?) -> String {
     case "application/json": "json"
     default: "txt"
     }
-    return "\((name?.isEmpty == false ? name : nil) ?? "Shared list").\(ending)"
+    return "\((name?.isEmpty == false ? name : nil) ?? OctoStrings.t("imports.shared_list_name")).\(ending)"
 }
 
-/// The Import view's state for the server in use: the overview, the services and where a "Get
-/// my music" visit stands, the list opened, the last thing the server said, and the Spotify
-/// sign-in while it waits for the browser. The server does the work; this asks it, every few
-/// seconds while the view is open and something moves.
+/// The Bring your music view's state for the server in use: the overview, the services and
+/// where a visit stands, the list opened, the last thing said, and the Spotify sign-in while it
+/// waits for the browser. The server does the work; this asks it, every few seconds while the
+/// view is open and something moves.
 @MainActor
 @Observable
 public final class ImportModel {
@@ -324,32 +403,79 @@ public final class ImportModel {
     /// The services, on a server that lists them (octoImports version 2); nil on an older one.
     public private(set) var services: ImportServices?
     public private(set) var step: ImportStep = .choose
-    public private(set) var problem: String?
+    public private(set) var problem: Said?
     public private(set) var openId: String?
     public private(set) var detail: ImportListDetail?
-    /// What the server said about the last thing asked, in its own words.
-    public private(set) var said: String?
+    /// The last thing said about what was asked, rendered when shown.
+    public private(set) var said: Said?
     public private(set) var working = false
     public private(set) var signingIn = false
+    /// Whether the server has version 3 (Play from the web for every list, keeping in bulk,
+    /// totals); nil until asked.
+    public private(set) var streamsKnown: Bool?
 
     @ObservationIgnored private let client: @MainActor () -> SubsonicClient?
     @ObservationIgnored private let openUrl: @MainActor (String) -> Void
     @ObservationIgnored private let catcher: @Sendable (String, String) async -> (any LoopbackCatcher)?
+    @ObservationIgnored private let outside: @MainActor () -> OutsideMusic
+    @ObservationIgnored private let family: @MainActor () -> ImportFamily?
     @ObservationIgnored private let busyPollMs: Int
     @ObservationIgnored private let idlePollMs: Int
     @ObservationIgnored private var filesKnown: Bool?
+    @ObservationIgnored private var restoring: String?
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var signIn: Task<Void, Never>?
     @ObservationIgnored private var signInToken = 0
 
     public init(client: @escaping @MainActor () -> SubsonicClient?, openUrl: @escaping @MainActor (String) -> Void = { _ in },
                 catcher: @escaping @Sendable (String, String) async -> (any LoopbackCatcher)? = { _, _ in nil },
+                outside: @escaping @MainActor () -> OutsideMusic = { .unreported },
+                family: @escaping @MainActor () -> ImportFamily? = { nil },
                 busyPollMs: Int = ImportText.busyPollMs, idlePollMs: Int = ImportText.idlePollMs) {
         self.client = client
         self.openUrl = openUrl
         self.catcher = catcher
+        self.outside = outside
+        self.family = family
         self.busyPollMs = busyPollMs
         self.idlePollMs = idlePollMs
+    }
+
+    /// What songs found online may do on this server.
+    public var mode: OutsideMusic { outside() }
+    /// The family facts for this account, nil outside a family.
+    public var familyFacts: ImportFamily? { family() }
+    /// Songs from the web never play for this account.
+    public var cleanOnly: Bool { family()?.cleanOnly == true }
+    /// The version 3 cards and switches show.
+    public var streams: Bool { streamsKnown == true }
+
+    /// The Keep copies here card, when it shows.
+    public var keepCard: KeepCard? {
+        guard let overview else { return nil }
+        return OctoKit.keepCard(overview, mode: mode, family: family(), streams: streams)
+    }
+
+    /// The Play them now card, when it shows.
+    public var webCard: WebCard? {
+        guard let overview else { return nil }
+        return OctoKit.webCard(overview, mode: mode, family: family(), streams: streams)
+    }
+
+    /// The result card while the step is Sent.
+    public var result: ImportResult? {
+        guard case .sent(let sent) = step.under else { return nil }
+        return importResult(sent, overview: overview, mode: mode, family: family(), streams: streams)
+    }
+
+    /// The steps for the service the heads-up sheet shows.
+    public var guide: ImportGuide? { step.headsUpService.map { ImportGuide($0) } }
+
+    /// The id of the service whose file the page waits for, kept by the view so a wait survives
+    /// the app being closed in the background.
+    public var waitingServiceId: String? {
+        if case .waiting(let service?) = step.under { return service.id }
+        return nil
     }
 
     /// While the page shows: read now, then again soon while anything moves.
@@ -380,6 +506,8 @@ public final class ImportModel {
         overview = nil
         services = nil
         filesKnown = nil
+        streamsKnown = nil
+        restoring = nil
         step = .choose
         problem = nil
         openId = nil
@@ -396,37 +524,83 @@ public final class ImportModel {
         } catch is CancellationError {
             return
         } catch {
-            let failure = SubsonicError(error)
-            if failure.isUnreachable {
-                problem = "Octo can't reach the server right now."
+            if SubsonicError(error).isUnreachable {
+                problem = .key("imports.unreachable")
+            } else if overview == nil {
+                problem = .key("imports.no_imports_yet")
             } else {
-                problem = overview == nil ? "This server has no imports yet. Update Octo on the server to use it." : failure.message
+                problem = .failure(error, fallback: "imports.read_failed")
             }
         }
         guard let id = openId else { return }
         if let read = try? await client.importList(id), openId == id { detail = read }
     }
 
-    /// The services, once the server says it has them. Asked once a server; a server that could
-    /// not say is asked again next time.
+    /// The services and version 3, once the server says it has them. Asked once a server; a
+    /// server that could not say is asked again next time.
     private func readServices(_ client: SubsonicClient) async {
         if filesKnown == nil { filesKnown = await client.supportsIfKnown(octoImports, version: octoImportsFiles) }
+        if streamsKnown == nil { streamsKnown = await client.supportsIfKnown(octoImports, version: octoImportsStreams) }
         guard filesKnown == true, services == nil else { return }
         services = try? await client.importServices()
+        resumeWaiting()
+    }
+
+    /// A wait the view kept from before the app was closed: back to waiting for that service's
+    /// file, once the services are read, if nothing else has started meanwhile.
+    public func restoreWaiting(_ serviceId: String) {
+        guard !serviceId.isEmpty else { return }
+        restoring = serviceId
+        resumeWaiting()
+    }
+
+    private func resumeWaiting() {
+        guard let id = restoring, let found = services?.services.first(where: { $0.id == id }) else { return }
+        restoring = nil
+        if step == .choose { step = .waiting(found) }
     }
 
     /// A service's tile tapped. Spotify, when the server can sign in to it, first offers that;
-    /// every other service opens its export page.
+    /// every other tap shows the steps first and opens nothing.
     public func choose(_ service: ImportServiceLink) {
         if case .sending = step { return }
         said = nil
-        if service.offersSpotifySignIn(services?.spotifyConnect == true) { step = .spotifyWays(service) } else { openExport(service) }
+        if service.offersSpotifySignIn(services?.spotifyConnect == true) {
+            step = .spotifyWays(service)
+            return
+        }
+        showSteps(service)
+    }
+
+    /// The heads-up sheet for a service, over the step the page shows. An export link that is not
+    /// TuneMyMusic's is refused at the tap.
+    public func showSteps(_ service: ImportServiceLink) {
+        if case .sending = step { return }
+        guard tuneMyMusicUrl(service.exportUrl) != nil else {
+            said = .key("imports.not_tunemymusic")
+            step = step.under
+            return
+        }
+        said = nil
+        step = .headsUp(service, from: step.under)
+    }
+
+    /// Open TuneMyMusic on the heads-up sheet: its export page opens, and the page waits for the file.
+    public func confirmOpen() {
+        guard case .headsUp(let service, _) = step else { return }
+        openExport(service)
+    }
+
+    /// Not now, the scrim or Back on the heads-up sheet: the step under it again.
+    public func dismissHeadsUp() {
+        guard case .headsUp(_, let from) = step else { return }
+        step = from
     }
 
     /// Opens the service's export page on TuneMyMusic and waits for the file. Any other address is refused.
     public func openExport(_ service: ImportServiceLink) {
         guard let url = tuneMyMusicUrl(service.exportUrl) else {
-            said = ImportText.notTuneMyMusic
+            said = .key("imports.not_tunemymusic")
             step = .choose
             return
         }
@@ -454,12 +628,12 @@ public final class ImportModel {
 
     /// Sends a list file to the server. A refused file leaves the wait open to try another.
     public func sendFile(name: String, bytes: Data) {
-        let refused: String? = if !isImportFileName(name) {
-            ImportText.notAListFile
+        let refused: Said? = if !isImportFileName(name) {
+            .key("imports.not_a_list_file")
         } else if bytes.isEmpty {
-            ImportText.fileEmpty
+            .key("imports.file_empty")
         } else if Int64(bytes.count) > importFileMaxBytes {
-            ImportText.fileTooBig
+            .key("imports.file_too_big")
         } else {
             nil
         }
@@ -471,14 +645,15 @@ public final class ImportModel {
     }
 
     /// Sends a typed or pasted list to the server.
-    public func sendText(_ text: String, name: String = ImportText.pastedListName) {
+    public func sendText(_ text: String, name: String? = nil) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let called = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ImportText.pastedListName : name
+        let given = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let called = given.isEmpty ? ImportText.pastedListName : given
         send(called) { try await $0.importText(name: called, text: text) }
     }
 
-    /// Something that went wrong before a file could be sent, in words to show.
-    public func tell(_ words: String) { said = words }
+    /// Something that went wrong before a file could be sent.
+    public func tell(_ words: Said) { said = words }
 
     private func send(_ name: String, _ call: @escaping (SubsonicClient) async throws -> ImportAnswer) {
         guard let client = client() else { return }
@@ -491,14 +666,13 @@ public final class ImportModel {
                 let answer = try await call(client)
                 if answer.ok {
                     await refresh()
-                    step = .sent(message: answer.message, approval: overview?.approvalLine)
+                    step = .sent(ImportSent(words: answer.words, listIds: answer.listIds))
                     return
                 }
-                said = answer.message.isEmpty ? "The server could not read that file." : answer.message
+                said = .server(answer.words, fallback: "imports.not_read_file")
                 step = .waiting(waiting)
             } catch {
-                let message = SubsonicError(error).message
-                said = message.isEmpty ? "Octo could not reach the server." : message
+                said = Self.failure(error, fallback: "imports.send_failed")
                 step = .waiting(waiting)
             }
             await refresh()
@@ -511,20 +685,21 @@ public final class ImportModel {
         signInToken += 1
         let token = signInToken
         signingIn = true
-        said = "Allow Octo in your browser, then come back here."
+        said = .key("imports.spotify.allow_in_browser")
         let open = openUrl
         let catcher = catcher
         signIn = Task { [weak self] in
-            let message: String?
+            let words: Said?
             do {
-                message = try await signInToSpotify(client, open: { url in await MainActor.run { open(url) } }, catcher: catcher).message
+                let answer = try await signInToSpotify(client, open: { url in await MainActor.run { open(url) } }, catcher: catcher)
+                words = .server(answer.words, fallback: answer.ok ? "imports.spotify.connected_line" : "imports.spotify.failed")
             } catch is CancellationError {
-                message = nil
+                words = nil
             } catch {
-                message = SubsonicError(error).message
+                words = Self.failure(error, fallback: "imports.spotify.failed")
             }
             guard let self, self.signInToken == token else { return }
-            if let message { self.said = message }
+            if let words { self.said = words }
             self.signingIn = false
             self.signIn = nil
             await self.refresh()
@@ -542,7 +717,16 @@ public final class ImportModel {
     public func disconnect() { act(ImportActions.disconnect) }
     public func readAgain() { act(ImportActions.read) }
     public func keepPlaylist(_ id: String, on: Bool) { act(ImportActions.playlist, [("id", id), ("on", on ? "true" : "false")]) }
-    public func getMissing(_ id: String, on: Bool) { act(ImportActions.fetch, [("id", id), ("on", on ? "true" : "false")]) }
+    /// One list keeps copies of its songs not on this server, or stops.
+    public func keepCopies(_ id: String, on: Bool) { act(ImportActions.fetch, [("id", id), ("on", on ? "true" : "false")]) }
+    /// One list plays its songs not on this server from the web, or stops.
+    public func playFromWeb(_ id: String, on: Bool) { act(ImportActions.stream, [("id", id), ("on", on ? "true" : "false")]) }
+    /// Every matched list plays from the web: Play them now.
+    public func playAllFromWeb() { act(ImportActions.streamAll) }
+    /// Keep all, and Ask the approver: every matched list keeps copies (the server asks first when it must).
+    public func keepAll() { act(ImportActions.fetchAll, [("on", "true")]) }
+    /// Stop keeping: every list stops, waiting songs are taken back and a waiting ask is withdrawn.
+    public func stopKeeping() { act(ImportActions.fetchAll, [("on", "false")]) }
     public func getSongs(_ id: String, keys: [String]) { act(ImportActions.songs, [("id", id)], keys: keys) }
     public func readList(_ id: String) { act(ImportActions.refresh, [("id", id)]) }
     public func pause() { act(ImportActions.pause) }
@@ -580,14 +764,19 @@ public final class ImportModel {
             working = true
             do {
                 let answer = try await client.importAction(action, params, keys: keys)
-                said = answer.message
+                said = .server(answer.words, fallback: answer.ok ? "imports.done" : "imports.answer.failed")
                 if answer.ok { then?(answer) }
             } catch {
-                let message = SubsonicError(error).message
-                said = message.isEmpty ? "Octo could not reach the server." : message
+                said = Self.failure(error, fallback: "imports.answer.failed")
             }
             working = false
             await refresh()
         }
+    }
+
+    /// An error in words: the app's own when the server cannot be reached, else the server's
+    /// when they are in the language shown.
+    static func failure(_ error: Error, fallback: String) -> Said {
+        SubsonicError(error).isUnreachable ? .key("imports.unreachable") : .failure(error, fallback: fallback)
     }
 }

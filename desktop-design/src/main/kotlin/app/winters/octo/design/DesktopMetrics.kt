@@ -229,7 +229,7 @@ object Ambience {
 // left out, a slider's line and the reading beside it, and the equalizer's
 // plot without its labels.
 object SettingsSize {
-    val Nav = 200.dp
+    val Nav = 224.dp
     val Column = 720.dp
     val ColumnMin = 520.dp
     val Slider = 200.dp

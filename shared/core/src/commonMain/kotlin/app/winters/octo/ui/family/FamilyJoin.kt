@@ -1,5 +1,7 @@
 package app.winters.octo.ui.family
 
+import app.winters.octo.connection.shown
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.connection.DISTRUSTED_MESSAGE
 import app.winters.octo.connection.GatewayWords
 import app.winters.octo.connection.isDistrusted
@@ -32,10 +34,10 @@ sealed interface JoinOutcome {
 
 // What an invite still needs before it is accepted, or null when it can go.
 fun inviteProblem(displayName: String, password: String, again: String): String? = when {
-    displayName.isBlank() -> "Type your name"
-    password.length < MIN_PASSWORD -> "Choose a password of at least $MIN_PASSWORD characters"
-    password.length > MAX_PASSWORD -> "That password is too long"
-    password != again -> "The two passwords are not the same"
+    displayName.isBlank() -> OctoStrings.t("join.type_name")
+    password.length < MIN_PASSWORD -> OctoStrings.p("join.password_min", MIN_PASSWORD)
+    password.length > MAX_PASSWORD -> OctoStrings.t("join.password_long")
+    password != again -> OctoStrings.t("join.password_differ")
     else -> null
 }
 
@@ -46,12 +48,12 @@ const val MAX_PASSWORD = 1024
 // length and the kinds of character in it. Null before anything is typed.
 fun passwordStrength(password: String): String? {
     if (password.isEmpty()) return null
-    if (password.length < MIN_PASSWORD) return "Too short: at least $MIN_PASSWORD characters"
+    if (password.length < MIN_PASSWORD) return OctoStrings.p("join.strength_short", MIN_PASSWORD)
     val kinds = listOf(password.any(Char::isLowerCase), password.any(Char::isUpperCase), password.any(Char::isDigit), password.any { !it.isLetterOrDigit() }).count { it }
     return when {
         password.length >= 16 || (password.length >= 12 && kinds >= 3) -> "Strong"
-        password.length >= 12 || kinds >= 3 -> "Good. Longer is stronger."
-        else -> "Weak: make it longer, or mix in numbers and symbols"
+        password.length >= 12 || kinds >= 3 -> OctoStrings.t("join.strength_good")
+        else -> OctoStrings.t("join.strength_weak")
     }
 }
 
@@ -69,7 +71,7 @@ suspend fun joinWithInvite(
     http: OkHttpClient,
     home: HttpUrl? = null,
 ): JoinOutcome = orAtHome(address, home) { at ->
-    joining(at, "That invite did not work. Ask for a new one.") {
+    joining(at, { OctoStrings.t("join.refused") }) {
         val username = FamilyWeb(at, http).join(token, password, displayName)
         JoinOutcome.SignedUp(username, password, at)
     }
@@ -91,25 +93,31 @@ private suspend fun orAtHome(address: HttpUrl, home: HttpUrl?, join: suspend (Ht
     }
 }
 
-private suspend fun joining(address: HttpUrl, refused: String, join: suspend () -> JoinOutcome.SignedUp): JoinOutcome = try {
+private suspend fun joining(address: HttpUrl, refused: () -> String, join: suspend () -> JoinOutcome.SignedUp): JoinOutcome = try {
     val made = join()
-    if (made.username.isBlank()) JoinOutcome.Failed("The server did not answer with a username. Ask for a new invite.") else made
+    if (made.username.isBlank()) JoinOutcome.Failed(OctoStrings.t("join.no_username")) else made
 } catch (e: SubsonicException.WrongCredentials) {
-    JoinOutcome.Failed(e.message ?: refused)
+    JoinOutcome.Failed(shown(e.words, refused))
 } catch (e: SubsonicException.Unreachable) {
     when {
         // Like a certificate question, the home address may still work.
         e.isDistrusted() -> JoinOutcome.Failed(DISTRUSTED_MESSAGE, unreachable = true)
         e.cause is SSLException -> JoinOutcome.Untrusted(address.host)
-        else -> JoinOutcome.Failed("Octo can't reach that address. Check it and try again.", unreachable = true)
+        else -> JoinOutcome.Failed(OctoStrings.t("join.unreachable"), unreachable = true)
     }
 } catch (e: SubsonicException.NotSubsonic) {
     val gateway = e.gateway
     if (gateway != null) {
         JoinOutcome.Failed(GatewayWords.failure(gateway, e.loginSent), gateway = gateway, loginSent = e.loginSent)
     } else {
-        JoinOutcome.Failed(if (e.status == 404) "That server has no family sign-up. Check the address, or update Octo on the server." else e.message?.takeIf { e.status != null } ?: "That address did not answer like an Octo server.")
+        JoinOutcome.Failed(
+            when {
+                e.status == 404 -> OctoStrings.t("join.no_family_signup")
+                e.status != null -> shown(e.words) { OctoStrings.t("join.not_octo") }
+                else -> OctoStrings.t("join.not_octo")
+            },
+        )
     }
 } catch (e: SubsonicException) {
-    JoinOutcome.Failed(e.message ?: refused)
+    JoinOutcome.Failed(shown(e.words, refused))
 }

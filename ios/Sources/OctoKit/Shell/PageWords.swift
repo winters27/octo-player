@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// A song's length as a clock, like 3:07 or 1:02:45.
 public func asClock(_ seconds: Int) -> String {

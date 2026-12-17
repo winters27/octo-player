@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// What a keychain read found. A read that failed is never taken for an item that is not there.
 public enum SecretRead: Equatable, Sendable {
@@ -85,10 +86,10 @@ public enum KeepSecretsError: Error, Equatable, Sendable {
 
     public var words: String {
         switch self {
-        case .unreadCertificate: "Octo couldn't read the certificate, so nothing changed. Try again, or remove the certificate."
-        case .unreadSaved: "Octo couldn't read this server's details from the keychain, so nothing changed. Try again."
-        case .unsaved: "Octo couldn't save this server to the keychain, so nothing changed. Try again."
-        case .halfSaved: "Octo couldn't save this server's details to the keychain. Choose the certificate again."
+        case .unreadCertificate: OctoStrings.t("signin.secrets.unread_certificate")
+        case .unreadSaved: OctoStrings.t("signin.secrets.unread_saved")
+        case .unsaved: OctoStrings.t("signin.secrets.unsaved")
+        case .halfSaved: OctoStrings.t("signin.secrets.half_saved")
         }
     }
 }

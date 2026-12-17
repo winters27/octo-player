@@ -106,6 +106,19 @@ class SettingsIndexTest {
     }
 
     @Test
+    fun searchFindsBringYourMusicAndFamilyByTheirNewWords() {
+        assertEquals("Bring your music", SettingsIndex.Import.title)
+        listOf("import", "bring", "bring my music", "yandex", "yandex music", "keep", "spotify").forEach { word ->
+            assertTrue("$word finds Bring your music", "Bring your music" in titles(word))
+        }
+        assertEquals("Family", SettingsIndex.Family.title)
+        listOf("leave", "remove", "invite").forEach { word ->
+            assertTrue("$word finds Family", "Family" in titles(word))
+        }
+        assertTrue("Import" !in titles("import"))
+    }
+
+    @Test
     fun searchFindsTheTheme() {
         assertEquals("Theme", titles("theme").first())
         listOf("light mode", "dark mode", "night", "day", "colors", "palette", "appearance").forEach { word ->

@@ -4,6 +4,7 @@
 // schedule, tops up a queue still playing the album when they come, and says so quietly when they
 // did not come in time. The same rules as the Kotlin apps' AlbumFillIn.kt.
 import Foundation
+import OctoWords
 
 /// The waits before each further ask while an album is still filling in: sooner at first, about
 /// 15 s in all.

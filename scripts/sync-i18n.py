@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "fixtures" / "i18n"
 DESTS = [
     ROOT / "shared" / "core" / "src" / "commonMain" / "resources" / "app" / "winters" / "octo" / "i18n",
-    ROOT / "ios" / "Sources" / "OctoKit" / "Locales",
+    ROOT / "ios" / "Sources" / "OctoWords" / "Locales",
 ]
 SOURCE_ROOTS = [
     ROOT / "app" / "src" / "main",

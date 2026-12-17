@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// The one line under each category on the front page, saying how it is set now. Parts are
 /// joined with a middle dot, and the most telling come first.

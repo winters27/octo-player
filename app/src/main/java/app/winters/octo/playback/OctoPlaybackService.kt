@@ -74,6 +74,8 @@ import app.winters.octo.sound.DeckSound
 import app.winters.octo.sound.OctoRenderersFactory
 import app.winters.octo.sound.SoundEngine
 import app.winters.octo.ui.common.Feedback
+import app.winters.octo.ui.imports.webRateLimitWords
+import app.winters.octo.ui.imports.webSkipWords
 import app.winters.octo.widget.QuickPick
 import app.winters.octo.widget.QuickPicks
 import app.winters.octo.widget.WidgetCommand
@@ -353,6 +355,7 @@ class OctoPlaybackService : MediaLibraryService() {
     private var waitingOnCertificate = false
     // A streamed song paused while offline, until connectivity returns.
     private var waitingForConnection = false
+    private var webWait: Job? = null
     // The home screen widgets: what they show, and what their buttons do.
     private val widgets by lazy { WidgetUpdates(this, scope) }
     private val widgetRemote by lazy { WidgetRemote(this, player, quickPicks) { spec, shuffle -> window.play(PlayRequest(spec, null, shuffle)) } }
@@ -1400,9 +1403,25 @@ class OctoPlaybackService : MediaLibraryService() {
                 feedback.show(WAITING_FOR_CONNECTION)
                 return
             }
+            val wait = webWaitIn(error)
+            if (wait != null) {
+                player.pause()
+                feedback.show(webRateLimitWords(wait))
+                webWait?.cancel()
+                webWait = scope.launch {
+                    delay(wait * 1_000L)
+                    val now = player.currentMediaItem?.let { it.entryId ?: it.mediaId }
+                    if (now == entry && !player.playWhenReady && player.playbackState == Player.STATE_IDLE) {
+                        player.prepare()
+                        player.play()
+                    }
+                }
+                return
+            }
             failedInARow++
             val title = player.currentMediaItem?.mediaMetadata?.title?.toString()?.takeIf(String::isNotBlank) ?: "a song"
-            val why = playFailureWords(error, player.currentMediaItem?.mediaId.orEmpty().let { isFind(it) && it !in owned })
+            val outside = player.currentMediaItem?.mediaId.orEmpty().let { isFind(it) && it !in owned }
+            val why = playFailureWords(error, outside)
             // A station that cannot play stops there: the next station is
             // the listener's to choose.
             val queued = maxOf(window.logicalCount.value, player.mediaItemCount)
@@ -1411,7 +1430,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 feedback.show(stoppedLine(title, why))
                 return
             }
-            feedback.show(skippedLine(title, why))
+            feedback.show(if (outside) webSkipWords(title) else skippedLine(title, why))
             scope.launch {
                 player.seekToNextMediaItem()
                 player.prepare()

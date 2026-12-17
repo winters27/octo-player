@@ -114,4 +114,11 @@ tasks.withType<Test>().configureEach {
     inputs.dir(rootProject.file("fixtures/i18n"))
     // The Connect strip's cases, shared with the iPhone and web apps.
     inputs.dir(rootProject.file("fixtures/connect"))
+    inputs.files(
+        rootProject.file("fixtures/brand-marks.json"),
+        rootProject.file("fixtures/import-guide.json"),
+        rootProject.file("fixtures/import-guide.ru.json"),
+        rootProject.file("fixtures/import-words.json"),
+        rootProject.file("fixtures/import-words.ru.json"),
+    )
 }

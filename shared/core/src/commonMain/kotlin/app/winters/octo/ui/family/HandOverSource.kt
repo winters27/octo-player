@@ -1,5 +1,6 @@
 package app.winters.octo.ui.family
 
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.putFamilySignInBox
 import app.winters.octo.subsonic.decideFamilySignIn
 import app.winters.octo.subsonic.familySignInPending
@@ -70,17 +71,19 @@ data class HandOverSheet(
 private fun baseOf(text: String): String = (linkServer(text) ?: text).removeSuffix("/")
 
 // The name and platform of the device asking, as the prompt shows them.
-fun askingTitle(asking: FamilySignInPending): String = "Sign in on ${asking.deviceName.ifBlank { "a new device" }}?"
+fun askingTitle(asking: FamilySignInPending): String =
+    asking.deviceName.takeIf(String::isNotBlank)?.let { OctoStrings.t("signin.handover.asking_named", "device" to it) }
+        ?: OctoStrings.t("signin.handover.asking")
 
 fun askingLine(asking: FamilySignInPending): String =
-    listOf(asking.platform, "It gets your sign-in for this server. Allow it only if it's yours.").filter(String::isNotBlank).joinToString(" · ")
+    listOf(asking.platform, OctoStrings.t("signin.handover.asking_line")).filter(String::isNotBlank).joinToString(" · ")
 
-const val HANDOVER_TITLE = "Sign in on another device"
-const val HANDOVER_CAPTION = "Scan with Octo on the new device, or with its camera"
-const val HANDOVER_FAILED = "Couldn't make a code. Try again."
-const val HANDOVER_SEND_FAILED = "Couldn't send your sign-in. Make a new code and try again."
-const val ALLOW = "Allow"
-const val DENY = "Deny"
+val HANDOVER_TITLE: String get() = OctoStrings.t("signin.handover.title")
+val HANDOVER_CAPTION: String get() = OctoStrings.t("signin.handover.caption")
+val HANDOVER_FAILED: String get() = OctoStrings.t("signin.handover.failed")
+val HANDOVER_SEND_FAILED: String get() = OctoStrings.t("signin.handover.send_failed")
+val ALLOW: String get() = OctoStrings.t("signin.handover.allow")
+val DENY: String get() = OctoStrings.t("signin.handover.deny")
 
 // How long before expiry a code is renewed, how often a failed renewal is
 // tried again, and how long the sheet renews at most.
@@ -156,7 +159,7 @@ class HandOverSource(
             }
             val now = sheet?.takeIf { it.id == open.id } ?: return@launch
             sheet = if (sent.isSuccess) {
-                now.copy(sending = false, asking = null, done = "Sent to ${asking.deviceName.ifBlank { "your other device" }}.")
+                now.copy(sending = false, asking = null, done = asking.deviceName.takeIf(String::isNotBlank)?.let { OctoStrings.t("signin.handover.sent_named", "device" to it) } ?: OctoStrings.t("signin.handover.sent"))
             } else {
                 now.copy(sending = false, asking = null, failed = HANDOVER_SEND_FAILED)
             }

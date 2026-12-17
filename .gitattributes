@@ -28,3 +28,11 @@ shared/core/src/commonTest/resources/bug-details/** text eol=lf
 fixtures/crash-issue/** text eol=lf
 # The Connect strip's cases the Kotlin, Swift and web apps all read (pinned by sha256; the web copies it byte for byte).
 fixtures/connect/** text eol=lf
+# The six catalog copies sync-i18n.py keeps byte-equal, and the Bring your music words and marks
+# copied from the Octo server, which the tests pin by sha256: LF on every checkout.
+fixtures/i18n/*.json text eol=lf
+shared/core/src/commonMain/resources/app/winters/octo/i18n/*.json text eol=lf
+ios/Sources/OctoWords/Locales/*.json text eol=lf
+fixtures/brand-marks.json text eol=lf
+fixtures/import-guide*.json text eol=lf
+fixtures/import-words*.json text eol=lf

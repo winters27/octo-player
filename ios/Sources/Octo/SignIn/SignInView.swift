@@ -62,6 +62,7 @@ struct SignInView: View {
     @State private var arrived = false
     /// The on-screen keyboard has finished showing and has not started to hide.
     @State private var keyboardSettled = false
+    @State private var language = LanguageState.shared
     let done: (String?) -> Void
 
     enum Field: Hashable {
@@ -131,7 +132,7 @@ struct SignInView: View {
                 .buttonBorderShape(.circle)
                 .disabled(model.committing)
                 .padding(.leading, 16)
-                .accessibilityLabel("Back")
+                .accessibilityLabel(OctoStrings.t("action.back"))
             }
             .animation(.snappy, value: model.advancedOpen)
             // While the camera is open VoiceOver reads only the camera, never the page behind it.
@@ -253,6 +254,7 @@ struct SignInView: View {
     }
 
     var body: some View {
+        let _ = language.locale
         reacting
             .fileImporter(isPresented: $choosingCertificate, allowedContentTypes: [.pkcs12]) { certificatePicked($0) }
             // Asked only once the file did not open with an empty password (`certificatePicked`), so it
@@ -261,7 +263,7 @@ struct SignInView: View {
                 SecureField(SignInWords.certPasswordField, text: $certificatePassword)
                 // Off until the password is typed in.
                 Button(SignInWords.certPasswordUse) { takeCertificate() }.disabled(certificatePassword.isEmpty)
-                Button("Cancel", role: .cancel) { pendingCertificate = nil }
+                Button(OctoStrings.t("action.cancel"), role: .cancel) { pendingCertificate = nil }
             } message: {
                 Text(SignInWords.certPasswordHint + " " + SignInWords.certNoPasswordOnPhone)
             }
@@ -475,7 +477,7 @@ struct SignInView: View {
                 failureLine
                 if model.offersScan {
                     // Off while a sign-in runs.
-                    GlazeButton("Scan a family QR code", icon: .camera, size: .small, enabled: !model.busy) { model.scanFamilyCode() }
+                    GlazeButton(OctoStrings.t("signin.join.scan_family"), icon: .camera, size: .small, enabled: !model.busy, lines: 2) { model.scanFamilyCode() }
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.top, 12)
                 }
@@ -552,8 +554,8 @@ struct SignInView: View {
             }
             .buttonStyle(.plain)
             .disabled(model.holdsSignUp)
-            .accessibilityLabel(model.scheme == .https ? "Encrypted, https" : "Not encrypted, http")
-            .accessibilityHint(model.scheme == .https ? "Use http" : "Use https")
+            .accessibilityLabel(model.scheme == .https ? OctoStrings.t("signin.scheme.https") : OctoStrings.t("signin.scheme.http"))
+            .accessibilityHint(model.scheme == .https ? OctoStrings.t("signin.scheme.use_http") : OctoStrings.t("signin.scheme.use_https"))
         }
     }
 
@@ -651,11 +653,11 @@ struct SignInView: View {
             // it describes.
             if let note = model.note { connectionNote(note) }
             if model.handOver != nil {
-                FormNote(.info, "On your other device, tap Allow when it asks about this phone.")
+                FormNote(.info, OctoStrings.t("signin.join.hand_over_note"))
             } else if let invite = model.invite {
-                FormNote(.info, "You're invited to \(shownServer(invite.server)). Choose your name and a password. Your login then works in Octo and any other music app.")
+                FormNote(.info, OctoStrings.t("signin.join.invite_note", ["server": shownServer(invite.server)]))
             } else if model.joining {
-                FormNote(.info, "Your invite shows a QR code. So does Sign in on another device, in Octo on your other phone or computer. Scan it, or open its link on this\u{00A0}phone.")
+                FormNote(.info, OctoStrings.t("signin.join.no_link_note"))
             }
         }
         .environment(\.formNoteGap, CGFloat(HorizonForm.noteGap))
@@ -667,10 +669,10 @@ struct SignInView: View {
     /// key itself would travel readable.
     private func connectionNote(_ note: SignInModel.Note) -> FormNote {
         switch note {
-        case .encrypted: FormNote(.encrypted, "Encrypted connection")
-        case .homeNetwork: FormNote(.unencrypted, "Not encrypted. Fine on your home network.")
-        case .tokenInTheOpen: FormNote(.unencrypted, "Not encrypted. Your password is scrambled, but anyone on the way could still sign in as you.")
-        case .legacyInTheOpen: FormNote(.error, "Not encrypted, and a legacy password travels as it is. Anyone on the way can read it.")
+        case .encrypted: FormNote(.encrypted, OctoStrings.t("signin.connection.encrypted"))
+        case .homeNetwork: FormNote(.unencrypted, OctoStrings.t("signin.connection.home_network"))
+        case .tokenInTheOpen: FormNote(.unencrypted, OctoStrings.t("signin.connection.token_in_the_open"))
+        case .legacyInTheOpen: FormNote(.error, OctoStrings.t("signin.connection.legacy_in_the_open"))
         case .apiKeyInTheOpen: FormNote(.error, SignInWords.apiKeyInTheOpen)
         }
     }
@@ -698,21 +700,21 @@ struct SignInView: View {
     @ViewBuilder
     private var joinButtons: some View {
         if model.invite != nil {
-            SignInButton("Sign up", enabled: model.joinMissing == nil, loading: model.busy) {
+            SignInButton(OctoStrings.t("signin.join.sign_up"), enabled: model.joinMissing == nil, loading: model.busy) {
                 Task { await model.signUp(session) }
             }
             .modifier(MainButtonPlace(marks: marks))
         } else if model.handOver != nil, !model.busy {
-            SignInButton("Try again") { model.receive(session) }
+            SignInButton(OctoStrings.t("family.common.try_again")) { model.receive(session) }
                 .modifier(MainButtonPlace(marks: marks))
         }
         failureLine
         // One block on the trailing edge, both ways as wide as the wider.
         TrailingColumn(gap: 12) {
             if model.handOver == nil {
-                GlazeButton("Scan the QR code", icon: .camera, size: .small, fillWidth: true) { model.scanning = true }
+                GlazeButton(OctoStrings.t("signin.join.scan_code"), icon: .camera, size: .small, fillWidth: true, lines: 2) { model.scanning = true }
             }
-            GlazeButton("Sign in with a password", size: .small, enabled: !model.committing, fillWidth: true) { model.stopJoin() }
+            GlazeButton(OctoStrings.t("signin.join.with_password"), size: .small, enabled: !model.committing, fillWidth: true, lines: 2) { model.stopJoin() }
         }
         .padding(.top, 12)
     }
@@ -823,7 +825,7 @@ struct SignInView: View {
                           rename: { model.renameHeader(header.id, to: $0) }, setValue: { model.setHeaderValue(header.id, to: $0) },
                           remove: { model.removeHeader(header.id); focus = nil })
             }
-            GlazeButton(SignInWords.addHeader, size: .small) { focusNewHeader = model.addHeader() }
+            GlazeButton(SignInWords.addHeader, size: .small, lines: 2) { focusNewHeader = model.addHeader() }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             FormDivider()
@@ -838,8 +840,8 @@ struct SignInView: View {
     private var certificateRow: some View {
         FormTrailingRow(title: SignInWords.certTitle,
                         description: certificateRowLine(name: model.certificateShown, expires: model.certificateExpiry,
-                                                        format: { $0.formatted(date: .abbreviated, time: .omitted) })) {
-            GlazeButton(model.certificateShown == nil ? SignInWords.certChoose : SignInWords.certChange, size: .small) {
+                                                        format: { formatDay($0) })) {
+            GlazeButton(model.certificateShown == nil ? SignInWords.certChoose : SignInWords.certChange, size: .small, lines: 2) {
                 certificateError = nil
                 choosingCertificate = true
             }
@@ -880,7 +882,7 @@ struct SignInView: View {
             model.removesCertificate = false
             pendingCertificate = nil
         } catch {
-            certificateError = error.localizedDescription
+            certificateError = SignInWords.certUnreadable
         }
     }
 }
@@ -953,12 +955,14 @@ struct TrustSheet: View {
     var changed = false
     let trust: () -> Void
     let cancel: () -> Void
+    @State private var language = LanguageState.shared
 
     private var title: String { changed ? SignInWords.trustChangedTitle : SignInWords.trustTitle }
 
     /// Sized to its content when it fits, and scrolling when large text or a small screen would
     /// push the buttons off.
     var body: some View {
+        let _ = language.locale
         ViewThatFits(in: .vertical) {
             content
             ScrollView { content }
@@ -976,7 +980,7 @@ struct TrustSheet: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title).font(.octoHeadline)
-            Text(changed ? SignInWords.trustChangedDetail : SignInWords.trustDetail("phone"))
+            Text(changed ? SignInWords.trustChangedDetail : SignInWords.trustDetail(SignInWords.thisPhone))
                 .font(.octoBodySmall)
                 .foregroundStyle(OctoColor.textSecondary)
             VStack(alignment: .leading, spacing: 4) {
@@ -988,8 +992,8 @@ struct TrustSheet: View {
                 Text(question.fingerprint).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
             }
             AnswerRow(gap: 10) {
-                AccentButton(SignInWords.trustConfirm, size: .medium, fillWidth: true, action: trust)
-                GlazeButton("Cancel", size: .medium, fillWidth: true, action: cancel)
+                AccentButton(SignInWords.trustConfirm, size: .medium, fillWidth: true, lines: 2, action: trust)
+                GlazeButton(OctoStrings.t("action.cancel"), size: .medium, fillWidth: true, lines: 2, action: cancel)
             }
         }
         .padding(24)
@@ -1002,8 +1006,10 @@ struct PlainSheet: View {
     let detail: String
     let use: () -> Void
     let cancel: () -> Void
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let _ = language.locale
         ViewThatFits(in: .vertical) {
             content
             ScrollView { content }
@@ -1023,8 +1029,8 @@ struct PlainSheet: View {
             Text(SignInWords.plainTitle).font(.octoHeadline)
             Text(detail).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary)
             AnswerRow(gap: 10) {
-                AccentButton(SignInWords.plainConfirm, size: .medium, fillWidth: true, action: use)
-                GlazeButton("Cancel", size: .medium, fillWidth: true, action: cancel)
+                AccentButton(SignInWords.plainConfirm, size: .medium, fillWidth: true, lines: 2, action: use)
+                GlazeButton(OctoStrings.t("action.cancel"), size: .medium, fillWidth: true, lines: 2, action: cancel)
             }
         }
         .padding(24)

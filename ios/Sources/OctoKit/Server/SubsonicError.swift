@@ -74,6 +74,8 @@ public enum SubsonicError: Error, Equatable, Sendable, LocalizedError {
     /// Any error a call ended with, read as one of these kinds.
     public init(_ error: Error) {
         switch error {
+        case let said as ServerSaid:
+            self = said.failure
         case let known as SubsonicError:
             self = known
         case let octo as OctoError:
@@ -121,7 +123,7 @@ public enum SubsonicError: Error, Equatable, Sendable, LocalizedError {
 /// kinds as the matching `OctoError` (a sign-in page in front of the server kept with it), a
 /// failure to reach the server as a connection error, and anything else as it is.
 public func plainError(_ error: Error) -> Error {
-    guard let known = error as? SubsonicError else { return error }
+    guard let known = (error as? ServerSaid)?.failure ?? (error as? SubsonicError) else { return error }
     switch known {
     case .wrongCredentials(let message): return OctoError.wrongCredentials(message)
     case .authNotSupported(let code, let message): return OctoError.authUnsupported(code: code, message: message)

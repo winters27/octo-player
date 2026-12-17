@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.pages
 
+import app.winters.octo.i18n.OctoStrings
 import androidx.compose.animation.AnimatedVisibility
 import app.winters.octo.design.PopupHost
 import androidx.compose.animation.core.Animatable
@@ -365,9 +366,9 @@ fun SignInPage(app: AppState, backdrop: HazeState, above: @Composable () -> Unit
                                     val top = Modifier.padding(top = if (tight) 10.dp else 16.dp)
                                     val arrow = crispPainter(OctoIcons.ArrowBack)
                                     when {
-                                        form.invite != null -> WideButton("Sign up", ::go, top, enabled = form.inviteReady && !held, loading = form.busy, arrow = arrow)
-                                        form.handOver != null -> if (!form.busy) WideButton("Try again", ::go, top, enabled = !held, arrow = arrow)
-                                        else -> WideButton("Sign in", ::signIn, top, enabled = form.ready && !held, loading = form.busy, arrow = arrow)
+                                        form.invite != null -> WideButton(OctoStrings.t("join.desktop.sign_up"), ::go, top, enabled = form.inviteReady && !held, loading = form.busy, arrow = arrow)
+                                        form.handOver != null -> if (!form.busy) WideButton(OctoStrings.t("signin.desktop.try_again"), ::go, top, enabled = !held, arrow = arrow)
+                                        else -> WideButton(OctoStrings.t("signin.desktop.sign_in"), ::signIn, top, enabled = form.ready && !held, loading = form.busy, arrow = arrow)
                                     }
                                     Notes(Modifier.saidAfter(measures)) {
                                         ResultLine(form)
@@ -487,7 +488,7 @@ internal fun SignInRows(form: SignInForm, submit: () -> Unit, places: FormPlaces
     if (!remember) return
     JoinedDivider()
     JoinedSwitchRow(
-        if (form.useApiKey) "Remember API key" else "Remember password",
+        if (form.useApiKey) OctoStrings.t("signin.desktop.remember_key") else OctoStrings.t("signin.desktop.remember_password"),
         rememberCaption(form.rememberPassword),
         form.rememberPassword,
     ) { form.rememberPassword = it }
@@ -501,13 +502,13 @@ internal fun SignInRows(form: SignInForm, submit: () -> Unit, places: FormPlaces
 private fun SmallWays(form: SignInForm, held: Boolean, test: () -> Unit, modifier: Modifier) {
     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
-            form.invite != null -> GlazeButton("Sign in with a password instead", form::leaveLink, enabled = !form.committing, size = ButtonSize.Small)
+            form.invite != null -> GlazeButton(OctoStrings.t("join.desktop.password_instead"), form::leaveLink, enabled = !form.committing, size = ButtonSize.Small)
             form.handOver != null -> GlazeButton("Cancel", form::leaveLink, enabled = !form.committing, size = ButtonSize.Small)
             else -> {
-                GlazeButton("Test connection", test, enabled = form.ready && !held, size = ButtonSize.Small)
-                GlazeButton("Paste a family link", {
+                GlazeButton(OctoStrings.t("signin.desktop.test"), test, enabled = form.ready && !held, size = ButtonSize.Small)
+                GlazeButton(OctoStrings.t("signin.desktop.paste_link"), {
                     val text = clipboardText()
-                    if (text == null || !form.takeJoinLink(text, held)) form.result = false to "The clipboard holds no family link. Copy the link from your invite or your other device first."
+                    if (text == null || !form.takeJoinLink(text, held)) form.result = false to OctoStrings.t("signin.desktop.no_link")
                 }, enabled = !held, size = ButtonSize.Small, icon = crispPainter(OctoIcons.Family))
             }
         }
@@ -528,7 +529,7 @@ private fun OtherServers(app: AppState) {
     val form = app.signInForm
     val open = signInOpen(form.busy, form.asking, form.received != null, form.signedUp != null)
     Column(Modifier.padding(top = 16.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Txt(if (app.switching != null) "Opening ${app.switching?.name}" else "Or open another of your servers", OctoType.caption, OctoColors.TextMuted)
+        Txt(if (app.switching != null) OctoStrings.t("signin.desktop.opening", "server" to app.switching?.name.orEmpty()) else OctoStrings.t("signin.desktop.other_servers"), OctoType.caption, OctoColors.TextMuted)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), modifier = Modifier.padding(top = 4.dp)) {
             others.take(4).forEach { server ->
                 TextAction(server.name, {
@@ -552,13 +553,13 @@ private fun OtherServers(app: AppState) {
 // The two lines under a fresh page's title. A no-break space keeps the
 // second's last two words together, so where it wraps (Linux's wider faces at
 // 130%) a line never ends on one word.
-internal const val SIGN_IN_INTRO = "Sign in to your music server."
-internal const val SIGN_IN_KINDS = "Any Subsonic, Navidrome or Octo server works."
+internal val SIGN_IN_INTRO: String get() = OctoStrings.t("signin.desktop.intro")
+internal val SIGN_IN_KINDS: String get() = OctoStrings.t("signin.desktop.kinds")
 
 // The line under Remember password, saying what the switch does as it is
 // set, its last two words kept together the same way.
 internal fun rememberCaption(on: Boolean): String =
-    if (on) "On, Octo keeps it on this computer and signs in by itself." else "Off, Octo asks again each time it opens."
+    if (on) OctoStrings.t("signin.desktop.remember_on") else OctoStrings.t("signin.desktop.remember_off")
 
 // How the connection travels, under the main card: across the internet
 // unencrypted it is an error first (for an API key, the words that say the
@@ -569,11 +570,11 @@ internal fun ColumnScope.ConnectionNotes(form: SignInForm) {
     val url = form.url ?: return
     if (form.insecure) {
         FormNote(
-            if (form.useApiKey) SignInWords.API_KEY_IN_THE_OPEN else "This address isn't encrypted and isn't on your home network, so others could read what is sent.",
+            if (form.useApiKey) SignInWords.API_KEY_IN_THE_OPEN else OctoStrings.t("signin.desktop.open_address"),
             NoteKind.Error,
         )
     }
-    FormNote("Connects to ${shownAddress(url)}", if (url.isHttps) NoteKind.Lock else NoteKind.OpenLock)
+    FormNote(OctoStrings.t("signin.desktop.connects_to", "address" to shownAddress(url)), if (url.isHttps) NoteKind.Lock else NoteKind.OpenLock)
 }
 
 // The line over the buttons: what the last try said, or, while the sign-in

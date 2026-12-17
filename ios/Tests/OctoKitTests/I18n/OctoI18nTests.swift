@@ -176,43 +176,34 @@ struct OctoI18nTests {
     }
 
     @Test func settingsIndexSearchesRussianAndEnglishInRussianLocale() {
-        defer { OctoStrings.shared.setLocale(.en) }
-        OctoStrings.shared.setLocale(.ru)
-
-        #expect(SettingsPage.appearance.title == "Оформление")
-        #expect(SettingsIndex.language.title == "Язык интерфейса")
-        #expect(searchSettings("язык").first?.id == "language")
-        #expect(searchSettings("русский").contains { $0.id == "language" })
-        #expect(searchSettings("language").contains { $0.id == "language" })
-        #expect(searchSettings("russian").contains { $0.id == "language" })
-        #expect(searchSettings("звук").contains { $0.page == .sound })
-        #expect(searchSettings("оформление").contains { $0.page == .appearance })
-        #expect(searchSettings("eq").contains { $0.id == "sound_equalizer" })
-        #expect(searchSettings("flac").contains { $0.id == "stream_wifi" })
-        #expect(searchSettings("opus").contains { $0.id == "download_format" })
-        #expect(searchSettings("crossfade").contains { $0.page == .playback })
-        #expect(searchSettings("lrclib").contains { $0.id == "lyrics_online" })
+        OctoStrings.$taskLocale.withValue(.ru) {
+            #expect(SettingsPage.appearance.title == "Оформление")
+            #expect(SettingsIndex.language.title == "Язык интерфейса")
+            #expect(searchSettings("язык").first?.id == "language")
+            #expect(searchSettings("русский").contains { $0.id == "language" })
+            #expect(searchSettings("language").contains { $0.id == "language" })
+            #expect(searchSettings("russian").contains { $0.id == "language" })
+            #expect(searchSettings("звук").contains { $0.page == .sound })
+            #expect(searchSettings("оформление").contains { $0.page == .appearance })
+            #expect(searchSettings("eq").contains { $0.id == "sound_equalizer" })
+            #expect(searchSettings("flac").contains { $0.id == "stream_wifi" })
+            #expect(searchSettings("opus").contains { $0.id == "download_format" })
+            #expect(searchSettings("crossfade").contains { $0.page == .playback })
+            #expect(searchSettings("lrclib").contains { $0.id == "lyrics_online" })
+        }
     }
 
     @Test func singlePassFormattingGroupingAndLocalizedSummaries() {
-        defer { OctoStrings.shared.setLocale(.en) }
-        OctoStrings.shared.setLocale(.ru)
-
-        // Single-pass token scanner prevents chained expansion when a value contains "{other}".
-        #expect(OctoStrings.t("theme.match_help", ["light": "{dark}", "dark": "Светлая"]) == "Днем: {dark}. Ночью: Светлая.")
-
-        // Int64.min pluralization never overflows.
-        #expect(pluralCategory(locale: .ru, count: Int64.min) == .many)
-        #expect(pluralCategory(locale: .en, count: Int64.min) == .other)
-
-        // Locale-aware thousands grouping uses NBSP in Russian and comma in English.
-        #expect(OctoStrings.pGrouped("count.songs", count: 1_234) == "1\u{00A0}234 песни")
-        #expect(OctoStrings.shared.forLocale(.en).pluralGrouped("count.songs", count: 1_234) == "1,234 songs")
-
-        // Localized summaries & system option label.
-        #expect(OctoStrings.shared.forLocale(.ru).choiceLabel(.system, resolvedSystemLocale: .ru) == "Как в системе (Русский)")
-        #expect(SettingsSummaries.radio(PlayerPrefs(), mode: .streamAndSave) == "Баланс (50%) · Радиостанции")
-        #expect(SettingsSummaries.streaming(StreamPrefs(), OfflinePrefs()).contains("моб."))
+        OctoStrings.$taskLocale.withValue(.ru) {
+            #expect(OctoStrings.t("theme.match_help", ["light": "{dark}", "dark": "Светлая"]) == "Днем: {dark}. Ночью: Светлая.")
+            #expect(pluralCategory(locale: .ru, count: Int64.min) == .many)
+            #expect(pluralCategory(locale: .en, count: Int64.min) == .other)
+            #expect(OctoStrings.pGrouped("count.songs", count: 1_234) == "1\u{00A0}234 песни")
+            #expect(OctoStrings.shared.forLocale(.en).pluralGrouped("count.songs", count: 1_234) == "1,234 songs")
+            #expect(OctoStrings.shared.forLocale(.ru).choiceLabel(.system, resolvedSystemLocale: .ru) == "Как в системе (Русский)")
+            #expect(SettingsSummaries.radio(PlayerPrefs(), mode: .streamAndSave) == "Баланс (50%) · Радиостанции")
+            #expect(SettingsSummaries.streaming(StreamPrefs(), OfflinePrefs()).contains("моб."))
+        }
     }
 
     @Test func backupRoundTripsLanguageAndFallsBackOnUnknownCode() throws {

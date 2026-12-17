@@ -17,6 +17,8 @@ import app.winters.octo.desktop.settings.separateProfile
 import app.winters.octo.desktop.settings.systemReducesMotion
 import app.winters.octo.desktop.settings.systemTextScale
 import app.winters.octo.desktop.update.DesktopUpdates
+import app.winters.octo.i18n.AppLanguage
+import app.winters.octo.i18n.OctoStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -57,6 +59,10 @@ class Startup(
     // Opens the engine; the tests give a pretend one.
     openEngine: () -> AudioEngine = { NativeAudioEngine.open() },
 ) {
+    init {
+        OctoStrings.setLanguage(AppLanguage.fromCode(settings.current.appearance.language))
+    }
+
     private val engine = CompletableFuture.supplyAsync({ runCatching(openEngine) }, thread("octo-start-engine"))
 
     private val rest = CompletableFuture.supplyAsync({

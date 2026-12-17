@@ -53,6 +53,7 @@ import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
 import app.winters.octo.design.OverArt
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.FamilyLink
 import androidx.compose.foundation.focusGroup
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -147,7 +148,7 @@ private fun ScannerView(onFound: (FamilyLink) -> Unit, onClose: () -> Unit, canc
                                 }
                             }
                             camera.bind(preview, reader)
-                        }.onFailure { problem = "The camera did not start. Type the code instead." }
+                        }.onFailure { problem = OctoStrings.t("family.page.camera_failed") }
                     }, ContextCompat.getMainExecutor(ctx))
                     view
                 },
@@ -163,13 +164,13 @@ private fun ScannerView(onFound: (FamilyLink) -> Unit, onClose: () -> Unit, canc
         ) {
             val line = when {
                 problem != null -> problem!!
-                !allowed && asked -> "Octo can't use the camera. Allow it in the phone's settings, or type the code."
-                !allowed -> "Allow the camera to scan the code."
-                notALink -> "That QR code is not a family link. Show the one from Devices or an invite."
-                else -> "Hold the family QR code inside the square."
+                !allowed && asked -> OctoStrings.t("family.page.camera_refused")
+                !allowed -> OctoStrings.t("family.page.camera_allow")
+                notALink -> OctoStrings.t("family.page.qr_not_family")
+                else -> OctoStrings.t("family.page.qr_hold")
             }
             Text(line, style = OctoType.body, color = OctoColors.TextPrimary, textAlign = TextAlign.Center)
-            GlazeButton("Cancel", onClose, Modifier.focusRequester(cancelFocus), size = ButtonSize.Medium)
+            GlazeButton(CANCEL, onClose, Modifier.focusRequester(cancelFocus), size = ButtonSize.Medium, wrap = true)
         }
     }
 }

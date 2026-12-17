@@ -161,10 +161,15 @@ import Testing
     /// Red when a sheet can be swiped away, closed from its Cancel or Family's Close while a change
     /// is on its way, so a sheet opened again could send a second one.
     @Test func aChangeOnItsWayKeepsItsSheet() throws {
-        for (name, text) in [("settings", try SourceText.read(Self.settings)), ("family", try Self.familySheet())] {
+        let sheets: [(String, String, String)] = [
+            ("settings", try SourceText.read(Self.settings), "GlazeButton(\"Cancel\", size: .medium, enabled: !busy, fillWidth: true, action: leave)"),
+            ("family", try Self.familySheet(),
+             "GlazeButton(language.t(\"action.cancel\"), size: .medium, enabled: !busy, fillWidth: true, lines: 2, action: leave)"),
+        ]
+        for (name, text, cancel) in sheets {
             let code = SourceText.squashed(text)
             #expect(code.contains(".interactiveDismissDisabled(busy)"), "\(name)")
-            #expect(code.contains("GlazeButton(\"Cancel\", size: .medium, enabled: !busy, fillWidth: true, action: leave)"), "\(name)")
+            #expect(code.contains(cancel), "\(name)")
             #expect(code.contains("private func leave() { guard !busy else { return } close() }"), "\(name)")
         }
         let family = SourceText.squashed(try Self.familySheet())
@@ -173,7 +178,7 @@ import Testing
         let parts = SourceText.squashed(try SourceText.read("Octo/Family/FamilySheetParts.swift"))
         #expect(parts.contains(
             "Button(action: close) { Image(systemName: \"xmark\")"))
-        #expect(parts.contains(".buttonStyle(.plain) .opacity(closeEnabled ? 1 : OctoInkColor.disabled) .disabled(!closeEnabled) .accessibilityLabel(\"Close\")"))
+        #expect(parts.contains(".buttonStyle(.plain) .opacity(closeEnabled ? 1 : OctoInkColor.disabled) .disabled(!closeEnabled) .accessibilityLabel(language.t(\"action.close\"))"))
     }
 
     /// Red when an answer is written into a form that is gone (a refusal there is never seen, and its

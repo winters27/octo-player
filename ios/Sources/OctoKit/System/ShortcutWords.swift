@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// The sentences Siri and the Shortcuts app say back after an Octo action, in the app's language.
 public enum ShortcutWords {

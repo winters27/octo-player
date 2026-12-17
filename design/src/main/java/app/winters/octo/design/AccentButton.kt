@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -42,14 +43,15 @@ fun AccentButton(
     icon: Painter? = null,
     dense: Boolean = false,
     interactionSource: MutableInteractionSource? = null,
+    wrap: Boolean = false,
 ) {
     LocalLookKit.current?.let { kit ->
         val role = when (fill) {
-            AccentFill -> ButtonRole.Filled
+            AccentFill, OctoColors.Accent -> ButtonRole.Filled
             OctoColors.DestructiveFill -> ButtonRole.Destructive
             else -> ButtonRole.Tonal
         }
-        kit.Button(text, onClick, modifier, enabled, loading, size, role, icon, interactionSource)
+        kit.Button(text, onClick, modifier, enabled, loading, size, role, icon, interactionSource, wrap)
         return
     }
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
@@ -66,7 +68,7 @@ fun AccentButton(
         fill = if (off) offLook.fill else fill,
         shape = CircleShape,
         modifier = modifier
-            .height(if (dense) size.dense else size.height)
+            .then(if (wrap) Modifier.heightIn(min = size.height) else Modifier.height(if (dense) size.dense else size.height))
             .buttonMotion(look, CircleShape, OctoColors.FocusRing)
             .hoverable(interaction, enabled = enabled && !loading)
             .pointerHoverIcon(if (enabled && !loading) PointerIcon.Hand else PointerIcon.Default)
@@ -80,7 +82,7 @@ fun AccentButton(
         flat = off,
     ) {
         ButtonShades(look, CircleShape)
-        ButtonLabel(text, words, size, icon = icon, loading = loading)
+        ButtonLabel(text, words, size, icon = icon, loading = loading, wrap = wrap)
     }
 }
 

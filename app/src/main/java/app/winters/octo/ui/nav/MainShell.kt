@@ -73,6 +73,7 @@ import app.winters.octo.player.PlayerArtCorner
 import app.winters.octo.player.PlayerOverlay
 import app.winters.octo.animated.LocalPlayerCovers
 import app.winters.octo.ui.admin.OctoAdminScreen
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.imports.ImportScreen
 import app.winters.octo.ui.imports.ImportShellViewModel
 import app.winters.octo.ui.album.AlbumScreen
@@ -191,8 +192,19 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     val open: (NavKey) -> Unit = remember(stacks) { { stacks[selected].add(it) } }
     // A notice tapped or a family link opened: the Family screen, or the
     // join form filled in, on the Settings tab.
-    val familyHub = hiltViewModel<FamilyShellViewModel>().hub
+    val familyShell = hiltViewModel<FamilyShellViewModel>()
+    val familyHub = familyShell.hub
     val familyOpen by familyHub.opens.collectAsStateWithLifecycle()
+    val familyLeft = familyHub.model.left
+    LaunchedEffect(familyLeft) {
+        val gone = familyLeft ?: return@LaunchedEffect
+        familyHub.model.leftHandled()
+        familyShell.forgetLeft(gone)
+        barPlayer = false
+        stacks.forEach { tab -> tab.removeAll { it == FamilyRoute || it == ImportRoute } }
+        selected = stacks.lastIndex
+        stacks.last().add(ServerFormRoute(ServerForm.Add, said = gone.line))
+    }
     // Each opening of a family link counts, so it is a page of its own: the
     // same link opened again starts again, and a page drawn again does not.
     // Saved, so a page restored with opening N is never reused for the next.
@@ -399,7 +411,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 ) {
                     // The mirror of the player's card: a soft square while it
                     // flies back, a circle once it lands.
-                    val corner by transition.animateInt(label = "capsule art corners") {
+                    val corner by transition.animateInt(label = CAPSULE_ART_CORNERS) {
                         if (it == EnterExitState.Visible) 50 else PlayerArtCorner
                     }
                     BottomBar(
@@ -496,6 +508,7 @@ private val SideInsets: WindowInsets
 // One key for whichever song is on, so a song change mid-flight cannot
 // break the hand-off.
 private const val ArtKey = "now-playing-art"
+private const val CAPSULE_ART_CORNERS = "capsule_art_corners"
 
 // The app's pages, each opening further pages in, and going back within,
 // the tab it belongs to.
@@ -536,9 +549,9 @@ private fun pagesFor(stack: NavBackStack<NavKey>): (NavKey) -> NavEntry<NavKey> 
         }
         entry<SignInRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }) }
         entry<EditConnectionRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }, editing = true) }
-        entry<ServerFormRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }, form = route.form, serverId = route.id, note = route.note) }
+        entry<ServerFormRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }, form = route.form, serverId = route.id, note = route.note, said = route.said) }
         entry<OctoAdminRoute> { OctoAdminScreen(back) }
-        entry<ImportRoute> { ImportScreen(back) }
+        entry<ImportRoute> { ImportScreen(back, open) }
         entry<FamilyRoute> { FamilyScreen(back, onImport = { open(ImportRoute) }) }
         entry<FamilyJoinRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }, join = parseFamilyLink(route.link), joinOpened = route.opened) }
         entry<ChartsRoute> { app.winters.octo.ui.charts.ChartsScreen(back) }
@@ -575,7 +588,7 @@ internal fun routeFamilyOpen(
 ) {
     if (what is FamilyOpen.Join && running.open.value.isNotEmpty()) {
         running.noteLink(SignInWords.LINK_WHILE_SIGN_IN_OPEN)
-        feedback.show(SignInWords.LINK_WHILE_SIGN_IN_OPEN, "Use it", { reopen(what) })
+        feedback.show(SignInWords.LINK_WHILE_SIGN_IN_OPEN, OctoStrings.t("family.page.use_it"), { reopen(what) })
         return
     }
     select()
@@ -587,7 +600,7 @@ internal fun routeFamilyOpen(
             val offered = asked.asReversed().firstNotNullOfOrNull { ask -> nameOf(ask.serverId)?.let { ask to it } }
             if (offered != null) {
                 val (ask, name) = offered
-                feedback.show(SignInWords.askWhileSignInOpen(name), "Sign in", { askAgain(ask) })
+                feedback.show(SignInWords.askWhileSignInOpen(name), OctoStrings.t("server.sign_in"), { askAgain(ask) })
             }
         }
     }
@@ -611,7 +624,7 @@ internal fun routeSignInAsk(
 ) {
     val name = askName(ask.serverId, kept, state) ?: return
     if (running.open.value.isNotEmpty() || stack.any { it is FamilyJoinRoute }) {
-        feedback.show(SignInWords.askWhileSignInOpen(name), "Sign in", { askAgain(ask) })
+        feedback.show(SignInWords.askWhileSignInOpen(name), OctoStrings.t("server.sign_in"), { askAgain(ask) })
         return
     }
     select()

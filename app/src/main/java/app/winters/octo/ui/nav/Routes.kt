@@ -82,7 +82,7 @@ enum class ServerForm {
 // The sign-in form for one of the kept servers (`id`), or a new one, with a
 // note to show first (why its password is asked for). `asked`: Octo opened
 // it by itself (a sign-in it asked for), not the person.
-@Serializable data class ServerFormRoute(val form: ServerForm, val id: String? = null, val note: String? = null, val asked: Boolean = false) : NavKey
+@Serializable data class ServerFormRoute(val form: ServerForm, val id: String? = null, val note: String? = null, val asked: Boolean = false, val said: String? = null) : NavKey
 @Serializable data object OctoAdminRoute : NavKey
 @Serializable data object ImportRoute : NavKey
 

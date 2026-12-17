@@ -1,5 +1,6 @@
 package app.winters.octo.subsonic
 
+import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
 
 // The OpenSubsonic extension an Octo server lists when it imports lists:
@@ -12,6 +13,8 @@ const val OCTO_IMPORTS = "octoImports"
 // The octoImports version that adds the services list and file and text
 // imports: getImportServices, importFile and importText.
 const val OCTO_IMPORTS_FILES = 2
+
+const val OCTO_IMPORTS_KEEP = 3
 
 // The largest file importFile takes.
 const val IMPORT_FILE_MAX_BYTES = 64L * 1024 * 1024
@@ -40,9 +43,10 @@ data class ImportOverview(
     val trickle: TrickleStatus = TrickleStatus(),
     // Why the server cannot tell which songs the library has, when it cannot.
     // Nothing is fetched until it can.
-    val libraryProblem: String? = null,
+    @Contextual val libraryProblem: ServerWords? = null,
     // Set only for a family member whose missing songs wait for approval.
     val approval: ImportApproval? = null,
+    val totals: ImportTotals? = null,
 )
 
 // Who approves a family member's downloads before Octo fetches them.
@@ -51,7 +55,30 @@ data class ImportApproval(
     val needed: Boolean = false,
     // The approver's name; blank when the server has none.
     val by: String? = null,
+    val askedUtc: String? = null,
 )
+
+@Serializable
+data class ImportTotals(
+    val onServer: Int = 0,
+    val playsFromWeb: Int = 0,
+    val waiting: Int = 0,
+    val saving: Int = 0,
+    val keepable: Int = 0,
+    val noCopy: Int = 0,
+    val etaHoursIfAll: Int? = null,
+    val etaHoursLeft: Int? = null,
+    val destination: String = KEEP_IN_OWN_SPACE,
+    val spaceUsedBytes: Long = 0,
+    val spaceLimitBytes: Long = 0,
+    val roomFor: Int? = null,
+) {
+    val keepsInSharedLibrary: Boolean get() = destination == KEEP_IN_SHARED_LIBRARY
+    val spaceFull: Boolean get() = !keepsInSharedLibrary && spaceLimitBytes > 0 && spaceUsedBytes >= spaceLimitBytes
+}
+
+const val KEEP_IN_OWN_SPACE = "own"
+const val KEEP_IN_SHARED_LIBRARY = "shared"
 
 // Where a list came from.
 enum class ImportSource(val wire: String) {
@@ -90,15 +117,18 @@ data class ImportListSummary(
     // Kept as a Navidrome playlist of the songs the library has.
     val keepPlaylist: Boolean = false,
     val playlistId: String? = null,
-    val playlistNote: String? = null,
+    @Contextual val playlistNote: ServerWords? = null,
     // Its missing songs, and songs added to it later, go to the trickle.
     val getMissing: Boolean = false,
     // Why only part of it could be read, in the server's words.
-    val partial: String? = null,
+    @Contextual val partial: ServerWords? = null,
     // It can be read again from where it came from.
     val canRefresh: Boolean = false,
     val readUtc: String? = null,
     val matchedUtc: String? = null,
+    val streamWithoutDownloading: Boolean = false,
+    val streamingPlaylistId: String? = null,
+    val gone: Boolean = false,
 ) {
     val origin: ImportSource get() = ImportSource.of(source)
 
@@ -150,12 +180,13 @@ data class ImportTrack(
     val seconds: Int? = null,
     val state: String = "",
     // What it is waiting for, or what happened, in the server's words.
-    val detail: String? = null,
+    @Contextual val detail: ServerWords? = null,
     // The library's song, once there is one.
     val libraryId: String? = null,
     // 0 to 1 while it downloads.
     val progress: Double? = null,
     val updatedUtc: String? = null,
+    val songId: String? = null,
 ) {
     val stage: ImportTrackState get() = ImportTrackState.of(state)
 }
@@ -190,6 +221,8 @@ enum class TrickleState(val wire: String) {
 
     // Mornye is the only lossless source and it is not answering or cannot download.
     WaitingForMornye("waitingForMornye"),
+    WaitingForMusicFolder("waitingForMusicFolder"),
+    SavesOff("savesOff"),
     Unknown(""),
     ;
 
@@ -202,7 +235,7 @@ enum class TrickleState(val wire: String) {
 data class TrickleStatus(
     val state: String = "",
     // The server's own words for its state, for a state this app does not know yet.
-    val label: String? = null,
+    @Contextual val label: ServerWords? = null,
     // When the next song starts.
     val nextUtc: String? = null,
     val perHour: Int = 0,
@@ -225,10 +258,12 @@ data class TrickleStatus(
 @Serializable
 data class ImportAnswer(
     val ok: Boolean = false,
-    val message: String = "",
+    @Contextual val message: ServerWords = ServerWords.NONE,
     // The list a link or file became.
     val listId: String? = null,
     val count: Int = 0,
+    val listIds: List<String> = emptyList(),
+    val etaHours: Int? = null,
 )
 
 // The actions importAction knows.
@@ -244,4 +279,7 @@ object ImportActions {
     const val RETRY = "retry"
     const val SKIP = "skip"
     const val CLEAR = "clear"
+    const val STREAM = "stream"
+    const val STREAM_ALL = "streamAll"
+    const val FETCH_ALL = "fetchAll"
 }

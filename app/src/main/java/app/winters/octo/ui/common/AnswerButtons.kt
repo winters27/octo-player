@@ -2,8 +2,11 @@ package app.winters.octo.ui.common
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,9 +35,9 @@ fun AnswerButtons(
             second(Modifier.fillMaxWidth())
         }
     } else {
-        Row(modifier, verticalAlignment = verticalAlignment, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            first(Modifier.weight(1f))
-            second(Modifier.weight(1f))
+        Row(modifier.height(IntrinsicSize.Min), verticalAlignment = verticalAlignment, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            first(Modifier.weight(1f).fillMaxHeight())
+            second(Modifier.weight(1f).fillMaxHeight())
         }
     }
 }
