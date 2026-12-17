@@ -2139,3 +2139,122 @@ fn lost_device_during_crossfade_resumes_incoming_song_cleanly() {
     assert_eq!(events.starts(), vec!["a", "b"]);
     engine.shutdown();
 }
+
+fn spawn_status_server(
+    status_line: &'static str,
+    retry_after: Option<u64>,
+) -> (String, Arc<std::sync::atomic::AtomicUsize>, Arc<AtomicBool>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let hits_bg = Arc::clone(&hits);
+    let stop_bg = Arc::clone(&stop);
+    std::thread::spawn(move || {
+        while !stop_bg.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    hits_bg.fetch_add(1, Ordering::SeqCst);
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    let mut resp = format!("HTTP/1.1 {status_line}\r\n");
+                    if let Some(secs) = retry_after {
+                        resp.push_str(&format!("Retry-After: {secs}\r\n"));
+                    }
+                    resp.push_str("Content-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    (format!("http://127.0.0.1:{}/stream", addr.port()), hits, stop)
+}
+
+#[test]
+fn a_429_holds_without_auto_skipping_or_storming_and_reports_retry_after() {
+    let dir = temp_dir();
+    let b = dir.join("b.wav");
+    write_wav(&b, RATE, 2, &sine(300.0, RATE, 2, 0, 12_000, 0.3));
+    let (url_429, hits_429, stop_429) = spawn_status_server("429 Too Many Requests", Some(90));
+    let (engine, events, _) = engine(4.0);
+    let first = QueueItem { source: url_429, ..item("song1", Path::new("")) };
+    engine.load(vec![first, item("song2", &b)], 0, 0, true).unwrap();
+    let error = events.wait_for("429 error", Duration::from_secs(10), |e| matches!(e, EngineEvent::Error { .. }));
+    assert!(
+        matches!(
+            error,
+            EngineEvent::Error {
+                kind: ErrorKind::Http,
+                item_id: Some(ref id),
+                retry_after_secs: Some(90),
+                ..
+            } if id == "song1"
+        ),
+        "{error:?}"
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    let all = events.all();
+    let err_count = all.iter().filter(|e| matches!(e, EngineEvent::Error { .. })).count();
+    assert_eq!(err_count, 1, "must emit 429 once without error storm: {all:?}");
+    assert!(
+        !all.iter().any(|e| matches!(e, EngineEvent::TrackStarted { item_id, .. } if item_id == "song2")),
+        "429 must not auto-skip to song2: {all:?}"
+    );
+    assert!(
+        !all.iter().any(|e| matches!(e, EngineEvent::QueueEnded)),
+        "429 must not end the queue: {all:?}"
+    );
+    assert!(hits_429.load(Ordering::SeqCst) >= 1);
+    stop_429.store(true, Ordering::Release);
+    engine.shutdown();
+}
+
+#[test]
+fn a_429_on_upcoming_track_does_not_cascade_to_song_three() {
+    let dir = temp_dir();
+    let a = dir.join("a.wav");
+    write_wav(&a, RATE, 2, &sine(300.0, RATE, 2, 0, RATE as usize / 4, 0.3));
+    let (url_429, _hits_429, stop_429) = spawn_status_server("429 Too Many Requests", Some(45));
+    let (url_song3, hits_song3, stop_song3) = spawn_status_server("429 Too Many Requests", Some(45));
+    let (engine, events, _) = engine(4.0);
+    let song2 = QueueItem { source: url_429, ..item("song2", Path::new("")) };
+    let song3 = QueueItem { source: url_song3, ..item("song3", Path::new("")) };
+    engine.load(vec![item("song1", &a), song2, song3], 0, 0, true).unwrap();
+    events.wait_for(
+        "song1 start",
+        Duration::from_secs(10),
+        |e| matches!(e, EngineEvent::TrackStarted { item_id, .. } if item_id == "song1"),
+    );
+    let error = events.wait_for("song2 429 error", Duration::from_secs(10), |e| {
+        matches!(e, EngineEvent::Error { item_id: Some(id), .. } if id == "song2")
+    });
+    assert!(
+        matches!(
+            error,
+            EngineEvent::Error {
+                kind: ErrorKind::Http,
+                retry_after_secs: Some(45),
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(
+        hits_song3.load(Ordering::SeqCst),
+        0,
+        "429 on upcoming song2 must not open song3"
+    );
+    stop_429.store(true, Ordering::Release);
+    stop_song3.store(true, Ordering::Release);
+    engine.shutdown();
+}

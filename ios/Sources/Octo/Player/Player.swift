@@ -152,7 +152,9 @@ final class Player {
     /// The queue entry that last failed to play, and why in words.
     @ObservationIgnored private var lastFailure: (entryId: String, words: String)?
     @ObservationIgnored private var waitingForConnection = false
+    @ObservationIgnored private var waitingForWeb = false
     @ObservationIgnored private nonisolated let onlineObserver = Mutex<UUID?>(nil)
+    @ObservationIgnored private nonisolated let webWaitTask = Mutex<Task<Void, Never>?>(nil)
     /// The queue entry last opened again because the server began sending another file for it.
     @ObservationIgnored private var reopenedEntry: String?
     /// The songs' transition profiles from the server in use, let go for songs given another version.
@@ -286,6 +288,18 @@ final class Player {
         if let id = onlineObserver.withLock({ $0 }) {
             OnlineWatch.shared.removeObserver(id)
         }
+        webWaitTask.withLock { task in
+            task?.cancel()
+            task = nil
+        }
+    }
+
+    private func clearWebWait() {
+        waitingForWeb = false
+        webWaitTask.withLock { task in
+            task?.cancel()
+            task = nil
+        }
     }
 
     // MARK: Playing
@@ -352,6 +366,7 @@ final class Player {
         ConnectBridge.personPlayed(newList: true)
         if !keepRadio { clearRadioSession() }
         waitingForConnection = false
+        clearWebWait()
         headset.forgetLoss()
         // Shuffled, the queue starts at the first song of its random order.
         engine.setQueue(items, startIndex: shuffled ? -1 : startIndex, shuffled: shuffled, play: true)
@@ -947,6 +962,7 @@ final class Player {
     func pause(byPerson: Bool = true) {
         if byPerson { ConnectBridge.personPaused() }
         waitingForConnection = false
+        clearWebWait()
         headset.forgetLoss()
         engine.pause()
     }
@@ -965,6 +981,7 @@ final class Player {
     func stop() {
         ConnectBridge.personPaused()
         waitingForConnection = false
+        clearWebWait()
         stopPlaybackReports()
         tracker.flush()
         sleepTimer.cancel()
@@ -980,6 +997,7 @@ final class Player {
     /// lock screen lets go of it.
     func close() {
         waitingForConnection = false
+        clearWebWait()
         saveQueue()
         sleepTimer.cancel()
         engine.pause()
@@ -1380,6 +1398,7 @@ final class Player {
         ConnectBridge.personPlayed(newList: true)
         clearRadioSession()
         waitingForConnection = false
+        clearWebWait()
         headset.forgetLoss()
         let index = chosenStart(found, min(max(taken.index, 0), taken.trackIds.count - 1))
         engine.setQueue(items, startIndex: index, startMs: taken.positionMs, shuffled: false, play: true)
@@ -1405,6 +1424,7 @@ final class Player {
     func stopConnectStart() {
         if engine.playWhenReady { serverQueue.skipNextPauseSave() }
         waitingForConnection = false
+        clearWebWait()
         engine.pause()
         engine.clear()
         clearRadioSession()
@@ -1439,6 +1459,7 @@ final class Player {
         clearRadioSession()
         radioSeed = nil
         waitingForConnection = false
+        clearWebWait()
         headset.forgetLoss()
         engine.setQueue(items, startIndex: chosenStart(found, min(max(start, 0), songs.count - 1)), startMs: max(0, startMs), shuffled: false,
                         play: play)
@@ -1456,6 +1477,7 @@ final class Player {
         clearRadioSession()
         radioSeed = nil
         waitingForConnection = false
+        clearWebWait()
         headset.forgetLoss()
         engine.setQueue(items, startIndex: 0, shuffled: false, play: true)
         return true
@@ -1490,7 +1512,10 @@ final class Player {
         engine.onIsPlayingChange = { [weak self] playing in self?.isPlayingChanged(playing) }
         engine.onPlayWhenReadyChange = { [weak self] playWhenReady, endOfSong in
             guard let self else { return }
-            if playWhenReady { self.waitingForConnection = false }
+            if playWhenReady {
+                self.waitingForConnection = false
+                self.clearWebWait()
+            }
             // Any pause or playing again forgets when the output went away; a pause because it
             // went away notes the time again after this.
             self.headset.forgetLoss()
@@ -1513,6 +1538,7 @@ final class Player {
                 self.failuresInARow = 0
                 self.lastFailure = nil
                 self.waitingForConnection = false
+                self.clearWebWait()
             }
             if state == .ended { self.stopPlaybackReports() }
             self.publishState()
@@ -1538,6 +1564,7 @@ final class Player {
 
     private func songChanged(_ reason: SongChange) {
         waitingForConnection = false
+        clearWebWait()
         timeEvents += 1
         publishQueue()
         publishPosition()
@@ -1649,16 +1676,23 @@ final class Player {
     /// plays again after the server's wait. Pausing, playing or another song meanwhile ends the
     /// wait, as it ends a wait for the connection.
     private func waitForWeb(_ item: QueueItem, seconds: Int) {
-        waitingForConnection = true
+        waitingForConnection = false
+        clearWebWait()
+        waitingForWeb = true
         announce(webWaitLine(seconds))
         engine.pause()
         let entry = item.entryId
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            guard let self, self.waitingForConnection, self.engine.queue.currentItem?.entryId == entry else { return }
-            self.waitingForConnection = false
+        let task = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(seconds))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self, self.waitingForWeb, self.engine.queue.currentItem?.entryId == entry else { return }
+            self.clearWebWait()
             self.engine.play()
         }
+        webWaitTask.withLock { $0 = task }
     }
 
     /// Plays the song at its place from another of its copies, chosen again now that its phone

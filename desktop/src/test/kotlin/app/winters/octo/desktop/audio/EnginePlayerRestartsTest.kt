@@ -90,7 +90,7 @@ class EnginePlayerRestartsTest {
         // Long enough after the load that the engine's own place counts.
         now = 5_000
         engine.heard = Heard(engine.queue[0].id, 30_000.0, 200_000)
-        engine.emit(EngineEvent.Error(ErrorKind.FILE_CHANGED, "another file", engine.queue[0].id))
+        engine.emit(EngineEvent.Error(ErrorKind.FILE_CHANGED, "another file", engine.queue[0].id, null))
         assertEquals(setOf(first), p.heldReopened())
         p.play(others, 0, shuffle = false)
         assertEquals(emptySet<Long>(), p.heldReopened())

@@ -5708,7 +5708,8 @@ sealed class EngineEvent {
     data class Error(
         val `kind`: app.winters.octo.audio.ErrorKind, 
         val `message`: kotlin.String, 
-        val `itemId`: kotlin.String?) : EngineEvent()
+        val `itemId`: kotlin.String?, 
+        val `retryAfterSecs`: kotlin.ULong?) : EngineEvent()
         
     {
         
@@ -5830,6 +5831,7 @@ public object FfiConverterTypeEngineEvent : FfiConverterRustBuffer<EngineEvent>{
                 FfiConverterTypeErrorKind.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalULong.read(buf),
                 )
             10 -> EngineEvent.DeviceChanged(
                 FfiConverterOptionalTypeOutputDevice.read(buf),
@@ -5925,6 +5927,7 @@ public object FfiConverterTypeEngineEvent : FfiConverterRustBuffer<EngineEvent>{
                 + FfiConverterTypeErrorKind.allocationSize(value.`kind`)
                 + FfiConverterString.allocationSize(value.`message`)
                 + FfiConverterOptionalString.allocationSize(value.`itemId`)
+                + FfiConverterOptionalULong.allocationSize(value.`retryAfterSecs`)
             )
         }
         is EngineEvent.DeviceChanged -> {
@@ -6018,6 +6021,7 @@ public object FfiConverterTypeEngineEvent : FfiConverterRustBuffer<EngineEvent>{
                 FfiConverterTypeErrorKind.write(value.`kind`, buf)
                 FfiConverterString.write(value.`message`, buf)
                 FfiConverterOptionalString.write(value.`itemId`, buf)
+                FfiConverterOptionalULong.write(value.`retryAfterSecs`, buf)
                 Unit
             }
             is EngineEvent.DeviceChanged -> {

@@ -1265,7 +1265,9 @@ impl HttpSource {
                 header("accept-ranges").is_some_and(|v| v.eq_ignore_ascii_case("bytes")),
                 header("content-length").and_then(|v| v.parse().ok()),
             ),
-            other => return Err(Failure::http(other)),
+            other => {
+                return Err(Failure::http_with_retry_after(other, retry_after_secs(response.headers())));
+            }
         };
         if html {
             return Err(Failure::sign_in_page(status));
@@ -1594,7 +1596,7 @@ impl Shared {
                     let metaint = metaint(&response);
                     Ok(Opened::Body((response.into_body().into_reader(), metaint), 0))
                 }
-                other => Err(Failure::http(other)),
+                other => Err(Failure::http_with_retry_after(other, retry_after_secs(response.headers()))),
             };
         }
         // A sign-in page met on a later request, once a gateway's session has
@@ -1651,7 +1653,7 @@ impl Shared {
                 Ok(Opened::Body((response.into_body().into_reader(), None), offset))
             }
             416 => Ok(Opened::End),
-            other => Err(Failure::http(other)),
+            other => Err(Failure::http_with_retry_after(other, retry_after_secs(response.headers()))),
         }
     }
 }
@@ -1984,10 +1986,24 @@ fn redirect_target(from: &str, response: &Answer) -> Result<String, Failure> {
     Ok(to)
 }
 
+fn retry_after_secs(headers: &ureq::http::HeaderMap) -> Option<u64> {
+    headers
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&secs| secs > 0)
+}
+
 // A redirect that is not followed: the server's answer, and why.
 fn refused_redirect(status: u16, why: &str) -> Failure {
     let message = format!("server answered {status} {why}");
-    Failure { kind: ErrorKind::Http, message, status: Some(status), reopen: false }
+    Failure {
+        kind: ErrorKind::Http,
+        message,
+        status: Some(status),
+        retry_after_secs: None,
+        reopen: false,
+    }
 }
 
 // An address's scheme, host and port, as `origin` gives them.
