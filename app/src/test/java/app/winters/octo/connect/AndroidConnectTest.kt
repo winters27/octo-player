@@ -26,9 +26,11 @@ import app.winters.octo.subsonic.ConnectStateReply
 import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.ConnectTransferResult
 import app.winters.octo.subsonic.ConnectTransport
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -616,17 +618,54 @@ class AndroidConnectTest {
     @Test
     fun theStripGivingUpWhileAStoredPlaceLoadsStopsIt() {
         val rig = rig()
-        val loading = kotlinx.coroutines.CompletableDeferred<Unit>()
-        rig.phone.lookup = {
-            loading.complete(Unit)
-            kotlinx.coroutines.awaitCancellation()
-        }
-        val start = scope.launch { rig.connect.executor.startLocal(ConnectLoadTransfer(queueTrackIds = listOf("s1"))) }
-        runBlocking { loading.await() }
+        rig.phone.audible = false
+        val loaded = scope.async { rig.connect.executor.startLocal(ConnectLoadTransfer(queueTrackIds = listOf("s1"))) }
+        eventually { rig.phone.now.value.playing }
+        Thread.sleep(100)
         rig.connect.executor.abandon()
-        start.cancel()
-        runBlocking { start.join() }
-        assertEquals("the give-up stopped the start still loading", 1, rig.phone.abandons)
+        assertFalse(runBlocking { loaded.await() }.ok)
+        eventually { rig.phone.abandons == 1 }
+
+        val looking = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        rig.phone.lookup = {
+            looking.complete(Unit)
+            release.await()
+        }
+        rig.phone.audible = true
+        rig.phone.playing()
+        val stillLooking = scope.async { rig.connect.executor.startLocal(ConnectLoadTransfer(queueTrackIds = listOf("s2"))) }
+        runBlocking { looking.await() }
+        rig.connect.executor.abandon()
+        assertFalse(runBlocking { stillLooking.await() }.ok)
+        release.complete(Unit)
+        Thread.sleep(200)
+        assertEquals("a give-up during the lookup stops nothing", 1, rig.phone.abandons)
+        assertTrue("the earlier music plays on", rig.phone.now.value.playing)
+        assertEquals("nothing from the start was set", 1, rig.phone.requests.size)
+    }
+
+    @Test
+    fun aGiveUpWhileTheTakeStillLooksUpLeavesThePersonsMusicPlaying() {
+        val rig = rig()
+        rig.phone.now.value = rig.phone.now.value.copy(current = ConnectNowPlaying(trackId = "s5", title = "s5"))
+        rig.phone.playing()
+        val looking = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        rig.phone.lookup = {
+            looking.complete(Unit)
+            release.await()
+        }
+        val take = scope.async { rig.connect.executor.startLocal(ConnectLoadTransfer(queueTrackIds = listOf("s1", "s2"))) }
+        runBlocking { looking.await() }
+        rig.connect.executor.abandon()
+        assertFalse(runBlocking { take.await() }.ok)
+        release.complete(Unit)
+        Thread.sleep(200)
+        assertTrue("the music already playing goes on", rig.phone.now.value.playing)
+        assertEquals("s5", rig.phone.now.value.current?.trackId)
+        assertEquals("nothing was stopped", 0, rig.phone.abandons)
+        assertTrue("nothing from the take was set", rig.phone.requests.isEmpty())
     }
 
     @Test

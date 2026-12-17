@@ -764,11 +764,11 @@ class AndroidConnect internal constructor(
 
     /**
      * A person paused or stopped the music here (the notification, the lock screen, a media key,
-     * the app or a car): a start still on its way is let go as superseded, with no words, and the
-     * music stays where it was.
+     * the app, the widget or a car): a start still on its way is cancelled, answered as superseded
+     * with no words, its queue dropped once loaded, and the music stays where it was.
      */
     fun personPaused() {
-        executor.supersede()
+        executor.cancel()
         publisher.clearRemoteStart()
     }
 

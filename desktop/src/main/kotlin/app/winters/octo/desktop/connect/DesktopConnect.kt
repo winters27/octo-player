@@ -3,7 +3,7 @@
 // long as the app is open (the tray too), signed off on sign-out, exit and account switch, and the
 // one place every control asks whether it acts here or on the device being controlled. Each play
 // the person starts here passes [personPlayed], which lets go of a start or a take-here still on
-// its way, and each pause passes [personPaused], which lets go of a start still on its way.
+// its way, and each pause passes [personPaused], which cancels a start still on its way.
 package app.winters.octo.desktop.connect
 
 import app.winters.octo.connect.ConnectChoice
@@ -330,10 +330,11 @@ class DesktopConnect(
 
     /**
      * The person paused the music here (the Pause button, a key, the tray): a start still on its
-     * way is let go as superseded, with no words, and the music stays where it was.
+     * way is cancelled, answered as superseded with no words, its queue dropped, and the music
+     * stays where it was.
      */
     fun personPaused() {
-        executor.supersede()
+        executor.cancel()
         publisher.clearRemoteStart()
     }
 

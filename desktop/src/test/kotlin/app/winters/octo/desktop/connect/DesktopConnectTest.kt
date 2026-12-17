@@ -909,6 +909,7 @@ class DesktopConnectTest {
         assertEquals(listOf(false, "superseded"), r.answer(id).drop(2))
         Thread.sleep(200)
         assertFalse("the person's pause holds", r.player.state.value.playing)
+        assertNull("the start's queue is dropped", r.player.state.value.current)
         assertTrue("no words", r.notices.isEmpty())
     }
 

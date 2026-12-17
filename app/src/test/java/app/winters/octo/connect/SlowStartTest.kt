@@ -507,7 +507,7 @@ class SlowStartTest {
         advanceTimeBy(500)
         runCurrent()
         assertEquals(listOf(listOf<Any?>("m1", false, ConnectErrorCode.SUPERSEDED)), r.server.acks)
-        assertEquals("the person's pause is left alone", 0, r.phone.abandons)
+        assertEquals("the start's queue is dropped", 1, r.phone.abandons)
         assertTrue("no words", r.notices.isEmpty())
     }
 

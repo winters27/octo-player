@@ -86,7 +86,10 @@ class PhoneExecutor(
         end(Ended.Superseded)
     }
 
-    /** A start here is given up (its take-here was refused): it is answered at once and stopped, even while it still loads. */
+    /**
+     * A start here is given up (its take-here was refused): it is answered at once and stopped
+     * once it has loaded; one still being looked up never touches the music here.
+     */
     fun abandon() = stopEarly(Ended.Abandoned)
 
     /**
@@ -420,12 +423,9 @@ class PhoneExecutor(
         return endedWords(start) ?: ConnectResult.failed(ConnectErrorCode.TARGET_SLOW)
     }
 
-    /**
-     * A start given up, cancelled or expired, answered at once: a given-up one is stopped even
-     * while it still loads, a cancelled or expired one only once it has loaded.
-     */
+    /** A start given up, cancelled or expired, answered at once: stopped only once it has loaded. */
     private fun answerEarly(p: PhonePlayer, start: Start): ConnectResult {
-        if (start.loaded || start.ended == Ended.Abandoned) stopOnce(p, start)
+        if (start.loaded) stopOnce(p, start)
         unmarkFor(start)
         return endedWords(start) ?: ConnectResult.failed(ConnectErrorCode.SUPERSEDED)
     }

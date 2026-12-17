@@ -678,6 +678,7 @@ class OctoPlaybackService : MediaLibraryService() {
                     return@launch
                 }
                 if (command == WidgetCommand.Play) connect.personPlayed(newList = false)
+                if (command == WidgetCommand.Pause) connect.personPaused()
                 widgetRemote.run(command)
             }
         }
