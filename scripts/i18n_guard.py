@@ -605,6 +605,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--stamp", type=Path, help="file to touch on success, for build up-to-date checks")
     parser.add_argument("--self-test", action="store_true", help="check the guard's own rules on known cases first")
     parser.add_argument("--strict", nargs="+", metavar="FILE", help="check these files by the strict rule only, before they join STRICT_FILES")
+    parser.add_argument("--ios-only", action="store_true", help="check only ios/ files in STRICT_FILES (for an iOS-only release export tree)")
     args = parser.parse_args(argv)
 
     if args.self_test and self_test() != 0:
@@ -644,9 +645,10 @@ def main(argv: list[str]) -> int:
         print(f"Baseline tightened: {before} -> {after}")
         return 0
 
+    strict_list = [f for f in STRICT_FILES if f.startswith("ios/")] if args.ios_only else list(STRICT_FILES)
     problems = ru_same_as_en()
     problems += ru_rules()
-    problems += strict_problems(list(STRICT_FILES))
+    problems += strict_problems(strict_list)
     problems += over_baseline(scan.literals, baseline["literals"], "hardcoded user-facing literals")
     problems += over_baseline(scan.plurals, baseline["plurals"], "hand-built plurals")
     if problems:
@@ -656,7 +658,7 @@ def main(argv: list[str]) -> int:
     plural_total = sum(len(h) for h in scan.plurals.values())
     print(
         f"i18n guard OK: no new English ({literal_total} legacy literals, {plural_total} legacy hand plurals left, "
-        f"{len(STRICT_FILES)} strict files clean)"
+        f"{len(strict_list)} strict files clean)"
     )
     if args.stamp:
         args.stamp.parent.mkdir(parents=True, exist_ok=True)

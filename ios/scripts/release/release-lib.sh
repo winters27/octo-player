@@ -81,7 +81,7 @@ release_table_check() {
   local bin=$1 tree=$2
   [ -f "$bin" ] || { echo "release check: no binary at $bin for the table build" >&2; return 1; }
   [ -f "$tree/../scripts/i18n_guard.py" ] || { echo "release check: the exported tree has no scripts/i18n_guard.py" >&2; return 1; }
-  python3 -I "$tree/../scripts/i18n_guard.py" || { echo "release check: new English text outside the catalog" >&2; return 1; }
+  python3 -I "$tree/../scripts/i18n_guard.py" --ios-only || { echo "release check: new English text outside the catalog" >&2; return 1; }
   ( cd "$tree" && export PATH=/root/.local/share/swiftly/bin:$PATH && OCTO_KIT_ONLY=1 OCTO_RELEASE_BINARY="$bin" swift test --filter ReleaseBinaryTests ) \
     || { echo "release check: the table build over $bin failed" >&2; return 1; }
 }
