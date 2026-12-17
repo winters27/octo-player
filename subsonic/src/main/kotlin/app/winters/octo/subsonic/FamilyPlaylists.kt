@@ -76,10 +76,10 @@ fun playlistAccess(
 
 // A playlist row's access for the signed-in listener.
 fun Playlist.access(username: String?, me: FamilyMe?, removesById: Boolean): PlaylistAccess =
-    playlistAccess(owner, readonly, username, me, octoFamily, octoFamilyMayRename, octoFamilyMayDelete, removesById)
+    playlistAccess(owner, readonly || octoSmart, username, me, octoFamily, octoFamilyMayRename, octoFamilyMayDelete, removesById)
 
 fun PlaylistWithSongs.access(username: String?, me: FamilyMe?, removesById: Boolean): PlaylistAccess =
-    playlistAccess(owner, readonly, username, me, octoFamily, octoFamilyMayRename, octoFamilyMayDelete, removesById)
+    playlistAccess(owner, readonly || octoSmart, username, me, octoFamily, octoFamilyMayRename, octoFamilyMayDelete, removesById)
 
 // The songs at these places as Octo takes them out by song: each one's
 // id and which copy of that id it is (1 for the first), in place order.

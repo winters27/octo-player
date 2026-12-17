@@ -299,7 +299,7 @@ struct AddPlaylistsSheet: View {
     var body: some View {
         let folders = state.data.folders
         let offered = sortPlaylists(playlists, state.order(.playlists))
-            .filter { $0.upkeep == nil && folders.tree.folderOf($0.placeKey) != folderId }
+            .filter { $0.upkeep == nil && PlaylistFolderTree.fileable($0.placeKey) && folders.tree.folderOf($0.placeKey) != folderId }
         NavigationStack {
             List(offered) { playlist in
                 let on = picked.contains(playlist.placeKey)

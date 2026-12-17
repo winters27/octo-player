@@ -106,6 +106,7 @@ public struct ServerPlaylistInfo: Decodable, Sendable, Hashable, Identifiable {
     public var octoList: String?
     public var octoNotice: String?
     public var octoCoverTitle: String?
+    public var octoGroup: String?
     /// A family playlist as Octo marks it, who made it, and what this listener may do with it
     /// (servers listing octoFamilyPlaylists).
     public var octoFamily: Bool?
@@ -113,28 +114,32 @@ public struct ServerPlaylistInfo: Decodable, Sendable, Hashable, Identifiable {
     public var octoFamilyMayRename: Bool?
     public var octoFamilyMayDelete: Bool?
     /// One of Octo's library upkeep lists, and which kind (UpkeepKind; an older server names none),
-    /// and an imported playlist's read-only copy (servers listing octoPlaylistSongs).
+    /// an imported playlist's read-only copy, and a server smart playlist.
     public var octoUpkeep: Bool
     public var octoUpkeepKind: String?
     public var octoImport: Bool
+    public var octoSmart: Bool
     public var octoHiddenPersonalCount: Int
     public var entry: [Song]
 
-    public init(id: String, name: String = "", owner: String? = nil, songCount: Int = 0, changed: String? = nil,
-                created: String? = nil, readonly: Bool = false, octoList: String? = nil, octoNotice: String? = nil,
-                coverArt: String? = nil, entry: [Song] = [], octoFamily: Bool? = nil, octoFamilyCreatedBy: String? = nil,
-                octoFamilyMayRename: Bool? = nil, octoFamilyMayDelete: Bool? = nil, octoUpkeep: Bool = false,
-                octoUpkeepKind: String? = nil, octoImport: Bool = false, octoHiddenPersonalCount: Int = 0) {
+    public init(id: String, name: String = "", owner: String? = nil, isPublic: Bool = false, songCount: Int = 0, duration: Int = 0,
+                changed: String? = nil, created: String? = nil, readonly: Bool = false, octoList: String? = nil,
+                octoNotice: String? = nil, octoGroup: String? = nil, coverArt: String? = nil, entry: [Song] = [],
+                octoFamily: Bool? = nil, octoFamilyCreatedBy: String? = nil, octoFamilyMayRename: Bool? = nil,
+                octoFamilyMayDelete: Bool? = nil, octoUpkeep: Bool = false, octoUpkeepKind: String? = nil,
+                octoImport: Bool = false, octoSmart: Bool = false, octoHiddenPersonalCount: Int = 0) {
+        self.octoGroup = octoGroup
         self.octoUpkeep = octoUpkeep
         self.octoUpkeepKind = octoUpkeepKind
         self.octoImport = octoImport
+        self.octoSmart = octoSmart
         self.octoHiddenPersonalCount = octoHiddenPersonalCount
         self.id = id
         self.name = name
         self.owner = owner
-        isPublic = false
+        self.isPublic = isPublic
         self.songCount = songCount
-        duration = 0
+        self.duration = duration
         self.coverArt = coverArt
         self.changed = changed
         self.created = created
@@ -150,9 +155,9 @@ public struct ServerPlaylistInfo: Decodable, Sendable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, comment, owner, songCount, duration, coverArt, changed, created, readonly, validUntil
-        case octoList, octoNotice, octoCoverTitle, entry
+        case octoList, octoNotice, octoCoverTitle, octoGroup, entry
         case octoFamily, octoFamilyCreatedBy, octoFamilyMayRename, octoFamilyMayDelete
-        case octoUpkeep, octoUpkeepKind, octoImport, octoHiddenPersonalCount
+        case octoUpkeep, octoUpkeepKind, octoImport, octoSmart, octoHiddenPersonalCount
         case isPublic = "public"
     }
 
@@ -173,6 +178,7 @@ public struct ServerPlaylistInfo: Decodable, Sendable, Hashable, Identifiable {
         octoList = c.string(.octoList)
         octoNotice = c.string(.octoNotice)
         octoCoverTitle = c.string(.octoCoverTitle)
+        octoGroup = c.string(.octoGroup)
         octoFamily = c.bool(.octoFamily)
         octoFamilyCreatedBy = c.string(.octoFamilyCreatedBy)
         octoFamilyMayRename = c.bool(.octoFamilyMayRename)
@@ -180,6 +186,7 @@ public struct ServerPlaylistInfo: Decodable, Sendable, Hashable, Identifiable {
         octoUpkeep = c.bool(.octoUpkeep) ?? false
         octoUpkeepKind = c.string(.octoUpkeepKind)
         octoImport = c.bool(.octoImport) ?? false
+        octoSmart = c.bool(.octoSmart) ?? false
         octoHiddenPersonalCount = c.int(.octoHiddenPersonalCount) ?? 0
         entry = (try? c.decodeIfPresent([Song].self, forKey: .entry)) ?? []
     }

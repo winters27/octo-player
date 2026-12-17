@@ -455,7 +455,7 @@ internal val SCHEMA_COLUMNS: Map<String, Map<String, IdClass>> = run {
         "pinned_item" to cols(trigger = "itemId", none = "kind relinkKey position"),
         "playlist" to cols(
             none = "id name createdAt updatedAt serverId sourceId syncedAt syncedName serverStamp octoNotice family syncedSongs " +
-                "familyMayAdd familyMayRemove familyMayRename familyMayDelete itemSet baseSet syncedSongsKept upkeep octoImport upkeepKind",
+                "familyMayAdd familyMayRemove familyMayRename familyMayDelete itemSet baseSet syncedSongsKept upkeep octoImport upkeepKind serverReadOnly",
         ),
         // playlist folders, where playlists sit, the folder changes waiting to go, and the base step's marks
         "playlist_folder" to cols(none = "space id name parent created"),

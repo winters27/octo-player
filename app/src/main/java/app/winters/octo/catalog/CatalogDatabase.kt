@@ -18,10 +18,10 @@ import app.winters.octo.offline.DownloadDao
 import app.winters.octo.offline.DownloadEntity
 import app.winters.octo.server.CopyDao
 
-// The version the code expects. 18 to 19 and 19 to 20 are hand-written
-// migrations (Migration18To19.kt, Migration19To20.kt), so they are not in
-// autoMigrations.
-const val CATALOG_VERSION = 20
+// The version the code expects. 18 to 19, 19 to 20, and 20 to 21 are
+// hand-written migrations (Migration18To19.kt, Migration19To20.kt,
+// Migration20To21.kt), so they are not in autoMigrations.
+const val CATALOG_VERSION = 21
 
 // The file the library lives in.
 const val CATALOG_FILE = "catalog.db"

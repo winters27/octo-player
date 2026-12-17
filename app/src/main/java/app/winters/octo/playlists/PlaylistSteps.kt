@@ -152,9 +152,15 @@ internal class PlaylistSteps(
 
     // Runs one step. `counts` are the song counts the list of playlists
     // gave, by server id, for the room a read asks for.
-    suspend fun run(server: SyncServer, step: PlaylistStep, me: FamilyMe? = null, counts: Map<String, Int> = emptyMap()) {
+    suspend fun run(
+        server: SyncServer,
+        step: PlaylistStep,
+        me: FamilyMe? = null,
+        counts: Map<String, Int> = emptyMap(),
+        readOnlyIds: Set<String> = emptySet(),
+    ) {
         when (step) {
-            is PlaylistStep.Import -> withWork { import(server, step.serverId, step.stamp, me, counts[step.serverId]) }
+            is PlaylistStep.Import -> withWork { import(server, step.serverId, step.stamp, me, counts[step.serverId], step.serverId in readOnlyIds) }
             is PlaylistStep.Pull -> withWork { pull(server, step, counts[step.serverId]) }
             is PlaylistStep.Push -> user.playlistRow(step.localId)?.let { push(server, it) }
             is PlaylistStep.Create -> user.playlistRow(step.localId)?.let { create(server, it) }
@@ -174,16 +180,25 @@ internal class PlaylistSteps(
         val serverId = playlist.serverId ?: return
         // A family playlist is never replaced whole: its own changes go on top.
         if (playlist.family) return withWork { pushFamily(server, playlist, serverId) }
-        val linked = playlist.linked() ?: return
+        val linked = playlist.linked(ownRules = server.playlistSongs) ?: return
         val client = server.client
         val listing = client.playlists().firstOrNull { it.id == serverId }
-        val listed = listing?.let { ServerPlaylist(it.id, it.name, stampOf(it.changed, it.songCount)) }
+        val listed = listing?.let { ServerPlaylist(it.id, it.name, playlistStamp(it, client.username)) }
+        val liveReadOnly = listing?.let { isServerReadOnly(it, client.username) } ?: false
+        if (listing != null && liveReadOnly != playlist.serverReadOnly) {
+            user.markServerReadOnly(playlist.id, liveReadOnly)
+        }
+        // An imported or read-only server playlist only follows the server.
+        if (linked.pullOnly || liveReadOnly) {
+            planLinked(listed, linked.copy(pullOnly = true, ownRules = false))?.let { run(server, it) }
+            return
+        }
         if (listing == null || listed == null || listed.stamp != playlist.serverStamp) {
             // Changed on both sides, on a server listing octoPlaylistSongs:
             // with a base kept, the phone's own changes go on top of the
             // server's; with none (only across the upgrade), the phone's
             // version is kept aside and the playlist takes the server's.
-            if (listed != null && server.playlistSongs && playlist.edited && !linked.pullOnly) {
+            if (listed != null && server.playlistSongs && playlist.edited) {
                 if (playlist.syncedSongsKept) return withWork { pushFamily(server, playlist, serverId) }
                 return fromThisPhone(server, playlist, serverId, listed)
             }
@@ -229,14 +244,22 @@ internal class PlaylistSteps(
     // Makes a phone copy of a server playlist. A copy left on the phone by
     // an earlier sign-in, with the same name and songs, is linked again
     // instead of made twice.
-    private suspend fun import(server: SyncServer, serverId: String, stamp: String, me: FamilyMe?, songCount: Int?) {
+    private suspend fun import(
+        server: SyncServer,
+        serverId: String,
+        stamp: String,
+        me: FamilyMe?,
+        songCount: Int?,
+        listedReadOnly: Boolean = false,
+    ) {
         val read = reads.read(server.client, serverId, nextRead(), songCount)
         if (!reads.resolve(read.number)) return
         val full = read.head
         val isFamily = isFamilyPlaylist(full.owner, server.client.username, full.octoFamily)
+        val readOnly = listedReadOnly || isServerReadOnly(full, server.client.username)
         val access = full.access(server.client.username, me, server.familyRules)
-        // An imported playlist's copy is never a phone playlist's twin.
-        val twin = if (full.octoImport) null else twinOf(full.name, read)
+        // An imported or read-only server playlist is never a phone playlist's twin.
+        val twin = if (full.octoImport || readOnly) null else twinOf(full.name, read)
         if (twin != null) {
             var linkedTwin = false
             sets.withSet(twin.id) {
@@ -272,6 +295,7 @@ internal class PlaylistSteps(
             upkeep = full.octoUpkeep,
             upkeepKind = full.octoUpkeepKind,
             octoImport = full.octoImport,
+            serverReadOnly = readOnly,
         )
         // The playlist shows empty until its songs are written and shown in one step.
         user.insertPlaylist(row)
@@ -599,7 +623,7 @@ internal class PlaylistSteps(
         )
         val serverId = made?.id ?: newestNamed(server, playlist.name) ?: return
         // Linked at once, so a failure from here on can never make it twice.
-        val first = made?.let { stampOf(it.changed, it.songCount) }.orEmpty()
+        val first = made?.let { playlistStamp(it, server.client.username) }.orEmpty()
         val placed = db.withTransaction {
             user.linkPlaylist(playlist.id, serverId, server.sourceId, playlist.updatedAt, playlist.name, first)
             folderDao.placeOnServer(server.account, playlist.id, serverId, now())
@@ -745,7 +769,7 @@ internal class PlaylistSteps(
         if (!server.playlistSongs || user.baseSeeded(server.sourceId)) return
         withWork {
             for (row in user.serverPlaylists(server.sourceId)) {
-                if (row.family || row.octoImport || row.serverId == null || row.syncedAt != row.updatedAt) continue
+                if (row.family || row.octoImport || row.serverReadOnly || row.serverId == null || row.syncedAt != row.updatedAt) continue
                 seedBase(server, row)
             }
         }
@@ -798,7 +822,8 @@ internal class PlaylistSteps(
     // list, and the listener is told. A copy holding songs found online goes
     // to the server at once, so they keep playing.
     private suspend fun fromThisPhone(server: SyncServer, playlist: PlaylistEntity, serverId: String, known: ServerPlaylist?) {
-        val listed = known ?: server.client.playlists().firstOrNull { it.id == serverId }?.let { ServerPlaylist(it.id, it.name, stampOf(it.changed, it.songCount)) }
+        val listed = known ?: server.client.playlists().firstOrNull { it.id == serverId }
+            ?.let { ServerPlaylist(it.id, it.name, playlistStamp(it, server.client.username)) }
             ?: return
         val copyId = copyAside(playlist, PlaylistFolderWords.fromThisPhone(playlist.name)) ?: return
         notice(PlaylistFolderWords.bothChanged(playlist.name))
@@ -829,7 +854,7 @@ internal class PlaylistSteps(
     // server no longer lists it. Always from the list of playlists, the
     // same place a sync compares with.
     private suspend fun listingStamp(server: SyncServer, serverId: String): String? =
-        server.client.playlists().firstOrNull { it.id == serverId }?.let { stampOf(it.changed, it.songCount) }
+        server.client.playlists().firstOrNull { it.id == serverId }?.let { playlistStamp(it, server.client.username) }
 
     // For a server too old to answer with the playlist it made: the newest
     // one of the user's own by that name that no phone playlist is linked to
@@ -843,11 +868,13 @@ internal class PlaylistSteps(
 
 // `ownRules`: the server lists octoPlaylistSongs, so the listener's own
 // playlist changed on both sides is pushed with the family rule.
-internal fun PlaylistEntity.linked(ownRules: Boolean = false): LinkedPlaylist? =
-    serverId?.let {
+internal fun PlaylistEntity.linked(ownRules: Boolean = false): LinkedPlaylist? {
+    val readOnly = octoImport || serverReadOnly
+    return serverId?.let {
         LinkedPlaylist(
             id, it, name, edited, syncedName, serverStamp, family,
-            pullOnly = octoImport || (family && !familyMayAdd && !familyMayRemove),
-            ownRules = ownRules && !family && !octoImport,
+            pullOnly = readOnly || (family && !familyMayAdd && !familyMayRemove),
+            ownRules = ownRules && !family && !readOnly,
         )
     }
+}

@@ -232,7 +232,7 @@ final class PlaylistSync {
     /// A playlist was deleted on the phone. One kept with the server is deleted there too, now or
     /// after the next copy.
     func deleted(_ playlist: PlaylistRow) {
-        guard let serverId = playlist.serverId else { return }
+        guard !playlist.octoImport, !playlist.serverReadOnly, let serverId = playlist.serverId else { return }
         Task {
             guard let server = await signedIn(), playlist.sourceId == server.sourceId else { return }
             addDeleted(server.account, serverId)

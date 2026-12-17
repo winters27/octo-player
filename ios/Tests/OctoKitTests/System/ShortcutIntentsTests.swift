@@ -484,31 +484,40 @@ struct ShortcutIntentsTests {
             for mayAdd in [false, true] {
                 for mayRemove in [false, true] {
                     for octoImport in [false, true] {
-                        let summary = PlaylistSummary(
-                            id: "pl",
-                            name: "Test",
-                            songCount: 5,
-                            durationMs: 0,
-                            covers: [],
-                            family: family,
-                            familyMayAdd: mayAdd,
-                            familyMayRemove: mayRemove,
-                            octoImport: octoImport
-                        )
-                        let expectedAdd = (!family || mayAdd) && !octoImport
-                        let expectedRemove = (!family || mayRemove) && !octoImport
-                        #expect(
-                            ShortcutPlaylistAccess.canAdd(summary) == expectedAdd,
-                            "canAdd mismatch for family=\(family) mayAdd=\(mayAdd) mayRemove=\(mayRemove) octoImport=\(octoImport)"
-                        )
-                        #expect(
-                            ShortcutPlaylistAccess.canRemove(summary) == expectedRemove,
-                            "canRemove mismatch for family=\(family) mayAdd=\(mayAdd) mayRemove=\(mayRemove) octoImport=\(octoImport)"
-                        )
+                        for serverReadOnly in [false, true] {
+                            let summary = PlaylistSummary(
+                                id: "pl",
+                                name: "Test",
+                                songCount: 5,
+                                durationMs: 0,
+                                covers: [],
+                                family: family,
+                                familyMayAdd: mayAdd,
+                                familyMayRemove: mayRemove,
+                                octoImport: octoImport,
+                                serverReadOnly: serverReadOnly
+                            )
+                            let expectedAdd = (!family || mayAdd) && !octoImport && !serverReadOnly
+                            let expectedRemove = (!family || mayRemove) && !octoImport && !serverReadOnly
+                            #expect(
+                                ShortcutPlaylistAccess.canAdd(summary) == expectedAdd,
+                                "canAdd mismatch for family=\(family) mayAdd=\(mayAdd) mayRemove=\(mayRemove) octoImport=\(octoImport) serverReadOnly=\(serverReadOnly)"
+                            )
+                            #expect(
+                                ShortcutPlaylistAccess.canRemove(summary) == expectedRemove,
+                                "canRemove mismatch for family=\(family) mayAdd=\(mayAdd) mayRemove=\(mayRemove) octoImport=\(octoImport) serverReadOnly=\(serverReadOnly)"
+                            )
+                        }
                     }
                 }
             }
         }
+        // Smart playlists remain playable by Siri voice lookup even though add/remove reject them.
+        let smartSummary = PlaylistSummary(id: "pl:smart", name: "Recently Played", songCount: 25, durationMs: 0, covers: [], serverReadOnly: true)
+        #expect(!ShortcutPlaylistAccess.canAdd(smartSummary))
+        #expect(!ShortcutPlaylistAccess.canRemove(smartSummary))
+        let candidates = [ShortcutPlaylistCandidate(id: smartSummary.id, name: smartSummary.name, songCount: smartSummary.songCount)]
+        #expect(ShortcutEntityMatcher.bestPlaylist(candidates, name: "Recently Played")?.id == "pl:smart")
     }
 
     // MARK: - Source-Level Static Guardrails

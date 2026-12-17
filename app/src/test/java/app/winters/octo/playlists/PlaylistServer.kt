@@ -45,6 +45,11 @@ class PlaylistServer(
         val created: String = "2026-01-01T00:00:00Z",
         var upkeep: Boolean = false,
         var octoImport: Boolean = false,
+        var readonly: Boolean = false,
+        var octoSmart: Boolean = false,
+        var public: Boolean = false,
+        var duration: Int? = null,
+        var omitReadonlyInGetPlaylist: Boolean = false,
     )
 
     // One request as the server saw it.
@@ -106,18 +111,23 @@ class PlaylistServer(
 
     private fun stamp(held: Held) = "2026-11-01T%02d:%02d:00Z".format(held.changes / 60 % 24, held.changes % 60)
 
-    private fun head(held: Held): String =
+    private fun head(held: Held, forGetPlaylist: Boolean = false): String =
         buildString {
-            append("""{"id":${quote(held.id)},"name":${quote(held.name)},"owner":${quote(held.owner)},"songCount":${held.entries.size}""")
+            val dur = held.duration ?: held.entries.sumOf { songs[it]?.duration ?: 0 }
+            append("""{"id":${quote(held.id)},"name":${quote(held.name)},"owner":${quote(held.owner)},"songCount":${held.entries.size},"duration":$dur""")
             append(""","changed":"${stamp(held)}","created":"${held.created}"""")
+            if (held.public) append(""","public":true""")
             held.octoFamily?.let { append(""","octoFamily":$it""") }
             if (held.upkeep) append(""","octoUpkeep":true""")
-            if (held.octoImport) append(""","octoImport":true,"readonly":true""")
+            val ro = (held.octoImport || held.readonly) && !(forGetPlaylist && held.omitReadonlyInGetPlaylist)
+            if (held.octoImport) append(""","octoImport":true""")
+            if (held.octoSmart) append(""","octoSmart":true""")
+            if (ro) append(""","readonly":true""")
         }
 
     fun songJson(id: String): String = json.encodeToString(Song.serializer(), songs[id] ?: Song(id))
 
-    private fun full(held: Held): String = head(held) + ""","entry":[""" + held.entries.joinToString(",") { songJson(it) } + "]}"
+    private fun full(held: Held): String = head(held, forGetPlaylist = true) + ""","entry":[""" + held.entries.joinToString(",") { songJson(it) } + "]}"
 
     private fun ok(body: String = "") = MockResponse.Builder().body("""{"subsonic-response":{"status":"ok","version":"1.16.1"$body}}""").build()
 

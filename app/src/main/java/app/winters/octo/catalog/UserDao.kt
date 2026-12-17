@@ -432,6 +432,10 @@ interface UserDao {
     @Query("UPDATE playlist SET octoImport = :octoImport WHERE id = :id")
     suspend fun markImport(id: String, octoImport: Boolean)
 
+    // Whether the server playlist is read-only (smart, file-backed, or another user's public playlist).
+    @Query("UPDATE playlist SET serverReadOnly = :serverReadOnly WHERE id = :id")
+    suspend fun markServerReadOnly(id: String, serverReadOnly: Boolean)
+
     // Whether a playlist's songs hold a song found online now.
     @Query(
         """

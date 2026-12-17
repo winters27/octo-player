@@ -285,6 +285,8 @@ data class Playlist(
     val octoUpkeep: Boolean = false,
     // An imported playlist's read-only copy, which Octo keeps.
     val octoImport: Boolean = false,
+    // A smart playlist evaluated by the server (read-only).
+    val octoSmart: Boolean = false,
     // Which kind of upkeep list it is (UPKEEP_KIND_ACTION, _NOTICE or
     // _REQUEST), sent with octoUpkeep; null when the server names none.
     val octoUpkeepKind: String? = null,
@@ -323,6 +325,7 @@ data class PlaylistWithSongs(
     val octoFamilyMayDelete: Boolean? = null,
     val octoUpkeep: Boolean = false,
     val octoImport: Boolean = false,
+    val octoSmart: Boolean = false,
     val octoUpkeepKind: String? = null,
     val octoHiddenPersonalCount: Int = 0,
 )

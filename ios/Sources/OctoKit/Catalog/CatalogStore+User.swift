@@ -285,7 +285,7 @@ extension CatalogStore {
             try db.run("""
                 UPDATE playlist SET serverId = NULL, sourceId = NULL, syncedAt = NULL, syncedName = NULL, serverStamp = NULL,
                     octoNotice = NULL, syncedSongs = NULL, family = 0, familyMayAdd = 0, familyMayRemove = 0,
-                    familyMayRename = 0, familyMayDelete = 0, upkeep = NULL, octoImport = 0
+                    familyMayRename = 0, familyMayDelete = 0, upkeep = NULL, octoImport = 0, serverReadOnly = 0
                 WHERE id = ?
                 """, [id])
             if let serverId { try turnPlacementLocal(serverId: serverId, rowId: id) }
@@ -298,7 +298,7 @@ extension CatalogStore {
         try db.run("""
             UPDATE playlist SET serverId = NULL, sourceId = NULL, syncedAt = NULL, syncedName = NULL, serverStamp = NULL,
                 syncedSongs = NULL, family = 0, familyMayAdd = 0, familyMayRemove = 0, familyMayRename = 0, familyMayDelete = 0,
-                upkeep = NULL, octoImport = 0
+                upkeep = NULL, octoImport = 0, serverReadOnly = 0
             WHERE sourceId = ?
             """, [sourceId])
         changed(.playlists)
@@ -310,7 +310,7 @@ extension CatalogStore {
         try db.run("""
             UPDATE playlist SET serverId = NULL, sourceId = NULL, syncedAt = NULL, syncedName = NULL, serverStamp = NULL,
                 syncedSongs = NULL, family = 0, familyMayAdd = 0, familyMayRemove = 0, familyMayRename = 0, familyMayDelete = 0,
-                upkeep = NULL, octoImport = 0
+                upkeep = NULL, octoImport = 0, serverReadOnly = 0
             WHERE \(condition)
             """, kept)
         changed(.playlists)
