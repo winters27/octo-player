@@ -304,7 +304,7 @@ private fun HandOverBody(sheet: HandOverSheet, options: LinkOptions, reach: Link
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         if (showing) {
                             Row(Modifier.background(OctoColors.AccentSelected, PillShape).padding(horizontal = 10.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(13.dp))
+                                Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(13.dp))
                                 Text(NEW_CODE, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
                             }
                         } else {
@@ -342,7 +342,7 @@ private fun Finished(words: String) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(32.dp).background(OctoColors.SignalGreen.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = OctoColors.SignalGreen, modifier = Modifier.size(18.dp))
+            Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = OctoColors.SignalGreen, modifier = Modifier.size(18.dp))
         }
         Text(words, style = OctoType.bodySmall, color = OctoColors.TextPrimary, modifier = Modifier.weight(1f))
     }
@@ -358,7 +358,7 @@ fun ColumnScope.AskingContent(asking: FamilySignInPending, sending: Boolean, all
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.size(64.dp).background(OctoColors.AccentSelected, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(painterResource(OctoIcons.Phone), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(30.dp))
+            Icon(octoIcon(OctoIcons.Phone), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(30.dp))
         }
         Text(OctoStrings.t("family.page.sign_in_on"), style = OctoType.caption, color = OctoColors.TextMuted)
         Text(asking.deviceName.ifBlank { OctoStrings.t("family.page.a_new_device") }, style = OctoType.title, color = OctoColors.TextPrimary, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
@@ -507,7 +507,7 @@ fun LoginCard(login: FamilyLogin, fallback: String, changePassword: () -> Unit, 
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(app.app, style = OctoType.label, color = OctoColors.TextPrimary, modifier = Modifier.weight(1f))
-                    Icon(painterResource(if (expanded) OctoIcons.Collapse else OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(16.dp))
+                    Icon(octoIcon(if (expanded) OctoIcons.Collapse else OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(16.dp))
                 }
                 if (expanded) {
                     Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -597,7 +597,7 @@ private fun Way(title: String, modifier: Modifier = Modifier, content: @Composab
 private fun OutsideFirst(owner: Boolean, server: String, actions: PhoneSheetActions) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(painterResource(OctoIcons.Lock), contentDescription = null, tint = OctoColors.TextSecondary, modifier = Modifier.size(16.dp))
+            Icon(octoIcon(OctoIcons.Lock), contentDescription = null, tint = OctoColors.TextSecondary, modifier = Modifier.size(16.dp))
             Text(SET_OUTSIDE_FIRST, style = OctoType.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
         }
         if (owner) GlazeButton(OPEN_STATUS, { actions.open(dashboardStatusPage(server)) }, size = ButtonSize.Small, wrap = true)
@@ -728,7 +728,7 @@ private fun ReachOption(reach: LinkReach, label: String, icon: Int, chosen: Bool
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
-            Icon(painterResource(if (locked && !chosen) OctoIcons.Lock else icon), contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+            Icon(octoIcon(if (locked && !chosen) OctoIcons.Lock else icon), contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
             // 15 sp, smaller only when a narrow phone at a large text size
             // leaves no room, so the word is never cut.
             BasicText(
@@ -740,7 +740,7 @@ private fun ReachOption(reach: LinkReach, label: String, icon: Int, chosen: Bool
             )
         }
         // The check sits in the corner, taking no room from the word.
-        if (chosen) Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = ink, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(12.dp))
+        if (chosen) Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = ink, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(12.dp))
     }
 }
 
@@ -809,7 +809,7 @@ private fun LinkRow(url: String, actions: PhoneSheetActions) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(painterResource(OctoIcons.Link), contentDescription = null, tint = OctoColors.AccentHover, modifier = Modifier.size(16.dp))
+        Icon(octoIcon(OctoIcons.Link), contentDescription = null, tint = OctoColors.AccentHover, modifier = Modifier.size(16.dp))
         // Never cut: on a narrow phone at a large text size it takes a
         // second line.
         BasicText(
@@ -876,7 +876,7 @@ private fun Problem(error: String, retry: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(painterResource(OctoIcons.Info), contentDescription = null, tint = OctoColors.SignalOrange, modifier = Modifier.size(20.dp))
+            Icon(octoIcon(OctoIcons.Info), contentDescription = null, tint = OctoColors.SignalOrange, modifier = Modifier.size(20.dp))
             Text(error, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
         }
         GlazeButton(TRY_AGAIN, retry, size = ButtonSize.Small)
@@ -904,7 +904,7 @@ private fun QuietAction(text: String, icon: Int, onClick: () -> Unit, enabled: B
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = OctoColors.AccentHover, modifier = Modifier.size(16.dp))
+        Icon(octoIcon(icon), contentDescription = null, tint = OctoColors.AccentHover, modifier = Modifier.size(16.dp))
         Text(text, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.sp), color = OctoColors.AccentHover)
     }
 }
