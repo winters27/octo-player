@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -32,6 +31,7 @@ import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.ui.common.QuietIconAction
+import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.ui.settings.rows.SettingsGroup
 
 const val START_CARD_TAG = "family-start"
@@ -93,7 +93,7 @@ private fun StartMark(done: Boolean, current: Boolean) {
     val side = Modifier.padding(top = 1.dp).size(22.dp)
     when {
         done -> Box(side.background(OctoColors.Accent, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = OctoColors.OnAccent, modifier = Modifier.size(14.dp))
+            Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = OctoColors.OnAccent, modifier = Modifier.size(14.dp))
         }
         current -> Box(side.border(2.dp, OctoColors.Accent, CircleShape))
         else -> Box(side.border(1.5.dp, OctoColors.TextMuted.copy(alpha = 0.5f), CircleShape))

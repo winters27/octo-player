@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
@@ -27,7 +28,9 @@ import app.winters.octo.subsonic.FamilyMember
 import app.winters.octo.subsonic.ImportServiceLink
 import app.winters.octo.subsonic.ImportTotals
 import app.winters.octo.subsonic.TrickleStatus
+import app.winters.octo.testing.DrawnIcons
 import app.winters.octo.testing.RobolectricComposeRule
+import app.winters.octo.ui.common.LocalIconVectors
 import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.ThemeChoice
 import app.winters.octo.theme.resolvePalette
@@ -85,6 +88,7 @@ class FamilyImportShotsTest {
     private fun draw(name: String, content: @Composable ColumnScope.() -> Unit) {
         assumeTrue(System.getenv("OCTO_SHOTS") == "1")
         ui.compose.setContent {
+            CompositionLocalProvider(LocalIconVectors provides { DrawnIcons.of(it) }) {
             Column(Modifier.fillMaxWidth()) {
                 for (theme in ThemeChoice.entries) {
                     ProvideOctoTheme(resolvePalette(theme, AccentChoice.Octo, null, false)) {
@@ -97,6 +101,7 @@ class FamilyImportShotsTest {
                         Column(Modifier.fillMaxWidth().background(OctoColors.Background).padding(vertical = 12.dp), content = content)
                     }
                 }
+            }
             }
         }
         ui.compose.waitForIdle()

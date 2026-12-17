@@ -40,7 +40,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +59,7 @@ import app.winters.octo.subsonic.ImportServiceLink
 import app.winters.octo.subsonic.ImportServices
 import app.winters.octo.ui.common.BrandMarkImage
 import app.winters.octo.ui.common.MARK_SIDE
+import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.ui.settings.rows.SettingsGroup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -213,7 +213,7 @@ private fun ServiceTile(service: ImportServiceLink, chosen: Boolean, enabled: Bo
             )
         }
         if (chosen) {
-            Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = OctoColors.Accent, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(14.dp))
+            Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = OctoColors.Accent, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(14.dp))
         }
     }
 }
