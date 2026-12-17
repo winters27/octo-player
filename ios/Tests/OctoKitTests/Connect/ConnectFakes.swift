@@ -165,8 +165,12 @@ final class FakeConnect: ConnectTransport {
         return accept ? ConnectCommandReply(accepted: true, commandId: commandId) : ConnectCommandReply(errorCode: "target_offline")
     }
 
+    /// Told of each answer as it reaches the pretend server.
+    var onAck: (@MainActor () -> Void)?
+
     func ack(commandId: String, fromDeviceId: String?, ok: Bool, errorCode: String?, message: String?) async throws -> ConnectAckReply {
         acks.append((commandId, fromDeviceId, ok, errorCode))
+        onAck?()
         return ackAnswer
     }
 

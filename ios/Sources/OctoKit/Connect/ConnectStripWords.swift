@@ -97,11 +97,12 @@ public enum ConnectStripWords {
         }
     }
 
-    /// The words a refused or failed tap shows on the strip.
-    public static func notice(_ notice: OfferNotice, _ words: OctoCatalog) -> String {
+    /// The words a refused or failed tap shows on the strip: the music was to come `here` (this
+    /// device's name), from the device the notice names.
+    public static func notice(_ notice: OfferNotice, _ words: OctoCatalog, here: String) -> String {
         if let key = offerNoticeKey(notice.code) { return words.get(key, ["device": named(notice.device, words)]) }
         if let message = notice.message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty { return message }
-        return ConnectWords.moveFailed(words, notice.code, to: named(notice.device, words), from: named(notice.device, words))
+        return ConnectWords.moveFailed(words, notice.code, to: named(here, words), from: named(notice.device, words))
     }
 
     /// An Earlier row: the device over "{song} · {place} in · {age}".

@@ -94,6 +94,8 @@ public final class ConnectController {
     @ObservationIgnored public var transport: @MainActor () -> ConnectTransport?
     /// What this device does with a command from another device or the server.
     @ObservationIgnored public var onCommand: @MainActor (ConnectCommand) async -> ConnectResult
+    /// A command `onCommand` carried out has had its answer sent (or there was no server to send it to).
+    @ObservationIgnored public var onAnswered: @MainActor (ConnectCommand) -> Void = { _ in }
     @ObservationIgnored private let random: @MainActor () -> Double
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var running = false
@@ -389,6 +391,7 @@ public final class ConnectController {
             for await command in commands {
                 guard let self else { return }
                 let result = self.lateSelfMove(command) ? ConnectResult.failed(ConnectErrorCode.superseded) : await self.onCommand(command)
+                defer { self.onAnswered(command) }
                 guard !Task.isCancelled, let t = self.transport() else { continue }
                 let reply = try? await t.ack(commandId: command.commandId, fromDeviceId: command.fromDeviceId, ok: result.ok,
                                              errorCode: result.errorCode, message: result.message)

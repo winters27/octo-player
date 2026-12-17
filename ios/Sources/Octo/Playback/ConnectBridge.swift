@@ -115,6 +115,12 @@ final class ConnectBridge {
         shared?.state.personPlayed(newList: newList)
     }
 
+    /// A pause the person made here (on screen, the lock screen, Siri, the car): a Connect start
+    /// still loading here ends quietly, as Cancel would.
+    static func personPaused() {
+        shared?.state.personPaused()
+    }
+
     /// A start the system made (earbuds coming back): it never takes the music from another device.
     static func systemStarted() {
         shared?.state.systemStarted()
@@ -485,7 +491,7 @@ final class PhonePlayer: ConnectPlayer {
     }
 
     func play() { player.resume(byPerson: false) }
-    func pause() { player.pause() }
+    func pause() { player.pause(byPerson: false) }
     func pauseQuietly() { player.pauseQuietly() }
     func next() { player.step(forward: true, byPerson: false) }
     func previous() { player.step(forward: false, byPerson: false) }

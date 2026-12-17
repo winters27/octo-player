@@ -941,8 +941,11 @@ final class Player {
         return await ConnectBridge.systemResume() != SystemResume.none
     }
 
-    /// A queue coming back is paused anyway, so a pause never waits.
-    func pause() {
+    /// A queue coming back is paused anyway, so a pause never waits. `byPerson` is false for a
+    /// pause another device or Connect itself asked for; the person's own pause ends a Connect
+    /// start still loading here.
+    func pause(byPerson: Bool = true) {
+        if byPerson { ConnectBridge.personPaused() }
         waitingForConnection = false
         headset.forgetLoss()
         engine.pause()
@@ -960,6 +963,7 @@ final class Player {
 
     /// Nothing playing and nothing queued, as after signing out.
     func stop() {
+        ConnectBridge.personPaused()
         waitingForConnection = false
         stopPlaybackReports()
         tracker.flush()
@@ -1388,7 +1392,7 @@ final class Player {
     /// A pause the server asked for (another device has the music now): no queue is saved for it.
     func pauseQuietly() {
         if engine.playWhenReady { serverQueue.skipNextPauseSave() }
-        pause()
+        pause(byPerson: false)
     }
 
     /// Saves the queue on the server once, now, as this phone's, as after a move brought it here.

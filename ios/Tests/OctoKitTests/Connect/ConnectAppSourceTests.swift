@@ -46,15 +46,16 @@ import Testing
             let found = Self.bodies(name, in: player)
             #expect(!found.isEmpty, "Player.\(name) not found")
             for body in found {
-                for line in body.components(separatedBy: "\n") where line.contains("ConnectBridge.personPlayed(") {
-                    #expect(line.contains("if byPerson"), "Player.\(name) runs the person-play hook: \(line)")
+                for line in body.components(separatedBy: "\n")
+                where line.contains("ConnectBridge.personPlayed(") || line.contains("ConnectBridge.personPaused(") {
+                    #expect(line.contains("if byPerson"), "Player.\(name) runs a person hook: \(line)")
                 }
                 #expect(!body.contains(" load("), "Player.\(name) starts a list as the person's")
                 #expect(!body.contains("playStationsHere("), "Player.\(name) starts a station as the person's")
             }
         }
         for call in LaunchSourceTests.calls(of: "player.resume(", in: phone) + LaunchSourceTests.calls(of: "player.step(", in: phone)
-            + LaunchSourceTests.calls(of: "player.jump(", in: phone) {
+            + LaunchSourceTests.calls(of: "player.jump(", in: phone) + LaunchSourceTests.calls(of: "player.pause(", in: phone) {
             #expect(call.contains("byPerson: false"), "\(call)")
         }
         for name in ["step", "jump"] {
@@ -64,6 +65,28 @@ import Testing
         }
         let station = try SourceText.slice(phone, from: "func playStation(", to: "\n    }\n")
         #expect(station.contains("return await player.playStationFromConnect("))
+    }
+
+    @Test func thePersonsPauseAndStopEndAStartHereAndConnectsOwnPausesDoNot() throws {
+        let player = try Self.code("Octo/Player/Player.swift")
+        let pause = try SourceText.slice(player, from: "    func pause(byPerson: Bool = true) {", to: "\n    }\n")
+        #expect(pause.contains("if byPerson { ConnectBridge.personPaused() }"))
+        let stop = try SourceText.slice(player, from: "    func stop() {", to: "\n    }\n")
+        #expect(stop.contains("ConnectBridge.personPaused()"))
+        let quiet = try SourceText.slice(player, from: "    func pauseQuietly() {", to: "\n    }\n")
+        #expect(quiet.contains("pause(byPerson: false)"))
+        let bridge = try Self.code("Octo/Playback/ConnectBridge.swift")
+        let hook = try SourceText.slice(bridge, from: "    static func personPaused() {", to: "\n    }\n")
+        #expect(hook.contains("shared?.state.personPaused()"))
+        let phone = try SourceText.slice(bridge, from: "final class PhonePlayer: ConnectPlayer {", to: "\n}\n")
+        #expect(phone.contains("func pause() { player.pause(byPerson: false) }"))
+    }
+
+    @Test func theStripsNoticeNamesThisPhoneAsWhereTheMusicWasToCome() throws {
+        let views = try Self.code("Octo/Player/ConnectViews.swift")
+        #expect(views.contains("ConnectStripWords.notice($0, words, here: connect.state.deviceName())"))
+        let car = try Self.code("Octo/Playback/CarPlay.swift")
+        #expect(car.contains("ConnectStripWords.notice(notice, OctoStrings.shared.current, here: ConnectBridge.shared?.state.deviceName() ?? \"\")"))
     }
 
     @Test func aJumpFromAPauseIsThePersonsPlayAndTheUnplayableSongIsTold() throws {

@@ -519,7 +519,7 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
             await offers.tap(waitingAtMost: OfferRules.systemWaitCapMs)
             guard let self, !Task.isCancelled, !self.stopped else { return }
             if let notice = offers.notice {
-                self.showAlert(ConnectStripWords.notice(notice, OctoStrings.shared.current))
+                self.showAlert(ConnectStripWords.notice(notice, OctoStrings.shared.current, here: ConnectBridge.shared?.state.deviceName() ?? ""))
                 offers.clearNotice()
             } else if self.player.isPlaying {
                 await self.presentNowPlaying()

@@ -493,14 +493,17 @@ public final class ConnectOffers {
     }
 
     /// A start here began (a move to this device sent by `fromDeviceId`, or a take-here's plan
-    /// with nil): the strip shows it starting here, offers no Move here meanwhile, and its own
-    /// take-here no longer gives up.
+    /// with nil): the strip shows it starting here and offers no Move here meanwhile. When it is
+    /// this strip's own take-here (planned here, or a move this device asked for), the take-here
+    /// no longer gives up for want of a start.
     public func startBegan(from fromDeviceId: String?) {
         let me = controller.view.selfDeviceId
-        if moving == Self.here && (fromDeviceId == nil || (!me.isEmpty && fromDeviceId == me)) { takeStarted = true }
+        if moving == Self.here && (fromDeviceId == nil || (!me.isEmpty && fromDeviceId == me)) {
+            takeStarted = true
+            giveUp?.cancel()
+            giveUp = nil
+        }
         startInFlight = true
-        giveUp?.cancel()
-        giveUp = nil
         refresh()
     }
 
@@ -650,7 +653,7 @@ public final class ConnectOffers {
         let clock = time
         giveUp = Task { [weak self] in
             do { try await clock.sleep(ms: OfferRules.movingGiveUpMs) } catch { return }
-            guard let self, gen == self.generation, self.moving == Self.here, !self.startInFlight else { return }
+            guard let self, gen == self.generation, self.moving == Self.here, !self.takeStarted else { return }
             self.giveUpMove()
         }
         if !hasPlaces {

@@ -22,6 +22,8 @@ import Testing
         var leavings = 0
         var began: [String?] = []
         var ended: [ConnectResult] = []
+        /// The answers reaching the server and the starts ending for the app, in the order they happened.
+        var order: [String] = []
         var state: ConnectState!
 
         init() {
@@ -29,13 +31,22 @@ import Testing
                                  hooks: ConnectHooks(say: { [weak self] line, _, _ in self?.said.append(line) }, defaultName: { "iPhone" },
                                                      leaving: { [weak self] in self?.leavings += 1 },
                                                      startBegan: { [weak self] id in self?.began.append(id) },
-                                                     startEnded: { [weak self] result in self?.ended.append(result) }),
+                                                     startEnded: { [weak self] result in
+                                                         self?.ended.append(result)
+                                                         self?.order.append("ended")
+                                                     }),
                                  appVersion: "1.18.0", time: time, leaveGraceMs: 2_000, random: { 0.5 })
             state.strings = { OctoStrings.shared.forLocale(.en) }
             player.state = state
             player.clock = time
             player.time = time
             transport.clock = time
+            transport.onAck = { [weak self] in self?.order.append("ack") }
+        }
+
+        func expired(_ id: String, move moveId: String) {
+            transport.send(.command(ConnectCommand(id, from: nil, name: nil, serverNowMs: ConnectSlowStartTests.serverAt + time.monoMs(),
+                                                   .pauseSystem(reason: ConnectState.reasonExpired, byDeviceName: nil, commandId: moveId))))
         }
 
         var offers: ConnectOffers { state.offers }
@@ -72,7 +83,7 @@ import Testing
         }
 
         func words(_ notice: OfferNotice?) -> String? {
-            notice.map { ConnectStripWords.notice($0, OctoStrings.shared.forLocale(.en)) }
+            notice.map { ConnectStripWords.notice($0, OctoStrings.shared.forLocale(.en), here: "iPhone") }
         }
     }
 
@@ -335,6 +346,146 @@ import Testing
         #expect(r.player.stops == 0)
         #expect(r.player.quietPauses == 0)
         #expect(r.player.now.playing)
+    }
+
+    @Test func aLateExpiryAfterSoundPausesHere() async {
+        let r = Rig()
+        await r.online()
+        r.command("m", r.move())
+        await r.until(within: 2_000) { !r.transport.acks.isEmpty }
+        #expect(r.transport.acks.first?.ok == true)
+        r.expired("h1", move: "m9")
+        await r.time.advance(200)
+        #expect(r.player.quietPauses == 0, "an expiry for another move pauses nothing")
+        #expect(r.player.now.playing)
+        r.expired("h2", move: "m")
+        await r.time.advance(200)
+        #expect(r.player.quietPauses == 1)
+        #expect(!r.player.now.playing)
+        #expect(r.said.isEmpty)
+        r.player.play()
+        r.expired("h3", move: "m")
+        await r.time.advance(200)
+        #expect(r.player.quietPauses == 1, "the same expiry pauses once")
+    }
+
+    @Test func aLateExpiryAfterThePersonsOwnPlayPausesNothing() async {
+        let r = Rig()
+        await r.online()
+        r.command("m", r.move())
+        await r.until(within: 2_000) { !r.transport.acks.isEmpty }
+        r.state.personPlayed(newList: false)
+        r.expired("h1", move: "m")
+        await r.time.advance(200)
+        #expect(r.player.quietPauses == 0)
+        #expect(r.player.now.playing)
+    }
+
+    @Test func aPersonsPauseDuringAStartIsAQuietSuperseded() async {
+        let r = Rig()
+        r.player.sounds = false
+        await r.online()
+        r.command("m", r.move())
+        await drainMain()
+        await r.time.advance(4_000)
+        #expect(r.offers.offer == .moving(nil))
+        r.state.personPaused()
+        let spent = await r.until(within: 1_000) { !r.transport.acks.isEmpty }
+        #expect(spent <= 100)
+        #expect(r.transport.acks.first?.code == ConnectErrorCode.superseded)
+        #expect(r.player.stops == 1, "the start's queue goes")
+        #expect(!r.player.now.playing)
+        #expect(r.offers.offer != .moving(nil))
+        await r.time.advance(30_000)
+        #expect(r.said.isEmpty)
+        #expect(r.offers.notice == nil)
+        #expect(r.transport.acks.count == 1)
+
+        r.player.now = LocalNow(loaded: true, playing: true, queue: [LocalQueueItem("a")], index: 0)
+        r.state.personPaused()
+        await r.time.advance(500)
+        #expect(r.player.stops == 1, "a pause with no start in flight stops nothing")
+    }
+
+    @Test func cancelWhileTheLookupIsOutPlaysNothing() async {
+        for station in [false, true] {
+            let r = Rig()
+            let gate = ConnectGate()
+            r.player.lookupGate = gate
+            await r.online()
+            var load = r.move()
+            if station {
+                load.queueTrackIds = []
+                load.current = ConnectNowPlaying(kind: ConnectTrackKind.radio, stationId: "st1")
+            }
+            r.command("m", load)
+            await drainMain()
+            await r.time.advance(1_000)
+            #expect(r.offers.offer == .moving(nil))
+            r.offers.cancel()
+            let spent = await r.until(within: 1_000) { !r.transport.acks.isEmpty }
+            #expect(spent <= 100, "station \(station)")
+            #expect(r.transport.acks.first?.code == ConnectErrorCode.superseded, "station \(station)")
+            gate.open()
+            await r.time.advance(5_000)
+            #expect(r.player.played.isEmpty, "station \(station)")
+            #expect(!r.player.calls.contains { $0.hasPrefix("station") }, "station \(station)")
+            #expect(r.player.now.queue.isEmpty && !r.player.now.loaded, "station \(station)")
+            #expect(!r.player.now.playing, "station \(station)")
+            #expect(r.player.stops == 0, "station \(station)")
+            #expect(r.said.isEmpty, "station \(station)")
+        }
+    }
+
+    @Test func aMovesStartEndsForTheAppOnlyAfterItsAnswerIsSent() async {
+        let r = Rig()
+        await r.online()
+        r.command("m", r.move())
+        await r.until(within: 2_000) { !r.transport.acks.isEmpty }
+        await drainMain()
+        #expect(r.order == ["ack", "ended"])
+
+        let slow = Rig()
+        slow.player.sounds = false
+        await slow.online()
+        slow.command("m", slow.move())
+        await slow.until(within: 31_000) { !slow.transport.acks.isEmpty }
+        await drainMain()
+        #expect(slow.order == ["ack", "ended"])
+        #expect(slow.ended.first?.errorCode == ConnectErrorCode.targetSlow)
+    }
+
+    @Test func aLoadThatDoesNotPlayShowsNoStartAndSendsNoProgress() async {
+        let r = Rig()
+        await r.online()
+        var load = r.move()
+        load.play = false
+        r.command("m", load)
+        await r.until(within: 2_000) { !r.transport.acks.isEmpty }
+        #expect(r.transport.acks.first?.ok == true)
+        #expect(r.began.isEmpty)
+        #expect(r.ended.isEmpty)
+        #expect(r.transport.progresses.isEmpty)
+        #expect(r.offers.offer != .moving(nil))
+        #expect(r.player.played.first?.play == false)
+    }
+
+    @Test func aControllersFailedMoveSaysTheTargetsOwnWordsAndWhichDeviceTookTooLong() async {
+        let r = Rig()
+        await r.online(others: [ConnectDevice("pc", name: "Home PC")])
+        var told = ConnectTransferResult(ok: false, errorCode: "not_playable")
+        told.message = "That song is not available right now."
+        r.transport.transferAnswer = told
+        r.state.moveTo("pc")
+        await r.until(within: 1_000) { r.state.moving == nil }
+        r.transport.transferAnswer = ConnectTransferResult(ok: false, errorCode: "not_playable")
+        r.state.moveTo("pc")
+        await r.until(within: 1_000) { r.state.moving == nil }
+        r.transport.transferAnswer = ConnectTransferResult(ok: false, errorCode: ConnectErrorCode.targetSlow)
+        r.state.moveTo("pc")
+        await r.until(within: 1_000) { r.state.moving == nil }
+        #expect(r.said == ["That song is not available right now.", "Playback couldn't move to Home PC.",
+                           "Home PC took too long to start, so the music stayed where it was."])
     }
 
     // MARK: Away from the screen

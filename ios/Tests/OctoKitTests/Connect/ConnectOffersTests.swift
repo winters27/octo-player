@@ -165,8 +165,9 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         #expect(ConnectStripWords.lines(.none, en) == nil)
         let lost = RemoteLost(base: "x_pc", deviceId: "c_pc", name: "Home PC", trackId: "s1", title: "Nightcall", positionMs: 61_000)
         #expect(ConnectStripWords.lines(.lost(lost), en) == StripLines(title: "Home PC went offline", detail: "Nightcall · 1:01 in"))
-        #expect(ConnectStripWords.notice(OfferNotice(offerCantReach, device: "Home PC"), en) == "Can't reach your server. Try again in a moment.")
-        #expect(ConnectStripWords.notice(OfferNotice(ConnectErrorCode.noPlace, device: "Home PC"), en) == "The place on Home PC isn't saved anymore.")
+        #expect(ConnectStripWords.notice(OfferNotice(offerCantReach, device: "Home PC"), en, here: "iPhone") == "Can't reach your server. Try again in a moment.")
+        #expect(ConnectStripWords.notice(OfferNotice(ConnectErrorCode.noPlace, device: "Home PC"), en, here: "iPhone")
+            == "The place on Home PC isn't saved anymore.")
         let earlier = ConnectStripWords.earlier(gone, serverNowMs: Self.base + 120_000, en)
         #expect(earlier.title == "Home PC")
         #expect(earlier.detail == "Nightcall · 2:14 in · " + en.get("time.min_ago", ["count": "2"]))
@@ -395,7 +396,8 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         #expect(await r.until { r.transport.resumes.count == 1 })
         await r.time.advance(OfferRules.movingGiveUpMs + 100)
         #expect(r.offers.notice?.code == offerCantReach)
-        #expect(ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en)) == "Can't reach your server. Try again in a moment.")
+        #expect(ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en), here: "iPhone")
+            == "Can't reach your server. Try again in a moment.")
         #expect(!r.controller.selfMoveInFlight, "a late move from the take-here is refused")
         #expect(r.offers.offer != .moving(nil))
         gate.open()
@@ -480,7 +482,7 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         held.open()
         #expect(await r.until { r.offers.notice != nil })
         #expect(r.abandoned == 1, "a failure reply stops the start its take-here began")
-        #expect(ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en))
+        #expect(ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en), here: "iPhone")
             == "This device took too long to start, so the music stayed where it was.")
         r.offers.startEnded(.failed(ConnectErrorCode.targetSlow))
         r.transport.resumeGate = nil
@@ -488,11 +490,59 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         r.startsWith = .failed("not_playable", "This song can't play.")
         r.offers.tap()
         #expect(await r.until { r.offers.notice?.code == "not_playable" })
-        #expect(ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en)) == "This song can't play.")
+        #expect(ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en), here: "iPhone") == "This song can't play.")
         r.startsWith = .failed(ConnectErrorCode.superseded)
         r.offers.tap()
         #expect(await r.until { r.started.count == 2 && r.offers.offer != .moving(nil) })
         #expect(r.offers.notice == nil, "a newer play says nothing")
+    }
+
+    @Test func aTakeHereThatCannotPlayNeverNamesTheSourceAndShowsItsOwnWords() async {
+        let r = Rig()
+        let en = OctoStrings.shared.forLocale(.en)
+        await r.online([Self.pc(live: false, playing: false)])
+        r.transport.resumeAnswer = ConnectResumeReply(errorCode: "not_playable")
+        r.offers.tap()
+        #expect(await r.until { r.offers.notice != nil })
+        let bare = ConnectStripWords.notice(r.offers.notice!, en, here: "Ann's iPhone")
+        #expect(bare == "Playback couldn't move to Ann's iPhone.")
+        #expect(!bare.contains("Home PC"))
+        r.offers.clearNotice()
+        var told = ConnectResumeReply(errorCode: "not_playable")
+        told.message = "That song is not available right now."
+        r.transport.resumeAnswer = told
+        r.offers.tap()
+        #expect(await r.until { r.offers.notice != nil })
+        #expect(ConnectStripWords.notice(r.offers.notice!, en, here: "Ann's iPhone") == "That song is not available right now.")
+    }
+
+    @Test func aNoticeFromAStartHereWithNoWordsNamesThisPhone() async {
+        let r = Rig()
+        await r.online([Self.pc(live: false, playing: false)])
+        r.transport.resumeAnswer = ConnectResumeReply(ok: true, mode: ConnectResumeReply.local, action: ConnectLoadTransfer(queueTrackIds: ["s1"]))
+        r.startsWith = .failed("not_playable")
+        r.offers.tap()
+        #expect(await r.until { r.offers.notice != nil })
+        #expect(r.offers.notice?.device == nil)
+        let words = ConnectStripWords.notice(r.offers.notice!, OctoStrings.shared.forLocale(.en), here: "Ann's iPhone")
+        #expect(words == "Playback couldn't move to Ann's iPhone.")
+        #expect(!words.contains("Devices"))
+    }
+
+    @Test func anotherDevicesStartHereNeverCancelsThisStripsGiveUp() async {
+        let r = Rig()
+        await r.online([Self.pc(live: false, playing: false)])
+        let gate = ConnectGate()
+        r.transport.resumeGate = gate
+        r.offers.tap()
+        #expect(await r.until { r.transport.resumes.count == 1 })
+        await r.time.advance(1_000)
+        r.offers.startBegan(from: "c_tv")
+        await r.time.advance(OfferRules.movingGiveUpMs)
+        #expect(r.offers.notice?.code == offerCantReach, "nothing of this take-here started, so it gives up")
+        #expect(!r.controller.selfMoveInFlight)
+        r.offers.startEnded(.done)
+        gate.open()
     }
 
     @Test func notNowHidesTheListeningSessionThroughSongChangesUntilANewSession() async {

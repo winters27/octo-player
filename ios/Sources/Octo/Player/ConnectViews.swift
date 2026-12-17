@@ -106,7 +106,7 @@ struct ConnectOfferStrip: View {
 
     private func strip(_ words: OctoCatalog) -> some View {
         let lines = ConnectStripWords.lines(offer, words, savedAgeMs: savedAgeMs(), starting: offers.starting)
-        let notice = offers.notice.map { ConnectStripWords.notice($0, words) }
+        let notice = offers.notice.map { ConnectStripWords.notice($0, words, here: connect.state.deviceName()) }
         return HStack(alignment: .top, spacing: 12) {
             leading
             VStack(alignment: .leading, spacing: 2) {
