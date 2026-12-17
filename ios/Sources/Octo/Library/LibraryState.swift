@@ -202,16 +202,16 @@ final class LibraryState {
 
     // MARK: Playlists
 
-    /// The playlist added to last, while it is still there.
+    /// The playlist added to last, while it is still there and still accepts songs.
     var lastPlaylist: PlaylistSummary? {
-        recentPlaylists.first.flatMap { id in playlists.first { $0.id == id } }
+        recentPlaylists.first.flatMap { id in playlists.first { $0.id == id && ShortcutPlaylistAccess.canAdd($0) } }
     }
 
     /// Every playlist shown with this server that songs can go into, the three added to most
-    /// recently first. A family playlist the listener may only listen to, and an imported
-    /// playlist's copy, are left out.
+    /// recently first. A family playlist the listener may only listen to, an imported playlist's
+    /// copy, and read-only server playlists are left out.
     var pickablePlaylists: [PlaylistSummary] {
-        recentFirst(playlists.filter { !($0.family && !$0.familyMayAdd) && !$0.octoImport }, recent: recentPlaylists, id: \.id)
+        recentFirst(playlists.filter { ShortcutPlaylistAccess.canAdd($0) }, recent: recentPlaylists, id: \.id)
     }
 
     /// Whether songs found online go in the listener's playlists (a server listing octoPlaylistSongs).

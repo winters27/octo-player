@@ -283,6 +283,7 @@ public struct Playlist: Codable, Sendable, Hashable, Identifiable {
     public var octoUpkeep: Bool
     public var octoUpkeepKind: String?
     public var octoImport: Bool
+    public var octoSmart: Bool
     /// How many personal-library songs were hidden from this view because OwnerSeesMemberLibraries is off.
     public var octoHiddenPersonalCount: Int
     /// Only on `getPlaylist`.
@@ -290,7 +291,7 @@ public struct Playlist: Codable, Sendable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, comment, owner, songCount, duration, coverArt, readonly, octoList, octoNotice, octoCoverTitle, octoGroup, entry
-        case octoUpkeep, octoUpkeepKind, octoImport, octoHiddenPersonalCount
+        case octoUpkeep, octoUpkeepKind, octoImport, octoSmart, octoHiddenPersonalCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -310,6 +311,7 @@ public struct Playlist: Codable, Sendable, Hashable, Identifiable {
         octoUpkeep = c.bool(.octoUpkeep) ?? false
         octoUpkeepKind = c.string(.octoUpkeepKind)
         octoImport = c.bool(.octoImport) ?? false
+        octoSmart = c.bool(.octoSmart) ?? false
         octoHiddenPersonalCount = c.int(.octoHiddenPersonalCount) ?? 0
         entry = (try? c.decodeIfPresent([Song].self, forKey: .entry)) ?? []
     }

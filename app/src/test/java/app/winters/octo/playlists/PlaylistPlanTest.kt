@@ -124,29 +124,84 @@ class PlaylistPlanTest {
 
     // Which server playlists come over
 
-    private fun listed(id: String, owner: String? = "winters", readonly: Boolean = false) =
-        Playlist(id = id, name = id, owner = owner, readonly = readonly)
+    private fun listed(
+        id: String,
+        owner: String? = "winters",
+        readonly: Boolean = false,
+        public: Boolean = false,
+        octoGroup: String? = null,
+        octoList: String? = null,
+        octoSmart: Boolean = false,
+        duration: Int = 0,
+    ) = Playlist(
+        id = id,
+        name = id,
+        owner = owner,
+        public = public,
+        duration = duration,
+        readonly = readonly,
+        octoList = octoList,
+        octoGroup = octoGroup,
+        octoSmart = octoSmart,
+    )
 
     @Test
-    fun readOnlyStationsAndOtherPeoplesPlaylistsAreSkipped() {
+    fun smartAndPublicPlaylistsAreImportedWhileOctoListsStationsAndOthersPrivateAreSkipped() {
         val all = listOf(
             listed("mine"),
             listed("or7", readonly = true),
             listed("orStation"),
+            listed("or00000000000000000001", readonly = true),
+            listed("og00000000000000000002", readonly = true),
             listed("smart", readonly = true),
-            listed("theirs", owner = "someone"),
+            listed("nsp-file", owner = null, readonly = true),
+            listed("octo-smart", readonly = true, octoSmart = true),
+            listed("theirs-private", owner = "someone"),
+            listed("theirs-public", owner = "someone", public = true),
             listed("noOwner", owner = null),
             listed("orchestra"),
-            Playlist(id = "og1", name = "New Releases", owner = "winters", readonly = true, octoList = "newReleases"),
+            listed("og1", readonly = true, octoList = "newReleases"),
+            listed("liked-list", readonly = true, octoList = "liked"),
         )
-        val kept = importable(all, stationIds = setOf("orStation"), username = "Winters").map { it.id }
-        assertEquals(listOf("mine", "noOwner", "orchestra"), kept)
+        val kept = importable(all, stationIds = setOf("orStation", "or7"), username = "Winters").map { it.id }
+        assertEquals(listOf("mine", "smart", "nsp-file", "octo-smart", "theirs-public", "noOwner", "orchestra"), kept)
+    }
+
+    @Test
+    fun octoGroupMarkedListsAreNeverImportedAndDisableIdGuessing() {
+        val all = listOf(
+            listed("mine"),
+            listed("smart-nav", readonly = true),
+            listed("octo-smart", readonly = true, octoSmart = true),
+            listed("og00000000000000000001", readonly = true, octoGroup = "genre"),
+            listed("og00000000000000000002", readonly = true, octoGroup = "liked"),
+            listed("or00000000000000000003", readonly = true, octoGroup = "station"),
+            listed("og00000000000000000004", readonly = true),
+        )
+        assertEquals(listOf("mine", "smart-nav", "octo-smart", "og00000000000000000004"), importable(all, emptySet(), "winters").map { it.id })
+        assertTrue(stationSuspects(all).isEmpty())
     }
 
     @Test
     fun onlyUnmarkedPlaylistsThatLookLikeStationsAreSuspects() {
-        val all = listOf(listed("or1", readonly = true), listed("or2"), listed("abc"))
-        assertEquals(listOf("or2"), stationSuspects(all).map { it.id })
+        val all = listOf(
+            listed("or1", readonly = true),
+            listed("or2"),
+            listed("or00000000000000000001", readonly = true),
+            listed("orSmart", readonly = true, octoSmart = true),
+            listed("abc"),
+        )
+        assertEquals(listOf("or1", "or2"), stationSuspects(all).map { it.id })
+    }
+
+    @Test
+    fun isServerReadOnlyDistinguishesSmartPublicImportedAndFamilyLists() {
+        assertFalse(isServerReadOnly(listed("mine"), "winters"))
+        assertTrue(isServerReadOnly(listed("smart", readonly = true), "winters"))
+        assertTrue(isServerReadOnly(listed("octoSmart", readonly = false, octoSmart = true), "winters"))
+        assertTrue(isServerReadOnly(listed("theirsPublic", owner = "alex", public = true), "winters"))
+        assertTrue(isServerReadOnly(Playlist("imp", "imp", owner = "winters", readonly = true, octoImport = true), "winters"))
+        assertFalse(isServerReadOnly(listed("fam", owner = "Family", readonly = true), "winters"))
     }
 
     @Test
@@ -155,14 +210,15 @@ class PlaylistPlanTest {
     }
 
     @Test
-    fun theFamilysPlaylistsComeOverReadOnlyOnesToo() {
+    fun familySmartAndPublicPlaylistsComeOverButNotOthersPrivateOnes() {
         val all = listOf(
             listed("fam", owner = "Family"),
             listed("famRo", owner = "Family", readonly = true),
-            listed("theirs", owner = "sam"),
+            listed("theirsPrivate", owner = "sam"),
+            listed("theirsPublic", owner = "sam", public = true),
             listed("ownRo", owner = "alex", readonly = true),
         )
-        assertEquals(listOf("fam", "famRo"), importable(all, emptySet(), username = "alex").map { it.id })
+        assertEquals(listOf("fam", "famRo", "theirsPublic", "ownRo"), importable(all, emptySet(), username = "alex").map { it.id })
     }
 
     @Test
@@ -173,11 +229,15 @@ class PlaylistPlanTest {
     }
 
     @Test
-    fun aPullOnlyFamilyPlaylistFollowsTheServerEvenWhenEdited() {
-        val same = ServerPlaylist("s", "n", "old")
-        val link = LinkedPlaylist("l", "s", "n", edited = true, syncedName = "n", syncedStamp = "old", family = true, pullOnly = true)
-        assertEquals(PlaylistStep.Pull("l", "s", "old", keepName = false), planLinked(same, link))
-        assertNull(planLinked(same, link.copy(edited = false)))
+    fun aPullOnlyPlaylistFollowsTheServerOnStampNameOrLocalEdit() {
+        val same = ServerPlaylist("s", "n", "old|3|600")
+        val link = LinkedPlaylist("l", "s", "n", edited = true, syncedName = "n", syncedStamp = "old|3|600", family = false, pullOnly = true)
+        assertEquals(PlaylistStep.Pull("l", "s", "old|3|600", keepName = false), planLinked(same, link))
+        val quiet = link.copy(edited = false)
+        assertNull(planLinked(same, quiet))
+        assertEquals(PlaylistStep.Pull("l", "s", "old|3|750", keepName = false), planLinked(ServerPlaylist("s", "n", "old|3|750"), quiet))
+        assertEquals(PlaylistStep.Pull("l", "s", "old|3|600", keepName = false), planLinked(ServerPlaylist("s", "Renamed", "old|3|600"), quiet))
+        assertEquals(PlaylistStep.Remove("l"), planLinked(null, quiet))
     }
 
     @Test
@@ -189,12 +249,15 @@ class PlaylistPlanTest {
     }
 
     @Test
-    fun aNewPlaylistsCandidatesAreTheUsersOwnByThatName() {
+    fun aNewPlaylistsCandidatesAreTheUsersOwnWritableOnesByThatName() {
         val own = Playlist(id = "own", name = "Road trip", owner = "alex")
         val family = Playlist(id = "fam", name = "Road trip", owner = "Family")
-        val found = newestNamedCandidates(listOf(own, family), "Road trip", "alex", emptySet())
+        val smart = Playlist(id = "sm", name = "Road trip", owner = "alex", readonly = true, octoSmart = true)
+        val ro = Playlist(id = "ro", name = "Road trip", owner = "alex", readonly = true)
+        val pub = Playlist(id = "pub", name = "Road trip", owner = "sam", public = true)
+        val found = newestNamedCandidates(listOf(own, family, smart, ro, pub), "Road trip", "alex", emptySet())
         assertEquals(listOf("own"), found.map { it.id })
-        assertEquals(emptyList<Playlist>(), newestNamedCandidates(listOf(own, family), "Road trip", "alex", setOf("own")))
+        assertEquals(emptyList<Playlist>(), newestNamedCandidates(listOf(own, family, smart, ro, pub), "Road trip", "alex", setOf("own")))
     }
 
     @Test
@@ -293,9 +356,16 @@ class PlaylistPlanTest {
     }
 
     @Test
-    fun theStampFollowsTimeAndCount() {
+    fun theStampFollowsTimeCountAndReadOnlyDuration() {
         assertEquals("2026-09-26T10:00:00Z|12", stampOf("2026-09-26T10:00:00Z", 12))
+        assertEquals("2026-09-26T10:00:00Z|12|3600", stampOf("2026-09-26T10:00:00Z", 12, duration = 3600))
         assertEquals("|0", stampOf(null, 0))
+        assertEquals("2026-09-26T10:00:00Z", changedOf("2026-09-26T10:00:00Z|12|3600"))
+        assertNull(changedOf("|12|3600"))
+        val own = Playlist("m", "Mine", owner = "winters", songCount = 10, duration = 1200, changed = "t1")
+        val smart = Playlist("s", "Smart", owner = "winters", songCount = 10, duration = 1200, changed = "t1", readonly = true)
+        assertEquals("t1|10", playlistStamp(own, "winters"))
+        assertEquals("t1|10|1200", playlistStamp(smart, "winters"))
     }
 
     // Entries

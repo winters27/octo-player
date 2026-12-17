@@ -46,10 +46,11 @@ extension PlaylistRow {
     /// lists octoPlaylistSongs, so the listener's own playlist changed on both sides is pushed
     /// with the family rule.
     public func linked(ownRules: Bool = false) -> LinkedPlaylist? {
-        serverId.map {
+        let readOnly = octoImport || serverReadOnly
+        return serverId.map {
             LinkedPlaylist(id, $0, name, edited, syncedName, serverStamp, family: family,
-                           pullOnly: octoImport || (family && !familyMayAdd && !familyMayRemove),
-                           ownRules: ownRules && !family && !octoImport)
+                           pullOnly: readOnly || (family && !familyMayAdd && !familyMayRemove),
+                           ownRules: ownRules && !family && !readOnly)
         }
     }
 }
@@ -142,23 +143,40 @@ public final class PlaylistSteps {
             if let listed = try? await client.stations() { stations = Set(listed.map(\.id)) } else { stations = Set(suspects.map(\.id)) }
         }
         let keep = importable(all, stationIds: stations, username: server.username)
-        let kept = (try? await store.serverPlaylists(server.sourceId)) ?? []
+        var byId: [String: ServerPlaylistInfo] = [:]
+        for playlist in keep { byId[playlist.id] = playlist }
+        let readOnlyIds = Set(keep.filter { isServerReadOnly($0, username: server.username) }.map(\.id))
+        var kept = (try? await store.serverPlaylists(server.sourceId)) ?? []
+        // Sync pull-only flags before planning so a playlist that turned read-only on the server
+        // never plans a push or keepName write-back.
+        for i in kept.indices {
+            guard let serverId = kept[i].serverId, let playlist = byId[serverId] else { continue }
+            let readOnly = readOnlyIds.contains(serverId)
+            if playlist.octoImport != kept[i].octoImport {
+                try? await store.markImport(kept[i].id, playlist.octoImport)
+                kept[i].octoImport = playlist.octoImport
+            }
+            if readOnly != kept[i].serverReadOnly {
+                try? await store.markServerReadOnly(kept[i].id, readOnly)
+                kept[i].serverReadOnly = readOnly
+            }
+        }
         let keepIds = Set(keep.map(\.id))
         let steps = planPlaylists(
-            server: keep.map { ServerPlaylist($0.id, $0.name, stampOf($0.changed, $0.songCount)) },
+            server: keep.map { ServerPlaylist($0.id, $0.name, playlistStamp($0, username: server.username)) },
             others: Set(all.map(\.id)).subtracting(keepIds),
             linked: kept.compactMap { $0.linked(ownRules: server.playlistSongs) },
             waiting: kept.filter { $0.serverId == nil }.map(\.id),
             deleted: deleted)
-        for step in steps { try? await run(server, step) }
-        var byId: [String: ServerPlaylistInfo] = [:]
-        for playlist in keep { byId[playlist.id] = playlist }
+        for step in steps { try? await run(server, step, readOnlyIds: readOnlyIds) }
         for row in (try? await store.serverPlaylists(server.sourceId)) ?? [] {
             guard let serverId = row.serverId, let playlist = byId[serverId] else { continue }
             if playlist.octoNotice != row.octoNotice { try? await store.markNotice(row.id, notice: playlist.octoNotice) }
             let upkeep = upkeepMark(playlist.octoUpkeep, kind: playlist.octoUpkeepKind)
             if upkeep != row.upkeep { try? await store.markUpkeep(row.id, upkeep: upkeep) }
             if playlist.octoImport != row.octoImport { try? await store.markImport(row.id, playlist.octoImport) }
+            let readOnly = readOnlyIds.contains(serverId)
+            if readOnly != row.serverReadOnly { try? await store.markServerReadOnly(row.id, readOnly) }
         }
         // Which of them the server lists as the family's, and what this listener may do with each.
         let familyRows = keep.filter { isFamilyPlaylist(owner: $0.owner, username: server.username, octoFamily: $0.octoFamily) }
@@ -179,10 +197,10 @@ public final class PlaylistSteps {
         }
     }
 
-    public func run(_ server: PlaylistServer, _ step: PlaylistStep) async throws {
+    public func run(_ server: PlaylistServer, _ step: PlaylistStep, readOnlyIds: Set<String> = []) async throws {
         switch step {
         case .importing(let serverId, let stamp):
-            try await importPlaylist(server, serverId, stamp)
+            try await importPlaylist(server, serverId, stamp, listedReadOnly: readOnlyIds.contains(serverId))
         case .pull(let localId, let serverId, let stamp, let keepName):
             try await pull(server, localId, serverId, stamp, keepName)
         case .push(let localId, _):
@@ -238,7 +256,7 @@ public final class PlaylistSteps {
     /// failure part way (a full disk) leaves the step for the next turn.
     public func ensureBase(_ server: PlaylistServer) async throws {
         guard server.playlistSongs, !(try await store.baseSeeded(server.sourceId)) else { return }
-        for row in try await store.serverPlaylists(server.sourceId) where !row.family && !row.octoImport && row.serverId != nil {
+        for row in try await store.serverPlaylists(server.sourceId) where !row.family && !row.octoImport && !row.serverReadOnly && row.serverId != nil {
             if row.syncedAt == row.updatedAt {
                 let songs = try await songsToSend(server, row.id, outside: true)
                 await seeding(row.id)
@@ -255,15 +273,16 @@ public final class PlaylistSteps {
     /// Makes a phone copy of a server playlist. A copy left on the phone by an earlier sign-in,
     /// with the same name and songs, is linked again instead of made twice (its folder placement
     /// going to the server with it); an imported playlist's copy is never one's twin.
-    private func importPlaylist(_ server: PlaylistServer, _ serverId: String, _ stamp: String) async throws {
+    private func importPlaylist(_ server: PlaylistServer, _ serverId: String, _ stamp: String, listedReadOnly: Bool = false) async throws {
         let full = try await server.client.fullPlaylist(serverId)
         guard let rows = await rowsOf(full) else { return }
         let isFamily = isFamilyPlaylist(owner: full.owner, username: server.username, octoFamily: full.octoFamily)
+        let readOnly = listedReadOnly || isServerReadOnly(full, username: server.username)
         let access = isFamily
             ? full.access(username: server.username, me: await familyPlan(), removesById: server.familyRules) : PlaylistAccess()
         let songs = syncedSongsText(full.entry.map(\.id))
         let upkeep = upkeepMark(full.octoUpkeep, kind: full.octoUpkeepKind)
-        if !full.octoImport {
+        if !full.octoImport && !readOnly {
             for playlist in try await store.phonePlaylists() where playlist.name == full.name {
                 guard try await store.playlistItems(playlist.id).map(\.trackId) == rows.map(\.trackId) else { continue }
                 if try await store.linkPlaylist(playlist.id, serverId: serverId, sourceId: server.sourceId, syncedAt: playlist.updatedAt,
@@ -286,7 +305,8 @@ public final class PlaylistSteps {
         let row = PlaylistRow(id: id, name: full.name, createdAt: min(epochMs(full.created) ?? at, at), updatedAt: at,
                               serverId: serverId, sourceId: server.sourceId, syncedAt: at, syncedName: full.name, serverStamp: stamp,
                               family: isFamily, syncedSongs: songs, familyMayAdd: access.add, familyMayRemove: access.remove,
-                              familyMayRename: access.rename, familyMayDelete: access.delete, upkeep: upkeep, octoImport: full.octoImport)
+                              familyMayRename: access.rename, familyMayDelete: access.delete, upkeep: upkeep, octoImport: full.octoImport,
+                              serverReadOnly: readOnly)
         try await store.insertServerPlaylist(row, items: await items(id, rows))
     }
 
@@ -334,11 +354,18 @@ public final class PlaylistSteps {
             return
         }
         let client = server.client
-        let listed = try await client.fullPlaylists().first { $0.id == serverId }
-            .map { ServerPlaylist($0.id, $0.name, stampOf($0.changed, $0.songCount)) }
-        // An imported playlist's copy only follows the server.
-        if linked.pullOnly {
-            if let step = planLinked(listed, linked) { try await run(server, step) }
+        let listing = try await client.fullPlaylists().first { $0.id == serverId }
+        let listed = listing.map { ServerPlaylist($0.id, $0.name, playlistStamp($0, username: server.username)) }
+        let liveReadOnly = listing.map { isServerReadOnly($0, username: server.username) } ?? false
+        if listing != nil && liveReadOnly != playlist.serverReadOnly {
+            try? await store.markServerReadOnly(playlist.id, liveReadOnly)
+        }
+        // An imported or read-only server playlist only follows the server.
+        if linked.pullOnly || liveReadOnly {
+            var effective = linked
+            effective.pullOnly = true
+            effective.ownRules = false
+            if let step = planLinked(listed, effective) { try await run(server, step) }
             return
         }
         guard let listed, listed.stamp == playlist.serverStamp else {
@@ -529,7 +556,7 @@ public final class PlaylistSteps {
         var listed = known
         if listed == nil {
             listed = try await server.client.fullPlaylists().first { $0.id == serverId }
-                .map { ServerPlaylist($0.id, $0.name, stampOf($0.changed, $0.songCount)) }
+                .map { ServerPlaylist($0.id, $0.name, playlistStamp($0, username: server.username)) }
         }
         guard let listed else { return }
         let rows = try await store.playlistItems(playlist.id)
@@ -558,7 +585,7 @@ public final class PlaylistSteps {
         let serverId: String
         if let id = made?.id { serverId = id } else if let named = try await newestNamed(server, playlist.name) { serverId = named } else { return }
         // Linked at once, so a failure from here on can never make it twice.
-        let first = made.map { stampOf($0.changed, $0.songCount) } ?? ""
+        let first = made.map { playlistStamp($0, username: server.username) } ?? ""
         if try await store.linkPlaylist(playlist.id, serverId: serverId, sourceId: server.sourceId, syncedAt: playlist.updatedAt,
                                         name: playlist.name, stamp: first, placingIn: server.account, at: now()) {
             foldersChanged()
@@ -629,7 +656,7 @@ public final class PlaylistSteps {
 
     /// The playlist's stamp as the server lists it now, or nil when the server no longer lists it.
     private func listingStamp(_ server: PlaylistServer, _ serverId: String) async throws -> String? {
-        try await server.client.fullPlaylists().first { $0.id == serverId }.map { stampOf($0.changed, $0.songCount) }
+        try await server.client.fullPlaylists().first { $0.id == serverId }.map { playlistStamp($0, username: server.username) }
     }
 
     /// For a server too old to answer with the playlist it made: the newest one of the user's by

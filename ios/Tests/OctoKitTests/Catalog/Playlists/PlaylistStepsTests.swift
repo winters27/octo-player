@@ -14,6 +14,12 @@ final class PlaylistOcto: @unchecked Sendable {
         var songs: [String]
         var changed: Int
         var octoImport = false
+        var readonly = false
+        var octoSmart = false
+        var owner = "winters"
+        var isPublic = false
+        var duration: Int? = nil
+        var omitReadonlyInGetPlaylist = false
     }
 
     private let lock = NSLock()
@@ -31,6 +37,8 @@ final class PlaylistOcto: @unchecked Sendable {
     func skipping(_ ids: Set<String>) { lock.withLock { skip = ids } }
 
     func refuseNextReplace() { lock.withLock { refuseNext = true } }
+
+    func remove(_ id: String) { lock.withLock { mixes.removeValue(forKey: id) } }
 
     func reply(_ request: FakeServer.Request) -> FakeServer.Reply? {
         lock.withLock {
@@ -85,7 +93,11 @@ final class PlaylistOcto: @unchecked Sendable {
 
     private static func row(_ id: String, _ mix: Mix, songs: Bool) -> String {
         let entry = songs ? #","entry":["# + mix.songs.map(song).joined(separator: ",") + "]" : ""
-        return #"{"id":"\#(id)","name":"\#(mix.name)","owner":"winters","songCount":\#(mix.songs.count),"changed":"\#(stamp(mix.changed))","readonly":\#(mix.octoImport),"octoImport":\#(mix.octoImport)\#(entry)}"#
+        let dur = mix.duration ?? (mix.songs.count * 200)
+        let ro = (mix.octoImport || mix.readonly) && !(songs && mix.omitReadonlyInGetPlaylist)
+        let smart = mix.octoSmart ? #","octoSmart":true"# : ""
+        let pub = mix.isPublic ? #","public":true"# : ""
+        return #"{"id":"\#(id)","name":"\#(mix.name)","owner":"\#(mix.owner)","songCount":\#(mix.songs.count),"duration":\#(dur),"changed":"\#(stamp(mix.changed))","readonly":\#(ro),"octoImport":\#(mix.octoImport)\#(smart)\#(pub)\#(entry)}"#
     }
 
     private static func song(_ id: String) -> String {
@@ -310,7 +322,77 @@ final class PlaylistOcto: @unchecked Sendable {
         #expect(try await store.playlist("twin")?.serverId == nil)
         let summary = try #require(summarize([copy], []).first)
         #expect(summary.octoImport)
+        #expect(summary.serverReadOnly)
         #expect(summary.placeKey == "oi1234567890123456789A")
+    }
+
+    @Test func smartAndPublicPlaylistsSyncPullOnlyRefreshDynamicallyNeverPushAndDeleteCleanly() async throws {
+        let store = try CatalogStore(path: ":memory:")
+        // Local playlist with identical name and songs must NOT twin-link with the smart playlist.
+        try await store.insertServerPlaylist(PlaylistRow(id: "local-twin", name: "Top Played", createdAt: 1, updatedAt: 1),
+                                             items: [PlaylistItem(playlistId: "local-twin", trackId: "s:a", relinkKey: "", position: 0)])
+        octo.set("smart-1", .init(name: "Top Played", songs: ["a"], changed: 1, readonly: true, duration: 200, omitReadonlyInGetPlaylist: true))
+        octo.set("pub-1", .init(name: "Alex Favorites", songs: ["b"], changed: 1, owner: "alex", isPublic: true, duration: 210))
+        let steps = makeSteps(store, Told())
+        await steps.reconcile(signedIn(), deleted: [])
+
+        let smart = try #require(try await store.serverPlaylists("s").first { $0.serverId == "smart-1" })
+        #expect(smart.id != "local-twin")
+        #expect(smart.serverReadOnly)
+        #expect(!smart.octoImport)
+        #expect(smart.linked(ownRules: true)?.pullOnly == true)
+        #expect(smart.linked(ownRules: true)?.ownRules == false)
+        #expect(try await store.playlist("local-twin")?.serverId == nil)
+        #expect(try await store.playlistItems(smart.id).map(\.serverSongId) == ["a"])
+
+        let pub = try #require(try await store.serverPlaylists("s").first { $0.serverId == "pub-1" })
+        #expect(pub.serverReadOnly)
+
+        // Fixed-limit smart playlist swaps its song while songCount and changed stay the same (only duration changes).
+        octo.set("smart-1", .init(name: "Top Played", songs: ["c"], changed: 1, readonly: true, duration: 315, omitReadonlyInGetPlaylist: true))
+        await steps.reconcile(signedIn(), deleted: [])
+        #expect(try await store.playlistItems(smart.id).map(\.serverSongId) == ["c"])
+
+        // Attempting to send a locally touched read-only playlist never writes to the server and pulls instead.
+        try await store.renamePlaylist(smart.id, name: "Hacked", now: smart.updatedAt + 10)
+        let editedSmart = try #require(try await store.playlist(smart.id))
+        let callsBefore = server.requests.count
+        try await steps.send(signedIn(), editedSmart)
+        let writeCalls = server.requests.dropFirst(callsBefore).filter { $0.endpoint == "createPlaylist" || $0.endpoint == "updatePlaylist" }
+        #expect(writeCalls.isEmpty)
+        #expect(try await store.playlist(smart.id)?.name == "Top Played")
+
+        // Removing the smart playlist on the server deletes the local mirror cleanly.
+        octo.remove("smart-1")
+        await steps.reconcile(signedIn(), deleted: [])
+        #expect(try await store.playlist(smart.id) == nil)
+
+        // Unlinking resets serverReadOnly so a phone-only copy is never stuck read-only.
+        try await store.unlinkPlaylist(pub.id)
+        let unlinked = try #require(try await store.playlist(pub.id))
+        #expect(unlinked.serverId == nil)
+        #expect(!unlinked.serverReadOnly)
+    }
+
+    @Test func aWritablePlaylistThatBecomesReadOnlyNeverPushesPendingEdits() async throws {
+        let store = try CatalogStore(path: ":memory:")
+        octo.set("pl-flip", .init(name: "Mix", songs: ["a"], changed: 1))
+        let steps = makeSteps(store, Told())
+        await steps.reconcile(signedIn(), deleted: [])
+        let row = try #require(try await store.serverPlaylists("s").first { $0.serverId == "pl-flip" })
+        #expect(!row.serverReadOnly)
+
+        // Local offline edit while server turns it read-only.
+        try await store.renamePlaylist(row.id, name: "Offline Rename", now: row.updatedAt + 10)
+        octo.set("pl-flip", .init(name: "Mix", songs: ["a", "b"], changed: 2, readonly: true, duration: 400))
+        let callsBefore = server.requests.count
+        await steps.reconcile(signedIn(), deleted: [])
+        let writeCalls = server.requests.dropFirst(callsBefore).filter { $0.endpoint == "createPlaylist" || $0.endpoint == "updatePlaylist" }
+        #expect(writeCalls.isEmpty)
+        let after = try #require(try await store.playlist(row.id))
+        #expect(after.serverReadOnly)
+        #expect(after.name == "Mix")
+        #expect(try await store.playlistItems(row.id).map(\.serverSongId) == ["a", "b"])
     }
 
     // MARK: A-T3, the one-time base step
@@ -328,6 +410,11 @@ final class PlaylistOcto: @unchecked Sendable {
         ])
         try await store.insertServerPlaylist(row("edited", updated: 3, base: "stale"), items: [])
         try await store.insertServerPlaylist(row("family", updated: 2, family: true, base: "f"), items: [])
+        try await store.insertServerPlaylist(PlaylistRow(id: "smart", name: "Smart", createdAt: 1, updatedAt: 2, serverId: "sv-smart",
+                                                         sourceId: "s", syncedAt: 2, syncedName: "Smart", serverStamp: "x|1|200",
+                                                         serverReadOnly: true), items: [
+            PlaylistItem(playlistId: "smart", trackId: "s:a", relinkKey: "", position: 0, serverSongId: "a"),
+        ])
         try await store.insertServerPlaylist(row("other", updated: 2, source: "t", base: "o"), items: [])
         let seen = Told()
         let steps = makeSteps(store, Told())
@@ -336,6 +423,7 @@ final class PlaylistOcto: @unchecked Sendable {
         #expect(try await store.playlist("clean")?.syncedSongs == "ext-1\na", "outside ids for outside rows")
         #expect(try await store.playlist("edited")?.syncedSongs == nil, "an edited row keeps no base")
         #expect(try await store.playlist("family")?.syncedSongs == "f", "a family row keeps its own base")
+        #expect(try await store.playlist("smart")?.syncedSongs == nil, "a read-only server playlist is never base-seeded")
         #expect(try await store.playlist("other")?.syncedSongs == "o", "only the signed-in server's rows")
         #expect(try await store.baseSeeded("s"))
         #expect(seen.words == ["clean"])

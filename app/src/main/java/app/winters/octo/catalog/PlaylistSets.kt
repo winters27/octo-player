@@ -677,7 +677,7 @@ interface PlaylistSetDao {
     @Query(
         """
         UPDATE playlist SET baseSet = :to, syncedSongsKept = 1, syncedSongs = NULL
-        WHERE id = :playlistId AND baseSet = :from AND itemSet >= 0 AND family = 0
+        WHERE id = :playlistId AND baseSet = :from AND itemSet >= 0 AND family = 0 AND octoImport = 0 AND serverReadOnly = 0
           AND updatedAt = :updatedAt AND syncedAt IS :syncedAt AND serverId IS :serverId AND sourceId IS :sourceId
         """,
     )
@@ -773,7 +773,8 @@ interface PlaylistSetDao {
         """
         UPDATE playlist SET serverId = NULL, sourceId = NULL, syncedAt = NULL, syncedName = NULL, serverStamp = NULL,
             octoNotice = NULL, syncedSongs = NULL, syncedSongsKept = 0, family = 0,
-            familyMayAdd = 0, familyMayRemove = 0, familyMayRename = 0, familyMayDelete = 0, baseSet = :baseSet
+            familyMayAdd = 0, familyMayRemove = 0, familyMayRename = 0, familyMayDelete = 0,
+            upkeep = 0, upkeepKind = NULL, octoImport = 0, serverReadOnly = 0, baseSet = :baseSet
         WHERE id = :playlistId
         """,
     )
@@ -783,7 +784,8 @@ interface PlaylistSetDao {
         """
         UPDATE playlist SET serverId = NULL, sourceId = NULL, syncedAt = NULL, syncedName = NULL, serverStamp = NULL,
             syncedSongs = NULL, syncedSongsKept = 0, family = 0,
-            familyMayAdd = 0, familyMayRemove = 0, familyMayRename = 0, familyMayDelete = 0, baseSet = :baseSet
+            familyMayAdd = 0, familyMayRemove = 0, familyMayRename = 0, familyMayDelete = 0,
+            upkeep = 0, upkeepKind = NULL, octoImport = 0, serverReadOnly = 0, baseSet = :baseSet
         WHERE id = :playlistId AND sourceId = :sourceId
         """,
     )
@@ -793,7 +795,8 @@ interface PlaylistSetDao {
         """
         UPDATE playlist SET serverId = NULL, sourceId = NULL, syncedAt = NULL, syncedName = NULL, serverStamp = NULL,
             syncedSongs = NULL, syncedSongsKept = 0, family = 0,
-            familyMayAdd = 0, familyMayRemove = 0, familyMayRename = 0, familyMayDelete = 0, baseSet = :baseSet
+            familyMayAdd = 0, familyMayRemove = 0, familyMayRename = 0, familyMayDelete = 0,
+            upkeep = 0, upkeepKind = NULL, octoImport = 0, serverReadOnly = 0, baseSet = :baseSet
         WHERE id = :playlistId AND sourceId IS NOT NULL AND sourceId NOT IN (:kept)
         """,
     )

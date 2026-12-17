@@ -202,6 +202,7 @@ class PlaylistSync @Inject constructor(
     // A playlist was deleted on the phone. One kept with the server is
     // deleted there too, now or after the next copy.
     fun deleted(playlist: PlaylistEntity) {
+        if (playlist.octoImport || playlist.serverReadOnly) return
         val serverId = playlist.serverId ?: return
         scope.launch {
             val server = signedIn() ?: return@launch
@@ -248,31 +249,46 @@ class PlaylistSync @Inject constructor(
             answerOf { client.radioStations() }?.mapTo(HashSet()) { it.id } ?: suspects.mapTo(HashSet()) { it.id }
         }
         val keep = importable(all, stations, client.username)
+        val marked = keep.associateBy { it.id }
+        val readOnlyIds = keep.filter { isServerReadOnly(it, client.username) }.mapTo(HashSet()) { it.id }
         // The listener's family details, read once, and only when a family playlist is there.
         val me = if (keep.any { isFamilyPlaylist(it.owner, client.username, it.octoFamily) }) family.plan() else null
-        val kept = user.serverPlaylists(server.sourceId)
+        // Sync pull-only flags before planning so a playlist that turned read-only on the server
+        // never plans a push or keepName write-back.
+        val kept = user.serverPlaylists(server.sourceId).map { row ->
+            val playlist = row.serverId?.let(marked::get) ?: return@map row
+            val readOnly = playlist.id in readOnlyIds
+            if (playlist.octoImport != row.octoImport) user.markImport(row.id, playlist.octoImport)
+            if (readOnly != row.serverReadOnly) user.markServerReadOnly(row.id, readOnly)
+            if (playlist.octoImport != row.octoImport || readOnly != row.serverReadOnly) {
+                row.copy(octoImport = playlist.octoImport, serverReadOnly = readOnly)
+            } else {
+                row
+            }
+        }
         val steps = planPlaylists(
-            server = keep.map { ServerPlaylist(it.id, it.name, stampOf(it.changed, it.songCount)) },
+            server = keep.map { ServerPlaylist(it.id, it.name, playlistStamp(it, client.username)) },
             others = all.mapTo(HashSet()) { it.id } - keep.mapTo(HashSet()) { it.id },
             linked = kept.mapNotNull { it.linked(ownRules = server.playlistSongs) },
             waiting = kept.filter { it.serverId == null }.map { it.id },
             deleted = store.deleted(server.account),
         )
         val counts = all.associate { it.id to it.songCount }
-        val failed = steps.count { failureOf { this.steps.run(server, it, me, counts) } != null }
+        val failed = steps.count { failureOf { this.steps.run(server, it, me, counts, readOnlyIds) } != null }
         val notices = keep.associate { it.id to it.octoNotice }
         for (row in user.serverPlaylists(server.sourceId)) {
             val notice = row.serverId?.let(notices::get)
             if (row.serverId != null && notice != row.octoNotice) user.markNotice(row.id, notice)
         }
-        // Octo's library upkeep lists and imported playlists' copies, as the server marks them.
-        val marked = keep.associateBy { it.id }
+        // Octo's library upkeep lists, imported playlists, and read-only server playlists.
         for (row in user.serverPlaylists(server.sourceId)) {
             val playlist = row.serverId?.let(marked::get) ?: continue
             if (playlist.octoUpkeep != row.upkeep || playlist.octoUpkeepKind != row.upkeepKind) {
                 user.markUpkeep(row.id, playlist.octoUpkeep, playlist.octoUpkeepKind)
             }
             if (playlist.octoImport != row.octoImport) user.markImport(row.id, playlist.octoImport)
+            val readOnly = playlist.id in readOnlyIds
+            if (readOnly != row.serverReadOnly) user.markServerReadOnly(row.id, readOnly)
         }
         // Which of them the server lists as the family's, and what the
         // listener may do with each.

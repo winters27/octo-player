@@ -7,10 +7,13 @@ import app.winters.octo.ui.menu.CollectionAction
 import app.winters.octo.ui.menu.playlistActions
 import app.winters.octo.ui.playlist.PickerGroups
 import app.winters.octo.ui.playlist.deletes
+import app.winters.octo.ui.playlist.deletesHere
 import app.winters.octo.ui.playlist.fileable
 import app.winters.octo.ui.playlist.placeKey
 import app.winters.octo.ui.playlist.renames
+import app.winters.octo.ui.playlist.renamesHere
 import app.winters.octo.ui.playlist.takesSongs
+import app.winters.octo.ui.playlist.takesSongsHere
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,6 +54,37 @@ class ImportRowsTest {
         assertTrue(CollectionAction.MoveToFolder in actions)
         val groups = PickerGroups.build(listOf(copy, own).filter { it.takesSongs }, { it.id }, { it.placeKey }, { it.name }, { it.upkeep }, { false }, emptyList(), null, false)
         assertEquals("not in the picker", listOf("q"), groups.flatMap { g -> g.items.map { it.id } })
+    }
+
+    @Test
+    fun aReadOnlySmartOrPublicPlaylistCanBePlayedAndFiledButNeverEditedOrPickedForAdding() {
+        val smart = PlaylistSummary("s", "Top Rated", 10, 2_000_000L, emptyList(), onServer = true, serverId = "smart-uuid", serverReadOnly = true)
+        val own = PlaylistSummary("q", "Mine", 3, 600_000L, emptyList(), onServer = true, serverId = "srvQ")
+        assertTrue(smart.fileable)
+        assertEquals("smart-uuid", smart.placeKey)
+        assertFalse(smart.takesSongs)
+        assertFalse(smart.renames)
+        assertFalse(smart.deletes)
+        val actions = playlistActions(empty = false, renames = smart.renames, deletes = smart.deletes, moves = smart.fileable, isPublic = null)
+        assertTrue(CollectionAction.Play in actions)
+        assertTrue(CollectionAction.Shuffle in actions)
+        assertTrue(CollectionAction.PinToHome in actions)
+        assertTrue(CollectionAction.MoveToFolder in actions)
+        assertTrue(CollectionAction.Duplicate in actions)
+        assertFalse(CollectionAction.Rename in actions)
+        assertFalse(CollectionAction.Delete in actions)
+        assertFalse(CollectionAction.MakePublic in actions)
+        assertFalse(CollectionAction.MakePrivate in actions)
+        val groups = PickerGroups.build(listOf(smart, own).filter { it.takesSongs }, { it.id }, { it.placeKey }, { it.name }, { it.upkeep }, { false }, emptyList(), null, false)
+        assertEquals("excluded from add-to-playlist picker", listOf("q"), groups.flatMap { g -> g.items.map { it.id } })
+
+        val entity = PlaylistEntity("s", "Top Rated", 1, 2, serverId = "smart-uuid", sourceId = "server:h", syncedAt = 2, serverReadOnly = true)
+        assertFalse(entity.takesSongsHere)
+        assertFalse(entity.renamesHere)
+        assertFalse(entity.deletesHere)
+        val linked = entity.linked(ownRules = true)!!
+        assertTrue(linked.pullOnly)
+        assertFalse(linked.ownRules)
     }
 
     @Test

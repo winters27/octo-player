@@ -101,11 +101,12 @@ class PlaylistSongsAnswersTest {
     }
 
     @Test
-    fun theUpkeepAndImportMarksAreRead() = runTest {
-        ok(""","playlists":{"playlist":[{"id":"a","name":"Review","octoUpkeep":true,"octoUpkeepKind":"notice"},{"id":"b","name":"Imported","readonly":true,"octoImport":true},{"id":"c","name":"Mine"}]}""")
+    fun theUpkeepImportAndSmartMarksAreRead() = runTest {
+        ok(""","playlists":{"playlist":[{"id":"a","name":"Review","octoUpkeep":true,"octoUpkeepKind":"notice"},{"id":"b","name":"Imported","readonly":true,"octoImport":true},{"id":"c","name":"Deep Cuts","readonly":true,"octoSmart":true},{"id":"d","name":"Mine"}]}""")
         val rows = client().playlists()
-        assertEquals(listOf(true, false, false), rows.map { it.octoUpkeep })
-        assertEquals(listOf("notice", null, null), rows.map { it.octoUpkeepKind })
-        assertEquals(listOf(false, true, false), rows.map { it.octoImport })
+        assertEquals(listOf(true, false, false, false), rows.map { it.octoUpkeep })
+        assertEquals(listOf("notice", null, null, null), rows.map { it.octoUpkeepKind })
+        assertEquals(listOf(false, true, false, false), rows.map { it.octoImport })
+        assertEquals(listOf(false, false, true, false), rows.map { it.octoSmart })
     }
 }

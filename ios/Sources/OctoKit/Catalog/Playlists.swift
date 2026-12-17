@@ -24,17 +24,21 @@ public struct PlaylistSummary: Sendable, Hashable, Identifiable {
     public var familyMayDelete: Bool
     /// Its id on the server, once it is there, which its folder placement goes by.
     public var serverId: String?
-    /// One of Octo's library upkeep lists, by kind (UpkeepKind), and an imported playlist's copy.
+    /// One of Octo's library upkeep lists, by kind (UpkeepKind), an imported playlist's copy, and
+    /// whether the server playlist is read-only (smart, file-backed, or another user's public list).
     public var upkeep: String?
     public var octoImport: Bool
+    public var serverReadOnly: Bool
 
     public init(id: String, name: String, songCount: Int, durationMs: Int64, covers: [String], onServer: Bool = false,
                 createdAt: Int64 = 0, updatedAt: Int64 = 0, octoNotice: String? = nil, family: Bool = false,
                 familyMayAdd: Bool = false, familyMayRemove: Bool = false, familyMayRename: Bool = false,
-                familyMayDelete: Bool = false, serverId: String? = nil, upkeep: String? = nil, octoImport: Bool = false) {
+                familyMayDelete: Bool = false, serverId: String? = nil, upkeep: String? = nil, octoImport: Bool = false,
+                serverReadOnly: Bool = false) {
         self.serverId = serverId
         self.upkeep = upkeep
         self.octoImport = octoImport
+        self.serverReadOnly = serverReadOnly
         self.id = id
         self.name = name
         self.songCount = songCount
@@ -133,7 +137,8 @@ public func summarize(_ playlists: [PlaylistRow], _ entries: [PlaylistEntry]) ->
             familyMayDelete: playlist.familyMayDelete,
             serverId: playlist.serverId,
             upkeep: playlist.upkeep,
-            octoImport: playlist.octoImport
+            octoImport: playlist.octoImport,
+            serverReadOnly: playlist.serverReadOnly
         )
     }
 }

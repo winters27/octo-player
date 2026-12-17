@@ -62,14 +62,14 @@ public struct ShortcutPlaylistCandidate: Hashable, Sendable {
 
 /// Pure playlist permission checks shared by Shortcuts add/remove actions and tests.
 public enum ShortcutPlaylistAccess {
-    /// Whether the user may add songs to `summary` (excludes read-only family and Octo import playlists).
+    /// Whether the user may add songs to `summary` (excludes read-only family, Octo import, and read-only server playlists).
     public static func canAdd(_ summary: PlaylistSummary) -> Bool {
-        !(summary.family && !summary.familyMayAdd) && !summary.octoImport
+        !(summary.family && !summary.familyMayAdd) && !summary.octoImport && !summary.serverReadOnly
     }
 
     /// Whether the user may remove songs from `summary` (matches `AlbumView.takesOut`).
     public static func canRemove(_ summary: PlaylistSummary) -> Bool {
-        (!summary.family || summary.familyMayRemove) && !summary.octoImport
+        (!summary.family || summary.familyMayRemove) && !summary.octoImport && !summary.serverReadOnly
     }
 }
 

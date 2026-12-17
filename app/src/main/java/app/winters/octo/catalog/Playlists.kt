@@ -25,11 +25,12 @@ data class PlaylistSummary(
     val familyMayDelete: Boolean = false,
     // Its id on the server, once it is there, which its folder placement goes by.
     val serverId: String? = null,
-    // One of Octo's library upkeep lists, and an imported playlist's copy;
-    // the upkeep list's kind as the server names it.
+    // One of Octo's library upkeep lists, an imported playlist's copy, the
+    // upkeep list's kind, and whether the server playlist is read-only.
     val upkeep: Boolean = false,
     val octoImport: Boolean = false,
     val upkeepKind: String? = null,
+    val serverReadOnly: Boolean = false,
 )
 
 // One song of a playlist, as much of it as the list of playlists needs.
@@ -95,6 +96,7 @@ data class PlaylistRow(
     val upkeep: Boolean = false,
     val octoImport: Boolean = false,
     val upkeepKind: String? = null,
+    val serverReadOnly: Boolean = false,
 )
 
 // A playlist's song count and length, with the change and the item set
@@ -119,7 +121,7 @@ data class LikedCover(val likedAt: Long, val trackId: String, val albumId: Strin
 
 internal const val PLAYLIST_ROW_COLUMNS = """
     SELECT id, name, createdAt, updatedAt, sourceId, octoNotice, family, familyMayAdd, familyMayRemove, familyMayRename,
-        familyMayDelete, itemSet, serverId, upkeep, octoImport, upkeepKind
+        familyMayDelete, itemSet, serverId, upkeep, octoImport, upkeepKind, serverReadOnly
     FROM playlist
 """
 
@@ -185,6 +187,7 @@ fun summaryOf(row: PlaylistRow, songCount: Int, durationMs: Long, covers: List<S
     upkeep = row.upkeep,
     octoImport = row.octoImport,
     upkeepKind = row.upkeepKind,
+    serverReadOnly = row.serverReadOnly,
 )
 
 // How far apart two neighboring playlist rows' ord values are.

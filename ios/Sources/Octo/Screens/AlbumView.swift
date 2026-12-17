@@ -1262,8 +1262,11 @@ struct PlaylistPage: View {
 
     private var reordering: Bool { editMode.isEditing }
 
-    /// Whether songs can be taken out here: not from a family playlist unless the listener is known not to hear only clean songs.
-    private func takesOut(_ playlist: PlaylistSummary) -> Bool { (!playlist.family || playlist.familyMayRemove) && !playlist.octoImport }
+    /// Whether songs can be taken out here: not from a read-only server playlist, an imported copy,
+    /// or a family playlist unless the listener may remove songs.
+    private func takesOut(_ playlist: PlaylistSummary) -> Bool {
+        (!playlist.family || playlist.familyMayRemove) && !playlist.octoImport && !playlist.serverReadOnly
+    }
 
     var body: some View {
         LibraryList {
@@ -1274,7 +1277,10 @@ struct PlaylistPage: View {
                     MutedNote(hiddenNote, vertical: 10)
                 }
                 if read, rows.isEmpty {
-                    MutedNote(hiddenNote ?? "This playlist is empty. Long press any song and choose Add to playlist.", vertical: 20)
+                    let emptyText = ShortcutPlaylistAccess.canAdd(summary)
+                        ? "This playlist is empty. Long press any song and choose Add to playlist."
+                        : OctoStrings.t("playlist.empty")
+                    MutedNote(hiddenNote ?? emptyText, vertical: 20)
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.itemId) { position, row in
                     playlistRow(position, row, summary)
@@ -1324,7 +1330,7 @@ struct PlaylistPage: View {
                     .foregroundStyle(OctoColor.textMuted)
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if rows.count > 1 && !playlist.family && !playlist.octoImport { ReorderButton(editMode: $editMode) }
+                if rows.count > 1 && !playlist.family && !playlist.octoImport && !playlist.serverReadOnly { ReorderButton(editMode: $editMode) }
                 Menu {
                     KeepDownloadedToggle(tracks: tracks, playlistId: playlist.id)
                     PlaylistOptionsItems(playlist: playlist,

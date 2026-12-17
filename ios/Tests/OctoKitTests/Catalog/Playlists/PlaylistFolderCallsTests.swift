@@ -86,4 +86,14 @@ import Testing
         #expect(octoListGroup(lists[0], listener: "winters") == nil)
         #expect(!opensAsServerList(lists[0], runsOcto: true, listener: "winters"))
     }
+
+    @Test func octoGroupAndOctoSmartAreDecodedOnServerPlaylistInfo() async throws {
+        server.ok(#""playlists":{"playlist":[{"id":"og00000000000000000001","name":"Rock Mix","readonly":true,"octoGroup":"genre"},{"id":"sm1","name":"Deep Cuts","readonly":true,"octoSmart":true,"duration":1800},{"id":"p2","name":"Shared","owner":"alex","public":true,"duration":900}]}"#)
+        let rows = try await server.client().fullPlaylists()
+        #expect(rows.map(\.octoGroup) == ["genre", nil, nil])
+        #expect(rows.map(\.octoSmart) == [false, true, false])
+        #expect(rows.map(\.isPublic) == [false, false, true])
+        #expect(rows.map(\.duration) == [0, 1800, 900])
+        #expect(importable(rows, stationIds: [], username: "winters").map(\.id) == ["sm1", "p2"])
+    }
 }

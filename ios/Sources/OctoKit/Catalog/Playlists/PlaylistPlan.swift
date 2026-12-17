@@ -78,27 +78,56 @@ public enum PlaylistStep: Sendable, Hashable {
     case forgetDeletion(serverId: String)
 }
 
-public func stampOf(_ changed: String?, _ songCount: Int) -> String { "\(changed ?? "")|\(songCount)" }
+public func stampOf(_ changed: String?, _ songCount: Int, duration: Int? = nil) -> String {
+    if let duration { return "\(changed ?? "")|\(songCount)|\(duration)" }
+    return "\(changed ?? "")|\(songCount)"
+}
 
-/// Server playlists worth a copy on the phone: the signed-in user's own and the family's they may
-/// change, leaving out read-only ones and stations, which the stations shelf shows, and the
-/// family's, which a listener without editing keeps as a copy that only follows the server.
-/// An imported playlist's copy (octoImport) comes too, as a copy that only follows the server.
+/// The sync stamp for a server playlist: read-only server playlists also carry duration so
+/// fixed-limit smart playlists refresh whenever their live songs swap.
+public func playlistStamp(_ playlist: ServerPlaylistInfo, username: String) -> String {
+    stampOf(playlist.changed, playlist.songCount, duration: isServerReadOnly(playlist, username: username) ? playlist.duration : nil)
+}
+
+/// Whether a server playlist is read-only for `username` (smart playlists, file-backed playlists,
+/// imported copies, and other users' public playlists). Family playlists govern rights through
+/// their own `familyMay*` fields.
+public func isServerReadOnly(_ playlist: ServerPlaylistInfo, username: String) -> Bool {
+    if isFamilyPlaylist(owner: playlist.owner, username: username, octoFamily: playlist.octoFamily) { return false }
+    return playlist.octoImport || playlist.octoSmart || playlist.readonly || !ownedBy(playlist.owner, username)
+}
+
+/// Whether `playlist` is one of Octo's own generated lists (Made for you, Liked Songs, stations,
+/// mixes, charts), which belong on Favorites / From Octo rather than synced into the Playlists table.
+func isOctoGenerated(_ playlist: ServerPlaylistInfo, guess: Bool) -> Bool {
+    if playlist.octoImport || playlist.octoSmart { return false }
+    if playlist.octoGroup != nil || playlist.octoList != nil { return true }
+    return guess && playlist.readonly && isDrawnCoverId(playlist.id)
+}
+
+/// Server playlists worth a copy on the phone: the signed-in user's own (writable or smart/read-only),
+/// the family's, imported copies (`octoImport`), and other users' read-only or public playlists,
+/// leaving out Octo-generated lists and stations.
 public func importable(_ playlists: [ServerPlaylistInfo], stationIds: Set<String>, username: String) -> [ServerPlaylistInfo] {
-    playlists.filter {
+    let guess = !playlists.contains { $0.octoGroup != nil }
+    return playlists.filter {
         !stationIds.contains($0.id)
+            && !isOctoGenerated($0, guess: guess)
             && (isFamilyPlaylist(owner: $0.owner, username: username, octoFamily: $0.octoFamily)
                 || $0.octoImport
-                || (!$0.readonly && ownedBy($0.owner, username)))
+                || ownedBy($0.owner, username)
+                || $0.readonly
+                || $0.isPublic)
     }
 }
 
 /// The playlists a new one made on a server too old to answer with it can be: the user's own
-/// by that name not linked yet, never the family's.
+/// writable ones by that name not linked yet, never family, imported, smart, or read-only ones.
 public func newestNamedCandidates(_ playlists: [ServerPlaylistInfo], name: String, username: String, linked: Set<String>) -> [ServerPlaylistInfo] {
     importable(playlists, stationIds: [], username: username)
         .filter {
-            $0.name == name && !linked.contains($0.id) && !$0.octoImport
+            $0.name == name && !linked.contains($0.id) && !$0.octoImport && !$0.octoSmart && !$0.readonly
+                && ownedBy($0.owner, username)
                 && !isFamilyPlaylist(owner: $0.owner, username: username, octoFamily: $0.octoFamily)
         }
 }
@@ -110,10 +139,15 @@ public let playlistsFreshMs: Int64 = 60_000
 /// Whether the server's playlists are worth bringing in again now.
 public func playlistsStale(_ now: Int64, _ lastMs: Int64) -> Bool { now - lastMs >= playlistsFreshMs }
 
-/// Playlists that could be stations the server did not mark read-only, so the list of stations is
-/// worth asking for.
+/// Playlists that could be stations on an older server that does not send `octoGroup`, so the list
+/// of stations is worth asking for.
 public func stationSuspects(_ playlists: [ServerPlaylistInfo]) -> [ServerPlaylistInfo] {
-    playlists.filter { !$0.readonly && $0.id.hasPrefix(stationPrefix) }
+    let guess = !playlists.contains { $0.octoGroup != nil }
+    guard guess else { return [] }
+    return playlists.filter {
+        $0.id.hasPrefix(stationPrefix) && $0.octoGroup == nil && $0.octoList == nil
+            && !$0.octoImport && !$0.octoSmart && !($0.readonly && isDrawnCoverId($0.id))
+    }
 }
 
 /// A playlist with no owner named, or when the user is not known, counts as the user's own.
@@ -152,7 +186,7 @@ public func planLinked(_ server: ServerPlaylist?, _ playlist: LinkedPlaylist, st
     }
     let serverChanged = server.stamp != playlist.syncedStamp
     if playlist.pullOnly {
-        return serverChanged || playlist.edited
+        return serverChanged || playlist.edited || server.name != playlist.name
             ? .pull(localId: playlist.localId, serverId: server.id, stamp: server.stamp, keepName: false) : nil
     }
     if serverChanged && playlist.edited {
@@ -201,7 +235,7 @@ public func outsideSongFor(_ row: PlaylistSyncRow, _ copies: [String], libraryId
 
 /// The changed time a stamp (stampOf) holds, as the server sent it; nil when it holds none.
 public func changedOf(_ stamp: String?) -> String? {
-    guard let stamp, let bar = stamp.lastIndex(of: "|") else { return nil }
+    guard let stamp, let bar = stamp.firstIndex(of: "|") else { return nil }
     let changed = String(stamp[..<bar])
     return changed.isEmpty ? nil : changed
 }

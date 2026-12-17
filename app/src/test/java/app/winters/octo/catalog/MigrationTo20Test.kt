@@ -49,11 +49,12 @@ class MigrationTo20Test {
         val db = openTestCatalog(dir)
         val w = db.openHelper.writableDatabase
         w.query("PRAGMA user_version").use { it.moveToFirst(); assertEquals(CATALOG_VERSION, it.getInt(0)) }
-        assertEquals(20, CATALOG_VERSION)
+        assertEquals(21, CATALOG_VERSION)
         val row = db.userDao().playlistRow("p")!!
         assertFalse("upkeep starts off", row.upkeep)
         assertEquals(null, row.upkeepKind)
         assertFalse(row.octoImport)
+        assertFalse(row.serverReadOnly)
         assertEquals("srv", row.serverId)
         assertTrue(row.syncedSongsKept)
         w.query("SELECT trackId, serverSongId FROM playlist_item WHERE playlistId = 'p'").use {
