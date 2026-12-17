@@ -565,6 +565,23 @@ class ConnectOffersTest {
     }
 
     @Test
+    fun aMovedTakeHereThatCannotPlayShowsThePlayersWordsAndNeverTheSourceName() = runTest {
+        val moved = rig()
+        online(moved, pc(playedAt = base - 60_000))
+        moved.server.reply = {
+            moved.offers.startBegan("c_me")
+            delay(1_000)
+            moved.offers.startEnded(ConnectResult.failed(ConnectErrorCode.NOT_PLAYABLE, "This song can't play"))
+            ConnectResumeReply(errorCode = ConnectErrorCode.NOT_PLAYABLE, message = "This song can't play")
+        }
+        moved.offers.tap()
+        runCurrent()
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(OfferNotice(ConnectErrorCode.NOT_PLAYABLE, null, "This song can't play"), moved.offers.notice.value)
+    }
+
+    @Test
     fun aLocalStartsOwnWordsShowAndANewerPlayHereSaysNothing() = runTest {
         val r = rig()
         online(r, pc(live = false, playing = false, playedAt = base - 60_000))

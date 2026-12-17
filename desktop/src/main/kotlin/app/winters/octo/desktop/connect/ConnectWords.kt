@@ -44,9 +44,13 @@ object ConnectWords {
         return offer.name?.let { strings["connect.moving_to", "device" to it] } ?: strings["connect.moving_here"]
     }
 
-    /** A move that failed: a move here too slow to start says so of this device, never by name. */
-    fun moveFailed(strings: OctoCatalog, code: String?, to: String, from: String, here: Boolean = false): String = when (code) {
+    /**
+     * A move that failed: a move here too slow to start says so of this device, never by name,
+     * and a song that cannot play there says the player's own [message] when it has one.
+     */
+    fun moveFailed(strings: OctoCatalog, code: String?, to: String, from: String, here: Boolean = false, message: String? = null): String = when (code) {
         ConnectErrorCode.TARGET_SLOW -> if (here) strings["connect.err_target_slow_here"] else strings["connect.err_target_slow", "device" to to]
+        ConnectErrorCode.NOT_PLAYABLE -> message?.takeIf { it.isNotBlank() } ?: strings["connect.err_move_generic", "device" to to]
         "target_unresponsive", "target_offline", "target_busy", "target_failed", "target_cannot_play", "timeout" -> strings["connect.err_unresponsive", "device" to to]
         "autoplay_blocked" -> strings["connect.err_autoplay", "device" to to]
         "all_tracks_local" -> strings["connect.err_local_only", "from" to from, "device" to to]

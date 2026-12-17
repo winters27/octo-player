@@ -19,12 +19,16 @@ import app.winters.octo.subsonic.ConnectLoadTransfer
 import app.winters.octo.subsonic.ConnectSleepTimer
 import app.winters.octo.subsonic.ConnectTrackKind
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -61,6 +65,9 @@ class PhoneExecutor(
     private class Start(val commandId: String?) {
         @Volatile var ended: Ended? = null
         @Volatile var sounded = false
+        @Volatile var loaded = false
+        @Volatile var stopped = false
+        val stoppedEarly = CompletableDeferred<Unit>()
     }
 
     private sealed class Heard {
@@ -71,20 +78,48 @@ class PhoneExecutor(
 
     @Volatile private var live: Start? = null
     @Volatile private var markedBy: Start? = null
+    @Volatile private var lastSoundedCommandId: String? = null
 
-    /** A play the person started here: a start in flight is let go and nothing it began is stopped. */
-    fun supersede() = end(Ended.Superseded)
-
-    /** A start here is given up (its take-here was refused): it is stopped, even while it still loads. */
-    fun abandon() {
-        end(Ended.Abandoned)
-        unmark()
+    /** A play or pause the person made here: a start in flight is let go and nothing it began is stopped. */
+    fun supersede() {
+        lastSoundedCommandId = null
+        end(Ended.Superseded)
     }
 
-    /** The person cancelled a start here: it is stopped, even while it still loads, and answered as superseded. */
-    fun cancel() {
-        end(Ended.Cancelled)
+    /**
+     * A start here is given up (its take-here was refused): it is answered at once and stopped
+     * once it has loaded; one still being looked up never touches the music here.
+     */
+    fun abandon() = stopEarly(Ended.Abandoned)
+
+    /**
+     * The person cancelled a start here: it is answered as superseded at once and stopped once it
+     * has loaded; one still being looked up never touches the music here.
+     */
+    fun cancel() = stopEarly(Ended.Cancelled)
+
+    private fun stopEarly(why: Ended) {
+        val start = live
+        end(why)
         unmark()
+        start?.stoppedEarly?.complete(Unit)
+    }
+
+    private fun expire(start: Start) {
+        if (live !== start) return
+        end(Ended.Expired)
+        start.stoppedEarly.complete(Unit)
+    }
+
+    private fun markStart() {
+        lastSoundedCommandId = null
+        markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
+    }
+
+    private fun stopOnce(p: PhonePlayer, start: Start) {
+        if (start.stopped) return
+        start.stopped = true
+        p.abandonStart()
     }
 
     private fun unmark() {
@@ -98,6 +133,7 @@ class PhoneExecutor(
 
     private fun begin(commandId: String?): Start {
         end(Ended.Superseded)
+        lastSoundedCommandId = null
         return Start(commandId).also { live = it }
     }
 
@@ -140,7 +176,7 @@ class PhoneExecutor(
             is ConnectAction.SetShuffle -> done { p.setShuffle(action.enabled) }
             is ConnectAction.SetRepeat -> done { p.setRepeat(action.mode) }
             is ConnectAction.JumpTo -> {
-                markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
+                markStart()
                 if (!p.jumpTo(action.index, action.trackId)) ConnectResult.failed(STALE) else started(p)
             }
             is ConnectAction.PlayTracks -> playTracks(p, action)
@@ -159,7 +195,7 @@ class PhoneExecutor(
             ConnectAction.ClearUpcoming -> done { p.clearUpcoming() }
             is ConnectAction.PlayRadio -> {
                 end(Ended.Superseded)
-                markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
+                markStart()
                 if (!p.playStation(action.stationId, action.stationUuid)) stationNotSaved() else started(p)
             }
             is ConnectAction.Unknown -> ConnectResult.failed("unsupported", strings()["connect.err_unsupported_this_phone"])
@@ -169,7 +205,9 @@ class PhoneExecutor(
 
     /**
      * The server stops this phone: quietly for an expired move, with one line otherwise. An
-     * expired move that names its command stops only that move's start, never a play begun since.
+     * expired move that names its command stops only that move's start (once it has loaded), or
+     * pauses that move's music when it sounded here after the server gave up on it, never a play
+     * begun since.
      */
     suspend fun pauseSystem(action: ConnectAction.PauseSystem): ConnectResult {
         val p = phone() ?: return ConnectResult.Ok
@@ -196,10 +234,12 @@ class PhoneExecutor(
             p.pauseQuietly()
             return
         }
-        val start = live ?: return
-        if (start.commandId != commandId) return
-        end(Ended.Expired)
-        p.abandonStart()
+        if (commandId == lastSoundedCommandId) {
+            lastSoundedCommandId = null
+            p.pauseQuietly()
+            return
+        }
+        live?.takeIf { it.commandId == commandId }?.let(::expire)
     }
 
     /** After a drop, the server says another device took over meanwhile: stop here as if told. */
@@ -234,7 +274,7 @@ class PhoneExecutor(
     private fun stationNotSaved(): ConnectResult = ConnectResult.failed("station_not_found", strings()["connect.err_station_not_saved"])
 
     private suspend fun starting(p: PhonePlayer, start: () -> Unit): ConnectResult {
-        markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
+        markStart()
         start()
         return started(p)
     }
@@ -254,7 +294,7 @@ class PhoneExecutor(
         val ids = action.trackIds.filter { it.isNotBlank() }
         if (ids.isEmpty()) return notOnServer()
         end(Ended.Superseded)
-        markRemoteStart(ConnectPublisher.REMOTE_START_WINDOW_MS)
+        markStart()
         val positionMs = action.positionMs?.coerceAtLeast(0) ?: 0
         val request = ServerPlay(ids, action.startIndex.coerceIn(ids.indices), { positionMs }, play = true, shuffle = action.shuffle)
         if (!p.playServerSongs(request)) return notOnServer()
@@ -278,7 +318,8 @@ class PhoneExecutor(
         val radio = current?.kind == ConnectTrackKind.RADIO
         if (!radio && ids.isEmpty()) return ConnectResult.failed("nothing_to_play")
         val start = begin(command?.commandId)
-        val deadline = arrived + StartWait.waitMs(load, command != null, serverNow(), startWaitMs, localWaitMs)
+        val serverNowMs = command?.let { maxOf(it.serverNowMs, serverNow()) } ?: serverNow()
+        val deadline = arrived + StartWait.waitMs(load, command != null, serverNowMs, startWaitMs, localWaitMs)
         if (command != null && load.play) {
             markRemoteStart(ConnectPublisher.TRANSFER_START_HOLD_MS)
             markedBy = start
@@ -289,10 +330,17 @@ class PhoneExecutor(
         try {
             val answer = coroutineScope {
                 val pings = command?.takeIf { StartWait.pings(load, fromCommand = true) }?.let { c ->
-                    launch { StartWait.ping({ progress(c) }, { if (!start.sounded) pauseSystem(ConnectAction.PauseSystem(REASON_EXPIRED, null, c.commandId)) }) }
+                    launch { StartWait.ping({ progress(c) }, { if (!start.sounded) expire(start) }) }
                 }
+                val work = async(Job()) { carryOutLoad(p, load, command, start, deadline, ids, radio) }
                 try {
-                    carryOutLoad(p, load, command, start, deadline, ids, radio)
+                    select<ConnectResult> {
+                        work.onAwait { it }
+                        start.stoppedEarly.onAwait { answerEarly(p, start) }
+                    }
+                } catch (e: CancellationException) {
+                    work.cancel()
+                    throw e
                 } finally {
                     pings?.cancel()
                 }
@@ -300,7 +348,7 @@ class PhoneExecutor(
             result = answer
             return answer
         } catch (e: CancellationException) {
-            if (start.ended == Ended.Abandoned || start.ended == Ended.Cancelled) withContext(NonCancellable) { p.abandonStart() }
+            if (start.ended == Ended.Abandoned || start.ended == Ended.Cancelled) withContext(NonCancellable) { stopOnce(p, start) }
             unmarkFor(start)
             throw e
         } finally {
@@ -332,12 +380,14 @@ class PhoneExecutor(
             unmarkFor(start)
             return endedWords(start) ?: if (radio) stationNotSaved() else notOnServer()
         }
+        start.loaded = true
         val result = if (!load.play) {
             ConnectResult.Ok
         } else {
             when (val heard = awaitSound(p, start, deadline, radio)) {
                 Heard.Sound -> {
                     start.sounded = true
+                    if (command != null) lastSoundedCommandId = command.commandId
                     if (!radio) settlePlace(p, load)
                     sounded()
                     ConnectResult.Ok
@@ -369,8 +419,15 @@ class PhoneExecutor(
     /** A start that ended without sound: a person's newer play keeps everything; otherwise it is stopped. */
     private fun stopped(p: PhonePlayer, start: Start): ConnectResult {
         unmarkFor(start)
-        if (start.ended != Ended.Superseded) p.abandonStart()
+        if (start.ended != Ended.Superseded) stopOnce(p, start)
         return endedWords(start) ?: ConnectResult.failed(ConnectErrorCode.TARGET_SLOW)
+    }
+
+    /** A start given up, cancelled or expired, answered at once: stopped only once it has loaded. */
+    private fun answerEarly(p: PhonePlayer, start: Start): ConnectResult {
+        if (start.loaded) stopOnce(p, start)
+        unmarkFor(start)
+        return endedWords(start) ?: ConnectResult.failed(ConnectErrorCode.SUPERSEDED)
     }
 
     /** Where the song is on the device the music comes from now, at [rate], kept inside its length when that is known. */

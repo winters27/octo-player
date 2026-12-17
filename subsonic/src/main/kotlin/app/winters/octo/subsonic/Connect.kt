@@ -74,6 +74,7 @@ object ConnectErrorCode {
     const val TRANSFER_EXPIRED = "transfer_expired"
     const val NOT_CONNECTED = "not_connected"
     const val UNREACHABLE = "unreachable"
+    const val NOT_PLAYABLE = "not_playable"
 }
 
 internal val connectJson = Json {

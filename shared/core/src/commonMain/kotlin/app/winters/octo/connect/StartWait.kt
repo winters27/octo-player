@@ -19,12 +19,12 @@ object StartWait {
 
     /**
      * How long [load] may wait for sound from its arrival: until [GIVE_UP_MARGIN_MS] before the
-     * server's give-up time when it names one, [localMs] for a take-here planned here, else
-     * [oldBoundMs] inside the move's expiry.
+     * server's give-up time when it names one (never more than [LOCAL_GIVE_UP_MS] plus the
+     * margin), [localMs] for a take-here planned here, else [oldBoundMs] inside the move's expiry.
      */
     fun waitMs(load: ConnectLoadTransfer, fromCommand: Boolean, serverNowMs: Long, oldBoundMs: Long, localMs: Long = LOCAL_GIVE_UP_MS): Long {
         if (!fromCommand) return localMs
-        load.giveUpAtServerMs?.let { return (it - GIVE_UP_MARGIN_MS - serverNowMs).coerceAtLeast(0) }
+        load.giveUpAtServerMs?.let { return (it - GIVE_UP_MARGIN_MS - serverNowMs).coerceIn(0, LOCAL_GIVE_UP_MS + GIVE_UP_MARGIN_MS) }
         val expires = load.expiresAtServerMs ?: return oldBoundMs
         return minOf(oldBoundMs, expires - serverNowMs - GIVE_UP_MARGIN_MS).coerceAtLeast(0)
     }

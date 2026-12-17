@@ -1,10 +1,12 @@
 // A slow first play on the phone, on virtual time: a start that keeps loading is waited on until
 // just before the server's give-up time while the server hears every 2 s that it goes on, an idle
 // player or a player error fails it, a move from an older server keeps its old bound, the person's
-// Cancel or own play lets it go quietly, and the car's lead row reports a start as played once it
-// begins.
+// Cancel (at once, even mid-lookup), own play or pause lets it go quietly, an expiry mid-lookup
+// leaves the earlier music alone, a late expiry after sound pauses here, and the car's lead row
+// reports a start as played once it begins.
 package app.winters.octo.connect
 
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.ConnectAckReply
 import app.winters.octo.subsonic.ConnectAction
 import app.winters.octo.subsonic.ConnectCapabilities
@@ -20,6 +22,7 @@ import app.winters.octo.subsonic.ConnectPlace
 import app.winters.octo.subsonic.ConnectReport
 import app.winters.octo.subsonic.ConnectResumeReply
 import app.winters.octo.subsonic.ConnectStateReply
+import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.ConnectTransferResult
 import app.winters.octo.subsonic.ConnectTransport
 import kotlinx.coroutines.CompletableDeferred
@@ -47,6 +50,8 @@ class SlowStartTest {
         override val now = MutableStateFlow(PhoneNow(loaded = true))
         var lookupMs = 0L
         var loading = true
+        var idle = false
+        var stations = false
         var soundFrom = 0L
         var abandons = 0
         var quietPauses = 0
@@ -58,12 +63,17 @@ class SlowStartTest {
         }
 
         fun goIdle() {
-            now.value = now.value.copy(playing = false)
+            idle = true
+        }
+
+        fun playEarlier() {
+            now.value = now.value.copy(current = ConnectNowPlaying(trackId = "s9", title = "s9"), playing = true)
+            loading = false
         }
 
         override fun sounding(): SoundRead {
-            val sounds = now.value.playing && !loading
-            return SoundRead(playing = sounds, buffering = now.value.playing && loading, positionMs = if (sounds) clock() - soundFrom else 0)
+            val sounds = now.value.playing && !loading && !idle
+            return SoundRead(playing = sounds, buffering = now.value.playing && loading && !idle, positionMs = if (sounds) clock() - soundFrom else 0)
         }
 
         override fun abandonStart() {
@@ -103,7 +113,12 @@ class SlowStartTest {
         }
 
         override suspend fun addServerSongs(ids: List<String>, next: Boolean) = true
-        override suspend fun playStation(stationId: String?, stationUuid: String?, stillWanted: () -> Boolean) = false
+        override suspend fun playStation(stationId: String?, stationUuid: String?, stillWanted: () -> Boolean): Boolean {
+            delay(lookupMs)
+            if (!stations || !stillWanted()) return false
+            now.value = now.value.copy(current = ConnectNowPlaying(trackId = stationId, title = stationId.orEmpty(), kind = ConnectTrackKind.RADIO, stationId = stationId), playing = true)
+            return true
+        }
 
         override fun saveQueueNow() {
             saves += 1
@@ -326,6 +341,80 @@ class SlowStartTest {
         assertEquals("the start is stopped", 1, e.phone.abandons)
     }
 
+    private fun TestScope.station(): ConnectCommand {
+        val now = SERVER + testScheduler.currentTime
+        val load = ConnectLoadTransfer(
+            current = ConnectNowPlaying(trackId = "r1", title = "r1", kind = ConnectTrackKind.RADIO, stationId = "r1"),
+            expiresAtServerMs = now + 7_500,
+            giveUpAtServerMs = now + 30_300,
+        )
+        return ConnectCommand("m2", "pc", "PC", now, ConnectAction.LoadTransfer(load))
+    }
+
+    @Test
+    fun cancelWhileTheLookupIsOutPlaysNothing() = runTest {
+        for (command in listOf(move(), station())) {
+            val e = exec()
+            e.phone.stations = true
+            e.phone.lookupMs = 12_000
+            e.phone.playEarlier()
+            val answer = run(e, command)
+            advanceTimeBy(1_000)
+            runCurrent()
+            e.executor.cancel()
+            advanceTimeBy(100)
+            runCurrent()
+            assertTrue("Cancel is answered within 100 ms", answer.isCompleted)
+            assertEquals(ConnectErrorCode.SUPERSEDED, answer.await().errorCode)
+            advanceTimeBy(12_000)
+            runCurrent()
+            assertEquals("no queue was set", "s9", e.phone.now.value.current?.trackId)
+            assertTrue("the earlier music plays on", e.phone.now.value.playing)
+            assertEquals("nothing was stopped", 0, e.phone.abandons)
+            assertEquals(0, e.phone.quietPauses)
+        }
+    }
+
+    @Test
+    fun anExpiryDuringTheLookupLeavesTheEarlierMusicAlone() = runTest {
+        val e = exec()
+        e.phone.lookupMs = 12_000
+        e.phone.playEarlier()
+        val answer = run(e, move())
+        advanceTimeBy(1_000)
+        runCurrent()
+        e.executor.pauseSystem(ConnectAction.PauseSystem(PhoneExecutor.REASON_EXPIRED, null, "m1"))
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(ConnectErrorCode.TRANSFER_EXPIRED, answer.await().errorCode)
+        advanceTimeBy(12_000)
+        runCurrent()
+        assertEquals("s9", e.phone.now.value.current?.trackId)
+        assertTrue("the earlier music plays on", e.phone.now.value.playing)
+        assertEquals(0, e.phone.abandons)
+    }
+
+    @Test
+    fun aLateExpiryAfterSoundPausesHere() = runTest {
+        val e = exec()
+        val answer = run(e, move())
+        advanceTimeBy(1_000)
+        runCurrent()
+        e.phone.sound()
+        advanceTimeBy(500)
+        runCurrent()
+        assertTrue(answer.await().ok)
+        e.executor.pauseSystem(ConnectAction.PauseSystem(PhoneExecutor.REASON_EXPIRED, null, "another-move"))
+        runCurrent()
+        assertTrue("another move's expiry pauses nothing", e.phone.now.value.playing)
+        assertEquals(0, e.phone.quietPauses)
+        e.executor.pauseSystem(ConnectAction.PauseSystem(PhoneExecutor.REASON_EXPIRED, null, "m1"))
+        runCurrent()
+        assertFalse("the move that sounded after the server gave up is paused", e.phone.now.value.playing)
+        assertEquals(1, e.phone.quietPauses)
+        assertEquals(0, e.phone.abandons)
+    }
+
     private class Server : ConnectTransport {
         val frames = Channel<ConnectEvent>(Channel.UNLIMITED)
         val acks = mutableListOf<List<Any?>>()
@@ -405,6 +494,42 @@ class SlowStartTest {
         r.phone.play()
         runCurrent()
         assertTrue("the person's play here claims the music", r.server.reports.last { it.playing }.explicitPlay)
+    }
+
+    @Test
+    fun aPersonsPauseDuringAStartIsAQuietSuperseded() = runTest {
+        val r = rig()
+        r.server.frames.trySend(ConnectEvent.Command(move()))
+        advanceTimeBy(1_000)
+        runCurrent()
+        r.connect.personPaused()
+        r.phone.pause()
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(listOf<Any?>("m1", false, ConnectErrorCode.SUPERSEDED)), r.server.acks)
+        assertEquals("the person's pause is left alone", 0, r.phone.abandons)
+        assertTrue("no words", r.notices.isEmpty())
+    }
+
+    @Test
+    fun aRefusedTakeHereThatCannotPlayNamesThisPhoneNeverTheSourceOrDevices() = runTest {
+        val place = ConnectPlace(
+            baseDeviceId = "pc-base",
+            name = "Desk PC",
+            platform = "desktop",
+            session = 5,
+            playedAtServerMs = SERVER - 60_000,
+            positionMs = 95_000,
+            positionAtServerMs = SERVER - 60_000,
+            current = ConnectNowPlaying(trackId = "s1", title = "s1"),
+        )
+        val r = rig(places = listOf(place))
+        r.server.resumeReply = { ConnectResumeReply(errorCode = ConnectErrorCode.NOT_PLAYABLE) }
+        val words = CompletableDeferred<String?>()
+        backgroundScope.async { words.complete(r.connect.takeShownHere()) }
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(OctoStrings.current["connect.err_move_generic", "device" to r.connect.deviceName()], words.await())
     }
 
     @Test

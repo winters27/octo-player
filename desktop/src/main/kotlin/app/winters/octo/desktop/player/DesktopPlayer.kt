@@ -95,14 +95,21 @@ data class SavedQueue(
 )
 
 // Who is told when the person starts music here: a new list or station
-// (newList), or Play on what is loaded. Starts made inside `unprompted`
-// (another device's, a take-here) are not the person's and tell no one.
+// (newList), or Play on what is loaded; and who is told when the person
+// pauses music playing here. Starts and pauses made inside `unprompted`
+// (another device's, a take-here, Connect's own) are not the person's and
+// tell no one.
 class PersonStarts {
     @Volatile var listener: ((newList: Boolean) -> Unit)? = null
+    @Volatile var pauseListener: (() -> Unit)? = null
     private val quiet = ThreadLocal.withInitial { 0 }
 
     fun started(newList: Boolean) {
         if (quiet.get() == 0) listener?.invoke(newList)
+    }
+
+    fun paused() {
+        if (quiet.get() == 0) pauseListener?.invoke()
     }
 
     fun <T> unprompted(start: () -> T): T {
@@ -128,7 +135,8 @@ interface DesktopPlayer : AutoCloseable {
     val lengths: RealLengths
 
     // Told by play (a new list) and by resume, togglePlay and skipTo (when
-    // they start what is loaded), whoever called them.
+    // they start what is loaded), and by pause while music plays, whoever
+    // called them.
     val personStarts: PersonStarts
 
     // Where the song is, in milliseconds, right now.

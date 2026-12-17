@@ -905,6 +905,12 @@ class ConnectControllerTest {
     }
 
     @Test
+    fun theStartWaitNeverRunsPast30_3sWhateverTheServerNames() {
+        val far = ConnectLoadTransfer(expiresAtServerMs = 11_000, giveUpAtServerMs = 130_000)
+        assertEquals(30_300L, StartWait.waitMs(far, fromCommand = true, serverNowMs = 10_000, oldBoundMs = 6_000))
+    }
+
+    @Test
     fun pingsGoAtOnceThenEveryTwoSecondsAndStopOnAnExpiredReply() = runTest {
         val sent = mutableListOf<Long>()
         var expired = 0

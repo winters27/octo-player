@@ -10,11 +10,13 @@ import app.winters.octo.connect.ConnectResult
 import app.winters.octo.connect.DeviceAbout
 import app.winters.octo.connect.LocalPlayback
 import app.winters.octo.desktop.player.DesktopPlayer
+import app.winters.octo.desktop.player.PlayProblem
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.SilentPlayer
 import app.winters.octo.desktop.player.SleepTimer
 import app.winters.octo.desktop.queue.ServerQueueSync
 import app.winters.octo.desktop.settings.SettingsStore
+import app.winters.octo.playback.radioId
 import app.winters.octo.subsonic.ConnectAckReply
 import app.winters.octo.subsonic.ConnectAction
 import app.winters.octo.subsonic.ConnectCapabilities
@@ -24,9 +26,11 @@ import app.winters.octo.subsonic.ConnectDevices
 import app.winters.octo.subsonic.ConnectErrorCode
 import app.winters.octo.subsonic.ConnectEvent
 import app.winters.octo.subsonic.ConnectLoadTransfer
+import app.winters.octo.subsonic.ConnectNowPlaying
 import app.winters.octo.subsonic.ConnectReport
 import app.winters.octo.subsonic.ConnectResumeReply
 import app.winters.octo.subsonic.ConnectStateReply
+import app.winters.octo.subsonic.ConnectTrackKind
 import app.winters.octo.subsonic.ConnectTransferResult
 import app.winters.octo.subsonic.ConnectTransport
 import app.winters.octo.subsonic.Song
@@ -59,11 +63,17 @@ import java.io.File
 class SlowStartTest {
     @get:Rule val temp = TemporaryFolder()
 
-    /** The silent player, made to load (playing, no sound) until [sounding] is turned on. */
+    /**
+     * The silent player, made to load (playing, no sound) until [sounding] is turned on; its
+     * engine can stop by itself ([engineStopped]) or fail ([fault]) while it still means to play.
+     */
     private class Loading(private val inner: SilentPlayer, scope: CoroutineScope) : DesktopPlayer by inner {
         val sounding = MutableStateFlow(false)
-        override val state: StateFlow<PlayerState> = combine(inner.state, sounding) { s, on -> s.copy(soundPlaying = s.playing && on) }
-            .stateIn(scope, SharingStarted.Eagerly, inner.state.value)
+        val engineStopped = MutableStateFlow(false)
+        val fault = MutableStateFlow<PlayProblem?>(null)
+        override val state: StateFlow<PlayerState> = combine(inner.state, sounding, engineStopped, fault) { s, on, stopped, problem ->
+            s.copy(playing = s.playing && !stopped, soundPlaying = s.playing && on && !stopped, problem = problem ?: s.problem)
+        }.stateIn(scope, SharingStarted.Eagerly, inner.state.value)
     }
 
     private class Exec(
@@ -78,6 +88,11 @@ class SlowStartTest {
     ) {
         var reply = ConnectAckReply(ok = true)
         var lookupMs = 0L
+
+        fun playEarlier() {
+            inner.play(listOf(Song("s9", "Song 9", duration = 200)), 0)
+            player.sounding.value = true
+        }
     }
 
     private fun TestScope.exec(markRemoteStart: ((Long) -> Unit)? = null, clearRemoteStart: (() -> Unit)? = null): Exec {
@@ -101,7 +116,10 @@ class SlowStartTest {
                 delay(exec!!.lookupMs)
                 Song(id, "Song $id", duration = 200)
             },
-            station = { _, _ -> null },
+            station = { _, _ ->
+                delay(exec!!.lookupMs)
+                Song(radioId("http://radio.test/live", "Test FM"), "Test FM")
+            },
             queueRevision = { 0L },
             markRemoteStart = { ms -> marks += ms; markRemoteStart?.invoke(ms) },
             clearRemoteStart = { clears += testScheduler.currentTime; clearRemoteStart?.invoke() },
@@ -157,7 +175,7 @@ class SlowStartTest {
         val answer = run(e, move())
         advanceTimeBy(1_000)
         runCurrent()
-        e.inner.pause()
+        e.player.engineStopped.value = true
         advanceTimeBy(1_900)
         runCurrent()
         assertFalse(answer.isCompleted)
@@ -284,6 +302,70 @@ class SlowStartTest {
         assertEquals(ConnectErrorCode.SUPERSEDED, answer.await().errorCode)
         assertFalse("the start is stopped", e.player.state.value.playing)
         assertNull(e.player.state.value.current)
+    }
+
+    private fun TestScope.station(): ConnectCommand {
+        val now = SERVER + testScheduler.currentTime
+        val load = ConnectLoadTransfer(
+            current = ConnectNowPlaying(title = "Test FM", kind = ConnectTrackKind.RADIO, stationId = "st1", stationName = "Test FM"),
+            expiresAtServerMs = now + 7_500,
+            giveUpAtServerMs = now + 30_300,
+        )
+        return ConnectCommand("m2", "phone", "Pixel", now, ConnectAction.LoadTransfer(load))
+    }
+
+    @Test
+    fun cancelWhileTheLookupIsOutPlaysNothing() = runTest {
+        for (command in listOf(move(), station())) {
+            val e = exec()
+            e.lookupMs = 12_000
+            e.playEarlier()
+            val answer = run(e, command)
+            advanceTimeBy(1_000)
+            runCurrent()
+            e.executor.cancel()
+            advanceTimeBy(100)
+            runCurrent()
+            assertTrue("Cancel is answered within 100 ms", answer.isCompleted)
+            assertEquals(ConnectErrorCode.SUPERSEDED, answer.await().errorCode)
+            advanceTimeBy(12_000)
+            runCurrent()
+            assertEquals("no queue was set", listOf("s9"), e.player.state.value.queue.map { it.song.id })
+            assertTrue("nothing was stopped", e.player.state.value.playing)
+        }
+    }
+
+    @Test
+    fun anEngineErrorWhileItStillMeansToPlayFailsAtOnce() = runTest {
+        val e = exec()
+        val answer = run(e, move())
+        advanceTimeBy(1_000)
+        runCurrent()
+        val song = e.player.state.value.current!!.song
+        e.player.fault.value = PlayProblem("This song can't play", song)
+        advanceTimeBy(100)
+        runCurrent()
+        assertTrue("an error for the song it is starting fails at once", answer.isCompleted)
+        assertEquals(ConnectResult.failed(ConnectErrorCode.NOT_PLAYABLE, "This song can't play"), answer.await())
+    }
+
+    @Test
+    fun aLateExpiryAfterSoundPausesHere() = runTest {
+        val e = exec()
+        val answer = run(e, move())
+        advanceTimeBy(1_000)
+        runCurrent()
+        e.player.sounding.value = true
+        advanceTimeBy(500)
+        runCurrent()
+        assertTrue(answer.await().ok)
+        e.executor.pauseSystem(ConnectAction.PauseSystem(ConnectExecutor.REASON_EXPIRED, null, "another-move"))
+        runCurrent()
+        assertTrue("another move's expiry pauses nothing", e.player.state.value.playing)
+        e.executor.pauseSystem(ConnectAction.PauseSystem(ConnectExecutor.REASON_EXPIRED, null, "m1"))
+        runCurrent()
+        assertFalse("the move that sounded after the server gave up is paused", e.player.state.value.playing)
+        assertEquals("s1", e.player.state.value.current?.song?.id)
     }
 
     private class Server : ConnectTransport {

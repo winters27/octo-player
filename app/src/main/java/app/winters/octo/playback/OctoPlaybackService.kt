@@ -1760,12 +1760,18 @@ class OctoPlaybackService : MediaLibraryService() {
                 .build()
         }
 
-        // Play pressed on the notification, the lock screen, a media key,
-        // earbuds, a car or the app: a person's play here, unless it was a
-        // car's own start at connecting or it acted on a controlled device.
+        // Play, Pause or Stop pressed on the notification, the lock screen, a
+        // media key, earbuds, a car or the app: a person's play or pause here,
+        // unless it was a car's own start at connecting or it acted on a
+        // controlled device.
         override fun onPlayerInteractionFinished(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, playerCommands: Player.Commands) {
-            if (!playerCommands.contains(Player.COMMAND_PLAY_PAUSE) || !player.playWhenReady || connect.routesControls) return
-            if (carAutoplay.systemStarted()) return
+            if (connect.routesControls) return
+            val pressed = playerCommands.contains(Player.COMMAND_PLAY_PAUSE)
+            if (playerCommands.contains(Player.COMMAND_STOP) || (pressed && !player.playWhenReady)) {
+                connect.personPaused()
+                return
+            }
+            if (!pressed || carAutoplay.systemStarted()) return
             connect.personPlayed(newList = false)
         }
 

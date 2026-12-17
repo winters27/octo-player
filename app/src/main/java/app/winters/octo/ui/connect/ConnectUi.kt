@@ -446,7 +446,7 @@ fun OfferStrip(haze: HazeState?, modifier: Modifier = Modifier, model: ConnectVi
     val strings = LocalOctoStrings.current
     val unnamed = strings["connect.devices"]
     val words = OfferWords.of(strings, offer, unnamed)
-    val noticeWords = notice?.let { ConnectWords.notice(strings, it, it.device ?: unnamed) }
+    val noticeWords = notice?.let { ConnectWords.notice(strings, it, connect.deviceName()) }
     LaunchedEffect(words?.kind) { words?.kind?.let(connect::stripShownFor) }
     if (words == null && noticeWords == null) return
     val cover = when (val shown = offer) {

@@ -1,7 +1,7 @@
 // What this computer does when another of the person's devices (or the server) asks it to: each
 // Octo Connect action carried out on the desktop player and answered once it is done. A move here
 // is answered once the music really sounds, at the place the other device has reached by then;
-// each start holds a generation a later start, a person's play here, the strip giving up or the
+// each start holds a generation a later start, a person's play or pause here, the strip giving up or the
 // server's backstop ends, so a start that is no longer wanted never sounds, and one that timed out
 // goes quiet before it answers. A queue taken over is saved once it sounds.
 package app.winters.octo.desktop.connect
@@ -36,6 +36,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -88,6 +89,8 @@ class ConnectExecutor(
     @Volatile private var inFlightGeneration = -1L
     @Volatile private var soundedGeneration = -1L
     @Volatile private var markedGeneration = -1L
+    @Volatile private var lastSoundedCommandId: String? = null
+    @Volatile private var stopSignal: Pair<Long, CompletableDeferred<Unit>>? = null
 
     suspend fun run(command: ConnectCommand): ConnectResult {
         val action = command.action
@@ -98,8 +101,8 @@ class ConnectExecutor(
         return when (action) {
             is ConnectAction.LoadTransfer -> takeOver(command, action.load)
             ConnectAction.Play -> if (now.playing) ConnectResult.Ok else starting { player.resume() }
-            ConnectAction.TogglePlay -> if (now.playing) done { player.pause() } else starting { player.resume() }
-            ConnectAction.Pause, ConnectAction.Stop -> done { player.pause() }
+            ConnectAction.TogglePlay -> if (now.playing) done { pauseHere() } else starting { player.resume() }
+            ConnectAction.Pause, ConnectAction.Stop -> done { pauseHere() }
             ConnectAction.Next -> done { player.next() }
             ConnectAction.Previous -> done { player.previous() }
             is ConnectAction.Seek -> done { player.seekTo(action.positionMs.coerceAtLeast(0)) }
@@ -129,7 +132,8 @@ class ConnectExecutor(
 
     /**
      * The server stops this computer: quietly for an expired move, with one line otherwise. An
-     * expired move that names its command stops only that move's start, never a play begun since.
+     * expired move that names its command stops only that move's start, or pauses that move's
+     * music when it sounded here after the server gave up on it, never a play begun since.
      */
     fun pauseSystem(action: ConnectAction.PauseSystem): ConnectResult {
         val by = action.byDeviceName?.takeIf { it.isNotBlank() }.orEmpty()
@@ -139,6 +143,10 @@ class ConnectExecutor(
                 when {
                     moveId == null -> pauseQuietly()
                     moveId == startCommandId -> abandon()
+                    moveId == lastSoundedCommandId -> {
+                        lastSoundedCommandId = null
+                        pauseQuietly()
+                    }
                 }
             }
             REASON_ELSEWHERE -> if (pauseWhenElsewhere() && soundingOrWaiting()) {
@@ -163,6 +171,7 @@ class ConnectExecutor(
     fun supersede() {
         ended = StartEnd.Superseded
         startCommandId = null
+        lastSoundedCommandId = null
         generation += 1
         unmark()
     }
@@ -180,6 +189,7 @@ class ConnectExecutor(
         generation += 1
         unmark()
         if (inFlightGeneration == gen) stopStart()
+        stopSignal?.takeIf { it.first == gen }?.second?.complete(Unit)
     }
 
     private fun unmark() {
@@ -193,15 +203,17 @@ class ConnectExecutor(
 
     private fun soundingOrWaiting(): Boolean = player.state.value.let { it.playing || it.buffering }
 
+    private fun pauseHere() = player.personStarts.unprompted { player.pause() }
+
     private fun pauseQuietly() {
         queueSync.skipNextPauseSave()
-        player.pause()
+        pauseHere()
     }
 
     private fun stopStart() {
         inFlightGeneration = -1L
         queueSync.skipNextPauseSave()
-        player.pause()
+        pauseHere()
         player.clear()
     }
 
@@ -318,13 +330,16 @@ class ConnectExecutor(
      * server every 2 s that it goes on; a take-here planned here waits [localWaitMs]; a move from
      * an older server waits what its expiry leaves (at most [soundWaitMs]). Past the wait the
      * start is stopped and answered as too slow. A start a newer one or a person's play took over
-     * answers superseded and stops nothing.
+     * answers superseded and stops nothing. A start given up or cancelled answers at once, even
+     * while its song is still being looked up.
      */
     suspend fun startLoad(load: ConnectLoadTransfer, origin: StartOrigin): ConnectResult {
         val arrived = monoNow()
         val command = (origin as? StartOrigin.Command)?.command
         supersede()
         val gen = generation
+        val stopped = CompletableDeferred<Unit>()
+        stopSignal = gen to stopped
         var result: ConnectResult? = null
         if (load.play) startBegan(command?.fromDeviceId)
         val pings = command?.takeIf { StartWait.pings(load, fromCommand = true) }?.let { c ->
@@ -338,19 +353,28 @@ class ConnectExecutor(
             } else {
                 claimPlayback()
             }
-            val wait = StartWait.waitMs(load, command != null, serverNow(), soundWaitMs, localWaitMs)
+            val serverNowMs = command?.let { maxOf(it.serverNowMs, serverNow()) } ?: serverNow()
+            val wait = StartWait.waitMs(load, command != null, serverNowMs, soundWaitMs, localWaitMs)
             val outcome = CompletableDeferred<ConnectResult>()
             val job = scope.launch { outcome.complete(load(load, gen, command)) }
             val left = (wait - (monoNow() - arrived)).coerceAtLeast(0)
-            val answer = withTimeoutOrNull(left) { outcome.await() } ?: timedOut(gen)
+            val answer = withTimeoutOrNull(left) {
+                select<ConnectResult> {
+                    outcome.onAwait { it }
+                    stopped.onAwait { endedEarly() }
+                }
+            } ?: timedOut(gen)
             if (!answer.ok) {
                 job.cancel()
                 unmarkFor(gen)
+            } else if (load.play && command != null) {
+                lastSoundedCommandId = command.commandId
             }
             if (generation == gen) startCommandId = null
             result = answer
             return answer
         } finally {
+            if (stopSignal?.first == gen) stopSignal = null
             pings?.cancel()
             if (inFlightGeneration == gen) inFlightGeneration = -1L
             if (result == null) unmarkFor(gen)
@@ -385,7 +409,7 @@ class ConnectExecutor(
             inFlightGeneration = gen
             player.personStarts.unprompted { player.play(listOf(found), 0) }
             if (!load.play) {
-                player.pause()
+                pauseHere()
                 return ConnectResult.Ok
             }
             return awaitSound(gen, radio = true, load = null)
@@ -431,8 +455,9 @@ class ConnectExecutor(
      * first look that was playing and not waiting (a jump further than the time gone is a seek
      * landing, not sound), a station once it plays without waiting for [RADIO_HOLD_MS]. After
      * sound, a place more than [LEFTOVER_SEEK_MS] off is put right with one seek. A player error
-     * fails it at once, and a player gone idle (not playing, not loading, no error) for
-     * [StartWait.IDLE_FAILS_MS]; both leave the songs loaded and paused.
+     * fails it at once (also one for the song it is starting while it still means to play), and
+     * a player gone idle (not playing, not loading, no error) for [StartWait.IDLE_FAILS_MS]; both
+     * leave the songs loaded and paused.
      */
     private suspend fun awaitSound(gen: Long, radio: Boolean, load: ConnectLoadTransfer?): ConnectResult {
         var base: Pair<Long, Long>? = null
@@ -441,11 +466,13 @@ class ConnectExecutor(
             if (generation != gen) return endedEarly()
             val state = player.state.value
             val problem = state.problem
-            if (!state.playing && problem != null) return ConnectResult.failed("not_playable", problem.words)
+            val current = state.current?.song?.id
+            val failedStarting = problem != null && current != null && problem.song?.id == current && !state.soundPlaying
+            if (problem != null && (!state.playing || failedStarting)) return ConnectResult.failed(ConnectErrorCode.NOT_PLAYABLE, problem.words)
             val now = monoNow()
             if (!state.playing && !state.buffering) {
                 val since = idleSince ?: now.also { idleSince = it }
-                if (now - since >= StartWait.IDLE_FAILS_MS) return ConnectResult.failed("not_playable")
+                if (now - since >= StartWait.IDLE_FAILS_MS) return ConnectResult.failed(ConnectErrorCode.NOT_PLAYABLE)
             } else {
                 idleSince = null
             }

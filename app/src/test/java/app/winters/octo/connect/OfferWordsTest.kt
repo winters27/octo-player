@@ -112,6 +112,22 @@ class OfferWordsTest {
     }
 
     @Test
+    fun aMoveThatCannotPlaySaysThePlayersWordsAndASlowTargetIsNamed() {
+        val notPlayable = app.winters.octo.subsonic.ConnectErrorCode.NOT_PLAYABLE
+        assertEquals("This song can't play", ConnectWords.moveFailed(en, notPlayable, "Desk PC", "Pixel", message = "This song can't play"))
+        assertEquals("Playback couldn't move to Desk PC.", ConnectWords.moveFailed(en, notPlayable, "Desk PC", "Pixel", message = " "))
+        assertEquals(
+            "Desk PC took too long to start, so the music stayed where it was.",
+            ConnectWords.moveFailed(en, app.winters.octo.subsonic.ConnectErrorCode.TARGET_SLOW, "Desk PC", "Pixel"),
+        )
+    }
+
+    @Test
+    fun aNoticeWithoutANameOrWordsNamesThisPhone() {
+        assertEquals("Playback couldn't move to Pixel.", ConnectWords.notice(en, OfferNotice("failed", null), "Pixel"))
+    }
+
+    @Test
     fun thePillIsLitOnlyByFacts() {
         assertEquals(PillWords("Playing on Desk PC", lit = true), OfferWords.pill(en, null, listOf(pc), "me", "pc-1", "Device"))
         assertEquals(PillWords("Paused on Desk PC", lit = false), OfferWords.pill(en, null, listOf(pc.copy(playing = false)), "me", "pc-1", "Device"))

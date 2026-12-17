@@ -3,7 +3,7 @@
 // long as the app is open (the tray too), signed off on sign-out, exit and account switch, and the
 // one place every control asks whether it acts here or on the device being controlled. Each play
 // the person starts here passes [personPlayed], which lets go of a start or a take-here still on
-// its way.
+// its way, and each pause passes [personPaused], which lets go of a start still on its way.
 package app.winters.octo.desktop.connect
 
 import app.winters.octo.connect.ConnectChoice
@@ -202,6 +202,7 @@ class DesktopConnect(
             startEnded = offers::startEnded,
         )
         player.personStarts.listener = ::personPlayed
+        player.personStarts.pauseListener = ::personPaused
         controller.addViewListener { viewMono = monoNow() }
         queueSync.serverNow = ::serverNow
         queueSync.connectOnline = { controller.isOnline }
@@ -325,6 +326,15 @@ class DesktopConnect(
         executor.supersede()
         offers.personPlayed()
         if (newList) publisher.listStarted()
+    }
+
+    /**
+     * The person paused the music here (the Pause button, a key, the tray): a start still on its
+     * way is let go as superseded, with no words, and the music stays where it was.
+     */
+    fun personPaused() {
+        executor.supersede()
+        publisher.clearRemoteStart()
     }
 
     private suspend fun takeSaved(offer: SavedQueueOffer) {
@@ -533,7 +543,7 @@ class DesktopConnect(
             }
             if (!result.ok) {
                 if (ConnectWords.quiet(result.errorCode)) return@launch
-                val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName, here = here)
+                val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName, here = here, message = result.message)
                 if (ConnectWords.moveRetries(result.errorCode)) say(words, strings()["connect.retry"]) { moveTo(toId, from) } else say(words)
                 return@launch
             }

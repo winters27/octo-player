@@ -308,6 +308,7 @@ class EnginePlayer(
     }
 
     override fun pause() {
+        if (state.value.playing) personStarts.paused()
         synchronized(lock) {
             if (!playing) return
             playing = false

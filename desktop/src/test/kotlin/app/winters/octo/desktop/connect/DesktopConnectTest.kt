@@ -93,6 +93,7 @@ class DesktopConnectTest {
         @Volatile var resumeReply = ConnectResumeReply(errorCode = "no_place")
         @Volatile var onTransfer: suspend (String) -> Unit = {}
         @Volatile var onResume: suspend () -> Unit = {}
+        @Volatile var transferReply = ConnectTransferResult(ok = true)
 
         override suspend fun events(onEvent: suspend (ConnectEvent) -> Unit) {
             for (frame in frames) onEvent(frame)
@@ -120,7 +121,7 @@ class DesktopConnectTest {
         override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean): ConnectTransferResult {
             transfers += toDeviceId
             onTransfer(toDeviceId)
-            return ConnectTransferResult(ok = true)
+            return transferReply
         }
 
         override suspend fun resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities): ConnectResumeReply {
@@ -882,6 +883,33 @@ class DesktopConnectTest {
         assertTrue(ConnectWords.quiet("superseded"))
         assertTrue(ConnectWords.quiet("changed"))
         assertFalse(ConnectWords.quiet("target_slow"))
+    }
+
+    @Test
+    fun aMoveThatCannotPlaySaysThePlayersWordsAndASlowTargetIsNamed() {
+        val en = OctoStrings.current
+        assertEquals("This song can't play", ConnectWords.moveFailed(en, "not_playable", "Pixel", "Desk", message = "This song can't play"))
+        assertEquals("Playback couldn't move to Pixel.", ConnectWords.moveFailed(en, "not_playable", "Pixel", "Desk", message = " "))
+        val r = rig()
+        r.transport.transferReply = ConnectTransferResult(errorCode = "not_playable", message = "This song can't play")
+        r.connect.moveTo("phone")
+        waitFor { r.notices.isNotEmpty() && "This song can't play" in r.notices }
+        r.notices.clear()
+        r.transport.transferReply = ConnectTransferResult(errorCode = "target_slow")
+        r.connect.moveTo("phone")
+        waitFor { "Pixel took too long to start, so the music stayed where it was." in r.notices }
+    }
+
+    @Test
+    fun aPersonsPauseDuringAStartIsAQuietSuperseded() {
+        val r = rig(wrap = { OpeningPlayer(it, scope) })
+        val id = r.send(ConnectAction.LoadTransfer(load(listOf("s1", "s2", "s3"), start = 1)))
+        waitFor { r.player.state.value.current?.song?.id == "s2" && r.player.state.value.playing }
+        r.player.pause()
+        assertEquals(listOf(false, "superseded"), r.answer(id).drop(2))
+        Thread.sleep(200)
+        assertFalse("the person's pause holds", r.player.state.value.playing)
+        assertTrue("no words", r.notices.isEmpty())
     }
 
     @Test

@@ -607,7 +607,7 @@ class ConnectOffers(
                 finishMove()
                 return true
             }
-            refuse(moved.errorCode ?: "failed", name)
+            refuse(moved.errorCode ?: "failed", name, moved.message)
             return false
         }
         val reply = controller.takeHere(base, trackId, capabilities())
@@ -625,7 +625,7 @@ class ConnectOffers(
                 result.ok
             }
             else -> {
-                refuse(reply.errorCode ?: "failed", name)
+                refuse(reply.errorCode ?: "failed", name, reply.message)
                 false
             }
         }
@@ -642,14 +642,18 @@ class ConnectOffers(
     /**
      * The take-here was answered with a refusal: a start here for it that already began stops,
      * and the strip says why. A changed place or a newer play here says nothing; a start too slow
-     * here never names the device the music came from.
+     * here never names the device the music came from, and a song that cannot play here shows
+     * the player's own [message].
      */
-    private fun refuse(code: String, name: String) {
+    private fun refuse(code: String, name: String, message: String?) {
         if (takeStarted) abandonStart()
         takeStarted = false
         finishMove()
         if (code == ConnectErrorCode.CHANGED || code == ConnectErrorCode.SUPERSEDED) return
-        _notice.value = OfferNotice(code, name.takeUnless { code == ConnectErrorCode.TARGET_SLOW })
+        _notice.value = when (code) {
+            ConnectErrorCode.NOT_PLAYABLE -> OfferNotice(code, null, message)
+            else -> OfferNotice(code, name.takeUnless { code == ConnectErrorCode.TARGET_SLOW })
+        }
     }
 
     private fun finishMove() {

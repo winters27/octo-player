@@ -17,9 +17,13 @@ object ConnectWords {
     fun stillStarting(strings: OctoCatalog, device: String?): String =
         device?.let { strings["connect.starting_on", "device" to it] } ?: strings["connect.starting_here"]
 
-    /** A move that failed: a move here too slow to start says so of this device, never by name. */
-    fun moveFailed(strings: OctoCatalog, code: String?, to: String, from: String, here: Boolean = false): String = when (code) {
+    /**
+     * A move that failed: a move here too slow to start says so of this device, never by name,
+     * and a song that cannot play there says the player's own [message] when it has one.
+     */
+    fun moveFailed(strings: OctoCatalog, code: String?, to: String, from: String, here: Boolean = false, message: String? = null): String = when (code) {
         ConnectErrorCode.TARGET_SLOW -> if (here) strings["connect.err_target_slow_here"] else strings["connect.err_target_slow", "device" to to]
+        ConnectErrorCode.NOT_PLAYABLE -> message?.takeIf { it.isNotBlank() } ?: strings["connect.err_move_generic", "device" to to]
         "target_unresponsive", "target_offline", "target_busy", "target_failed", "target_cannot_play", "timeout" -> strings["connect.err_unresponsive", "device" to to]
         "autoplay_blocked" -> strings["connect.err_autoplay", "device" to to]
         "all_tracks_local" -> strings["connect.err_local_only", "from" to from, "device" to to]
@@ -97,11 +101,14 @@ object ConnectWords {
     /** A song and its artist, or the song alone. */
     fun songLine(title: String, artist: String?): String = listOf(title, artist.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
 
-    /** The words for a notice the strip shows after a tap: the player's own, its own when it has them, else a move's. */
-    fun notice(strings: OctoCatalog, notice: OfferNotice, device: String): String {
+    /**
+     * The words for a notice the strip shows after a tap: the player's own, its own when it has
+     * them, else a move's to this phone ([here], its name).
+     */
+    fun notice(strings: OctoCatalog, notice: OfferNotice, here: String): String {
         notice.message?.takeIf { it.isNotBlank() }?.let { return it }
-        val key = offerNoticeKey(notice.code) ?: return moveFailed(strings, notice.code, device, device, here = true)
-        return strings[key, "device" to device]
+        val device = notice.device?.ifBlank { null } ?: strings["connect.devices"]
+        return offerNoticeKey(notice.code)?.let { strings[it, "device" to device] } ?: moveFailed(strings, notice.code, here, device, here = true)
     }
 
     /** What a device is doing, under its name: the song, paused, idle or reconnecting. */

@@ -657,7 +657,7 @@ class AndroidConnect internal constructor(
             }
             if (!result.ok) {
                 if (ConnectWords.quiet(result.errorCode)) return@launch
-                val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName, here = !there)
+                val words = ConnectWords.moveFailed(strings(), result.errorCode, to, fromName, here = !there, message = result.message)
                 if (ConnectWords.moveRetries(result.errorCode)) say(words, strings()["connect.retry"]) { moveTo(toId, from) } else say(words)
                 return@launch
             }
@@ -763,6 +763,16 @@ class AndroidConnect internal constructor(
     }
 
     /**
+     * A person paused or stopped the music here (the notification, the lock screen, a media key,
+     * the app or a car): a start still on its way is let go as superseded, with no words, and the
+     * music stays where it was.
+     */
+    fun personPaused() {
+        executor.supersede()
+        publisher.clearRemoteStart()
+    }
+
+    /**
      * Whether a start nobody asked for here (a car connecting, earbuds going in) waits: music
      * plays on another install as this phone last heard (live, or held or cached under a minute
      * old), or another device is controlled. Answered at once, never waiting for Connect.
@@ -815,7 +825,7 @@ class AndroidConnect internal constructor(
                 began.cancel()
             }
         } != null
-        offers.notice.value?.let { return ConnectWords.notice(strings(), it, it.device ?: otherDevice()) }
+        offers.notice.value?.let { return ConnectWords.notice(strings(), it, deviceName()) }
         if (offers.began.value > beganBefore || local.value.playing || settled) return null
         return ConnectWords.moveFailed(strings(), null, deviceName(), deviceName())
     }
