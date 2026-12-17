@@ -614,7 +614,9 @@ final class RemoteFile: NSObject, ByteSource, @unchecked Sendable {
             case .retry:
                 retryLater()
             case .fail:
-                failure = PlayError(.badHttpStatus, httpStatus: http.statusCode, detail: "HTTP \(http.statusCode)")
+                failure = PlayError(.badHttpStatus, httpStatus: http.statusCode,
+                                    retryAfter: retryAfterSeconds(http.value(forHTTPHeaderField: "Retry-After")),
+                                    detail: "HTTP \(http.statusCode)")
             }
             condition.broadcast()
             completionHandler(.cancel)

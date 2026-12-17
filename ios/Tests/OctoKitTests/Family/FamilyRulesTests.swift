@@ -103,7 +103,7 @@ import Testing
         let full = requestSheet(member(used: 10, storageUsed: 10_200_000_000, storageLimit: 10))
         #expect(full.quotaUsed)
         #expect(full.quotaLine == "You have used all 10 requests this week. Songs the family already has can still be added.")
-        #expect(full.storageLine == "Your library is full (10.2 of 10 GB)")
+        #expect(full.storageLine == "Your library is full (10.2 of 10\u{00A0}GB)")
         let open = requestSheet(member(limit: 0, storageUsed: 99_000_000_000, storageLimit: 0))
         #expect(open.quotaLine == nil)
         #expect(open.storageLine == nil)
@@ -121,11 +121,11 @@ import Testing
         #expect(lines.first == "Songs you add go straight into the shared library")
         #expect(!lines.contains { $0.contains("your library") })
         let own = libraryRow(member(storageUsed: 5_400_000_000, storageLimit: 10))
-        #expect(own.title == "Your library" && own.value == "5.4 of 10 GB used")
+        #expect(own.title == "Your library" && own.value == "5.4 of 10\u{00A0}GB used")
         var listed = FamilyMember(username: "ria")
         listed.storageUsedBytes = 5_400_000_000
         listed.storageLimitGb = 10
-        #expect(memberStorageLine(listed) == "5.4 of 10 GB used")
+        #expect(memberStorageLine(listed) == "5.4 of 10\u{00A0}GB used")
         listed.musicGoesTo = "Shared"
         #expect(memberStorageLine(listed) == "Adds to the shared library")
     }
@@ -141,11 +141,11 @@ import Testing
     }
 
     @Test func sizesAndCountsReadPlainly() {
-        #expect(storageLine(usedBytes: 5_400_000_000, limitGb: 10) == "5.4 of 10 GB used")
-        #expect(storageLine(usedBytes: 5_400_000_000, limitGb: 0) == "5.4 GB used")
-        #expect(storageLine(usedBytes: 40_000_000, limitGb: 10) == "40 MB of 10 GB used")
-        #expect(storageLine(usedBytes: 0, limitGb: 5) == "0 of 5 GB used")
-        #expect(storageLine(usedBytes: 120_400_000_000, limitGb: 0) == "120 GB used")
+        #expect(storageLine(usedBytes: 5_400_000_000, limitGb: 10) == "5.4 of 10\u{00A0}GB used")
+        #expect(storageLine(usedBytes: 5_400_000_000, limitGb: 0) == "5.4\u{00A0}GB used")
+        #expect(storageLine(usedBytes: 40_000_000, limitGb: 10) == "40\u{00A0}MB of 10\u{00A0}GB used")
+        #expect(storageLine(usedBytes: 0, limitGb: 5) == "0 of 5\u{00A0}GB used")
+        #expect(storageLine(usedBytes: 120_400_000_000, limitGb: 0) == "120\u{00A0}GB used")
         #expect(abs((storageShare(usedBytes: 5_400_000_000, limitGb: 10) ?? 0) - 0.54) < 0.001)
         #expect(storageShare(usedBytes: 50_000_000_000, limitGb: 10) == 1)
         #expect(storageShare(usedBytes: 5, limitGb: 0) == nil)
@@ -160,7 +160,7 @@ import Testing
         can.devicesAtOnce = 2
         let lines = abilityLines(can).map(\.text)
         #expect(lines[0] == "Songs you add are saved. Request a copy to keep one in your library")
-        for expected in ["Copies in FLAC or MP3", "Your requests wait for approval", "10 requests a week", "Room for 10 GB in your library",
+        for expected in ["Copies in FLAC or MP3", "Your requests wait for approval", "10 requests a week", "Room for 10\u{00A0}GB in your library",
                          "Your family plan limits listening to 192 kbps", "Your family plan limits away listening to 128 kbps",
                          "Plays on 2 devices at once", "Offline copies are off"] {
             #expect(lines.contains(expected), "\(expected)")
@@ -394,8 +394,9 @@ import Testing
     @Test func theInviteSheetIsTitledForWhatItIs() {
         #expect(InviteSheet(name: "Sam", username: "sam", url: anywhere).title == "Invite Sam")
         #expect(InviteSheet(name: "Sam", username: "sam", url: anywhere, reset: true).title == "New sign-in link for Sam")
-        #expect(inviteNext("Sam") == "Sam picks a password, then signs in on any app.")
-        #expect(inviteCaption("Sam") == "Sam scans this with their phone")
+        #expect(inviteNext("Sam") == "Sam picks a name and password, gets the Octo app, then sees how to bring their music.")
+        #expect(inviteNext("Sam", reset: true) == "Sam picks a new password, then signs in again on each app.")
+        #expect(inviteCaption("Sam") == "Sam scans this with their phone camera.")
     }
 
     @Test func theCountdownRunsToTheEnd() {

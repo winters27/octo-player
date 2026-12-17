@@ -289,7 +289,7 @@ import Testing
             let text = try SourceText.read(path)
             for literal in ["Color(hex:", "Color.white", "Color.black", ".white", "0xFF"] { #expect(!text.contains(literal), "\(path): \(literal)") }
         }
-        #expect(fields.contains(".accessibilityLabel(revealed ? \"Hide\" : \"Show\")"))
+        #expect(fields.contains(".accessibilityLabel(revealed ? OctoStrings.t(\"signin.secret.hide\") : OctoStrings.t(\"signin.secret.show\"))"))
     }
 }
 

@@ -40,6 +40,18 @@ final class FamilyFake: @unchecked Sendable {
         }
     }
 
+    /// Answers with this status and body as they are, in `language` when given, as the family
+    /// page's calls do.
+    func status(_ endpoint: String, _ status: Int, _ body: String = "", language: String? = nil) {
+        lock.withLock {
+            answers[endpoint] = { _ in
+                var headers = ["Content-Type": "application/json"]
+                if let language { headers["Content-Language"] = language }
+                return FakeServer.Reply(status: status, body: Data(body.utf8), headers: headers)
+            }
+        }
+    }
+
     func fail(_ endpoint: String, _ code: Int, _ message: String) {
         lock.withLock {
             answers[endpoint] = { _ in FakeServer.Reply(status: 200, body: Data(FamilyFake.failure(code, message).utf8)) }

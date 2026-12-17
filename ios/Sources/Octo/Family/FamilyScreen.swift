@@ -2,9 +2,9 @@ import OctoKit
 import UserNotifications
 import SwiftUI
 
-/// Family on the server in use: a manager's requests waiting and members first, then what the
-/// account may do in plain words with the library's size, the account's requests, devices and
-/// saved songs. The server decides; this shows what it says.
+/// Family on the server in use, in the order every app shows it: a manager's requests waiting
+/// and members first; a member's Getting started, plan, requests, saved songs, devices, the login
+/// for other apps, and leaving. The server decides; this shows what it says.
 struct FamilyScreen: View {
     @Environment(Accounts.self) private var accounts
     @Environment(Router.self) private var router
@@ -12,29 +12,26 @@ struct FamilyScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var changingPassword = false
     @State private var resetting: FamilyMember?
+    @State private var addingMember = false
+    @State private var seeAll = false
+    @State private var language = LanguageState.shared
 
     var body: some View {
         let hub = accounts.family
         let model = hub.model
+        let _ = language.locale
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PageHeader(FamilyText.family)
                 if let info = model.info {
                     NoticesRow()
                     if let said = model.said { PanelLine(text: said, color: OctoColor.textSecondary) }
-                    if let login = model.login {
-                        title(FamilyText.yourLogin)
-                        LoginCard(login: login, fallback: hub.serverAddress, changePassword: { changingPassword = true },
-                                  showQr: { model.handOver.open() })
+                    let start = model.gettingStarted(hidden: hub.startHidden)
+                    ForEach(model.sections(start), id: \.self) { part in
+                        section(part, hub: hub, info: info, start: start)
                     }
-                    if model.approves { inbox(model) }
-                    if let manager = info.manager { members(model, manager) }
-                    plan(info.me)
-                    requests(model)
-                    devices(model)
-                    saved(hub, me: info.me)
                 } else {
-                    PanelLine(text: model.problem ?? "Asking the server about your plan.")
+                    PanelLine(text: model.problem ?? language.t("family.asking"))
                 }
             }
             .padding(.top, pageTopGap)
@@ -42,18 +39,65 @@ struct FamilyScreen: View {
         .barClearance()
         .onAppear { model.watch() }
         .onDisappear { model.stop() }
-        // Renewing the hand-over code pauses while the app is out of sight.
         .onChange(of: scenePhase, initial: true) { _, phase in model.handOver.sheetOnScreen(phase != .background) }
         .opensWhenAsked("reset_password") { resetting = model.info?.manager?.members.first }
+        .opensWhenAsked("family_remove") {
+            if let member = model.info?.manager?.members.first(where: { model.mayRemove($0) }) { model.openRemove(member) }
+        }
+        .opensWhenAsked("family_leave") { model.openLeave() }
         .sheet(isPresented: Binding(get: { model.handOver.sheet != nil }, set: { if !$0 { model.handOver.close() } })) {
             HandOverSheetHost(hub: hub).familySheet()
         }
         .sheet(isPresented: Binding(get: { model.invite != nil }, set: { if !$0 { model.closeInvite() } })) {
             InviteSheetHost(hub: hub).familySheet()
         }
+        .sheet(isPresented: Binding(get: { model.removal != nil }, set: { if !$0 { model.closeRemove() } })) {
+            if let sheet = model.removal { RemoveSheetView(model: model, sheet: sheet).familySheet() }
+        }
+        .sheet(isPresented: Binding(get: { model.leaving != nil }, set: { if !$0 { model.closeLeave() } })) {
+            if let sheet = model.leaving {
+                LeaveSheetView(model: model, sheet: sheet, ownerName: model.me?.ownerName, username: model.me?.username ?? "",
+                               downloadsGo: hub.leaveDeletesDownloads)
+                    .familySheet()
+            }
+        }
         .sheet(isPresented: $changingPassword) {
             FamilyPasswordSheet(change: hub.changePassword, close: { changingPassword = false })
                 .familySheet()
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ part: FamilySection, hub: FamilyHub, info: FamilyInfo, start: GettingStarted?) -> some View {
+        let model = hub.model
+        switch part {
+        case .inbox: inbox(model)
+        case .members:
+            if let manager = info.manager { members(model, manager) }
+        case .start:
+            if let start {
+                title(part.title)
+                GettingStartedCard(start: start, act: { item in startAction(item, model: model) }, hide: hub.hideStart)
+            }
+        case .plan: plan(info.me, start: start)
+        case .requests: requests(model)
+        case .saved: saved(hub, me: info.me)
+        case .devices: devices(model)
+        case .login:
+            if let login = model.login {
+                title(part.title)
+                LoginCard(login: login, fallback: hub.serverAddress, changePassword: { changingPassword = true },
+                          showQr: { model.handOver.open() })
+            }
+        case .leave: leave(model)
+        }
+    }
+
+    private func startAction(_ item: StartItem, model: FamilyModel) {
+        switch item {
+        case .music: router.openInSettings(.imports)
+        case .devices: model.handOver.open()
+        case .joined: break
         }
     }
 
@@ -64,35 +108,36 @@ struct FamilyScreen: View {
     // MARK: My plan
 
     @ViewBuilder
-    private func plan(_ me: FamilyMe) -> some View {
+    private func plan(_ me: FamilyMe, start: GettingStarted?) -> some View {
         let can = me.abilities
+        let mode = session.outsideMusic
         title(FamilyText.myPlan)
         VStack(alignment: .leading, spacing: 6) {
             Text(planTitle(me)).font(.octoBody).foregroundStyle(OctoColor.textPrimary)
             let library = libraryRow(me)
-            HStack {
+            if can.musicGoesToShared {
                 Text(library.title).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary)
-                Spacer()
-                if let value = library.value {
-                    Text(value).font(.octoCaption).foregroundStyle(OctoColor.textSecondary)
-                }
-            }
-            if let share = library.share {
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 2).fill(OctoColor.textMuted.opacity(0.25))
-                        RoundedRectangle(cornerRadius: 2).fill(OctoColor.accent).frame(width: geometry.size.width * share)
+            } else {
+                Text(planSpaceLine(me)).font(.octoBodySmall).foregroundStyle(OctoColor.textSecondary)
+                if let share = library.share {
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 2).fill(OctoColor.textMuted.opacity(0.25))
+                            RoundedRectangle(cornerRadius: 2).fill(OctoColor.accent).frame(width: geometry.size.width * share)
+                        }
                     }
+                    .frame(height: 3)
+                    .accessibilityHidden(true)
                 }
-                .frame(height: 3)
             }
-            if session.outsideMusic.savesOutside && (can.weeklyRequestLimit > 0 || me.requestsThisWeek > 0) {
+            if mode.savesOutside && (can.weeklyRequestLimit > 0 || me.requestsThisWeek > 0) {
                 Text(weeklyLine(used: me.requestsThisWeek, limit: can.weeklyRequestLimit)).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
             }
+            Text(language.t("family.plan.can_do")).font(.octoCaption).foregroundStyle(OctoColor.textSecondary).padding(.top, 6)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 6)
-        ForEach(familyPlanLines(can, mode: session.outsideMusic), id: \.self) { line in
+        ForEach(seeAll ? familyPlanLines(can, mode: mode) : planAllowedLines(can, mode: mode), id: \.self) { line in
             HStack(spacing: 12) {
                 Image(systemName: line.on ? "checkmark" : "xmark")
                     .font(.system(size: 13, weight: .semibold))
@@ -100,17 +145,24 @@ struct FamilyScreen: View {
                     .frame(width: 16, height: 16)
                     .accessibilityHidden(true)
                 Text(line.text).font(.octoBodySmall).foregroundStyle(line.on ? OctoColor.textPrimary : OctoColor.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 6)
         }
-        if can.importPlaylists {
+        if planHasHeldBack(can, mode: mode) {
+            GlazeButton((seeAll ? language.t("action.show_less") : language.t("action.see_all")), size: .extraSmall, lines: 2) {
+                withAnimation(.easeInOut(duration: 0.2)) { seeAll.toggle() }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 4)
+        }
+        if can.importPlaylists && start?.steps.contains(where: { $0.item == .music && !$0.done }) != true {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Get my music").font(.octoBody).foregroundStyle(OctoColor.textPrimary)
-                Text("Bring your playlists and liked songs over from Spotify, Apple Music, YouTube Music and more.")
-                    .font(.octoCaption)
-                    .foregroundStyle(OctoColor.textMuted)
-                GlazeButton("Import", size: .small) { router.openInSettings(.imports) }
+                Text(language.t("family.start.bring_title")).font(.octoBody).foregroundStyle(OctoColor.textPrimary)
+                Text(language.t("family.start.bring_desc")).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                GlazeButton(language.t("imports.bring_button"), size: .small, lines: 2) { router.openInSettings(.imports) }
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
@@ -126,11 +178,11 @@ struct FamilyScreen: View {
             PanelLine(text: familyRequestsEmptyLine(session.outsideMusic))
         }
         ForEach(model.requests) { request in
-            FamilyItemLine(title: request.title.isEmpty ? request.target : request.title,
-                           line: [request.artist, requestKindLine(request)].filter { !$0.isEmpty }.joined(separator: " · "),
+            FamilyItemLine(title: requestTitle(request),
+                           line: requestKindLine(request),
                            state: request, cover: request.coverArt ?? request.target) {
                 if request.state == .pending {
-                    GlazeButton("Cancel", size: .extraSmall, enabled: !model.working) { model.cancel(request.id) }
+                    GlazeButton(language.t("action.cancel"), size: .extraSmall, enabled: !model.working, lines: 2) { model.cancel(request.id) }
                 }
             }
         }
@@ -139,22 +191,23 @@ struct FamilyScreen: View {
     @ViewBuilder
     private func devices(_ model: FamilyModel) -> some View {
         title(FamilyText.devices)
-        if model.devices.isEmpty { PanelLine(text: "Apps you sign in to with your login show here by themselves.") }
+        if model.devices.isEmpty { PanelLine(text: language.t("family.devices.empty")) }
         ForEach(model.devices) { device in
-            FamilyItemLine(title: device.name.isEmpty ? "A device" : device.name, line: deviceLine(device)) {
+            FamilyItemLine(title: device.name.isEmpty ? language.t("family.devices.a_device") : device.name, line: deviceLine(device)) {
                 if device.current {
-                    Text("This phone").font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+                    Text(language.t("family.devices.this_phone")).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
                 } else {
-                    GlazeButton(FamilyText.removeFromList, size: .extraSmall, enabled: !model.working) { model.forget(device: device) }
+                    GlazeButton(FamilyText.removeFromList, size: .extraSmall, enabled: !model.working, lines: 2) { model.forget(device: device) }
                 }
             }
         }
         VStack(alignment: .leading, spacing: 8) {
             Text(FamilyText.signOutEverywhere).font(.octoBody).foregroundStyle(OctoColor.textPrimary)
             Text(FamilyText.signOutEverywhereLine).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                GlazeButton(FamilyText.changePassword, size: .small) { changingPassword = true }
-                GlazeButton(HandOverText.title, icon: .qrCode, size: .small) { model.handOver.open() }
+                GlazeButton(FamilyText.changePassword, size: .small, lines: 2) { changingPassword = true }
+                GlazeButton(HandOverText.title, icon: .qrCode, size: .small, lines: 2) { model.handOver.open() }
             }
         }
         .padding(.horizontal, 20)
@@ -172,16 +225,20 @@ struct FamilyScreen: View {
             ForEach(saved.songs) { song in
                 FamilyItemLine(title: song.title, line: [song.artist, song.album].compactMap { $0 }.joined(separator: " · ")) {
                     HStack(spacing: 6) {
-                        if asks { GlazeButton("Request", size: .extraSmall) { hub.ask(song.id, title: song.title) } }
-                        GlazeButton("Remove", size: .extraSmall) { hub.model.unsave(song.id, album: false) }
+                        if asks {
+                            GlazeButton(language.t("family.notice.request"), size: .extraSmall, lines: 2) { hub.ask(song.id, title: song.title) }
+                        }
+                        GlazeButton(language.t("action.remove"), size: .extraSmall, lines: 2) { hub.model.unsave(song.id, album: false) }
                     }
                 }
             }
             ForEach(saved.albums) { album in
-                FamilyItemLine(title: album.name, line: "Album · \(album.artist)") {
+                FamilyItemLine(title: album.name, line: language.t("family.saved.album_line", ["artist": album.artist])) {
                     HStack(spacing: 6) {
-                        if asks { GlazeButton("Request", size: .extraSmall) { hub.ask(album.id, title: album.name) } }
-                        GlazeButton("Remove", size: .extraSmall) { hub.model.unsave(album.id, album: true) }
+                        if asks {
+                            GlazeButton(language.t("family.notice.request"), size: .extraSmall, lines: 2) { hub.ask(album.id, title: album.name) }
+                        }
+                        GlazeButton(language.t("action.remove"), size: .extraSmall, lines: 2) { hub.model.unsave(album.id, album: true) }
                     }
                 }
             }
@@ -193,29 +250,66 @@ struct FamilyScreen: View {
     @ViewBuilder
     private func members(_ model: FamilyModel, _ manager: FamilyManager) -> some View {
         title(FamilyText.members)
-        if manager.liveStreams > 0 { PanelLine(text: "\(manager.liveStreams) playing now") }
+        GlazeButton(language.t("family.members.add_someone"), icon: .person, size: .small, lines: 2) {
+            withAnimation(.easeInOut(duration: 0.2)) { addingMember.toggle() }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .accessibilityAddTraits(addingMember ? .isSelected : [])
+        if addingMember { AddMemberBlock(model: model) }
+        if manager.liveStreams > 0 { PanelLine(text: language.p("family.members.playing_now", count: manager.liveStreams)) }
         ForEach(manager.members) { member in
-            let name = member.displayName.isEmpty ? member.username : member.displayName
-            FamilyItemLine(title: name,
-                           line: "\(memberLine(member)) · \(memberStorageLine(member))") {
-                GlazeButton(FamilyText.resetPassword, size: .extraSmall, enabled: !model.working) { resetting = member }
-                    .confirmationDialog("Reset \(name)'s password?",
+            let name = shownName(displayName: member.displayName, username: member.username)
+            FamilyItemLine(title: name, line: "\(memberLine(member)) · \(memberStorageLine(member))",
+                           note: removalLine(member), noteWarns: member.removeProblem != nil && !member.removing) {
+                memberActions(model, member, name: name)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func memberActions(_ model: FamilyModel, _ member: FamilyMember, name: String) -> some View {
+        let removable = model.mayRemove(member)
+        HStack(spacing: 6) {
+            if member.removing {
+                EmptyView()
+            } else if removable && member.removeProblem != nil {
+                GlazeButton(FamilySheetText.tryAgain, size: .extraSmall, enabled: !model.working, lines: 2) { model.openRemove(member) }
+            } else {
+                GlazeButton(FamilyText.resetPassword, size: .extraSmall, enabled: !model.working, lines: 2) { resetting = member }
+                    .confirmationDialog(language.t("family.members.reset_title", ["name": name]),
                                         isPresented: Binding(get: { resetting?.id == member.id }, set: { if !$0 { resetting = nil } }),
                                         titleVisibility: .visible) {
                         Button(FamilyText.resetPassword, role: .destructive) { model.resetPassword(member) }
                     } message: {
-                        Text("Their password stops working at once, on every app and device. You get a new sign-in link to give them, to choose another.")
+                        Text(language.t("family.members.reset_line"))
                     }
+                if removable {
+                    GlazeButton(language.t("family.members.remove"), size: .extraSmall, tint: OctoColor.destructive, enabled: !model.working, lines: 2) {
+                        model.openRemove(member)
+                    }
+                }
             }
         }
-        AddMemberBlock(model: model)
     }
 
     @ViewBuilder
     private func inbox(_ model: FamilyModel) -> some View {
         title(FamilyText.requestsWaiting)
-        if model.inbox.isEmpty { PanelLine(text: "Nothing waiting.") }
+        if model.inbox.isEmpty { PanelLine(text: language.t("family.inbox.empty")) }
         ForEach(model.inbox) { request in InboxLine(model: model, request: request) }
+    }
+
+    @ViewBuilder
+    private func leave(_ model: FamilyModel) -> some View {
+        title(FamilySection.leave.title)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(language.t("family.leave.section_line")).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            GlazeButton(language.t("family.section.leave"), size: .small, tint: OctoColor.destructive, lines: 2) { model.openLeave() }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
     }
 }
 
@@ -223,23 +317,24 @@ struct FamilyScreen: View {
 private struct NoticesRow: View {
     @State private var allowed = true
     @Environment(\.openURL) private var openURL
+    @State private var language = LanguageState.shared
 
     var body: some View {
         Group {
-            // One banner: what notices are for, with a short muted line why, and the switch to them.
             if !allowed {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Hear when a request is decided")
+                        Text(language.t("family.notices.title"))
                             .font(.octoBodySmall)
                             .foregroundStyle(OctoColor.textPrimary)
                             .lineLimit(2)
-                        Text("Approved, declined or added, and for a manager, requests waiting.")
+                        Text(language.t("family.notices.line"))
                             .font(.octoCaption)
                             .foregroundStyle(OctoColor.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    GlazeButton("Turn on", size: .small) {
+                    GlazeButton(language.t("family.notices.turn_on"), size: .small, lines: 2) {
                         Task {
                             let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
                             if status == .denied, let url = URL(string: UIApplication.openNotificationSettingsURLString) {
@@ -258,13 +353,15 @@ private struct NoticesRow: View {
     }
 }
 
-/// A row of a list: its title, a line under it, a request's state when it is one, and actions
-/// at the end.
+/// A row of a list: its title, a line under it, a request's state when it is one, a note (a
+/// removal running or stopped), and actions at the end.
 struct FamilyItemLine<Actions: View>: View {
     let title: String
     let line: String
     var state: FamilyRequest?
     var cover: String?
+    var note: String?
+    var noteWarns = false
     @ViewBuilder var actions: Actions
 
     var body: some View {
@@ -279,6 +376,10 @@ struct FamilyItemLine<Actions: View>: View {
                 }
                 if let state {
                     Text(requestStateLine(state)).font(.octoCaption).foregroundStyle(stateColor(state.state))
+                }
+                if let note {
+                    Text(note).font(.octoCaption).foregroundStyle(noteWarns ? AnyShapeStyle(OctoColor.signalOrange) : AnyShapeStyle(OctoColor.textSecondary))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,6 +403,7 @@ private struct InboxLine: View {
     let model: FamilyModel
     let request: FamilyRequest
     @State private var note = ""
+    @State private var language = LanguageState.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -315,10 +417,10 @@ private struct InboxLine: View {
                         .foregroundStyle(OctoColor.textMuted)
                 }
             }
-            GlassInput("A note for them (optional)", text: $note)
+            GlassInput(language.t("family.inbox.note"), text: $note)
             HStack(spacing: 8) {
-                AccentButton("Approve", size: .small, enabled: !model.working) { model.approve(request.id, note: note) }
-                GlazeButton("Decline", size: .small, enabled: !model.working) { model.decline(request.id, note: note) }
+                AccentButton(language.t("family.inbox.approve"), size: .small, enabled: !model.working, lines: 2) { model.approve(request.id, note: note) }
+                GlazeButton(language.t("family.inbox.decline"), size: .small, enabled: !model.working, lines: 2) { model.decline(request.id, note: note) }
             }
         }
         .padding(.horizontal, 20)
@@ -335,23 +437,23 @@ private struct AddMemberBlock: View {
     @SceneStorage("family.add.preset") private var presetName = FamilyPreset.member.rawValue
     @SceneStorage("family.add.away") private var away = true
     @State private var typingUsername = false
+    @State private var language = LanguageState.shared
 
     var body: some View {
         let preset = FamilyPreset(rawValue: presetName) ?? .member
         VStack(alignment: .leading, spacing: 8) {
-            Text("Add a member").font(.octoBody).foregroundStyle(OctoColor.textPrimary)
-            GlassInput("Their name, like Sam", text: $name, submitLabel: .next) { typingUsername = true }
+            GlassInput(language.t("family.members.name_hint"), text: $name, submitLabel: .next) { typingUsername = true }
                 .textInputAutocapitalization(.words)
-            GlassInput("Username, like sam", text: Binding(get: { username }, set: { username = $0.filter { !$0.isWhitespace }.lowercased() }),
+            GlassInput(language.t("family.members.username_hint"), text: Binding(get: { username }, set: { username = $0.filter { !$0.isWhitespace }.lowercased() }),
                        focus: $typingUsername)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             HStack(spacing: 6) {
                 ForEach(FamilyPreset.allCases, id: \.self) { choice in
                     if choice == preset {
-                        AccentButton(OctoKit.presetName(choice), size: .extraSmall) { presetName = choice.rawValue }
+                        AccentButton(OctoKit.presetName(choice), size: .extraSmall, lines: 2) { presetName = choice.rawValue }
                     } else {
-                        GlazeButton(OctoKit.presetName(choice), size: .extraSmall) { presetName = choice.rawValue }
+                        GlazeButton(OctoKit.presetName(choice), size: .extraSmall, lines: 2) { presetName = choice.rawValue }
                     }
                 }
             }
@@ -371,10 +473,10 @@ private struct AddMemberBlock: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(FamilySheetText.allowAway)
-            .accessibilityValue(away ? "On" : "Off")
+            .accessibilityValue((away ? language.t("family.switch.on") : language.t("family.switch.off")))
             .accessibilityAddTraits(.isToggle)
-            AccentButton("Add and show their invite", size: .small,
-                         enabled: !username.trimmingCharacters(in: .whitespaces).isEmpty && !model.working) {
+            AccentButton(language.t("family.members.add_and_invite"), size: .small,
+                         enabled: !username.trimmingCharacters(in: .whitespaces).isEmpty && !model.working, lines: 2) {
                 model.addMember(username: username, displayName: name, preset: preset, away: away)
                 username = ""
                 name = ""
@@ -447,6 +549,7 @@ private struct RequestSheetBody: View {
     let ask: CopyAsk
     let sheet: RequestSheet
     @State private var picked: RequestQuality?
+    @State private var language = LanguageState.shared
 
     var body: some View {
         let chosen = picked ?? sheet.initial
@@ -464,7 +567,7 @@ private struct RequestSheetBody: View {
                             Spacer()
                             if chosen == choice.quality {
                                 Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(OctoColor.textPrimary)
-                                    .accessibilityLabel("Picked")
+                                    .accessibilityLabel(language.t("family.request.picked"))
                             }
                         }
                         .padding(.horizontal, 20)
@@ -482,7 +585,7 @@ private struct RequestSheetBody: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
-                AccentButton("Request", fillWidth: true) { hub.request(ask, quality: chosen) }
+                AccentButton(language.t("family.notice.request"), fillWidth: true, lines: 2) { hub.request(ask, quality: chosen) }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 8)
         }

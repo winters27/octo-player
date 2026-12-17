@@ -114,16 +114,36 @@ public final class OctoCatalog: @unchecked Sendable {
 public final class OctoStrings: @unchecked Sendable {
     public static let shared = OctoStrings()
 
+    /// The language of the calling task, when one is set; it wins over the app's language.
+    @TaskLocal public static var taskLocale: OctoLocale? = nil
+
     private let lock = NSLock()
     private var activeLocale: OctoLocale = .en
     private var cache: [OctoLocale: OctoCatalog] = [:]
+    private var catalogFolder: URL?
 
     private init() {}
 
     public var currentLocale: OctoLocale {
+        if let scoped = Self.taskLocale { return scoped }
         lock.lock()
         defer { lock.unlock() }
         return activeLocale
+    }
+
+    /// Reads the catalogs from this folder (one holding `Locales`, or the `Locales` folder itself)
+    /// and never from this module's own bundle.
+    public func useCatalogs(in folder: URL) {
+        lock.lock()
+        catalogFolder = folder
+        cache = [:]
+        lock.unlock()
+    }
+
+    private var chosenFolder: URL? {
+        lock.lock()
+        defer { lock.unlock() }
+        return catalogFolder
     }
 
     public var current: OctoCatalog {
@@ -183,6 +203,13 @@ public final class OctoStrings: @unchecked Sendable {
 
     public static func rawCatalogData(for locale: OctoLocale) -> Data? {
         let name = locale.code
+        if let folder = shared.chosenFolder {
+            for url in [folder.appendingPathComponent("Locales").appendingPathComponent("\(name).json"),
+                        folder.appendingPathComponent("\(name).json")] {
+                if let data = try? Data(contentsOf: url) { return data }
+            }
+            return nil
+        }
         let candidates: [URL?] = [
             Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Locales"),
             Bundle.module.url(forResource: name, withExtension: "json"),

@@ -1,38 +1,43 @@
 import Foundation
+import OctoWords
 
-// The family's words, the same on the phone and the desktop.
+// The family's words, the same on the phone and the desktop, each read from the catalog in the
+// language of the moment.
 public enum FamilyText {
-    public static let family = "Family"
-    public static let myPlan = "My plan"
-    public static let yourLogin = "Your login"
-    public static let useInAnyApp = "Use this in any app"
-    public static let changePassword = "Change password"
-    public static let signOutEverywhere = "Sign out everywhere"
-    public static let signOutEverywhereLine = "Changing your password signs out every app and device. Each one then needs the new password."
-    public static let removeFromList = "Remove from list"
-    public static let resetPassword = "Reset password"
-    public static let passwordLine = "The one you chose"
-    public static let openInOcto = "Open in Octo"
-    public static let homeOnlyLogin = "You can listen only on your home network, so only the home address works."
-    public static let saved = "Saved"
-    public static let requests = "Requests"
-    public static let devices = "Devices"
-    public static let members = "Members"
-    public static let requestsWaiting = "Requests waiting"
-    public static let requestACopy = "Request a copy"
-    public static let save = "Save"
-    public static let removeFromMyLibrary = "Remove from my library"
-    public static let offlineCopiesOff = "Offline copies are off for this account"
+    public static var family: String { OctoStrings.t("nav.family") }
+    public static var myPlan: String { OctoStrings.t("family.section.plan") }
+    public static var yourLogin: String { OctoStrings.t("family.ios.section.login") }
+    public static var useInAnotherApp: String { OctoStrings.t("family.section.login") }
+    public static var gettingStarted: String { OctoStrings.t("family.section.start") }
+    public static var leaveTheFamily: String { OctoStrings.t("family.section.leave") }
+    public static var useInAnyApp: String { OctoStrings.t("family.login.use_in_any_app") }
+    public static var changePassword: String { OctoStrings.t("family.login.change_password") }
+    public static var signOutEverywhere: String { OctoStrings.t("family.login.sign_out_everywhere") }
+    public static var signOutEverywhereLine: String { OctoStrings.t("family.login.sign_out_everywhere_line") }
+    public static var removeFromList: String { OctoStrings.t("family.devices.remove_from_list") }
+    public static var resetPassword: String { OctoStrings.t("family.member.reset_password") }
+    public static var passwordLine: String { OctoStrings.t("family.login.password_line") }
+    public static var openInOcto: String { OctoStrings.t("family.login.open_in_octo") }
+    public static var homeOnlyLogin: String { OctoStrings.t("family.login.home_only") }
+    public static var saved: String { OctoStrings.t("family.section.saved") }
+    public static var requests: String { OctoStrings.t("family.section.requests") }
+    public static var devices: String { OctoStrings.t("family.section.devices") }
+    public static var members: String { OctoStrings.t("family.section.members") }
+    public static var requestsWaiting: String { OctoStrings.t("family.section.inbox") }
+    public static var requestACopy: String { OctoStrings.t("family.request.request_a_copy") }
+    public static var save: String { OctoStrings.t("family.request.save") }
+    public static var removeFromMyLibrary: String { OctoStrings.t("family.library.remove_from_mine") }
+    public static var offlineCopiesOff: String { OctoStrings.t("family.plan.offline_off_account") }
 }
 
 public func roleLabel(_ role: FamilyRole) -> String {
     switch role {
-    case .owner: "Owner"
-    case .coAdmin: "Co-admin"
-    case .member: "Member"
-    case .listener: "Listener"
-    case .kid: "Kid"
-    case .unmanaged: "Not in the family"
+    case .owner: OctoStrings.t("family.role.owner")
+    case .coAdmin: OctoStrings.t("family.role.co_admin")
+    case .member: OctoStrings.t("family.role.member")
+    case .listener: OctoStrings.t("family.role.listener")
+    case .kid: OctoStrings.t("family.role.kid")
+    case .unmanaged: OctoStrings.t("family.role.unmanaged")
     }
 }
 
@@ -48,12 +53,12 @@ public func roleLabel(name: String) -> String {
         previous = character
     }
     let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? "Member" : trimmed
+    return trimmed.isEmpty ? OctoStrings.t("family.role.member") : trimmed
 }
 
 public func qualityLabel(_ quality: RequestQuality) -> String {
     switch quality {
-    case .best: "Best"
+    case .best: OctoStrings.t("family.quality.best")
     case .flac: "FLAC"
     case .mp3: "MP3"
     }
@@ -62,9 +67,9 @@ public func qualityLabel(_ quality: RequestQuality) -> String {
 /// What each quality means, under its name in the request sheet.
 public func qualityDetail(_ quality: RequestQuality) -> String {
     switch quality {
-    case .best: "The best copy Octo can find"
-    case .flac: "Lossless FLAC only"
-    case .mp3: "A smaller MP3"
+    case .best: OctoStrings.t("family.quality.best_detail")
+    case .flac: OctoStrings.t("family.quality.flac_detail")
+    case .mp3: OctoStrings.t("family.quality.mp3_detail")
     }
 }
 
@@ -85,93 +90,108 @@ public func familyPlanLines(_ can: FamilyAbilities, mode: OutsideMusic) -> [Abil
     let lines = abilityLines(can)
     let first: String
     switch mode {
-    case .streamOnly: first = STREAM_ONLY_PLAN_LINE
-    case .off: first = OUTSIDE_OFF_NOTE
+    case .streamOnly: first = OctoStrings.t("family.plan.stream_only")
+    case .off: first = OctoStrings.t("family.plan.outside_off")
     case .streamAndSave, .unreported: return lines
     }
     let requestLines = can.addToLibrary == .request ? 3 : 0
-    return [AbilityLine(first)] + lines.dropFirst(1 + requestLines).filter { $0 != approvesRequestsLine }
+    let approves = approvesRequestsLine
+    return [AbilityLine(first)] + lines.dropFirst(1 + requestLines).filter { $0 != approves }
 }
 
-private let approvesRequestsLine = AbilityLine("Approves the family's requests")
+private var approvesRequestsLine: AbilityLine { AbilityLine(OctoStrings.t("family.ability.approves_requests")) }
 
 /// Everything this account may do, in the order a person cares about: adding music, listening,
 /// devices, then the rest.
 public func abilityLines(_ can: FamilyAbilities) -> [AbilityLine] {
     var lines: [AbilityLine] = []
-    let library = can.musicGoesToShared ? "the shared library" : "your library"
+    let shared = can.musicGoesToShared
     switch can.addToLibrary {
-    case .direct: lines.append(AbilityLine("Songs you add go straight into \(library)"))
-    case .request: lines.append(AbilityLine("Songs you add are saved. Request a copy to keep one in \(library)"))
-    case .saveOnly: lines.append(AbilityLine("Songs you add are saved and play from the internet"))
+    case .direct: lines.append(AbilityLine((shared ? OctoStrings.t("family.ability.add_direct_shared") : OctoStrings.t("family.ability.add_direct_own"))))
+    case .request: lines.append(AbilityLine((shared ? OctoStrings.t("family.ability.add_request_shared") : OctoStrings.t("family.ability.add_request_own"))))
+    case .saveOnly: lines.append(AbilityLine(OctoStrings.t("family.ability.add_save_only")))
     }
     if can.addToLibrary == .request {
         switch can.requestQuality {
-        case .best: lines.append(AbilityLine("Copies in any quality, up to the best"))
-        case .flac: lines.append(AbilityLine("Copies in FLAC or MP3"))
-        case .mp3: lines.append(AbilityLine("Copies in MP3"))
+        case .best: lines.append(AbilityLine(OctoStrings.t("family.ability.copies_best")))
+        case .flac: lines.append(AbilityLine(OctoStrings.t("family.ability.copies_flac")))
+        case .mp3: lines.append(AbilityLine(OctoStrings.t("family.ability.copies_mp3")))
         }
-        lines.append(AbilityLine(can.autoApprove ? "Your requests are approved right away" : "Your requests wait for approval"))
-        lines.append(AbilityLine(can.weeklyRequestLimit > 0 ? "\(plural(can.weeklyRequestLimit, "request")) a week" : "No limit on requests"))
+        lines.append(AbilityLine((can.autoApprove ? OctoStrings.t("family.ability.approved_at_once") : OctoStrings.t("family.ability.wait_for_approval"))))
+        lines.append(AbilityLine(can.weeklyRequestLimit > 0
+            ? OctoStrings.pGrouped("family.ability.requests_a_week", count: can.weeklyRequestLimit)
+            : OctoStrings.t("family.ability.no_request_limit")))
     }
-    if can.instantFromFamily { lines.append(AbilityLine("Songs the family already has are added right away")) }
-    // Their own library's size says nothing when their songs go to the shared one.
+    if can.instantFromFamily { lines.append(AbilityLine(OctoStrings.t("family.ability.instant_from_family"))) }
     if !can.musicGoesToShared {
-        lines.append(AbilityLine(can.storageLimitGb > 0 ? "Room for \(can.storageLimitGb) GB in your library" : "No limit on your library's size"))
+        lines.append(AbilityLine(can.storageLimitGb > 0
+            ? OctoStrings.t("family.ability.room", ["size": wholeGigabytes(can.storageLimitGb)])
+            : OctoStrings.t("family.ability.no_room_limit")))
     }
-    if can.streamCap > 0 { lines.append(AbilityLine("Your family plan limits listening to \(can.streamCap) kbps", on: false)) }
+    if can.streamCap > 0 { lines.append(AbilityLine(OctoStrings.t("family.ability.stream_cap", ["kbps": String(can.streamCap)]), on: false)) }
     let awayLower = can.awayCap > 0 && (can.streamCap == 0 || can.awayCap < can.streamCap)
     if !can.away {
-        lines.append(AbilityLine("Listening away from home is off", on: false))
+        lines.append(AbilityLine(OctoStrings.t("family.ability.away_off"), on: false))
     } else if awayLower {
-        lines.append(AbilityLine("Your family plan limits away listening to \(can.awayCap) kbps", on: false))
+        lines.append(AbilityLine(OctoStrings.t("family.ability.away_cap", ["kbps": String(can.awayCap)]), on: false))
     } else {
-        lines.append(AbilityLine("Listens away from home too"))
+        lines.append(AbilityLine(OctoStrings.t("family.ability.away_on")))
     }
-    lines.append(AbilityLine(can.devicesAtOnce > 0 ? "Plays on \(plural(can.devicesAtOnce, "device")) at once" : "Plays on any number of devices at once"))
-    lines.append(AbilityLine(can.offlineCopies ? "Can keep songs on a device to play offline" : "Offline copies are off", on: can.offlineCopies))
-    lines.append(AbilityLine(can.downloadFiles ? "Can download song files" : "Cannot download song files", on: can.downloadFiles))
-    lines.append(AbilityLine(can.share ? "Can share links to songs" : "Cannot share links to songs", on: can.share))
-    lines.append(AbilityLine(can.importPlaylists ? "Can import playlists" : "Cannot import playlists", on: can.importPlaylists))
-    lines.append(AbilityLine(can.familyPlaylistsEdit ? "Can add to family playlists" : "Can listen to family playlists", on: can.familyPlaylistsEdit))
-    if can.cleanOnly { lines.append(AbilityLine("Clean songs only")) }
+    lines.append(AbilityLine(can.devicesAtOnce > 0
+        ? OctoStrings.pGrouped("family.ability.devices_at_once", count: can.devicesAtOnce)
+        : OctoStrings.t("family.ability.any_devices")))
+    lines.append(AbilityLine((can.offlineCopies ? OctoStrings.t("family.ability.offline_on") : OctoStrings.t("family.ability.offline_off")), on: can.offlineCopies))
+    lines.append(AbilityLine((can.downloadFiles ? OctoStrings.t("family.ability.download_on") : OctoStrings.t("family.ability.download_off")), on: can.downloadFiles))
+    lines.append(AbilityLine((can.share ? OctoStrings.t("family.ability.share_on") : OctoStrings.t("family.ability.share_off")), on: can.share))
+    lines.append(AbilityLine((can.importPlaylists ? OctoStrings.t("family.plan.bring_on") : OctoStrings.t("family.plan.bring_off")), on: can.importPlaylists))
+    lines.append(AbilityLine((can.familyPlaylistsEdit ? OctoStrings.t("family.ability.playlists_edit") : OctoStrings.t("family.ability.playlists_listen")),
+                             on: can.familyPlaylistsEdit))
+    if can.cleanOnly { lines.append(AbilityLine(OctoStrings.t("family.ability.clean_only"))) }
     if can.approveRequests { lines.append(approvesRequestsLine) }
-    if can.manageFamily { lines.append(AbilityLine("Manages the family")) }
+    if can.manageFamily { lines.append(AbilityLine(OctoStrings.t("family.ability.manages"))) }
     return lines
 }
 
-private func usFormat(_ format: String, _ value: Double) -> String {
-    String(format: format, locale: Locale(identifier: "en_US"), value)
+/// My plan's lead: what the account may do, the held-back lines left for See all.
+public func planAllowedLines(_ can: FamilyAbilities, mode: OutsideMusic) -> [AbilityLine] {
+    familyPlanLines(can, mode: mode).filter(\.on)
 }
 
-/// "5.4 GB": a size in decimal gigabytes, one place after the point below 100.
-public func gigabytes(_ bytes: Int64) -> String {
-    let gb = Double(bytes) / 1_000_000_000
-    if bytes <= 0 { return "0 GB" }
-    if gb < 0.1 { return "\(usFormat("%.0f", Double(bytes) / 1_000_000)) MB" }
-    if gb < 100 {
-        var text = usFormat("%.1f", gb)
-        if text.hasSuffix(".0") { text.removeLast(2) }
-        return "\(text) GB"
-    }
-    return "\(usFormat("%.0f", gb)) GB"
+/// Whether See all has more to show than the lead.
+public func planHasHeldBack(_ can: FamilyAbilities, mode: OutsideMusic) -> Bool {
+    familyPlanLines(can, mode: mode).contains { !$0.on }
 }
+
+private func wholeGigabytes(_ gigabytes: Int) -> String { formatSize(Int64(gigabytes) * 1_000_000_000) }
+
+/// "5.4 GB": a size in decimal gigabytes, one place after the point below 100, in the language
+/// of the moment.
+public func gigabytes(_ bytes: Int64) -> String { formatSize(bytes) }
 
 /// "5.4 of 10 GB used", or with no limit "5.4 GB used".
 public func storageLine(usedBytes: Int64, limitGb: Int) -> String {
-    limitGb > 0 ? "\(usedOf(usedBytes: usedBytes, limitGb: limitGb)) used" : "\(gigabytes(usedBytes)) used"
+    OctoStrings.t("family.storage.used", ["size": limitGb > 0 ? usedOf(usedBytes: usedBytes, limitGb: limitGb) : gigabytes(usedBytes)])
 }
 
 /// "5.4 of 10 GB": the part before "used", also for the full library line.
 public func usedOf(usedBytes: Int64, limitGb: Int) -> String {
     let used = gigabytes(usedBytes)
-    return used.hasSuffix(" GB") ? "\(used.dropLast(3)) of \(limitGb) GB" : "\(used) of \(limitGb) GB"
+    let unit = "\u{00A0}" + OctoStrings.t("unit.gb")
+    let part = used.hasSuffix(unit) ? String(used.dropLast(unit.count)) : used
+    return OctoStrings.t("family.storage.of", ["used": part, "limit": wholeGigabytes(limitGb)])
+}
+
+/// My plan's first line: how much of the account's own space is used.
+public func planSpaceLine(_ me: FamilyMe) -> String {
+    let limit = me.abilities.storageLimitGb
+    if limit > 0 { return OctoStrings.t("family.plan.space", ["space": usedOf(usedBytes: me.storageUsedBytes, limitGb: limit)]) }
+    return OctoStrings.t("family.plan.space_no_limit", ["used": gigabytes(me.storageUsedBytes)])
 }
 
 /// A member whose songs go to the shared library: what My plan says in place of their library's
 /// size and meter, and what a manager's member list says in place of their storage.
-public let musicToShared = "Your songs go to the shared library"
-public let memberMusicToShared = "Adds to the shared library"
+public var musicToShared: String { OctoStrings.t("family.plan.music_to_shared") }
+public var memberMusicToShared: String { OctoStrings.t("family.member.music_to_shared") }
 
 /// My plan's library row: where the member's songs go and, for their own library, how much of it
 /// is used and how full it is (nil with no limit).
@@ -183,7 +203,8 @@ public struct LibraryRow: Sendable, Equatable {
 
 public func libraryRow(_ me: FamilyMe) -> LibraryRow {
     if me.abilities.musicGoesToShared { return LibraryRow(title: musicToShared, value: nil, share: nil) }
-    return LibraryRow(title: "Your library", value: storageLine(usedBytes: me.storageUsedBytes, limitGb: me.abilities.storageLimitGb),
+    return LibraryRow(title: OctoStrings.t("family.plan.your_library"),
+                      value: storageLine(usedBytes: me.storageUsedBytes, limitGb: me.abilities.storageLimitGb),
                       share: storageShare(usedBytes: me.storageUsedBytes, limitGb: me.abilities.storageLimitGb))
 }
 
@@ -194,7 +215,7 @@ public func memberStorageLine(_ member: FamilyMember) -> String {
 
 /// What the request sheet says when the library is full.
 public func storageFullLine(usedBytes: Int64, limitGb: Int) -> String {
-    "Your library is full (\(usedOf(usedBytes: usedBytes, limitGb: limitGb)))"
+    OctoStrings.t("family.request.library_full", ["size": usedOf(usedBytes: usedBytes, limitGb: limitGb)])
 }
 
 /// How full the library is, 0 to 1, or nil with no limit.
@@ -209,30 +230,29 @@ public func storageFull(usedBytes: Int64, limitGb: Int) -> Bool {
 
 /// "3 of 10 requests used this week", or with no limit "3 requests this week".
 public func weeklyLine(used: Int, limit: Int) -> String {
-    limit > 0 ? "\(used) of \(plural(limit, "request")) used this week" : "\(plural(used, "request")) this week"
+    limit > 0
+        ? OctoStrings.pGrouped("family.requests.weekly_of", count: limit, ["used": formatCount(used)])
+        : OctoStrings.pGrouped("family.requests.weekly", count: used)
 }
 
 /// What became of a request, in a few words.
 public func requestStateLine(_ request: FamilyRequest) -> String {
     switch request.state {
-    case .pending: "Waiting for approval"
-    case .approved: "Approved, getting it now"
-    case .declined: "Declined"
-    case .cancelled: "Cancelled"
+    case .pending: OctoStrings.t("family.request.pending")
+    case .approved: OctoStrings.t("family.request.approved")
+    case .declined: OctoStrings.t("family.request.declined")
+    case .cancelled: OctoStrings.t("family.request.state.cancelled")
     case .failed:
-        if let failure = request.failure, !failure.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { "Failed: \(failure)" } else { "Failed" }
+        if let words = request.failureWords, !words.isBlank, words.speaks(OctoStrings.shared.currentLocale) {
+            OctoStrings.t("family.request.state.failed_why", ["why": words.text])
+        } else {
+            OctoStrings.t("family.request.failed")
+        }
     case .done: outcomeLine(request.outcome)
     }
 }
 
-public func outcomeLine(_ outcome: FamilyRequestOutcome?) -> String {
-    switch outcome {
-    case .alreadyShared: "Already in the family library"
-    case .addedFromFamily: "Added from the family library"
-    case .downloaded: "Downloaded"
-    case nil: "In your library"
-    }
-}
+public func outcomeLine(_ outcome: FamilyRequestOutcome?) -> String { outcomeSaid(outcome).text() }
 
 /// What a request asks for: "Song", "Album" and so on, with its quality.
 public func requestKindLine(_ request: FamilyRequest) -> String {
@@ -243,11 +263,11 @@ public func requestKindLine(_ request: FamilyRequest) -> String {
         return SongFixWords.familyRequestBadge
     }
     let kind = switch request.kind {
-    case .song: "Song"
-    case .album: "Album"
-    case .upgrade: "Better copy"
-    case .importList: "Imported list"
-    case .playlistAdd: "Family playlist"
+    case .song: OctoStrings.t("family.request.kind_song")
+    case .album: OctoStrings.t("family.request.kind_album")
+    case .upgrade: OctoStrings.t("family.request.kind_upgrade")
+    case .importList: OctoStrings.t("family.request.kind_import")
+    case .playlistAdd: OctoStrings.t("family.request.kind_playlist")
     case .fix: SongFixWords.familyRequestBadge
     }
     return "\(kind) · \(qualityLabel(request.quality))"
@@ -255,56 +275,61 @@ public func requestKindLine(_ request: FamilyRequest) -> String {
 
 private func blank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-/// The request's title and artist as one line.
+/// The request's title and artist as one line: the server's words for a request it names in a
+/// sentence (asking for every list's copies) when they are in the language of the moment.
 public func requestTitle(_ request: FamilyRequest) -> String {
+    if let words = request.titleWords, !words.isBlank, words.speaks(OctoStrings.shared.currentLocale) { return words.text }
     let line = [request.title, request.artist].filter { !blank($0) }.joined(separator: " · ")
     return line.isEmpty ? request.target : line
 }
 
 /// A device's second line: the app, home or away, and what it plays.
 public func deviceLine(_ device: FamilyDevice) -> String {
-    var parts = [blank(device.app) ? "A music app" : device.app, device.place == .away ? "Away" : "Home"]
+    var parts = [blank(device.app) ? OctoStrings.t("family.devices.a_music_app") : device.app,
+                 (device.place == .away ? OctoStrings.t("family.devices.away") : OctoStrings.t("family.devices.home"))]
     if let playing = device.playing {
-        parts.append("Playing \([playing.title, playing.artist].filter { !blank($0) }.joined(separator: " by "))")
+        let named = [playing.title, playing.artist].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if named.count == 2 {
+            parts.append(OctoStrings.t("family.devices.playing_by", ["title": named[0], "artist": named[1]]))
+        } else if let one = named.first {
+            parts.append(OctoStrings.t("family.devices.playing", ["title": one]))
+        }
     }
     return parts.joined(separator: " · ")
 }
 
-/// A member's line for a manager: role, devices, playing, waiting requests.
+/// A member's line for a manager: role, devices, playing, waiting requests, and a removal that
+/// runs or stopped.
 public func memberLine(_ member: FamilyMember) -> String {
     var parts = [roleLabel(name: member.roleName)]
-    if member.suspended { parts.append("Paused") }
-    parts.append(plural(member.devices, "device"))
-    if member.playingNow { parts.append("Playing now") }
-    if member.pendingRequests > 0 { parts.append("\(plural(member.pendingRequests, "request")) waiting") }
+    if member.suspended { parts.append(OctoStrings.t("family.member.paused")) }
+    parts.append(OctoStrings.pGrouped("family.member.devices", count: member.devices))
+    if member.playingNow { parts.append(OctoStrings.t("family.ios.members.playing_now")) }
+    if member.pendingRequests > 0 { parts.append(OctoStrings.pGrouped("family.member.requests_waiting", count: member.pendingRequests)) }
     return parts.joined(separator: " · ")
 }
 
 /// "Alex, Listener": who this plan is for.
 public func planTitle(_ me: FamilyMe) -> String {
-    "\(blank(me.displayName) ? me.username : me.displayName), \(roleLabel(name: me.roleName))"
-}
-
-public func plural(_ count: Int, _ word: String) -> String {
-    count == 1 ? "1 \(word)" : "\(count) \(word)s"
+    OctoStrings.t("family.plan.title", ["name": blank(me.displayName) ? me.username : me.displayName, "role": roleLabel(name: me.roleName)])
 }
 
 public func presetName(_ preset: FamilyPreset) -> String {
     switch preset {
-    case .coAdmin: "Co-admin"
-    case .member: "Member"
-    case .listener: "Listener"
-    case .kid: "Kid"
+    case .coAdmin: OctoStrings.t("family.role.co_admin")
+    case .member: OctoStrings.t("family.role.member")
+    case .listener: OctoStrings.t("family.role.listener")
+    case .kid: OctoStrings.t("family.role.kid")
     }
 }
 
 /// What a new member of each kind may do, in a line, before they are added.
 public func presetLine(_ preset: FamilyPreset) -> String {
     switch preset {
-    case .coAdmin: "Runs the family with you: members, devices and requests."
-    case .member: "Adds songs straight into their own library."
-    case .listener: "Saves songs and asks for copies, which you approve."
-    case .kid: "Clean songs only. Their requests wait for you."
+    case .coAdmin: OctoStrings.t("family.preset.co_admin_line")
+    case .member: OctoStrings.t("family.preset.member_line")
+    case .listener: OctoStrings.t("family.preset.listener_line")
+    case .kid: OctoStrings.t("family.preset.kid_line")
     }
 }
 
@@ -362,10 +387,7 @@ public func upgradeAllowed(_ me: FamilyMe?, mode: OutsideMusic) -> Bool { mode.s
 /// "Owner sees member libraries" is off.
 public func hiddenPersonalSongsNote(_ count: Int) -> String? {
     guard count > 0 else { return nil }
-    if count == 1 {
-        return "1 song is in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include it."
-    }
-    return "\(count) songs are in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include them."
+    return OctoStrings.pGrouped("family.rules.hidden_songs", count: count)
 }
 
 /// Whether "Remove from my library" can be offered at all: to a member the family manages.
@@ -381,12 +403,19 @@ public func offersRemoveOn(personal: Bool, serverMarksPersonal: Bool) -> Bool { 
 /// Whether this account may keep offline copies. Without a family, always.
 public func offlineCopiesAllowed(_ me: FamilyMe?) -> Bool { me?.abilities.offlineCopies ?? true }
 
+/// Whether `me` may take `member` out of the family: never themselves; a co-admin only the owner.
+public func mayRemove(me: FamilyMe?, member: FamilyMember) -> Bool {
+    guard let me else { return false }
+    if member.username.caseInsensitiveCompare(me.username) == .orderedSame || member.removing { return false }
+    return me.role == .owner || member.role != .coAdmin
+}
+
 /// One quality in the request sheet, held back when it is above the account's limit.
 public struct QualityChoice: Sendable, Equatable, Hashable {
     public var quality: RequestQuality
     public var enabled: Bool
     public var label: String { qualityLabel(quality) }
-    public var detail: String { enabled ? qualityDetail(quality) : "Not on your plan" }
+    public var detail: String { enabled ? qualityDetail(quality) : OctoStrings.t("family.quality.not_on_plan") }
 }
 
 /// Everything the request sheet shows, from the account's abilities.
@@ -408,27 +437,81 @@ public func requestSheet(_ me: FamilyMe) -> RequestSheet {
     let quota: String? = if limit <= 0 {
         nil
     } else if left == 0 {
-        "You have used all \(plural(limit, "request")) this week. Songs the family already has can still be added."
+        OctoStrings.pGrouped("family.request.quota_used", count: limit)
     } else {
-        "\(left) of \(plural(limit, "request")) left this week"
+        OctoStrings.pGrouped("family.request.quota_left", count: limit, ["left": formatCount(left)])
     }
     return RequestSheet(
         choices: choices,
         initial: choices.first { $0.enabled }?.quality ?? .mp3,
         quotaLine: quota,
         quotaUsed: limit > 0 && left == 0,
-        // Songs that go to the shared library never fill their own.
         storageLine: !can.musicGoesToShared && storageFull(usedBytes: me.storageUsedBytes, limitGb: can.storageLimitGb)
             ? storageFullLine(usedBytes: me.storageUsedBytes, limitGb: can.storageLimitGb) : nil,
-        approvalLine: can.autoApprove ? "Approved right away" : "Waits for approval")
+        approvalLine: (can.autoApprove ? OctoStrings.t("family.request.auto_approved") : OctoStrings.t("family.request.waits_for_approval")))
 }
 
 /// What the sheet says once a request is sent.
 public func requestAnswerLine(_ request: FamilyRequest) -> String {
     switch request.state {
-    case .done: outcomeLine(request.outcome)
-    case .approved: "Approved. Getting it now"
-    case .pending: "Requested. You'll hear when it's decided"
+    case .done, .approved, .pending: requestAnswerSaid(request).text()
     default: requestStateLine(request)
     }
+}
+
+/// What happens to a removed member's own songs, as the server names it.
+public enum MemberFiles: String, CaseIterable, Sendable {
+    case keep, promote, delete
+
+    public var label: String {
+        switch self {
+        case .keep: OctoStrings.t("family.remove.keep")
+        case .promote: OctoStrings.t("family.remove.promote")
+        case .delete: OctoStrings.t("family.remove.delete")
+        }
+    }
+
+    public var line: String {
+        switch self {
+        case .keep: OctoStrings.t("family.remove.keep_help")
+        case .promote: OctoStrings.t("family.remove.promote_help")
+        case .delete: OctoStrings.t("family.remove.files.delete_line")
+        }
+    }
+}
+
+/// Whether what was typed names this person: the same letters, case and spaces at the ends aside.
+public func confirmsName(_ typed: String, _ username: String) -> Bool {
+    let clean = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !clean.isEmpty && clean.caseInsensitiveCompare(username.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+}
+
+/// The name a person goes by in the family: their display name, else their username.
+public func shownName(displayName: String, username: String) -> String {
+    blank(displayName) ? username : displayName
+}
+
+/// The leave sheet's lines, in order. `ownerName` names who keeps the songs only this member
+/// added; `downloadsGo` is whether this device's downloads of the server go too (no other kept
+/// account shares its address).
+public func leaveLines(ownerName: String?, downloadsGo: Bool) -> [String] {
+    let owner = ownerName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    var lines = [
+        OctoStrings.t("family.leave.desc"),
+        OctoStrings.t("family.leave.line_deleted"),
+        owner.isEmpty ? OctoStrings.t("family.leave.stay_with_owner") : OctoStrings.t("family.leave.stay_with", ["owner": owner]),
+        OctoStrings.t("family.leave.line_copies"),
+    ]
+    if downloadsGo { lines.append(OctoStrings.t("family.ios.leave.line_downloads")) }
+    lines.append(OctoStrings.t("family.leave.line_again"))
+    return lines
+}
+
+/// What a manager's list says while a removal runs or after it stopped.
+public func removalLine(_ member: FamilyMember) -> String? {
+    if member.removing { return OctoStrings.t("family.members.being_removed") }
+    if let problem = member.removeProblem, !problem.isBlank {
+        return OctoStrings.t("family.members.remove_stopped", ["why": problem.shown("family.remove.failed")])
+    }
+    return nil
 }

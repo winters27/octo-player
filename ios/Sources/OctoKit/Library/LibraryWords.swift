@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 // The words and small rules the library pages share.
 

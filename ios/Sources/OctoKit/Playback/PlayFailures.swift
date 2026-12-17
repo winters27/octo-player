@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// Why a song would not play, in the words every app shows.
 public enum PlayFailure: String, Sendable, CaseIterable {
@@ -50,12 +51,15 @@ public enum PlayErrorCode: Sendable, Equatable {
 public struct PlayError: Error, Sendable, Equatable {
     public var code: PlayErrorCode
     public var httpStatus: Int?
+    /// The whole seconds a refusal asked the player to wait, when it said.
+    public var retryAfter: Int?
     /// Said in the log, never shown.
     public var detail: String
 
-    public init(_ code: PlayErrorCode, httpStatus: Int? = nil, detail: String = "") {
+    public init(_ code: PlayErrorCode, httpStatus: Int? = nil, retryAfter: Int? = nil, detail: String = "") {
         self.code = code
         self.httpStatus = httpStatus
+        self.retryAfter = retryAfter
         self.detail = detail
     }
 }
@@ -92,6 +96,21 @@ public enum PlaybackErrorAction: Sendable, Equatable {
     case waitOffline
     /// Skip to the next song (or stop if none can play).
     case skipSong
+    /// Too many songs from the web right now: pause in place and play again after this long.
+    case waitWeb(seconds: Int)
+}
+
+/// The whole seconds of a `Retry-After` header; nil for a date or anything else.
+public func retryAfterSeconds(_ header: String?) -> Int? {
+    guard let header, let seconds = Int(header.trimmingCharacters(in: .whitespaces)), seconds >= 0 else { return nil }
+    return seconds
+}
+
+/// The line shown while songs from the web wait, worded from the seconds the server asked for.
+public func webWaitLine(_ seconds: Int) -> String {
+    seconds <= 60
+        ? OctoStrings.t("imports.play.rate_limited_minute")
+        : OctoStrings.pGrouped("imports.play.rate_limited_minutes", count: (seconds + 59) / 60)
 }
 
 /// Whether `error` is a connection drop while the device is offline, rather than a song-specific
@@ -111,6 +130,11 @@ public func isOfflineNetworkError(_ error: PlayError, online: Bool) -> Bool {
     }
 }
 
+/// Octo answers 429 only for a song from the web while its web source is rate limited, with
+/// the seconds to wait (60 without them, 1 to 900).
 public func playbackErrorAction(_ error: PlayError, online: Bool) -> PlaybackErrorAction {
-    isOfflineNetworkError(error, online: online) ? .waitOffline : .skipSong
+    if error.code == .badHttpStatus, error.httpStatus == 429 {
+        return .waitWeb(seconds: min(900, max(1, error.retryAfter ?? 60)))
+    }
+    return isOfflineNetworkError(error, online: online) ? .waitOffline : .skipSong
 }

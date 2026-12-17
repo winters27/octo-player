@@ -145,8 +145,8 @@ import Testing
         let view = SourceText.squashed(try SourceText.read(Self.view))
         for anchor in [
             "SignInButton(model.buttonTitle, enabled: model.ready, loading: model.busy)",
-            "GlazeButton(\"Scan a family QR code\", icon: .camera, size: .small, enabled: !model.busy) { model.scanFamilyCode() } .frame(maxWidth: .infinity, alignment: .trailing) .padding(.top, 12)",
-            "TrailingColumn(gap: 12) { if model.handOver == nil { GlazeButton(\"Scan the QR code\", icon: .camera, size: .small, fillWidth: true) { model.scanning = true } } GlazeButton(\"Sign in with a password\", size: .small, enabled: !model.committing, fillWidth: true) { model.stopJoin() } } .padding(.top, 12)",
+            "GlazeButton(OctoStrings.t(\"signin.join.scan_family\"), icon: .camera, size: .small, enabled: !model.busy, lines: 2) { model.scanFamilyCode() } .frame(maxWidth: .infinity, alignment: .trailing) .padding(.top, 12)",
+            "TrailingColumn(gap: 12) { if model.handOver == nil { GlazeButton(OctoStrings.t(\"signin.join.scan_code\"), icon: .camera, size: .small, fillWidth: true, lines: 2) { model.scanning = true } } GlazeButton(OctoStrings.t(\"signin.join.with_password\"), size: .small, enabled: !model.committing, fillWidth: true, lines: 2) { model.stopJoin() } } .padding(.top, 12)",
         ] {
             #expect(view.contains(anchor), "\(anchor)")
         }
@@ -239,10 +239,11 @@ import Testing
         #expect(view.contains(
             "} message: { Text(SignInWords.certPasswordHint + \" \" + SignInWords.certNoPasswordOnPhone) }"))
         let words = SourceText.squashed(try SourceText.read(Self.words))
-        #expect(words.contains(
-            "public static let certNoPasswordOnPhone = \"If this file has no password, export it again with one: iPhone can't open certificates without a password.\""))
-        // Its words follow the alert's hint, whose own words stay the shared ones.
-        #expect(words.contains("public static let certPasswordHint = \"The password the certificate file was saved with.\""))
+        #expect(words.contains("public static var certNoPasswordOnPhone: String { OctoStrings.t(\"signin.cert.no_password_on_phone\") }"))
+        #expect(catalog(.en).get("signin.cert.no_password_on_phone")
+            == "If this file has no password, export it again with one: iPhone can't open certificates without a password.")
+        #expect(words.contains("public static var certPasswordHint: String { OctoStrings.t(\"signin.cert.password.hint\") }"))
+        #expect(catalog(.en).get("signin.cert.password.hint") == "The password the certificate file was saved with.")
         #expect(SourceText.count("certNoPasswordOnPhone", in: raw) == 1)
     }
 
@@ -252,7 +253,7 @@ import Testing
     @Test func everySignInQuestionsAnswersShareOneRow() throws {
         let raw = try SourceText.read(Self.view)
         #expect(SourceText.squashed(raw).contains(
-            "AnswerRow(gap: 10) { AccentButton(SignInWords.trustConfirm, size: .medium, fillWidth: true, action: trust) GlazeButton(\"Cancel\", size: .medium, fillWidth: true, action: cancel) }"))
+            "AnswerRow(gap: 10) { AccentButton(SignInWords.trustConfirm, size: .medium, fillWidth: true, lines: 2, action: trust) GlazeButton(OctoStrings.t(\"action.cancel\"), size: .medium, fillWidth: true, lines: 2, action: cancel) }"))
         let trust = try SourceText.slice(raw, from: "struct TrustSheet: View {", to: "\n}\n")
         #expect(!trust.contains("HStack("))
         let change = try SourceText.read(Self.changePassword)
@@ -274,7 +275,7 @@ import Testing
     @Test func noMainButtonIsLitBeforeItsFormCanBeUsed() throws {
         let view = SourceText.squashed(try SourceText.read(Self.view))
         #expect(view.contains("SignInButton(model.buttonTitle, enabled: model.ready, loading: model.busy)"))
-        #expect(view.contains("SignInButton(\"Sign up\", enabled: model.joinMissing == nil, loading: model.busy)"))
+        #expect(view.contains("SignInButton(OctoStrings.t(\"signin.join.sign_up\"), enabled: model.joinMissing == nil, loading: model.busy)"))
         #expect(view.contains("Button(SignInWords.certPasswordUse) { takeCertificate() }.disabled(certificatePassword.isEmpty)"))
         let change = SourceText.squashed(try SourceText.read(Self.changePassword))
         #expect(change.contains("AccentButton(\"Change password\", size: .medium, enabled: draft.filled, loading: busy,"))
@@ -291,7 +292,7 @@ import Testing
         #expect(!raw.contains("certificateError ?? SignInWords.certPasswordHint"))
         // A new pick starts with no note; a failed one sets it and keeps the file's question closed.
         #expect(SourceText.squashed(raw).contains("certificateError = nil choosingCertificate = true"))
-        #expect(SourceText.squashed(raw).contains("} catch { certificateError = error.localizedDescription }"))
+        #expect(SourceText.squashed(raw).contains("} catch { certificateError = SignInWords.certUnreadable }"))
     }
 
     /// Red when a choice row's words column takes the whole row again, so the answer gets no width
@@ -322,10 +323,10 @@ import Testing
             #expect(code.contains(".accessibilityLabel(name)"))
         }
         #expect(change.contains("GlassInput(SignInWords.required,"))
-        #expect(family.contains("GlassInput(index == 1 ? \"At least \\(minPassword) characters\" : SignInWords.required,"))
+        #expect(family.contains("GlassInput(index == 1 ? language.p(\"family.password.at_least\", count: minPassword) : SignInWords.required,"))
         // Family's footer puts the main answer first, as every question does.
         #expect(family.contains(
-            "HStack(spacing: 10) { AccentButton(FamilyText.changePassword, size: .medium, bright: true, loading: busy, fillWidth: true, action: go) GlazeButton(\"Cancel\","))
+            "HStack(spacing: 10) { AccentButton(FamilyText.changePassword, size: .medium, bright: true, loading: busy, fillWidth: true, lines: 2, action: go) GlazeButton(language.t(\"action.cancel\"),"))
     }
 
     /// Red when the page's words are cut by the screen's bottom edge again instead of melting.
@@ -360,8 +361,9 @@ import Testing
         let first = try SourceText.at("if model.handOver != nil {", in: notes)
         #expect(connection < first)
         #expect(SourceText.count("connectionNote(note)", in: notes) == 1)
-        #expect(notes.contains(
-            "\"Your invite shows a QR code. So does Sign in on another device, in Octo on your other phone or computer. Scan it, or open its link on this\\u{00A0}phone.\""))
+        #expect(notes.contains("FormNote(.info, OctoStrings.t(\"signin.join.no_link_note\"))"))
+        #expect(catalog(.en).get("signin.join.no_link_note")
+            == "Your invite shows a QR code. So does Sign in on another device, in Octo on your other phone or computer. Scan it, or open its link on this\u{00A0}phone.")
         let buttons = SourceText.squashed(try SourceText.read(Self.buttons))
         #expect(buttons.contains("struct TrailingColumn: Layout {"))
         #expect(buttons.contains(

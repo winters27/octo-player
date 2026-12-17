@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// One of Home's shelves, by the id it is stored under. The cases are in the default order.
 /// `stations` is Octo's own stations, shown as Radio; `internetRadio` the internet radio stations

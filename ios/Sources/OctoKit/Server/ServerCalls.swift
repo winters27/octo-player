@@ -15,6 +15,14 @@ extension SubsonicClient {
         return try Self.read(data, key: key, fallback: fallback)
     }
 
+    /// The same as `answer`, read in the language of the answer: its decoder knows it
+    /// (`Decoder.serverLanguage`), and a refusal comes back as `ServerSaid` in it.
+    public func heard<T: Decodable>(_ endpoint: String, _ params: [(String, String)] = [], key: String?,
+                                    fallback: T? = nil, timeout: TimeInterval = 30) async throws -> T {
+        let (data, language) = try await exchangeHeard(request(url(endpoint, params), timeout: timeout), endpoint: endpoint)
+        return try Self.read(data, key: key, fallback: fallback, language: language)
+    }
+
     /// A call that answers only ok or an error.
     public func answerOK(_ endpoint: String, _ params: [(String, String)] = []) async throws {
         _ = try await exchange(request(url(endpoint, params)), endpoint: endpoint)
@@ -31,11 +39,20 @@ extension SubsonicClient {
     /// to their logs. Only the sign-in is in the address.
     @discardableResult
     public func postForm(_ endpoint: String, _ params: [(String, String)], timeout: TimeInterval = 30) async throws -> Data {
+        try await exchange(formRequest(endpoint, params, timeout: timeout), endpoint: endpoint)
+    }
+
+    /// The same as `postForm`, with the language of the answer.
+    public func postFormHeard(_ endpoint: String, _ params: [(String, String)], timeout: TimeInterval = 30) async throws -> (Data, String) {
+        try await exchangeHeard(formRequest(endpoint, params, timeout: timeout), endpoint: endpoint)
+    }
+
+    private func formRequest(_ endpoint: String, _ params: [(String, String)], timeout: TimeInterval) -> URLRequest {
         var request = request(url(endpoint), timeout: timeout)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(Self.formBody(params).utf8)
-        return try await exchange(request, endpoint: endpoint)
+        return request
     }
 
     /// The same server, headers and address signed in with another secret, for checking a
@@ -51,9 +68,23 @@ extension SubsonicClient {
     /// Runs one request through `ServerExchange` and hands back its body once it is known to be
     /// an ok answer.
     func exchange(_ request: URLRequest, endpoint: String) async throws -> Data {
-        let data: Data
+        let (data, _) = try await sent(request, endpoint: endpoint)
+        _ = try Self.payload(data, key: nil)
+        return data
+    }
+
+    /// The same, with the language of the answer's words (`Content-Language`, "en" when it names
+    /// none); a refusal comes back as `ServerSaid` in that language.
+    func exchangeHeard(_ request: URLRequest, endpoint: String) async throws -> (Data, String) {
+        let (data, response) = try await sent(request, endpoint: endpoint)
+        let language = primaryLanguage(response.value(forHTTPHeaderField: "Content-Language"))
+        _ = try Self.payload(data, key: nil, language: language)
+        return (data, language)
+    }
+
+    private func sent(_ request: URLRequest, endpoint: String) async throws -> (Data, HTTPURLResponse) {
         do {
-            (data, _) = try await ServerExchange.data(for: request, client: self, endpoint: endpoint)
+            return try await ServerExchange.data(for: request, client: self, endpoint: endpoint)
         } catch let error as SubsonicError {
             throw error
         } catch is CancellationError {
@@ -63,40 +94,44 @@ extension SubsonicClient {
         } catch {
             throw SubsonicError(error)
         }
-        _ = try Self.payload(data, key: nil)
-        return data
     }
 
-    /// The `subsonic-response` object's part under `key`, after checking its status.
-    static func payload(_ data: Data, key: String?) throws -> Any? {
+    /// The `subsonic-response` object's part under `key`, after checking its status. With a
+    /// language, a refusal is thrown as `ServerSaid` holding the server's words in it.
+    static func payload(_ data: Data, key: String?, language: String? = nil) throws -> Any? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let root = object["subsonic-response"] as? [String: Any]
         else { throw SubsonicError.notSubsonic(SubsonicError.notSubsonicWords, status: nil) }
         if (root["status"] as? String) != "ok" {
             let error = root["error"] as? [String: Any]
             let code = JSONValue.int(error?["code"]) ?? 0
-            let message = error?["message"] as? String ?? "Request failed"
-            switch code {
-            case 40, 44: throw SubsonicError.wrongCredentials(message)
-            case 41, 42: throw SubsonicError.authNotSupported(code: code, message: message)
-            case 70: throw SubsonicError.notFound(message)
-            default: throw SubsonicError.server(code: code, message: message)
+            let said = error?["message"] as? String
+            let message = said ?? "Request failed"
+            let failure: SubsonicError = switch code {
+            case 40, 44: .wrongCredentials(message)
+            case 41, 42: .authNotSupported(code: code, message: message)
+            case 70: .notFound(message)
+            default: .server(code: code, message: message)
             }
+            if let language { throw ServerSaid(failure: failure, words: ServerWords(said ?? "", language: language)) }
+            throw failure
         }
         guard let key else { return root }
         guard let value = root[key], !(value is NSNull) else { return nil }
         return value
     }
 
-    static func read<T: Decodable>(_ data: Data, key: String?, fallback: T?) throws -> T {
-        if let found = try payload(data, key: key) { return try decodeValue(found) }
+    static func read<T: Decodable>(_ data: Data, key: String?, fallback: T?, language: String = "en") throws -> T {
+        if let found = try payload(data, key: key) { return try decodeValue(found, language: language) }
         if let fallback { return fallback }
         throw SubsonicError.server(code: 0, message: "Missing \"\(key ?? "")\" in the answer")
     }
 
-    static func decodeValue<T: Decodable>(_ value: Any) throws -> T {
+    static func decodeValue<T: Decodable>(_ value: Any, language: String = "en") throws -> T {
+        let decoder = JSONDecoder()
+        decoder.userInfo[.serverLanguage] = language
         guard let json = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
-              let decoded = try? JSONDecoder().decode(T.self, from: json)
+              let decoded = try? decoder.decode(T.self, from: json)
         else { throw SubsonicError.notSubsonic(SubsonicError.notSubsonicWords, status: nil) }
         return decoded
     }

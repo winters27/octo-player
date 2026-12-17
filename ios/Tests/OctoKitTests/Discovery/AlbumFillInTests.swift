@@ -201,16 +201,17 @@ import Testing
     }
 
     @Test func theLineSaysFindingThenGaveUpAndNothingOnceSettled() {
-        defer { OctoStrings.shared.setLocale(.en) }
-        OctoStrings.shared.setLocale(.en)
-        #expect(albumFillInLine(.finding) == "Finding the rest of this album")
-        #expect(albumFillInLine(.gaveUp) == "Couldn't find the rest right now")
-        #expect(albumFillInLine(.settled) == nil)
-        #expect(albumFillInSlotSpoken(3) == "Track 3, still being found")
-        OctoStrings.shared.setLocale(.ru)
-        #expect(albumFillInLine(.finding) == "Ищем остальные треки альбома")
-        #expect(albumFillInLine(.gaveUp) == "Пока не удалось найти остальные треки")
-        #expect(albumFillInSlotSpoken(3) == "Трек 3, ещё ищем")
+        OctoStrings.$taskLocale.withValue(.en) {
+            #expect(albumFillInLine(.finding) == "Finding the rest of this album")
+            #expect(albumFillInLine(.gaveUp) == "Couldn't find the rest right now")
+            #expect(albumFillInLine(.settled) == nil)
+            #expect(albumFillInSlotSpoken(3) == "Track 3, still being found")
+        }
+        OctoStrings.$taskLocale.withValue(.ru) {
+            #expect(albumFillInLine(.finding) == "Ищем остальные треки альбома")
+            #expect(albumFillInLine(.gaveUp) == "Пока не удалось найти остальные треки")
+            #expect(albumFillInSlotSpoken(3) == "Трек 3, ещё ищем")
+        }
     }
 
     @Test func everyAlbumAsksForItsFillInEvenWithNoLibrarySongs() {

@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// The pages Settings opens, in the order the front page lists them.
 public enum SettingsPage: String, CaseIterable, Sendable, Hashable, Codable {
@@ -278,12 +279,13 @@ public enum SettingsIndex {
                                                 ["scan", "last scan", "new music"], section: "Server")
     public static let octoAdmin = SettingEntry("octo_admin", .server, "Octo admin", "What Octo is doing: services, stations and downloads",
                                                ["admin", "health", "services", "stations"], section: "Connection")
-    public static let importMusic = SettingEntry("import", .server, "Import",
-                                                 "Your music from another service, a file or a list, and fetching what is missing",
-                                                 ["import", "get my music", "move", "transfer", "spotify", "apple music", "youtube music", "amazon music",
-                                                  "tidal", "deezer", "qobuz", "soundcloud", "pandora", "youtube", "tunemymusic", "playlists", "liked", "file",
-                                                  "csv", "paste", "missing", "download"],
-                                                 section: "Connection")
+    public static let importMusic = SettingEntry("import", .server, "Bring your music",
+                                                 "Your music from another service, a file or a list, and keeping copies of what is missing",
+                                                 ["import", "bring your music", "bring my music", "get my music", "move", "transfer", "spotify",
+                                                  "apple music", "youtube music", "amazon music", "tidal", "deezer", "qobuz", "soundcloud", "pandora",
+                                                  "youtube", "yandex", "yandex music", "tunemymusic", "playlists", "liked", "file", "csv", "paste",
+                                                  "missing", "download", "keep copies", "перенос музыки", "перенести музыку", "импорт"],
+                                                 section: "Connection", titleKey: "action.import", summaryKey: "imports.settings_summary")
     public static let family = SettingEntry("family", .server, "Family", "Your plan, requests and devices, and the family's",
                                             ["family", "members", "requests", "devices", "approve", "plan", "storage"], section: "Connection")
     public static let signInElsewhere = SettingEntry("sign_in_elsewhere", .server, "Sign in on another device",

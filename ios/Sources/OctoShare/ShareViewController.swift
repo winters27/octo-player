@@ -1,3 +1,4 @@
+import OctoWords
 import ShareInbox
 import SwiftUI
 import UIKit
@@ -13,6 +14,8 @@ final class OctoShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+        OctoStrings.shared.useCatalogs(in: Self.appWords)
+        OctoStrings.shared.setLocale(SharedLanguage.read(from: UserDefaults(suiteName: OctoAppGroup.name)))
         let host = UIHostingController(rootView: ShareCard(state: state) { [weak self] in self?.finish() })
         host.view.backgroundColor = .clear
         addChild(host)
@@ -85,6 +88,11 @@ final class OctoShareViewController: UIViewController {
 
     private func finish() {
         extensionContext?.completeRequest(returningItems: nil)
+    }
+
+    private static var appWords: URL {
+        Bundle.main.url(forResource: "Octo_OctoWords", withExtension: "bundle")
+            ?? Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Octo_OctoWords.bundle")
     }
 
     // MARK: Reading the share
@@ -182,7 +190,7 @@ private struct ShareCard: View {
             if state.shown == .reading {
                 ProgressView().tint(.white)
             } else {
-                Button("Done", action: done)
+                Button(OctoStrings.t("share.done"), action: done)
                     .font(.system(size: 15, weight: .semibold))
                     .buttonStyle(.glassProminent)
                     .tint(Color(red: 0x97 / 255, green: 0xB1 / 255, blue: 0xB9 / 255))
@@ -199,19 +207,19 @@ private struct ShareCard: View {
 
     private var title: String {
         switch state.shown {
-        case .reading: "Sending to Octo"
-        case .waiting: "Sent to Octo"
-        case .nothing: "Octo can't read that"
-        case .failed: "Octo couldn't take that"
+        case .reading: OctoStrings.t("share.reading")
+        case .waiting: OctoStrings.t("share.waiting")
+        case .nothing: OctoStrings.t("share.nothing")
+        case .failed: OctoStrings.t("share.failed")
         }
     }
 
     private var line: String? {
         switch state.shown {
         case .reading: nil
-        case .waiting: "Open Octo and it reads the list in Import."
-        case .nothing: "Share a list as text, a link, or a CSV or text file."
-        case .failed: "Try again, or open the file in Octo instead."
+        case .waiting: OctoStrings.t("share.waiting_line")
+        case .nothing: OctoStrings.t("share.nothing_line")
+        case .failed: OctoStrings.t("share.failed_line")
         }
     }
 }

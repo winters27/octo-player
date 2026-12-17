@@ -170,7 +170,7 @@ import Testing
     @Test func theCertificateRowShowsItsDayReadOffTheMainActor() throws {
         let view = SourceText.squashed(try SourceText.read(Self.view))
         #expect(view.contains(
-            "FormTrailingRow(title: SignInWords.certTitle, description: certificateRowLine(name: model.certificateShown, expires: model.certificateExpiry, format: { $0.formatted(date: .abbreviated, time: .omitted) }))"))
+            "FormTrailingRow(title: SignInWords.certTitle, description: certificateRowLine(name: model.certificateShown, expires: model.certificateExpiry, format: { formatDay($0) }))"))
         #expect(view.contains(
             "let expires = try CertificateCheck.validate(pending.data, password: certificatePassword) model.certificate = (pending.name, pending.data, certificatePassword, expires)"))
         let line = try SourceText.read("OctoKit/Server/CertificateLine.swift")

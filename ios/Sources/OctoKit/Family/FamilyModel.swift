@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 import Observation
 
 /// The outside songs and albums the account saved: hearted songs found online, kept as links
@@ -15,20 +16,64 @@ public struct SavedOutside: Sendable, Equatable {
     public var isEmpty: Bool { songs.isEmpty && albums.isEmpty }
 }
 
-/// The parts of the Family view, in the order other platforms show them.
+/// The parts of the Family view, in the order every app shows them: a manager's requests waiting
+/// and members first, then a member's Getting started, plan, requests, saved songs, devices, the
+/// login for other apps, and leaving.
 public enum FamilySection: CaseIterable, Sendable {
-    case login, plan, saved, requests, devices, members, inbox
+    case inbox, members, start, plan, requests, saved, devices, login, leave
 
     public var title: String {
         switch self {
-        case .login: FamilyText.yourLogin
-        case .plan: FamilyText.myPlan
-        case .saved: FamilyText.saved
-        case .requests: FamilyText.requests
-        case .devices: FamilyText.devices
-        case .members: FamilyText.members
         case .inbox: FamilyText.requestsWaiting
+        case .members: FamilyText.members
+        case .start: FamilyText.gettingStarted
+        case .plan: FamilyText.myPlan
+        case .requests: FamilyText.requests
+        case .saved: FamilyText.saved
+        case .devices: FamilyText.devices
+        case .login: FamilyText.useInAnotherApp
+        case .leave: FamilyText.leaveTheFamily
         }
+    }
+}
+
+/// Taking a member out of the family: who, what becomes of their songs and their account, the
+/// name typed to confirm, and how the call goes. While it runs the sheet stays.
+public struct RemoveSheet: Sendable, Equatable {
+    public var member: FamilyMember
+    public var files: MemberFiles = .keep
+    public var keepAccount = false
+    public var typed = ""
+    public var working = false
+    public var error: Said?
+    /// The refusal was one a second try may get past (the server busy or out of reach).
+    public var retry = false
+
+    public init(member: FamilyMember) { self.member = member }
+
+    public var name: String { shownName(displayName: member.displayName, username: member.username) }
+    public var confirmed: Bool { confirmsName(typed, member.username) }
+}
+
+/// Leaving the family: the username typed to confirm, and how the call goes.
+public struct LeaveSheet: Sendable, Equatable {
+    public var typed = ""
+    public var working = false
+    public var error: Said?
+    public var retry = false
+
+    public init() {}
+}
+
+/// This account left the family on a server: which one, captured when leaving started, and its
+/// address as people read it.
+public struct LeftFamily: Sendable, Equatable {
+    public let serverId: String
+    public let host: String
+
+    public init(serverId: String, host: String) {
+        self.serverId = serverId
+        self.host = host
     }
 }
 
@@ -40,6 +85,9 @@ private final class ModelBox {
 /// How often the open view reads the server again.
 public let familyPollMs = 30_000
 
+/// How often the open view reads again while a member is being removed.
+public let familyRemovingPollMs = 5_000
+
 /// The Family view's state for the server in use. It is there only while the server lists
 /// octoFamily (`supported`); everything else waits on the server, which decides.
 @MainActor
@@ -48,40 +96,50 @@ public final class FamilyModel {
     /// "Sign in on another device": the QR code and the device asking.
     public let handOver: HandOverSource
 
-    /// The member's one login, for the Your login card; nil until read, and for accounts the
-    /// family does not manage.
+    /// The member's one login, for the Use Octo in another app card; nil until read, and for
+    /// accounts the family does not manage.
     public private(set) var login: FamilyLogin?
     public private(set) var info: FamilyInfo?
-    /// Why the server could not be read.
-    public private(set) var problem: String?
+    /// Why the server could not be read, kept to be worded in the language of the moment.
+    public private(set) var problemWords: Said?
     /// The account's own requests, newest first as the server lists them.
     public private(set) var requests: [FamilyRequest] = []
     /// Every member's waiting requests, for a manager who approves.
     public private(set) var inbox: [FamilyRequest] = []
     public private(set) var devices: [FamilyDevice] = []
     public private(set) var saved = SavedOutside()
-    /// What the server said about the last thing asked, in its own words.
-    public private(set) var said: String?
+    /// What the server said about the last thing asked, kept to be worded when shown.
+    public private(set) var saidWords: Said?
     public private(set) var working = false
     /// A new member's invite, shown as a QR code with a way to copy it, until closed.
     public private(set) var invite: InviteSheet?
+    /// The Remove sheet, while it is open.
+    public private(set) var removal: RemoveSheet?
+    /// The Leave sheet, while it is open.
+    public private(set) var leaving: LeaveSheet?
+    /// Set once this account left the family; the app then takes the server off this device.
+    public private(set) var left: LeftFamily?
 
     @ObservationIgnored private let client: @MainActor () -> SubsonicClient?
     @ObservationIgnored private let supported: @MainActor () -> Bool
     @ObservationIgnored private let answered: @MainActor (FamilyRequest) -> Void
+    @ObservationIgnored private let account: @MainActor () -> String?
+    @ObservationIgnored private let mainAddress: @MainActor () -> URL?
     @ObservationIgnored private let pollMs: Int
     @ObservationIgnored private var watching: Task<Void, Never>?
     /// Members added here who may not listen away from home: their sheets offer only the home link.
     @ObservationIgnored private var keptHome: Set<String> = []
 
     public init(client: @escaping @MainActor () -> SubsonicClient?, supported: @escaping @MainActor () -> Bool,
-                mainAddress: @escaping @MainActor () -> URL? = { nil },
+                mainAddress: @escaping @MainActor () -> URL? = { nil }, account: @escaping @MainActor () -> String? = { nil },
                 answered: @escaping @MainActor (FamilyRequest) -> Void = { _ in }, pollMs: Int = familyPollMs,
                 clock: @escaping @MainActor () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1_000) }, tickMs: Int = 250,
                 askEveryMs: Int = 2_000, newKey: @escaping () -> String = HandOverBox.newKey) {
         self.client = client
         self.supported = supported
         self.answered = answered
+        self.account = account
+        self.mainAddress = mainAddress
         self.pollMs = pollMs
         let box = ModelBox()
         handOver = HandOverSource(client: client, displayName: { box.model?.info?.me.displayName ?? "" }, mainAddress: mainAddress,
@@ -97,18 +155,35 @@ public final class FamilyModel {
     public var thisDevice: FamilyDevice? { devices.first { $0.current } }
     /// Who picks this device's audio quality; nil until read.
     public var deviceMode: QualityFollows? { thisDevice?.quality }
+    /// What the server said about the last thing asked, in the language of the moment.
+    public var said: String? { saidWords?.text() }
+    /// Why the server could not be read, in the language of the moment.
+    public var problem: String? { problemWords?.text() }
+    /// Whether this account may leave from here.
+    public var mayLeave: Bool { me?.mayLeave == true }
 
-    /// The sections this account sees, for platforms that show the shared order.
-    public func sections() -> [FamilySection] {
+    /// The Getting started checklist for this account, or nil when it shows none.
+    public func gettingStarted(hidden: Bool, surface: StartSurface = .app) -> GettingStarted? {
+        guard let me else { return nil }
+        return OctoKit.gettingStarted(me: me, devices: devices, hidden: hidden, surface: surface)
+    }
+
+    /// The sections this account sees, in the shared order.
+    public func sections(_ start: GettingStarted? = nil) -> [FamilySection] {
         FamilySection.allCases.filter { section in
             switch section {
-            case .login: login != nil
-            case .members: manages
             case .inbox: approves
+            case .members: manages
+            case .start: start != nil
+            case .login: login != nil
+            case .leave: mayLeave
             default: true
             }
         }
     }
+
+    /// Whether this account may take `member` out of the family.
+    public func mayRemove(_ member: FamilyMember) -> Bool { OctoKit.mayRemove(me: me, member: member) }
 
     /// While the view shows: read now, then again now and then.
     public func watch() {
@@ -117,7 +192,8 @@ public final class FamilyModel {
         watching = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
-                try? await Task.sleep(nanoseconds: UInt64(every) * 1_000_000)
+                let removing = self?.info?.manager?.members.contains { $0.removing } == true
+                try? await Task.sleep(nanoseconds: UInt64(removing ? min(every, familyRemovingPollMs) : every) * 1_000_000)
             }
         }
     }
@@ -131,15 +207,17 @@ public final class FamilyModel {
     public func forget() {
         stop()
         info = nil
-        problem = nil
+        problemWords = nil
         requests = []
         inbox = []
         devices = []
         saved = SavedOutside()
         login = nil
         handOver.close()
-        said = nil
+        saidWords = nil
         invite = nil
+        removal = nil
+        leaving = nil
     }
 
     /// Reads the account's abilities only, for the parts of the app that follow it. Nil without
@@ -149,7 +227,6 @@ public final class FamilyModel {
         if let info { return info.me }
         guard let client = client(), let read = try? await client.family() else { return nil }
         info = read
-        // This device's quality mode decides how the app asks for songs.
         if let found = try? await client.familyDevices() { devices = found }
         return read.me
     }
@@ -163,7 +240,7 @@ public final class FamilyModel {
         do {
             let read = try await client.family()
             info = read
-            problem = nil
+            problemWords = nil
             let approves = read.me.abilities.approveRequests
             async let mine = client.familyRequests()
             async let mineDevices = client.familyDevices()
@@ -180,7 +257,7 @@ public final class FamilyModel {
         } catch is CancellationError {
             return
         } catch {
-            problem = Self.readProblem(error)
+            problemWords = Self.readProblemWords(error)
         }
     }
 
@@ -188,11 +265,18 @@ public final class FamilyModel {
         approves ? try await client.familyRequests(all: true, state: .pending) : []
     }
 
-    static func readProblem(_ error: Error) -> String {
-        if let words = GatewayWords.failureFor(error) { return words }
-        let failure = SubsonicError(error)
-        if failure.isUnreachable { return "Octo can't reach the server right now." }
-        return failure.message.isEmpty ? "The server did not answer." : failure.message
+    /// Words the app made just now, kept with their language so they give way to the fallback
+    /// once the language changes.
+    static func appWords(_ text: String, fallback: String) -> Said {
+        .server(ServerWords(text, language: OctoStrings.shared.currentLocale.code), fallback: fallback)
+    }
+
+    static func readProblem(_ error: Error) -> String { readProblemWords(error).text() }
+
+    static func readProblemWords(_ error: Error) -> Said {
+        if let words = GatewayWords.failureFor(error) { return appWords(words, fallback: "family.not_read") }
+        if SubsonicError(error).isUnreachable { return .key("family.unreachable") }
+        return Said.failure(error, fallback: "family.not_read")
     }
 
     /// Asks for a copy and answers what became of it, or nil when it could not be asked (the
@@ -207,13 +291,18 @@ public final class FamilyModel {
         }
         do {
             let made = try await client.requestCopy(id, quality: quality)
-            said = requestAnswerLine(made)
+            saidWords = requestAnswerSaid(made)
             answered(made)
             requests = [made] + requests.filter { $0.id != made.id }
             return made
         } catch {
-            let message = GatewayWords.failureFor(error) ?? SubsonicError(error).message
-            said = message.isEmpty ? "The request did not go through." : message
+            if let words = GatewayWords.failureFor(error) {
+                saidWords = Self.appWords(words, fallback: "family.request.not_sent")
+            } else if SubsonicError(error).isUnreachable {
+                saidWords = .key("family.unreachable")
+            } else {
+                saidWords = Said.failure(error, fallback: "family.request.not_sent")
+            }
             return nil
         }
     }
@@ -223,22 +312,23 @@ public final class FamilyModel {
     }
 
     public func cancel(_ id: String) {
-        act { client in _ = try await client.cancelFamilyRequest(id); return "Request cancelled" }
+        act { client in _ = try await client.cancelFamilyRequest(id); return .key("family.request.cancelled_said") }
     }
 
     public func approve(_ id: String, note: String? = nil) {
-        act { client in "Approved \(requestTitle(try await client.decideFamilyRequest(id, approve: true, note: note)))" }
+        act { client in .key("family.inbox.approved", ["title": requestTitle(try await client.decideFamilyRequest(id, approve: true, note: note))]) }
     }
 
     public func decline(_ id: String, note: String? = nil) {
-        act { client in "Declined \(requestTitle(try await client.decideFamilyRequest(id, approve: false, note: note)))" }
+        act { client in .key("family.inbox.declined", ["title": requestTitle(try await client.decideFamilyRequest(id, approve: false, note: note))]) }
     }
 
     /// Takes a device off the list. It comes back if it signs in again.
     public func forget(device: FamilyDevice) {
         act { client in
             try await client.forgetFamilyDevice(device.id)
-            return "\(device.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "The device" : device.name) is off the list"
+            let name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? .key("family.devices.off_list_unnamed") : .key("family.ios.devices.off_list", ["name": name])
         }
     }
 
@@ -246,7 +336,7 @@ public final class FamilyModel {
     public func removeFromMyLibrary(_ id: String, title: String) {
         act { client in
             try await client.removeFromMyLibrary(id)
-            return "Removed \(title) from your library"
+            return .key("family.library.removed", ["title": title])
         }
     }
 
@@ -254,7 +344,7 @@ public final class FamilyModel {
     public func unsave(_ id: String, album: Bool) {
         act { client in
             if album { try await client.unstar(albumId: id) } else { try await client.unstar(songId: id) }
-            return "Removed from Saved"
+            return .key("family.saved.removed")
         }
     }
 
@@ -270,7 +360,7 @@ public final class FamilyModel {
             self.invite = InviteSheet(name: name, username: member, url: added.inviteLink, links: added.links,
                                       anywhereAvailable: added.anywhereAvailable, homeOnly: added.homeOnly,
                                       awayAllowed: away && added.awayAllowed)
-            return "Added \(name)"
+            return .key("family.add.added", ["name": name])
         }
     }
 
@@ -279,11 +369,11 @@ public final class FamilyModel {
     public func resetPassword(_ member: FamilyMember) {
         manage { web in
             let fresh = try await web.resetMember(username: member.username)
-            let name = member.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? member.username : member.displayName
+            let name = shownName(displayName: member.displayName, username: member.username)
             self.invite = InviteSheet(name: name, username: member.username, url: fresh.inviteLink, links: fresh.links,
                                       anywhereAvailable: fresh.anywhereAvailable, homeOnly: fresh.homeOnly,
                                       awayAllowed: fresh.awayAllowed && !self.keptHome.contains(member.username), reset: true)
-            return "\(name)'s password no longer works"
+            return .key("family.member.password_reset", ["name": name])
         }
     }
 
@@ -319,41 +409,201 @@ public final class FamilyModel {
 
     public func closeInvite() { invite = nil }
 
-    public func clearSaid() { said = nil }
+    public func clearSaid() { saidWords = nil }
+
+    /// Opens the Remove sheet for a member this account may remove.
+    public func openRemove(_ member: FamilyMember) {
+        guard mayRemove(member) else { return }
+        removal = RemoveSheet(member: member)
+    }
+
+    /// Closes the Remove sheet, unless its call is on its way.
+    public func closeRemove() {
+        guard removal?.working != true else { return }
+        removal = nil
+    }
+
+    public func setRemoveFiles(_ files: MemberFiles) {
+        guard removal?.working == false else { return }
+        removal?.files = files
+    }
+
+    public func setRemoveKeepAccount(_ on: Bool) {
+        guard removal?.working == false else { return }
+        removal?.keepAccount = on
+    }
+
+    public func setRemoveTyped(_ text: String) {
+        guard removal?.working == false else { return }
+        removal?.typed = text
+        removal?.error = nil
+        removal?.retry = false
+    }
+
+    /// Sends the removal once the name is typed. Done or still running, the sheet closes and
+    /// the page says so; a refusal stays in the sheet.
+    public func confirmRemove() {
+        guard let sheet = removal, sheet.confirmed, !sheet.working, let client = client() else { return }
+        removal?.working = true
+        removal?.error = nil
+        removal?.retry = false
+        let name = sheet.name
+        Task {
+            do {
+                let answer = try await client.familyWeb().removeMember(username: sheet.member.username, confirm: sheet.typed,
+                                                                      files: sheet.files, keepAccount: sheet.keepAccount)
+                if removal?.member.username == sheet.member.username { removal = nil }
+                switch answer {
+                case .removed, .gone: saidWords = .key("family.remove.gone", ["name": name])
+                case .working: saidWords = .key("family.remove.working", ["name": name])
+                }
+            } catch is CancellationError {
+                removal?.working = false
+                return
+            } catch {
+                guard removal?.member.username == sheet.member.username else { return }
+                removal?.working = false
+                removal?.error = Self.sheetProblem(error)
+                removal?.retry = Self.mayTryAgain(error)
+            }
+            await refresh()
+        }
+    }
+
+    /// Opens the Leave sheet, for an account the server says may leave.
+    public func openLeave() {
+        guard mayLeave else { return }
+        leaving = LeaveSheet()
+    }
+
+    /// Closes the Leave sheet, unless its call is on its way.
+    public func closeLeave() {
+        guard leaving?.working != true else { return }
+        leaving = nil
+    }
+
+    public func setLeaveTyped(_ text: String) {
+        guard leaving?.working == false else { return }
+        leaving?.typed = text
+        leaving?.error = nil
+        leaving?.retry = false
+    }
+
+    /// Whether the typed name is this account's.
+    public var leaveConfirmed: Bool { confirmsName(leaving?.typed ?? "", me?.username ?? "") }
+
+    /// Leaves once the username is typed. The server named at the start is the one left, even if
+    /// another is in use by the time the server answers. Done, still running or already done
+    /// before, the page stops reading and `left` says which server to take off this device.
+    public func confirmLeave() {
+        guard let sheet = leaving, leaveConfirmed, !sheet.working, let client = client(), let serverId = account() else { return }
+        let host = shownServer(ServerAddress.shown(mainAddress() ?? client.baseURL))
+        leaving?.working = true
+        leaving?.error = nil
+        leaving?.retry = false
+        Task {
+            do {
+                _ = try await client.familyWeb().leave(confirm: sheet.typed)
+                stop()
+                leaving = nil
+                left = LeftFamily(serverId: serverId, host: host)
+            } catch is CancellationError {
+                leaving?.working = false
+            } catch {
+                leaving?.working = false
+                leaving?.error = Self.sheetProblem(error)
+                leaving?.retry = Self.mayTryAgain(error)
+            }
+        }
+    }
+
+    /// The app has taken the left server off this device.
+    public func leftHandled() { left = nil }
+
+    /// A refusal in a Remove or Leave sheet: the "nothing is lost" words when the server stopped
+    /// part way, the server's own words when it gave them in the language of the moment, else
+    /// plain ones.
+    static func sheetProblem(_ error: Error) -> Said {
+        if let words = GatewayWords.failureFor(error) { return appWords(words, fallback: "family.remove.failed") }
+        let failure = SubsonicError(error)
+        if failure.isUnreachable { return .key("family.unreachable") }
+        if let status = failedStatus(failure), status >= 500 { return .key("family.remove.unfinished") }
+        if let said = error as? ServerSaid { return .server(said.words, fallback: "family.remove.failed") }
+        return .key("family.remove.failed")
+    }
+
+    /// Whether trying the same call again may work: the server out of reach or stopped part way.
+    static func mayTryAgain(_ error: Error) -> Bool {
+        let failure = SubsonicError(error)
+        if failure.gateway != nil { return false }
+        if failure.isUnreachable { return true }
+        return (failedStatus(failure) ?? 0) >= 500
+    }
+
+    private static func failedStatus(_ failure: SubsonicError) -> Int? {
+        switch failure {
+        case .server(let code, _): code
+        case .notSubsonic(_, let status, _, _): status
+        default: nil
+        }
+    }
 
     /// A change on the family page, signed as every call this app makes.
-    private func manage(_ change: @escaping @MainActor (FamilyWeb) async throws -> String?) {
+    private func manage(_ change: @escaping @MainActor (FamilyWeb) async throws -> Said?) {
         guard let client = client() else { return }
         Task {
             working = true
             do {
-                if let words = try await change(client.familyWeb()) { said = words }
+                if let words = try await change(client.familyWeb()) { saidWords = words }
             } catch {
-                said = Self.actionProblem(error)
+                saidWords = Self.actionProblemWords(error)
             }
             working = false
             await refresh()
         }
     }
 
-    private func act(_ call: @escaping @MainActor (SubsonicClient) async throws -> String?) {
+    private func act(_ call: @escaping @MainActor (SubsonicClient) async throws -> Said?) {
         guard let client = client() else { return }
         Task {
             working = true
             do {
-                if let words = try await call(client) { said = words }
+                if let words = try await call(client) { saidWords = words }
             } catch {
-                said = Self.actionProblem(error)
+                saidWords = Self.actionProblemWords(error)
             }
             working = false
             await refresh()
         }
     }
 
-    static func actionProblem(_ error: Error) -> String {
-        if let words = GatewayWords.failureFor(error) { return words }
-        let failure = SubsonicError(error)
-        if failure.isUnreachable { return "Octo can't reach the server right now." }
-        return failure.message.isEmpty ? "The server said no." : failure.message
+    static func actionProblem(_ error: Error) -> String { actionProblemWords(error).text() }
+
+    static func actionProblemWords(_ error: Error) -> Said {
+        if let words = GatewayWords.failureFor(error) { return appWords(words, fallback: "family.problem.said_no") }
+        if SubsonicError(error).isUnreachable { return .key("family.unreachable") }
+        return Said.failure(error, fallback: "family.problem.said_no")
+    }
+}
+
+/// What the request sheet's answer says, kept to be worded when shown.
+public func requestAnswerSaid(_ request: FamilyRequest) -> Said {
+    switch request.state {
+    case .done: outcomeSaid(request.outcome)
+    case .approved: .key("family.request.approved_now")
+    case .pending: .key("family.request.requested")
+    case .declined: .key("family.request.declined")
+    case .cancelled: .key("family.request.state.cancelled")
+    case .failed: request.failureWords.map { .server($0, fallback: "family.request.failed") } ?? .key("family.request.failed")
+    }
+}
+
+/// Where a request that is done put the song, kept to be worded when shown.
+public func outcomeSaid(_ outcome: FamilyRequestOutcome?) -> Said {
+    switch outcome {
+    case .alreadyShared: .key("family.request.already_shared")
+    case .addedFromFamily: .key("family.request.added_from_family")
+    case .downloaded: .key("family.request.downloaded")
+    case nil: .key("family.request.in_library")
     }
 }

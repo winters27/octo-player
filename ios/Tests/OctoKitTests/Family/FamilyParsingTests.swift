@@ -368,7 +368,7 @@ enum FamilyFixtures {
 
     @Test func errorsSayWhatHappened() async {
         server.enqueue(status: 410, #"{"message":"That invite has been used."}"#)
-        await #expect(throws: SubsonicError.notFound("That invite has been used.")) {
+        await #expect(throws: ServerSaid(failure: .notFound("That invite has been used."), words: ServerWords("That invite has been used."))) {
             _ = try await web.join(token: "tok", password: "password1", displayName: "Alex")
         }
         server.enqueue(status: 401, "")

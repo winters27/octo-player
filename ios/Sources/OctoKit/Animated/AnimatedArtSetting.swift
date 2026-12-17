@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// How an album's animated art (Apple Music's animated covers, through an Octo server) shows in
 /// the app. Kept under `prefKey` by its key, the same on every app.

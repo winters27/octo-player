@@ -1501,6 +1501,10 @@ final class Player {
             Task { await playOtherCopy(item, entry: entry, error) }
             return
         }
+        if case .waitWeb(let seconds) = playbackErrorAction(error, online: OnlineWatch.shared.online) {
+            waitForWeb(item, seconds: seconds)
+            return
+        }
         if playbackErrorAction(error, online: OnlineWatch.shared.online) == .waitOffline {
             waitingForConnection = true
             announce(waitingForConnectionText)
@@ -1508,6 +1512,22 @@ final class Player {
             return
         }
         skip(item, error)
+    }
+
+    /// Too many songs from the web at once: the song pauses in place and says how long, then
+    /// plays again after the server's wait. Pausing, playing or another song meanwhile ends the
+    /// wait, as it ends a wait for the connection.
+    private func waitForWeb(_ item: QueueItem, seconds: Int) {
+        waitingForConnection = true
+        announce(webWaitLine(seconds))
+        engine.pause()
+        let entry = item.entryId
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, self.waitingForConnection, self.engine.queue.currentItem?.entryId == entry else { return }
+            self.waitingForConnection = false
+            self.engine.play()
+        }
     }
 
     /// Plays the song at its place from another of its copies, chosen again now that its phone

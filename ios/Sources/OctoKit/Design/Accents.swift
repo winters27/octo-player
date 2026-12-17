@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// The accent the app draws selected states, sliders, switches and filled buttons in. Every fixed
 /// one is a light shade at about the OKLCH lightness of Octo's own (0.76), so each reads at WCAG

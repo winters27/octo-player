@@ -138,6 +138,7 @@ struct SheetHeader: View {
     /// Whether Close can be pressed: a sheet turns it off while a request of its own runs.
     var closeEnabled = true
     let close: () -> Void
+    @State private var language = LanguageState.shared
 
     private var subtitleStyle: AnyShapeStyle {
         if let subtitleColor { return AnyShapeStyle(subtitleColor) }
@@ -175,7 +176,7 @@ struct SheetHeader: View {
             .buttonStyle(.plain)
             .opacity(closeEnabled ? 1 : OctoInkColor.disabled)
             .disabled(!closeEnabled)
-            .accessibilityLabel("Close")
+            .accessibilityLabel(language.t("action.close"))
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + capMiddle }
         }
         .padding(.leading, 20)
@@ -258,13 +259,14 @@ struct SheetScrollArea<Content: View>: View {
 struct SheetFooter<Start: View>: View {
     let done: () -> Void
     @ViewBuilder var start: Start
+    @State private var language = LanguageState.shared
 
     var body: some View {
         VStack(spacing: 0) {
             Rectangle().fill(OctoColor.hairline).frame(height: 1)
             HStack(spacing: 10) {
                 start.frame(maxWidth: .infinity, alignment: .leading)
-                AccentButton("Done", size: .medium, bright: true, fillWidth: true, action: done)
+                AccentButton(language.t("action.done"), size: .medium, bright: true, fillWidth: true, lines: 2, action: done)
                     .frame(width: 108)
                     .accessibilityIdentifier("family-sheet-done")
             }
@@ -345,6 +347,7 @@ struct CopyButton: View {
 struct SheetLinkRow: View {
     let url: String
     @Environment(\.openURL) private var openURL
+    @State private var language = LanguageState.shared
 
     var body: some View {
         HStack(spacing: 8) {
@@ -360,8 +363,8 @@ struct SheetLinkRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(url)
-            .accessibilityHint("Open the link")
-            CopyButton(value: url, name: "Copy link")
+            .accessibilityHint(language.t("family.sheet.open_link"))
+            CopyButton(value: url, name: language.t("family.sheet.copy_link"))
         }
         .padding(.leading, 14)
         .padding(.trailing, 2)
@@ -380,43 +383,31 @@ func openLink(_ url: String, _ open: OpenURLAction) {
     if let target = URL(string: url) { open(target) }
 }
 
-/// Where the link will be used: a question, two equal choices, and a line saying which address
-/// the chosen one goes through, or what to do first when it has none.
+/// Where the link will be used: a question, two equal choices with the words the sheet gives
+/// them, and the sheet's line under them, or what to do first when the chosen one has no link.
 struct ReachChooser: View {
     let question: String
+    let label: (LinkReach) -> String
+    let line: String?
     let reach: LinkReach
     let options: LinkOptions
     let owner: Bool
     let server: String
     let pick: (LinkReach) -> Void
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(question).font(.system(size: 12, weight: .semibold)).foregroundStyle(OctoColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 option(.anywhere, icon: !options.anywhereAvailable && reach != .anywhere ? "lock" : "globe")
                 option(.home, icon: "house")
             }
             .fixedSize(horizontal: false, vertical: true)
-            if let line = reachLine(reach, options) {
-                Text(line).font(.octoCaption).foregroundStyle(OctoColor.textMuted).lineLimit(2)
-            } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "lock").font(.system(size: 14)).foregroundStyle(OctoColor.textSecondary)
-                        Text(FamilySheetText.setOutsideFirst).font(.system(size: 14, weight: .semibold)).foregroundStyle(OctoColor.textPrimary)
-                    }
-                    if owner {
-                        GlazeButton(FamilySheetText.openStatus, size: .small) { if let url = URL(string: dashboardStatusPage(server)) { openURL(url) } }
-                    } else {
-                        Text(FamilySheetText.askOwnerOutside).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
-                    }
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AccountColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(OctoColor.hairline))
+            if let line {
+                Text(line).font(.octoCaption).foregroundStyle(OctoColor.textMuted).fixedSize(horizontal: false, vertical: true)
+            } else if options.linkFor(reach) == nil {
+                OutsideFirstBlock(owner: owner, server: server)
             }
         }
     }
@@ -427,7 +418,8 @@ struct ReachChooser: View {
         return Button { pick(choice) } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 16, weight: .medium))
-                Text(choice.label).font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(10 / 15)
+                Text(label(choice)).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(10 / 15)
+                    .multilineTextAlignment(.leading)
                     .accessibilityIdentifier("reach-\(choice.rawValue)-label")
             }
             .foregroundStyle(ink)
@@ -445,8 +437,35 @@ struct ReachChooser: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
-        .accessibilityLabel(choice.label)
+        .accessibilityLabel(label(choice))
         .accessibilityIdentifier("reach-\(choice.rawValue)")
+    }
+}
+
+/// The chosen link needs the server's outside address first: the owner opens the dashboard's
+/// Status page to set it; anyone else asks the owner.
+struct OutsideFirstBlock: View {
+    let owner: Bool
+    let server: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock").font(.system(size: 14)).foregroundStyle(OctoColor.textSecondary)
+                Text(FamilySheetText.setOutsideFirst).font(.system(size: 14, weight: .semibold)).foregroundStyle(OctoColor.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if owner {
+                GlazeButton(FamilySheetText.openStatus, size: .small, lines: 2) { if let url = URL(string: dashboardStatusPage(server)) { openURL(url) } }
+            } else {
+                Text(FamilySheetText.askOwnerOutside).font(.octoCaption).foregroundStyle(OctoColor.textMuted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AccountColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(OctoColor.hairline))
     }
 }
 
@@ -461,7 +480,7 @@ struct ProblemCard: View {
                 Image(systemName: "info.circle").font(.system(size: 18)).foregroundStyle(OctoColor.signalOrange)
                 Text(words).font(.octoBodySmall).foregroundStyle(OctoColor.textPrimary).fixedSize(horizontal: false, vertical: true)
             }
-            GlazeButton(FamilySheetText.tryAgain, size: .small, action: retry)
+            GlazeButton(FamilySheetText.tryAgain, size: .small, lines: 2, action: retry)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

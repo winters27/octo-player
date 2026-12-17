@@ -136,7 +136,8 @@ final class ServerSwitch {
 
     /// Takes a server off the list, with its copy of the library. With `forgetHere`, what the
     /// phone keeps for it goes too; otherwise it stays in case the server is added again.
-    func remove(_ id: String, forgetHere: Bool) {
+    @discardableResult
+    func remove(_ id: String, forgetHere: Bool) -> Task<Void, Never> {
         Task {
             guard let gone = session.servers.first(where: { $0.id == id }) else { return }
             if session.inUse?.account == id, let from = session.active {

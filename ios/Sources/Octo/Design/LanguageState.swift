@@ -1,5 +1,6 @@
 import Observation
 import OctoKit
+import ShareInbox
 import SwiftUI
 
 /// The app's active language and resolved locale, mirroring `ThemeState`.
@@ -25,6 +26,7 @@ final class LanguageState {
 
     func apply(_ next: AppLanguage) {
         let resolved = OctoStrings.shared.setLanguage(next)
+        SharedLanguage.save(resolved, to: UserDefaults(suiteName: OctoAppGroup.name))
         if language != next { language = next }
         if locale != resolved { locale = resolved }
     }

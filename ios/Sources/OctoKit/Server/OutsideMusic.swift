@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 // The server's Outside music mode, as `octoOutsideMusic` reports it, and every rule the app draws
 // from it: what an add on a song found online does, the words a person reads where a control is
@@ -187,12 +188,14 @@ public func songFixIssues(savesOutside: Bool) -> [FixIssue] { savesOutside ? Fix
 
 /// Family's Saved page with nothing on it.
 public func familySavedEmptyLine(_ mode: OutsideMusic) -> String {
-    mode.showsOutside ? "Songs and albums found online that you save show here." : OUTSIDE_SAVED_HIDDEN
+    (mode.showsOutside ? OctoStrings.t("family.saved.empty") : OctoStrings.t("family.saved.hidden"))
 }
 
 /// Family's Requests with none yet.
 public func familyRequestsEmptyLine(_ mode: OutsideMusic) -> String {
-    mode.savesOutside
-        ? "No requests yet. Ask for a copy of a song found online from its menu: \(FamilyText.requestACopy)."
-        : refusalNote(mode, .none)
+    switch mode {
+    case .streamAndSave, .unreported: OctoStrings.t("family.requests.empty", ["action": FamilyText.requestACopy])
+    case .streamOnly: OctoStrings.t("family.requests.stream_only")
+    case .off: OctoStrings.t("family.plan.outside_off")
+    }
 }

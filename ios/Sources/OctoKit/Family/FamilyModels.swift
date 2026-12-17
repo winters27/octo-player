@@ -167,6 +167,15 @@ public struct FamilyMe: Decodable, Sendable, Equatable {
     /// Nil for the owner and for unmanaged accounts.
     public var deviceId: String?
     public var quality = AccountQuality()
+    /// The owner's username, for words like "You're in Sam's family"; nil when the server does not say.
+    public var ownerName: String?
+    /// Whether this account may leave the family from here: only a managed member who is not
+    /// the owner, not paused and not set to clean songs only. False on an older server.
+    public var mayLeave = false
+    /// How many imported lists this account has now; nil on an older server.
+    public var listsImported: Int?
+    /// Songs in this account's lists that neither play from the web nor are being kept.
+    public var songsWaiting = 0
 
     public init() {}
 
@@ -175,6 +184,7 @@ public struct FamilyMe: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case username, displayName, role, managed, abilities, requestsThisWeek, storageUsedBytes, place, deviceId, quality
+        case ownerName, mayLeave, listsImported, songsWaiting
     }
 
     public init(from decoder: Decoder) throws {
@@ -189,6 +199,10 @@ public struct FamilyMe: Decodable, Sendable, Equatable {
         place = c.choice(.place, .home)
         deviceId = c.string(.deviceId)
         quality = c.object(.quality) ?? AccountQuality()
+        ownerName = c.string(.ownerName).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        mayLeave = c.bool(.mayLeave) ?? false
+        listsImported = c.int(.listsImported)
+        songsWaiting = c.int(.songsWaiting) ?? 0
     }
 }
 
@@ -205,6 +219,10 @@ public struct FamilyMember: Decodable, Sendable, Equatable, Identifiable {
     public var storageLimitGb = 0
     /// Where the songs they add land (`FamilyAbilities.musicGoesTo`).
     public var musicGoesTo = musicGoesToOwn
+    /// A removal of this member still runs on the server.
+    public var removing = false
+    /// Why the last removal of this member stopped, in the server's words; they stay a member.
+    public var removeProblem: ServerWords?
 
     public var id: String { username }
     public var role: FamilyRole? { familyRole(roleName) }
@@ -218,6 +236,7 @@ public struct FamilyMember: Decodable, Sendable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case username, displayName, role, suspended, devices, playingNow, pendingRequests, storageUsedBytes, storageLimitGb, musicGoesTo
+        case removing, removeProblem
     }
 
     public init(from decoder: Decoder) throws {
@@ -232,6 +251,8 @@ public struct FamilyMember: Decodable, Sendable, Equatable, Identifiable {
         storageUsedBytes = c.long(.storageUsedBytes) ?? 0
         storageLimitGb = c.int(.storageLimitGb) ?? 0
         musicGoesTo = c.string(.musicGoesTo) ?? musicGoesToOwn
+        removing = c.bool(.removing) ?? false
+        removeProblem = c.string(.removeProblem).map { ServerWords($0, language: decoder.serverLanguage) }
     }
 }
 
@@ -312,10 +333,18 @@ public struct FamilyRequest: Decodable, Sendable, Equatable, Identifiable {
     public var decidedBy: String?
     public var note = ""
     public var failure: String?
+    /// The language the server wrote `failure` in.
+    public var failureLanguage = "en"
+    /// For a request the server names in a sentence (asking for every list's copies), that
+    /// sentence; `title` stays the request's data.
+    public var titleWords: ServerWords?
     public var librarySongId: String?
     /// Set once it is Done.
     public var outcome: FamilyRequestOutcome?
     public var fix: FixRequestSpec?
+
+    /// Why it failed, in the server's words and their language.
+    public var failureWords: ServerWords? { failure.map { ServerWords($0, language: failureLanguage) } }
 
     public init(id: String = "", title: String = "", artist: String = "", target: String = "", state: FamilyRequestState = .pending,
                 kind: FamilyRequestKind = .song, quality: RequestQuality = .best, note: String = "", failure: String? = nil,
@@ -335,7 +364,7 @@ public struct FamilyRequest: Decodable, Sendable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, username, displayName, kind, target, title, artist, album, coverArt, quality, state, created, decided, decidedBy
-        case note, failure, librarySongId, outcome, fix
+        case note, failure, librarySongId, outcome, fix, titleWords
     }
 
     public init(from decoder: Decoder) throws {
@@ -356,6 +385,8 @@ public struct FamilyRequest: Decodable, Sendable, Equatable, Identifiable {
         decidedBy = c.string(.decidedBy)
         note = c.string(.note) ?? ""
         failure = c.string(.failure)
+        failureLanguage = decoder.serverLanguage
+        titleWords = c.string(.titleWords).map { ServerWords($0, language: decoder.serverLanguage) }
         librarySongId = c.string(.librarySongId)
         outcome = c.string(.outcome).flatMap(FamilyRequestOutcome.init(rawValue:))
         fix = c.object(.fix)
@@ -559,7 +590,7 @@ public struct FamilySignInStatus: Decodable, Sendable, Equatable, CustomStringCo
 extension SubsonicClient {
     /// The signed-in account's place in the family, with the whole family for a manager.
     public func family() async throws -> FamilyInfo {
-        try await answer("getFamily", key: "family")
+        try await heard("getFamily", key: "family")
     }
 
     /// The signed-in account's requests, or with `all` every member's (managers only), optionally
@@ -568,7 +599,7 @@ extension SubsonicClient {
         var params: [(String, String)] = []
         if all { params.append(("all", "true")) }
         if let state { params.append(("state", state.rawValue)) }
-        let body: FamilyRequests = try await answer("getFamilyRequests", params, key: "familyRequests", fallback: FamilyRequests())
+        let body: FamilyRequests = try await heard("getFamilyRequests", params, key: "familyRequests", fallback: FamilyRequests())
         return body.request
     }
 
@@ -576,19 +607,19 @@ extension SubsonicClient {
     public func requestCopy(_ id: String, quality: RequestQuality = .best, kind: FamilyRequestKind? = nil) async throws -> FamilyRequest {
         var params = [("id", id), ("quality", quality.rawValue)]
         if let kind { params.append(("kind", kind.rawValue)) }
-        return try await answer("requestCopy", params, key: "familyRequest")
+        return try await heard("requestCopy", params, key: "familyRequest")
     }
 
     /// Takes back one of the signed-in account's own requests while it waits.
     public func cancelFamilyRequest(_ id: String) async throws -> FamilyRequest {
-        try await answer("cancelFamilyRequest", [("id", id)], key: "familyRequest")
+        try await heard("cancelFamilyRequest", [("id", id)], key: "familyRequest")
     }
 
     /// Approves or declines a member's request, with a note for them.
     public func decideFamilyRequest(_ id: String, approve: Bool, note: String? = nil) async throws -> FamilyRequest {
         var params = [("id", id), ("approve", approve ? "true" : "false")]
         if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { params.append(("note", note)) }
-        return try await answer("decideFamilyRequest", params, key: "familyRequest")
+        return try await heard("decideFamilyRequest", params, key: "familyRequest")
     }
 
     /// The signed-in account's devices, or with `all` every member's (managers only).

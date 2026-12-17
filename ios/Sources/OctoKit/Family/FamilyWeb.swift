@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -116,7 +117,62 @@ public final class FamilyWeb: @unchecked Sendable {
         try await call("POST", "members/\(encodeComponent(username))/reset", body: nil)
     }
 
+    /// A manager takes a member out of the family, with what becomes of their own songs and
+    /// whether their account stays. The server finishes at once, keeps going in the background
+    /// (`working`), or no longer has them (`gone`).
+    public func removeMember(username: String, confirm: String, files: MemberFiles, keepAccount: Bool) async throws -> RemoveAnswer {
+        let answer = try await send("DELETE", "members/\(encodeComponent(username))", body: [
+            "confirm": confirm.trimmingCharacters(in: .whitespacesAndNewlines), "files": files.rawValue, "keepAccount": keepAccount,
+        ])
+        if answer.got.status == 202 { return .working }
+        if answer.got.status == 404 && answer.got.gateway == nil { return .gone }
+        try check(answer, path: "members")
+        return .removed
+    }
+
+    /// A member leaves the family: their account goes, their own songs stay with the owner. A
+    /// sign-in the server no longer takes (401), or one it says is not a member, means they had
+    /// already gone.
+    public func leave(confirm: String) async throws -> LeaveAnswer {
+        let answer = try await send("POST", "me/leave", body: ["confirm": confirm.trimmingCharacters(in: .whitespacesAndNewlines)])
+        if answer.got.gateway == nil {
+            if answer.got.status == 202 { return .working }
+            if answer.got.status == 401 { return .alreadyLeft }
+            if answer.got.status == 403 && Self.code(answer.got.data) == notMemberCode { return .alreadyLeft }
+        }
+        try check(answer, path: "me/leave")
+        return .left
+    }
+
     private func call<T: Decodable>(_ method: String, _ path: String, body: [String: Any]?) async throws -> T {
+        let answer = try await send(method, path, body: body)
+        try check(answer, path: path)
+        let json = answer.got.isBlank ? Data("{}".utf8) : answer.got.data
+        do {
+            let decoder = JSONDecoder()
+            decoder.userInfo[.serverLanguage] = answer.language
+            return try decoder.decode(T.self, from: json)
+        } catch {
+            throw SubsonicError.notSubsonic(OctoStrings.t("family.web.not_octo"), status: nil)
+        }
+    }
+
+    /// The answer refused or not readable as the family page's, as an error.
+    private func check(_ answer: Heard, path: String) throws {
+        let got = answer.got
+        if !got.isOK {
+            if got.gateway != nil { throw ServerExchange.notSubsonic(got, endpoint: path) }
+            throw failure(got.status, got.data, language: answer.language)
+        }
+        if !got.isBlank && !looksLikeJson(got.data) { throw ServerExchange.notSubsonic(got, endpoint: path) }
+    }
+
+    private struct Heard {
+        let got: ServerAnswer
+        let language: String
+    }
+
+    private func send(_ method: String, _ path: String, body: [String: Any]?) async throws -> Heard {
         let server = client.baseURL
         guard var parts = URLComponents(url: server, resolvingAgainstBaseURL: false) else {
             throw SubsonicError.unreachable(server.absoluteString, certificate: false)
@@ -144,19 +200,7 @@ public final class FamilyWeb: @unchecked Sendable {
             throw SubsonicError(error)
         }
         keep(answer.response)
-        if !answer.isOK {
-            // A sign-in page in front of the server is named; the family page's own refusals
-            // keep their own words.
-            if answer.gateway != nil { throw ServerExchange.notSubsonic(answer, endpoint: path) }
-            throw failure(answer.status, answer.data)
-        }
-        if !answer.isBlank && !looksLikeJson(answer.data) { throw ServerExchange.notSubsonic(answer, endpoint: path) }
-        let json = answer.isBlank ? Data("{}".utf8) : answer.data
-        do {
-            return try JSONDecoder().decode(T.self, from: json)
-        } catch {
-            throw SubsonicError.notSubsonic("The server did not answer like an Octo server", status: nil)
-        }
+        return Heard(got: answer, language: primaryLanguage(answer.response.value(forHTTPHeaderField: "Content-Language")))
     }
 
     /// The page's cookies, a later one with the same name replacing the earlier. A sign-in
@@ -171,17 +215,37 @@ public final class FamilyWeb: @unchecked Sendable {
         lock.withLock { for cookie in found { cookies[cookie.name] = cookie.value } }
     }
 
-    /// The server's own words when it gives them, else plain ones.
-    private func failure(_ status: Int, _ body: Data) -> SubsonicError {
+    /// The server's own words when it gives them, with their language, else plain ones in the
+    /// app's language.
+    private func failure(_ status: Int, _ body: Data, language: String) -> Error {
         let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
         let said = ((object?["message"] ?? object?["error"]) as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-        switch status {
-        case 401, 403: return .wrongCredentials(said ?? "The server did not take this sign-in for that.")
-        case 404: return .notSubsonic(said ?? "This server has no family page. Update Octo on the server.", status: status)
-        case 410: return .notFound(said ?? "That invite has been used or has expired. Ask for a new one.")
-        default: return .server(code: status, message: said ?? "The server said no (HTTP \(status)).")
+        let failure: SubsonicError = switch status {
+        case 401, 403: .wrongCredentials(said ?? OctoStrings.t("family.web.refused"))
+        case 404: .notSubsonic(said ?? OctoStrings.t("family.web.no_page"), status: status)
+        case 410: .notFound(said ?? OctoStrings.t("family.web.invite_used"))
+        default: .server(code: status, message: said ?? OctoStrings.t("family.web.said_no", ["status": String(status)]))
         }
+        guard let said else { return failure }
+        return ServerSaid(failure: failure, words: ServerWords(said, language: language))
     }
+
+    static func code(_ body: Data) -> String? {
+        (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["code"] as? String
+    }
+}
+
+/// The code a family route gives for a person who is not (or no longer) a member.
+public let notMemberCode = "not_member"
+
+/// How a removal went: done, still running on the server, or the member was already gone.
+public enum RemoveAnswer: Sendable, Equatable {
+    case removed, working, gone
+}
+
+/// How leaving went: done, still running on the server, or already done before.
+public enum LeaveAnswer: Sendable, Equatable {
+    case left, working, alreadyLeft
 }
 
 /// Who a family page sign-in is.
