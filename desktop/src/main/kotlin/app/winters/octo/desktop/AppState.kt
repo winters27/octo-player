@@ -1025,7 +1025,7 @@ class AppState(
 
     private fun webBusy(problem: PlayProblem) {
         val song = problem.song ?: return
-        val seconds = webWaits.next()
+        val seconds = problem.retryAfterSeconds ?: webWaits.next()
         notice = webRateLimitWords(seconds)
         noticeDetail = problem.detail
         webRetry?.cancel()

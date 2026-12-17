@@ -4,10 +4,12 @@
 // The wait before trying again follows the server's cooldown.
 package app.winters.octo.desktop.audio
 
+import app.winters.octo.audio.EndReason
 import app.winters.octo.audio.EngineEvent
 import app.winters.octo.audio.ErrorKind
 import app.winters.octo.desktop.player.PlayProblemKind
 import app.winters.octo.desktop.player.WebWaits
+import app.winters.octo.ui.imports.RETRY_AFTER_MAX_SECONDS
 import app.winters.octo.subsonic.Credentials
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicClient
@@ -35,12 +37,13 @@ class WebBusyTest {
         val (player, engine) = setUp()
         player.play(songs, 0, shuffle = false)
         val first = player.state.value.current!!.key
-        engine.emit(EngineEvent.Error(ErrorKind.HTTP, "server answered 429", engine.queue[0].id))
+        engine.emit(EngineEvent.Error(ErrorKind.HTTP, "server answered 429", engine.queue[0].id, 90uL))
         val held = player.state.value
         assertEquals(first, held.current?.key)
         assertFalse(held.playing)
         assertEquals(PlayProblemKind.WebBusy, held.problem?.kind)
         assertEquals("ext-1", held.problem?.song?.id)
+        assertEquals(90, held.problem?.retryAfterSeconds)
         assertEquals("stop", engine.calls.last())
         player.resume()
         assertEquals("load 2 at 0 from 0 playing", engine.calls.last())
@@ -52,7 +55,7 @@ class WebBusyTest {
     fun aSongTheWebCouldNotFindIsSkippedAsGone() {
         val (player, engine) = setUp()
         player.play(songs, 0, shuffle = false)
-        engine.emit(EngineEvent.Error(ErrorKind.NOT_FOUND, "server answered 404", engine.queue[0].id))
+        engine.emit(EngineEvent.Error(ErrorKind.NOT_FOUND, "server answered 404", engine.queue[0].id, null))
         assertEquals(PlayProblemKind.WebGone, player.state.value.problem?.kind)
         assertTrue(engine.calls.none { it == "stop" })
     }
@@ -61,8 +64,62 @@ class WebBusyTest {
     fun aBusyAnswerForASongOnTheServerIsAnOrdinaryFailure() {
         val (player, engine) = setUp()
         player.play(songs.reversed(), 0, shuffle = false)
-        engine.emit(EngineEvent.Error(ErrorKind.HTTP, "server answered 429", engine.queue[0].id))
+        engine.emit(EngineEvent.Error(ErrorKind.HTTP, "server answered 429", engine.queue[0].id, null))
         assertEquals(PlayProblemKind.Failed, player.state.value.problem?.kind)
+    }
+
+    @Test
+    fun retryAfterSecondsIsClampedSafely() {
+        assertNull(clampRetryAfterSeconds(null))
+        assertNull(clampRetryAfterSeconds(0uL))
+        assertEquals(75, clampRetryAfterSeconds(75uL))
+        assertEquals(RETRY_AFTER_MAX_SECONDS, clampRetryAfterSeconds(ULong.MAX_VALUE))
+    }
+
+    @Test
+    fun upcomingExternal429DoesNotInterruptCurrentSongAndHoldsWhenItEnds() {
+        val (player, engine) = setUp()
+        val list = listOf(Song("s1", "Playing", duration = 200), Song("ext-2", "Chart", isExternal = true, duration = 200))
+        player.play(list, 0, shuffle = false)
+        engine.emit(EngineEvent.TrackStarted(engine.queue[0].id, 0u, null))
+        assertTrue(player.state.value.soundPlaying)
+
+        // Prefetched song 2 hits 429: song 1 keeps playing undisturbed.
+        engine.emit(EngineEvent.Error(ErrorKind.HTTP, "server answered 429", engine.queue[1].id, 120uL))
+        assertEquals("s1", player.state.value.current?.song?.id)
+        assertTrue(player.state.value.playing)
+        assertNull(player.state.value.problem)
+
+        // When song 1 ends, the player holds cleanly at song 2 with the server's Retry-After.
+        engine.emit(EngineEvent.TrackEnded(engine.queue[0].id, EndReason.FINISHED))
+        val held = player.state.value
+        assertEquals("ext-2", held.current?.song?.id)
+        assertFalse(held.playing)
+        assertEquals(PlayProblemKind.WebBusy, held.problem?.kind)
+        assertEquals(120, held.problem?.retryAfterSeconds)
+    }
+
+    @Test
+    fun upcomingExternal429WhilePausedDoesNotJumpAndPlayNextClearsDeferredHold() {
+        val (player, engine) = setUp()
+        val list = listOf(Song("s1", "Playing", duration = 200), Song("ext-2", "Chart", isExternal = true, duration = 200))
+        player.play(list, 0, shuffle = false)
+        engine.emit(EngineEvent.TrackStarted(engine.queue[0].id, 0u, null))
+        player.pause()
+
+        // While paused, a late 429 for the upcoming track must not jump off s1 or set WebBusy.
+        engine.emit(EngineEvent.Error(ErrorKind.HTTP, "server answered 429", engine.queue[1].id, 60uL))
+        assertEquals("s1", player.state.value.current?.song?.id)
+        assertFalse(player.state.value.playing)
+        assertNull(player.state.value.problem)
+
+        // Resume, trigger deferred 429, then queue a local song via Play Next: s4 must not be skipped.
+        player.resume()
+        engine.emit(EngineEvent.TrackStarted(engine.queue[0].id, 0u, null))
+        engine.emit(EngineEvent.Error(ErrorKind.HTTP, "server answered 429", engine.queue[1].id, 60uL))
+        player.playNext(listOf(Song("s4", "Local Next", duration = 180)))
+        engine.emit(EngineEvent.TrackEnded(engine.queue[0].id, EndReason.FINISHED))
+        assertNull(player.state.value.problem)
     }
 
     @Test

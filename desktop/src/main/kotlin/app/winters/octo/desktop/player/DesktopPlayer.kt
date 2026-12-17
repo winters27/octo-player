@@ -81,7 +81,13 @@ data class PlayerState(
 // kind of trouble it was. A song from the web the server is too busy to
 // fetch (WebBusy) holds the queue at that song; one it could not find on the
 // web (WebGone) is skipped like any other.
-data class PlayProblem(val words: String, val song: Song? = null, val detail: String? = null, val kind: PlayProblemKind = PlayProblemKind.Failed)
+data class PlayProblem(
+    val words: String,
+    val song: Song? = null,
+    val detail: String? = null,
+    val kind: PlayProblemKind = PlayProblemKind.Failed,
+    val retryAfterSeconds: Int? = null,
+)
 
 enum class PlayProblemKind { Failed, WebBusy, WebGone }
 

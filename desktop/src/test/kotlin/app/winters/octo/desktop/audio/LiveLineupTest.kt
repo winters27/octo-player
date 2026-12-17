@@ -102,7 +102,7 @@ class LiveLineupTest {
         val (engine, player) = engine()
         player.play(stations, 0)
         val item = engine.queue.single().id
-        engine.emit(EngineEvent.Error(ErrorKind.NETWORK, "the live stream stopped and did not come back", item))
+        engine.emit(EngineEvent.Error(ErrorKind.NETWORK, "the live stream stopped and did not come back", item, null))
         engine.emit(EngineEvent.QueueEnded)
         assertEquals("Station 1", player.on())
         assertFalse(player.state.value.playing)
