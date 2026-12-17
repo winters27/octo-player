@@ -353,12 +353,12 @@ class SlowStartTest {
 
     @Test
     fun cancelWhileTheLookupIsOutPlaysNothing() = runTest {
-        for (command in listOf(move(), station())) {
+        for (radio in listOf(false, true)) {
             val e = exec()
             e.phone.stations = true
             e.phone.lookupMs = 12_000
             e.phone.playEarlier()
-            val answer = run(e, command)
+            val answer = run(e, if (radio) station() else move())
             advanceTimeBy(1_000)
             runCurrent()
             e.executor.cancel()
