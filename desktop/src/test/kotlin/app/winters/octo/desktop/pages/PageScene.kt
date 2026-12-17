@@ -1,11 +1,14 @@
 // A real page of the app in a test window, with the window's dialog layer over it, against a
-// pretend Octo server: an AppState signed in to it, a scene to render, and the semantics to find
-// and press things by test tag or words. The Bring your music and Family flow tests share it.
+// pretend Octo server: an AppState signed in to it with the server saved and in use, the window's
+// pop-up host given to the page as the window's shell gives it, a scene to render, and the
+// semantics to find and press things by test tag or words. The Bring your music and Family flow
+// tests share it.
 package app.winters.octo.desktop.pages
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -14,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import app.winters.octo.design.LocalPopups
 import app.winters.octo.design.PopupLayer
 import app.winters.octo.design.ProvideWindowLook
 import app.winters.octo.desktop.AppState
@@ -41,6 +45,9 @@ class PageScene(folder: File, val server: FakeServer, extensions: List<String>) 
     val opened = mutableListOf<String>()
     val settings = SettingsStore(File(folder, "settings.json"), 0)
     private val http = OkHttpClient()
+    private val restored = server.connection(extensions).also { connection ->
+        settings.update { it.copy(servers = listOf(connection.server), activeServer = connection.server.id) }
+    }
     val app = AppState(
         settings,
         Accounts(settings, SessionOnlySecrets(), http),
@@ -49,7 +56,7 @@ class PageScene(folder: File, val server: FakeServer, extensions: List<String>) 
         DesktopOs.Windows,
         SilentPlayer(),
         OnlineLyrics(http, server.address.toHttpUrl()),
-        restored = server.connection(extensions),
+        restored = restored,
         browse = { opened += it },
     )
     private var scene: ImageComposeScene? = null
@@ -59,9 +66,11 @@ class PageScene(folder: File, val server: FakeServer, extensions: List<String>) 
         SwingUtilities.invokeAndWait {
             scene = ImageComposeScene(width, height, Density(1f)) {
                 ProvideWindowLook(reduceMotion = true) {
-                    Box(Modifier.fillMaxSize()) {
-                        page(app)
-                        PopupLayer(app.popups, rememberHazeState())
+                    CompositionLocalProvider(LocalPopups provides app.popups) {
+                        Box(Modifier.fillMaxSize()) {
+                            page(app)
+                            PopupLayer(app.popups, rememberHazeState())
+                        }
                     }
                 }
             }
