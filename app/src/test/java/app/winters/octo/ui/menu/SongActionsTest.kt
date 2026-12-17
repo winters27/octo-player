@@ -1,6 +1,7 @@
 package app.winters.octo.ui.menu
 
 import app.winters.octo.discovery.toFind
+import app.winters.octo.playback.PlayingArtists
 import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.subsonic.Song
 import app.winters.octo.ui.nav.OnlineAlbumRoute
@@ -69,7 +70,7 @@ class SongActionsTest {
     @Test
     fun artistLinesChangeOnlyForTheMatchingFindOnItsOwnServer() {
         val credits = listOf(ArtistRef("a", "A"), ArtistRef("b", "B"))
-        val learned = LearnedArtists("one", mapOf("song" to credits))
+        val learned = LearnedArtists("one", mapOf("song" to PlayingArtists.Credits(credits)))
         assertEquals("A, B", learned.line("find:song", "A", "one"))
         assertEquals("A, B", learned.line("find:song", "A"))
         assertEquals("A", learned.line("find:song", "A", "two"))
@@ -81,18 +82,21 @@ class SongActionsTest {
     fun playbackFillsMissingLinksOnItsServerAndKeepsTheListedCreditsIntact() {
         val song = Song("song", artist = "A", artistId = "a", albumId = "album")
         val single = song.toFind("one", 1)
-        val learned = listOf(ArtistRef("a", "A"), ArtistRef("b", "B"))
+        val learned = PlayingArtists.Credits(listOf(ArtistRef("a", "A"), ArtistRef("b", "B")))
         val links = onlineSongLinks("one", single, null, learned)!!
-        assertEquals(learned, links.artists)
+        assertEquals(learned.artists, links.artists)
         assertEquals(OnlineAlbumRoute("album"), links.album)
         assertEquals(links, onlineSongLinks("one", null, single, learned))
         assertNull(onlineSongLinks("two", single, single, learned))
-        assertEquals(learned.take(1), onlineSongLinks("one", null, single)!!.artists)
+        assertEquals(learned.artists.take(1), onlineSongLinks("one", null, single)!!.artists)
 
-        val listed = learned + ArtistRef("c", "C")
+        val listed = learned.artists + ArtistRef("c", "C")
         val full = song.copy(artists = listed).toFind("one", 2)
         assertEquals(listed, onlineSongLinks("one", full, single, learned)!!.artists)
         assertEquals(listed, onlineSongLinks("one", null, full, learned)!!.artists)
+        val changed = learned.copy(afterChange = true)
+        assertEquals(changed.artists, onlineSongLinks("one", full, single, changed)!!.artists)
+        assertEquals(changed.artists, onlineSongLinks("one", null, full, changed)!!.artists)
     }
 
     @Test

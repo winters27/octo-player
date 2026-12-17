@@ -1231,7 +1231,7 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, 
             )
             Text(
                 // While a play starts, the words say so in the artist's place.
-                song.starting ?: artists.artistLine(song.artist.orEmpty()),
+                song.starting ?: artists.artistLine(song.withShownArtist().artist.orEmpty()),
                 style = OctoType.body,
                 // The title's white a step back, which reads at 4.5:1 or
                 // better on the player's colors, where the accent ink did not.

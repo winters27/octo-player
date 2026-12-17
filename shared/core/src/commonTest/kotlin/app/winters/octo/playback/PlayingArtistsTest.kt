@@ -30,11 +30,30 @@ class PlayingArtistsTest {
         artists.endPlay()
         assertNull(artists.learn(song.id, emptyList()))
         assertEquals(listOf(song.id), asked)
-        assertEquals(credits, artists.learned.value[song.id])
-        artists.forget(song.id)
-        assertTrue(artists.learned.value.isEmpty())
+        assertEquals(credits, artists.learned.value[song.id]?.artists)
+        artists.forget(setOf(song.id))
+        assertTrue(artists.learned.value.getValue(song.id).artists.isEmpty())
         assertEquals(credits, artists.learn(song.id, emptyList()))
         assertEquals(2, asked.size)
+    }
+
+    @Test
+    fun aChangedVersionReplacesEvenAFullListingAndCanHaveJustOneArtist() = runTest {
+        var calls = 0
+        val artists = PlayingArtists {
+            if (++calls == 1) throw SubsonicException.NotFound("missing")
+            song.copy(artists = listOf(lead))
+        }
+        assertNull(artists.learn(song.id, credits))
+        artists.forget(setOf(song.id))
+        assertNull(artists.learn(song.id, credits))
+        assertNull(artists.learn(song.id, credits))
+        assertEquals(1, calls)
+        artists.endPlay()
+        assertEquals(listOf(lead), artists.learn(song.id, credits))
+        val answer = artists.learned.value.getValue(song.id)
+        assertEquals(listOf(lead), answer.links(credits))
+        assertEquals(lead.name, answer.line("Old duet", credits))
     }
 
     @Test
@@ -71,11 +90,12 @@ class PlayingArtistsTest {
         }
         val first = async(start = CoroutineStart.UNDISPATCHED) { artists.learn(song.id, emptyList()) }
         assertNull(artists.learn(song.id, emptyList()))
-        artists.forget(song.id)
-        assertEquals(credits, artists.learn(song.id, emptyList()))
-        pending.complete(song.copy(artists = listOf(lead, ArtistRef("old", "Old guest"))))
+        artists.forget(setOf(song.id))
+        val old = listOf(lead, ArtistRef("old", "Old guest"))
+        assertEquals(credits, artists.learn(song.id, old))
+        pending.complete(song.copy(artists = old))
         assertNull(first.await())
-        assertEquals(credits, artists.learned.value[song.id])
+        assertEquals(credits, artists.learned.value.getValue(song.id).links(old))
     }
 
     @Test
@@ -84,11 +104,11 @@ class PlayingArtistsTest {
         val artists = PlayingArtists { if (it == song.id) song else pending.await() }
         assertEquals(credits, artists.learn(song.id, emptyList()))
         val next = async(start = CoroutineStart.UNDISPATCHED) { artists.learn("two", emptyList()) }
-        artists.forgetAll()
+        artists.forget(null)
         pending.complete(song.copy(id = "two"))
         assertNull(next.await())
-        assertTrue(artists.learned.value.isEmpty())
-        assertEquals(credits, artists.learn(song.id, emptyList()))
+        assertTrue(artists.learned.value.values.all { it.artists.isEmpty() })
+        assertEquals(credits, artists.learn(song.id, credits))
     }
 
     @Test

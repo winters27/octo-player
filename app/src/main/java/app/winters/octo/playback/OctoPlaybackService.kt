@@ -355,7 +355,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 val active = (sessions.state.value as? SessionState.SignedIn)?.session
                 if (active != null && active.sourceId == event.sourceId) {
                     val ids = event.ids
-                    if (ids == null) active.playingArtists.forgetAll() else ids.forEach(active.playingArtists::forget)
+                    active.playingArtists.forget(ids)
                     if (ids == null || ids.any { findId(it) == currentId.value }) {
                         endArtistPlay()
                         learnArtists()

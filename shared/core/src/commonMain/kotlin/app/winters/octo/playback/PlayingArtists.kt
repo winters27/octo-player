@@ -1,5 +1,6 @@
 package app.winters.octo.playback
 
+import app.winters.octo.catalog.artistLine
 import app.winters.octo.catalog.linkedArtists
 import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.subsonic.Song
@@ -14,8 +15,16 @@ private const val CREDIT_LISTS_KEPT = 500
 // One per signed-in session, called on the player's dispatcher. Only an outside
 // play asks for credits. Rows and menus read what that play learned by server id.
 class PlayingArtists(private val fetch: suspend (String) -> Song) {
-    private val _learned = MutableStateFlow<Map<String, List<ArtistRef>>>(emptyMap())
-    val learned: StateFlow<Map<String, List<ArtistRef>>> = _learned
+    data class Credits(val artists: List<ArtistRef>, val afterChange: Boolean = false) {
+        fun links(listed: List<ArtistRef>): List<ArtistRef> =
+            if (artists.isEmpty() || (!afterChange && listed.size > 1)) listed else artists
+
+        fun line(fallback: String, listed: List<ArtistRef> = emptyList()): String =
+            if (afterChange && artists.size == 1) artists.first().name else links(listed).artistLine(fallback)
+    }
+
+    private val _learned = MutableStateFlow<Map<String, Credits>>(emptyMap())
+    val learned: StateFlow<Map<String, Credits>> = _learned
 
     private class Play(val id: String)
     private var current: Play? = null
@@ -25,22 +34,34 @@ class PlayingArtists(private val fetch: suspend (String) -> Song) {
         current = null
     }
 
-    // A different recording of the same song can have different guests.
-    fun forget(id: String) {
-        if (current?.id == id) endPlay()
-        if (id in _learned.value) _learned.value = _learned.value - id
+    // The queue may still list the old recording's guests. Ask again on its
+    // next play, even for a full list. A failed read leaves the retry pending.
+    fun forget(ids: Set<String>?) {
+        val playing = current?.id
+        val next = LinkedHashMap(_learned.value)
+        val pending = Credits(emptyList(), afterChange = true)
+        for (id in ids ?: _learned.value.keys) next.keep(id, pending)
+        if (playing != null && (ids == null || playing in ids)) {
+            endPlay()
+            next.keep(playing, pending)
+        }
+        _learned.value = next
     }
 
-    fun forgetAll() {
-        endPlay()
-        _learned.value = emptyMap()
+    private fun LinkedHashMap<String, Credits>.keep(id: String, credits: Credits) {
+        remove(id)
+        put(id, credits)
+        if (size > CREDIT_LISTS_KEPT) remove(keys.first())
     }
 
     suspend fun learn(id: String, listed: List<ArtistRef>): List<ArtistRef>? {
         if (id.isBlank() || current?.id == id) return null
         val play = Play(id)
         current = play
-        if (listed.size > 1 || id in _learned.value) return null
+        val known = _learned.value[id]
+        val changed = known?.afterChange == true
+        if (known != null && known.artists.size > 1) return null
+        if (!changed && listed.size > 1) return null
         val song = try {
             fetch(id)
         } catch (_: SubsonicException) {
@@ -49,10 +70,10 @@ class PlayingArtists(private val fetch: suspend (String) -> Song) {
         currentCoroutineContext().ensureActive()
         if (current !== play || song.id != id || !song.isExternal) return null
         val artists = song.linkedArtists()
-        if (artists.size < 2 || artists.none { it.id.isNotBlank() }) return null
+        if (!changed && artists.size < 2) return null
+        if (artists.none { it.id.isNotBlank() && it.name.isNotBlank() }) return null
         val next = LinkedHashMap(_learned.value)
-        next[id] = artists
-        if (next.size > CREDIT_LISTS_KEPT) next.remove(next.keys.first())
+        next.keep(id, Credits(artists, changed))
         _learned.value = next
         return artists
     }

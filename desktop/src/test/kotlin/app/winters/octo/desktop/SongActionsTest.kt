@@ -107,6 +107,13 @@ class SongActionsTest {
         app.forgetArtists(setOf(song.id))
         assertEquals(listOf(lead), app.artistLinks(song))
         assertEquals("Radiohead", app.artistLine(song))
+
+        val old = song.copy(artists = credits)
+        server.answer("getSong", """"song":{"id":"s1","isExternal":true,"artists":[{"id":"a","name":"A"},{"id":"c","name":"C"}]}""")
+        play(6, old)
+        waitFor { app.artistLine(old) == "A, C" }
+        assertEquals(listOf(lead, ArtistRef("c", "C")), app.artistLinks(old))
+        assertEquals(2, callsTo("getSong").size)
     }
 
     @Test

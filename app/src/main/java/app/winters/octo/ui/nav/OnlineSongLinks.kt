@@ -3,7 +3,6 @@ package app.winters.octo.ui.nav
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import app.winters.octo.catalog.FIND_PREFIX
-import app.winters.octo.catalog.artistLine
 import app.winters.octo.catalog.OnlineDao
 import app.winters.octo.catalog.OnlineSongEntity
 import app.winters.octo.catalog.isFind
@@ -12,6 +11,7 @@ import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.playback.FindMap
 import app.winters.octo.playback.NowPlaying
+import app.winters.octo.playback.PlayingArtists
 import app.winters.octo.subsonic.ArtistRef
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -19,10 +19,10 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 
 // One subscription for all visible rows. Looking at a list never reads a song.
-internal data class LearnedArtists(val sourceId: String?, val credits: Map<String, List<ArtistRef>>) {
+internal data class LearnedArtists(val sourceId: String?, val credits: Map<String, PlayingArtists.Credits>) {
     fun line(id: String?, artist: String, source: String? = sourceId): String {
         if (source != sourceId || id == null || !isFind(id)) return artist
-        return credits[id.removePrefix(FIND_PREFIX)]?.artistLine(artist) ?: artist
+        return credits[id.removePrefix(FIND_PREFIX)]?.line(artist) ?: artist
     }
 }
 
@@ -64,7 +64,7 @@ internal fun onlineSongLinks(
     source: String?,
     pending: OnlineSongEntity?,
     saved: OnlineSongEntity?,
-    learned: List<ArtistRef>? = null,
+    learned: PlayingArtists.Credits? = null,
 ): OnlineSongLinks? {
     val song = pending?.takeIf { it.sourceId == source } ?: saved?.takeIf { it.sourceId == source } ?: return null
     val listed = song.artistCredits.readCredits()
@@ -73,7 +73,7 @@ internal fun onlineSongLinks(
         albumName = song.album,
         album = song.albumId?.takeIf(String::isNotBlank)?.let(::OnlineAlbumRoute),
         sourceId = song.sourceId,
-        artists = listed.takeIf { it.size > 1 } ?: learned ?: listed.ifEmpty {
+        artists = (learned?.links(listed) ?: listed).ifEmpty {
             listOfNotNull(song.artistId?.takeIf(String::isNotBlank)?.let { ArtistRef(it, song.artist) })
         },
     )

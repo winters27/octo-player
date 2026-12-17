@@ -859,17 +859,19 @@ class AppState(
 
     private var playingArtists: PlayingArtists? = null
     private var artistWatch: Job? = null
-    internal var learnedArtists by mutableStateOf<Map<String, List<ArtistRef>>>(emptyMap())
+    internal var learnedArtists by mutableStateOf<Map<String, PlayingArtists.Credits>>(emptyMap())
         private set
 
     internal fun artistLinks(song: Song, listed: List<ArtistRef> = song.linkedArtists()): List<ArtistRef> {
-        if (!song.isExternal || listed.size > 1) return listed
-        return learnedArtists[song.id] ?: listed
+        if (!song.isExternal) return listed
+        return learnedArtists[song.id]?.links(listed) ?: listed
     }
 
     internal fun artistLine(song: Song): String {
         val listed = song.displayArtist ?: song.artist.orEmpty()
-        return if (song.isExternal) artistLinks(song).artistLine(listed) else listed
+        if (!song.isExternal) return listed
+        val links = song.linkedArtists()
+        return learnedArtists[song.id]?.line(listed, links) ?: links.artistLine(listed)
     }
 
     private fun startArtists(connection: Connection) {
@@ -906,7 +908,7 @@ class AppState(
 
     internal fun forgetArtists(ids: Set<String>?) {
         val artists = playingArtists ?: return
-        if (ids == null) artists.forgetAll() else ids.forEach(artists::forget)
+        artists.forget(ids)
         if (ids == null || player.state.value.current?.song?.id in ids) followArtists()
     }
 
