@@ -1,5 +1,6 @@
 package app.winters.octo.player
 
+import app.winters.octo.ui.menu.songArtistAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,6 +74,8 @@ import app.winters.octo.playback.QueueEntry
 import app.winters.octo.playback.queueSourceTitle
 import app.winters.octo.playback.sourceRuns
 import app.winters.octo.ui.common.Artwork
+import app.winters.octo.ui.nav.LocalLearnedArtists
+import app.winters.octo.catalog.artistLine
 import app.winters.octo.ui.common.DragHandle
 import app.winters.octo.ui.common.RemoveBackground
 import app.winters.octo.ui.common.asLength
@@ -535,9 +538,10 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (N
     val entry = shown.entry
     val links by remember(entry.trackId) { model.onlineSongLinks(entry.trackId) }.collectAsStateWithLifecycle(null)
     val online = links?.takeIf { it.trackId == entry.trackId }
+    val openArtist = songArtistAction(entry.trackId, online, onOpen = onOpen)
     GlassMenuPage(
         header = {
-            GlassMenuHeader(entry.title, entry.artist) {
+            GlassMenuHeader(entry.title, online?.artists.orEmpty().artistLine(entry.shownArtist())) {
                 Artwork(entry.artwork, 40.dp, shape = RoundedCornerShape(6.dp), outside = isOutsideLibrary(entry.trackId))
             }
             GlassMenuSeparator()
@@ -558,8 +562,11 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (N
         online?.album?.let { route ->
             GlassMenuAction(OctoIcons.Album, "Go to album", onClick = { onOpen(route) })
         }
-        online?.artist?.let { route ->
-            GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = { onOpen(route) })
+        if (openArtist != null) {
+            GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
+                onDone()
+                openArtist()
+            })
         }
         if (shown.place != QueuePlace.Current) {
             GlassMenuSeparator()
@@ -571,12 +578,16 @@ private fun QueueRowMenu(shown: QueueMenuFor, model: PlayerViewModel, onOpen: (N
     }
 }
 
+@Composable
+private fun QueueEntry.shownArtist(): String = LocalLearnedArtists.current.line(trackId, artist, listed = artistLine)
+
 // A song: artwork, title and artist, an "Autoplay" label on a song Autoplay
 // added, and a drag handle when it can move.
 @Composable
 private fun SongLine(entry: QueueEntry, modifier: Modifier = Modifier, handle: Modifier? = null, suggestedBy: String? = null) {
     val by = suggestedBy?.trim()?.takeIf(String::isNotEmpty)
-    val subtitle = if (by != null) listOfNotNull(entry.artist.takeIf(String::isNotBlank), "Suggested by $by").joinToString(" · ") else entry.artist
+    val artist = entry.shownArtist()
+    val subtitle = if (by != null) listOfNotNull(artist.takeIf(String::isNotBlank), "Suggested by $by").joinToString(" · ") else artist
     Row(
         modifier.fillMaxWidth().height(56.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -762,6 +762,7 @@ private fun SongRow(
     drop: Pair<String, Modifier>? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val artists = app.rememberSongArtists(row.song)
     // Where the row is in the window, to follow a drag in window terms, and
     // the latest drag callbacks (the gesture is set up once per row).
     var placed by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -800,7 +801,7 @@ private fun SongRow(
             // One line for a screen reader: the song and its state. The
             // table's keys and the song menu do what the row's links do.
             .clearAndSetSemantics {
-                contentDescription = rowSpeech(row.song, playing, sounding, picked, outside, app.failedSongs[row.song.id], app.realSeconds(row.song))
+                contentDescription = rowSpeech(row.song, playing, sounding, picked, outside, app.failedSongs[row.song.id], app.realSeconds(row.song), artists.line)
                 awtRole = AccessibleRole.LIST_ITEM
                 selected = picked
                 this.focused = focused
@@ -830,7 +831,7 @@ private fun SongRow(
                 Box(cell(this, column), contentAlignment = if (specOf(column).endAligned) Alignment.CenterEnd else Alignment.CenterStart) {
                     // The keyboard's row shows its cut title whole.
                     CompositionLocalProvider(LocalKeyboardHere provides (focused && ringed && column == SongColumn.Title)) {
-                        SongCell(app, column, index, row.song, playing, sounding, hovered, covers, heartInTitle, outside, number, onPlay)
+                        SongCell(app, column, index, row.song, artists, playing, sounding, hovered, covers, heartInTitle, outside, number, onPlay)
                     }
                 }
             }
@@ -848,10 +849,19 @@ private fun SongRow(
 // What a screen reader says for a row: title (and "explicit" when the
 // small "E" shows after it), artist, album and length, then whether it
 // plays, is picked, is outside the library, or failed.
-internal fun rowSpeech(song: Song, playing: Boolean, sounding: Boolean, picked: Boolean, outside: Boolean, failed: String?, realSeconds: Int? = null): String = buildString {
+internal fun rowSpeech(
+    song: Song,
+    playing: Boolean,
+    sounding: Boolean,
+    picked: Boolean,
+    outside: Boolean,
+    failed: String?,
+    realSeconds: Int? = null,
+    artist: String? = song.displayArtist ?: song.artist,
+): String = buildString {
     append(song.title)
     if (song.isExplicit) append(", explicit")
-    (song.displayArtist ?: song.artist)?.takeIf(String::isNotBlank)?.let { append(", ").append(it) }
+    artist?.takeIf(String::isNotBlank)?.let { append(", ").append(it) }
     song.album?.takeIf(String::isNotBlank)?.let { append(", ").append(it) }
     lengthText(realSeconds ?: song.duration).takeIf(String::isNotBlank)?.let { append(", ").append(it) }
     if (playing) append(if (sounding) ", playing" else ", paused")
@@ -868,6 +878,7 @@ private fun SongCell(
     column: SongColumn,
     index: Int,
     song: Song,
+    artists: AppState.SongArtists,
     playing: Boolean,
     sounding: Boolean,
     hovered: Boolean,
@@ -905,7 +916,7 @@ private fun SongCell(
                 OctoTooltip(upgradeHint(upgrade)) { ProgressRing(upgrade.fraction, size = IconSize.Inline - Space.Xxs) }
             }
         }
-        SongColumn.Artist -> LinkText(song.displayArtist ?: song.artist.orEmpty(), song.artistId) { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
+        SongColumn.Artist -> SongArtistLink(app, artists)
         SongColumn.Album -> LinkText(song.album.orEmpty(), song.albumId) { app.navigator.go(Page.Album(it)) }
         SongColumn.Genre -> {
             val genre = (song.genres.firstOrNull() ?: song.genre).orEmpty()
@@ -987,6 +998,22 @@ private fun PickedBar(
             IconAction(OctoIcons.Close, "Let go of the picked songs", clear, size = ControlHeight.S, iconSize = IconSize.Table)
         }
     }
+}
+
+@Composable
+internal fun AppState.rememberSongArtists(song: Song): AppState.SongArtists {
+    val credits = if (song.isExternal) learnedArtists[song.id] else null
+    return remember(song, credits) { songArtists(song) }
+}
+
+@Composable
+internal fun SongArtistLink(app: AppState, credits: AppState.SongArtists, text: String = credits.line, queue: Boolean = false) {
+    val artists = credits.links
+    val link = if (artists.canOpenArtist()) {
+        Modifier.pointerHoverIcon(PointerIcon.Hand).tabStop(LocalTabStops.current).clickable(role = Role.Button) { app.openSongArtist(artists) }
+    } else Modifier
+    if (queue) CutTxt(text, DesktopType.meta, OctoColors.TextMuted, link)
+    else CutTxt(text, DesktopType.table, OctoColors.TextSecondary, link)
 }
 
 // Words that open a page when clicked: an artist's or album's name, shown

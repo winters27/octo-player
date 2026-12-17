@@ -55,6 +55,7 @@ import app.winters.octo.catalog.AlbumEntity
 import app.winters.octo.catalog.ArtistEntity
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.isFind
+import app.winters.octo.ui.nav.shownArtist
 import app.winters.octo.design.NowPlayingBars
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
@@ -211,7 +212,7 @@ fun SongCard(track: TrackEntity, onClick: () -> Unit) {
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                track.artist,
+                shownArtist(track.id, track.artist, track.sourceId),
                 style = OctoType.caption,
                 color = OctoColors.TextMuted,
                 maxLines = 1,
@@ -322,7 +323,9 @@ fun SongRow(
     val nowId = LocalNowPlayingId.current.trackId
     val isNow = nowId == track.id || nowId == song.id
     val face: @Composable (TrackEntity) -> Unit = { shown ->
-        SongFace(shown, lead, subtitle(shown), trailing, offerAdd, librarySpace, selectKey, isNow, ownership, highlight)
+        val artist = shownArtist(shown.id, shown.artist, shown.sourceId)
+        val line = subtitle(if (artist == shown.artist) shown else shown.copy(artist = artist))
+        SongFace(shown, lead, line, trailing, offerAdd, librarySpace, selectKey, isNow, ownership, highlight)
     }
     val menu = LocalSongMenu.current
     val action = menu.swipeAction

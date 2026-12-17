@@ -63,6 +63,7 @@ data class OnlineSongEntity(
     // True when the server marks it explicit, false when clean, null when
     // nothing says.
     val explicit: Boolean? = null,
+    @ColumnInfo(defaultValue = "") val artistCredits: String = "",
 )
 
 @Dao

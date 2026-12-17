@@ -12,8 +12,11 @@ import app.winters.octo.device.explicitOf
 import app.winters.octo.device.musicIds
 import app.winters.octo.device.parseGenres
 import app.winters.octo.subsonic.Album
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.subsonic.Library
 import app.winters.octo.subsonic.Song
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -85,6 +88,12 @@ fun todayBuildServerCatalog(sourceId: String, library: Library): TodayRows {
             val durationMs = song.duration * 1000L
             val year = song.year.positive() ?: albumYear?.year
             val genres = song.genres.ifEmpty { parseGenres(listOfNotNull(song.genre)) }
+            val artist = (song.displayArtist ?: song.artist)?.takeIf(String::isNotBlank) ?: album.artist
+            val seen = mutableSetOf<String>()
+            val credits = song.artists.filter { it.name.isNotBlank() && (it.id.isBlank() || seen.add(it.id)) }.ifEmpty {
+                listOfNotNull(song.artistId?.takeIf(String::isNotBlank)?.let { ArtistRef(it, song.displayArtist ?: song.artist.orEmpty()) })
+            }
+            val extra = credits.size > 1 || credits.any { it.id.isBlank() || id(it.id) != album.artistId || it.name != artist }
             SourceTrackEntity(
                 id = id(song.id),
                 sourceId = sourceId,
@@ -92,7 +101,8 @@ fun todayBuildServerCatalog(sourceId: String, library: Library): TodayRows {
                 title = title,
                 searchKey = searchKey(title),
                 sortKey = sortKey(title),
-                artist = (song.displayArtist ?: song.artist)?.takeIf(String::isNotBlank) ?: album.artist,
+                artist = artist,
+                artistCredits = if (extra) Json.encodeToString(credits) else "",
                 artistId = album.artistId,
                 album = album.title,
                 albumId = album.id,

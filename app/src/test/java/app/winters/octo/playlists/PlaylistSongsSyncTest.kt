@@ -1,5 +1,7 @@
 package app.winters.octo.playlists
 
+import app.winters.octo.catalog.readCredits
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.catalog.CatalogDatabase
 import app.winters.octo.catalog.FOLDER_OP_PLACE
 import app.winters.octo.catalog.PlaylistEntity
@@ -48,6 +50,19 @@ class PlaylistSongsSyncTest {
     private fun one(call: PlaylistServer.Call, name: String) = call.params.firstOrNull { it.first == name }?.second
 
     private fun CatalogDatabase.exec(sql: String, vararg args: Any?) = openHelper.writableDatabase.execSQL(sql, args)
+
+    @Test
+    fun aPlaylistImportKeepsTheArtistsOfAFind() = timed(60) {
+        val world = PlaylistWorld(31, 10)
+        val credits = listOf(ArtistRef("a", "A"), ArtistRef("b", "B"))
+        world.serverSongs["f0"] = world.serverSongs.getValue("f0").copy(artists = credits)
+        SyncRig(world, playlistSongs = true).use { rig ->
+            rig.library()
+            rig.server.add("srv", "Road", listOf("f0"))
+            rig.steps.run(rig.serverOf(false), PlaylistStep.Import("srv", stampOf(rig)))
+            assertEquals(credits, rig.db.onlineDao().song("find:f0")!!.artistCredits.readCredits())
+        }
+    }
 
     @Test
     fun aPushSendsTheServersOwnIdsForSongsFoundOnlineWithItsStamp() = timed(60) {

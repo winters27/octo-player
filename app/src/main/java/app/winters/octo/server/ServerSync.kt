@@ -294,8 +294,8 @@ internal const val STALE_MS =6 * 60 * 60 * 1000L
 // covers a fallback for when the server answers with its stand-in picture,
 // and marks only songs the server calls explicit, not every song of an
 // album holding one; version 6 keeps which songs are in a family member's
-// own library.
-internal const val ROWS_VERSION = 6
+// own library; version 7 keeps the server ids of the artists on each song.
+internal const val ROWS_VERSION = 7
 
 // Whose library is in place: a kept server's id, or this for the phone's
 // music alone.

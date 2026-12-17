@@ -32,6 +32,7 @@ data class PlaylistRowView(
     val itemId: Long,
     val inLibrary: Boolean,
     @Embedded val track: TrackEntity,
+    val artistCredits: String? = null,
 )
 
 // A download as the Downloads page reads it, with the keys of its order.
@@ -68,6 +69,7 @@ data class AlbumEntryView(
     val isFind: Boolean,
     val entryOrder: Long?,
     @Embedded val track: TrackEntity,
+    val artistCredits: String? = null,
 )
 
 // A row of a server folder level with what it shows: a folder's own
@@ -83,6 +85,7 @@ data class ServerDirView(
     val lead: ByteArray,
     val ties: ByteArray,
     @Embedded(prefix = "s_") val song: TrackEntity?,
+    val artistCredits: String? = null,
 )
 
 // A row of a list's sort copy.

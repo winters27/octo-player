@@ -82,6 +82,7 @@ fun AppState.filesChanged(ids: Set<String>?) {
         }
         if (aliases.isEmpty()) ids else ids + aliases
     }
+    forgetArtists(if (ids == null) null else songs)
     if (settings.current.lyrics.offsets.keys.none(songs::contains)) return
     settings.update { s -> s.copy(lyrics = s.lyrics.copy(offsets = s.lyrics.offsets - songs)) }
 }

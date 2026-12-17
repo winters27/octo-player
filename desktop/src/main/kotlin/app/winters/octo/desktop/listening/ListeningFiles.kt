@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.listening
 
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.desktop.system.appendWhole
 import app.winters.octo.desktop.system.readWhole
 import app.winters.octo.desktop.system.writeWhole
@@ -37,11 +38,12 @@ data class LoggedSong(
     val albumId: String? = null,
     val coverArt: String? = null,
     val duration: Int = 0,
+    val artists: List<ArtistRef> = emptyList(),
 ) {
-    fun toSong() = Song(id, title, artist = artist, artistId = artistId, album = album, albumId = albumId, coverArt = coverArt, duration = duration)
+    fun toSong() = Song(id, title, artist = artist, artistId = artistId, album = album, albumId = albumId, coverArt = coverArt, duration = duration, artists = artists)
 }
 
-fun Song.logged() = LoggedSong(id, title, displayArtist ?: artist, artistId, album, albumId, coverArt, duration)
+fun Song.logged() = LoggedSong(id, title, displayArtist ?: artist, artistId, album, albumId, coverArt, duration, artists)
 
 // One play in the log: when it began, how long it was heard, and the song.
 @Serializable

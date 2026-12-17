@@ -1,16 +1,21 @@
 package app.winters.octo.desktop
 
+import app.winters.octo.desktop.player.DesktopPlayer
+import app.winters.octo.desktop.player.PlayerState
+import app.winters.octo.desktop.player.QueueEntry
 import app.winters.octo.desktop.player.SilentPlayer
 import app.winters.octo.desktop.secrets.SessionOnlySecrets
 import app.winters.octo.desktop.server.Accounts
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.SettingsStore
 import app.winters.octo.lyrics.OnlineLyrics
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.RecordedRequest
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -40,7 +45,7 @@ class SongActionsTest {
         server.close()
     }
 
-    private fun app(extensions: List<String> = emptyList()): AppState {
+    private fun app(extensions: List<String> = emptyList(), player: DesktopPlayer = this.player): AppState {
         val settings = SettingsStore(File(temp.root, "settings.json"), 0)
         val http = OkHttpClient()
         return AppState(
@@ -69,6 +74,47 @@ class SongActionsTest {
 
     private val one = Song("s1", "One", artist = "Radiohead", userRating = 2)
     private val two = Song("s2", "Two", artist = "Radiohead")
+
+    @Test
+    fun onlyTheOutsideSongThatStartsSoundingAsksForMissingArtists() {
+        val playback = MutableStateFlow(PlayerState())
+        val audio = object : DesktopPlayer by player {
+            override val state = playback
+        }
+        val app = app(listOf("octoStreamVersions:1"), audio)
+        val lead = ArtistRef("a", "A")
+        val credits = listOf(lead, ArtistRef("b", "B"))
+        val song = one.copy(isExternal = true, artists = listOf(lead))
+        server.answer("getSong", """"song":{"id":"s1","isExternal":true,"artists":[{"id":"a","name":"A"},{"id":"b","name":"B"}]}""")
+        fun play(key: Long, row: Song, audible: Boolean = true, id: String = row.id) {
+            val entry = QueueEntry(key, row)
+            playback.value = PlayerState(queue = listOf(entry), current = entry, playing = true, soundPlaying = audible, playId = id)
+        }
+        play(1, two)
+        play(2, two.copy(isExternal = true, artists = credits))
+        play(3, two.copy(isExternal = true), id = "library")
+        play(4, two.copy(isExternal = true), audible = false)
+        play(5, song)
+        waitFor { app.songArtists(song).links == credits }
+        assertEquals("A, B", app.songArtists(song).line)
+        assertEquals("Radiohead", app.songArtists(one).line)
+        playback.value = playback.value.copy(playing = false, soundPlaying = false)
+        play(5, song)
+        assertEquals(listOf(song.id), callsTo("getSong").map { it.url.queryParameter("id") })
+        assertEquals(listOf(lead), app.songArtists(song.copy(isExternal = false)).links)
+        assertEquals(credits.reversed(), app.songArtists(song.copy(artists = credits.reversed())).links)
+        playback.value = PlayerState()
+        app.forgetArtists(setOf(song.id))
+        assertEquals(listOf(lead), app.songArtists(song).links)
+        assertEquals("Radiohead", app.songArtists(song).line)
+
+        val old = song.copy(artists = credits)
+        server.answer("getSong", """"song":{"id":"s1","isExternal":true,"artists":[{"id":"a","name":"A"},{"id":"c","name":"C"}]}""")
+        play(6, old)
+        waitFor { app.songArtists(old).line == "A, C" }
+        assertEquals(listOf(lead, ArtistRef("c", "C")), app.songArtists(old).links)
+        assertEquals(2, callsTo("getSong").size)
+    }
 
     @Test
     fun aRatingShowsAtOnceAndReachesTheServer() {

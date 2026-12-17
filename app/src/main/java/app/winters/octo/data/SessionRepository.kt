@@ -22,6 +22,7 @@ import app.winters.octo.connection.pin
 import app.winters.octo.connection.pinKey
 import app.winters.octo.connection.resolveConnectionHeaders
 import app.winters.octo.connection.sealed
+import app.winters.octo.playback.PlayingArtists
 import app.winters.octo.server.PasswordChange
 import app.winters.octo.server.ServerCheck
 import app.winters.octo.server.Reach
@@ -92,6 +93,8 @@ class Session(
     // The source the library is kept under: from the main address, whichever
     // address calls go to.
     val sourceId: String get() = serverSourceId(client.primaryUrl)
+
+    internal val playingArtists = PlayingArtists { client.song(it) }
 
     val takesApiKeys: Boolean get() = extensions.any { it.startsWith("$API_KEY_EXTENSION:") }
 

@@ -1,5 +1,14 @@
 package app.winters.octo.ui.menu
 
+import app.winters.octo.discovery.toFind
+import app.winters.octo.playback.PlayingArtists
+import app.winters.octo.subsonic.ArtistRef
+import app.winters.octo.subsonic.Song
+import app.winters.octo.ui.nav.OnlineAlbumRoute
+import app.winters.octo.ui.nav.LearnedArtists
+import app.winters.octo.ui.nav.onlineSongLinks
+import app.winters.octo.ui.nav.ArtistRoute
+import app.winters.octo.ui.nav.OnlineArtistRoute
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.output.DeviceShape
@@ -35,6 +44,81 @@ import org.junit.Test
 
 class SongActionsTest {
     @Test
+    fun linksUseOnlyExactIdsOnTheCurrentServer() {
+        val credits = listOf(ArtistRef("a", "Same"), ArtistRef("b", "Same"), ArtistRef(name = "Guest"))
+        val choices = artistChoices(credits, "server:h", setOf("server:h:a", "server:other:b"))
+        assertEquals(listOf(ArtistRoute("server:h:a"), OnlineArtistRoute("b"), null), choices.map { it.route })
+        assertEquals("Guest", choices.last().name)
+    }
+
+    @Test
+    fun aPendingFindKeepsBothArtistLinksAndTheAlbumOnItsOwnServer() {
+        val song = Song("song", artist = "A, B", artistId = "band", albumId = "album")
+        val saved = song.toFind("one", 1)
+        val credits = listOf(ArtistRef("a", "A"), ArtistRef("b", "B"))
+        val pending = song.copy(artists = credits).toFind("two", 2)
+        val links = onlineSongLinks("two", pending, saved)!!
+        assertEquals(credits, links.artists)
+        assertEquals(OnlineAlbumRoute("album"), links.album)
+        assertEquals(links, onlineSongLinks("two", null, pending))
+        assertEquals(credits, onlineSongLinks("two", pending, saved.copy(sourceId = "two"))!!.artists)
+        assertEquals(listOf(ArtistRef("band", "A, B")), onlineSongLinks("one", pending, saved)!!.artists)
+        assertNull(onlineSongLinks("other", pending, saved))
+        assertNull(onlineSongLinks(null, pending, saved))
+    }
+
+    @Test
+    fun artistLinesChangeOnlyForTheMatchingFindOnItsOwnServer() {
+        val credits = listOf(ArtistRef("a", "A"), ArtistRef("b", "B"))
+        val learned = LearnedArtists("one", mapOf("song" to PlayingArtists.Credits(credits)))
+        assertEquals("A, B", learned.line("find:song", "A", "one"))
+        assertEquals("A, B", learned.line("find:song", "A"))
+        assertEquals("A", learned.line("find:song", "A", "two"))
+        assertEquals("A", learned.line("find:other", "A"))
+        assertEquals("A", learned.line("song", "A"))
+    }
+
+    @Test
+    fun theQueueAndPlayerKeepListedNamesUntilTheVersionChanges() {
+        val listed = "A, B & C, Guest"
+        val original = LearnedArtists("one", emptyMap())
+        assertEquals(listed, original.line("find:song", "A", listed = listed))
+        val credits = PlayingArtists.Credits(listOf(ArtistRef("a", "A"), ArtistRef("d", "D")))
+        val learned = LearnedArtists("one", mapOf("song" to credits))
+        assertEquals(listed, learned.line("find:song", "A", listed = listed))
+        val changed = LearnedArtists("one", mapOf("song" to credits.copy(afterChange = true)))
+        assertEquals("A, D", changed.line("find:song", "A", listed = listed))
+        assertEquals("A", changed.line("find:song", "A", "two", listed))
+    }
+
+    @Test
+    fun playbackFillsMissingLinksOnItsServerAndKeepsTheListedCreditsIntact() {
+        val song = Song("song", artist = "A", artistId = "a", albumId = "album")
+        val single = song.toFind("one", 1)
+        val learned = PlayingArtists.Credits(listOf(ArtistRef("a", "A"), ArtistRef("b", "B")))
+        val links = onlineSongLinks("one", single, null, learned)!!
+        assertEquals(learned.artists, links.artists)
+        assertEquals(OnlineAlbumRoute("album"), links.album)
+        assertEquals(links, onlineSongLinks("one", null, single, learned))
+        assertNull(onlineSongLinks("two", single, single, learned))
+        assertEquals(learned.artists.take(1), onlineSongLinks("one", null, single)!!.artists)
+
+        val listed = learned.artists + ArtistRef("c", "C")
+        val full = song.copy(artists = listed).toFind("one", 2)
+        assertEquals(listed, onlineSongLinks("one", full, single, learned)!!.artists)
+        assertEquals(listed, onlineSongLinks("one", null, full, learned)!!.artists)
+        val changed = learned.copy(afterChange = true)
+        assertEquals(changed.artists, onlineSongLinks("one", full, single, changed)!!.artists)
+        assertEquals(changed.artists, onlineSongLinks("one", null, full, changed)!!.artists)
+    }
+
+    @Test
+    fun aGuestCanBeOpenedFromTheFirstArtistsPage() {
+        val page = MenuPlace(onArtistPage = true)
+        assertTrue(GoToArtist in songActions(find = false, radio = false, place = page, canOpenArtist = true))
+    }
+
+    @Test
     fun aLibrarySongOffersFindInFlacWhenTheServerCan() {
         assertEquals(
             listOf(PlayNext, AddToQueue, StartRadio, AddToPlaylist, FindFlac, Like, Rate, GoToAlbum, GoToArtist, Info),
@@ -54,10 +138,10 @@ class SongActionsTest {
     @Test
     fun anOnlineSongOffersOnlyThePagesItCanOpen() {
         assertEquals(listOf(PlayNext, AddToQueue, Download, GoToAlbum, Info), songActions(find = true, radio = false, onlineAlbum = true))
-        assertEquals(listOf(PlayNext, AddToQueue, Download, GoToArtist, Info), songActions(find = true, radio = false, onlineArtist = true))
+        assertEquals(listOf(PlayNext, AddToQueue, Download, GoToArtist, Info), songActions(find = true, radio = false, canOpenArtist = true))
         assertEquals(
             listOf(PlayNext, AddToQueue, Download, GoToAlbum, GoToArtist, Info),
-            songActions(find = true, radio = false, onlineAlbum = true, onlineArtist = true),
+            songActions(find = true, radio = false, onlineAlbum = true, canOpenArtist = true),
         )
     }
 

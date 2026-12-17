@@ -10,6 +10,7 @@ import app.winters.octo.catalog.OnlineSongEntity
 import app.winters.octo.catalog.SourceDao
 import app.winters.octo.catalog.SourceTrackEntity
 import app.winters.octo.catalog.isFind
+import app.winters.octo.catalog.listedArtistLine
 import app.winters.octo.discovery.asTrack
 import app.winters.octo.offline.OfflineDownloads
 import app.winters.octo.offline.OfflineSettings
@@ -81,6 +82,7 @@ class PlayableSongs @Inject constructor(
             streams.uriFor(find.sourceId, find.nativeId, find.mimeType, null),
             streams.mimeTypeFor(find.mimeType, null, prefs),
             sniffed = true,
+            artistLine = find.artistCredits.listedArtistLine(),
         )
 
     private suspend fun libraryItems(ids: List<String>): List<MediaItem> {

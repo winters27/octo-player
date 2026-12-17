@@ -200,6 +200,9 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     // ask for a kept server's sign-in form by themselves.
     val running = hiltViewModel<SignInShellViewModel>().running
     val sessions = hiltViewModel<SignInShellViewModel>().sessions
+    val state by sessions.state.collectAsStateWithLifecycle()
+    val session = (state as? SessionState.SignedIn)?.session
+    val artists = key(session) { session?.playingArtists?.learned?.collectAsStateWithLifecycle()?.value.orEmpty() }
     LaunchedEffect(familyOpen) {
         val what = familyOpen ?: return@LaunchedEffect
         familyHub.opened()
@@ -334,6 +337,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
         LocalPageArtworks provides pageArtworks,
         LocalOpenPage provides open,
         LocalNowPlayingId provides nowMark,
+        LocalLearnedArtists provides LearnedArtists(session?.sourceId, artists),
         LocalPlayerCovers provides (playerOpen && hasTrack),
     ) {
         SharedTransitionLayout {
@@ -392,7 +396,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     BottomBar(
                         haze = haze,
                         selected = selected,
-                        now = now,
+                        now = now.withShownArtist(),
                         positionMs = playback::positionMs,
                         playerShown = barPlayer && hasTrack,
                         actions = barActions,

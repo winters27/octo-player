@@ -60,6 +60,11 @@ import app.winters.octo.desktop.queue.autoplaySongs
 import app.winters.octo.desktop.queue.queueNameFor
 import app.winters.octo.desktop.search.COMMAND_MARK
 import app.winters.octo.playback.DownloadFormat
+import app.winters.octo.playback.PlayingArtists
+import app.winters.octo.catalog.linkedArtists
+import app.winters.octo.catalog.artistLine
+import app.winters.octo.desktop.system.isOpenedFile
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.playback.QueueSource
 import app.winters.octo.playback.queueAddWords
 import app.winters.octo.desktop.system.PortalWatcher
@@ -852,6 +857,57 @@ class AppState(
     // listing wrong; null while the listing stands.
     fun realSeconds(song: Song): Int? = realLengths[song.id]?.let { ((it + 500) / 1_000).toInt() }
 
+    private var playingArtists: PlayingArtists? = null
+    private var artistWatch: Job? = null
+    internal var learnedArtists by mutableStateOf<Map<String, PlayingArtists.Credits>>(emptyMap())
+        private set
+
+    internal data class SongArtists(val links: List<ArtistRef>, val line: String)
+
+    internal fun songArtists(song: Song): SongArtists {
+        val listed = song.linkedArtists()
+        val line = song.displayArtist ?: song.artist.orEmpty()
+        if (!song.isExternal) return SongArtists(listed, line)
+        val credits = learnedArtists[song.id]
+        return SongArtists(credits?.links(listed) ?: listed, credits?.line(line, listed) ?: listed.artistLine(line))
+    }
+
+    private fun startArtists(connection: Connection) =
+        followArtists(if (connection.isOcto) PlayingArtists { connection.client.song(it) } else null)
+
+    // Like the play counter, follow the entry and its rounds, through pauses
+    // and seeks. Only ask once sound starts, never while drawing a list.
+    private fun followArtists(artists: PlayingArtists?) {
+        artistWatch?.cancel()
+        playingArtists = artists
+        learnedArtists = artists?.learned?.value.orEmpty()
+        artistWatch = if (artists == null) null else scope.launch {
+            launch { artists.learned.collect { learnedArtists = it } }
+            var play: Pair<Long, Int>? = null
+            var lookup: Job? = null
+            player.state.collect { state ->
+                val entry = state.current?.takeUnless { state.queueEnded }
+                val next = entry?.let { it.key to state.rounds }
+                if (next != play) {
+                    lookup?.cancel()
+                    lookup = null
+                    artists.endPlay()
+                    play = next
+                }
+                if (entry == null || lookup != null || !state.playing || !state.soundPlaying) return@collect
+                val song = entry.song
+                if (!song.isExternal || state.playId != song.id || isRadio(song.id) || isOpenedFile(song.id)) return@collect
+                lookup = launch { artists.learn(song.id, song.linkedArtists()) }
+            }
+        }
+    }
+
+    internal fun forgetArtists(ids: Set<String>?) {
+        val artists = playingArtists ?: return
+        artists.forget(ids)
+        if (ids == null || player.state.value.current?.song?.id in ids) followArtists(artists)
+    }
+
     // The start's second look at what the restored server offers (see
     // refreshExtensions), while it runs or once it is done.
     internal var extensionsAsked: Job? = null
@@ -914,6 +970,7 @@ class AppState(
             if (connection !== asked) return@launch
             if (fresh.outsideMusic == asked.outsideMusic) {
                 connection = fresh
+                if (asked.isOcto != fresh.isOcto) startArtists(fresh)
                 return@launch
             }
             useConnection(fresh)
@@ -1026,6 +1083,7 @@ class AppState(
     }
 
     fun beforeQuit() {
+        artistWatch?.cancel()
         songFix.cancelAll()
         versions.clearHandled()
         clearActiveRadioSession(cancelJob = true)
@@ -1084,6 +1142,7 @@ class AppState(
     }
 
     private fun useConnection(connection: Connection) {
+        val previous = this.connection
         val views = viewsOf(connection)
         val old = upgrades
         val oldDownloads = downloads
@@ -1092,6 +1151,9 @@ class AppState(
         val oldHome = home
         val oldSearch = search
         together { show(connection, views) }
+        if (previous == null || previous.client !== connection.client || previous.isOcto != connection.isOcto) {
+            startArtists(connection)
+        }
         old?.close()
         oldDownloads?.close()
         oldFetches?.close()
@@ -1274,6 +1336,7 @@ class AppState(
     // This account's queue comes back, its waiting plays are sent, and a
     // queue saved on another device may be offered.
     private fun startListening(connection: Connection) {
+        startArtists(connection)
         val folder = listeningRoot?.let { listeningFolder(it, connection.server) }
         queueKeeper.folder = folder
         queueSync.folder = folder
@@ -1295,6 +1358,7 @@ class AppState(
     // Leaves the server in use: what was playing counts, the queue and live
     // lists are kept in its own folder for next time, and the player stops.
     private fun leaveServer() {
+        followArtists(null)
         songFix.cancelAll()
         versions.clearHandled()
         clearActiveRadioSession(cancelJob = true)

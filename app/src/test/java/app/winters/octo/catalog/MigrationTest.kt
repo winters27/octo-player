@@ -518,9 +518,9 @@ class MigrationTest {
     // row by row in its source's order, as the copies before version 19
     // left it: after the upgrade the first everyday copy, which adds one
     // song in the middle of the library, asks a copy again's room, writes
-    // the new song's row and moves no place of any song, album or artist.
+    // the new song and any missing credits, and moves no existing row.
     @Test
-    fun theFirstCopyAfterTheUpgradeWritesOnlyTheNewRows() = runBlocking {
+    fun theFirstCopyAfterTheUpgradeWritesOnlyTheNewRowsAndMissingCredits() = runBlocking {
         val source = "server:upgrade.test"
         val library = LibraryGen.server(21, GenShape(songs = 400, albums = 30, artists = 8, untitled = 0.0, noTrackNo = 0.0))
         // The rows as a copy makes them, in the source's order.
@@ -561,19 +561,17 @@ class MigrationTest {
         val songs = library.songs.toMutableList().apply { add(indexOf(inAlbum.last()) + 1, added) }
         val steps = Collections.synchronizedMap(LinkedHashMap<String, Long>())
         val asked = Collections.synchronizedList(ArrayList<SaveKind>())
-        db.copyOf(
-            source,
-            Library(songs, library.albums, library.artists),
-            object : MergeHooks() {
-                override fun groupStep(turn: Long, step: String, rows: Long) {
-                    steps.merge(step, rows, Long::plus)
-                }
+        val updated = Library(songs, library.albums, library.artists)
+        val hooks = object : MergeHooks() {
+            override fun groupStep(turn: Long, step: String, rows: Long) {
+                steps.merge(step, rows, Long::plus)
+            }
 
-                override fun spaceAsked(kind: SaveKind, bytes: Long) {
-                    asked += kind
-                }
-            },
-        )
+            override fun spaceAsked(kind: SaveKind, bytes: Long) {
+                asked += kind
+            }
+        }
+        db.copyOf(source, updated, hooks)
         // The upgraded file records no server it was merged for, which says
         // nothing: the copy of a source the library holds songs from asks a
         // copy again's room, never a switch's.
@@ -581,10 +579,23 @@ class MigrationTest {
         assertTrue("$steps", steps.isNotEmpty())
         assertEquals("no statement for places runs: $steps", emptyList<String>(), steps.keys.filter { it.startsWith("update seq of") })
         assertEquals("$steps", 1L, steps["insert source_track"])
-        assertEquals("$steps", 0L, steps["update source_track"] ?: 0L)
+        // A listed album already identifies its solo artist. A guest or an
+        // unlisted album's native artist id has to come from this first copy.
+        val listed = library.albums.associate { it.id to it.artistId }
+        val missing = library.songs.filter { it.artists.isNotEmpty() || it.artistId != it.albumId?.let(listed::get) }
+            .map { it.id }.toSet()
+        val filled = conn.strings("SELECT nativeId FROM source_track WHERE sourceId = '$source' AND nativeId != 'added-1' AND artistCredits != ''")
+        assertEquals(missing, filled.toSet())
+        assertEquals("$steps", missing.size.toLong(), steps["update source_track"] ?: 0L)
         assertEquals("$steps", 0L, steps["delete source_track"] ?: 0L)
         val after = conn.strings("SELECT id || '=' || seq FROM source_track WHERE sourceId = '$source' AND id != '$source:added-1' ORDER BY seq")
         assertEquals("every song keeps its place", before, after)
+
+        steps.clear()
+        db.copyOf(source, updated, hooks)
+        for (op in listOf("insert", "update", "delete")) {
+            assertEquals("$steps", 0L, steps["$op source_track"] ?: 0L)
+        }
         db.close()
     }
 

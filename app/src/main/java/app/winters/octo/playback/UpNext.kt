@@ -18,6 +18,7 @@ data class QueueEntry(
     val explicit: Boolean = false,
     val autoplay: Boolean = false,
     val source: QueueSource = NoSource,
+    val artistLine: String? = null,
 )
 
 // Where a song sits in the queue, and the key a list draws it under.

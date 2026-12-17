@@ -1,5 +1,6 @@
 package app.winters.octo.server
 
+import app.winters.octo.catalog.artistCredits
 import app.winters.octo.catalog.ArtworkRef
 import app.winters.octo.catalog.SourceAlbumEntity
 import app.winters.octo.catalog.SourceArtistEntity
@@ -157,6 +158,7 @@ internal fun serverTrackRow(
     val durationMs = song.duration * 1000L
     val year = song.year.positive() ?: albumYear?.year
     val genres = song.genres.ifEmpty { parseGenres(listOfNotNull(song.genre)) }
+    val artist = (song.displayArtist ?: song.artist)?.takeIf(String::isNotBlank) ?: album.artist
     return SourceTrackEntity(
         id = "$sourceId:${song.id}",
         sourceId = sourceId,
@@ -164,7 +166,7 @@ internal fun serverTrackRow(
         title = title,
         searchKey = searchKey(title),
         sortKey = sortKey(title),
-        artist = (song.displayArtist ?: song.artist)?.takeIf(String::isNotBlank) ?: album.artist,
+        artist = artist,
         artistId = album.artistId,
         album = album.title,
         albumId = album.id,
@@ -203,6 +205,7 @@ internal fun serverTrackRow(
         // The album's first-edition year, which cannot be after this one's.
         originalYear = albumYear?.original?.takeIf { year == null || it <= year },
         genres = joinLines(genres),
+        artistCredits = song.artistCredits(album.artistId.removePrefix("$sourceId:"), artist),
         artists = joinLines(song.artists.map { it.name.trim() }.filter(String::isNotEmpty)),
         composer = song.displayComposer.orBlankNull(),
         bpm = song.bpm.positive(),

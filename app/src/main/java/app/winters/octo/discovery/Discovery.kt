@@ -8,6 +8,7 @@ import app.winters.octo.catalog.FIND_PREFIX
 import app.winters.octo.catalog.OnlineDao
 import app.winters.octo.catalog.SourceDao
 import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.catalog.withListedArtists
 import app.winters.octo.catalog.isFind
 import app.winters.octo.catalog.keptFind
 import app.winters.octo.catalog.matchKey
@@ -431,7 +432,7 @@ class Discovery @Inject constructor(
         val tracks = resolved.map { r ->
             when (r) {
                 is Resolved.InLibrary -> library[r.trackId]
-                is Resolved.Found -> r.song.asTrack()
+                is Resolved.Found -> r.song.asTrack().withListedArtists(r.song.artistCredits)
             }
         }
         suggested.putAll(suggestionsOf(tracks.map { it?.id }, songs))

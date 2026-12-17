@@ -104,6 +104,7 @@ data class SourceTrackEntity(
     val folder: String? = null,
     val fileName: String? = null,
     val storageVolume: String? = null,
+    @ColumnInfo(defaultValue = "") val artistCredits: String = "",
 )
 
 // A source's albums in its order, and by the source's own ids.

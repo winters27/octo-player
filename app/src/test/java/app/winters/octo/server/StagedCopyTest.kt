@@ -5,8 +5,10 @@ import app.winters.octo.catalog.COPY_PAGES_CLEAR
 import app.winters.octo.catalog.FreeSpace
 import app.winters.octo.catalog.NotEnoughSpace
 import app.winters.octo.catalog.STAGE_NONE
+import app.winters.octo.catalog.readCredits
 import app.winters.octo.data.userMessage
 import app.winters.octo.subsonic.Album
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.subsonic.Library
 import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.Starred
@@ -246,6 +248,23 @@ class StagedCopyTest {
         assertEquals(1, swaps)
         assertTrue(fakeServer.requests.drop(asked).none { "search3" in it || "getAlbumList2" in it })
         assertTrue(dao.accountSync(ACCOUNT)!!.afterSyncDone)
+    }
+
+    @Test
+    fun aRecopyReordersCreditsAndDropsThemWhenOnlyTheAlbumArtistRemains() = runBlocking {
+        val album = Album("album", "Album", artist = "A", artistId = "a", songCount = 1)
+        val song = Song("song", "Song", album = album.name, albumId = album.id, artist = "A", artistId = "a")
+        val lead = ArtistRef("a", "A")
+        val guest = ArtistRef("b", "B")
+        for (credits in listOf(listOf(lead, guest), listOf(guest, lead), listOf(lead))) {
+            val library = Library(listOf(song.copy(artists = credits)), listOf(album), emptyList())
+            copy.copy(ACCOUNT, SOURCE, fake(library).client())
+            clearedAfter()
+            val row = db.sourceDao().tracks(SOURCE).single()
+            assertEquals("$SOURCE:a", row.artistId)
+            if (credits.size == 1) assertEquals("", row.artistCredits)
+            else assertEquals(credits, row.artistCredits.readCredits())
+        }
     }
 
     @Test

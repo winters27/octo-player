@@ -115,6 +115,7 @@ internal fun rewriteFixedQueueItem(
                 putString(EXTRA_ARTWORK, fresh.artwork)
                 putString(EXTRA_ALBUM_ID, fresh.albumId)
                 putString(EXTRA_ARTIST_ID, fresh.artistId)
+                remove(EXTRA_ARTIST_LINE)
                 putString(EXTRA_MIME, fresh.mimeType)
             }
         }

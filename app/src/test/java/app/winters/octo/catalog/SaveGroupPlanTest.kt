@@ -33,7 +33,7 @@ class SaveGroupPlanTest {
         OldSqlite.open().use { old ->
             val current = SQLiteDatabase.create(null)
             try {
-                OldSqlite.schemaStatements(19).forEach(current::execSQL)
+                OldSqlite.schemaStatements(CATALOG_VERSION).forEach(current::execSQL)
                 assertEquals(SAVE_RENAME_TRIGGERS.size, old.createStatement().use { st -> st.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'").use { it.next(); it.getInt(1) } })
                 for (sql in recorded) {
                     val oldProgram = program(old, sql)
@@ -67,7 +67,7 @@ class SaveGroupPlanTest {
         OldSqlite.open().use { old ->
             val current = SQLiteDatabase.create(null)
             try {
-                OldSqlite.schemaStatements(19).forEach(current::execSQL)
+                OldSqlite.schemaStatements(CATALOG_VERSION).forEach(current::execSQL)
                 for (sql in recorded) {
                     val oldProgram = program(old, sql)
                     problems += check("3.21", sql, oldProgram, small)
