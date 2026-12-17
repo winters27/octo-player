@@ -33,6 +33,17 @@ public struct KeepCard: Sendable, Equatable {
     public var title: String
     public var lines: [String]
     public var buttons: [KeepButton]
+    public var fraction: Double?
+    public var status: String?
+
+    public init(stage: KeepStage, title: String, lines: [String], buttons: [KeepButton], fraction: Double? = nil, status: String? = nil) {
+        self.stage = stage
+        self.title = title
+        self.lines = lines
+        self.buttons = buttons
+        self.fraction = fraction
+        self.status = status
+    }
 }
 
 /// The Keep copies here card in the order every app follows: nil before version 3; Done once
@@ -71,20 +82,26 @@ public func keepCard(_ overview: ImportOverview, mode: OutsideMusic, family: Imp
     }
     let used = formatSize(totals.spaceUsedBytes)
     let limit = formatSize(totals.spaceLimitBytes)
+    if totals.saving > 0 {
+        let paused = overview.trickle.stage == .paused
+        var line = OctoStrings.t("imports.keep.progress", ["saving": n(totals.saving)])
+        if !paused, let left = totals.etaHoursLeft {
+            line += OctoStrings.t("imports.count.separator") + OctoStrings.t("imports.keep.progress_eta", ["eta": etaWords(left)])
+        }
+        let done = overview.trickle.done
+        let total = done + totals.saving
+        let frac = total > 0 ? Double(done) / Double(total) : 0
+        let quiet = overview.trickle.stage == .running || overview.trickle.stage == .idle
+        let status = quiet ? nil : overview.trickle.title()
+        return KeepCard(stage: .progress, title: title, lines: [line],
+                        buttons: [paused ? KeepButton(.resume, OctoStrings.t("imports.keep.resume")) : KeepButton(.pause, OctoStrings.t("imports.keep.pause")),
+                                  KeepButton(.stop, OctoStrings.t("imports.keep.stop"))],
+                        fraction: frac, status: status)
+    }
     if totals.spaceFull {
         let line = owner.map { OctoStrings.t("imports.keep.full", ["used": used, "limit": limit, "owner": $0]) }
             ?? OctoStrings.t("imports.keep.full_unnamed", ["used": used, "limit": limit])
         return KeepCard(stage: .full, title: title, lines: [line], buttons: [])
-    }
-    if totals.saving > 0 {
-        var line = OctoStrings.t("imports.keep.progress", ["saving": n(totals.saving)])
-        if let left = totals.etaHoursLeft {
-            line += OctoStrings.t("imports.count.separator") + OctoStrings.t("imports.keep.progress_eta", ["eta": etaWords(left)])
-        }
-        let paused = overview.trickle.stage == .paused
-        return KeepCard(stage: .progress, title: title, lines: [line],
-                        buttons: [KeepButton(.stop, OctoStrings.t("imports.keep.stop")),
-                                  paused ? KeepButton(.resume, OctoStrings.t("imports.keep.resume")) : KeepButton(.pause, OctoStrings.t("imports.keep.pause"))])
     }
     if let approval = overview.approval, approval.needed {
         let approver = approval.approver

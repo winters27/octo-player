@@ -147,7 +147,7 @@ fun ImportPage(app: AppState, visit: Visit) {
             ) { TrickleSection(model, overview, app.outsideMusic) },
         )
     }
-    ImportDropZone(enabled = services != null, onFile = { file -> sendImportFile(scope, model, file) }) {
+    ImportDropZone(enabled = shown && services != null, onFile = { file -> sendImportFile(scope, model, file) }) {
         SectionedPage(app, visit, BRING_YOUR_MUSIC, sections, key = IMPORT)
     }
 }
@@ -251,22 +251,25 @@ private fun ListRow(app: AppState, model: ImportModel, list: ImportListSummary, 
         MeterLine(list.fraction)
         shownOrNull(list.partial)?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE) }
         shownOrNull(list.playlistNote)?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
-            LabelledSwitch(KEEP_AS_PLAYLIST, list.keepPlaylist, enabled = !model.working) { model.keepPlaylist(list.id, it) }
-            if (list.listStreamSwitchShown(me, mode)) {
-                LabelledSwitch(PLAY_FROM_WEB_SWITCH, list.streamWithoutDownloading, enabled = !model.working) { model.stream(list.id, it) }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.L),
+        ) {
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Space.Xl), verticalArrangement = Arrangement.spacedBy(Space.S)) {
+                LabelledSwitch(KEEP_AS_PLAYLIST, list.keepPlaylist, enabled = !model.working) { model.keepPlaylist(list.id, it) }
+                if (list.listStreamSwitchShown(me, mode)) {
+                    LabelledSwitch(PLAY_FROM_WEB_SWITCH, list.streamWithoutDownloading, enabled = !model.working) { model.stream(list.id, it) }
+                }
+                if (importGetMissingShown(mode)) {
+                    LabelledSwitch(KEEP_COPIES_SWITCH, list.getMissing, enabled = !model.working) { model.getMissing(list.id, it) }
+                }
             }
-            if (importGetMissingShown(mode)) {
-                LabelledSwitch(KEEP_COPIES_SWITCH, list.getMissing, enabled = !model.working) { model.getMissing(list.id, it) }
-            }
+            if (list.readsAgain) RowAction(OctoStrings.t("imports.desktop.read_again"), { model.readList(list.id) }, enabled = !model.working)
+            RowAction(OctoStrings.t("action.remove"), { askToRemove(popups, model, list) }, enabled = !model.working)
         }
         if (!importGetMissingShown(mode)) {
             importMissingNote(mode)?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE) }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
-            Box(Modifier.weight(1f))
-            if (list.readsAgain) RowAction(OctoStrings.t("imports.desktop.read_again"), { model.readList(list.id) }, enabled = !model.working)
-            RowAction(OctoStrings.t("action.remove"), { askToRemove(popups, model, list) }, enabled = !model.working)
         }
     }
 }
@@ -355,7 +358,7 @@ private fun TrackRow(track: ImportTrack, streaming: Boolean, action: (@Composabl
     ) {
         Column(Modifier.weight(1f)) {
             CutTxt(track.title, DesktopType.tableTitle)
-            Txt(listOfNotNull(track.artist, track.album).joinToString(OctoStrings.t("imports.count.separator")), DesktopType.meta, OctoColors.TextMuted)
+            Txt(listOfNotNull(track.artist, track.album).filter(String::isNotBlank).joinToString(OctoStrings.t("imports.count.separator")), DesktopType.meta, OctoColors.TextMuted)
         }
         Column(Modifier.width(TrackStateWidth), horizontalAlignment = Alignment.End) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.S)) {

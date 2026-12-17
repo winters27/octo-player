@@ -36,6 +36,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.winters.octo.design.AccentButton
+import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.CardEdge
 import app.winters.octo.design.CardFill
 import app.winters.octo.design.DesktopType
@@ -66,21 +68,23 @@ import app.winters.octo.ui.family.filesTitle
 
 fun showRemove(popups: PopupHost, model: FamilyModel) {
     val sheet = model.removeSheet ?: return
+    val id = sheet.id
     popups.showCentred(width = SheetWidth, maxHeight = SheetMaxHeight, scrim = true, scrollsItself = true, busy = { model.removeSheet?.working == true }) { close ->
-        key(sheet.member.username) { RemovePopup(model, close) }
+        key(id, sheet.member.username) { RemovePopup(id, model, close) }
     }
 }
 
 fun showLeave(popups: PopupHost, model: FamilyModel) {
-    if (model.leaveSheet == null) return
+    val sheet = model.leaveSheet ?: return
+    val id = sheet.id
     popups.showCentred(width = SheetWidth, maxHeight = SheetMaxHeight, scrim = true, scrollsItself = true, busy = { model.leaveSheet?.working == true }) { close ->
-        LeavePopup(model, close)
+        key(id) { LeavePopup(id, model, close) }
     }
 }
 
 @Composable
-private fun ColumnScope.RemovePopup(model: FamilyModel, close: () -> Unit) {
-    DisposableEffect(Unit) { onDispose { model.closeRemove() } }
+private fun ColumnScope.RemovePopup(id: Int, model: FamilyModel, close: () -> Unit) {
+    DisposableEffect(id) { onDispose { if (model.removeSheet?.id == id) model.closeRemove() } }
     val sheet = model.removeSheet
     if (sheet == null) {
         LaunchedEffect(Unit) { close() }
@@ -90,8 +94,8 @@ private fun ColumnScope.RemovePopup(model: FamilyModel, close: () -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.LeavePopup(model: FamilyModel, close: () -> Unit) {
-    DisposableEffect(Unit) { onDispose { model.closeLeave() } }
+private fun ColumnScope.LeavePopup(id: Int, model: FamilyModel, close: () -> Unit) {
+    DisposableEffect(id) { onDispose { if (model.leaveSheet?.id == id) model.closeLeave() } }
     val sheet = model.leaveSheet
     if (sheet == null) {
         LaunchedEffect(Unit) { close() }
@@ -140,8 +144,7 @@ fun ColumnScope.RemoveCard(
         sheet.errorText?.let { Txt(it, DesktopType.meta, OctoColors.SignalOrange, Modifier.testTag(SHEET_ERROR_TAG), maxLines = Int.MAX_VALUE) }
     }
     SheetFooter(cancel, enabled = !sheet.working) {
-        if (sheet.working) ProgressRing(null, size = IconSize.Transport)
-        GlazeCapsule(OctoIcons.Delete, sheet.button, confirm, Modifier.testTag(SHEET_CONFIRM_TAG), lit = true, enabled = sheet.canConfirm)
+        AccentButton(sheet.button, confirm, Modifier.testTag(SHEET_CONFIRM_TAG), enabled = sheet.canConfirm, loading = sheet.working, size = ButtonSize.Medium, fill = OctoColors.DestructiveFill, wrap = true)
     }
 }
 
@@ -164,8 +167,7 @@ fun ColumnScope.LeaveCard(sheet: LeaveSheet, type: (String) -> Unit, cancel: () 
         sheet.errorText?.let { Txt(it, DesktopType.meta, OctoColors.SignalOrange, Modifier.testTag(SHEET_ERROR_TAG), maxLines = Int.MAX_VALUE) }
     }
     SheetFooter(cancel, enabled = !sheet.working) {
-        if (sheet.working) ProgressRing(null, size = IconSize.Transport)
-        GlazeCapsule(OctoIcons.SignOut, sheet.button, confirm, Modifier.testTag(SHEET_CONFIRM_TAG), lit = true, enabled = sheet.canConfirm)
+        AccentButton(sheet.button, confirm, Modifier.testTag(SHEET_CONFIRM_TAG), enabled = sheet.canConfirm, loading = sheet.working, size = ButtonSize.Medium, fill = OctoColors.DestructiveFill, wrap = true)
     }
 }
 
@@ -173,7 +175,7 @@ fun ColumnScope.LeaveCard(sheet: LeaveSheet, type: (String) -> Unit, cancel: () 
 private fun SheetHeader(title: String, line: String?, close: () -> Unit, enabled: Boolean) {
     Row(
         Modifier.fillMaxWidth().padding(start = Space.Page, end = Space.Xl, top = Space.Xl, bottom = Space.M),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(Space.L),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xs)) {

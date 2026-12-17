@@ -350,7 +350,7 @@ public final class FamilyModel {
 
     /// A manager adds a member, who may listen away from home or not; their invite shows as a
     /// QR code to scan or a link to send.
-    public func addMember(username: String, displayName: String, preset: FamilyPreset, away: Bool = true) {
+    public func addMember(username: String, displayName: String, preset: FamilyPreset, away: Bool = true, onAdded: @escaping @MainActor () -> Void = {}) {
         manage { web in
             let added = try await web.addMember(username: username, displayName: displayName, preset: preset, away: away)
             let name = [added.member.displayName, displayName, username].first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? username
@@ -360,6 +360,7 @@ public final class FamilyModel {
             self.invite = InviteSheet(name: name, username: member, url: added.inviteLink, links: added.links,
                                       anywhereAvailable: added.anywhereAvailable, homeOnly: added.homeOnly,
                                       awayAllowed: away && added.awayAllowed)
+            onAdded()
             return .key("family.add.added", ["name": name])
         }
     }
@@ -498,21 +499,24 @@ public final class FamilyModel {
     public func confirmLeave() {
         guard let sheet = leaving, leaveConfirmed, !sheet.working, let client = client(), let serverId = account() else { return }
         let host = shownServer(ServerAddress.shown(mainAddress() ?? client.baseURL))
+        let wasWatching = watching != nil
+        stop()
         leaving?.working = true
         leaving?.error = nil
         leaving?.retry = false
         Task {
             do {
                 _ = try await client.familyWeb().leave(confirm: sheet.typed)
-                stop()
                 leaving = nil
                 left = LeftFamily(serverId: serverId, host: host)
             } catch is CancellationError {
                 leaving?.working = false
+                if wasWatching { watch() }
             } catch {
                 leaving?.working = false
                 leaving?.error = Self.sheetProblem(error)
                 leaving?.retry = Self.mayTryAgain(error)
+                if wasWatching { watch() }
             }
         }
     }

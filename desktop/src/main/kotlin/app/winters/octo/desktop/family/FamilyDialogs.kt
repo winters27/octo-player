@@ -145,19 +145,20 @@ import app.winters.octo.ui.family.askingTitle
 // A new member's invite: the QR code and link that let them choose a
 // password and join.
 fun showInvite(popups: PopupHost, app: AppState, model: FamilyModel, invite: () -> InviteSheet? = { model.invite }) {
-    if (invite() == null) return
+    val opened = invite() ?: return
     invites += 1
     val id = invites
+    val sheetId = opened.id
     popups.showFamilyDialog { close ->
-        key(id) { InvitePopup(app, model, invite, close) }
+        key(id) { InvitePopup(sheetId, app, model, invite, close) }
     }
 }
 
 private var invites = 0
 
 @Composable
-private fun ColumnScope.InvitePopup(app: AppState, model: FamilyModel, invite: () -> InviteSheet?, close: () -> Unit) {
-    DisposableEffect(Unit) { onDispose { model.closeInvite() } }
+private fun ColumnScope.InvitePopup(sheetId: Int, app: AppState, model: FamilyModel, invite: () -> InviteSheet?, close: () -> Unit) {
+    DisposableEffect(sheetId) { onDispose { if (model.invite?.id == sheetId) model.closeInvite() } }
     val current = invite()
     if (current == null) {
         LaunchedEffect(Unit) { close() }

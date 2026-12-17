@@ -223,7 +223,8 @@ struct FamilyScreen: View {
         } else {
             let asks = outsideActions(me, mode: session.outsideMusic).offersRequest
             ForEach(saved.songs) { song in
-                FamilyItemLine(title: song.title, line: [song.artist, song.album].compactMap { $0 }.joined(separator: " · ")) {
+                let by = [song.artist, song.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: OctoStrings.t("imports.count.separator"))
+                FamilyItemLine(title: song.title, line: by) {
                     HStack(spacing: 6) {
                         if asks {
                             GlazeButton(language.t("family.notice.request"), size: .extraSmall, lines: 2) { hub.ask(song.id, title: song.title) }
@@ -256,11 +257,12 @@ struct FamilyScreen: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
         .accessibilityAddTraits(addingMember ? .isSelected : [])
-        if addingMember { AddMemberBlock(model: model) }
+        if addingMember { AddMemberBlock(model: model, onAdded: { withAnimation(.easeInOut(duration: 0.2)) { addingMember = false } }) }
         if manager.liveStreams > 0 { PanelLine(text: language.p("family.members.playing_now", count: manager.liveStreams)) }
         ForEach(manager.members) { member in
             let name = shownName(displayName: member.displayName, username: member.username)
-            FamilyItemLine(title: name, line: "\(memberLine(member)) · \(memberStorageLine(member))",
+            let summary = [memberLine(member), memberStorageLine(member)].filter { !$0.isEmpty }.joined(separator: OctoStrings.t("imports.count.separator"))
+            FamilyItemLine(title: name, line: summary,
                            note: removalLine(member), noteWarns: member.removeProblem != nil && !member.removing) {
                 memberActions(model, member, name: name)
             }
@@ -432,6 +434,7 @@ private struct InboxLine: View {
 /// invite as a QR code or a link.
 private struct AddMemberBlock: View {
     let model: FamilyModel
+    let onAdded: () -> Void
     @SceneStorage("family.add.name") private var name = ""
     @SceneStorage("family.add.username") private var username = ""
     @SceneStorage("family.add.preset") private var presetName = FamilyPreset.member.rawValue
@@ -477,9 +480,11 @@ private struct AddMemberBlock: View {
             .accessibilityAddTraits(.isToggle)
             AccentButton(language.t("family.members.add_and_invite"), size: .small,
                          enabled: !username.trimmingCharacters(in: .whitespaces).isEmpty && !model.working, lines: 2) {
-                model.addMember(username: username, displayName: name, preset: preset, away: away)
-                username = ""
-                name = ""
+                model.addMember(username: username, displayName: name, preset: preset, away: away) {
+                    username = ""
+                    name = ""
+                    onAdded()
+                }
             }
         }
         .padding(.horizontal, 20)

@@ -21,6 +21,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -108,7 +109,7 @@ fun ColumnScope.RemoveSheetContent(
             }
             OctoSwitch(sheet.keepAccount, keepAccount, Modifier.clearAndSetSemantics {}, enabled = !sheet.working)
         }
-        ConfirmField(sheet.typeLabel, sheet.typed, !sheet.working, type)
+        ConfirmField(sheet.typeLabel, sheet.typed, !sheet.working, type, onDone = { if (sheet.canConfirm) confirm() })
         sheet.errorText?.let { Text(it, style = OctoType.caption, color = OctoColors.Error) }
     }
     SheetButtons(sheet.button, sheet.canConfirm, sheet.working, REMOVE_CONFIRM_TAG, confirm, close)
@@ -126,7 +127,7 @@ fun ColumnScope.LeaveSheetContent(sheet: LeaveSheet, type: (String) -> Unit, con
                 }
             }
         }
-        ConfirmField(sheet.typeLabel, sheet.typed, !sheet.working, type)
+        ConfirmField(sheet.typeLabel, sheet.typed, !sheet.working, type, onDone = { if (sheet.canConfirm) confirm() })
         sheet.errorText?.let { Text(it, style = OctoType.caption, color = OctoColors.Error) }
     }
     SheetButtons(sheet.button, sheet.canConfirm, sheet.working, LEAVE_CONFIRM_TAG, confirm, close)
@@ -168,7 +169,7 @@ private fun FilesChoice(files: MemberFiles, chosen: Boolean, enabled: Boolean, o
 }
 
 @Composable
-private fun ConfirmField(label: String, typed: String, enabled: Boolean, type: (String) -> Unit) {
+private fun ConfirmField(label: String, typed: String, enabled: Boolean, type: (String) -> Unit, onDone: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = OctoType.formName, color = OctoColors.TextPrimary)
         GlassInput(
@@ -177,6 +178,7 @@ private fun ConfirmField(label: String, typed: String, enabled: Boolean, type: (
             placeholder = "",
             modifier = Modifier.testTag(CONFIRM_FIELD_TAG),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onDone() }),
         )
     }
 }

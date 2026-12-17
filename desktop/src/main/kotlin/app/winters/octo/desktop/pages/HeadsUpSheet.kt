@@ -60,13 +60,13 @@ import app.winters.octo.ui.imports.importGuide
 fun showHeadsUp(popups: PopupHost, model: ImportModel) {
     val step = model.step as? ImportStep.HeadsUp ?: return
     popups.showCentred(width = HeadsUpWidth, maxHeight = HeadsUpMaxHeight, scrim = true, scrollsItself = true) { close ->
-        key(step.service.id) { HeadsUpPopup(model, close) }
+        key(step.service.id) { HeadsUpPopup(step, model, close) }
     }
 }
 
 @Composable
-private fun ColumnScope.HeadsUpPopup(model: ImportModel, close: () -> Unit) {
-    DisposableEffect(Unit) { onDispose { model.dismissHeadsUp() } }
+private fun ColumnScope.HeadsUpPopup(opened: ImportStep.HeadsUp, model: ImportModel, close: () -> Unit) {
+    DisposableEffect(opened) { onDispose { if (model.step === opened) model.dismissHeadsUp() } }
     val step = model.step as? ImportStep.HeadsUp
     if (step == null) {
         LaunchedEffect(Unit) { close() }
@@ -85,7 +85,7 @@ fun ColumnScope.HeadsUpCard(guide: ImportGuide, mark: BrandMark?, open: () -> Un
     }
     Row(
         Modifier.fillMaxWidth().padding(start = Space.Page, end = Space.Xl, top = Space.Xl, bottom = Space.M),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(Space.L),
     ) {
         if (mark != null) BrandMarkImage(mark, SheetMarkSize, Modifier.testTag(HEADS_UP_MARK_TAG))

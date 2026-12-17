@@ -78,7 +78,7 @@ class FamilyFlowShotsTest {
                 server.answer("getFamilyDevices", devices(1), type = "octo")
                 server.answer("getStarred2", """"starred2":{}""", type = "octo")
                 server.answerBy("auth") { """{"username":"winters","role":"Owner"}""" }
-                server.answerBy("members") { """{"member":{"username":"sam","displayName":"Sam","role":"Kid"},"inviteLink":"https://music.example.com/family/join#invite=tok_sam_7Hq2"}""" }
+                server.answerBy("members") { """{"member":{"username":"sam","displayName":"Sam","role":"Kid"},"inviteLink":"https://music.example.com/family/join#invite=tok_sam_7Hq2","links":{"anywhere":"https://music.example.com/family/join#invite=tok_sam_7Hq2","home":"http://192.168.1.20:4533/family/join#invite=tok_sam_7Hq2"},"anywhereAvailable":true}""" }
                 rig.signIn()
                 val app = rig.app
                 fun family(answer: String, devicesNow: Int = 1) {
@@ -138,20 +138,25 @@ class FamilyFlowShotsTest {
                         rig.shot(scene, "$at/remove-sheet", 1_500)
                         SwingUtilities.invokeAndWait { app.family.typeRemove("sam") }
                         rig.shot(scene, "$at/remove-sheet-typed", 1_000)
-                        server.respond("sam") {
-                            MockResponse.Builder().code(503).body("{}").build()
+                        server.respond("sam") { req ->
+                            if (req.method == "DELETE") MockResponse.Builder().code(503).body("{}").build()
+                            else MockResponse.Builder().code(200).body("{}").build()
                         }
                         SwingUtilities.invokeAndWait { app.family.confirmRemove() }
                         rig.shot(scene, "$at/remove-sheet-refused", 2_000)
                         SwingUtilities.invokeAndWait { app.popups.close() }
 
-                        open("members") { app.family.addMember("sam", "Sam", FamilyPreset.Kid) }
+                        open("members") {
+                            app.family.clearSaid()
+                            app.family.addMember("sam", "Sam", FamilyPreset.Kid)
+                        }
                         rig.shot(scene, "$at/invite", 2_500)
                         scene.press(inviteReachLabel(LinkReach.Home))
                         rig.shot(scene, "$at/invite-at-home", 1_200)
                         SwingUtilities.invokeAndWait {
                             app.popups.close()
                             app.family.closeInvite()
+                            app.family.clearSaid()
                         }
                     }
                 }

@@ -19,8 +19,10 @@ import app.winters.octo.connection.Said
 import app.winters.octo.design.AccentButton
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.GlazeButton
+import app.winters.octo.design.LocalThemeWrapper
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.ProvideOctoTheme
+import app.winters.octo.design.material.MaterialAwareTheme
 import app.winters.octo.design.material.MaterialKit
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.FamilyLinkChoices
@@ -88,7 +90,10 @@ class FamilyImportShotsTest {
     private fun draw(name: String, content: @Composable ColumnScope.() -> Unit) {
         assumeTrue(System.getenv("OCTO_SHOTS") == "1")
         ui.compose.setContent {
-            CompositionLocalProvider(LocalIconVectors provides { DrawnIcons.of(it) }) {
+            CompositionLocalProvider(
+                LocalIconVectors provides { DrawnIcons.of(it) },
+                LocalThemeWrapper provides { inner -> MaterialAwareTheme(inner) },
+            ) {
             Column(Modifier.fillMaxWidth()) {
                 for (theme in ThemeChoice.entries) {
                     ProvideOctoTheme(resolvePalette(theme, AccentChoice.Octo, null, false)) {
@@ -96,8 +101,8 @@ class FamilyImportShotsTest {
                     }
                 }
                 for (light in listOf(false, true)) {
-                    val palette = resolvePalette(if (light) ThemeChoice.Daylight else ThemeChoice.Octo, AccentChoice.Octo, null, false)
-                    ProvideOctoTheme(palette, MaterialKit(if (light) lightColorScheme() else darkColorScheme(), light)) {
+                    val kit = MaterialKit(if (light) lightColorScheme() else darkColorScheme(), light)
+                    ProvideOctoTheme(kit.palette, kit) {
                         Column(Modifier.fillMaxWidth().background(OctoColors.Background).padding(vertical = 12.dp), content = content)
                     }
                 }

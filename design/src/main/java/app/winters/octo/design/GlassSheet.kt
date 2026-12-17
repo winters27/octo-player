@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -134,7 +135,8 @@ private fun SheetBody(
                         .then(if (own) Modifier.innerShadow(SheetShape, Shadow(radius = 0.dp, color = glassRim(0.10f), offset = DpOffset(0.dp, 1.dp))) else Modifier)
                         // Swallows taps so they do not reach the dim area.
                         .clickable(interactionSource = null, indication = null) {}
-                        .navigationBarsPadding(),
+                        .navigationBarsPadding()
+                        .imePadding(),
                 ) {
                     // The handle: pulling it down closes the sheet.
                     Box(

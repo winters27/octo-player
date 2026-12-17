@@ -81,7 +81,6 @@ fun ColumnScope.HeadsUpContent(guide: ImportGuide, heads: ImportStep.HeadsUp, on
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(OctoColors.TextPrimary.copy(alpha = 0.04f)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(OctoStrings.t("imports.page.back_in_octo"), style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextSecondary)
             Text(guide.back, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
         }
     }
@@ -124,7 +123,8 @@ fun KeepCardView(card: KeepCard, keepAll: () -> Unit, pickLists: () -> Unit, pau
                     GlazeButton(if (card.paused) KEEP_RESUME else KEEP_PAUSE, if (card.paused) resume else pause, Modifier.weight(1f), enabled = !working, size = ButtonSize.Small, wrap = true)
                     GlazeButton(KEEP_STOP, stop, Modifier.weight(1f), enabled = !working, size = ButtonSize.Small, wrap = true)
                 }
-                is KeepCard.Asked, is KeepCard.Full, is KeepCard.Done, is KeepCard.Off -> Unit
+                is KeepCard.Asked -> GlazeButton(KEEP_STOP, stop, Modifier.fillMaxWidth(), enabled = !working, size = ButtonSize.Small, wrap = true)
+                is KeepCard.Full, is KeepCard.Done, is KeepCard.Off -> Unit
             }
         }
     }
@@ -138,7 +138,7 @@ private fun KeepMeter(fraction: Float) {
 }
 
 @Composable
-fun PickListsSheet(visible: Boolean, lists: List<ImportListSummary>, working: Boolean, onKeep: (ImportListSummary, Boolean) -> Unit, onDone: () -> Unit) {
+fun PickListsSheet(visible: Boolean, lists: List<ImportListSummary>, working: Boolean, cleanOnly: Boolean = false, onKeep: (ImportListSummary, Boolean) -> Unit, onDone: () -> Unit) {
     GlassSheet(visible = visible, onDismiss = onDone, tall = true, scrolls = false) {
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp),
@@ -157,7 +157,7 @@ fun PickListsSheet(visible: Boolean, lists: List<ImportListSummary>, working: Bo
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(list.name, style = OctoType.body, color = OctoColors.TextPrimary, maxLines = 2)
-                        Text(list.countsLine(), style = OctoType.caption, color = OctoColors.TextMuted)
+                        Text(list.countsLine(cleanOnly), style = OctoType.caption, color = OctoColors.TextMuted)
                     }
                     OctoSwitch(list.getMissing, { onKeep(list, it) }, Modifier.clearAndSetSemantics {}, enabled = !working)
                 }

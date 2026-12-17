@@ -42,13 +42,23 @@ const val START_HIDE_TAG = "family-start-hide"
 fun GettingStartedCard(start: GettingStarted, onMusic: () -> Unit, onDevices: () -> Unit, onHide: () -> Unit) {
     SettingsGroup(Modifier.padding(vertical = 8.dp).testTag(START_CARD_TAG)) {
         if (start.collapsed) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    start.collapsedLine,
-                    style = OctoType.bodySmall,
-                    color = OctoColors.TextPrimary,
-                    modifier = Modifier.weight(1f).clickable(role = Role.Button, onClick = onDevices).padding(vertical = 10.dp).testTag(START_ACTION_TAG),
-                )
+            Row(
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clickable(role = Role.Button, onClick = onDevices)
+                        .padding(vertical = 8.dp)
+                        .testTag(START_ACTION_TAG),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(octoIcon(OctoIcons.QrCode), contentDescription = null, tint = OctoColors.Accent, modifier = Modifier.size(18.dp))
+                    Text(start.collapsedLine, style = OctoType.bodySmall, color = OctoColors.TextPrimary, modifier = Modifier.weight(1f))
+                }
                 QuietIconAction(OctoIcons.Close, GETTING_STARTED_HIDE, onHide, Modifier.testTag(START_HIDE_TAG), iconSize = 18.dp, tint = OctoColors.TextMuted)
             }
         } else {

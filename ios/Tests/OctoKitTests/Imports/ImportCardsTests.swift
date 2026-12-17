@@ -42,10 +42,10 @@ import Testing
         let running = try #require(card(overview(ImportTotals(saving: 40, keepable: 10, etaHoursLeft: 30))))
         #expect(running.stage == .progress)
         #expect(running.lines == ["40 still to keep · at least 30 hours left"])
-        #expect(running.buttons.map(\.action) == [.stop, .pause])
-        let paused = try #require(card(overview(ImportTotals(saving: 40), state: "paused")))
+        #expect(running.buttons.map(\.action) == [.pause, .stop])
+        let paused = try #require(card(overview(ImportTotals(saving: 40, etaHoursLeft: 30), state: "paused")))
         #expect(paused.lines == ["40 still to keep"])
-        #expect(paused.buttons.map(\.action) == [.stop, .resume])
+        #expect(paused.buttons.map(\.action) == [.resume, .stop])
     }
 
     @Test func aMemberAsksTheApproverOnceAndSeesWhenTheyAsked() throws {

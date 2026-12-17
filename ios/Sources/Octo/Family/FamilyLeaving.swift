@@ -218,11 +218,21 @@ struct GettingStartedCard: View {
                 .background(AccountColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(OctoColor.hairline))
             } else {
-                SoftCard {
-                    ForEach(Array(start.steps.enumerated()), id: \.element.item) { index, step in
-                        if index > 0 { SoftHairline() }
-                        stepRow(step, number: index + 1)
+                VStack(alignment: .leading, spacing: 6) {
+                    SoftCard {
+                        ForEach(Array(start.steps.enumerated()), id: \.element.item) { index, step in
+                            if index > 0 { SoftHairline() }
+                            stepRow(step, number: index + 1)
+                        }
                     }
+                    Button(action: hide) {
+                        Text(language.t("family.start.hide"))
+                            .font(.octoCaption)
+                            .foregroundStyle(OctoColor.textMuted)
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 4)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -235,13 +245,17 @@ struct GettingStartedCard: View {
         return HStack(alignment: .top, spacing: 12) {
             Group {
                 if step.done {
-                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(OctoColor.signalGreen)
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(OctoColor.onAccent)
                         .frame(width: 22, height: 22)
-                        .background(OctoColor.signalGreen.opacity(0.18), in: Circle())
-                } else {
+                        .background(OctoColor.accent, in: Circle())
+                } else if current {
                     Text("\(number)").font(.system(size: 12, weight: .semibold)).foregroundStyle(OctoColor.textPrimary)
                         .frame(width: 22, height: 22)
-                        .background(OctoColor.accentTonal, in: Circle())
+                        .overlay(Circle().strokeBorder(OctoColor.accent, lineWidth: 2))
+                } else {
+                    Text("\(number)").font(.system(size: 12, weight: .semibold)).foregroundStyle(OctoColor.textMuted)
+                        .frame(width: 22, height: 22)
+                        .overlay(Circle().strokeBorder(OctoColor.textMuted.opacity(0.5), lineWidth: 1.5))
                 }
             }
             .accessibilityHidden(true)

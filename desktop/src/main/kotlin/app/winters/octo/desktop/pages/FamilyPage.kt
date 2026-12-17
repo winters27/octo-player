@@ -6,6 +6,7 @@
 package app.winters.octo.desktop.pages
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,8 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.winters.octo.design.AccentButton
+import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.Corner
 import app.winters.octo.design.CutTxt
 import app.winters.octo.design.DesktopType
@@ -59,6 +62,7 @@ import app.winters.octo.design.PopupPadding
 import app.winters.octo.design.ProgressRing
 import app.winters.octo.design.RowHeight
 import app.winters.octo.design.Space
+import app.winters.octo.design.TextAction
 import app.winters.octo.design.Txt
 import app.winters.octo.design.hoverLift
 import app.winters.octo.desktop.AppState
@@ -116,6 +120,7 @@ import app.winters.octo.ui.family.SIGN_OUT_EVERYWHERE
 import app.winters.octo.ui.family.SIGN_OUT_EVERYWHERE_LINE
 import app.winters.octo.ui.family.StartItem
 import app.winters.octo.ui.family.StartStep
+import app.winters.octo.ui.family.TRY_AGAIN
 import app.winters.octo.ui.family.USE_IN_ANY_APP
 import app.winters.octo.ui.family.WHAT_YOU_CAN_DO
 import app.winters.octo.ui.family.YOUR_LOGIN
@@ -247,7 +252,7 @@ private fun StartSection(app: AppState, model: FamilyModel, start: GettingStarte
                 horizontalArrangement = Arrangement.spacedBy(Space.L),
             ) {
                 Glyph(OctoIcons.QrCode, size = IconSize.Inline, tint = OctoColors.TextSecondary)
-                Txt(start.collapsedLine, DesktopType.body, OctoColors.TextPrimary, Modifier.weight(1f), maxLines = Int.MAX_VALUE)
+                Txt(OctoStrings.t("family.ios.start.collapsed"), DesktopType.body, OctoColors.TextPrimary, Modifier.weight(1f), maxLines = Int.MAX_VALUE)
                 current.action?.let { RowAction(it, { app.startAction(current.step, popups) }, icon = OctoIcons.QrCode) }
                 IconAction(OctoIcons.Close, GETTING_STARTED_HIDE, app::hideGettingStarted, size = 32.dp, iconSize = IconSize.Toolbar)
             }
@@ -258,10 +263,10 @@ private fun StartSection(app: AppState, model: FamilyModel, start: GettingStarte
     Card {
         Column(Modifier.fillMaxWidth().padding(vertical = Space.M)) {
             start.items.forEach { item -> StartRow(item, item == current) { app.startAction(item.step, popups) } }
+            Box(Modifier.padding(start = RowInset, top = Space.Xs, bottom = Space.Xs)) {
+                TextAction(GETTING_STARTED_HIDE, app::hideGettingStarted)
+            }
         }
-    }
-    Row(Modifier.fillMaxWidth().padding(horizontal = RowInset), horizontalArrangement = Arrangement.End) {
-        RowAction(GETTING_STARTED_HIDE, app::hideGettingStarted)
     }
     Said(model)
 }
@@ -277,14 +282,18 @@ private fun StartRow(item: StartItem, current: Boolean, act: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.L),
     ) {
-        Box(
-            Modifier
-                .size(StartMark)
-                .background(if (item.done) OctoColors.AccentTonal else if (current) OctoColors.Accent else OctoColors.AccentTonal, CircleShape)
-                .semantics { if (item.done) contentDescription = GETTING_STARTED_DONE },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (item.done) Glyph(OctoIcons.Check, size = 12.dp, tint = OctoColors.SignalGreen, exact = true)
+        val markMod = Modifier
+            .size(StartMark)
+            .then(
+                when {
+                    item.done -> Modifier.background(OctoColors.Accent, CircleShape)
+                    current -> Modifier.border(2.dp, OctoColors.Accent, CircleShape)
+                    else -> Modifier.border(1.5.dp, OctoColors.TextMuted.copy(alpha = 0.55f), CircleShape)
+                },
+            )
+            .semantics { if (item.done) contentDescription = GETTING_STARTED_DONE }
+        Box(markMod, contentAlignment = Alignment.Center) {
+            if (item.done) Glyph(OctoIcons.Check, size = 13.dp, tint = OctoColors.OnAccent, exact = true)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
             Txt(
@@ -295,7 +304,7 @@ private fun StartRow(item: StartItem, current: Boolean, act: () -> Unit) {
             )
             if (!item.done) item.detail?.let { Txt(it, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE) }
         }
-        if (current) item.action?.let { GlazeCapsule(if (item.step == StartStep.Devices) OctoIcons.QrCode else OctoIcons.Download, it, act, lit = true) }
+        if (current) item.action?.let { AccentButton(it, act, size = ButtonSize.Small, fill = OctoColors.Accent, wrap = true) }
     }
 }
 
@@ -320,9 +329,11 @@ private fun PlanSection(app: AppState, model: FamilyModel, me: FamilyMe) {
         }
     }
     Said(model)
-    Group(WHAT_YOU_CAN_DO, action = { RowAction(if (all) OctoStrings.t("action.show_less") else SEE_ALL, { all = !all }) }) {
+    val full = familyPlanLines(can, app.outsideMusic)
+    val allowed = allowedPlanLines(can, app.outsideMusic)
+    Group(WHAT_YOU_CAN_DO, action = if (full.size > allowed.size) ({ RowAction(if (all) OctoStrings.t("action.show_less") else SEE_ALL, { all = !all }) }) else null) {
         Rows {
-            (if (all) familyPlanLines(can, app.outsideMusic) else allowedPlanLines(can, app.outsideMusic)).forEach { line ->
+            (if (all) full else allowed).forEach { line ->
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = RowHeight.Regular).padding(horizontal = RowInset, vertical = Space.M),
                     verticalAlignment = Alignment.CenterVertically,
@@ -350,7 +361,7 @@ private fun SavedSection(app: AppState, model: FamilyModel) {
         Group(OctoStrings.t("family.desktop.songs")) {
             Rows {
                 saved.songs.forEach { song ->
-                    ItemRow(song.title, listOfNotNull(song.artist, song.album).joinToString(SEPARATOR)) {
+                    ItemRow(song.title, listOfNotNull(song.artist, song.album).filter(String::isNotBlank).joinToString(SEPARATOR)) {
                         if (offersRequest) RowAction(REQUEST_A_COPY, { askForCopy(popups, app, song.id, song.title) }, enabled = !model.working)
                         RowAction(OctoStrings.t("action.remove"), { model.unsave(song.id, album = false) }, enabled = !model.working)
                     }
@@ -531,6 +542,8 @@ private fun MembersSection(model: FamilyModel, me: FamilyMe, members: List<Famil
             ) {
                 if (member.removing) {
                     ProgressRing(null, size = IconSize.Inline)
+                } else if (member.removeProblem != null && mayRemove(me, member)) {
+                    RowAction(TRY_AGAIN, { model.openRemove(member) }, enabled = !model.working, danger = true)
                 } else {
                     RowAction(RESET_PASSWORD, { askToReset(popups, model, member) }, enabled = !model.working)
                     if (mayRemove(me, member)) RowAction(OctoStrings.t("family.member.remove"), { model.openRemove(member) }, enabled = !model.working, danger = true)
@@ -572,10 +585,11 @@ private fun AddMember(model: FamilyModel, added: () -> Unit) {
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 GlazeCapsule(OctoIcons.Add, OctoStrings.t("family.desktop.add_and_invite"), {
-                    model.addMember(username, name, preset, away)
-                    username = ""
-                    name = ""
-                    added()
+                    model.addMember(username, name, preset, away) {
+                        username = ""
+                        name = ""
+                        added()
+                    }
                 }, lit = true, enabled = username.isNotBlank() && !model.working)
             }
         }

@@ -28,23 +28,25 @@ struct InviteSheetView: View {
                                      line: inviteReachLine(invite.name, reach, options), reach: reach, options: options,
                                      owner: owner, server: server) { picked = $0 }
                     }
-                    InviteWayCard(title: ways.nearTitle) {
-                        let side = qrSide(geometry.size.width - 68)
-                        VStack(spacing: 8) {
-                            if let url {
-                                QrWell(link: url, label: language.t("family.invite.qr_label", ["name": invite.name]), side: side)
-                            } else {
-                                QrPlaceholder(side: side + 16)
+                    if url != nil || invite.loading || invite.url == nil {
+                        InviteWayCard(title: ways.nearTitle) {
+                            let side = qrSide(geometry.size.width - 68)
+                            VStack(spacing: 8) {
+                                if let url {
+                                    QrWell(link: url, label: language.t("family.invite.qr_label", ["name": invite.name]), side: side)
+                                } else {
+                                    QrPlaceholder(side: side + 16)
+                                }
+                                Text(ways.nearLine).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+                                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                             }
-                            Text(ways.nearLine).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
-                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
-                    }
-                    InviteWayCard(title: ways.farTitle) {
-                        Text(ways.farLine).font(.octoCaption).foregroundStyle(OctoColor.textMuted).fixedSize(horizontal: false, vertical: true)
-                        if let url { SheetLinkRow(url: url) }
-                        if ways.farNeedsOutside && url != nil { OutsideFirstBlock(owner: owner, server: server) }
+                        InviteWayCard(title: ways.farTitle) {
+                            Text(ways.farLine).font(.octoCaption).foregroundStyle(OctoColor.textMuted).fixedSize(horizontal: false, vertical: true)
+                            if let url { SheetLinkRow(url: url) }
+                            if ways.farNeedsOutside && url != nil { OutsideFirstBlock(owner: owner, server: server) }
+                        }
                     }
                     SheetSection(label: language.t("family.invite.then")) {
                         Text(inviteNext(invite.name, reset: invite.reset)).font(.octoBodySmall).foregroundStyle(OctoColor.textPrimary)

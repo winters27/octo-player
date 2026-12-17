@@ -377,17 +377,22 @@ private fun LazyListScope.members(model: FamilyModel, members: List<FamilyMember
 @Composable
 private fun MemberLine(model: FamilyModel, member: FamilyMember, onReset: (FamilyMember) -> Unit) {
     val name = member.displayName.ifBlank { member.username }
+    val stopped = member.removeProblem != null && !member.removing
     val offers = buildList {
-        if (!member.removing) add(MoreItem(RESET_PASSWORD, OctoIcons.Lock, enabled = !model.working) { onReset(member) })
+        if (!member.removing && !stopped) add(MoreItem(RESET_PASSWORD, OctoIcons.Lock, enabled = !model.working) { onReset(member) })
         if (mayRemove(model.me, member)) add(MoreItem(REMOVE_FROM_FAMILY, OctoIcons.Delete, destructive = true, opensPage = true) { model.openRemove(member) })
     }
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
             Text(name, style = OctoType.bodySmall, color = OctoColors.TextPrimary, maxLines = 1)
             Text(listOf(memberLine(member), memberStorageLine(member)).joinToString(SEPARATOR), style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 2)
             memberRemovalLine(member)?.let { Text(it, style = OctoType.caption, color = if (member.removing) OctoColors.TextSecondary else OctoColors.SignalOrange) }
         }
-        HeaderMore(offers, quiet = true, title = OctoStrings.t("family.page.more_for", "name" to name))
+        if (stopped && mayRemove(model.me, member)) {
+            GlazeButton(TRY_AGAIN, { model.openRemove(member) }, size = ButtonSize.ExtraSmall, wrap = true)
+        } else {
+            HeaderMore(offers, quiet = true, title = OctoStrings.t("family.page.more_for", "name" to name))
+        }
     }
 }
 
@@ -445,10 +450,11 @@ private fun AddMember(model: FamilyModel, onAdded: () -> Unit) {
             OctoSwitch(away, { away = it }, Modifier.clearAndSetSemantics {})
         }
         AccentButton(OctoStrings.t("family.page.add_button"), onClick = {
-            model.addMember(username, name, preset, away)
-            username = ""
-            name = ""
-            onAdded()
+            model.addMember(username, name, preset, away) {
+                username = ""
+                name = ""
+                onAdded()
+            }
         }, size = ButtonSize.Small, enabled = username.isNotBlank() && !model.working, wrap = true)
     }
 }

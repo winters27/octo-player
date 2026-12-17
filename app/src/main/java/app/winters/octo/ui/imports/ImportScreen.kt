@@ -153,7 +153,7 @@ class ImportViewModel @Inject constructor(
     }
 
     fun play(list: ImportListSummary, at: Int? = null, track: ImportTrack? = null) {
-        val id = list.streamingPlaylistId ?: return
+        val id = list.playableId ?: return
         playback.playList(
             ListSpec.Online(OnlineKind.List, id),
             at?.let { ListStart.At(it, 0L) },
@@ -255,7 +255,7 @@ fun ImportScreen(onBack: () -> Unit, open: (NavKey) -> Unit = {}, owner: ImportV
     BackHandler(enabled = opened != null) { vm.close() }
     val actions = ListActions(
         play = owner::play,
-        openList = { list -> list.streamingPlaylistId?.let { open(ServerListRoute(it, list.name, null)) } },
+        openList = { list -> list.playableId?.let { open(ServerListRoute(it, list.name, null)) } },
         keepCopy = owner::keepCopy,
         askCopy = owner::askCopy,
     )
@@ -280,7 +280,7 @@ fun ImportScreen(onBack: () -> Unit, open: (NavKey) -> Unit = {}, owner: ImportV
                     kidNote(me, mode)?.let { note -> item(key = "kid") { Line(note, OctoColors.TextSecondary) } }
                     val services = vm.services
                     if (services != null) {
-                        getMyMusic(vm, services, vm.resultCard(mode, me), vm.approvalNotice(mode, me), pickFile = pickFile, paste = { pasting = true })
+                        getMyMusic(vm, services, vm.resultCard(mode, me), vm.approvalNotice(mode, me), pickFile = pickFile, paste = { pasting = true }, actions = actions)
                         vm.said?.let { item(key = "said") { Line(it, OctoColors.TextSecondary) } }
                         link(vm)
                     } else {
@@ -297,7 +297,7 @@ fun ImportScreen(onBack: () -> Unit, open: (NavKey) -> Unit = {}, owner: ImportV
             vm.sendText(text, name)
         }
         HeadsUpSheet(vm.step, onOpen = vm::confirmOpen, onNotNow = vm::dismissHeadsUp)
-        PickListsSheet(picking, vm.overview?.lists.orEmpty(), vm.working, onKeep = { list, on -> vm.getMissing(list.id, on) }, onDone = { picking = false })
+        PickListsSheet(picking, vm.overview?.lists.orEmpty(), vm.working, cleanOnly = me.cleanOnly() || mode == OutsideMusic.Off, onKeep = { list, on -> vm.getMissing(list.id, on) }, onDone = { picking = false })
     }
 }
 
@@ -400,7 +400,7 @@ fun listMenu(readsAgain: Boolean, streams: Boolean = false, webSwitch: Boolean =
 }
 
 private fun listMenu(vm: ImportModel, list: ImportListSummary, mode: OutsideMusic, me: FamilyMe?, actions: ListActions, onRemove: () -> Unit): List<MoreItem> =
-    listMenu(list.readsAgain, list.streamingPlaylistId != null, list.listStreamSwitchShown(me, mode)).map { entry ->
+    listMenu(list.readsAgain, list.playableId != null, list.listStreamSwitchShown(me, mode)).map { entry ->
         when (entry) {
             ListMenu.Open -> MoreItem(OctoStrings.t("action.open"), OctoIcons.Playlists, opensPage = true) { vm.open(list.id) }
             ListMenu.Play -> MoreItem(ROW_PLAY, OctoIcons.Play) { actions.play(list, null, null) }
@@ -445,7 +445,7 @@ private fun LazyListScope.openedList(vm: ImportModel, list: ImportListSummary, m
         )
     }
     item(key = "open:origin") { Line(listOf(list.countsLine(me.cleanOnly()), list.originLine()).filter(String::isNotEmpty).joinToString(OctoStrings.t("imports.count.separator"))) }
-    if (list.streamingPlaylistId != null) {
+    if (list.playableId != null) {
         item(key = "open:play") {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 AccentButton(ROW_PLAY, { actions.play(list, null, null) }, size = ButtonSize.Small, icon = painterResource(OctoIcons.Play), wrap = true)
@@ -463,7 +463,7 @@ private fun LazyListScope.openedList(vm: ImportModel, list: ImportListSummary, m
     val keepLabel = rowKeepLabel(me, mode, vm.overview?.approval?.by)
     val cleanOnly = me.cleanOnly()
     itemsIndexed(detail.tracks, key = { at, track -> "track:$at:${track.key}" }) { at, track ->
-        val playable = list.streamingPlaylistId != null && track.playable(list, me, mode)
+        val playable = list.playableId != null && (track.playable(list, me, mode) || track.libraryId != null)
         val offers = buildList {
             if (playable) add(MoreItem(ROW_PLAY, OctoIcons.Play) { actions.play(list, playlistIndex(detail.tracks, at, cleanOnly), track) })
             if (keepLabel != null && track.songId != null && track.libraryId == null && track.stage.askable) {
@@ -479,6 +479,8 @@ private fun LazyListScope.openedList(vm: ImportModel, list: ImportListSummary, m
         }
     }
 }
+
+internal val ImportListSummary.playableId: String? get() = streamingPlaylistId ?: playlistId
 
 fun playlistIndex(tracks: List<ImportTrack>, at: Int, cleanOnly: Boolean): Int =
     tracks.take(at).count { it.songId != null && (!cleanOnly || it.libraryId != null) }

@@ -47,7 +47,7 @@ fun AccentButton(
 ) {
     LocalLookKit.current?.let { kit ->
         val role = when (fill) {
-            AccentFill -> ButtonRole.Filled
+            AccentFill, OctoColors.Accent -> ButtonRole.Filled
             OctoColors.DestructiveFill -> ButtonRole.Destructive
             else -> ButtonRole.Tonal
         }

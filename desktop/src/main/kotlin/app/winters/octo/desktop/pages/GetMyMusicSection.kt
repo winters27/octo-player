@@ -38,11 +38,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.winters.octo.design.AccentButton
+import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.CardEdge
 import app.winters.octo.design.DesktopType
 import app.winters.octo.design.GlassField
 import app.winters.octo.design.Glyph
 import app.winters.octo.design.GlazeCapsule
+import app.winters.octo.design.IconAction
 import app.winters.octo.design.IconSize
 import app.winters.octo.design.LocalPopups
 import app.winters.octo.design.MenuTitle
@@ -107,9 +110,10 @@ internal fun GetMyMusicSection(app: AppState, model: ImportModel, services: Impo
     val pickFile: () -> Unit = { scope.launch { chooseImportFile()?.let { sendImportFile(scope, model, it) } } }
     val paste = { askToPaste(popups, model) }
     val grid = @Composable {
+        val choosing = step == ImportStep.Choose || (step as? ImportStep.HeadsUp)?.from == ImportStep.Choose
         Column(Modifier.padding(horizontal = RowInset), verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
-            Txt(WHERE_TITLE, DesktopType.emphasis, OctoColors.TextPrimary, maxLines = 2)
-            Txt(WHERE_LINE, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+            Txt(if (choosing) WHERE_TITLE else OctoStrings.t("imports.desktop.pick_another"), DesktopType.emphasis, OctoColors.TextPrimary, maxLines = 2)
+            if (choosing) Txt(WHERE_LINE, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
         }
         ServiceGrid(services.services, chosen = step.service?.id, enabled = step !is ImportStep.Sending, onPick = model::choose)
     }
@@ -158,7 +162,7 @@ private fun WaitingCard(model: ImportModel, service: ImportServiceLink?, pickFil
             Txt(service?.let(::waitingLine) ?: WAITING_ANY_LINE, DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
             Txt(OctoStrings.t("imports.desktop.drop_here"), DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
             ImportButtons {
-                GlazeCapsule(OctoIcons.Download, USE_DOWNLOADED_FILE, pickFile, lit = true)
+                AccentButton(USE_DOWNLOADED_FILE, pickFile, size = ButtonSize.Medium, fill = OctoColors.Accent, wrap = true)
                 GlazeCapsule(null, PASTE_A_LIST, paste)
             }
             ImportButtons {
@@ -193,10 +197,10 @@ private fun SentCard(app: AppState, model: ImportModel, step: ImportStep.Sent) {
             notice?.let { Txt(it, DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE) }
             ImportButtons {
                 if (playable != null) {
-                    GlazeCapsule(OctoIcons.Play, ROW_PLAY, { app.playImportList(playable, null) }, lit = true)
+                    AccentButton(ROW_PLAY, { app.playImportList(playable, null) }, size = ButtonSize.Medium, fill = OctoColors.Accent, wrap = true)
                     GlazeCapsule(null, OPEN_THE_LIST, { app.openImportList(playable) })
                 } else {
-                    GlazeCapsule(OctoIcons.Playlists, OctoStrings.t("imports.desktop.see_lists"), { showSection(IMPORT, "lists") }, lit = true)
+                    AccentButton(OctoStrings.t("imports.desktop.see_lists"), { showSection(IMPORT, "lists") }, size = ButtonSize.Medium, fill = OctoColors.Accent, wrap = true)
                 }
                 GlazeCapsule(null, BRING_MORE, model::backToServices)
             }
@@ -211,7 +215,7 @@ internal fun ImportButtons(content: @Composable () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.M), verticalArrangement = Arrangement.spacedBy(Space.M)) { content() }
 }
 
-private val TileMin = 168.dp
+private val TileMin = 188.dp
 private val TileShape = RoundedCornerShape(12.dp)
 private val TileType = DesktopType.emphasis.copy(fontSize = 15.sp)
 private val TileRing = 1.5.dp
@@ -267,7 +271,7 @@ private fun ServiceTile(service: ImportServiceLink, chosen: Boolean, enabled: Bo
                 autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = TileType.fontSize),
             )
         }
-        if (chosen) Glyph(OctoIcons.Check, Modifier.align(Alignment.TopEnd).padding(6.dp), size = 12.dp, tint = OctoColors.Accent, exact = true)
+        if (chosen) Glyph(OctoIcons.Check, Modifier.align(Alignment.TopEnd).padding(8.dp), size = 14.dp, tint = OctoColors.Accent, exact = true)
     }
 }
 
@@ -275,7 +279,13 @@ internal fun askToPaste(popups: PopupHost, model: ImportModel) {
     popups.showCentred(width = 520.dp, scrim = true) { close ->
         var text by remember { mutableStateOf("") }
         var name by remember { mutableStateOf("") }
-        MenuTitle(PASTE_A_LIST)
+        Row(
+            Modifier.fillMaxWidth().padding(end = Space.L),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) { MenuTitle(PASTE_A_LIST) }
+            IconAction(OctoIcons.Close, OctoStrings.t("action.close"), close, size = 32.dp, iconSize = IconSize.Toolbar)
+        }
         PopupPadding {
             Txt(PASTE_LINE, DesktopType.meta, OctoColors.TextMuted, maxLines = 2)
             GlassField(name, { name = it }, Modifier.fillMaxWidth(), placeholder = OctoStrings.t("imports.desktop.paste_name", "list" to PASTED_LIST_NAME))

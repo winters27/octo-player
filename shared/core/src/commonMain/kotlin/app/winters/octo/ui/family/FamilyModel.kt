@@ -349,7 +349,7 @@ class FamilyModel(
 
     // A manager adds a member, who may listen away from home or not; their
     // invite shows as a QR code to scan or a link to send.
-    fun addMember(username: String, displayName: String, preset: FamilyPreset, away: Boolean = true) = manage { web ->
+    fun addMember(username: String, displayName: String, preset: FamilyPreset, away: Boolean = true, onAdded: () -> Unit = {}) = manage { web ->
         val added = web.addMember(username, displayName, preset, away)
         val name = added.member.displayName.ifBlank { displayName.ifBlank { username } }
         val member = added.member.username.ifBlank { username.trim() }
@@ -363,9 +363,13 @@ class FamilyModel(
             homeOnly = added.homeOnly,
             awayAllowed = away && added.awayAllowed,
             days = added.inviteDays,
+            id = ++nextSheetId,
         )
+        onAdded()
         said { OctoStrings.t("family.add.added", "name" to name) }
     }
+
+    private var nextSheetId = 0
 
     // Members added here who may not listen away from home: their popups
     // offer only the home link.
@@ -386,6 +390,7 @@ class FamilyModel(
             awayAllowed = fresh.awayAllowed && member.username !in keptHome,
             reset = true,
             days = fresh.inviteDays,
+            id = ++nextSheetId,
         )
         said { OctoStrings.t("family.member.password_reset", "name" to name) }
     }
@@ -411,7 +416,7 @@ class FamilyModel(
 
     fun openRemove(member: FamilyMember) {
         if (!manages || !mayRemove(me, member)) return
-        removeSheet = RemoveSheet(member)
+        removeSheet = RemoveSheet(member, id = ++nextSheetId)
     }
 
     fun chooseFiles(files: MemberFiles) {
@@ -423,7 +428,7 @@ class FamilyModel(
     }
 
     fun typeRemove(text: String) {
-        removeSheet = removeSheet?.takeIf { !it.working }?.copy(typed = text) ?: removeSheet
+        removeSheet = removeSheet?.takeIf { !it.working }?.copy(typed = text, error = null) ?: removeSheet
     }
 
     fun closeRemove() {
@@ -451,11 +456,11 @@ class FamilyModel(
     fun openLeave(deviceDownloads: Boolean = false) {
         val me = me ?: return
         if (me.mayLeave != true) return
-        leaveSheet = LeaveSheet(me.username, me.ownerName, deviceDownloads)
+        leaveSheet = LeaveSheet(me.username, me.ownerName, deviceDownloads, id = ++nextSheetId)
     }
 
     fun typeLeave(text: String) {
-        leaveSheet = leaveSheet?.takeIf { !it.working }?.copy(typed = text) ?: leaveSheet
+        leaveSheet = leaveSheet?.takeIf { !it.working }?.copy(typed = text, error = null) ?: leaveSheet
     }
 
     fun closeLeave() {
@@ -469,6 +474,8 @@ class FamilyModel(
         val client = client() ?: return
         val accountId = account()
         val host = client.primaryUrl.host
+        val wasWatching = watching != null
+        stop()
         leaveSheet = sheet.copy(working = true, error = null)
         scope.launch {
             val gone = try {
@@ -483,9 +490,10 @@ class FamilyModel(
                 }
             }
             if (gone) {
-                stop()
                 leaveSheet = null
                 left = Left(accountId, host)
+            } else if (wasWatching) {
+                watch()
             }
         }
     }
@@ -495,7 +503,7 @@ class FamilyModel(
     }
 
     private fun removalFailure(e: SubsonicException, fallback: () -> String): Said =
-        failureSaid(e, ::unreachable) { if ((e as? SubsonicException.Server)?.code == 503) OctoStrings.t("family.remove.busy") else fallback() }
+        failureSaid(e, ::unreachable) { if ((e as? SubsonicException.Server)?.code in 500..599) OctoStrings.t("family.remove.busy") else fallback() }
 
     // A change on the family page, signed as every call this app makes.
     private fun manage(change: suspend (FamilyWeb) -> Said?) {

@@ -258,10 +258,10 @@ class MaterialKit(val scheme: ColorScheme, val light: Boolean) : LookKit {
             modifier = modifier
                 .heightIn(min = if (size.height < 36.dp) 32.dp else 40.dp)
                 .semantics { if (loading) stateDescription = "Loading" },
-            enabled = enabled,
+            enabled = enabled || loading,
             shape = RoundedCornerShape(corner),
             colors = colors,
-            contentPadding = if (size.height < 36.dp) PaddingValues(horizontal = 16.dp) else ButtonDefaults.ContentPadding,
+            contentPadding = if (wrap || size.height < 36.dp) PaddingValues(horizontal = 16.dp, vertical = 8.dp) else ButtonDefaults.ContentPadding,
             interactionSource = interaction,
         ) {
             Box(contentAlignment = Alignment.Center) {

@@ -29,6 +29,7 @@ data class RemoveSheet(
     val typed: String = "",
     val working: Boolean = false,
     val error: Said? = null,
+    val id: Int = 0,
 ) {
     val name: String get() = member.displayName.ifBlank { member.username }
     val canConfirm: Boolean get() = !working && typedMatches(typed, member.username)
@@ -68,6 +69,7 @@ data class LeaveSheet(
     val typed: String = "",
     val working: Boolean = false,
     val error: Said? = null,
+    val id: Int = 0,
 ) {
     val canConfirm: Boolean get() = !working && typedMatches(typed, username)
     val title: String get() = OctoStrings.t("family.leave.sheet_title")

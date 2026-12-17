@@ -32,9 +32,19 @@ struct BrandMarkView: View {
 
     private func color(_ fill: MarkFill) -> Color {
         switch fill {
-        case .brand(let red, let green, let blue): Color(red: red, green: green, blue: blue)
-        case .white: Color.white
-        case .ink: palette.color(.textPrimary)
+        case .brand(let red, let green, let blue):
+            if palette.light {
+                // Darken bright cyan (Amazon Music #25D1DA) and yellow (Yandex Music #FFBC0D) on light themes for >= 3:1 legibility.
+                if abs(red - 0x25 / 255.0) < 0.02 && abs(green - 0xD1 / 255.0) < 0.02 && abs(blue - 0xDA / 255.0) < 0.02 {
+                    return Color(red: 0x0E / 255.0, green: 0x8A / 255.0, blue: 0x91 / 255.0)
+                }
+                if abs(red - 1.0) < 0.02 && abs(green - 0xBC / 255.0) < 0.02 && abs(blue - 0x0D / 255.0) < 0.02 {
+                    return Color(red: 0xB8 / 255.0, green: 0x78 / 255.0, blue: 0.0)
+                }
+            }
+            return Color(red: red, green: green, blue: blue)
+        case .white: return Color.white
+        case .ink: return palette.color(.textPrimary)
         }
     }
 }

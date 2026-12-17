@@ -564,7 +564,7 @@ fun ColumnScope.InviteSheetContent(invite: InviteSheet, server: String, owner: B
             Way(far.title, Modifier.testTag(INVITE_ELSEWHERE_TAG)) {
                 Text(far.line, style = OctoType.bodySmall, color = OctoColors.TextSecondary)
                 if (far.setAddressFirst) OutsideFirst(owner, server, actions)
-                else if (url != null && !homeLinkWithAnywhereOffered(url, options)) LinkRow(url, actions)
+                else if (url != null) LinkRow(url, actions)
             }
         }
         Section(OctoStrings.t("family.page.then")) {
@@ -651,8 +651,8 @@ internal fun Header(name: String, title: String, subtitle: String, subtitleColor
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, style = OctoType.headline.copy(fontSize = 22.sp), color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
-            Row(verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (clock) Icon(octoIcon(OctoIcons.Timer), contentDescription = null, tint = subtitleColor, modifier = Modifier.size(if (large) with(LocalDensity.current) { OctoType.caption.fontSize.toDp() } else 13.dp))
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (clock) Icon(octoIcon(OctoIcons.Timer), contentDescription = null, tint = subtitleColor, modifier = Modifier.padding(top = 2.dp).size(if (large) with(LocalDensity.current) { OctoType.caption.fontSize.toDp() } else 13.dp))
                 Text(subtitle, style = OctoType.caption, color = subtitleColor)
             }
         }
@@ -740,7 +740,7 @@ private fun ReachOption(reach: LinkReach, label: String, icon: Int, chosen: Bool
             )
         }
         // The check sits in the corner, taking no room from the word.
-        if (chosen) Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = ink, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(12.dp))
+        if (chosen) Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = ink, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 8.dp).size(12.dp))
     }
 }
 

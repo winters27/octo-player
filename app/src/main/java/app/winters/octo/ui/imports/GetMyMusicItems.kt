@@ -81,6 +81,7 @@ internal fun LazyListScope.getMyMusic(
     approval: String?,
     pickFile: () -> Unit,
     paste: () -> Unit,
+    actions: ListActions? = null,
 ) {
     val step = vm.step
     val under = (step as? ImportStep.HeadsUp)?.from ?: step
@@ -133,8 +134,17 @@ internal fun LazyListScope.getMyMusic(
         }
         is ImportStep.Sent -> {
             item(key = "get:sent") {
+                val playable = vm.overview?.lists.orEmpty()
+                    .filter { it.id in under.listIds && it.playableId != null }
+                    .maxByOrNull { it.total }
                 StepCard(result?.title ?: under.message, result?.line, approval) {
-                    AccentButton(BRING_MORE, vm::backToServices, Modifier.fillMaxWidth(), size = ButtonSize.Medium, wrap = true)
+                    if (playable != null && actions != null) {
+                        AccentButton(ROW_PLAY, { actions.play(playable, null, null) }, Modifier.fillMaxWidth(), size = ButtonSize.Medium, wrap = true)
+                        GlazeButton(OPEN_THE_LIST, { actions.openList(playable) }, Modifier.fillMaxWidth(), size = ButtonSize.Small, wrap = true)
+                        GlazeButton(BRING_MORE, vm::backToServices, Modifier.fillMaxWidth(), size = ButtonSize.Small, wrap = true)
+                    } else {
+                        AccentButton(BRING_MORE, vm::backToServices, Modifier.fillMaxWidth(), size = ButtonSize.Medium, wrap = true)
+                    }
                 }
             }
             grid()
@@ -213,7 +223,7 @@ private fun ServiceTile(service: ImportServiceLink, chosen: Boolean, enabled: Bo
             )
         }
         if (chosen) {
-            Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = OctoColors.Accent, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(14.dp))
+            Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = OctoColors.Accent, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(14.dp))
         }
     }
 }

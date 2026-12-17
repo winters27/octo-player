@@ -166,15 +166,24 @@ struct ImportScreen: View {
             .padding(.top, 8)
         }
         if let keep = model.keepCard {
-            ImportCard(title: keep.title, lines: keep.lines) {
-                ForEach(Array(keep.buttons.enumerated()), id: \.offset) { index, button in
-                    if index == 0 {
-                        AccentButton(button.label, size: .medium, enabled: !model.working, fillWidth: true, lines: 2) {
-                            keepTapped(button.action, model, scroller)
-                        }
-                    } else {
+            ImportCard(title: keep.title, lines: (keep.status.map { [$0] } ?? []) + keep.lines) {
+                if let fraction = keep.fraction { Meter(fraction: fraction) }
+                if keep.stage == .progress || keep.stage == .asked {
+                    ForEach(Array(keep.buttons.enumerated()), id: \.offset) { _, button in
                         GlazeButton(button.label, size: .medium, enabled: !model.working, fillWidth: true, lines: 2) {
                             keepTapped(button.action, model, scroller)
+                        }
+                    }
+                } else {
+                    ForEach(Array(keep.buttons.enumerated()), id: \.offset) { index, button in
+                        if index == 0 {
+                            AccentButton(button.label, size: .medium, enabled: !model.working, fillWidth: true, lines: 2) {
+                                keepTapped(button.action, model, scroller)
+                            }
+                        } else {
+                            GlazeButton(button.label, size: .medium, enabled: !model.working, fillWidth: true, lines: 2) {
+                                keepTapped(button.action, model, scroller)
+                            }
                         }
                     }
                 }
@@ -291,6 +300,10 @@ struct ImportScreen: View {
                 }
                 .buttonStyle(.plain)
                 GlassMoreMenu(label: OctoStrings.t("action.more")) {
+                    if playablePlaylistId(list) != nil {
+                        Button(OctoStrings.t("action.play"), systemImage: OctoIcon.play.symbol) { play(list, from: nil) }
+                        Button(OctoStrings.t("imports.open_list"), systemImage: OctoIcon.playlists.symbol) { openList(list) }
+                    }
                     Toggle(isOn: Binding(get: { list.keepPlaylist }, set: { model.keepPlaylist(list.id, on: $0) })) {
                         Text(ImportText.keepAsPlaylist)
                     }
@@ -341,7 +354,7 @@ struct ImportScreen: View {
         if !list.originLine().isEmpty {
             line(list.originLine())
         }
-        if web, list.streamingPlaylistId != nil {
+        if playablePlaylistId(list) != nil {
             FlowRow(spacing: 8) {
                 AccentButton(OctoStrings.t("action.play"), icon: .play, size: .medium, lines: 2) { play(list, from: nil) }
                 GlazeButton(OctoStrings.t("imports.open_list"), size: .medium, lines: 2) { openList(list) }
@@ -373,7 +386,8 @@ struct ImportScreen: View {
     @ViewBuilder
     private func trackActions(_ model: ImportModel, _ list: ImportListSummary, _ track: ImportTrack, web: Bool) -> some View {
         let add = model.familyFacts?.addToLibrary ?? .direct
-        if web, let songId = track.songId, list.streamingPlaylistId != nil {
+        let rowSongId = web ? (track.songId ?? track.libraryId) : track.libraryId
+        if let songId = rowSongId, playablePlaylistId(list) != nil {
             Button { play(list, from: songId) } label: {
                 Image(systemName: OctoIcon.play.symbol)
                     .font(.system(size: 15, weight: .semibold))
@@ -395,9 +409,13 @@ struct ImportScreen: View {
         }
     }
 
-    /// Plays the list's own playlist from the web, from a song when one is given.
+    private func playablePlaylistId(_ list: ImportListSummary) -> String? {
+        list.streamingPlaylistId ?? list.playlistId
+    }
+
+    /// Plays the list's own playlist from the web or server library, from a song when one is given.
     private func play(_ list: ImportListSummary, from songId: String?) {
-        guard let id = list.streamingPlaylistId, let client = session.client else { return }
+        guard let id = playablePlaylistId(list), let client = session.client else { return }
         Task {
             guard let playlist = try? await client.playlist(id), !playlist.entry.isEmpty else {
                 router.show(OctoStrings.t("imports.list.play_failed"))
@@ -410,7 +428,7 @@ struct ImportScreen: View {
 
     /// Opens the list's own playlist page.
     private func openList(_ list: ImportListSummary) {
-        guard let id = list.streamingPlaylistId, let client = session.client else { return }
+        guard let id = playablePlaylistId(list), let client = session.client else { return }
         Task {
             guard let playlist = try? await client.playlist(id) else {
                 router.show(OctoStrings.t("imports.list.play_failed"))

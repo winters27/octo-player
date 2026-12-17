@@ -13,6 +13,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import app.winters.octo.design.AccentButton
+import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.DesktopType
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.Glyph
@@ -54,17 +56,20 @@ internal fun KeepCopiesCard(model: ImportModel, card: KeepCard, pickLists: (() -
             Txt(card.line(), DesktopType.body, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
             when (card) {
                 is KeepCard.Ready -> ImportButtons {
-                    GlazeCapsule(OctoIcons.Downloaded, card.keepAllLabel(), model::keepAll, lit = true, enabled = !model.working)
+                    AccentButton(card.keepAllLabel(), model::keepAll, enabled = !model.working, size = ButtonSize.Medium, fill = OctoColors.Accent, wrap = true)
                     pickLists?.let { RowAction(KEEP_PICK_LISTS, it) }
                 }
                 is KeepCard.Approval -> ImportButtons {
-                    GlazeCapsule(null, card.askLabel(), model::keepAll, lit = true, enabled = !model.working)
+                    AccentButton(card.askLabel(), model::keepAll, enabled = !model.working, size = ButtonSize.Medium, fill = OctoColors.Accent, wrap = true)
                 }
                 is KeepCard.Progress -> ImportButtons {
                     GlazeCapsule(null, if (card.paused) KEEP_RESUME else KEEP_PAUSE, if (card.paused) model::resume else model::pause, enabled = !model.working)
                     RowAction(KEEP_STOP, model::stopKeeping, enabled = !model.working)
                 }
-                is KeepCard.Asked, is KeepCard.Full, is KeepCard.Done, is KeepCard.Off -> Unit
+                is KeepCard.Asked -> ImportButtons {
+                    RowAction(KEEP_STOP, model::stopKeeping, enabled = !model.working)
+                }
+                is KeepCard.Full, is KeepCard.Done, is KeepCard.Off -> Unit
             }
         }
     }

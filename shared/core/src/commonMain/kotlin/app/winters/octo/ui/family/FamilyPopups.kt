@@ -27,6 +27,7 @@ data class InviteSheet(
     // A reset: the member had a password, which no longer works.
     val reset: Boolean = false,
     val days: Int = INVITE_DAYS,
+    val id: Int = 0,
 ) {
     val title: String
         get() = if (reset) OctoStrings.t("family.invite.title_reset", "name" to name) else OctoStrings.t("family.invite.title", "name" to name)
