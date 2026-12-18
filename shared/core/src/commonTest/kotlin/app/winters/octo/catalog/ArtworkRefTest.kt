@@ -82,6 +82,44 @@ class ArtworkRefTest {
     @Test
     fun unknownIsNull() {
         assertNull(ArtworkRef.decode("ftp:x"))
+        assertNull(ArtworkRef.decode("server"))
+        assertNull(ArtworkRef.decode("online"))
+        assertNull(ArtworkRef.decode("device:only-key"))
+        assertNull(ArtworkRef.decode("online:server:navidrome.winters.app"))
+        assertNull(ArtworkRef.decode("server:server:navidrome.winters.app|"))
+        assertNull(ArtworkRef.decode("online:|al-1"))
+        assertNull(ArtworkRef.decode("online:server:host|online:server:host"))
+        assertNull(ArtworkRef.decode("online:server:host|device:album:5|file:///a"))
         assertNull(ArtworkRef.decode(null))
+    }
+
+    @Test
+    fun doubleEncodedServerRefsUnwrapCleanlyAndOnlineArtworkIsIdempotent() {
+        val doubleEncoded = "online:server:navidrome.winters.app|online:server:navidrome.winters.app|al-123"
+        val decoded = ArtworkRef.decode(doubleEncoded) as ArtworkRef.Server
+        assertEquals("server:navidrome.winters.app", decoded.sourceId)
+        assertEquals("al-123", decoded.coverId)
+        assertTrue(decoded.online)
+        assertNull(decoded.fallbackId)
+
+        val withFallback = "online:server:navidrome.winters.app|server:server:navidrome.winters.app|al-123|mf-456"
+        val decodedFallback = ArtworkRef.decode(withFallback) as ArtworkRef.Server
+        assertEquals("al-123", decodedFallback.coverId)
+        assertEquals("mf-456", decodedFallback.fallbackId)
+
+        assertEquals("al-123", bareCoverId("al-123"))
+        assertEquals("al-123", bareCoverId("server:server:navidrome.winters.app|al-123"))
+        assertEquals("al-123", bareCoverId(doubleEncoded))
+        assertNull(bareCoverId("online:server:navidrome.winters.app"))
+        assertNull(bareCoverId("device:album:5|file:///a"))
+        assertNull(bareCoverId(""))
+        assertNull(bareCoverId(null))
+
+        val once = onlineArtwork("server:navidrome.winters.app", "al-123")
+        assertEquals("online:server:navidrome.winters.app|al-123", once)
+        assertEquals(once, onlineArtwork("server:navidrome.winters.app", once))
+        assertEquals(once, onlineArtwork("server:navidrome.winters.app", "server:server:navidrome.winters.app|al-123"))
+        assertNull(onlineArtwork("server:navidrome.winters.app", "online:server:navidrome.winters.app"))
+        assertNull(onlineArtwork("server:navidrome.winters.app", "device:album:5|file:///a"))
     }
 }

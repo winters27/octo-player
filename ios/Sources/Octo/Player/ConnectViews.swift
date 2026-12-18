@@ -104,55 +104,81 @@ struct ConnectOfferStrip: View {
         return max(0, (input.serverNowMs ?? input.nowMs) - saved.changedMs)
     }
 
+    private var bodyTakesDirectly: Bool {
+        switch offer {
+        case .resume, .saved: true
+        case .lost(let lost): lost.canPlayHere
+        case .playing, .moving, .none: false
+        }
+    }
+
     private func strip(_ words: OctoCatalog) -> some View {
         let lines = ConnectStripWords.lines(offer, words, savedAgeMs: savedAgeMs(), starting: offers.starting)
         let notice = offers.notice.map { ConnectStripWords.notice($0, words, here: connect.state.deviceName()) }
-        return HStack(alignment: .top, spacing: 12) {
-            leading
+        let bodyAction: () -> Void = bodyTakesDirectly ? { _ = offers.tap() } : openDevices
+        return HStack(alignment: lines == nil ? .center : .top, spacing: 12) {
+            Button(action: bodyAction) { leading }
+                .buttonStyle(NoHighlight())
+                .disabled(offer == .none || offer.kind == "moving")
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Button(action: openDevices) {
-                    Text(lines?.title ?? "")
-                        .font(.octoCaption.weight(.semibold))
-                        .foregroundStyle(OctoColor.textPrimary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: bodyAction) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let title = lines?.title {
+                            Text(title)
+                                .font(.octoCaption.weight(.semibold))
+                                .foregroundStyle(OctoColor.textPrimary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if let detail = lines?.detail {
+                            Text(detail)
+                                .font(.octoCaption)
+                                .foregroundStyle(OctoColor.textSecondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let notice {
+                            Text(notice)
+                                .font(.octoCaption)
+                                .foregroundStyle(OctoColor.textPrimary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, lines == nil ? 0 : 2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(NoHighlight())
-                if let detail = lines?.detail {
-                    Text(detail)
-                        .font(.octoCaption)
-                        .foregroundStyle(OctoColor.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let notice {
-                    Text(notice)
-                        .font(.octoCaption)
-                        .foregroundStyle(OctoColor.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
-                }
+                .disabled(offer == .none || offer.kind == "moving")
                 actions(words)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if case .moving = offer {
                 ProgressView()
                     .tint(OctoColor.textSecondary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 44, height: 44)
             } else {
                 Button { offers.notNow() } label: {
                     IconView(.close, size: 13, color: OctoColor.textSecondary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressScale())
-                .accessibilityLabel(words.get("connect.not_now"))
+                .accessibilityLabel(words.get(offer == .none ? "action.close" : "connect.not_now"))
+            }
+        }
+        .onChange(of: notice) { _, announced in
+            if let announced, !announced.isEmpty {
+                UIAccessibility.post(notification: .announcement, argument: announced)
             }
         }
         .padding(.leading, 10)
-        .padding(.trailing, 6)
+        .padding(.trailing, 4)
         .padding(.vertical, 10)
-        .octoGlass(RoundedRectangle(cornerRadius: OctoRadius.panel, style: .continuous), interactive: true)
+        .octoGlass(RoundedRectangle(cornerRadius: OctoRadius.panel, style: .continuous), interactive: bodyTakesDirectly)
         .accessibilityElement(children: .contain)
     }
 
@@ -160,15 +186,21 @@ struct ConnectOfferStrip: View {
     private var leading: some View {
         switch offer {
         case .playing(let place), .resume(let place, _, _):
-            Cover(id: place.current?.coverArtId, size: 40, radius: OctoRadius.artM)
+            Cover(id: place.current?.coverArtId, size: 40, radius: OctoRadius.artM,
+                  online: place.current?.kind == ConnectTrackKind.outside,
+                  fallback: place.current?.kind == ConnectTrackKind.radio ? .radio : .songs)
                 .frame(width: 40, height: 40)
                 .accessibilityHidden(true)
         case .saved(let saved):
-            Cover(id: saved.coverArtId, size: 40, radius: OctoRadius.artM)
+            Cover(id: saved.coverArtId, size: 40, radius: OctoRadius.artM, fallback: .songs)
                 .frame(width: 40, height: 40)
                 .accessibilityHidden(true)
-        case .moving, .lost, .none:
+        case .moving, .lost:
             IconView(.castConnected, size: 18, color: OctoColor.accent)
+                .frame(width: 40, height: 40)
+                .accessibilityHidden(true)
+        case .none:
+            IconView(.castConnected, size: 18, color: OctoColor.textSecondary)
                 .frame(width: 40, height: 40)
                 .accessibilityHidden(true)
         }
@@ -215,7 +247,7 @@ struct ConnectOfferStrip: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
                 .background(Capsule().fill(strong ? OctoColor.chipStrong : OctoColor.chip))
         }
         .buttonStyle(PressScale())
@@ -327,7 +359,10 @@ struct DevicesSheet: View {
                 }
                 ForEach(others) { deviceRow($0, words: words, isMe: false) }
                 if connect.state.target != nil {
-                    Button { connect.state.stopControlling() } label: {
+                    Button {
+                        connect.state.stopControlling()
+                        dismiss()
+                    } label: {
                         Text(words.get("connect.stop_controlling"))
                             .font(.octoBodySmall.weight(.semibold))
                             .foregroundStyle(OctoColor.textPrimary)
@@ -574,7 +609,9 @@ struct RemoteMiniPill: View {
         let title = live ? (current?.stationName ?? current?.title ?? "") : (current?.title ?? words.get("connect.idle"))
         let prefix = words.get("connect.controlling_device", ["device": device.name]) + ". "
         HStack(spacing: 0) {
-            Cover(id: current?.coverArtId, size: 36, radius: 18)
+            Cover(id: current?.coverArtId, size: 36, radius: 18,
+                  online: current?.kind == ConnectTrackKind.outside,
+                  fallback: live ? .radio : .songs)
                 .frame(width: MiniPillInsets.coverFrame, height: MiniPillInsets.coverFrame)
                 .overlay(alignment: .bottomTrailing) {
                     IconView(.castConnected, size: 9, color: .white)
@@ -652,7 +689,9 @@ struct RemotePlayerView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 12)
                     Spacer(minLength: 12)
-                    Cover(id: current?.coverArtId, size: side, radius: 16)
+                    Cover(id: current?.coverArtId, size: side, radius: 16,
+                          online: current?.kind == ConnectTrackKind.outside,
+                          fallback: live ? .radio : .songs)
                         .frame(width: side, height: side)
                         .accessibilityHidden(true)
                     Spacer(minLength: 16)

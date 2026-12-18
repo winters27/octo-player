@@ -2,6 +2,7 @@ package app.winters.octo.discovery
 
 import app.winters.octo.catalog.OnlineSongEntity
 import app.winters.octo.catalog.TrackEntity
+import app.winters.octo.catalog.bareCoverId
 import app.winters.octo.catalog.findId
 import app.winters.octo.catalog.onlineArtwork
 import app.winters.octo.catalog.searchKey
@@ -59,7 +60,7 @@ fun Song.toFind(sourceId: String, now: Long) = OnlineSongEntity(
     albumId = albumId?.takeIf(String::isNotEmpty),
     artistId = artistId?.takeIf(String::isNotEmpty),
     durationMs = knownLengthMs(this),
-    coverId = coverArt?.takeIf(String::isNotEmpty),
+    coverId = bareCoverId(coverArt),
     mimeType = mimeTypeOf(this),
     bitrate = bitRate?.takeIf { it > 0 },
     seenAt = now,

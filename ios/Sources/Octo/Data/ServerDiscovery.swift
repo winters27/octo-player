@@ -253,7 +253,7 @@ final class ServerDiscovery {
         let ids = distinct(songs.map(\.id))
         var links: [String: String] = [:]
         for link in (try? await store.libraryLinks(sourceId, ids)) ?? [] { links[link.serverId] = link.trackId }
-        let unlinked = songs.filter { links[$0.id] == nil }
+        let unlinked = songs.filter { $0.isExternal || links[$0.id] == nil }
         let keys = distinct(unlinked.flatMap { titleKeys($0.title) })
         let candidates = keys.isEmpty ? [] : ((try? await store.tracksWithKeys(keys)) ?? [])
         let resolved = resolveSongs(songs, sourceId: sourceId, links: links, library: candidates, now: epochNowMs())

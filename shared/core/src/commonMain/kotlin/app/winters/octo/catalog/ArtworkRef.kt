@@ -31,21 +31,48 @@ sealed interface ArtworkRef {
     }
 
     companion object {
+        internal fun hasEncodedPrefix(text: String): Boolean =
+            text.startsWith("server:") || text.startsWith("online:") || text.startsWith("device:")
+
         fun decode(text: String?): ArtworkRef? {
             if (text == null) return null
-            val kind = text.substringBefore(':')
-            val rest = text.substringAfter(':')
+            val colon = text.indexOf(':')
+            if (colon < 0) return null
+            val kind = text.substring(0, colon)
+            val rest = text.substring(colon + 1)
             return when (kind) {
-                "device" -> Device(rest.substringBefore('|'), rest.substringAfter('|'))
+                "device" -> {
+                    val pipe = rest.indexOf('|')
+                    if (pipe <= 0 || pipe >= rest.lastIndex) return null
+                    Device(rest.substring(0, pipe), rest.substring(pipe + 1))
+                }
                 "server", "online" -> {
-                    // Source, cover, then the fallback cover when there is one.
-                    // Cover ids never hold a "|".
-                    val covers = rest.substringAfter('|')
+                    val pipe = rest.indexOf('|')
+                    if (pipe <= 0 || pipe >= rest.lastIndex) return null
+                    val sourceId = rest.substring(0, pipe)
+                    var covers = rest.substring(pipe + 1)
+                    repeat(8) {
+                        when {
+                            covers.startsWith("server:") || covers.startsWith("online:") -> {
+                                val innerRest = covers.substringAfter(':')
+                                val innerPipe = innerRest.indexOf('|')
+                                if (innerPipe < 0 || innerPipe >= innerRest.lastIndex) return null
+                                covers = innerRest.substring(innerPipe + 1)
+                            }
+                            covers.startsWith("device:") -> return null
+                            else -> return@repeat
+                        }
+                    }
+                    if (hasEncodedPrefix(covers)) return null
+                    val coverId = covers.substringBefore('|')
+                    if (coverId.isEmpty()) return null
+                    val rawFallback = covers.substringAfter('|', "")
+                    val fallback = rawFallback.takeIf { it.isNotEmpty() && it != coverId && !hasEncodedPrefix(it) }
                     Server(
-                        sourceId = rest.substringBefore('|'),
-                        coverId = covers.substringBefore('|'),
+                        sourceId = sourceId,
+                        coverId = coverId,
                         online = kind == "online",
-                        fallbackId = covers.substringAfter('|', "").takeIf(String::isNotEmpty),
+                        fallbackId = fallback,
                     )
                 }
                 else -> null
@@ -54,7 +81,20 @@ sealed interface ArtworkRef {
     }
 }
 
+fun bareCoverId(text: String?): String? {
+    if (text.isNullOrEmpty()) return null
+    val decoded = ArtworkRef.decode(text)
+    if (decoded != null) {
+        return (decoded as? ArtworkRef.Server)?.coverId?.takeIf(String::isNotEmpty)
+    }
+    if (ArtworkRef.hasEncodedPrefix(text)) return null
+    return text
+}
+
 // The cover of something the server found online, as stored. The playlist
 // queries in UserDao write the same form in SQL.
-fun onlineArtwork(sourceId: String, coverId: String?): String? =
-    coverId?.takeIf(String::isNotEmpty)?.let { ArtworkRef.Server(sourceId, it, online = true).encode() }
+fun onlineArtwork(sourceId: String, coverId: String?): String? {
+    if (sourceId.isEmpty()) return null
+    val bare = bareCoverId(coverId) ?: return null
+    return ArtworkRef.Server(sourceId, bare, online = true).encode()
+}

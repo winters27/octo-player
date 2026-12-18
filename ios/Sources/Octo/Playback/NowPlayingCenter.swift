@@ -99,8 +99,12 @@ final class NowPlayingCenter {
             artworkFor = key
             artwork = nil
             if let coverId = current.coverArtId, let client = player.session.client {
+                let isOnline = current.kind == ConnectTrackKind.outside
+                let sourceId = player.session.inUse?.sourceId
                 Task {
-                    guard let image = await Covers.shared.image(coverId, size: 512, client: client), artworkFor == key else { return }
+                    guard let image = await Covers.shared.image(coverId, size: 512, client: client, online: isOnline,
+                                                                signedInSource: sourceId),
+                          artworkFor == key else { return }
                     artwork = Self.artwork(image)
                     publish()
                 }
@@ -206,7 +210,8 @@ final class NowPlayingCenter {
             if ArtworkRef.decode(reference) != nil {
                 image = await ArtworkCache.shared.image(reference, px: 512, client: session.client, signedInSource: session.inUse?.sourceId)
             } else if let coverId = reference, let client = session.client {
-                image = await Covers.shared.image(coverId, size: 512, client: client)
+                image = await Covers.shared.image(coverId, size: 512, client: client, online: item.isFind,
+                                                  signedInSource: session.inUse?.sourceId)
             }
             guard let image, artworkFor == key else { return }
             artwork = Self.artwork(image)

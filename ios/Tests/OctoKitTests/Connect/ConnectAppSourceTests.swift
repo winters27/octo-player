@@ -147,4 +147,48 @@ import Testing
         let actions = SourceText.squashed(try Self.code("Octo/System/SystemActions.swift"))
         #expect(actions.contains("switch await ConnectBridge.systemResume() { case .taken: player.noteExternalPlayStarted() return nil case .superseded: return nil case .none: break }"))
     }
+
+    @Test func connectCoversAndContinueFlowStaySynchronousAndVisible() throws {
+        let session = try Self.code("Octo/App/Session.swift")
+        let activate = try SourceText.slice(session, from: "private func activate(", to: "\n    }\n")
+        #expect(try SourceText.at("syncCoverSource()", in: activate) < SourceText.at("bumpGeneration()", in: activate))
+        let restore = try SourceText.slice(session, from: "private func restore() {", to: "\n    }\n")
+        let restoreSignIn = try SourceText.slice(restore, from: "case .signIn:", to: "returnReads.sent")
+        #expect(try SourceText.at("syncCoverSource()", in: restoreSignIn) < SourceText.at("bumpGeneration()", in: restoreSignIn))
+        let leave = try SourceText.slice(session, from: "private func leaveSession() {", to: "\n    }\n")
+        #expect(leave.contains("syncCoverSource()"))
+
+        let covers = try Self.code("Octo/App/Covers.swift")
+        let coverImage = try SourceText.slice(covers, from: "func image(_ reference: String,", to: "\n    }\n")
+        #expect(coverImage.contains("let activeSource = signedInSource ?? Covers.signedInSource.withLock({ $0 })"))
+        #expect(coverImage.contains("cover.source == activeSource"))
+        #expect(covers.contains("guard let bare = bareCoverId(reference)"))
+
+        let bridge = try Self.code("Octo/Playback/ConnectBridge.swift")
+        #expect(bridge.contains("private(set) var localTakeSerial = 0"))
+        #expect(bridge.contains("bareCoverId(item.artwork)"))
+        let songs = try SourceText.slice(bridge, from: "private func songs(", to: "\n    }\n")
+        #expect(songs.contains("$0.trackId == id"))
+        #expect(songs.contains("place == start ? current : nil"))
+        #expect(songs.contains("bareCoverId(now?.coverArtId)"))
+
+        let car = try Self.code("Octo/Playback/CarPlay.swift")
+        let row = try SourceText.slice(car, from: "private func connectRow() -> CPListItem? {", to: "\n    }\n")
+        #expect(row.contains("Covers.shared.cached(coverId, size: px, online: isOnline, signedInSource: sourceId)"))
+        #expect(row.contains("Covers.shared.image(coverId, size: px, client: session.client, online: isOnline,"))
+        #expect(row.contains("self.player.isPlaying || self.player.wantsToPlay"))
+
+        let shell = try Self.code("Octo/Shell/MainShell.swift")
+        #expect(shell.contains("private var hasTrack: Bool { player.current != nil || connect.shown != nil }"))
+        #expect(shell.contains("else if offer != .none || offerNotice != nil"))
+        #expect(shell.contains(".onChange(of: connect.localTakeSerial) { _, _ in mode.player = true }"))
+        #expect(shell.contains(".onChange(of: connect.shown?.device.deviceId) { _, id in if id != nil { mode.player = true } }"))
+
+        let bar = try Self.code("Octo/Shell/OctoBar.swift")
+        #expect(bar.contains("transport(player.liveOn ? .pause : .play, player.liveOn ? \"Pause\" : \"Play\", action: player.toggle)"))
+
+        let sync = try Self.code("Octo/Playback/ServerQueueSync.swift")
+        let take = try SourceText.slice(sync, from: "func take(_ saved: SavedQueueOffer) async -> ResumeQueue? {", to: "\n    }\n")
+        #expect(try SourceText.at("guard let resume else { return nil }", in: take) < SourceText.at("offers?.setSaved(nil)", in: take))
+    }
 }

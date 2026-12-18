@@ -422,7 +422,9 @@ struct NowPlayingFace: View {
         let words = OctoStrings.shared.forLocale(LanguageState.shared.locale)
         let current = remote.device.current
         return Button(action: tap) {
-            Cover(id: current?.coverArtId, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2)
+            Cover(id: current?.coverArtId, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2,
+                  online: current?.kind == ConnectTrackKind.outside,
+                  fallback: current?.kind == ConnectTrackKind.radio ? .radio : .songs)
                 .frame(width: OctoBar.height, height: OctoBar.height)
                 .overlay(alignment: .bottomTrailing) {
                     IconView(.castConnected, size: 11, color: .white)
@@ -446,7 +448,8 @@ struct NowPlayingFace: View {
                 if let live = player.live {
                     LiveCover(live, coverArt: song?.coverArt, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2)
                 } else if let song {
-                    Cover(id: song.coverArt, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2, online: song.isExternal)
+                    Cover(id: song.coverArt, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2, online: song.isExternal,
+                          fallback: .songs)
                 }
                 if song == nil {
                     IconView(.play, size: 22, color: OctoColor.textPrimary)
@@ -504,7 +507,8 @@ struct MiniPlayerPill: View {
                     if let live = player.live {
                         LiveCover(live, coverArt: player.current?.coverArt, size: 36, radius: 18)
                     } else {
-                        BadgedCover(id: player.current?.coverArt, size: 36, radius: 18, external: player.current?.isExternal ?? false)
+                        BadgedCover(id: player.current?.coverArt, size: 36, radius: 18, external: player.current?.isExternal ?? false,
+                                    fallback: .songs)
                     }
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
@@ -541,7 +545,7 @@ struct MiniPlayerPill: View {
                 }
             } else {
                 transport(.previous, "Previous", action: player.previous)
-                transport(player.isPlaying ? .pause : .play, player.isPlaying ? "Pause" : "Play", action: player.toggle)
+                transport(player.liveOn ? .pause : .play, player.liveOn ? "Pause" : "Play", action: player.toggle)
                 transport(.next, "Next", action: player.next)
             }
         }

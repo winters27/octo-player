@@ -515,16 +515,34 @@ final class CarLibrary: NSObject, CPNowPlayingTemplateObserver {
     private func connectRow() -> CPListItem? {
         guard let offers = ConnectBridge.shared?.state.offers,
               let model = CarPlayConnectRow.of(offers.offer, words: OctoStrings.shared.current) else { return nil }
-        return item(model.title, model.detail.isEmpty ? nil : model.detail, model.coverArtId, symbol: "play.circle.fill") { [weak self] in
+        let symbol = model.isRadio ? "antenna.radiowaves.left.and.right" : "play.circle.fill"
+        let row = item(model.title, model.detail.isEmpty ? nil : model.detail, nil, symbol: symbol) { [weak self] in
             await offers.tap(waitingAtMost: OfferRules.systemWaitCapMs)
             guard let self, !Task.isCancelled, !self.stopped else { return }
             if let notice = offers.notice {
                 self.showAlert(ConnectStripWords.notice(notice, OctoStrings.shared.current, here: ConnectBridge.shared?.state.deviceName() ?? ""))
                 offers.clearNotice()
-            } else if self.player.isPlaying {
+            } else if self.player.isPlaying || self.player.wantsToPlay {
                 await self.presentNowPlaying()
             }
         }
+        if let coverId = model.coverArtId {
+            let session = player.session
+            let px = rowCoverPx
+            let isOnline = model.isOnline
+            let sourceId = session.inUse?.sourceId
+            if let quick = Covers.shared.cached(coverId, size: px, online: isOnline, signedInSource: sourceId) {
+                row.setImage(quick.image)
+                if quick.sharp { return row }
+            }
+            Task { @MainActor [weak self] in
+                guard let image = await Covers.shared.image(coverId, size: px, client: session.client, online: isOnline,
+                                                            signedInSource: sourceId),
+                      let self, !self.stopped else { return }
+                row.setImage(image)
+            }
+        }
+        return row
     }
 
     /// The first copy's status row while the server's music is still to come: it neither opens

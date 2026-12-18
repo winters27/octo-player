@@ -1318,7 +1318,7 @@ public final class ConnectState {
             let slow = Task { [weak self] in
                 do { try await clock.sleep(ms: Self.slowMoveMs) } catch { return }
                 guard let self else { return }
-                self.say(self.strings().get("connect.moving_to", ["device": to]))
+                self.say(toHere ? self.strings().get("connect.moving_here") : self.strings().get("connect.moving_to", ["device": to]))
             }
             let result = await self.controller.transfer(to: toId, from: from)
             slow.cancel()

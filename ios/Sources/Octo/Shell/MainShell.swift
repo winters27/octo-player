@@ -151,6 +151,7 @@ let nowPlayingArtID = "now-playing-art"
 /// over all of them in its own window.
 struct MainShell: View {
     @Environment(Player.self) private var player
+    @Environment(ConnectBridge.self) private var connect
     @Environment(Router.self) private var router
     @Environment(Session.self) private var session
     @Environment(Downloads.self) private var downloads
@@ -186,7 +187,7 @@ struct MainShell: View {
     @State private var openingSoon: Task<Void, Never>?
     @Namespace private var art
 
-    private var hasTrack: Bool { player.current != nil }
+    private var hasTrack: Bool { player.current != nil || connect.shown != nil }
 
     /// The glow drifts only while music plays, the app is in view, the player does not cover
     /// the pages, the glow shows and nothing asks for less motion.
@@ -425,7 +426,7 @@ struct MainShell: View {
         guard !playerOpen else { return }
         // From the small player the cover takes off first, and the player is built a frame
         // later under it, so its building never holds the cover still.
-        guard hasTrack, CoverFlight.shared.launch(flightKey(player.current)) else {
+        guard hasTrack, connect.shown == nil, CoverFlight.shared.launch(flightKey(player.current)) else {
             playerOpen = true
             return
         }
@@ -471,7 +472,7 @@ struct MainShell: View {
     /// Closes the player the way it closes itself, the cover flying home and the background
     /// drawing back, whatever asks.
     private func leavePlayer() {
-        if playerOpen && hasTrack {
+        if playerOpen && hasTrack && connect.shown == nil {
             PlayerDrive.shared.ask("close")
         } else {
             closePlayer()
@@ -520,13 +521,15 @@ private struct BarHost: View {
     var body: some View {
         let film = BarFilm.color(settings: ambience, store: colorStore, player: player, palette: palette)
         let offer = connect.state.offers.offer
+        let offerNotice = connect.state.offers.notice
+        let stripKey = offer != .none ? offer.kind : (offerNotice != nil ? "notice" : "none")
         OctoBar(tab: tab, playerMode: mode.player ?? saved, select: select, roundButton: roundButton,
                 showTabs: { mode.player = false }, openPlayer: openPlayer, film: film)
             .overlay(alignment: .top) {
                 Group {
                     if let remote = connect.shown {
                         ControllingStrip(remote: remote) { showsDevices = true }
-                    } else if offer != .none {
+                    } else if offer != .none || offerNotice != nil {
                         ConnectOfferStrip(offer: offer) { showsDevices = true }
                     }
                 }
@@ -539,8 +542,10 @@ private struct BarHost: View {
                 .transition(.opacity)
             }
             .animation(.octoTween(fixed: 200, OctoEasing.standard), value: connect.shown?.device.deviceId)
-            .animation(.octoTween(fixed: 200, OctoEasing.standard), value: offer.kind)
-            .onChange(of: connect.shown != nil || offer != .none) { _, shows in if !shows { StripRoom.shared.set(0) } }
+            .animation(.octoTween(fixed: 200, OctoEasing.standard), value: stripKey)
+            .onChange(of: connect.shown != nil || offer != .none || offerNotice != nil) { _, shows in if !shows { StripRoom.shared.set(0) } }
+            .onChange(of: connect.localTakeSerial) { _, _ in mode.player = true }
+            .onChange(of: connect.shown?.device.deviceId) { _, id in if id != nil { mode.player = true } }
             .sheet(isPresented: $showsDevices) {
                 DevicesSheet()
                     .presentationDetents([.medium, .large])

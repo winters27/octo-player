@@ -10,9 +10,10 @@ struct BadgedCover: View {
     var size: CGFloat
     var radius: CGFloat = OctoRadius.artM
     var external = false
+    var fallback: OctoIcon? = nil
 
     var body: some View {
-        let cover = Cover(id: id, size: size, radius: radius, online: external)
+        let cover = Cover(id: id, size: size, radius: radius, online: external, fallback: fallback)
         if external {
             cover.accessibilityElement().accessibilityLabel(notInLibraryText)
         } else {

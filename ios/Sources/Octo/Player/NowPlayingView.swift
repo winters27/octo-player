@@ -1160,7 +1160,7 @@ private struct PlayerCardCover: View {
         if let live {
             LiveCover(live, coverArt: coverId, size: side, radius: side * entrance.corner / 100)
         } else {
-            Cover(id: coverId, size: side, radius: side * entrance.corner / 100, online: online)
+            Cover(id: coverId, size: side, radius: side * entrance.corner / 100, online: online, fallback: .songs)
         }
     }
 }

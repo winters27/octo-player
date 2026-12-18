@@ -218,4 +218,38 @@ import Testing
         row.adoptedId = "p1"
         #expect(stateOf(row.asFindSong, now: 1_000) == DownloadState.done)
     }
+
+    @Test func toFindUnwrapsEncodedCoverRefsAndKeptFindPreservesMetadata() {
+        var encoded = song("e9", "Nightcall", "Kavinsky")
+        encoded.coverArt = "online:server:navidrome.winters.app|al-9"
+        let converted = encoded.toFind(sourceId: "server:navidrome.winters.app", now: 1)
+        #expect(converted.coverId == "al-9")
+        #expect(converted.asTrack.artwork == "online:server:navidrome.winters.app|al-9")
+
+        var corrupted = song("e10", "Nightcall", "Kavinsky")
+        corrupted.coverArt = "online:server:navidrome.winters.app"
+        #expect(corrupted.toFind(sourceId: "server:navidrome.winters.app", now: 1).coverId == nil)
+
+        let existing = OnlineSong(
+            id: "find:e9", sourceId: "server:navidrome.winters.app", nativeId: "e9",
+            title: "Nightcall", artist: "Kavinsky", album: "OutRun",
+            albumId: "al-9", artistId: "ar-9", durationMs: 258_000,
+            coverId: "online:server:navidrome.winters.app|al-9", mimeType: "audio/mpeg", bitrate: 320, seenAt: 1, explicit: true
+        )
+        let sparse = OnlineSong(
+            id: "find:e9", sourceId: "server:navidrome.winters.app", nativeId: "e9",
+            title: "", artist: "", album: "", albumId: nil, artistId: nil, durationMs: 0,
+            coverId: nil, mimeType: nil, bitrate: nil, seenAt: 2, explicit: nil
+        )
+        let merged = keptFind(sparse, existing)
+        #expect(merged.title == "Nightcall")
+        #expect(merged.artist == "Kavinsky")
+        #expect(merged.album == "OutRun")
+        #expect(merged.albumId == "al-9")
+        #expect(merged.artistId == "ar-9")
+        #expect(merged.coverId == "al-9")
+        #expect(merged.mimeType == "audio/mpeg")
+        #expect(merged.bitrate == 320)
+        #expect(merged.explicit == true)
+    }
 }

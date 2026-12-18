@@ -28,28 +28,66 @@ public enum ArtworkRef: Sendable, Hashable {
     }
 
     public static func decode(_ text: String?) -> ArtworkRef? {
-        guard let text else { return nil }
-        let kind = text.before(":")
-        let rest = text.after(":")
+        guard let text, let colon = text.firstIndex(of: ":") else { return nil }
+        let kind = String(text[..<colon])
+        let rest = String(text[text.index(after: colon)...])
         switch kind {
         case "device":
-            return .device(key: rest.before("|"), uri: rest.after("|"))
+            guard let pipe = rest.firstIndex(of: "|") else { return nil }
+            let key = String(rest[..<pipe])
+            let uri = String(rest[rest.index(after: pipe)...])
+            guard !key.isEmpty, !uri.isEmpty else { return nil }
+            return .device(key: key, uri: uri)
         case "server", "online":
-            // Source, cover, then the fallback cover when there is one. Cover ids never hold a "|".
-            let covers = rest.after("|")
-            let fallback = covers.after("|", missing: "")
-            return .server(sourceId: rest.before("|"), coverId: covers.before("|"), online: kind == "online",
-                           fallbackId: fallback.isEmpty ? nil : fallback)
+            guard let pipe = rest.firstIndex(of: "|") else { return nil }
+            let sourceId = String(rest[..<pipe])
+            var covers = String(rest[rest.index(after: pipe)...])
+            guard !sourceId.isEmpty, !covers.isEmpty else { return nil }
+            for _ in 0..<8 {
+                if covers.hasPrefix("server:") || covers.hasPrefix("online:") {
+                    let innerRest = covers.after(":")
+                    guard let innerPipe = innerRest.firstIndex(of: "|") else { return nil }
+                    covers = String(innerRest[innerRest.index(after: innerPipe)...])
+                    guard !covers.isEmpty else { return nil }
+                } else if covers.hasPrefix("device:") {
+                    return nil
+                } else {
+                    break
+                }
+            }
+            if covers.hasPrefix("server:") || covers.hasPrefix("online:") || covers.hasPrefix("device:") { return nil }
+            let coverId = covers.before("|")
+            guard !coverId.isEmpty else { return nil }
+            let rawFallback = covers.after("|", missing: "")
+            let fallback: String? = (rawFallback.isEmpty || rawFallback == coverId || Self.hasEncodedPrefix(rawFallback))
+                ? nil : rawFallback
+            return .server(sourceId: sourceId, coverId: coverId, online: kind == "online", fallbackId: fallback)
         default:
             return nil
         }
     }
+
+    static func hasEncodedPrefix(_ text: String) -> Bool {
+        text.hasPrefix("server:") || text.hasPrefix("online:") || text.hasPrefix("device:")
+    }
+}
+
+/// The server's bare cover id from either a raw id or an encoded server `ArtworkRef`.
+/// Returns nil for device covers, empty values, and malformed or truncated encoded prefixes.
+public func bareCoverId(_ text: String?) -> String? {
+    guard let text, !text.isEmpty else { return nil }
+    if let ref = ArtworkRef.decode(text) {
+        guard case .server(_, let coverId, _, _) = ref, !coverId.isEmpty else { return nil }
+        return coverId
+    }
+    if ArtworkRef.hasEncodedPrefix(text) { return nil }
+    return text
 }
 
 /// The cover of something the server found online, as stored.
 public func onlineArtwork(_ sourceId: String, _ coverId: String?) -> String? {
-    guard let coverId, !coverId.isEmpty else { return nil }
-    return ArtworkRef.server(sourceId: sourceId, coverId: coverId, online: true).encode()
+    guard !sourceId.isEmpty, let bare = bareCoverId(coverId) else { return nil }
+    return ArtworkRef.server(sourceId: sourceId, coverId: bare, online: true).encode()
 }
 
 extension String {
