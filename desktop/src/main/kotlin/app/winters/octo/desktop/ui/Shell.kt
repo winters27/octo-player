@@ -289,7 +289,7 @@ fun Shell(app: AppState, frame: Frame?, onClose: () -> Unit) {
                 // and swap fades never re-blur the frame. While `covered` is
                 // true, detach both hidden Haze sources so no offscreen GPU
                 // capture layers or frame observers stay alive under FullPlayer.
-                Box(Modifier.fillMaxSize().drawnUnless(covered).then(if (covered) Modifier else Modifier.hazeSource(chromeBackdrop))) {
+                Box(Modifier.fillMaxSize().graphicsLayer().drawnUnless(covered).then(if (covered) Modifier else Modifier.hazeSource(chromeBackdrop))) {
                     Box(Modifier.fillMaxSize().then(if (covered) Modifier else Modifier.hazeSource(backdrop))) {
                         // The sign-in page has a scene of its own.
                         if (connection != null) AmbientGlow(app)
@@ -797,6 +797,7 @@ private fun SignedInFrame(
                             .putAway(inSettings, collapse = true)
                             .width(panelFit.panel)
                             .fillMaxHeight()
+                            .graphicsLayer()
                             .onFocusChanged {
                                 app.panelHasKeyboard = it.hasFocus
                                 handOff.inPanel = it.hasFocus
@@ -883,7 +884,8 @@ private fun OmniboxOver(app: AppState, backdrop: HazeState) {
             backdrop,
             Modifier
                 .offset { railFieldPlace(box.trigger, gap).let { IntOffset(it.x, it.y - inset) } }
-                .width(FrameSize.SearchWidth),
+                .width(FrameSize.SearchWidth)
+                .graphicsLayer(),
             shape = MenuShape,
             film = MenuFilm,
             frost = MenuFrost,
@@ -985,6 +987,7 @@ internal fun Notice(
     FloatingGlaze(
         backdrop,
         modifier
+            .graphicsLayer()
             .widthIn(max = FrameSize.CardMax)
             .onPointerEvent(PointerEventType.Enter) { onHover(true) }
             .onPointerEvent(PointerEventType.Exit) { onHover(false) },

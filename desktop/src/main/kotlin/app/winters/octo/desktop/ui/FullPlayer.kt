@@ -463,7 +463,7 @@ private fun PlayerColumn(
             LineSlider(
                 fraction = { if (duration > 0) position.value.toFloat() / duration else 0f },
                 onSeek = { app.player.seekTo((it * duration).toLong()) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().graphicsLayer(),
                 color = ink,
                 trackColor = ink.copy(alpha = 0.22f),
                 hoverLabel = { lengthText(((it * duration) / 1000).toInt()).ifEmpty { "0:00" } },
@@ -617,7 +617,7 @@ private fun PlayTimes(position: State<Long>, duration: Long, color: Color) {
             (at / 1000).toInt() to ((duration - at).coerceAtLeast(0) / 1000).toInt()
         }
     }
-    Row(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().graphicsLayer()) {
         Txt(lengthText(times.first).ifEmpty { "0:00" }, OctoType.caption, color, Modifier.weight(1f))
         Txt("-" + lengthText(times.second).ifEmpty { "0:00" }, OctoType.caption, color, align = TextAlign.End)
     }

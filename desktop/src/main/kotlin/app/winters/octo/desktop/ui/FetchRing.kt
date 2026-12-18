@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.Glyph
@@ -104,7 +105,7 @@ fun FetchRing(phase: FetchPhase, size: Dp, ink: Color) {
     val done = phase == FetchPhase.Done
     val checkIn = remember { Animatable(if (done) 1f else 0f) }
     LaunchedEffect(done, still) { if (!done) checkIn.snapTo(0f) else if (still) checkIn.snapTo(1f) else checkIn.animateTo(1f, tween(CHECK_IN_MS)) }
-    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).graphicsLayer(), contentAlignment = Alignment.Center) {
         if (!done) {
             Canvas(Modifier.size(size)) {
                 val stroke = this.size.minDimension * 0.12f

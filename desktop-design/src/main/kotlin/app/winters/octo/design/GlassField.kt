@@ -32,6 +32,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -103,6 +104,7 @@ fun GlassField(
         fill = fill ?: glassFilm(0.30f),
         shape = FieldShape,
         modifier = modifier
+            .graphicsLayer()
             .height(if (single) 40.dp else (lines * 20 + 20).dp)
             .then(if (edge != null) Modifier.border(FrameSize.Hairline, edge, FieldShape) else Modifier)
             .focusRing(FieldShape, { ring }, width = 1.5.dp, color = OctoColors.Accent.copy(alpha = 0.60f))

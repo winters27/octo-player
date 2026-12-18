@@ -18,6 +18,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.platform.LocalWindowInfo
 import app.winters.octo.player.immersive.CoverSwap
@@ -154,6 +155,7 @@ fun ImmersiveWash(
     Spacer(
         modifier
             .fillMaxSize()
+            .graphicsLayer()
             .drawBehind {
                 frames.intValue
                 val zoom = dollyScale(dolly())

@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -158,10 +160,9 @@ private val LiveRedInk = Color(0xFFFF8A80)
 // either side of it.
 @Composable
 fun LiveLine(app: AppState, color: Color, muted: Color, modifier: Modifier = Modifier, times: Boolean = true, stacked: Boolean = false) {
-    val position by rememberPosition(app.player)
-    val listened = listenedFor(position)
+    val position = rememberPosition(app.player)
     val line = @Composable { m: Modifier -> Box(m.height(2.dp).background(color.copy(alpha = 0.3f), CircleShape)) }
-    val time = @Composable { if (times) Txt(listened, LiveTimeStyle, muted, Modifier.semantics { contentDescription = "Listening for $listened" }) }
+    val time = @Composable { if (times) LiveElapsedText(position, muted) }
     if (stacked) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.S)) {
             // Level with a seek line's track.
@@ -179,6 +180,12 @@ fun LiveLine(app: AppState, color: Color, muted: Color, modifier: Modifier = Mod
             LivePill()
         }
     }
+}
+
+@Composable
+private fun LiveElapsedText(position: State<Long>, color: Color) {
+    val listened by remember(position) { derivedStateOf { listenedFor(position.value) } }
+    Txt(listened, LiveTimeStyle, color, Modifier.graphicsLayer().semantics { contentDescription = "Listening for $listened" })
 }
 
 // Holds a button centered on the first line of a title in this style: as

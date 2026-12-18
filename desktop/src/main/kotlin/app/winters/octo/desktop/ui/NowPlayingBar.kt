@@ -180,7 +180,7 @@ fun PlayerBar(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier
     // while they are held over it.
     val over = isDropOver(PlayerDrop)
     DisposableEffect(Unit) { onDispose { app.playerBarBounds = null } }
-    FloatingGlaze(backdrop, modifier.onGloballyPositioned { app.playerBarBounds = it.windowRect() }.dropTarget(PlayerDrop, "Add to the queue", layer = 1) { app.addToQueue(it) }, shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
+    FloatingGlaze(backdrop, modifier.graphicsLayer().onGloballyPositioned { app.playerBarBounds = it.windowRect() }.dropTarget(PlayerDrop, "Add to the queue", layer = 1) { app.addToQueue(it) }, shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
         if (over) Box(Modifier.matchParentSize().background(DropLit, MenuShape))
         val target by app.connect.target.collectAsState()
         val remote by app.connect.remoteNow.collectAsState()
@@ -189,7 +189,7 @@ fun PlayerBar(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier
             RemoteBarContent(app, controlled, compact)
             return@FloatingGlaze
         }
-        Row(Modifier.fillMaxSize().padding(horizontal = Space.L), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
+        Row(Modifier.fillMaxSize().graphicsLayer().padding(horizontal = Space.L), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
             val live = state.live
             OctoTooltip(if (song != null) "Open the player" else "") {
                 val thumb = Modifier
@@ -352,7 +352,7 @@ private fun ProgressLine(app: AppState, state: PlayerState) {
             fraction = { if (duration > 0) position.value.toFloat() / duration else 0f },
             onSeek = ::performSeek,
             // The arrow keys move it five seconds; a screen reader hears where it is.
-            modifier = Modifier.weight(1f).onSizeChanged { lineLength = it.width.toFloat() }.adjustable(
+            modifier = Modifier.weight(1f).graphicsLayer().onSizeChanged { lineLength = it.width.toFloat() }.adjustable(
                 "Song position",
                 { if (duration > 0) position.value.toFloat() / duration else 0f },
                 ::performSeek,
@@ -377,7 +377,7 @@ private fun ProgressElapsedText(position: State<Long>, duration: Long, scrubbing
             (ms / 1000).toInt()
         }
     }
-    Txt(lengthText(second).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth))
+    Txt(lengthText(second).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth).graphicsLayer())
 }
 
 @Composable
@@ -398,6 +398,7 @@ private fun ProgressEndText(app: AppState, position: State<Long>, duration: Long
         Modifier
             .width(TimeWidth)
             .heightIn(min = Focus.MinTarget)
+            .graphicsLayer()
             .tooltipTarget(tip)
             .clickable(role = Role.Button) { app.updateFrame { it.copy(showTimeLeft = !it.showTimeLeft) } }
             .semantics { contentDescription = if (left) "Time left, $end. Show the length instead" else "Length, $end. Show the time left instead" },

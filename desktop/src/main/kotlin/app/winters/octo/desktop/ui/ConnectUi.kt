@@ -27,7 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
@@ -444,7 +447,7 @@ private fun StripGlaze(app: AppState, backdrop: HazeState?, modifier: Modifier, 
     }
     FloatingGlaze(
         backdrop,
-        modifier.heightIn(min = FrameSize.RemoteBanner).onGloballyPositioned {
+        modifier.graphicsLayer().heightIn(min = FrameSize.RemoteBanner).onGloballyPositioned {
             app.remoteBannerBounds = it.windowRect()
             app.stripHeight = with(density) { it.size.height.toDp() }
         },
@@ -550,8 +553,11 @@ private fun OfferStrip(app: AppState, backdrop: HazeState?, modifier: Modifier) 
     val offer by app.connect.offer.collectAsState()
     val notice by app.connect.offerNotice.collectAsState()
     val strings = LocalOctoStrings.current
+    val shown = LocalWindowShown.current
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(shown, offer) {
+        if (!shown || offer == ConnectOffer.None) return@LaunchedEffect
+        nowMs = System.currentTimeMillis()
         while (true) {
             delay(AGE_TICK_MS)
             nowMs = System.currentTimeMillis()
@@ -606,7 +612,7 @@ internal fun RemoteBarContent(app: AppState, now: RemotePlayback, compact: Boole
     val current = device.current
     val radio = current?.kind == ConnectTrackKind.RADIO
     val strings = LocalOctoStrings.current
-    Row(Modifier.fillMaxSize().padding(horizontal = Space.L), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
+    Row(Modifier.fillMaxSize().graphicsLayer().padding(horizontal = Space.L), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
         Cover(current?.coverArtId, Modifier.size(FrameSize.PlayerThumb), shape = Corner.ArtMShape, placeholder = if (radio) OctoIcons.Radio else OctoIcons.Songs, retry = true, side = FrameSize.PlayerThumb)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -717,32 +723,40 @@ private fun remoteVolumeWords(strings: app.winters.octo.i18n.OctoCatalog, device
 @Composable
 private fun RemoteProgress(app: AppState, now: RemotePlayback) {
     val duration = now.device.current?.durationMs ?: 0L
+    val shown = LocalWindowShown.current
     val position = remember { mutableLongStateOf(now.positionMs) }
-    LaunchedEffect(now) {
-        position.longValue = now.positionMs
-        while (now.device.playing && !now.reconnecting) {
+    LaunchedEffect(now, shown) {
+        if (!shown) return@LaunchedEffect
+        position.longValue = app.connect.remote.snapshot()?.positionMs ?: now.positionMs
+        while (now.device.playing && !now.reconnecting && shown) {
             delay(REMOTE_TICK_MS)
             position.longValue = app.connect.remote.snapshot()?.positionMs ?: position.longValue
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
-        Txt(lengthText((position.longValue / 1000).toInt()).ifEmpty { "0:00" }, RemoteTimeStyle, OctoColors.TextMuted, Modifier.width(RemoteTimeWidth))
+        RemoteElapsedText(position)
         if (duration > 0) {
             Scrubber(
-                fraction = { position.longValue.toFloat() / duration },
+                fraction = { position.value.toFloat() / duration },
                 onSeek = { fraction ->
                     remoteSeekTarget(fraction, duration)?.let { target ->
                         position.longValue = target
                         app.connect.seekTo(target)
                     }
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).graphicsLayer(),
             )
         } else {
             Box(Modifier.weight(1f).height(scrubberBarHeight(ScrubberState.Rest)).background(OctoInk.Quaternary, CircleShape))
         }
         Txt(remoteTotalText(duration), RemoteTimeStyle, OctoColors.TextMuted, Modifier.width(RemoteTimeWidth), align = androidx.compose.ui.text.style.TextAlign.End)
     }
+}
+
+@Composable
+private fun RemoteElapsedText(position: State<Long>) {
+    val second by remember(position) { derivedStateOf { (position.value / 1000).toInt() } }
+    Txt(lengthText(second).ifEmpty { "0:00" }, RemoteTimeStyle, OctoColors.TextMuted, Modifier.width(RemoteTimeWidth).graphicsLayer())
 }
 
 /** Where a click on the remote scrubber sends the other device; nothing while its length is unknown. */
